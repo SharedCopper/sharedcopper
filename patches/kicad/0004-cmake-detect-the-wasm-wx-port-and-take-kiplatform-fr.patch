@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:21:57 -0800
+Subject: [PATCH] cmake: detect the wasm wx port and take kiplatform from the
+ web layer
+
+The KiCadWeb build links a wxWidgets port whose wx-config selected
+configuration is `wasm-...`.  Accept it in the port detection, and for
+that port and for Emscripten take the kiplatform port and OS sources from
+the out-of-tree KiCadWeb platform layer (KICAD_WEB_LAYER) instead of the
+desktop implementations.
+
+This is KiCadWeb-specific and not meant for upstream.
+---
+ CMakeLists.txt                 |  2 +-
+ libs/kiplatform/CMakeLists.txt | 21 +++++++++++++++++++++
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7bad2d295e7b94aadabda3ce30b79f7ab319e285..0532f50b00784147e9200168b40734fd077d07e4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1024,7 +1024,7 @@ if( wxWidgets_FIND_STYLE STREQUAL "win32" )
+         add_compile_definitions( __WXGTK__ )
+     endif()
+ elseif( _wx_selected_config )
+-    string(REGEX MATCH "(msw|qt|gtk|osx)" KICAD_WX_PORT "${_wx_selected_config}")
++    string(REGEX MATCH "(msw|qt|gtk|osx|wasm)" KICAD_WX_PORT "${_wx_selected_config}")
+ endif()
+ 
+ if( KICAD_WX_PORT )
+diff --git a/libs/kiplatform/CMakeLists.txt b/libs/kiplatform/CMakeLists.txt
+index 0d3ff5edc2a2507d0e71ae94e9f5095dda9c2775..29f3362d422cde24587ff811f4696b904b6284c4 100644
+--- a/libs/kiplatform/CMakeLists.txt
++++ b/libs/kiplatform/CMakeLists.txt
+@@ -36,6 +36,14 @@ elseif( KICAD_WX_PORT STREQUAL gtk )
+     include_directories( SYSTEM ${GTK3_INCLUDE_DIRS} )
+     link_directories( ${GTK3_LIBRARY_DIRS} )
+     add_definitions( ${GTK3_CFLAGS_OTHER} )
++elseif( KICAD_WX_PORT STREQUAL wasm )
++    # KiCadWeb: the browser port is kept out of tree, in the KiCadWeb platform layer.  The
++    # GTK touchpad file has no GTK dependency and is reused.
++    set( PLATFORM_SRCS
++        port/wxgtk/touchpad.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/port/ui.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/port/webview.cpp
++        )
+ endif()
+ 
+ 
+@@ -80,6 +88,19 @@ elseif( WIN32 )
+         "imm32"
+         "windowsapp"
+         )
++elseif( EMSCRIPTEN )
++    # KiCadWeb: browser / Node "OS" layer.  The POSIX-only Unix files are reused; the ones
++    # that need GLib, GIO, libsecret, Poppler or GTK come from the KiCadWeb platform layer.
++    list( APPEND PLATFORM_SRCS
++        os/unix/drivers.cpp
++        os/unix/io.cpp
++        os/unix/policy.cpp
++        os/unix/sysinfo.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/os/app.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/os/environment.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/os/printing.cpp
++        ${KICAD_WEB_LAYER}/kiplatform/os/secrets.cpp
++        )
+ elseif( UNIX_NOT_APPLE )
+     list( APPEND PLATFORM_SRCS
+         os/unix/app.cpp

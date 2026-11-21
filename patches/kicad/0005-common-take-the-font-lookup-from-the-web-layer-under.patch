@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:29:21 -0800
+Subject: [PATCH] common: take the font lookup from the web layer under
+ KICAD_WEB_CORE
+
+A browser has no Fontconfig.  With KICAD_WEB_CORE the kicommon library
+compiles the KiCadWeb layer's implementation of the FONTCONFIG interface
+(font files in the virtual filesystem plus embedded fonts) in place of
+font/fontconfig.cpp.
+
+This is KiCadWeb-specific and not meant for upstream.
+---
+ common/CMakeLists.txt | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index 7ad816cadb81e923b8a7be296094bfa7a5052e44..0f80c39f8028d44f713dc1227364da9566e25762 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -413,6 +413,13 @@ list( APPEND KICOMMON_SRCS
+     navlib_safe_init.cpp
+ )
+ 
++if( KICAD_WEB_CORE )
++    # KiCadWeb: there is no Fontconfig in a browser.  The web layer implements the same
++    # FONTCONFIG interface over fonts in the virtual filesystem and embedded font files.
++    list( REMOVE_ITEM KICOMMON_SRCS font/fontconfig.cpp )
++    list( APPEND KICOMMON_SRCS ${KICAD_WEB_LAYER}/font/fontconfig_web.cpp )
++endif()
++
+ # Git plumbing the Version Control pane shares with the kicad-mdw-git backend. It links neither
+ # kicommon nor KIPLATFORM::SECRETS, so the backend can link it without reaching the vault. kicommon
+ # compiles the same sources rather than linking the archive, so its exports stay its own

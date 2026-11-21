@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Configure and build KiCad's core for wasm32 (KICAD_WEB_CORE, patches/kicad). Runs INSIDE the
+# emsdk image (scripts/build-kicad-wasm.sh starts it) after scripts/wasm/deps.sh.
+#
+#   kicad.sh configure          (re)run CMake
+#   kicad.sh build [target...]  ninja the given targets (default: all), configuring first if needed
+#   kicad.sh status             list which library targets have been built
+#
+# Env: KEEP_GOING=1 builds with `ninja -k 0` to collect every error in one pass.
+set -euo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+. "$ROOT/scripts/wasm/flags.sh"
+
+SYSROOT=$BUILD/wasm/sysroot
+HOST=$BUILD/host
+SRC=$BUILD/src/kicad
+B=$BUILD/wasm/kicad
+EMC=$(em-config CACHE)/sysroot
+
+export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
+unset PKG_CONFIG_PATH
+
+host_lemon() {
+  if [ ! -x "$HOST/bin/lemon" ] || [ "$SRC/thirdparty/lemon/lemon.c" -nt "$HOST/bin/lemon" ]; then
+    mkdir -p "$HOST/bin"
+    cc -O2 -o "$HOST/bin/lemon" "$SRC/thirdparty/lemon/lemon.c"
+  fi
+}
+
+configure() {
+  host_lemon
+  [ -x "$HOST/bin/protoc" ] || die "host protoc missing; run scripts/build-deps-wasm.sh first"
+  [ -x "$SYSROOT/bin/wx-config" ] || die "wx-config missing; run scripts/build-deps-wasm.sh first"
+  local launcher=()
+  command -v ccache >/dev/null && launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+  emcmake cmake -S "$SRC" -B "$B" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    "${launcher[@]}" \
+    -DKICAD_WEB_CORE=ON \
+    -DKICAD_WEB_LAYER="$ROOT/web" \
+    -DCMAKE_MODULE_PATH="$ROOT/web/cmake" \
+    -DCMAKE_PROJECT_INCLUDE="$ROOT/web/cmake/WebCoreProject.cmake" \
+    -DCMAKE_PREFIX_PATH="$SYSROOT" \
+    -DCMAKE_FIND_ROOT_PATH="$SYSROOT" \
+    -DCMAKE_C_FLAGS="$EMFLAGS" \
+    -DCMAKE_CXX_FLAGS="$EMFLAGS -Xclang -fno-pch-timestamp" \
+    -DCMAKE_EXE_LINKER_FLAGS="$EM_LDFLAGS" \
+    -DwxWidgets_CONFIG_EXECUTABLE="$SYSROOT/bin/wx-config" \
+    -DLEMON_EXE="$HOST/bin/lemon" \
+    -DKICAD_USE_CMAKE_FINDPROTOBUF=ON \
+    -DProtobuf_PROTOC_EXECUTABLE="$HOST/bin/protoc" \
+    -DProtobuf_INCLUDE_DIR="$SYSROOT/include" \
+    -DProtobuf_LIBRARY="$SYSROOT/lib/libprotobuf.a" \
+    -DZLIB_ROOT="$SYSROOT" \
+    -DZSTD_INCLUDE_DIR="$SYSROOT/include" -DZSTD_LIBRARY="$SYSROOT/lib/libzstd.a" \
+    -DBoost_ROOT="$SYSROOT" -DBoost_NO_SYSTEM_PATHS=ON \
+    -DGLM_INCLUDE_DIR="$SYSROOT/include" \
+    -DPython3_EXECUTABLE=/usr/bin/python3 -DPYTHON_EXECUTABLE=/usr/bin/python3 \
+    -DKICAD_BUILD_QA_TESTS=OFF -DKICAD_BUILD_I18N=OFF -DKICAD_USE_SENTRY=OFF \
+    -DKICAD_UPDATE_CHECK=OFF -DKICAD_INSTALL_DEMOS=OFF -DKICAD_USE_PCH=ON
+}
+
+case ${1:-build} in
+  configure)
+    configure ;;
+  build)
+    shift || true
+    # Re-run CMake when the configure recipe (or the web layer's CMake files) changed.
+    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake; } | sha256sum | cut -c1-16)
+    if [ ! -f "$B/build.ninja" ] || [ "$(cat "$B/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
+      configure
+      echo "$want" >"$B/.kicadweb-configure"
+    fi
+    ninja -C "$B" -j "$JOBS" ${KEEP_GOING:+-k 0} "$@" ;;
+  status)
+    find "$B" -name '*.a' -newer "$B/CMakeCache.txt" -printf '%TY-%Tm-%Td %TH:%TM  %s  %p\n' | sort ;;
+  *) die "usage: kicad.sh configure|build [targets]|status" ;;
+esac

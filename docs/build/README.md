@@ -1,0 +1,54 @@
+# Building the KiCad core for WebAssembly
+
+Design and rationale: [m0-recipe.md](m0-recipe.md). Progress and findings:
+[plans/prototype.md](../../plans/prototype.md).
+
+Everything runs in Docker on a Linux build host (we use `sentinel` through `rbuild`). Nothing
+needs to be installed on the host besides Docker, git, bash and curl. All outputs go to
+git-ignored `build/` and `.cache/` in the checkout.
+
+## Run it
+
+From the repo root, on the build host (prefix each with `rbuild --` from Windows):
+
+```bash
+bash scripts/docker-images.sh        # build/reuse the pinned toolchain images (emsdk, native)
+bash scripts/build-deps-wasm.sh      # wasm32 dependencies into build/wasm/sysroot
+bash scripts/build-kicad-wasm.sh configure
+bash scripts/build-kicad-wasm.sh build [target...]   # e.g. kimath core kicommon pcbcommon
+```
+
+Every step is safe to re-run. `build-deps-wasm.sh` skips dependencies whose recipe hasn't
+changed (stamps in `build/wasm/stamps/`); `FORCE=1 bash scripts/build-deps-wasm.sh cairo`
+rebuilds one. `KEEP_GOING=1` makes the KiCad build collect all errors (`ninja -k 0`).
+Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall times in
+`build/logs/timings.log`.
+
+## Pieces
+
+| Path | What |
+|---|---|
+| `kicad.lock` | Upstream KiCad commit our patches apply to |
+| `scripts/fetch-kicad.sh` | Fetches that commit into `build/src/kicad`, applies `patches/kicad/*.patch` on branch `web` (no-op when already applied) |
+| `patches/kicad/` | Our KiCad patch series (GPL, `git format-patch` files) |
+| `scripts/export-kicad-patches.sh` | Regenerates the series from a checkout's `web` branch (we edit in `upstream/kicad`) |
+| `docker/emsdk.Dockerfile` | emsdk 6.0.13 image (by digest) + autotools, meson, ninja, ccache, glslang |
+| `docker/native.Dockerfile` | Ubuntu 24.04 (by digest) with KiCad's build deps, for the native oracle |
+| `scripts/wasm/versions.sh` | Dependency versions, URLs and sha256 pins |
+| `scripts/wasm/flags.sh` | The one flag set every wasm object is built with |
+| `scripts/wasm/deps.sh` | Dependency recipes (runs inside the emsdk image) |
+| `scripts/wasm/kicad.sh` | KiCad CMake configure/build (runs inside the emsdk image) |
+| `web/cmake/` | Find-module overrides for libraries the web core doesn't have (OCC, ngspice, Fontconfig) |
+| `web/include/` | Stub headers those overrides point at |
+| `web/kiplatform/` | Browser/Node implementation of KiCad's kiplatform layer (GPL, KiCad-derived) |
+| `web/stubs/` | C stand-ins for libcurl, libgit2 and nng, built into the sysroot |
+
+## Editing the KiCad patches
+
+```bash
+cd upstream/kicad            # local clone at the kicad.lock commit, branch `web`
+# edit, then commit (one logical change per commit, clear message)
+cd ../.. && bash scripts/export-kicad-patches.sh
+```
+
+The next build run re-applies the series automatically.

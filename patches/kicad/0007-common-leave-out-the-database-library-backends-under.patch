@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:34:12 -0800
+Subject: [PATCH] common: leave out the database library backends under
+ KICAD_WEB_CORE
+
+Database symbol libraries are an eeschema feature, and their ODBC backend
+needs an ODBC driver manager (unixODBC or iODBC) that a browser does not
+have.  Under KICAD_WEB_CORE skip nanodbc and the database/* backend
+sources in the common library, and only touch the nanodbc target when it
+exists.
+
+This is KiCadWeb-specific and not meant for upstream.
+---
+ common/CMakeLists.txt     | 29 ++++++++++++++++++++++++-----
+ thirdparty/CMakeLists.txt |  4 +++-
+ 2 files changed, 27 insertions(+), 6 deletions(-)
+
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index 0f80c39f8028d44f713dc1227364da9566e25762..f2290a76351afb431ee4bf9c8a35b9b039e70f5b 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -1119,6 +1119,21 @@ if( WIN32 )
+     )
+ endif()
+ 
++if( KICAD_WEB_CORE )
++    # KiCadWeb: database symbol libraries (ODBC/SQLite backends) are an eeschema feature and
++    # need an ODBC driver manager, which a browser does not have.
++    list( REMOVE_ITEM COMMON_SRCS
++        database/access_engine_mutex.cpp
++        database/database_backend.cpp
++        database/database_connection.cpp
++        database/db_backend_support.cpp
++        database/db_worker_thread.cpp
++        database/odbc_backend.cpp
++        database/sqlite_backend.cpp
++        database/database_value.cpp
++    )
++endif()
++
+ list( APPEND COMMON_SRCS
+     api/api_handler_common.cpp
+     api/api_handler_editor.cpp
+@@ -1175,7 +1190,7 @@ target_link_libraries( common
+     compoundfilereader
+     Boost::headers
+     # Database support needs these two
+-    nanodbc # for now; maybe hoist out of common
++    $<$<NOT:$<BOOL:${KICAD_WEB_CORE}>>:nanodbc> # for now; maybe hoist out of common
+     ${KICAD_SQLITE3_TARGET}
+     Boost::locale
+     ${wxWidgets_LIBRARIES}
+@@ -1207,16 +1222,20 @@ target_include_directories( common
+ # text markup support
+ add_dependencies( common pegtl )
+ 
+-target_compile_definitions( nanodbc PUBLIC NANODBC_THROW_NO_SOURCE_LOCATION )
++if( TARGET nanodbc )
++    target_compile_definitions( nanodbc PUBLIC NANODBC_THROW_NO_SOURCE_LOCATION )
++endif()
+ 
+ target_include_directories( common PUBLIC
+     $<TARGET_PROPERTY:pegtl,INTERFACE_INCLUDE_DIRECTORIES>
+     $<TARGET_PROPERTY:magic_enum,INTERFACE_INCLUDE_DIRECTORIES>
+     )
+ 
+-target_include_directories( common SYSTEM PUBLIC
+-    $<TARGET_PROPERTY:nanodbc,INTERFACE_INCLUDE_DIRECTORIES>
+-    )
++if( TARGET nanodbc )
++    target_include_directories( common SYSTEM PUBLIC
++        $<TARGET_PROPERTY:nanodbc,INTERFACE_INCLUDE_DIRECTORIES>
++        )
++endif()
+ 
+ set( PCB_COMMON_SRCS
+     hash_eda.cpp
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+index 7661abfa154a1c89c1d33c7d14fe850748a180fb..53cc121872bbc6317061c029aa5d36093afed581 100644
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -67,7 +67,9 @@ add_subdirectory( libpopcnt )
+ add_subdirectory( magic_enum )
+ add_subdirectory( markdown2html )
+ add_subdirectory( nanoflann )
+-add_subdirectory( nanodbc )
++if( NOT KICAD_WEB_CORE )
++    add_subdirectory( nanodbc )     # database libraries (ODBC); not in the web core
++endif()
+ add_subdirectory( nanosvg )
+ add_subdirectory( rectpack2d )
+ add_subdirectory( rtree )

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:33:35 -0800
+Subject: [PATCH] thirdparty: skip the EMF/WMF libraries under KICAD_WEB_CORE
+
+libemf2svg and libwmf are used only by eeschema's OrCAD importer and pull
+in PNG and JPEG.  The headless PCB core does not build eeschema, so leave
+them out rather than cross-compiling two image libraries for nothing.
+
+This is KiCadWeb-specific and not meant for upstream.
+---
+ thirdparty/CMakeLists.txt | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+index dc923bb0d702a12ac14681e06c9637bccca73113..7661abfa154a1c89c1d33c7d14fe850748a180fb 100644
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -55,9 +55,15 @@ add_subdirectory( glad )
+ add_subdirectory( gzip-hpp )
+ add_subdirectory( lemon )
+ add_subdirectory( libcontext )
+-add_subdirectory( libemf2svg )
++
++# The EMF/WMF readers (and their PNG/JPEG dependencies) serve only eeschema's OrCAD import,
++# which the headless PCB core (KICAD_WEB_CORE) does not build.
++if( NOT KICAD_WEB_CORE )
++    add_subdirectory( libemf2svg )
++    add_subdirectory( libwmf )
++endif()
++
+ add_subdirectory( libpopcnt )
+-add_subdirectory( libwmf )
+ add_subdirectory( magic_enum )
+ add_subdirectory( markdown2html )
+ add_subdirectory( nanoflann )
