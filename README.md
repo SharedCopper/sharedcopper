@@ -22,7 +22,10 @@ Pre-prototype. See:
 |---|---|
 | `docs/` | Report and research notes |
 | `plans/` | Living plans |
-| `upstream/kicad` | Local clone of KiCad master (git-ignored; becomes our patched fork) |
+| `kicad.lock`, `patches/kicad/` | Pinned upstream KiCad commit and our patch series on it |
+| `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |
+| `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |
+| `upstream/kicad` | Local clone of KiCad master (git-ignored), where the patch series is edited |
 
 ## Licensing
 
