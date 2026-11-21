@@ -31,8 +31,8 @@ service users can rent, with the code released as AGPL.
 ### M0: headless core → WASM  ← current
 Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte-identical to
 `kicad-cli`'s output, run connectivity + DRC + zone fill, report timings and `.wasm` size.
-1. [ ] Build recipe: minimal target set (kimath, sexpr, model, pcb_io_kicad_sexpr, connectivity,
-       DRC, zone filler), dependency list, what to stub. Mine PCBJam's build scripts.
+1. [x] Build recipe: `docs/build/m0-recipe.md` (design only, nothing built yet; §7 = ordered
+       next actions, patch series P01–P11).
 2. [ ] Toolchain: emsdk (pinned version) where the build runs (WSL locally or sentinel).
 3. [ ] Dependencies built for wasm32: wxBase (non-GUI), Boost headers, protobuf, zstd, fmt,
        freetype/harfbuzz, Clipper2 (vendored), nlohmann (vendored).
@@ -49,7 +49,17 @@ edits; presence cursors; per-user undo.
 
 ## Findings / gotchas
 
-(none yet)
+- No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,
+  `marker_base.h`, `sharded_cache.h`) pull wx GUI headers; 96 engine-reachable files include
+  wx GUI headers directly. M0 links PCBJam's wx fork (wx 3.2.6, non-UTF-8 string mode to match
+  native) without calling it; upstream-wx `--disable-gui` + ~20 header refactors comes after.
+- PCBJam's model fixes are already upstream on master; we need only their build plumbing,
+  web kiplatform, a thread-priority guard and stubs (curl, libgit2, nng, fontconfig).
+- Toolchain pin: emsdk 6.0.13 (7.0.0's libc++ 23 breaks KiCad includes). Native Wasm EH,
+  pthreads with a prestarted pool, 4 MB thread stacks; module runs in Worker/Node only.
+- Oracle: master's file format differs from 10.x, so a native `kicad-cli` must be built from
+  the same commit (Ubuntu 24.04, matching FreeType/HarfBuzz/zstd).
+- Estimated local cost (4 jobs): 1.5–3 h deps+core, 2–3 h native oracle; sentinel ~4–5× faster.
 
 ## Progress log
 
