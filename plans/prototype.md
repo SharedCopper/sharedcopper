@@ -25,6 +25,11 @@ service users can rent, with the code released as AGPL.
 - Plugin target: KiCad 11 IPC API, plugins hosted server-side; no SWIG.
 - Server is a single self-hostable container (LAN or cloud); plugins co-located with it.
 - PCB first, schematic second (recommended; confirm).
+- Heavy jobs (full DRC, zone refill, ERC, exports, autoroute) are placeable local or remote
+  (user asked 2026-11-21). Jobs are pinned to (doc, seq); remote runs a native build of the
+  same core; a native "compute worker" can also run on the user's own machine. Interactive
+  work stays local. Design: report §3.4b. Native core-harness build is therefore a product
+  component, not just an M0 test oracle.
 
 ## Milestones
 
@@ -45,7 +50,8 @@ Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom
 
 ### M2: two-browser live editing
 Server (same core, native or WASM) with sequenced op log on COMMIT/KIID; move/delete/property
-edits; presence cursors; per-user undo.
+edits; presence cursors; per-user undo; first remote job (full DRC on the server's native core,
+results tagged with doc seq and shared with all collaborators).
 
 ## Findings / gotchas
 

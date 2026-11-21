@@ -142,6 +142,32 @@ Specific work items:
 - **Client hardware matters most** (cores for pthreads, a GPU for WebGPU).
 - **Deployment:** design the server as one self-hostable container that runs equally well on a LAN box or in a cloud region. LAN adds privacy and independence from an internet connection, not needed speed.
 
+### 3.4b Offloading heavy compute
+
+Heavy, non-interactive jobs can run locally (the WASM worker) or remotely. The design makes this cheap, because the server already holds the canonical document and runs the same core.
+
+- **Job model:**
+  - Each heavy operation is a job against a specific document version, *(doc id, sequence number)*.
+  - Examples: full DRC, zone refill, ERC, fab outputs, STEP/3D export, autorouting, simulation.
+  - Results come back tagged with that version. Apply them if still current. Otherwise show them as stale, or re-run only what changed.
+- **Placement policy:** *auto* by default, choosing from:
+  - estimated cost (item count, zone area, rule count);
+  - client capability (cores, whether threads are available; Safari without cross-origin isolation has none);
+  - battery and network.
+  - The user can override with "always local" or "always remote".
+- **Stays local:** anything interactive (online DRC while routing, the router, drag, connectivity updates). Network latency would hurt those, and they're already incremental.
+- **Remote is faster than "local but in the cloud".**
+  - Remote jobs run a **native** build of the same core: full SIMD, all cores, no 4 GB wasm32 limit.
+  - Expect several times faster than WASM on a laptop. Benchmark this in M0 with the native harness.
+  - Later, DRC can shard across machines by test provider.
+- **Shared results:**
+  - Zone fills and DRC markers are document-wide derived data, so one remote run serves every collaborator.
+  - Without that, each client would repeat the work.
+- **Bring-your-own compute:**
+  - The same native worker can run on a user's own strong desktop or LAN box and attach to their sessions.
+  - Useful for privacy (designs never leave their network) and for self-hosters.
+- **Parity:** native and WASM builds come from the same KiCad commit. The harness's native↔WASM↔`kicad-cli` comparison (M0) is what guarantees the same answer wherever a job runs.
+
 ### 3.5 Plugins and other extension points
 
 - **Tier 1, IPC-API plugins:** implement the KiCad 11 IPC API handlers over the shared document, and expose it over WebSocket.
