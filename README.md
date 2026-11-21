@@ -24,7 +24,8 @@ Pre-prototype. See:
 | `plans/` | Living plans |
 | `upstream/kicad` | Local clone of KiCad master (git-ignored; becomes our patched fork) |
 
-## Licensing (intended)
+## Licensing
 
-New code in this repository: AGPL-3.0-or-later (pending final decision). KiCad source stays
-under its own GPL-3.0-or-later license; KiCad libraries under CC-BY-SA 4.0.
+New code in this repository is licensed under the [GNU AGPL-3.0-or-later](LICENSE). KiCad
+source (and our patches to KiCad files) stays under KiCad's GPL-3.0-or-later; combining the two
+is permitted by section 13 of both licenses. KiCad libraries are CC-BY-SA 4.0.
