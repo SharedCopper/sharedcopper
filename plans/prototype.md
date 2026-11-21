@@ -74,11 +74,11 @@ results tagged with doc seq and shared with all collaborators).
 
 ## Open questions for the user
 
-1. Allow `rbuild` on sentinel for this repo? Emscripten output is platform-independent and
-   KiCad builds are 1–2 h; locally they compete for the 4-slot budget. *Recommend yes.*
-2. Confirm license: AGPL-3.0-or-later for our code (KiCad parts stay GPL-3.0+). *Recommend yes.*
-3. Public name ("X for KiCad").
-4. Remote: GitHub repo under `cinderblock`, public (free CI) or private (Actions off)?
+1. ~~Sentinel?~~ Yes (2026-11-21); skill updated. Docker works there without sudo.
+2. ~~License?~~ AGPL-3.0-or-later (2026-11-21); `LICENSE` committed.
+3. Public name ("X for KiCad"): brainstorming 2026-11-21. Create the public GitHub repo
+   under `cinderblock` once named (user approved public).
+4. ~~Remote?~~ Public GitHub under `cinderblock` (approved 2026-11-21), pending name.
 
 ## Things not to do
 
