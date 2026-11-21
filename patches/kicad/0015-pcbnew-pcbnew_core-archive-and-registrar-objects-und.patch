@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 15:08:59 -0800
+Subject: [PATCH] pcbnew: pcbnew_core archive and registrar objects under
+ KICAD_WEB_CORE
+
+For the KiCadWeb headless core, expose the pcbnew objects as a static
+archive (pcbnew_core), so a program links only what it uses, and build
+the sources that register themselves through static objects (the 31 DRC
+test providers and the board generators) as a separate OBJECT library
+(pcbnew_core_registrars) that programs link whole; an archive link would
+silently drop them.  The kiface module is built only on request.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index d19d8c57dcee4ebf5ad342663b33e3f8ed2c982f..c41d62b4aa58ca76304d03f956bbfad5b06760bb 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -778,6 +778,14 @@ if( KICAD_WEB_CORE )
+           toolbars_footprint_editor.cpp toolbars_footprint_viewer.cpp toolbars_footprint_wizard.cpp
+           toolbars_pcb_editor.cpp pcb_base_edit_frame.cpp pcb_edit_frame.cpp pcbnew_config.cpp
+           pcbnew_printout.cpp pcbnew_jobs_handler.cpp )
++
++    # Sources that register themselves through static objects (DRC test providers, board
++    # generators).  Nothing references them by name, so an archive link would drop them; they
++    # are built as an OBJECT library that consumers link whole.
++    set( PCBNEW_CORE_REGISTRAR_SRCS ${PCBNEW_SRCS} )
++    list( FILTER PCBNEW_CORE_REGISTRAR_SRCS INCLUDE REGEX
++          "^(drc/drc_test_provider_[a-z0-9_]+|generators/pcb_[a-z_]+)[.]cpp$" )
++    list( REMOVE_ITEM PCBNEW_SRCS ${PCBNEW_CORE_REGISTRAR_SRCS} )
+ endif()
+ 
+ #the main pcbnew program, in DSO form.
+@@ -824,10 +832,35 @@ target_link_libraries( pcbnew_kiface_objects
+         ${OCC_LIBRARIES}
+     )
+ 
++if( KICAD_WEB_CORE )
++    # The headless core as linkable pieces: an archive of the pcbnew objects (the linker keeps
++    # only what a program references) plus the self-registering objects, linked whole.
++    add_library( pcbnew_core STATIC $<TARGET_OBJECTS:pcbnew_kiface_objects> )
++    target_link_libraries( pcbnew_core INTERFACE common core nlohmann_json rectpack2d gzip-hpp
++                           nanoflann planegcs Boost::boost ZLIB::ZLIB )
++
++    add_library( pcbnew_core_registrars OBJECT ${PCBNEW_CORE_REGISTRAR_SRCS} )
++    target_link_libraries( pcbnew_core_registrars
++        PRIVATE common core nlohmann_json rectpack2d gzip-hpp nanoflann planegcs Boost::boost
++                ZLIB::ZLIB )
++
++    if( KICAD_USE_PCH )
++        target_precompile_headers( pcbnew_core_registrars REUSE_FROM pcbnew_kiface_objects )
++    endif()
++
++    # Generated headers (lexers) come from the main object library's build.
++    add_dependencies( pcbnew_core_registrars pcbnew_kiface_objects )
++endif()
++
+ add_library( pcbnew_kiface MODULE
+     pcbnew.cpp
+     )
+ 
++if( KICAD_WEB_CORE )
++    # The kiface module (the desktop editor's entry point) is likewise built only on request.
++    set_target_properties( pcbnew_kiface PROPERTIES EXCLUDE_FROM_ALL TRUE )
++endif()
++
+ set_target_properties( pcbnew_kiface PROPERTIES
+ #Decorate OUTPUT_NAME with PREFIX and SUFFIX, creating something like
+ #_pcbnew.so, _pcbnew.dll, or _pcbnew.kiface

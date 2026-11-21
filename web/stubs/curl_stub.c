@@ -1,9 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Stand-in for libcurl (kicad_curl/*: PCM, HTTP libraries, update check) in the wasm build.
 //
-// The browser core never uses this library, but KiCad's CMake requires it and some linked code
-// references it. This archive (built into build/wasm/sysroot/lib by scripts/wasm/deps.sh) lets
-// KiCad's find_package() succeed unchanged. Functions are added here as the link reports them;
-// each returns an error code, so nothing fails silently (docs/build/m0-recipe.md §3.1, R10).
+// The browser core makes no HTTP requests itself; the host page does. KiCad initialises curl at
+// startup (KICAD_CURL::Init), so global init succeeds, and the version string says what this is.
+// Built into build/wasm/sysroot/lib/libcurl.a by scripts/wasm/deps.sh. Functions are added as the
+// link reports them (docs/build/m0-recipe.md §3.1, R10).
 
-int kicadweb_curl_stub_present = 1;
+#include <curl/curl.h>
+
+CURLcode curl_global_init( long flags )
+{
+    (void) flags;
+    return CURLE_OK;
+}
+
+void curl_global_cleanup( void )
+{
+}
+
+char* curl_version( void )
+{
+    return (char*) "none (KiCad web core: no libcurl)";
+}

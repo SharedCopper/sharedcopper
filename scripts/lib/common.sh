@@ -52,6 +52,7 @@ in_image() {
     -u "$(id -u):$(id -g)" \
     -v "$ROOT:$ROOT" -w "$ROOT" \
     -e ROOT="$ROOT" -e JOBS="$JOBS" -e HOME="$CACHE/home" -e FORCE -e KEEP_GOING \
+    -e KICAD_CONFIG_HOME -e KICAD_WEB_FONT_DIRS -e LC_ALL -e TZ \
     -e CCACHE_DIR="$CACHE/ccache" -e CCACHE_MAXSIZE=30G \
     -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
     -e EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" \

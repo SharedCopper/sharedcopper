@@ -323,6 +323,15 @@ build_wx() {
   # (wx/generic/statusbr.h, wx/generic/listctrl.h, ...). Add the whole source header tree
   # without overwriting anything install put there.
   cp -rn "$s/include/wx/." "$SYSROOT/include/wx-3.2/wx/"
+  # The fork's configure adds `-sUSE_LIBPNG=1 -sUSE_ZLIB=1` (Emscripten ports) to the link flags
+  # wx-config reports. wx itself uses its builtin libpng (--with-libpng=builtin) and our zlib
+  # (-lz from the sysroot), and a port would be downloaded from GitHub at link time. Drop them.
+  sed -i -e 's/ *-sUSE_LIBPNG=1//g' -e 's/ *-sUSE_ZLIB=1//g' "$SYSROOT"/lib/wx/config/*
+  ! grep -l -- '-sUSE_' "$SYSROOT"/lib/wx/config/*
+  # The port's JavaScript side (functions its EM_ASM blocks call, e.g. the localStorage-backed
+  # wxConfig): programs link these with --pre-js, wx.js first.
+  install -D -m 644 "$s/build/wasm/wx.js" "$SYSROOT/share/wx-wasm/wx.js"
+  install -D -m 644 "$s/build/wasm/wx-dom.js" "$SYSROOT/share/wx-wasm/wx-dom.js"
   # wx installs host-suffixed archives (libwx_wasmu_core-3.2-wasm32-unknown-emscripten.a) but
   # wx-config --libs names them without the suffix (libwx_wasmu_core-3.2.a). Link the short names.
   local f

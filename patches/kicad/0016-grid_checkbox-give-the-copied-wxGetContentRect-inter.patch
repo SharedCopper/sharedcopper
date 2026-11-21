@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 15:15:25 -0800
+Subject: [PATCH] grid_checkbox: give the copied wxGetContentRect internal
+ linkage
+
+grid_checkbox.cpp carries a verbatim copy of wxWidgets' private
+wxGetContentRect() with external linkage.  Against a static wxWidgets build
+the link fails with "duplicate symbol: wxGetContentRect(wxSize, wxRect
+const&, int, int)" (defined in libcommon.a(grid_checkbox.cpp.o) and in
+libwx_*_core.a(corelib_grid.o)).  Make the copy static; it is only used in
+this file.
+
+Assisted-by: Claude Code
+---
+ common/widgets/grid_checkbox.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/common/widgets/grid_checkbox.cpp b/common/widgets/grid_checkbox.cpp
+index de447fcf665a707a3fd4dd28bf5f87fed928813d..1d1083250e78aa144a32c36759540f72152c0187 100644
+--- a/common/widgets/grid_checkbox.cpp
++++ b/common/widgets/grid_checkbox.cpp
+@@ -32,7 +32,8 @@
+ // the space between the cell edge and the checkbox mark
+ const int GRID_CELL_CHECKBOX_MARGIN = 2;
+ 
+-wxRect
++// Internal linkage: wxWidgets defines the same function, and a static wx build links both.
++static wxRect
+ wxGetContentRect(wxSize contentSize,
+                  const wxRect& cellRect,
+                  int hAlign,

@@ -11,4 +11,11 @@ mkdir -p "$LOGS"
 set +e
 timed "kicad-$action${2:+-$2}" in_image emsdk bash scripts/wasm/kicad.sh "$@" 2>&1 | tee "$LOGS/kicad-$action.log"
 status=${PIPESTATUS[0]}
+
+# The build must never reach the network (an Emscripten port download means a stray -sUSE_*).
+if grep -q "retrieving port" "$LOGS/kicad-$action.log"; then
+  echo "error: the build downloaded an Emscripten port:" >&2
+  grep "retrieving port" "$LOGS/kicad-$action.log" >&2
+  exit 1
+fi
 exit "$status"

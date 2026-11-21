@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# KiCadWeb core harness. Added to KiCad's build with
+#   -DKICAD_WEB_CORE=ON -DKICAD_EXTRA_SUBDIRS=<KiCadWeb>/core-harness
+# Builds natively (oracle comparison) and with Emscripten:
+#   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
+#   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
+
+add_compile_definitions( PCBNEW )
+
+set( KICADWEB_HARNESS_LIBS
+    pcbnew_core
+    connectivity
+    pcbcommon
+    pnsrouter
+    common
+    gal
+    kicommon
+    kiplatform
+    core
+    kimath
+    markdown_lib
+    ${PCBNEW_IO_LIBRARIES}
+    ${wxWidgets_LIBRARIES}
+    Boost::headers
+    )
+
+add_library( core_harness_common STATIC
+    src/harness.cpp
+    src/headless_app.cpp
+    ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
+    )
+
+target_include_directories( core_harness_common PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/pcbnew
+    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/3d-viewer
+    ${CMAKE_BINARY_DIR}
+    )
+
+target_link_libraries( core_harness_common PUBLIC ${KICADWEB_HARNESS_LIBS} )
+
+if( EMSCRIPTEN )
+    # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in
+    # web/stubs/GLU_stub.c, the browser has none). Both live in the sysroot.
+    find_library( KICADWEB_PNG_LIBRARY NAMES png16 png REQUIRED )
+    find_library( KICADWEB_GLU_LIBRARY NAMES GLU REQUIRED )
+    target_link_libraries( core_harness_common PUBLIC ${KICADWEB_PNG_LIBRARY} ${KICADWEB_GLU_LIBRARY} )
+endif()
+
+# The registrar objects must be linked by each executable directly (object libraries only reach
+# the target that links them), so the self-registering DRC providers and generators are kept.
+add_executable( core-harness src/cli_main.cpp )
+target_link_libraries( core-harness PRIVATE core_harness_common pcbnew_core_registrars )
+
+if( EMSCRIPTEN )
+    # wx's WebAssembly port calls JavaScript helpers from EM_ASM blocks; they ship as pre-js files.
+    find_file( KICADWEB_WX_JS wx.js PATH_SUFFIXES share/wx-wasm REQUIRED )
+    find_file( KICADWEB_WX_DOM_JS wx-dom.js PATH_SUFFIXES share/wx-wasm REQUIRED )
+
+    set( KICADWEB_LINK_COMMON
+        # SHELL: keeps CMake from de-duplicating the repeated --pre-js flag.
+        "SHELL:--pre-js ${KICADWEB_WX_JS}" "SHELL:--pre-js ${KICADWEB_WX_DOM_JS}"
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB
+        -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB
+        "-sPTHREAD_POOL_SIZE=(globalThis.navigator?.hardwareConcurrency??4)+4"
+        -sPTHREAD_POOL_SIZE_STRICT=2
+        -sMALLOC=mimalloc
+        --emit-symbol-map
+        -Wl,--error-limit=0
+        )
+
+    target_link_options( core-harness PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1
+        )
+    # Plain .js: a .mjs output would be a module factory that never runs main().
+
+    add_executable( kicad-web-core src/embind.cpp )
+    target_link_libraries( kicad-web-core PRIVATE core_harness_common pcbnew_core_registrars )
+    target_link_options( kicad-web-core PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        )
+    set_target_properties( kicad-web-core PROPERTIES SUFFIX ".mjs" )
+endif()

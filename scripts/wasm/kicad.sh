@@ -38,6 +38,7 @@ configure() {
     "${launcher[@]}" \
     -DKICAD_WEB_CORE=ON \
     -DKICAD_WEB_LAYER="$ROOT/web" \
+    -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness" \
     -DCMAKE_MODULE_PATH="$ROOT/web/cmake" \
     -DCMAKE_PROJECT_INCLUDE="$ROOT/web/cmake/WebCoreProject.cmake" \
     -DCMAKE_PREFIX_PATH="$SYSROOT" \
@@ -66,7 +67,7 @@ case ${1:-build} in
   build)
     shift || true
     # Re-run CMake when the configure recipe (or the web layer's CMake files) changed.
-    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake; } | sha256sum | cut -c1-16)
+    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake "$ROOT"/core-harness/CMakeLists.txt; } | sha256sum | cut -c1-16)
     if [ ! -f "$B/build.ninja" ] || [ "$(cat "$B/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
       configure
       echo "$want" >"$B/.kicadweb-configure"

@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 15:17:20 -0800
+Subject: [PATCH] Headless core link: generator dialogs, KICAD_WEB_CORE define,
+ frame-type assert
+
+Linking a program against pcbnew_core and the whole-linked generators left
+references that only the editor normally satisfies:
+- the generators' property dialogs (microvia stack, tuning pattern, via
+  stitch) are referenced from the generator vtables: keep those six
+  sources in the headless source set;
+- getEditFrame<T>()'s debug wxASSERT does a dynamic_cast to the frame type,
+  which needs typeinfo for PCB_EDIT_FRAME and PCB_BASE_EDIT_FRAME (from
+  zone_filler_tool.cpp): skip that assert under KICAD_WEB_CORE, as is
+  already done for QA_TEST.
+KICAD_WEB_CORE is now also a compile definition when the option is on.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ CMakeLists.txt           |  4 ++++
+ include/tool/tool_base.h |  4 +++-
+ pcbnew/CMakeLists.txt    | 11 +++++++++++
+ 3 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0532f50b00784147e9200168b40734fd077d07e4..9bee8b5e316f410169eb2cd00d017376cde117e6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -142,6 +142,10 @@ if( KICAD_WEB_CORE AND NOT IS_DIRECTORY "${KICAD_WEB_LAYER}" )
+     message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the KiCadWeb web/ directory" )
+ endif()
+ 
++if( KICAD_WEB_CORE )
++    add_compile_definitions( KICAD_WEB_CORE )
++endif()
++
+ cmake_dependent_option( KICAD_BUILD_NATIVE_MODEL_PREVIEW
+     "Build native operating-system 3D model preview components"
+     OFF "MINGW"
+diff --git a/include/tool/tool_base.h b/include/tool/tool_base.h
+index 0c3c439b7c9a57b6e539256ffed25db06237b491..ce6a9e229c58a5ba36bfe637fc4a706699dd6242 100644
+--- a/include/tool/tool_base.h
++++ b/include/tool/tool_base.h
+@@ -181,7 +181,9 @@ protected:
+     template <typename T>
+     T* getEditFrame() const
+     {
+-#if !defined( QA_TEST )   // Dynamic casts give the linker a seizure in the test framework
++// Dynamic casts give the linker a seizure in the test framework, and in the headless web core,
++// which links no editor frames.
++#if !defined( QA_TEST ) && !defined( KICAD_WEB_CORE )
+         wxASSERT( dynamic_cast<T*>( getToolHolderInternal() ) );
+ #endif
+ 
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index c41d62b4aa58ca76304d03f956bbfad5b06760bb..ce6eff799b3b5c40ddbc6959da6e4fcfe189c53a 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -766,8 +766,19 @@ if( KICAD_WEB_CORE )
+     # navlib).  tools/ and generators/ stay: zone fill and DRC run through them, and the
+     # final link keeps only what the core references.  Adapted from PCBJam's pcb converter
+     # diet (github.com/PCBJam/kicad-source-mirror, pcbnew/CMakeLists.txt).
++    # The board generators' property dialogs stay: generator classes reference them from their
++    # vtables, and the generators are linked whole (see pcbnew_core_registrars below).
++    set( PCBNEW_GENERATOR_DIALOGS
++         dialogs/dialog_microvia_stack.cpp dialogs/dialog_microvia_stack_base.cpp
++         dialogs/dialog_tuning_pattern_properties.cpp
++         dialogs/dialog_tuning_pattern_properties_base.cpp
++         dialogs/dialog_via_stitch_properties.cpp dialogs/dialog_via_stitch_properties_base.cpp
++         # the via stitch dialog embeds the via properties dialog
++         dialogs/dialog_track_via_properties.cpp dialogs/dialog_track_via_properties_base.cpp
++         widgets/via_cross_section_geometry.cpp widgets/via_cross_section_preview.cpp )
+     list( FILTER PCBNEW_SRCS EXCLUDE REGEX
+           "^(dialogs|widgets|autorouter|microwave|import_gfx|zone_manager|specctra_import_export|git|navlib|footprint_wizard|diff_merge|drc/rule_editor|exporters/step|exporters/u3d)/" )
++    list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
+     list( FILTER PCBNEW_SRCS EXCLUDE REGEX "^api/api_handler" )
+     list( REMOVE_ITEM PCBNEW_SRCS
+           cross-probing.cpp files.cpp initpcb.cpp load_select_footprint.cpp
