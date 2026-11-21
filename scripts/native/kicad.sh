@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Native (Ubuntu 24.04) builds from the pinned KiCad commit. Runs INSIDE the kicadweb-native image
+# (scripts/build-native.sh starts it).
+#
+#   kicad.sh oracle    full KiCad from the PRISTINE commit, installed to build/native/oracle-install
+#                      (provides kicad-cli, the reference for byte comparisons)
+#   kicad.sh harness   KICAD_WEB_CORE=ON + core-harness from the PATCHED tree, native, to compare
+#                      the wasm build against the same code compiled natively
+set -euo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+
+N=$BUILD/native
+mkdir -p "$N"
+
+common_flags=(
+  -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+  -DKICAD_BUILD_QA_TESTS=OFF -DKICAD_BUILD_I18N=OFF -DKICAD_USE_SENTRY=OFF
+  -DKICAD_UPDATE_CHECK=OFF -DKICAD_INSTALL_DEMOS=OFF -DKICAD_USE_PCH=ON
+)
+
+case ${1:-} in
+  oracle)
+    src=$BUILD/src/kicad-pristine
+    b=$N/oracle
+    [ -f "$b/build.ninja" ] ||
+      cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$N/oracle-install"
+    ninja -C "$b" -j "$JOBS"
+    ninja -C "$b" install >/dev/null
+    "$N/oracle-install/bin/kicad-cli" version ;;
+  harness)
+    src=$BUILD/src/kicad
+    b=$N/core
+    want=$(cat "$ROOT/core-harness/CMakeLists.txt" | sha256sum | cut -c1-16)
+    if [ ! -f "$b/build.ninja" ] || [ "$(cat "$b/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
+      cmake -S "$src" -B "$b" "${common_flags[@]}" -DKICAD_WEB_CORE=ON \
+        -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness"
+      echo "$want" >"$b/.kicadweb-configure"
+    fi
+    ninja -C "$b" -j "$JOBS" core-harness ;;
+  *) die "usage: kicad.sh oracle|harness" ;;
+esac

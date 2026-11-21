@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Native builds in the kicadweb-native image (Ubuntu 24.04):
+#   scripts/build-native.sh oracle     kicad-cli from the pristine pinned commit (~30-40 min cold)
+#   scripts/build-native.sh harness    core-harness, natively, from the patched tree
+# Logs: build/logs/native-<what>.log.
+set -euo pipefail
+. "$(dirname "$0")/lib/common.sh"
+
+what=${1:?oracle|harness}
+case $what in
+  oracle) KICAD_NO_PATCHES=1 bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-pristine" ;;
+  harness) bash "$ROOT/scripts/fetch-kicad.sh" ;;
+esac
+mkdir -p "$LOGS"
+set +e
+timed "native-$what" in_image native bash scripts/native/kicad.sh "$what" 2>&1 | tee "$LOGS/native-$what.log"
+exit "${PIPESTATUS[0]}"

@@ -7,6 +7,7 @@
 # to kicad.lock or a patch resets the branch to the pinned commit and re-applies the series.
 #
 #   scripts/fetch-kicad.sh [dest]        (default dest: build/src/kicad)
+#   KICAD_NO_PATCHES=1 scripts/fetch-kicad.sh build/src/kicad-pristine
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=../kicad.lock
@@ -16,6 +17,8 @@ SRC=${1:-$BUILD/src/kicad}
 shopt -s nullglob
 patches=("$ROOT"/patches/kicad/*.patch)
 shopt -u nullglob
+# KICAD_NO_PATCHES=1: the pristine upstream commit (the native kicad-cli oracle is built from it).
+[ -z "${KICAD_NO_PATCHES:-}" ] || patches=()
 
 want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
 stamp=$SRC/.git/kicadweb-series
