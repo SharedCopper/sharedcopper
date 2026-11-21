@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:43:37 -0800
+Subject: [PATCH] Build fixes for Emscripten: kiway library path variable and
+ GLAD vs GLES2
+
+kiway.h has no LIB_ENV_VAR for Emscripten and stops with "Platform
+support missing"; nothing is loaded dynamically there, so use the Unix
+name.
+
+kiglad.h: with wx's WebAssembly port, <wx/glcanvas.h> includes
+Emscripten's <GLES2/gl2.h> after GLAD, and its prototypes collide with
+GLAD's macros ("redefinition of 'glad_glClear' as different kind of
+symbol").  GLAD already declares everything, so mark GLES2 as included.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ include/kicad_gl/kiglad.h | 8 ++++++++
+ include/kiway.h           | 3 +++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/include/kicad_gl/kiglad.h b/include/kicad_gl/kiglad.h
+index 1c2a510accbda307ff9089e7bc2e1e35372cd992..a54811851be55f8898c4712a3320d876f7559054 100644
+--- a/include/kicad_gl/kiglad.h
++++ b/include/kicad_gl/kiglad.h
+@@ -59,4 +59,12 @@
+ 
+ #include <glad/gl.h>
+ 
++#if defined( __EMSCRIPTEN__ )
++// GLAD declares glad_* pointers and #defines the GL entry points onto them.  wx's WebAssembly
++// port includes Emscripten's <GLES2/gl2.h> from <wx/glcanvas.h>, whose prototypes then expand
++// to those same names and clash.  GLAD has already declared every type and entry point, so
++// mark the GLES2 header as included.
++#define __gles2_gl2_h_ 1
++#endif
++
+ #endif  // KIGLAD_H_
+diff --git a/include/kiway.h b/include/kiway.h
+index 3d8f8e6658a731164d179e935ef2d43c53d4e654..b7928a1bc8f5941d9eb5cf91947e62e4b11f8463 100644
+--- a/include/kiway.h
++++ b/include/kiway.h
+@@ -119,6 +119,9 @@ class KICAD_API_SERVER;
+  #define LIB_ENV_VAR    wxT( "DYLD_LIBRARY_PATH" )
+ #elif defined(_WIN32)
+  #define LIB_ENV_VAR    wxT( "PATH" )
++#elif defined(__EMSCRIPTEN__)
++ // Nothing is loaded dynamically in a WebAssembly build; keep the Unix name.
++ #define LIB_ENV_VAR    wxT( "LD_LIBRARY_PATH" )
+ #else
+  #error Platform support missing
+ #endif

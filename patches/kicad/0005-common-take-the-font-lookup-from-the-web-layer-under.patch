@@ -10,6 +10,8 @@ compiles the KiCadWeb layer's implementation of the FONTCONFIG interface
 font/fontconfig.cpp.
 
 This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
 ---
  common/CMakeLists.txt | 7 +++++++
  1 file changed, 7 insertions(+)

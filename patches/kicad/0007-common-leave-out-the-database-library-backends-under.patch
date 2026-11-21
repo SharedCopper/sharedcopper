@@ -11,6 +11,8 @@ sources in the common library, and only touch the nanodbc target when it
 exists.
 
 This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
 ---
  common/CMakeLists.txt     | 29 ++++++++++++++++++++++++-----
  thirdparty/CMakeLists.txt |  4 +++-

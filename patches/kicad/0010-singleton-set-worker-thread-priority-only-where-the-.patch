@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:44:53 -0800
+Subject: [PATCH] singleton: set worker thread priority only where the thread
+ pool supports it
+
+bs_thread_pool.hpp provides BS::this_thread::set_os_thread_priority only
+when BS_THREAD_POOL_NATIVE_EXTENSIONS survives its platform check (Windows,
+Linux, macOS) and undefines the macro elsewhere, so the call fails to
+compile on any other platform (seen with Emscripten: "no member named
+'os_thread_priority' in namespace 'BS'").  Guard the call with the same
+macro; behaviour on the supported platforms is unchanged.
+
+Assisted-by: Claude Code
+---
+ common/singleton.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/common/singleton.cpp b/common/singleton.cpp
+index a23aa5783a682e1d8556fb356690db7b8e06e0cb..6f65181fceae3b2c385a6065d8eb9bca1739772c 100644
+--- a/common/singleton.cpp
++++ b/common/singleton.cpp
+@@ -67,9 +67,13 @@ void KICAD_SINGLETON::Init()
+     m_ThreadPool = new BS::priority_thread_pool( num_threads,
+                                                  []
+                                                  {
+-                                                     // Reduce worker threadpriority to reduce lag in main (UI) thread
++                                                     // Reduce worker threadpriority to reduce lag in main (UI) thread.
++                                                     // bs_thread_pool.hpp undefines the native extensions on
++                                                     // platforms it has no OS priority API for.
++#ifdef BS_THREAD_POOL_NATIVE_EXTENSIONS
+                                                      BS::this_thread::set_os_thread_priority(
+                                                              BS::os_thread_priority::below_normal );
++#endif
+                                                  } );
+ 
+     m_GLContextManager = new GL_CONTEXT_MANAGER();

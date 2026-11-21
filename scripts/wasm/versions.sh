@@ -7,6 +7,11 @@ ZLIB_VERSION=1.3.1
 ZLIB_URL="https://zlib.net/fossils/zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
 ZLIB_SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 
+# TOFU. Noble ships libpng 1.6.43 (cairo's PNG surface: common/plotters/PNG_plotter.cpp).
+LIBPNG_VERSION=1.6.43
+LIBPNG_URL="https://download.sourceforge.net/libpng/libpng-1.6.43.tar.xz https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.43.tar.gz"
+LIBPNG_SHA256=6a5ca0652392a2d7c9db2ae5b40210843c0bbc081cbd410825ab00cc59f14a6c
+
 ZSTD_VERSION=1.5.5
 ZSTD_URL=https://github.com/facebook/zstd/releases/download/v1.5.5/zstd-1.5.5.tar.gz
 ZSTD_SHA256=9c4396cc829cfae319a6e2615202e82aad41372073482fce286fac78646d3ee4

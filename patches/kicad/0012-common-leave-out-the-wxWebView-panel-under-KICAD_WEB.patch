@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:45:53 -0800
+Subject: [PATCH] common: leave out the wxWebView panel under KICAD_WEB_CORE
+
+The WebAssembly wx build has no wxWebView ("unknown type name
+'wxWebView'"), and the panel only hosts help, PCM and sign-in pages in the
+desktop UI.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ common/CMakeLists.txt | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index f2290a76351afb431ee4bf9c8a35b9b039e70f5b..492613ae798768b4b75478caf3e7b0cd9f5c9c3d 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -1132,6 +1132,9 @@ if( KICAD_WEB_CORE )
+         database/sqlite_backend.cpp
+         database/database_value.cpp
+     )
++
++    # wxWebView (help, PCM and sign-in pages) is not built into the WebAssembly wx port.
++    list( REMOVE_ITEM COMMON_SRCS widgets/webview_panel.cpp )
+ endif()
+ 
+ list( APPEND COMMON_SRCS

@@ -9,6 +9,8 @@ Emscripten's toolchain sets UNIX, so the raw `UNIX AND NOT APPLE` and
 GTK/X11/Wayland app names, libsecret, Poppler, GLX/EGL loaders) into a
 WebAssembly build.  Define UNIX_NOT_APPLE as false there and use it at every
 such site, so one flag decides.  Behaviour on Linux and the BSDs is unchanged.
+
+Assisted-by: Claude Code
 ---
  CMakeLists.txt                 | 9 +++++----
  common/CMakeLists.txt          | 6 +++---

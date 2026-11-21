@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:38:46 -0800
+Subject: [PATCH] libcontext: add an Emscripten backend that refuses to switch
+ stacks
+
+WebAssembly has no machine stack that user code can switch, so none of
+the assembly backends apply and libcontext.h left LIBCONTEXT_CALL_CONVENTION
+undefined.  Add an Emscripten platform whose make_fcontext and
+jump_fcontext print what happened and abort.  The headless core never
+starts a tool coroutine; a JSPI-based backend can replace this when the
+interactive tools run in the browser.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ thirdparty/libcontext/libcontext.cpp | 28 ++++++++++++++++++++++++++++
+ thirdparty/libcontext/libcontext.h   |  4 ++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/thirdparty/libcontext/libcontext.cpp b/thirdparty/libcontext/libcontext.cpp
+index 51d9a706e85a02de8102ab8cf42b6f37e92f0675..aed146e5de571c8ac4d07ef2e57fc79a741e0999 100644
+--- a/thirdparty/libcontext/libcontext.cpp
++++ b/thirdparty/libcontext/libcontext.cpp
+@@ -1569,6 +1569,34 @@ __asm (
+ #endif
+ 
+ 
++#if defined(LIBCONTEXT_PLATFORM_emscripten_wasm32)
++/*
++ * WebAssembly (Emscripten): stack switching needs either JSPI or Asyncify, which this build
++ * does not use yet.  Nothing in the headless core starts a tool coroutine, so creating or
++ * switching a context is a hard error that names itself instead of corrupting memory.
++ */
++namespace libcontext
++{
++extern "C" {
++
++intptr_t LIBCONTEXT_CALL_CONVENTION jump_fcontext( fcontext_t* ofc, fcontext_t nfc, intptr_t vp,
++                                                   bool preserve_fpu )
++{
++    fputs( "libcontext: jump_fcontext is not supported on WebAssembly yet\n", stderr );
++    abort();
++}
++
++fcontext_t LIBCONTEXT_CALL_CONVENTION make_fcontext( void* sp, size_t size, void ( *fn )( intptr_t ) )
++{
++    fputs( "libcontext: make_fcontext is not supported on WebAssembly yet\n", stderr );
++    abort();
++}
++
++} // extern "C"
++} // namespace libcontext
++#endif
++
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+diff --git a/thirdparty/libcontext/libcontext.h b/thirdparty/libcontext/libcontext.h
+index 20a1f2a3663c26306a0ab4830678902b3100d5b7..0441d74094fcc1ed51da3fb05f393cca27c3c815 100644
+--- a/thirdparty/libcontext/libcontext.h
++++ b/thirdparty/libcontext/libcontext.h
+@@ -62,6 +62,10 @@
+         #endif
+     #endif
+ 
++    #elif defined(__EMSCRIPTEN__)
++        // WebAssembly has no addressable machine stack to switch; see libcontext.cpp.
++        #define LIBCONTEXT_PLATFORM_emscripten_wasm32
++        #define LIBCONTEXT_CALL_CONVENTION
+     #elif defined(__MINGW32__) || defined(__MINGW64__)
+     #if defined(__x86_64__)
+         #define LIBCONTEXT_COMPILER_gcc

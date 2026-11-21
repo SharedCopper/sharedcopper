@@ -8,6 +8,8 @@ in PNG and JPEG.  The headless PCB core does not build eeschema, so leave
 them out rather than cross-compiling two image libraries for nothing.
 
 This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
 ---
  thirdparty/CMakeLists.txt | 10 ++++++++--
  1 file changed, 8 insertions(+), 2 deletions(-)

@@ -23,7 +23,7 @@ mkdir -p "$SYSROOT"/{include,lib/pkgconfig,share} "$OBJ" "$STAMPS" "$SRCS" "$HOS
 export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
 unset PKG_CONFIG_PATH
 
-ALL=(zlib zstd protobuf boost freetype harfbuzz pixman cairo glm curl_headers libgit2_headers
+ALL=(zlib libpng zstd protobuf boost freetype harfbuzz pixman cairo glm curl_headers libgit2_headers
      nng_headers sqlite webstubs wx)
 
 # --- helpers -------------------------------------------------------------------------------
@@ -143,6 +143,12 @@ build_zlib() {
      emmake make -j "$JOBS" libz.a && emmake make install)
 }
 
+build_libpng() {
+  unpack LIBPNG "$SRCS/libpng"
+  em_cmake libpng "$SRCS/libpng" -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF \
+    -DPNG_EXECUTABLES=OFF -DPNG_TOOLS=OFF -DZLIB_ROOT="$SYSROOT"
+}
+
 build_zstd() {
   unpack ZSTD "$SRCS/zstd"
   em_cmake zstd "$SRCS/zstd/build/cmake" -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_SHARED=OFF \
@@ -158,6 +164,10 @@ build_protobuf() {
     -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_WITH_ZLIB=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   cmake --build "$HOST/protobuf" -j "$JOBS" --target protoc
   cp "$HOST/protobuf/protoc" "$HOST/bin/protoc"
+  # protoc finds the well-known types (google/protobuf/any.proto, ...) in <bin>/../include.
+  rm -rf "$HOST/include/google/protobuf"
+  (cd "$s/src" && find google/protobuf -name '*.proto' ! -name '*test*' ! -path '*/compiler/*' \
+     -exec install -D -m 644 {} "$HOST/include/{}" \;)
   em_cmake protobuf "$s" -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_PROTOC_BINARIES=OFF \
     -Dprotobuf_BUILD_LIBPROTOC=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF -Dprotobuf_WITH_ZLIB=OFF
 }
@@ -215,7 +225,7 @@ build_cairo() {
   rm -rf "$OBJ/cairo"
   meson setup "$OBJ/cairo" "$SRCS/cairo" --cross-file "$cross" --prefix="$SYSROOT" \
     --libdir=lib --buildtype=release --wrap-mode=nodownload \
-    -Dfontconfig=disabled -Dfreetype=enabled -Dglib=disabled -Dpng=disabled -Dxlib=disabled \
+    -Dfontconfig=disabled -Dfreetype=enabled -Dglib=disabled -Dpng=enabled -Dxlib=disabled \
     -Dxcb=disabled -Dquartz=disabled -Dtee=disabled -Dzlib=enabled -Dtests=disabled \
     -Dspectre=disabled -Dsymbol-lookup=disabled -Dgtk_doc=false
   # Only the libraries: cairo's utility programs don't link under Emscripten (PCBJam
@@ -267,7 +277,7 @@ build_webstubs() {
   rm -rf "$o"; mkdir -p "$o"
   for f in "$ROOT"/web/stubs/*_stub.c; do
     n=$(basename "$f" _stub.c)
-    emcc $EMFLAGS -I"$SYSROOT/include" -c "$f" -o "$o/$n.o"
+    emcc $EMFLAGS -I"$ROOT/web/include" -I"$SYSROOT/include" -c "$f" -o "$o/$n.o"
     rm -f "$SYSROOT/lib/lib$n.a"
     emar rcs "$SYSROOT/lib/lib$n.a" "$o/$n.o"
   done
@@ -309,6 +319,10 @@ build_wx() {
   emmake make -C "$o/3rdparty/pcre" -j "$JOBS"
   emmake make -C "$o" -j "$JOBS" || emmake make -C "$o" -j1
   emmake make -C "$o" install
+  # The fork's install rules leave out headers the wasm toolkit's public headers include
+  # (wx/generic/statusbr.h, wx/generic/listctrl.h, ...). Add the whole source header tree
+  # without overwriting anything install put there.
+  cp -rn "$s/include/wx/." "$SYSROOT/include/wx-3.2/wx/"
   # wx installs host-suffixed archives (libwx_wasmu_core-3.2-wasm32-unknown-emscripten.a) but
   # wx-config --libs names them without the suffix (libwx_wasmu_core-3.2.a). Link the short names.
   local f
@@ -329,7 +343,7 @@ recipe_hash() {
   v=$(echo "${n%%_*}" | tr a-z A-Z)
   { declare -f "build_$n"; declare -f em_cmake meson_cross unpack; echo "$EMFLAGS $EM_LDFLAGS $EMSDK_VERSION";
     set | grep -E "^${v}_(VERSION|SHA256|COMMIT)=" || true
-    if [ "$n" = webstubs ]; then cat "$ROOT"/web/stubs/*; fi
+    if [ "$n" = webstubs ]; then cat "$ROOT"/web/stubs/* "$ROOT"/web/include/fontconfig/fontconfig.h; fi
     if [ "$n" = wx ]; then cat "$ROOT/scripts/wasm/config-shell.sh"; fi
   } | sha256sum | cut -c1-16
 }

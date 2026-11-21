@@ -9,6 +9,8 @@ command line, so a cross build cannot supply its own Find modules (for
 example ones pointing at a sysroot) without patching the top-level file.
 Appending keeps KiCad's modules as the fallback and lets caller-provided
 modules take precedence.
+
+Assisted-by: Claude Code
 ---
  CMakeLists.txt | 5 +++--
  1 file changed, 3 insertions(+), 2 deletions(-)

@@ -11,6 +11,8 @@ the out-of-tree KiCadWeb platform layer (KICAD_WEB_LAYER) instead of the
 desktop implementations.
 
 This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
 ---
  CMakeLists.txt                 |  2 +-
  libs/kiplatform/CMakeLists.txt | 21 +++++++++++++++++++++

@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:44:53 -0800
+Subject: [PATCH] gl_utils: no GLX/EGL loader on Emscripten
+
+Emscripten defines __unix__, so gl_utils.cpp pulled in GLAD's GLX loader
+and compiled the GLX swap-interval path, which needs X11 ("no member named
+'GetGLXVersion' in 'wxGLCanvas'", "use of undeclared identifier
+'wxGetX11Display'").  Exclude Emscripten from the Unix branch, as PCBJam's
+port does.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ common/kicad_gl/gl_utils.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/common/kicad_gl/gl_utils.cpp b/common/kicad_gl/gl_utils.cpp
+index 1c06e86e02bc88980ceee88e346e43f9d12c4b30..48913ce9f83d754c18cb0842192d87ce1d5c86e2 100644
+--- a/common/kicad_gl/gl_utils.cpp
++++ b/common/kicad_gl/gl_utils.cpp
+@@ -20,7 +20,8 @@
+ #include <wx/platform.h>
+ #include <wx/version.h>
+ 
+-#if ( defined( __unix__ ) and not defined( __APPLE__ ) )
++// Emscripten defines __unix__ but has neither GLX nor EGL; GL comes from the browser.
++#if ( defined( __unix__ ) and not defined( __APPLE__ ) and not defined( __EMSCRIPTEN__ ) )
+     #if wxHAS_EGL or wxHAS_GLX
+         #if wxHAS_EGL
+             #include <glad/egl.h>
