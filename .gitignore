@@ -1,0 +1,8 @@
+# Reference / working clones of upstream KiCad (separate git repos)
+/upstream/
+
+# Build outputs
+/build/
+/out/
+*.wasm
+node_modules/
