@@ -1,0 +1,6 @@
+# Upstream KiCad commit that patches/kicad/*.patch apply to.
+# scripts/fetch-kicad.sh reads this file (shell syntax: KEY=value, no spaces).
+KICAD_REPO=https://gitlab.com/kicad/code/kicad.git
+KICAD_COMMIT=4cf939778df04d2b747bb2c4714fc5014a7565c7
+# Committer date, for humans: 2026-11-21 5:56 AM PST (13:56Z)
+KICAD_COMMIT_DATE=2026-11-21T13:56:50Z

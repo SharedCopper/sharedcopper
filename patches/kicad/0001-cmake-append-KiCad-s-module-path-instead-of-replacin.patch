@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:18:45 -0800
+Subject: [PATCH] cmake: append KiCad's module path instead of replacing
+ CMAKE_MODULE_PATH
+
+Setting CMAKE_MODULE_PATH outright discards any module path given on the
+command line, so a cross build cannot supply its own Find modules (for
+example ones pointing at a sysroot) without patching the top-level file.
+Appending keeps KiCad's modules as the fallback and lets caller-provided
+modules take precedence.
+---
+ CMakeLists.txt | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2dadbf15bd4ede006a9df3d6a538b216c2f382d9..10391384ff3e23c82f6165b466a0acf3006b0d4c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -53,9 +53,10 @@ include( CheckCXXCompilerFlag )
+ # Output compile_commands.json for various LSP and other users
+ set( CMAKE_EXPORT_COMPILE_COMMANDS ON )
+ 
+-# Path to KiCad's CMake modules.
++# Path to KiCad's CMake modules.  Append rather than replace, so modules a packager passes in
++# CMAKE_MODULE_PATH (for example cross-compilation Find-module overrides) are searched first.
+ set( KICAD_CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake" )
+-set( CMAKE_MODULE_PATH       "${KICAD_CMAKE_MODULE_PATH}" )
++list( APPEND CMAKE_MODULE_PATH "${KICAD_CMAKE_MODULE_PATH}" )
+ 
+ include( ConfigurePlatform )
+ 

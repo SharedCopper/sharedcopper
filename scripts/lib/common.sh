@@ -1,0 +1,72 @@
+# Shared paths and helpers for the build scripts. Source it; don't run it.
+#
+# Layout (all git-ignored):
+#   build/src/kicad        pinned KiCad + patches/kicad (scripts/fetch-kicad.sh)
+#   build/src/<dep>        extracted dependency sources
+#   build/host/            host tools (protoc, lemon)
+#   build/wasm/sysroot     wasm32 install prefix for every dependency
+#   build/wasm/obj/<dep>   dependency build trees
+#   build/wasm/stamps/     one file per finished dependency (its recipe hash)
+#   build/wasm/kicad       KiCad CMake build tree (wasm)
+#   build/logs/            per-step logs and timings.log
+#   .cache/downloads       verified tarballs
+#   .cache/ccache, .cache/emcache-<ver>, .cache/home
+
+ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
+BUILD=$ROOT/build
+CACHE=$ROOT/.cache
+LOGS=$BUILD/logs
+JOBS=${JOBS:-$(nproc)}
+
+EMSDK_VERSION=6.0.13
+
+log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# Docker image tag: name + hash of its Dockerfile, so editing a Dockerfile makes a new image.
+image_tag() {
+  local name=$1
+  local h
+  h=$(sha256sum "$ROOT/docker/$name.Dockerfile" | cut -c1-12)
+  printf 'kicadweb-%s:%s' "$name" "$h"
+}
+
+ensure_image() {
+  local name=$1 tag
+  tag=$(image_tag "$name")
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    log "building image $tag"
+    docker build --pull=false -t "$tag" -f "$ROOT/docker/$name.Dockerfile" "$ROOT/docker" >&2
+  fi
+  printf '%s' "$tag"
+}
+
+# Run a command inside one of our images, as the calling user, with the repo mounted at the
+# same absolute path (so CMake caches and compile_commands paths stay valid on the host).
+in_image() {
+  local name=$1 tag
+  shift
+  tag=$(ensure_image "$name")
+  mkdir -p "$CACHE/home" "$CACHE/ccache" "$CACHE/emcache-$EMSDK_VERSION" "$LOGS"
+  docker run --rm --init \
+    -u "$(id -u):$(id -g)" \
+    -v "$ROOT:$ROOT" -w "$ROOT" \
+    -e ROOT="$ROOT" -e JOBS="$JOBS" -e HOME="$CACHE/home" \
+    -e CCACHE_DIR="$CACHE/ccache" -e CCACHE_MAXSIZE=30G \
+    -e EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" \
+    "$tag" nice -n 10 "$@"
+}
+
+# Run "$@", appending wall time to build/logs/timings.log under the given label.
+timed() {
+  local label=$1 start status
+  shift
+  mkdir -p "$LOGS"
+  start=$(date +%s)
+  set +e
+  "$@"
+  status=$?
+  set -e
+  printf '%s\t%s\t%ss\texit=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$label" "$(( $(date +%s) - start ))" "$status" >>"$LOGS/timings.log"
+  return "$status"
+}

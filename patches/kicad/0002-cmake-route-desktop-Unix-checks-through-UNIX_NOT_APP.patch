@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:18:55 -0800
+Subject: [PATCH] cmake: route desktop-Unix checks through UNIX_NOT_APPLE,
+ false on Emscripten
+
+Emscripten's toolchain sets UNIX, so the raw `UNIX AND NOT APPLE` and
+`elseif( UNIX )` checks pulled the Linux desktop platform layer (spacenav,
+GTK/X11/Wayland app names, libsecret, Poppler, GLX/EGL loaders) into a
+WebAssembly build.  Define UNIX_NOT_APPLE as false there and use it at every
+such site, so one flag decides.  Behaviour on Linux and the BSDs is unchanged.
+---
+ CMakeLists.txt                 | 9 +++++----
+ common/CMakeLists.txt          | 6 +++---
+ libs/kiplatform/CMakeLists.txt | 2 +-
+ thirdparty/glad/CMakeLists.txt | 2 +-
+ 4 files changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 10391384ff3e23c82f6165b466a0acf3006b0d4c..0c99897eed4640f4d666cd2dcc654120c61b0e8e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -78,8 +78,9 @@ if( APPLE )
+     enable_language( OBJCXX )
+ endif()
+ 
+-# Create a flag to identify the non-Apple unix systems
+-if( UNIX AND NOT APPLE )
++# Create a flag to identify the non-Apple unix systems.  Emscripten sets UNIX too, but has
++# none of the desktop Unix platform layer (GTK, X11, Wayland, libsecret, spacenav).
++if( UNIX AND NOT APPLE AND NOT EMSCRIPTEN )
+     set( UNIX_NOT_APPLE ON )
+ else()
+     set( UNIX_NOT_APPLE OFF )
+@@ -820,7 +821,7 @@ find_package(ZSTD REQUIRED)
+ #
+ find_package( CURL REQUIRED )
+ 
+-if( UNIX AND NOT APPLE )
++if( UNIX_NOT_APPLE )
+     find_package( SPNAV REQUIRED )
+     include_directories( SYSTEM ${SPNAV_INCLUDE_DIR} )
+ endif()
+@@ -1130,7 +1131,7 @@ list( APPEND CMAKE_CTEST_ARGUMENTS "--output-on-failure" )
+ 
+ # Desktop application identifiers, shared by resource metadata generation and the
+ # runtime Wayland app_id in kicommon (must be visible before both subdirectories).
+-if( UNIX AND NOT APPLE )
++if( UNIX_NOT_APPLE )
+     include( ${KICAD_CMAKE_MODULE_PATH}/KiCadAppNames.cmake )
+ endif()
+ 
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index ad03d6041cbf86630f9fb60bd2d5c82da27e3319..7ad816cadb81e923b8a7be296094bfa7a5052e44 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -403,7 +403,7 @@ if( APPLE )
+     )
+ endif()
+ 
+-if( UNIX AND NOT APPLE )
++if( UNIX_NOT_APPLE )
+     list( APPEND KICOMMON_SRCS
+         spacenav/libspnav_driver.cpp
+     )
+@@ -579,7 +579,7 @@ target_compile_definitions( kicommon PRIVATE KICOMMON_DLL=1 )
+ # Feed the desktop application identifiers to the Wayland app_id logic in pgm_base.cpp
+ # so the compositor matches windows to the installed desktop files (regular, Flatpak,
+ # and Nightly builds each install a different reverse-DNS prefix).
+-if( UNIX AND NOT APPLE )
++if( UNIX_NOT_APPLE )
+     set_property( SOURCE pgm_base.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+         KICAD_DESKTOP_APP_NAME="${KICAD_APP_NAME}"
+         KICAD_DESKTOP_APP_PREFIX="${KICAD_APP_PREFIX}" )
+@@ -1100,7 +1100,7 @@ set( COMMON_SRCS
+     )
+ 
+ # This needs to be in the common library until draw_panel_gal is moved to kicommon
+-if( UNIX AND NOT APPLE )
++if( UNIX_NOT_APPLE )
+     list( APPEND COMMON_SRCS
+         spacenav/spnav_2d_plugin.cpp
+     )
+diff --git a/libs/kiplatform/CMakeLists.txt b/libs/kiplatform/CMakeLists.txt
+index 0d06b9bac38f5f6f7a3f15f3a126a30633705c3d..0d3ff5edc2a2507d0e71ae94e9f5095dda9c2775 100644
+--- a/libs/kiplatform/CMakeLists.txt
++++ b/libs/kiplatform/CMakeLists.txt
+@@ -80,7 +80,7 @@ elseif( WIN32 )
+         "imm32"
+         "windowsapp"
+         )
+-elseif( UNIX )
++elseif( UNIX_NOT_APPLE )
+     list( APPEND PLATFORM_SRCS
+         os/unix/app.cpp
+         os/unix/drivers.cpp
+diff --git a/thirdparty/glad/CMakeLists.txt b/thirdparty/glad/CMakeLists.txt
+index a5d58072020ad5da38664de32a40f45545bb350a..ffb67c1f0dfc4bf5f9e6c535161d56479daa5c23 100644
+--- a/thirdparty/glad/CMakeLists.txt
++++ b/thirdparty/glad/CMakeLists.txt
+@@ -6,7 +6,7 @@ set(GLAD_SOURCES
+ 
+ if(WIN32)
+ 	list(APPEND GLAD_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/wgl.c)
+-elseif(UNIX AND NOT APPLE)
++elseif(UNIX_NOT_APPLE)
+ 	if(wxWidgets_HAS_GLX EQUAL 1 OR wxWidgets_HAS_EGL EQUAL 1)
+ 		# wx 3.3.2+ macros
+ 		if(wxWidgets_HAS_EGL EQUAL 1)

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Fetch the KiCad commit pinned in kicad.lock into build/src/kicad and apply our patch series
+# (patches/kicad/*.patch, in name order) as commits on branch `web`.
+#
+# Idempotent: if the checkout already holds exactly this commit + these patches and is clean,
+# it does nothing (so build trees keep their timestamps and rebuild incrementally). Any change
+# to kicad.lock or a patch resets the branch to the pinned commit and re-applies the series.
+#
+#   scripts/fetch-kicad.sh [dest]        (default dest: build/src/kicad)
+set -euo pipefail
+. "$(dirname "$0")/lib/common.sh"
+# shellcheck source=../kicad.lock
+. "$ROOT/kicad.lock"
+
+SRC=${1:-$BUILD/src/kicad}
+shopt -s nullglob
+patches=("$ROOT"/patches/kicad/*.patch)
+shopt -u nullglob
+
+want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
+stamp=$SRC/.git/kicadweb-series
+
+g() { git -C "$SRC" -c user.name=KiCadWeb -c user.email=build@kicadweb.invalid "$@"; }
+
+if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] &&
+   [ -z "$(g status --porcelain --untracked-files=normal)" ]; then
+  log "KiCad source up to date ($SRC, series $want)"
+  exit 0
+fi
+
+mkdir -p "$SRC"
+[ -d "$SRC/.git" ] || git init -q "$SRC"
+if g remote get-url origin >/dev/null 2>&1; then
+  g remote set-url origin "$KICAD_REPO"
+else
+  g remote add origin "$KICAD_REPO"
+fi
+
+if ! g cat-file -e "$KICAD_COMMIT^{commit}" 2>/dev/null; then
+  log "fetching $KICAD_COMMIT from $KICAD_REPO"
+  g fetch -q --depth 1 origin "$KICAD_COMMIT"
+fi
+
+log "resetting branch web to ${KICAD_COMMIT:0:12} and applying ${#patches[@]} patch(es)"
+g am --abort >/dev/null 2>&1 || true
+g checkout -q -f -B web "$KICAD_COMMIT"
+# Only this generated checkout is cleaned; nothing else lives in it.
+g clean -q -fdx
+rm -f "$stamp"
+
+for p in "${patches[@]}"; do
+  echo "  applying $(basename "$p")"
+  if ! g am -q --keep-cr --committer-date-is-author-date "$p"; then
+    g am --abort || true
+    die "patch $(basename "$p") does not apply to ${KICAD_COMMIT:0:12}"
+  fi
+done
+
+echo "$want" >"$stamp"
+log "KiCad ready: $(g log -1 --format='%h %s')"

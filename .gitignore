@@ -1,8 +1,11 @@
 # Reference / working clones of upstream KiCad (separate git repos)
 /upstream/
 
-# Build outputs
+# Build outputs (scripts/ write everything here; see docs/build/README.md)
 /build/
 /out/
 *.wasm
 node_modules/
+
+# Download and compiler caches that survive `rm -rf build`
+/.cache/

@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:19:19 -0800
+Subject: [PATCH] cmake: add KICAD_WEB_CORE option for a headless WebAssembly
+ core
+
+With KICAD_WEB_CORE=ON only the libraries behind the headless PCB core are
+configured: api, resources, thirdparty, libs, common and pcbnew.  The other
+applications, the 3D viewer, plugins, tools, utils and the doxygen target
+are skipped.
+
+KICAD_WEB_LAYER names the KiCadWeb platform-layer directory, which later
+patches use for the web kiplatform port.  KICAD_EXTRA_SUBDIRS adds
+out-of-tree directories (the core harness) after KiCad's own targets so they
+can link against them.
+
+This is KiCadWeb-specific and not meant for upstream.
+---
+ CMakeLists.txt | 51 +++++++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 40 insertions(+), 11 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0c99897eed4640f4d666cd2dcc654120c61b0e8e..7bad2d295e7b94aadabda3ce30b79f7ab319e285 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -127,6 +127,21 @@ option( KICAD_UPDATE_CHECK
+     "Build in update check"
+     ON )
+ 
++# KiCadWeb: build only the libraries behind the headless PCB core (board model, file I/O,
++# connectivity, DRC, zone fill) for a WebAssembly target.  The editors, other applications,
++# 3D viewer and plugins are skipped.  KICAD_WEB_LAYER points at the KiCadWeb `web/` directory
++# (platform layer sources and stub headers); KICAD_EXTRA_SUBDIRS adds out-of-tree targets
++# (the core harness) after KiCad's own.
++option( KICAD_WEB_CORE
++    "Build only the headless PCB core libraries, for WebAssembly (default OFF)"
++    OFF )
++set( KICAD_WEB_LAYER "" CACHE PATH "KiCadWeb platform layer directory (used with KICAD_WEB_CORE)" )
++set( KICAD_EXTRA_SUBDIRS "" CACHE STRING "Out-of-tree directories added after KiCad's targets" )
++
++if( KICAD_WEB_CORE AND NOT IS_DIRECTORY "${KICAD_WEB_LAYER}" )
++    message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the KiCadWeb web/ directory" )
++endif()
++
+ cmake_dependent_option( KICAD_BUILD_NATIVE_MODEL_PREVIEW
+     "Build native operating-system 3D model preview components"
+     OFF "MINGW"
+@@ -1098,7 +1113,9 @@ find_package( nng REQUIRED )
+ #================================================
+ find_package( Doxygen )
+ 
+-add_subdirectory( doxygen )
++if( NOT KICAD_WEB_CORE )
++    add_subdirectory( doxygen )
++endif()
+ 
+ # Generate config.h.
+ configure_file( ${PROJECT_SOURCE_DIR}/cmake/config.h.cmake
+@@ -1141,17 +1158,29 @@ add_subdirectory( resources )
+ add_subdirectory( thirdparty )
+ add_subdirectory( libs )
+ add_subdirectory( common )
+-add_subdirectory( 3d-viewer )
+-add_subdirectory( eeschema )
+-add_subdirectory( gerbview )
++
++if( NOT KICAD_WEB_CORE )
++    add_subdirectory( 3d-viewer )
++    add_subdirectory( eeschema )
++    add_subdirectory( gerbview )
++endif()
++
+ add_subdirectory( pcbnew )
+-add_subdirectory( pagelayout_editor )
+-add_subdirectory( pcb_calculator )
+-add_subdirectory( plugins )             # 3D plugins must be built before kicad
+-add_subdirectory( cvpcb )               # must be after pcbnew
+-add_subdirectory( kicad )               # should follow pcbnew, eeschema, api
+-add_subdirectory( tools )
+-add_subdirectory( utils )
++
++if( NOT KICAD_WEB_CORE )
++    add_subdirectory( pagelayout_editor )
++    add_subdirectory( pcb_calculator )
++    add_subdirectory( plugins )             # 3D plugins must be built before kicad
++    add_subdirectory( cvpcb )               # must be after pcbnew
++    add_subdirectory( kicad )               # should follow pcbnew, eeschema, api
++    add_subdirectory( tools )
++    add_subdirectory( utils )
++endif()
++
++foreach( extra_dir ${KICAD_EXTRA_SUBDIRS} )
++    get_filename_component( extra_name "${extra_dir}" NAME )
++    add_subdirectory( "${extra_dir}" "${CMAKE_BINARY_DIR}/extra/${extra_name}" )
++endforeach()
+ 
+ if( KICAD_BUILD_QA_TESTS )
+     add_subdirectory( qa )
