@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:49:11 -0800
+Subject: [PATCH] pcbnew: headless source set under KICAD_WEB_CORE
+
+Filter PCBNEW_SRCS for the KiCadWeb headless core: drop dialogs, widgets,
+frames, menus and toolbars, the autorouter and microwave tools, graphics
+import, the zone manager, Specctra, git, navlib, the footprint wizard,
+diff/merge, the DRC rule editor and the STEP/U3D exporters (which need
+OpenCASCADE).  tools/ and generators/ stay, because zone fill and DRC go
+through them.  The filter adapts PCBJam's pcb-converter source diet to
+master's paths.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index ab0c81c966227c0380d705319294e354d6af0312..d19d8c57dcee4ebf5ad342663b33e3f8ed2c982f 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -751,10 +751,35 @@ target_link_libraries( pcbnew
+     ${wxWidgets_LIBRARIES}
+     )
+ 
++if( KICAD_WEB_CORE )
++    # The desktop launcher is not part of the headless core; build it only on request.
++    set_target_properties( pcbnew PROPERTIES EXCLUDE_FROM_ALL TRUE )
++endif()
++
+ target_link_options( pcbnew PRIVATE
+     $<$<BOOL:${KICAD_MAKE_LINK_MAPS}>:-Wl,--cref,-Map=pcbnew.map>
+     )
+ 
++if( KICAD_WEB_CORE )
++    # KiCadWeb headless core: drop the editor UI and features that need libraries the browser
++    # build does not have (OpenCASCADE for STEP/U3D, the 3D model preview, autorouter,
++    # navlib).  tools/ and generators/ stay: zone fill and DRC run through them, and the
++    # final link keeps only what the core references.  Adapted from PCBJam's pcb converter
++    # diet (github.com/PCBJam/kicad-source-mirror, pcbnew/CMakeLists.txt).
++    list( FILTER PCBNEW_SRCS EXCLUDE REGEX
++          "^(dialogs|widgets|autorouter|microwave|import_gfx|zone_manager|specctra_import_export|git|navlib|footprint_wizard|diff_merge|drc/rule_editor|exporters/step|exporters/u3d)/" )
++    list( FILTER PCBNEW_SRCS EXCLUDE REGEX "^api/api_handler" )
++    list( REMOVE_ITEM PCBNEW_SRCS
++          cross-probing.cpp files.cpp initpcb.cpp load_select_footprint.cpp
++          footprint_chooser_frame.cpp footprint_edit_frame.cpp footprint_viewer_frame.cpp
++          footprint_wizard.cpp footprint_wizard_frame.cpp footprint_wizard_frame_functions.cpp
++          footprint_editor_utils.cpp footprint_libraries_utils.cpp footprint_preview_panel.cpp
++          footprint_tree_pane.cpp menubar_footprint_editor.cpp menubar_pcb_editor.cpp
++          toolbars_footprint_editor.cpp toolbars_footprint_viewer.cpp toolbars_footprint_wizard.cpp
++          toolbars_pcb_editor.cpp pcb_base_edit_frame.cpp pcb_edit_frame.cpp pcbnew_config.cpp
++          pcbnew_printout.cpp pcbnew_jobs_handler.cpp )
++endif()
++
+ #the main pcbnew program, in DSO form.
+ add_library( pcbnew_kiface_objects OBJECT
+     ${PCBNEW_SRCS}

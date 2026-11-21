@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 14:48:56 -0800
+Subject: [PATCH] pcbnew: build without wxFileSystemWatcher when wx lacks it
+
+wxWidgets builds without wxFileSystemWatcher on platforms that have
+neither inotify nor kqueue (wxUSE_FSWATCHER is 0), and pcb_base_frame.cpp
+then fails with "use of undeclared identifier 'wxEVT_FSWATCHER'".  Guard
+the footprint-file watcher with wxUSE_FSWATCHER; without it the editor
+simply does not notice external edits to the open footprint.
+
+Assisted-by: Claude Code
+---
+ include/pcb_base_frame.h  | 2 ++
+ pcbnew/pcb_base_frame.cpp | 6 ++++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/include/pcb_base_frame.h b/include/pcb_base_frame.h
+index b9d943c6f80a6e7f1ce732aed04839eaa4cd756a..4d3c66ac3b248f32f0638f6da3c3231fa358fd75 100644
+--- a/include/pcb_base_frame.h
++++ b/include/pcb_base_frame.h
+@@ -431,7 +431,9 @@ private:
+     std::unique_ptr<NL_PCBNEW_PLUGIN>    m_spaceMouse;
+ #endif
+ 
++#if wxUSE_FSWATCHER
+     std::unique_ptr<wxFileSystemWatcher> m_watcher;
++#endif
+     wxFileName                           m_watcherFileName;
+     wxDateTime                           m_watcherLastModified;
+     wxTimer                              m_watcherDebounceTimer;
+diff --git a/pcbnew/pcb_base_frame.cpp b/pcbnew/pcb_base_frame.cpp
+index d520d7b0662ad2c614153abaecf0af127d66c257..0326309dcb3378d34e92ada0125e060c0fdd8ab4 100644
+--- a/pcbnew/pcb_base_frame.cpp
++++ b/pcbnew/pcb_base_frame.cpp
+@@ -1089,6 +1089,7 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
+ {
+     wxLogTrace( traceLibWatch, "setFPWatcher" );
+ 
++#if wxUSE_FSWATCHER
+     Unbind( wxEVT_FSWATCHER, &PCB_BASE_FRAME::OnFPChange, this );
+ 
+     if( m_watcher )
+@@ -1098,6 +1099,7 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
+         m_watcher->SetOwner( nullptr );
+         m_watcher.reset();
+     }
++#endif
+ 
+     wxString libfullname;
+     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &Prj() );
+@@ -1144,6 +1146,7 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
+         return;
+     }
+ 
++#if wxUSE_FSWATCHER
+     Bind( wxEVT_FSWATCHER, &PCB_BASE_FRAME::OnFPChange, this );
+     m_watcher = std::make_unique<wxFileSystemWatcher>();
+     m_watcher->SetOwner( this );
+@@ -1155,13 +1158,16 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
+         wxLogNull silence;
+         m_watcher->Add( fn );
+     }
++#endif
+ }
+ 
+ 
+ void PCB_BASE_FRAME::OnFPChange( wxFileSystemWatcherEvent& aEvent )
+ {
++#if wxUSE_FSWATCHER
+     if( aEvent.GetPath() != m_watcherFileName.GetFullPath() )
+         return;
++#endif
+ 
+     // Start the debounce timer (set to 1 second)
+     if( !m_watcherDebounceTimer.StartOnce( 1000 ) )
