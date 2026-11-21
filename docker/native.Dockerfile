@@ -19,4 +19,5 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
       shared-mime-info libzint-dev libpoppler-dev libpoppler-glib-dev \
       libfreetype-dev libharfbuzz-dev libfontconfig-dev \
       fonts-noto-core \
+      glslang-tools spirv-tools \
  && rm -rf /var/lib/apt/lists/*
