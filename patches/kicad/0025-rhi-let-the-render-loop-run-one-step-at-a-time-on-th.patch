@@ -1,0 +1,360 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 22:38:45 -0800
+Subject: [PATCH] rhi: let the render loop run one step at a time on the
+ owner's thread
+
+RENDER_THREAD ran its loop only on a std::thread that blocks between
+frames.  A browser Worker cannot host that: a WebGPU canvas presents
+when the Worker's task returns, and the API's callbacks run only from
+its event loop, so a thread that never returns never shows a frame.
+
+Split ThreadMain() into the start, one loop step and the finish, and
+add StartInline() and RunOnce(): the device is created on the calling
+thread and the owner runs one step of the loop from its own event loop.
+Fences complete on that thread by draining the control queue up to
+them.  The threaded loop is unchanged, except that a lost device now
+waits up to 8 ms for new work instead of sleeping, and its upload
+queue is drained through DrainUploadQueue(), which also clears the
+pending flag.
+
+Assisted-by: Claude Code
+---
+ common/rhi/render_thread.cpp | 198 +++++++++++++++++++++++------------
+ include/rhi/render_thread.h  |  46 ++++++++
+ 2 files changed, 178 insertions(+), 66 deletions(-)
+
+diff --git a/common/rhi/render_thread.cpp b/common/rhi/render_thread.cpp
+index b5f86db87ea01680563dddbcbb06259cce80d142..40f597927d35eecfdc9f2d5e936f617b32ce5e8a 100644
+--- a/common/rhi/render_thread.cpp
++++ b/common/rhi/render_thread.cpp
+@@ -342,6 +342,30 @@ bool RENDER_THREAD::Start()
+ }
+ 
+ 
++bool RENDER_THREAD::StartInline()
++{
++    if( m_running.load( std::memory_order_acquire ) )
++        return m_inline;
++
++    m_shutdownRequested.store( false, std::memory_order_release );
++
++    if( !startOnThisThread() )
++        return false;
++
++    m_inline = true;
++    return true;
++}
++
++
++std::chrono::microseconds RENDER_THREAD::RunOnce( bool aIgnorePacing )
++{
++    if( !m_inline || !m_running.load( std::memory_order_acquire ) )
++        return std::chrono::milliseconds( 500 );
++
++    return runLoopStep( aIgnorePacing );
++}
++
++
+ bool RENDER_THREAD::IsRunning() const
+ {
+     return m_running.load( std::memory_order_acquire );
+@@ -432,6 +456,14 @@ bool RENDER_THREAD::runFenced( std::function<void()> aWork, std::chrono::millise
+     if( !SubmitControl( std::move( fence ) ) )
+         return false;
+ 
++    // The loop runs on this very thread, so waiting would never see the fence. Processing the queue
++    // up to it here gives the same ordering.
++    if( m_inline )
++    {
++        DrainControlQueue();
++        return completed.wait_for( std::chrono::milliseconds( 0 ) ) == std::future_status::ready;
++    }
++
+     return completed.wait_for( aTimeout ) == std::future_status::ready;
+ }
+ 
+@@ -540,6 +572,14 @@ void RENDER_THREAD::Shutdown()
+         return;
+     }
+ 
++    if( m_inline )
++    {
++        m_shutdownRequested.store( true, std::memory_order_release );
++        finishOnThisThread();
++        m_inline = false;
++        return;
++    }
++
+     m_shutdownRequested.store( true, std::memory_order_release );
+     wakeRenderThread();
+ 
+@@ -558,6 +598,41 @@ void RENDER_THREAD::ThreadMain( std::promise<bool> aStarted )
+ 
+     ApplyRenderThreadPriority( ADVANCED_CFG::GetCfg().m_RenderThreadPriority );
+ 
++    if( !startOnThisThread() )
++    {
++        aStarted.set_value( false );
++        return;
++    }
++
++    aStarted.set_value( true );
++
++    wxLogTrace( traceRhi, wxS( "RenderThread: entering main loop" ) );
++
++    while( !m_shutdownRequested.load( std::memory_order_acquire ) )
++    {
++        std::chrono::microseconds tick = runLoopStep( false );
++
++        if( m_shutdownRequested.load( std::memory_order_acquire ) )
++            break;
++
++        // The predicate catches work queued while this thread was busy in the step, whose notify
++        // arrived before the wait and was lost.
++        std::unique_lock<std::mutex> lock( m_workMutex );
++        m_workCV.wait_for( lock, tick,
++                           [this]()
++                           {
++                               return m_shutdownRequested.load( std::memory_order_acquire )
++                                      || !m_controlQueue.empty()
++                                      || m_uploadsPending.load( std::memory_order_acquire );
++                           } );
++    }
++
++    finishOnThisThread();
++}
++
++
++bool RENDER_THREAD::startOnThisThread()
++{
+     bool initialized = false;
+ 
+     // An exception escaping this thread would terminate KiCad instead of letting the canvas fall back
+@@ -595,8 +670,7 @@ void RENDER_THREAD::ThreadMain( std::promise<bool> aStarted )
+             m_device.reset();
+         }
+ 
+-        aStarted.set_value( false );
+-        return;
++        return false;
+     }
+ 
+     m_backendType.store( m_device->GetBackend(), std::memory_order_release );
+@@ -609,89 +683,81 @@ void RENDER_THREAD::ThreadMain( std::promise<bool> aStarted )
+     }
+ 
+     wxLogTrace( traceRhi, wxS( "RenderThread: device '%s' initialized OK" ), m_device->GetName() );
++    return true;
++}
+ 
+-    aStarted.set_value( true );
+-
+-    wxLogTrace( traceRhi, wxS( "RenderThread: entering main loop" ) );
+ 
+-    while( !m_shutdownRequested.load( std::memory_order_acquire ) )
++std::chrono::microseconds RENDER_THREAD::runLoopStep( bool aIgnorePacing )
++{
++    try
+     {
+-        try
+-        {
+-            m_loopPhase.store( 1, std::memory_order_relaxed );
+-            DrainControlQueue();
++        m_loopPhase.store( 1, std::memory_order_relaxed );
++        DrainControlQueue();
+ 
+-            if( m_shutdownRequested.load( std::memory_order_acquire ) )
+-                break;
++        if( m_shutdownRequested.load( std::memory_order_acquire ) )
++            return std::chrono::microseconds( 0 );
+ 
+-            // Control commands still drain above so shutdown and window teardown work on a lost
+-            // device. Nothing else does until the canvas replaces this thread.
+-            if( !m_device || IsDeviceLost() )
+-            {
+-                m_uploadQueue.clear();
+-                std::this_thread::sleep_for( std::chrono::milliseconds( 8 ) );
+-                continue;
+-            }
+-
+-            m_loopPhase.store( 2, std::memory_order_relaxed );
++        // Control commands still drain above so shutdown and window teardown work on a lost
++        // device. Nothing else does until the canvas replaces this thread, and the upload drain
++        // only discards.
++        if( !m_device || IsDeviceLost() )
++        {
+             DrainUploadQueue();
++            m_loopPhase.store( 0, std::memory_order_relaxed );
++            return std::chrono::milliseconds( 8 );
++        }
+ 
+-            m_loopPhase.store( 3, std::memory_order_relaxed );
+-            ProcessActiveWindows();
++        m_loopPhase.store( 2, std::memory_order_relaxed );
++        DrainUploadQueue();
+ 
+-            m_loopPhase.store( 4, std::memory_order_relaxed );
++        m_loopPhase.store( 3, std::memory_order_relaxed );
++        ProcessActiveWindows( aIgnorePacing );
+ 
+-            if( !IsDeviceLost() )
+-                m_device->EndFrame();
++        m_loopPhase.store( 4, std::memory_order_relaxed );
+ 
+-            m_loopPhase.store( 0, std::memory_order_relaxed );
++        if( !IsDeviceLost() )
++            m_device->EndFrame();
+ 
+-            // Only deferred releases and a window still waiting for its swapchain need the short
+-            // tick. Otherwise a slow heartbeat lets an idle canvas sleep.
+-            bool needsTick = m_device && m_device->PendingDeferredReleases() > 0;
++        m_loopPhase.store( 0, std::memory_order_relaxed );
+ 
+-            for( const auto& [id, ws] : m_windows )
+-                needsTick = needsTick || !ws.swapchain;
++        // Only deferred releases and a window still waiting for its swapchain need the short
++        // tick. Otherwise a slow heartbeat lets an idle canvas sleep.
++        bool needsTick = m_device && m_device->PendingDeferredReleases() > 0;
+ 
+-            std::chrono::microseconds tick = needsTick ? std::chrono::milliseconds( 16 )
+-                                                       : std::chrono::milliseconds( 500 );
++        for( const auto& [id, ws] : m_windows )
++            needsTick = needsTick || !ws.swapchain;
+ 
+-            if( m_deferredFrameDue )
+-            {
+-                const auto due = std::chrono::ceil<std::chrono::microseconds>( *m_deferredFrameDue
+-                                                                               - WINDOW_STATE::Clock::now() );
++        std::chrono::microseconds tick = needsTick ? std::chrono::milliseconds( 16 )
++                                                   : std::chrono::milliseconds( 500 );
+ 
+-                tick = std::clamp( due, std::chrono::microseconds( 0 ), tick );
+-            }
+-
+-            {
+-                // The predicate catches work queued while this thread was busy above, whose
+-                // notify arrived before the wait and was lost.
+-                std::unique_lock<std::mutex> lock( m_workMutex );
+-                m_workCV.wait_for( lock, tick,
+-                                   [this]()
+-                                   {
+-                                       return m_shutdownRequested.load(
+-                                                      std::memory_order_acquire )
+-                                              || !m_controlQueue.empty()
+-                                              || m_uploadsPending.load(
+-                                                         std::memory_order_acquire );
+-                                   } );
+-            }
+-        }
+-        catch( const std::exception& e )
++        if( m_deferredFrameDue )
+         {
+-            wxLogTrace( traceRhi, wxS( "RenderThread: EXCEPTION in main loop phase=%d: %s" ),
+-                        m_loopPhase.load( std::memory_order_relaxed ), e.what() );
+-        }
+-        catch( ... )
+-        {
+-            wxLogTrace( traceRhi, wxS( "RenderThread: UNKNOWN EXCEPTION in main loop "
+-                                        "phase=%d" ),
+-                        m_loopPhase.load( std::memory_order_relaxed ) );
++            const auto due = std::chrono::ceil<std::chrono::microseconds>( *m_deferredFrameDue
++                                                                           - WINDOW_STATE::Clock::now() );
++
++            tick = std::clamp( due, std::chrono::microseconds( 0 ), tick );
+         }
++
++        return tick;
+     }
++    catch( const std::exception& e )
++    {
++        wxLogTrace( traceRhi, wxS( "RenderThread: EXCEPTION in main loop phase=%d: %s" ),
++                    m_loopPhase.load( std::memory_order_relaxed ), e.what() );
++    }
++    catch( ... )
++    {
++        wxLogTrace( traceRhi, wxS( "RenderThread: UNKNOWN EXCEPTION in main loop "
++                                    "phase=%d" ),
++                    m_loopPhase.load( std::memory_order_relaxed ) );
++    }
++
++    return std::chrono::microseconds( 0 );
++}
+ 
++
++void RENDER_THREAD::finishOnThisThread()
++{
+     wxLogTrace( traceRhi, wxS( "RenderThread: shutting down (windows=%zu)" ), m_windows.size() );
+ 
+     {
+diff --git a/include/rhi/render_thread.h b/include/rhi/render_thread.h
+index f153a37c99417ab1095e45e8661e252bc1089779..dd89ee87dcb052f7ab0b7bed765385d9f3339658 100644
+--- a/include/rhi/render_thread.h
++++ b/include/rhi/render_thread.h
+@@ -80,6 +80,35 @@ public:
+      */
+     bool Start();
+ 
++    /**
++     * Start without a thread: create the device and its pipelines on the calling thread, which then
++     * owns them and drives the render loop with RunOnce() from its own event loop.
++     *
++     * For hosts whose event loop must keep running between frames, such as a browser Worker, where a
++     * canvas presents and the graphics API's callbacks run only once the current task returns, so a
++     * thread blocked in the render loop would never show a frame. Fences then complete on the calling
++     * thread instead of waiting for another one.
++     *
++     * @return false if the device or its pipelines could not be created.
++     */
++    bool StartInline();
++
++    /**
++     * Run one pass of the render loop on the calling thread: drain the control and upload queues,
++     * draw the windows that asked for a frame and retire the releases that are due. Only after
++     * StartInline(), and only on the thread that called it.
++     *
++     * @param aIgnorePacing draw every pending frame now, even one a window's refresh rate would defer.
++     * @return how long the loop may wait for new work before it has timed work of its own again, such
++     *         as a deferred frame, a present retry or deferred releases.
++     */
++    std::chrono::microseconds RunOnce( bool aIgnorePacing = false );
++
++    /**
++     * @return true after StartInline(), until Shutdown().
++     */
++    bool IsInline() const { return m_inline; }
++
+     bool IsRunning() const;
+ 
+     /**
+@@ -174,6 +203,20 @@ public:
+ 
+ private:
+     void ThreadMain( std::promise<bool> aStarted );
++
++    /**
++     * Create the device and its pipelines on the calling thread and start accepting work.
++     *
++     * @return false, with nothing left behind, if either could not be created.
++     */
++    bool startOnThisThread();
++
++    /** One pass of the render loop, see RunOnce(). */
++    std::chrono::microseconds runLoopStep( bool aIgnorePacing );
++
++    /** Stop accepting work, finish what is queued and free the windows, pipelines and device. */
++    void finishOnThisThread();
++
+     void DrainControlQueue();
+     void DrainUploadQueue();
+ 
+@@ -280,6 +323,9 @@ private:
+     std::atomic<bool> m_running{ false };
+     std::atomic<bool> m_shutdownRequested{ false };
+ 
++    /** Set by StartInline(): the owner's thread runs the loop and there is no m_thread */
++    bool              m_inline = false;
++
+     /** Guarded by m_workMutex. Cleared before the shutdown drain so nothing queued later is lost. */
+     bool              m_acceptingWork = false;
+ 

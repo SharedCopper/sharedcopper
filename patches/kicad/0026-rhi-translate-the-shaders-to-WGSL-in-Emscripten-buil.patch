@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 22:40:47 -0800
+Subject: [PATCH] rhi: translate the shaders to WGSL in Emscripten builds
+
+A WebGPU device reads WGSL.  Under Emscripten, compile each RHI shader
+a second time for it and embed the text in the shader header next to
+the SPIR-V, as Apple builds do with MSL.  RHI_SHADER_BLOB gets a wgsl
+field.
+
+WebGPU has no combined image samplers, and naga's SPIR-V reader
+rejects them, so that copy of the GLSL declares a texture at the
+sampler's binding and a sampler at the binding + 16, and defines the
+old name as their combination; the shader bodies compile unchanged.
+It has no push constants either, and naga writes them as an immediate
+block that emdawnwebgpu cannot fill, so they become a uniform block at
+group 3, binding 0, which the device fills through a dynamic offset.
+glslangValidator, spirv-opt and naga do the translation at build time.
+
+Assisted-by: Claude Code
+---
+ cmake/BuildSteps/GenerateShaderHeader.cmake | 32 +++++++---
+ cmake/BuildSteps/PrepareShaderForWgsl.cmake | 68 +++++++++++++++++++++
+ cmake/RHIShaderCompilation.cmake            | 54 +++++++++++++++-
+ include/rhi/rhi_shader.h                    |  6 +-
+ 4 files changed, 148 insertions(+), 12 deletions(-)
+ create mode 100644 cmake/BuildSteps/PrepareShaderForWgsl.cmake
+
+diff --git a/cmake/BuildSteps/GenerateShaderHeader.cmake b/cmake/BuildSteps/GenerateShaderHeader.cmake
+index d267f1021fb8d522bee612797bb1f18095531a17..6f3d0aa5aa2cdb0dffec5546a23e794fd6ec67b4 100644
+--- a/cmake/BuildSteps/GenerateShaderHeader.cmake
++++ b/cmake/BuildSteps/GenerateShaderHeader.cmake
+@@ -19,7 +19,8 @@
+ # or you may write to the Free Software Foundation, Inc.,
+ # 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+ 
+-# Build step of kicad_add_shaders() that embeds one shader's SPIR-V, and MSL when MSL_FILE is set, in a C++ header.
++# Build step of kicad_add_shaders() that embeds one shader's SPIR-V, and MSL or WGSL when MSL_FILE or WGSL_FILE is
++# set, in a C++ header.
+ # Expects SHADER_NAME, SHADER_STAGE, SPV_FILE and HEADER_FILE to be defined.
+ 
+ string( TOUPPER "${SHADER_NAME}" SHADER_NAME_UPPER )
+@@ -46,9 +47,12 @@ alignas( 4 ) static const uint8_t ${ARRAY_PREFIX}_spirv[] = {
+ };
+ " )
+ 
++# MSVC rejects string literals over 16380 bytes (C2026), so shader source text is embedded as a NUL terminated
++# byte array.
++set( MSL_MEMBERS "nullptr, 0" )
++set( WGSL_MEMBERS "nullptr, 0" )
++
+ if( MSL_FILE )
+-    # MSVC rejects string literals over 16380 bytes (C2026), so the MSL text is embedded as a NUL terminated
+-    # byte array.
+     file( READ "${MSL_FILE}" MSL_HEX HEX )
+     string( REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1, " MSL_ARRAY "${MSL_HEX}" )
+ 
+@@ -57,16 +61,28 @@ if( MSL_FILE )
+ static const char ${ARRAY_PREFIX}_msl[] = {
+     0x0a, ${MSL_ARRAY}0x00
+ };
+-
+-static const RHI_SHADER_BLOB ${ARRAY_PREFIX} = { ${ARRAY_PREFIX}_spirv, sizeof( ${ARRAY_PREFIX}_spirv ),
+-                                                 ${ARRAY_PREFIX}_msl, sizeof( ${ARRAY_PREFIX}_msl ) - 1 };
+ " )
+-else()
++    set( MSL_MEMBERS "${ARRAY_PREFIX}_msl, sizeof( ${ARRAY_PREFIX}_msl ) - 1" )
++endif()
++
++if( WGSL_FILE )
++    file( READ "${WGSL_FILE}" WGSL_HEX HEX )
++    string( REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1, " WGSL_ARRAY "${WGSL_HEX}" )
++
+     string( APPEND HEADER_CONTENT "
+-static const RHI_SHADER_BLOB ${ARRAY_PREFIX} = { ${ARRAY_PREFIX}_spirv, sizeof( ${ARRAY_PREFIX}_spirv ) };
++// WGSL source, NUL terminated
++static const char ${ARRAY_PREFIX}_wgsl[] = {
++    0x0a, ${WGSL_ARRAY}0x00
++};
+ " )
++    set( WGSL_MEMBERS "${ARRAY_PREFIX}_wgsl, sizeof( ${ARRAY_PREFIX}_wgsl ) - 1" )
+ endif()
+ 
++string( APPEND HEADER_CONTENT "
++static const RHI_SHADER_BLOB ${ARRAY_PREFIX} = { ${ARRAY_PREFIX}_spirv, sizeof( ${ARRAY_PREFIX}_spirv ),
++                                                 ${MSL_MEMBERS}, ${WGSL_MEMBERS} };
++" )
++
+ file( WRITE "${HEADER_FILE}" "${HEADER_CONTENT}" )
+ 
+ message( STATUS "Generated shader header: ${HEADER_FILE} (${SPV_BYTE_COUNT} bytes SPIR-V)" )
+diff --git a/cmake/BuildSteps/PrepareShaderForWgsl.cmake b/cmake/BuildSteps/PrepareShaderForWgsl.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6dfd5f965e93beb63b107c3be8bd4caac767bb5
+--- /dev/null
++++ b/cmake/BuildSteps/PrepareShaderForWgsl.cmake
+@@ -0,0 +1,68 @@
++# This program source code file is part of KiCad, a free EDA CAD application.
++#
++# Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++#
++# This program is free software; you can redistribute it and/or
++# modify it under the terms of the GNU General Public License
++# as published by the Free Software Foundation; either version 2
++# of the License, or (at your option) any later version.
++#
++# This program is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++# GNU General Public License for more details.
++#
++# You should have received a copy of the GNU General Public License
++# along with this program; if not, you may find one here:
++# http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
++# or you may search the http://www.gnu.org website for the version 2 license,
++# or you may write to the Free Software Foundation, Inc.,
++# 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
++
++# Build steps of kicad_add_shaders() for the WebGPU backend, which reads WGSL.
++#
++# MODE=glsl: WebGPU has no combined image samplers, and naga's SPIR-V reader rejects them. Each
++#   layout( set = S, binding = B ) uniform sampler2D NAME;
++# in IN_FILE becomes a texture at binding B and a sampler at binding B + 16 (RHI_WEBGPU_SAMPLER_BINDING_OFFSET),
++# with NAME defined as their combination, so the shader body compiles unchanged. Written to OUT_FILE.
++#
++# MODE=wgsl: WebGPU has no push constants. naga writes them as a var<immediate>, which emdawnwebgpu
++# cannot fill, so they become a uniform block at group 3, binding 0 (RHI_WEBGPU_PUSH_CONSTANT_GROUP)
++# that the device fills per draw through a dynamic offset.
++
++cmake_policy( SET CMP0054 NEW )
++
++if( MODE STREQUAL "glsl" )
++    file( READ "${IN_FILE}" SRC )
++
++    set( SAMPLER_PATTERN "layout[ \t]*\\([ \t]*set[ \t]*=[ \t]*([0-9]+)[ \t]*,[ \t]*binding[ \t]*=[ \t]*([0-9]+)[ \t]*\\)[ \t]*uniform[ \t]+sampler2D[ \t]+([A-Za-z_][A-Za-z_0-9]*)[ \t]*;" )
++    set( OUT "" )
++
++    while( "${SRC}" MATCHES "${SAMPLER_PATTERN}" )
++        set( DECL "${CMAKE_MATCH_0}" )
++        set( SET_INDEX "${CMAKE_MATCH_1}" )
++        set( BINDING "${CMAKE_MATCH_2}" )
++        set( NAME "${CMAKE_MATCH_3}" )
++        math( EXPR SAMPLER_BINDING "${BINDING} + 16" )
++
++        string( FIND "${SRC}" "${DECL}" POS )
++        string( LENGTH "${DECL}" DECL_LENGTH )
++        math( EXPR AFTER "${POS} + ${DECL_LENGTH}" )
++        string( SUBSTRING "${SRC}" 0 ${POS} BEFORE )
++        string( SUBSTRING "${SRC}" ${AFTER} -1 SRC )
++
++        string( APPEND OUT "${BEFORE}"
++                "layout( set = ${SET_INDEX}, binding = ${BINDING} ) uniform texture2D ${NAME}_t;\n"
++                "layout( set = ${SET_INDEX}, binding = ${SAMPLER_BINDING} ) uniform sampler ${NAME}_s;\n"
++                "#define ${NAME} sampler2D( ${NAME}_t, ${NAME}_s )" )
++    endwhile()
++
++    string( APPEND OUT "${SRC}" )
++    file( WRITE "${OUT_FILE}" "${OUT}" )
++elseif( MODE STREQUAL "wgsl" )
++    file( READ "${IN_FILE}" SRC )
++    string( REPLACE "var<immediate>" "@group(3) @binding(0) var<uniform>" SRC "${SRC}" )
++    file( WRITE "${OUT_FILE}" "${SRC}" )
++else()
++    message( FATAL_ERROR "PrepareShaderForWgsl: MODE must be glsl or wgsl" )
++endif()
+diff --git a/cmake/RHIShaderCompilation.cmake b/cmake/RHIShaderCompilation.cmake
+index 4e569fd25992320069ffe48cb9ff0a377b91846d..7cdf3e17db05117e5db937ab8b0b75998089c1f9 100644
+--- a/cmake/RHIShaderCompilation.cmake
++++ b/cmake/RHIShaderCompilation.cmake
+@@ -19,7 +19,8 @@
+ # or you may write to the Free Software Foundation, Inc.,
+ # 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+ 
+-# Compiles the RHI's Vulkan GLSL shaders to SPIR-V, and on Apple to MSL, and embeds them in generated C++ headers.
++# Compiles the RHI's Vulkan GLSL shaders to SPIR-V, on Apple to MSL and under Emscripten to WGSL, and embeds them in
++# generated C++ headers.
+ 
+ # vcpkg installs host tools under the host triplet, which its toolchain leaves off the program path when
+ # cross-compiling
+@@ -34,6 +35,11 @@ if( APPLE )
+     list( APPEND RHI_SHADER_TOOLS SPIRV_CROSS:spirv-cross )
+ endif()
+ 
++# Only the WebGPU backend reads WGSL, which naga translates from SPIR-V
++if( EMSCRIPTEN )
++    list( APPEND RHI_SHADER_TOOLS NAGA:naga )
++endif()
++
+ # spirv-val is optional, the others are needed to build the shaders the RHI includes
+ foreach( tool ${RHI_SHADER_TOOLS} )
+     string( REPLACE ":" ";" tool "${tool}" )
+@@ -105,6 +111,49 @@ function( kicad_add_shaders )
+             VERBATIM
+         )
+ 
++        if( EMSCRIPTEN )
++            set( WGSL_DIR       "${SHADER_OUTPUT_DIR}/wgsl" )
++            set( WGSL_GLSL      "${WGSL_DIR}/${SHADER_NAME}.${SHADER_STAGE}" )
++            set( WGSL_SPV       "${WGSL_DIR}/${SHADER_NAME}_${SHADER_STAGE}.spv" )
++            set( WGSL_SPV_OPT   "${WGSL_DIR}/${SHADER_NAME}_${SHADER_STAGE}_opt.spv" )
++            set( WGSL_NAGA      "${WGSL_DIR}/${SHADER_NAME}_${SHADER_STAGE}_naga.wgsl" )
++            set( WGSL_FILE      "${SHADER_OUTPUT_DIR}/${SHADER_NAME}_${SHADER_STAGE}.wgsl" )
++            set( WGSL_PREPARE   "${CMAKE_SOURCE_DIR}/cmake/BuildSteps/PrepareShaderForWgsl.cmake" )
++
++            # Its own SPIR-V, from the GLSL with each combined image sampler split in two. Includes
++            # resolve against the original shader directory.
++            add_custom_command(
++                OUTPUT "${WGSL_GLSL}"
++                COMMAND ${CMAKE_COMMAND} -E make_directory "${WGSL_DIR}"
++                COMMAND ${CMAKE_COMMAND} -DMODE=glsl -DIN_FILE=${SHADER_FULL} -DOUT_FILE=${WGSL_GLSL}
++                        -P "${WGSL_PREPARE}"
++                DEPENDS "${SHADER_FULL}" "${WGSL_PREPARE}"
++                COMMENT "Splitting the samplers of ${SHADER_SRC} for WGSL"
++                VERBATIM
++            )
++
++            add_custom_command(
++                OUTPUT "${WGSL_SPV_OPT}"
++                COMMAND "${GLSLANG_VALIDATOR}" -V -I${CMAKE_CURRENT_SOURCE_DIR}/shaders -o "${WGSL_SPV}" "${WGSL_GLSL}"
++                COMMAND "${SPIRV_OPT}" -O "${WGSL_SPV}" -o "${WGSL_SPV_OPT}"
++                DEPENDS "${WGSL_GLSL}" ${SHADER_INCLUDES}
++                COMMENT "Compiling ${SHADER_SRC} to SPIR-V for WGSL"
++                VERBATIM
++            )
++
++            add_custom_command(
++                OUTPUT "${WGSL_FILE}"
++                COMMAND "${NAGA}" "${WGSL_SPV_OPT}" "${WGSL_NAGA}"
++                COMMAND ${CMAKE_COMMAND} -DMODE=wgsl -DIN_FILE=${WGSL_NAGA} -DOUT_FILE=${WGSL_FILE}
++                        -P "${WGSL_PREPARE}"
++                DEPENDS "${WGSL_SPV_OPT}" "${WGSL_PREPARE}"
++                COMMENT "Translating ${SHADER_NAME}_${SHADER_STAGE} to WGSL"
++                VERBATIM
++            )
++        else()
++            set( WGSL_FILE "" )
++        endif()
++
+         if( APPLE )
+             # Keep each binding number as its Metal index so the device can derive every index from the layout.
+             add_custom_command(
+@@ -126,9 +175,10 @@ function( kicad_add_shaders )
+                 -DSHADER_STAGE=${SHADER_STAGE}
+                 -DSPV_FILE=${SPV_OPT}
+                 -DMSL_FILE=${MSL_FILE}
++                -DWGSL_FILE=${WGSL_FILE}
+                 -DHEADER_FILE=${HEADER_FILE}
+                 -P ${CMAKE_SOURCE_DIR}/cmake/BuildSteps/GenerateShaderHeader.cmake
+-            DEPENDS "${SPV_OPT}" ${MSL_FILE}
++            DEPENDS "${SPV_OPT}" ${MSL_FILE} ${WGSL_FILE}
+                     "${CMAKE_SOURCE_DIR}/cmake/BuildSteps/GenerateShaderHeader.cmake"
+             COMMENT "Generating header for ${SHADER_NAME}_${SHADER_STAGE}"
+         )
+diff --git a/include/rhi/rhi_shader.h b/include/rhi/rhi_shader.h
+index 259c94324f84647281113112c1236305a3059759..c6059a49ed5ac9776595aaa816c6c2af99c02677 100644
+--- a/include/rhi/rhi_shader.h
++++ b/include/rhi/rhi_shader.h
+@@ -30,7 +30,7 @@ enum class RHI_SHADER_TYPE
+     COMPUTE
+ };
+ 
+-/** The bytecode is SPIR-V on Vulkan and MSL source text on Metal. */
++/** The bytecode is SPIR-V on Vulkan, MSL source text on Metal and WGSL source text on WebGPU. */
+ struct RHI_SHADER_DESC
+ {
+     RHI_SHADER_TYPE type       = RHI_SHADER_TYPE::VERTEX;
+@@ -40,7 +40,7 @@ struct RHI_SHADER_DESC
+ 
+ /**
+  * One shader stage as GenerateShaderHeader.cmake embeds it. The MSL text is present only in Metal
+- * builds.
++ * builds and the WGSL text only in Emscripten builds.
+  */
+ struct RHI_SHADER_BLOB
+ {
+@@ -48,4 +48,6 @@ struct RHI_SHADER_BLOB
+     size_t         spirvSize = 0;
+     const char*    msl = nullptr;
+     size_t         mslSize = 0;
++    const char*    wgsl = nullptr;
++    size_t         wgslSize = 0;
+ };

@@ -1,0 +1,2240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 22:46:40 -0800
+Subject: [PATCH] rhi: add a WebGPU device for Emscripten builds
+
+RHI_BACKEND::WEBGPU implements RHI_DEVICE on the browser's WebGPU
+through Emscripten's webgpu.h (the emdawnwebgpu port), so GAL_MODERN
+can draw in a web page.  The object model maps almost one to one.
+Where it does not:
+
+- A combined image sampler is a texture and a sampler binding, as in
+  the WGSL the build generates.
+- Push constants are a uniform block in bind group 3: each
+  SetPushConstants() takes a 256-byte slot of a per-pass ring that the
+  next draw binds with a dynamic offset.  Pipeline layouts span groups
+  0 to 3, with empty layouts for the groups a pipeline does not use,
+  and bind groups are set at the draw.
+- Each render pass is its own command buffer, submitted when it ends,
+  so writes between passes are ordered as on the other backends.
+- Depth is depth32float; the RHI never uses stencil.
+- Readback is not synchronous in WebGPU, so ReadbackFramebufferPixels()
+  fails and the page reads its canvas back itself.
+
+WebGPU creates adapters and devices only through promises, so the page
+creates the GPUDevice and leaves it, with the canvases surfaces draw
+to, in Module.kicadWebGpu (rhi_webgpu.js).  A surface's native handle
+is a canvas key under the new RHI_DISPLAY_TYPE::WEB.  Present() blits
+the frame into the canvas's current texture; the browser shows it when
+the task returns, so the render loop must run inline.
+
+The shaders come from the Vulkan SPIR-V, which naga moves into Vulkan's
+clip space, so WebGPU takes the same projection flip as Vulkan and
+Metal.  KICAD_EMDAWNWEBGPU_PORT points the build at a local copy of the
+port instead of the one Emscripten downloads.
+
+Assisted-by: Claude Code
+---
+ common/rhi/CMakeLists.txt          |   15 +
+ common/rhi/rhi_gal_pipelines.cpp   |   27 +-
+ common/rhi/rhi_platform_device.cpp |    7 +
+ common/rhi/rhi_projection.cpp      |    6 +-
+ common/rhi/rhi_webgpu.js           |  124 ++
+ common/rhi/rhi_webgpu_device.cpp   | 1826 ++++++++++++++++++++++++++++
+ include/rhi/rhi_platform_device.h  |    4 +-
+ include/rhi/rhi_surface.h          |    7 +-
+ include/rhi/rhi_types.h            |    3 +-
+ include/rhi/rhi_webgpu_device.h    |   53 +
+ 10 files changed, 2059 insertions(+), 13 deletions(-)
+ create mode 100644 common/rhi/rhi_webgpu.js
+ create mode 100644 common/rhi/rhi_webgpu_device.cpp
+ create mode 100644 include/rhi/rhi_webgpu_device.h
+
+diff --git a/common/rhi/CMakeLists.txt b/common/rhi/CMakeLists.txt
+index 61d28ec2bf7e1fdeb48c35c6667dca0846fe674f..ecdeb80830740889e53744080899289f4a0e903d 100644
+--- a/common/rhi/CMakeLists.txt
++++ b/common/rhi/CMakeLists.txt
+@@ -14,6 +14,12 @@ set( RHI_SRCS
+ if( APPLE )
+     list( APPEND RHI_SRCS rhi_metal_device.mm )
+     set( RHI_HAS_METAL TRUE CACHE INTERNAL "Metal backend available" )
++elseif( EMSCRIPTEN )
++    # The browser's WebGPU through Emscripten's webgpu.h. Its port is the emdawnwebgpu package, by default
++    # the one Emscripten downloads; KICAD_EMDAWNWEBGPU_PORT names a local copy's emdawnwebgpu.port.py.
++    set( KICAD_EMDAWNWEBGPU_PORT "emdawnwebgpu" CACHE STRING "Emscripten port that provides webgpu.h" )
++    list( APPEND RHI_SRCS rhi_webgpu_device.cpp )
++    set( RHI_HAS_WEBGPU TRUE CACHE INTERNAL "WebGPU backend available" )
+ else()
+     # The device loads the Vulkan loader at run time, so only the headers are needed
+     find_package( VulkanHeaders CONFIG QUIET )
+@@ -69,6 +75,15 @@ if( RHI_HAS_VULKAN )
+     endif()
+ endif()
+ 
++if( RHI_HAS_WEBGPU )
++    target_compile_definitions( rhi PUBLIC RHI_HAS_WEBGPU )
++
++    # The port supplies webgpu.h when compiling and its implementation and JavaScript when linking
++    target_compile_options( rhi PRIVATE "--use-port=${KICAD_EMDAWNWEBGPU_PORT}:cpp_bindings=false" )
++    target_link_options( rhi INTERFACE "--use-port=${KICAD_EMDAWNWEBGPU_PORT}:cpp_bindings=false"
++                         "SHELL:--js-library ${CMAKE_CURRENT_SOURCE_DIR}/rhi_webgpu.js" )
++endif()
++
+ if( RHI_HAS_METAL )
+     target_compile_definitions( rhi PUBLIC RHI_HAS_METAL )
+     target_link_libraries( rhi PRIVATE
+diff --git a/common/rhi/rhi_gal_pipelines.cpp b/common/rhi/rhi_gal_pipelines.cpp
+index 73ed2fe50b8f3f15d4e211525cda96b996bb51e8..a1f29352459ad7670a8ac9e74e2935278f2a193b 100644
+--- a/common/rhi/rhi_gal_pipelines.cpp
++++ b/common/rhi/rhi_gal_pipelines.cpp
+@@ -46,15 +46,32 @@ RHI_GAL_PIPELINES::~RHI_GAL_PIPELINES()
+ RHI_GAL_PIPELINES::ShaderPair RHI_GAL_PIPELINES::loadShaderPair( const RHI_SHADER_BLOB& aVert,
+                                                                  const RHI_SHADER_BLOB& aFrag )
+ {
+-    // Vulkan uses SPIR-V bytecode; Metal uses the cross-compiled MSL text
+-    const bool useSource = m_device.GetBackend() != RHI_BACKEND::VULKAN && aVert.msl && aFrag.msl;
++    // Vulkan uses SPIR-V bytecode; Metal and WebGPU use the cross-compiled MSL and WGSL text
++    const RHI_BACKEND backend = m_device.GetBackend();
++    const bool        useMsl = backend == RHI_BACKEND::METAL && aVert.msl && aFrag.msl;
++    const bool        useWgsl = backend == RHI_BACKEND::WEBGPU && aVert.wgsl && aFrag.wgsl;
+ 
+     auto create = [&]( RHI_SHADER_TYPE aType, const RHI_SHADER_BLOB& aBlob )
+     {
+         RHI_SHADER_DESC desc;
+-        desc.type      = aType;
+-        desc.bytecode  = useSource ? reinterpret_cast<const uint8_t*>( aBlob.msl ) : aBlob.spirv;
+-        desc.sizeBytes = useSource ? aBlob.mslSize : aBlob.spirvSize;
++        desc.type = aType;
++
++        if( useMsl )
++        {
++            desc.bytecode  = reinterpret_cast<const uint8_t*>( aBlob.msl );
++            desc.sizeBytes = aBlob.mslSize;
++        }
++        else if( useWgsl )
++        {
++            desc.bytecode  = reinterpret_cast<const uint8_t*>( aBlob.wgsl );
++            desc.sizeBytes = aBlob.wgslSize;
++        }
++        else
++        {
++            desc.bytecode  = aBlob.spirv;
++            desc.sizeBytes = aBlob.spirvSize;
++        }
++
+         return m_device.CreateShader( desc );
+     };
+ 
+diff --git a/common/rhi/rhi_platform_device.cpp b/common/rhi/rhi_platform_device.cpp
+index 4b4b0ef5dc7d11cdc43c1ab43ddcd72ebff426f8..010b043c23721cf46c0630455a74a8a931e2fe0f 100644
+--- a/common/rhi/rhi_platform_device.cpp
++++ b/common/rhi/rhi_platform_device.cpp
+@@ -28,6 +28,10 @@
+ #include <rhi/rhi_metal_device.h>
+ #endif
+ 
++#ifdef RHI_HAS_WEBGPU
++#include <rhi/rhi_webgpu_device.h>
++#endif
++
+ 
+ std::unique_ptr<RHI_DEVICE> RhiCreatePlatformDevice( bool aEnableVulkanValidation )
+ {
+@@ -36,6 +40,9 @@ std::unique_ptr<RHI_DEVICE> RhiCreatePlatformDevice( bool aEnableVulkanValidatio
+ #if defined( RHI_HAS_METAL )
+     (void) aEnableVulkanValidation;
+     device = RhiCreateMetalDevice();
++#elif defined( RHI_HAS_WEBGPU )
++    (void) aEnableVulkanValidation;
++    device = RhiCreateWebGpuDevice();
+ #elif defined( RHI_HAS_VULKAN )
+     device = RhiCreateVulkanDevice( aEnableVulkanValidation );
+ #else
+diff --git a/common/rhi/rhi_projection.cpp b/common/rhi/rhi_projection.cpp
+index abda240a15c51d599ba44e8d35b5bf96c0de66a7..6d579d72c5b8b455abaea9d1567617f963f45230 100644
+--- a/common/rhi/rhi_projection.cpp
++++ b/common/rhi/rhi_projection.cpp
+@@ -23,8 +23,10 @@
+ bool RhiBackendNeedsYFlip( RHI_BACKEND backend )
+ {
+     // Vulkan and Metal present to top-down framebuffers, so GAL's OpenGL Y-up clip space
+-    // must be flipped to land right-side up on screen
+-    return backend == RHI_BACKEND::VULKAN || backend == RHI_BACKEND::METAL;
++    // must be flipped to land right-side up on screen. WebGPU's shaders come from the Vulkan
++    // SPIR-V, which naga translates to Vulkan's clip space, so they need the same flip.
++    return backend == RHI_BACKEND::VULKAN || backend == RHI_BACKEND::METAL
++           || backend == RHI_BACKEND::WEBGPU;
+ }
+ 
+ 
+diff --git a/common/rhi/rhi_webgpu.js b/common/rhi/rhi_webgpu.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5ff510283a0fed72be84940682c4a980b1bc519
+--- /dev/null
++++ b/common/rhi/rhi_webgpu.js
+@@ -0,0 +1,124 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// The page side of RHI_WEBGPU_DEVICE (rhi_webgpu_device.cpp), linked with --js-library. The host
++// fills Module.kicadWebGpu before the first device is created:
++//
++//   device    the GPUDevice to draw with
++//   name      the GPU's name, for RHI_DEVICE::GetName()
++//   canvases  { <key>: OffscreenCanvas or HTMLCanvasElement }, the key being what a surface's
++//             native window handle holds
++//   lost      set once the device is lost
++
++addToLibrary( {
++    $kicadRhiWebGpu: function()
++    {
++        return Module['kicadWebGpu'] || null;
++    },
++
++    kicad_rhi_webgpu_import_device__deps: ['$WebGPU', '$kicadRhiWebGpu'],
++    kicad_rhi_webgpu_import_device: function()
++    {
++        var gpu = kicadRhiWebGpu();
++
++        if( !gpu || !gpu['device'] )
++            return 0;
++
++        return WebGPU.importJsDevice( gpu['device'] );
++    },
++
++    kicad_rhi_webgpu_device_lost__deps: ['$kicadRhiWebGpu'],
++    kicad_rhi_webgpu_device_lost: function()
++    {
++        var gpu = kicadRhiWebGpu();
++        return gpu && gpu['lost'] ? 1 : 0;
++    },
++
++    kicad_rhi_webgpu_device_name__deps: ['$kicadRhiWebGpu', '$stringToUTF8'],
++    kicad_rhi_webgpu_device_name: function( aBuffer, aSize )
++    {
++        var gpu = kicadRhiWebGpu();
++        stringToUTF8( ( gpu && gpu['name'] ) || 'browser GPU', aBuffer, aSize );
++    },
++
++    // The format canvases are configured with: the browser's preferred one, which is what every
++    // browser supports for a canvas (rgba8unorm is not, e.g. headless Chromium on SwiftShader).
++    // 1 for bgra8unorm, else 0 for rgba8unorm.
++    kicad_rhi_webgpu_canvas_bgra: function()
++    {
++        return navigator.gpu && navigator.gpu.getPreferredCanvasFormat() === 'bgra8unorm' ? 1 : 0;
++    },
++
++    kicad_rhi_webgpu_has_canvas__deps: ['$kicadRhiWebGpu'],
++    kicad_rhi_webgpu_has_canvas: function( aKey )
++    {
++        var gpu = kicadRhiWebGpu();
++        return gpu && gpu['canvases'] && gpu['canvases'][aKey] ? 1 : 0;
++    },
++
++    // The canvas's texture for this frame, sized aWidth x aHeight, as a WGPUTexture the caller
++    // releases. The canvas shows it when the current task returns.
++    kicad_rhi_webgpu_canvas_texture__deps: ['$WebGPU', '$kicadRhiWebGpu'],
++    kicad_rhi_webgpu_canvas_texture: function( aDevice, aKey, aWidth, aHeight )
++    {
++        var gpu = kicadRhiWebGpu();
++        var canvas = gpu && gpu['canvases'] && gpu['canvases'][aKey];
++
++        if( !canvas )
++            return 0;
++
++        var state = canvas.__kicadRhi || ( canvas.__kicadRhi = {} );
++
++        try
++        {
++            if( !state.context )
++                state.context = canvas.getContext( 'webgpu' );
++
++            if( !state.context )
++                return 0;
++
++            if( canvas.width !== aWidth )
++                canvas.width = aWidth;
++
++            if( canvas.height !== aHeight )
++                canvas.height = aHeight;
++
++            var device = WebGPU.getJsObject( aDevice );
++
++            if( state.device !== device )
++            {
++                // A copy source so the host can read frames back
++                state.context.configure( {
++                    'device': device,
++                    'format': navigator.gpu.getPreferredCanvasFormat(),
++                    'usage': GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
++                    'alphaMode': 'opaque'
++                } );
++                state.device = device;
++            }
++
++            return WebGPU.importJsTexture( state.context.getCurrentTexture() );
++        }
++        catch( e )
++        {
++            err( 'kicad_rhi_webgpu_canvas_texture: ' + e );
++            return 0;
++        }
++    },
++} );
+diff --git a/common/rhi/rhi_webgpu_device.cpp b/common/rhi/rhi_webgpu_device.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f9ea5c99b731c649d64590f54e90916b9e0ebedb
+--- /dev/null
++++ b/common/rhi/rhi_webgpu_device.cpp
+@@ -0,0 +1,1826 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <rhi/rhi_webgpu_device.h>
++#include <rhi/rhi_types.h>
++#include <rhi/rhi_handle.h>
++
++#include <webgpu/webgpu.h>
++
++#include <algorithm>
++#include <array>
++#include <cstring>
++#include <map>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include <trace_helpers.h>
++#include <wx/log.h>
++
++
++// rhi_webgpu.js
++extern "C"
++{
++WGPUDevice  kicad_rhi_webgpu_import_device();
++int         kicad_rhi_webgpu_device_lost();
++void        kicad_rhi_webgpu_device_name( char* aBuffer, int aSize );
++int         kicad_rhi_webgpu_has_canvas( uint32_t aKey );
++int         kicad_rhi_webgpu_canvas_bgra();
++WGPUTexture kicad_rhi_webgpu_canvas_texture( WGPUDevice aDevice, uint32_t aKey, uint32_t aWidth, uint32_t aHeight );
++}
++
++
++namespace
++{
++
++WGPUStringView stringView( const char* aText, size_t aLength )
++{
++    return WGPUStringView{ aText, aLength };
++}
++
++
++WGPUStringView stringView( const char* aText )
++{
++    return WGPUStringView{ aText, WGPU_STRLEN };
++}
++
++
++/**
++ * Copies a presented framebuffer, or the part of it shown, onto the canvas texture, scaled to fit. Texture
++ * (0,0) lands at the top-left as the other backends' present blits do. Written for WebGPU directly, so naga's
++ * Y flip of the translated shaders does not apply.
++ */
++const char* const BLIT_WGSL = R"(
++struct SourceRect { rect: vec4<f32> };
++
++@group(0) @binding(0) var sourceTexture: texture_2d<f32>;
++@group(0) @binding(1) var sourceSampler: sampler;
++@group(0) @binding(2) var<uniform> source: SourceRect;
++
++struct VertexOut
++{
++    @builtin(position) position: vec4<f32>,
++    @location(0) uv: vec2<f32>,
++};
++
++@vertex fn vs( @builtin(vertex_index) aIndex: u32 ) -> VertexOut
++{
++    let p = vec2<f32>( select( -1.0, 3.0, aIndex == 1u ), select( -1.0, 3.0, aIndex == 2u ) );
++    var out: VertexOut;
++    out.position = vec4<f32>( p, 0.0, 1.0 );
++    out.uv = vec2<f32>( ( p.x + 1.0 ) * 0.5, ( 1.0 - p.y ) * 0.5 );
++    return out;
++}
++
++@fragment fn fs( aIn: VertexOut ) -> @location(0) vec4<f32>
++{
++    return textureSample( sourceTexture, sourceSampler, source.rect.xy + aIn.uv * source.rect.zw );
++}
++)";
++
++} // namespace
++
++
++/**
++ * RHI device on WebGPU (webgpu.h, emdawnwebgpu). The object model maps almost one to one; the
++ * differences are handled here:
++ *
++ * - Combined image samplers become a texture and a sampler binding (RHI_WEBGPU_SAMPLER_BINDING_OFFSET).
++ * - Push constants become a uniform block in group RHI_WEBGPU_PUSH_CONSTANT_GROUP: each SetPushConstants()
++ *   takes a 256-byte slot of a per-pass ring, bound with a dynamic offset at the next draw.
++ * - Every pipeline layout spans groups 0 to 3, unused ones empty, so the push-constant group stays at 3.
++ *   Bind groups are applied at the draw, since a group bound for one pipeline may not fit another.
++ * - Each render pass is its own command buffer, submitted at EndRenderPass(), so buffer writes
++ *   between passes are ordered as on the other backends.
++ * - There is no synchronous readback; the host reads canvases back itself.
++ */
++class RHI_WEBGPU_DEVICE : public RHI_DEVICE
++{
++public:
++    RHI_WEBGPU_DEVICE();
++    ~RHI_WEBGPU_DEVICE() override;
++
++    const char* GetName() const override { return m_name.c_str(); }
++    RHI_BACKEND GetBackend() const override { return RHI_BACKEND::WEBGPU; }
++    uint32_t    MaxTextureSize() const override { return m_maxTextureSize; }
++    bool        IsInitialized() const override { return m_initialized; }
++
++    RHI_BufferHandle ReserveBufferHandle() override { return m_bufferPool.Allocate(); }
++    bool             RealizeBuffer( RHI_BufferHandle aHandle, const RHI_BUFFER_DESC& aDesc ) override;
++    void             DestroyBuffer( RHI_BufferHandle aHandle ) override;
++    void             UpdateBuffer( RHI_BufferHandle aHandle, const void* aData, size_t aSize,
++                                   size_t aOffset = 0 ) override;
++
++    RHI_TextureHandle ReserveTextureHandle() override { return m_texturePool.Allocate(); }
++    bool              RealizeTexture( RHI_TextureHandle aHandle, const RHI_TEXTURE_DESC& aDesc ) override;
++    void              DestroyTexture( RHI_TextureHandle aHandle ) override;
++    void              UploadTexture( RHI_TextureHandle aHandle, const void* aData, size_t aSize ) override;
++
++    RHI_ShaderHandle CreateShader( const RHI_SHADER_DESC& aDesc ) override;
++    void             DestroyShader( RHI_ShaderHandle aHandle ) override;
++
++    RHI_PipelineHandle CreatePipeline( const RHI_PIPELINE_DESC& aDesc ) override;
++    void               DestroyPipeline( RHI_PipelineHandle aHandle ) override;
++
++    RHI_RenderPassHandle CreateRenderPass( const RHI_RENDER_PASS_DESC& aDesc ) override;
++    void                 DestroyRenderPass( RHI_RenderPassHandle aHandle ) override;
++
++    RHI_FramebufferHandle CreateFramebuffer( const RHI_FRAMEBUFFER_DESC& aDesc ) override;
++    void                  DestroyFramebuffer( RHI_FramebufferHandle aHandle ) override;
++    RHI_TextureHandle     GetFramebufferColorTexture( RHI_FramebufferHandle aHandle,
++                                                      uint32_t aAttachmentIndex = 0 ) const override;
++
++    RHI_BindGroupLayoutHandle CreateBindGroupLayout( const RHI_BIND_GROUP_LAYOUT_DESC& aDesc ) override;
++    void                      DestroyBindGroupLayout( RHI_BindGroupLayoutHandle aHandle ) override;
++    RHI_BindGroupHandle       CreateBindGroup( const RHI_BIND_GROUP_DESC& aDesc ) override;
++    void                      DestroyBindGroup( RHI_BindGroupHandle aHandle ) override;
++    void                      BindGroup( uint32_t aGroupIndex, RHI_BindGroupHandle aGroup ) override;
++
++    bool BeginRenderPass( const RHI_RENDER_PASS_BEGIN_DESC& aDesc ) override;
++    bool EndRenderPass() override;
++
++    void SetViewport( const RHI_VIEWPORT& aViewport ) override;
++    void SetScissor( const RHI_SCISSOR_RECT& aScissor ) override;
++    void BindPipeline( RHI_PipelineHandle aPipeline ) override;
++    void SetPushConstants( const void* aData, size_t aSize ) override;
++    void BindVertexBuffer( uint32_t aSlot, RHI_BufferHandle aBuffer ) override;
++    void BindIndexBuffer( RHI_BufferHandle aBuffer ) override;
++
++    void Draw( uint32_t aVertexCount, uint32_t aFirstVertex = 0 ) override;
++    void DrawInstanced( uint32_t aVertexCount, uint32_t aInstanceCount, uint32_t aFirstVertex = 0,
++                        int32_t aVertexOffset = 0, uint32_t aFirstInstance = 0 ) override;
++    void DrawIndexedInstanced( uint32_t aIndexCount, uint32_t aInstanceCount, uint32_t aFirstIndex = 0,
++                               int32_t aVertexOffset = 0, uint32_t aFirstInstance = 0 ) override;
++
++    RHI_SurfaceHandle   CreateSurface( const RHI_SURFACE_DESC& aDesc ) override;
++    void                DestroySurface( RHI_SurfaceHandle aHandle ) override;
++    RHI_SwapchainHandle CreateSwapchain( const RHI_SWAPCHAIN_DESC& aDesc ) override;
++    bool                ResizeSwapchain( RHI_SwapchainHandle aHandle, uint32_t aWidth, uint32_t aHeight,
++                                         float aDpiScale ) override;
++    void                DestroySwapchain( RHI_SwapchainHandle aHandle ) override;
++
++    RHI_FRAME_OP_RESULT Present( RHI_SwapchainHandle aHandle, RHI_FramebufferHandle aSrcFBO = {},
++                                 const RHI_SCISSOR_RECT* aSourceRect = nullptr ) override;
++
++    /** WebGPU reads back only asynchronously, so the host reads its canvases itself. */
++    bool ReadbackFramebufferPixels( RHI_FramebufferHandle, uint32_t, void*, size_t ) override { return false; }
++
++private:
++    void ExecuteDeferredReleases() override;
++    void freeResource( const RHI_DEFERRED_RELEASE_ENTRY& aEntry );
++
++    /** The bind group layout of a descriptor, made once per distinct descriptor. */
++    WGPUBindGroupLayout layoutFor( const RHI_BIND_GROUP_LAYOUT_DESC& aDesc );
++
++    /** Set the pipeline, bind groups and push constants a draw needs. @return false if it cannot draw. */
++    bool prepareDraw();
++
++    /** A new push-constant slot in this pass, zeroed. @return its byte offset in the ring. */
++    uint32_t allocatePushSlot();
++
++    bool ensureBlitPipeline();
++
++    struct BUFFER
++    {
++        WGPUBuffer      buffer = nullptr;
++        RHI_BUFFER_DESC desc;
++        uint64_t        size = 0;   ///< desc.sizeBytes rounded up to 4, as WebGPU copies need
++    };
++
++    struct TEXTURE
++    {
++        WGPUTexture      texture = nullptr;
++        WGPUTextureView  view = nullptr;
++        RHI_TEXTURE_DESC desc;
++    };
++
++    struct SHADER
++    {
++        WGPUShaderModule module = nullptr;
++    };
++
++    struct PIPELINE
++    {
++        WGPURenderPipeline pipeline = nullptr;
++        uint32_t           groupCount = 0;   ///< groups the RHI descriptor uses, from 0
++    };
++
++    struct FRAMEBUFFER
++    {
++        RHI_FRAMEBUFFER_DESC           desc;
++        std::vector<RHI_TextureHandle> colorTextures;
++        WGPUTexture                    depthTexture = nullptr;
++        WGPUTextureView                depthView = nullptr;
++    };
++
++    struct BIND_GROUP_LAYOUT
++    {
++        RHI_BIND_GROUP_LAYOUT_DESC desc;
++        WGPUBindGroupLayout        layout = nullptr;   ///< owned by m_layoutCache
++    };
++
++    struct BIND_GROUP
++    {
++        WGPUBindGroup group = nullptr;
++    };
++
++    struct SWAPCHAIN
++    {
++        RHI_SurfaceHandle surface;
++        uint32_t          canvasKey = 0;
++        uint32_t          width = 0;
++        uint32_t          height = 0;
++    };
++
++    struct PUSH_CHUNK
++    {
++        WGPUBuffer    buffer = nullptr;
++        WGPUBindGroup group = nullptr;
++    };
++
++    static constexpr uint32_t PUSH_SLOT_BYTES = 256;    ///< minUniformBufferOffsetAlignment
++    static constexpr uint32_t PUSH_CHUNK_SLOTS = 256;
++    static constexpr uint32_t PUSH_CHUNK_BYTES = PUSH_SLOT_BYTES * PUSH_CHUNK_SLOTS;
++    static constexpr uint32_t USER_GROUPS = RHI_WEBGPU_PUSH_CONSTANT_GROUP;
++    static constexpr uint32_t MAX_VERTEX_SLOTS = 8;
++
++    bool        m_initialized = false;
++    std::string m_name;
++    uint32_t    m_maxTextureSize = 8192;
++
++    WGPUDevice  m_device = nullptr;
++    WGPUQueue   m_queue = nullptr;
++    WGPUSampler m_sampler = nullptr;
++
++    WGPUBindGroupLayout m_emptyLayout = nullptr;
++    WGPUBindGroup       m_emptyGroup = nullptr;
++    WGPUBindGroupLayout m_pushLayout = nullptr;
++
++    std::map<std::string, WGPUBindGroupLayout> m_layoutCache;
++
++    WGPURenderPipeline  m_blitPipeline = nullptr;
++    WGPUBindGroupLayout m_blitLayout = nullptr;
++    WGPUBuffer          m_blitRect = nullptr;
++
++    RHI_HANDLE_POOL<RHI_TAG_BUFFER>                     m_bufferPool;
++    std::unordered_map<uint32_t, BUFFER>                m_buffers;
++    RHI_HANDLE_POOL<RHI_TAG_TEXTURE>                    m_texturePool;
++    std::unordered_map<uint32_t, TEXTURE>               m_textures;
++    RHI_HANDLE_POOL<RHI_TAG_SHADER>                     m_shaderPool;
++    std::unordered_map<uint32_t, SHADER>                m_shaders;
++    RHI_HANDLE_POOL<RHI_TAG_PIPELINE>                   m_pipelinePool;
++    std::unordered_map<uint32_t, PIPELINE>              m_pipelines;
++    RHI_HANDLE_POOL<RHI_TAG_RENDER_PASS>                m_renderPassPool;
++    std::unordered_map<uint32_t, RHI_RENDER_PASS_DESC>  m_renderPasses;
++    RHI_HANDLE_POOL<RHI_TAG_FRAMEBUFFER>                m_framebufferPool;
++    std::unordered_map<uint32_t, FRAMEBUFFER>           m_framebuffers;
++    RHI_HANDLE_POOL<RHI_TAG_BIND_GROUP_LAYOUT>          m_bindGroupLayoutPool;
++    std::unordered_map<uint32_t, BIND_GROUP_LAYOUT>     m_bindGroupLayouts;
++    RHI_HANDLE_POOL<RHI_TAG_BIND_GROUP>                 m_bindGroupPool;
++    std::unordered_map<uint32_t, BIND_GROUP>            m_bindGroups;
++    RHI_HANDLE_POOL<RHI_TAG_SURFACE>                    m_surfacePool;
++    std::unordered_map<uint32_t, uint32_t>              m_surfaces;     ///< canvas key per surface
++    RHI_HANDLE_POOL<RHI_TAG_SWAPCHAIN>                  m_swapchainPool;
++    std::unordered_map<uint32_t, SWAPCHAIN>             m_swapchains;
++
++    // The open render pass
++    WGPUCommandEncoder    m_encoder = nullptr;
++    WGPURenderPassEncoder m_pass = nullptr;
++    uint32_t              m_passWidth = 0;
++    uint32_t              m_passHeight = 0;
++
++    const PIPELINE*                         m_pipeline = nullptr;
++    WGPURenderPipeline                      m_setPipeline = nullptr;
++    std::array<WGPUBindGroup, USER_GROUPS>  m_boundGroups{};   ///< as the RHI bound them
++    std::array<WGPUBindGroup, USER_GROUPS>  m_setGroups{};     ///< as set on the pass
++    bool                                    m_pushSet = false;
++    uint32_t                                m_pushOffset = 0;
++
++    std::vector<PUSH_CHUNK> m_pushChunks;
++    std::vector<uint8_t>    m_pushStaging;   ///< this pass's slots, written before it is submitted
++    uint32_t                m_pushUsed = 0;  ///< bytes of m_pushStaging in use
++
++    uint32_t m_viewportWarnings = 0;
++};
++
++
++static WGPUTextureFormat textureFormat( RHI_TEXTURE_FORMAT aFormat )
++{
++    switch( aFormat )
++    {
++    case RHI_TEXTURE_FORMAT::RGBA8: return WGPUTextureFormat_RGBA8Unorm;
++    }
++
++    return WGPUTextureFormat_RGBA8Unorm;
++}
++
++
++static WGPUBlendFactor blendFactor( RHI_BLEND_FACTOR aFactor )
++{
++    switch( aFactor )
++    {
++    case RHI_BLEND_FACTOR::ZERO:                return WGPUBlendFactor_Zero;
++    case RHI_BLEND_FACTOR::ONE:                 return WGPUBlendFactor_One;
++    case RHI_BLEND_FACTOR::SRC_ALPHA:           return WGPUBlendFactor_SrcAlpha;
++    case RHI_BLEND_FACTOR::ONE_MINUS_SRC_ALPHA: return WGPUBlendFactor_OneMinusSrcAlpha;
++    }
++
++    return WGPUBlendFactor_Zero;
++}
++
++
++static WGPUCompareFunction compareFunction( RHI_COMPARE_OP aOp )
++{
++    switch( aOp )
++    {
++    case RHI_COMPARE_OP::LESS:       return WGPUCompareFunction_Less;
++    case RHI_COMPARE_OP::LESS_EQUAL: return WGPUCompareFunction_LessEqual;
++    }
++
++    return WGPUCompareFunction_Always;
++}
++
++
++static WGPUVertexFormat vertexFormat( RHI_VERTEX_FORMAT aFormat )
++{
++    switch( aFormat )
++    {
++    case RHI_VERTEX_FORMAT::FLOAT32X2:    return WGPUVertexFormat_Float32x2;
++    case RHI_VERTEX_FORMAT::FLOAT32X4:    return WGPUVertexFormat_Float32x4;
++    case RHI_VERTEX_FORMAT::FLOAT16X2:    return WGPUVertexFormat_Float16x2;
++    case RHI_VERTEX_FORMAT::FLOAT16X4:    return WGPUVertexFormat_Float16x4;
++    case RHI_VERTEX_FORMAT::UINT8X4_NORM: return WGPUVertexFormat_Unorm8x4;
++    case RHI_VERTEX_FORMAT::UINT16X2:     return WGPUVertexFormat_Uint16x2;
++    }
++
++    return WGPUVertexFormat_Float32x4;
++}
++
++
++static WGPUShaderStage shaderStages( RHI_SHADER_STAGE aStages )
++{
++    WGPUShaderStage stages = WGPUShaderStage_None;
++
++    if( !!( aStages & RHI_SHADER_STAGE::VERTEX ) )
++        stages |= WGPUShaderStage_Vertex;
++
++    if( !!( aStages & RHI_SHADER_STAGE::FRAGMENT ) )
++        stages |= WGPUShaderStage_Fragment;
++
++    if( !!( aStages & RHI_SHADER_STAGE::COMPUTE ) )
++        stages |= WGPUShaderStage_Compute;
++
++    return stages;
++}
++
++
++/** WebGPU cannot leave an attachment's contents undefined at load, so a don't-care load clears. */
++static WGPULoadOp loadOp( RHI_LOAD_OP aOp )
++{
++    return aOp == RHI_LOAD_OP::LOAD ? WGPULoadOp_Load : WGPULoadOp_Clear;
++}
++
++
++static WGPUStoreOp storeOp( RHI_STORE_OP aOp )
++{
++    return aOp == RHI_STORE_OP::STORE ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
++}
++
++
++static constexpr WGPUTextureFormat DEPTH_FORMAT = WGPUTextureFormat_Depth32Float;
++
++
++RHI_WEBGPU_DEVICE::RHI_WEBGPU_DEVICE()
++{
++    m_device = kicad_rhi_webgpu_import_device();
++
++    if( !m_device )
++        return;
++
++    m_queue = wgpuDeviceGetQueue( m_device );
++
++    char name[256] = {};
++    kicad_rhi_webgpu_device_name( name, sizeof( name ) );
++    m_name = std::string( "WebGPU (" ) + name + ")";
++
++    WGPULimits limits = WGPU_LIMITS_INIT;
++
++    if( wgpuDeviceGetLimits( m_device, &limits ) == WGPUStatus_Success )
++    {
++        m_maxTextureSize = limits.maxTextureDimension2D;
++
++        // Groups 0-2 for pipelines and one for push constants
++        if( limits.maxBindGroups < RHI_WEBGPU_PUSH_CONSTANT_GROUP + 1 )
++        {
++            wxLogTrace( traceRhi, wxS( "WebGPU: only %u bind groups" ), limits.maxBindGroups );
++            return;
++        }
++    }
++
++    WGPUSamplerDescriptor samplerDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
++    samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
++    samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
++    samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
++    samplerDesc.magFilter = WGPUFilterMode_Linear;
++    samplerDesc.minFilter = WGPUFilterMode_Linear;
++    samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
++    samplerDesc.maxAnisotropy = 1;
++    m_sampler = wgpuDeviceCreateSampler( m_device, &samplerDesc );
++
++    WGPUBindGroupLayoutDescriptor emptyDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
++    m_emptyLayout = wgpuDeviceCreateBindGroupLayout( m_device, &emptyDesc );
++
++    WGPUBindGroupDescriptor emptyGroupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++    emptyGroupDesc.layout = m_emptyLayout;
++    m_emptyGroup = wgpuDeviceCreateBindGroup( m_device, &emptyGroupDesc );
++
++    WGPUBindGroupLayoutEntry pushEntry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
++    pushEntry.binding = 0;
++    pushEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
++    pushEntry.buffer.type = WGPUBufferBindingType_Uniform;
++    pushEntry.buffer.hasDynamicOffset = WGPU_TRUE;
++
++    WGPUBindGroupLayoutDescriptor pushDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
++    pushDesc.entryCount = 1;
++    pushDesc.entries = &pushEntry;
++    m_pushLayout = wgpuDeviceCreateBindGroupLayout( m_device, &pushDesc );
++
++    m_initialized = m_sampler && m_emptyLayout && m_emptyGroup && m_pushLayout;
++
++    wxLogTrace( traceRhi, wxS( "%s: initialized=%d maxTexture=%u" ), GetName(), m_initialized, m_maxTextureSize );
++}
++
++
++RHI_WEBGPU_DEVICE::~RHI_WEBGPU_DEVICE()
++{
++    if( m_pass )
++        EndRenderPass();
++
++    m_deferredReleaseQueue.FlushAll(
++            [this]( const RHI_DEFERRED_RELEASE_ENTRY& aEntry )
++            {
++                freeResource( aEntry );
++            } );
++
++    for( auto& [index, fb] : m_framebuffers )
++    {
++        if( fb.depthView )
++            wgpuTextureViewRelease( fb.depthView );
++
++        if( fb.depthTexture )
++        {
++            wgpuTextureDestroy( fb.depthTexture );
++            wgpuTextureRelease( fb.depthTexture );
++        }
++    }
++
++    for( auto& [index, tex] : m_textures )
++    {
++        if( tex.view )
++            wgpuTextureViewRelease( tex.view );
++
++        if( tex.texture )
++        {
++            wgpuTextureDestroy( tex.texture );
++            wgpuTextureRelease( tex.texture );
++        }
++    }
++
++    for( auto& [index, buf] : m_buffers )
++    {
++        wgpuBufferDestroy( buf.buffer );
++        wgpuBufferRelease( buf.buffer );
++    }
++
++    for( auto& [index, bg] : m_bindGroups )
++        wgpuBindGroupRelease( bg.group );
++
++    for( auto& [index, pipeline] : m_pipelines )
++        wgpuRenderPipelineRelease( pipeline.pipeline );
++
++    for( auto& [index, shader] : m_shaders )
++        wgpuShaderModuleRelease( shader.module );
++
++    for( PUSH_CHUNK& chunk : m_pushChunks )
++    {
++        wgpuBindGroupRelease( chunk.group );
++        wgpuBufferDestroy( chunk.buffer );
++        wgpuBufferRelease( chunk.buffer );
++    }
++
++    for( auto& [key, layout] : m_layoutCache )
++        wgpuBindGroupLayoutRelease( layout );
++
++    if( m_blitPipeline )
++        wgpuRenderPipelineRelease( m_blitPipeline );
++
++    if( m_blitLayout )
++        wgpuBindGroupLayoutRelease( m_blitLayout );
++
++    if( m_blitRect )
++        wgpuBufferRelease( m_blitRect );
++
++    if( m_emptyGroup )
++        wgpuBindGroupRelease( m_emptyGroup );
++
++    if( m_emptyLayout )
++        wgpuBindGroupLayoutRelease( m_emptyLayout );
++
++    if( m_pushLayout )
++        wgpuBindGroupLayoutRelease( m_pushLayout );
++
++    if( m_sampler )
++        wgpuSamplerRelease( m_sampler );
++
++    if( m_queue )
++        wgpuQueueRelease( m_queue );
++
++    if( m_device )
++        wgpuDeviceRelease( m_device );
++}
++
++
++// Buffers and textures
++
++bool RHI_WEBGPU_DEVICE::RealizeBuffer( RHI_BufferHandle aHandle, const RHI_BUFFER_DESC& aDesc )
++{
++    if( !aHandle )
++        return false;
++
++    if( aDesc.sizeBytes == 0 )
++    {
++        m_bufferPool.Release( aHandle );
++        return false;
++    }
++
++    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
++    desc.size = ( aDesc.sizeBytes + 3 ) & ~uint64_t( 3 );
++    desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
++
++    switch( aDesc.type )
++    {
++    case RHI_BUFFER_TYPE::VERTEX:  desc.usage |= WGPUBufferUsage_Vertex; break;
++    case RHI_BUFFER_TYPE::INDEX:   desc.usage |= WGPUBufferUsage_Index; break;
++    case RHI_BUFFER_TYPE::UNIFORM: desc.usage |= WGPUBufferUsage_Uniform; break;
++    case RHI_BUFFER_TYPE::STORAGE: desc.usage |= WGPUBufferUsage_Storage; break;
++    }
++
++    WGPUBuffer buffer = wgpuDeviceCreateBuffer( m_device, &desc );
++
++    if( !buffer )
++    {
++        m_bufferPool.Release( aHandle );
++        return false;
++    }
++
++    m_buffers[RhiHandleIndex( aHandle )] = { buffer, aDesc, desc.size };
++    return true;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyBuffer( RHI_BufferHandle aHandle )
++{
++    deferDestroy( m_bufferPool, RHI_DEFERRED_RESOURCE_TYPE::BUFFER, aHandle );
++}
++
++
++void RHI_WEBGPU_DEVICE::UpdateBuffer( RHI_BufferHandle aHandle, const void* aData, size_t aSize, size_t aOffset )
++{
++    if( !m_bufferPool.IsValid( aHandle ) || !aData || aSize == 0 )
++        return;
++
++    auto it = m_buffers.find( RhiHandleIndex( aHandle ) );
++
++    if( it == m_buffers.end() || !RhiRangeWithinBuffer( aOffset, aSize, it->second.desc.sizeBytes ) )
++        return;
++
++    // The queue orders the write after every pass submitted so far and before the next one, so a
++    // pass already submitted still reads the old contents, as the other backends guarantee.
++    if( aOffset % 4 == 0 && aSize % 4 == 0 )
++    {
++        wgpuQueueWriteBuffer( m_queue, it->second.buffer, aOffset, aData, aSize );
++        return;
++    }
++
++    // WebGPU writes whole 4-byte words. A write that ends inside one is padded with zeros, which
++    // only ever touches the end of the buffer: the RHI writes every buffer in whole elements.
++    if( aOffset % 4 != 0 )
++    {
++        wxLogTrace( traceRhi, wxS( "WebGPU: unaligned buffer write at %zu dropped" ), aOffset );
++        return;
++    }
++
++    const size_t padded = ( aSize + 3 ) & ~size_t( 3 );
++
++    if( aOffset + padded > it->second.size )
++        return;
++
++    std::vector<uint8_t> copy( padded, 0 );
++    std::memcpy( copy.data(), aData, aSize );
++    wgpuQueueWriteBuffer( m_queue, it->second.buffer, aOffset, copy.data(), padded );
++}
++
++
++bool RHI_WEBGPU_DEVICE::RealizeTexture( RHI_TextureHandle aHandle, const RHI_TEXTURE_DESC& aDesc )
++{
++    if( !aHandle )
++        return false;
++
++    if( aDesc.width == 0 || aDesc.height == 0 )
++    {
++        m_texturePool.Release( aHandle );
++        return false;
++    }
++
++    WGPUTextureDescriptor desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
++    desc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
++    desc.dimension = WGPUTextureDimension_2D;
++    desc.size = { aDesc.width, aDesc.height, 1 };
++    desc.format = textureFormat( aDesc.format );
++    desc.mipLevelCount = 1;
++    desc.sampleCount = 1;
++
++    WGPUTexture texture = wgpuDeviceCreateTexture( m_device, &desc );
++
++    if( !texture )
++    {
++        m_texturePool.Release( aHandle );
++        return false;
++    }
++
++    m_textures[RhiHandleIndex( aHandle )] = { texture, wgpuTextureCreateView( texture, nullptr ), aDesc };
++    return true;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyTexture( RHI_TextureHandle aHandle )
++{
++    deferDestroy( m_texturePool, RHI_DEFERRED_RESOURCE_TYPE::TEXTURE, aHandle );
++}
++
++
++void RHI_WEBGPU_DEVICE::UploadTexture( RHI_TextureHandle aHandle, const void* aData, size_t aSize )
++{
++    if( !m_texturePool.IsValid( aHandle ) || !aData )
++        return;
++
++    auto it = m_textures.find( RhiHandleIndex( aHandle ) );
++
++    if( it == m_textures.end() )
++        return;
++
++    const RHI_TEXTURE_DESC& desc = it->second.desc;
++    const uint32_t          bytesPerRow = desc.width * RhiTextureBytesPerPixel( desc.format );
++
++    if( aSize < size_t( bytesPerRow ) * desc.height )
++        return;
++
++    WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
++    destination.texture = it->second.texture;
++
++    WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
++    layout.bytesPerRow = bytesPerRow;
++    layout.rowsPerImage = desc.height;
++
++    WGPUExtent3D size = { desc.width, desc.height, 1 };
++    wgpuQueueWriteTexture( m_queue, &destination, aData, size_t( bytesPerRow ) * desc.height, &layout, &size );
++}
++
++
++// Shaders and pipelines
++
++RHI_ShaderHandle RHI_WEBGPU_DEVICE::CreateShader( const RHI_SHADER_DESC& aDesc )
++{
++    if( !aDesc.bytecode || aDesc.sizeBytes == 0 )
++        return {};
++
++    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
++    source.code = stringView( reinterpret_cast<const char*>( aDesc.bytecode ), aDesc.sizeBytes );
++
++    WGPUShaderModuleDescriptor desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
++    desc.nextInChain = &source.chain;
++
++    WGPUShaderModule module = wgpuDeviceCreateShaderModule( m_device, &desc );
++
++    if( !module )
++        return {};
++
++    RHI_ShaderHandle handle = m_shaderPool.Allocate();
++
++    if( !handle )
++    {
++        wgpuShaderModuleRelease( module );
++        return {};
++    }
++
++    m_shaders[RhiHandleIndex( handle )] = { module };
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyShader( RHI_ShaderHandle aHandle )
++{
++    deferDestroy( m_shaderPool, RHI_DEFERRED_RESOURCE_TYPE::SHADER, aHandle );
++}
++
++
++WGPUBindGroupLayout RHI_WEBGPU_DEVICE::layoutFor( const RHI_BIND_GROUP_LAYOUT_DESC& aDesc )
++{
++    // WebGPU treats layouts made from equal descriptors as interchangeable, but one object per
++    // descriptor keeps that obvious and saves recreating them for every pipeline
++    std::string key;
++
++    for( const RHI_BINDING_ENTRY& entry : aDesc.entries )
++    {
++        key += std::to_string( entry.binding ) + ':' + std::to_string( static_cast<int>( entry.type ) ) + ':'
++               + std::to_string( static_cast<uint32_t>( entry.stages ) ) + ';';
++    }
++
++    if( auto it = m_layoutCache.find( key ); it != m_layoutCache.end() )
++        return it->second;
++
++    std::vector<WGPUBindGroupLayoutEntry> entries;
++
++    for( const RHI_BINDING_ENTRY& rhiEntry : aDesc.entries )
++    {
++        WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
++        entry.binding = rhiEntry.binding;
++        entry.visibility = shaderStages( rhiEntry.stages );
++
++        switch( rhiEntry.type )
++        {
++        case RHI_BINDING_TYPE::UNIFORM_BUFFER:
++            entry.buffer.type = WGPUBufferBindingType_Uniform;
++            break;
++
++        case RHI_BINDING_TYPE::STORAGE_BUFFER:
++            entry.buffer.type = WGPUBufferBindingType_Storage;
++            break;
++
++        case RHI_BINDING_TYPE::STORAGE_BUFFER_READONLY:
++            entry.buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
++            break;
++
++        case RHI_BINDING_TYPE::COMBINED_TEXTURE_SAMPLER:
++        {
++            entry.texture.sampleType = WGPUTextureSampleType_Float;
++            entry.texture.viewDimension = WGPUTextureViewDimension_2D;
++            entries.push_back( entry );
++
++            WGPUBindGroupLayoutEntry sampler = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
++            sampler.binding = rhiEntry.binding + RHI_WEBGPU_SAMPLER_BINDING_OFFSET;
++            sampler.visibility = entry.visibility;
++            sampler.sampler.type = WGPUSamplerBindingType_Filtering;
++            entry = sampler;
++            break;
++        }
++        }
++
++        entries.push_back( entry );
++    }
++
++    WGPUBindGroupLayoutDescriptor desc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
++    desc.entryCount = entries.size();
++    desc.entries = entries.data();
++
++    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout( m_device, &desc );
++
++    if( layout )
++        m_layoutCache[key] = layout;
++
++    return layout;
++}
++
++
++RHI_PipelineHandle RHI_WEBGPU_DEVICE::CreatePipeline( const RHI_PIPELINE_DESC& aDesc )
++{
++    auto vs = m_shaders.find( RhiHandleIndex( aDesc.vertexShader ) );
++    auto fs = m_shaders.find( RhiHandleIndex( aDesc.fragmentShader ) );
++
++    if( !m_shaderPool.IsValid( aDesc.vertexShader ) || !m_shaderPool.IsValid( aDesc.fragmentShader )
++        || vs == m_shaders.end() || fs == m_shaders.end() )
++    {
++        return {};
++    }
++
++    if( aDesc.bindGroupLayouts.size() > USER_GROUPS )
++    {
++        wxLogTrace( traceRhi, wxS( "WebGPU: a pipeline with %zu bind groups leaves none for push constants" ),
++                    aDesc.bindGroupLayouts.size() );
++        return {};
++    }
++
++    std::array<WGPUBindGroupLayout, USER_GROUPS + 1> layouts{};
++
++    for( uint32_t i = 0; i < USER_GROUPS; ++i )
++    {
++        layouts[i] = i < aDesc.bindGroupLayouts.size() ? layoutFor( aDesc.bindGroupLayouts[i] ) : m_emptyLayout;
++
++        if( !layouts[i] )
++            return {};
++    }
++
++    layouts[RHI_WEBGPU_PUSH_CONSTANT_GROUP] = m_pushLayout;
++
++    WGPUPipelineLayoutDescriptor layoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
++    layoutDesc.bindGroupLayoutCount = layouts.size();
++    layoutDesc.bindGroupLayouts = layouts.data();
++
++    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout( m_device, &layoutDesc );
++
++    if( !pipelineLayout )
++        return {};
++
++    std::vector<std::vector<WGPUVertexAttribute>> attributes( aDesc.vertexBuffers.size() );
++    std::vector<WGPUVertexBufferLayout>           buffers;
++
++    for( size_t i = 0; i < aDesc.vertexBuffers.size(); ++i )
++    {
++        const RHI_VERTEX_BUFFER_LAYOUT_DESC& rhiBuffer = aDesc.vertexBuffers[i];
++
++        for( const RHI_VERTEX_ATTRIBUTE_DESC& rhiAttribute : rhiBuffer.attributes )
++        {
++            WGPUVertexAttribute attribute = WGPU_VERTEX_ATTRIBUTE_INIT;
++            attribute.format = vertexFormat( rhiAttribute.format );
++            attribute.offset = rhiAttribute.offset;
++            attribute.shaderLocation = rhiAttribute.location;
++            attributes[i].push_back( attribute );
++        }
++
++        WGPUVertexBufferLayout buffer = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
++        buffer.stepMode = rhiBuffer.stepMode == RHI_VERTEX_STEP_MODE::INSTANCE ? WGPUVertexStepMode_Instance
++                                                                               : WGPUVertexStepMode_Vertex;
++        buffer.arrayStride = rhiBuffer.stride;
++        buffer.attributeCount = attributes[i].size();
++        buffer.attributes = attributes[i].data();
++        buffers.push_back( buffer );
++    }
++
++    WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
++    bool           blendEnabled = !aDesc.blendStates.empty() && aDesc.blendStates[0].enabled;
++
++    if( blendEnabled )
++    {
++        const RHI_BLEND_STATE& rhiBlend = aDesc.blendStates[0];
++        blend.color = { WGPUBlendOperation_Add, blendFactor( rhiBlend.srcColor ), blendFactor( rhiBlend.dstColor ) };
++        blend.alpha = { WGPUBlendOperation_Add, blendFactor( rhiBlend.srcAlpha ), blendFactor( rhiBlend.dstAlpha ) };
++    }
++
++    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
++    target.format = textureFormat( aDesc.colorFormat );
++    target.blend = blendEnabled ? &blend : nullptr;
++    target.writeMask = WGPUColorWriteMask_All;
++
++    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
++    fragment.module = fs->second.module;
++    fragment.entryPoint = stringView( "main" );
++    fragment.targetCount = 1;
++    fragment.targets = &target;
++
++    // A pipeline drawn in a pass with a depth attachment must name its format even when it does
++    // not test depth
++    WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
++    const bool            usesDepth = RhiPipelineUsesDepthStencil( aDesc );
++
++    if( usesDepth )
++    {
++        const RHI_DEPTH_STENCIL_STATE& rhiDepth = aDesc.depthStencil;
++        depth.format = DEPTH_FORMAT;
++        depth.depthWriteEnabled = rhiDepth.depthTestEnable && rhiDepth.depthWriteEnable ? WGPUOptionalBool_True
++                                                                                        : WGPUOptionalBool_False;
++        depth.depthCompare = rhiDepth.depthTestEnable ? compareFunction( rhiDepth.depthCompareOp )
++                                                      : WGPUCompareFunction_Always;
++    }
++
++    WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
++    desc.layout = pipelineLayout;
++    desc.vertex.module = vs->second.module;
++    desc.vertex.entryPoint = stringView( "main" );
++    desc.vertex.bufferCount = buffers.size();
++    desc.vertex.buffers = buffers.data();
++    desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
++    desc.primitive.frontFace = WGPUFrontFace_CCW;
++    desc.primitive.cullMode = WGPUCullMode_None;
++    desc.depthStencil = usesDepth ? &depth : nullptr;
++    desc.fragment = &fragment;
++
++    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline( m_device, &desc );
++    wgpuPipelineLayoutRelease( pipelineLayout );
++
++    if( !pipeline )
++        return {};
++
++    RHI_PipelineHandle handle = m_pipelinePool.Allocate();
++
++    if( !handle )
++    {
++        wgpuRenderPipelineRelease( pipeline );
++        return {};
++    }
++
++    m_pipelines[RhiHandleIndex( handle )] = { pipeline, static_cast<uint32_t>( aDesc.bindGroupLayouts.size() ) };
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyPipeline( RHI_PipelineHandle aHandle )
++{
++    deferDestroy( m_pipelinePool, RHI_DEFERRED_RESOURCE_TYPE::PIPELINE, aHandle );
++}
++
++
++// Bind groups
++
++RHI_BindGroupLayoutHandle RHI_WEBGPU_DEVICE::CreateBindGroupLayout( const RHI_BIND_GROUP_LAYOUT_DESC& aDesc )
++{
++    if( !aDesc.Validate() )
++        return {};
++
++    WGPUBindGroupLayout layout = layoutFor( aDesc );
++
++    if( !layout )
++        return {};
++
++    RHI_BindGroupLayoutHandle handle = m_bindGroupLayoutPool.Allocate();
++
++    if( !handle )
++        return {};
++
++    m_bindGroupLayouts[RhiHandleIndex( handle )] = { aDesc, layout };
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyBindGroupLayout( RHI_BindGroupLayoutHandle aHandle )
++{
++    deferDestroy( m_bindGroupLayoutPool, RHI_DEFERRED_RESOURCE_TYPE::BIND_GROUP_LAYOUT, aHandle );
++}
++
++
++RHI_BindGroupHandle RHI_WEBGPU_DEVICE::CreateBindGroup( const RHI_BIND_GROUP_DESC& aDesc )
++{
++    if( !m_bindGroupLayoutPool.IsValid( aDesc.layout ) )
++        return {};
++
++    auto layoutIt = m_bindGroupLayouts.find( RhiHandleIndex( aDesc.layout ) );
++
++    if( layoutIt == m_bindGroupLayouts.end() )
++        return {};
++
++    std::vector<WGPUBindGroupEntry> entries;
++
++    for( const RHI_BIND_GROUP_RESOURCE& resource : aDesc.entries )
++    {
++        const RHI_BINDING_ENTRY* layoutEntry = layoutIt->second.desc.Find( resource.binding );
++
++        if( !layoutEntry )
++            continue;
++
++        WGPUBindGroupEntry entry = WGPU_BIND_GROUP_ENTRY_INIT;
++        entry.binding = resource.binding;
++
++        if( layoutEntry->type == RHI_BINDING_TYPE::COMBINED_TEXTURE_SAMPLER )
++        {
++            auto tex = m_textures.find( RhiHandleIndex( resource.textureHandle ) );
++
++            if( !m_texturePool.IsValid( resource.textureHandle ) || tex == m_textures.end() )
++                return {};
++
++            entry.textureView = tex->second.view;
++            entries.push_back( entry );
++
++            WGPUBindGroupEntry sampler = WGPU_BIND_GROUP_ENTRY_INIT;
++            sampler.binding = resource.binding + RHI_WEBGPU_SAMPLER_BINDING_OFFSET;
++            sampler.sampler = m_sampler;
++            entries.push_back( sampler );
++            continue;
++        }
++
++        auto buf = m_buffers.find( RhiHandleIndex( resource.bufferHandle ) );
++
++        if( !m_bufferPool.IsValid( resource.bufferHandle ) || buf == m_buffers.end() )
++            return {};
++
++        entry.buffer = buf->second.buffer;
++        entry.offset = resource.offset;
++        entry.size = resource.size ? resource.size : WGPU_WHOLE_SIZE;
++        entries.push_back( entry );
++    }
++
++    WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++    desc.layout = layoutIt->second.layout;
++    desc.entryCount = entries.size();
++    desc.entries = entries.data();
++
++    WGPUBindGroup group = wgpuDeviceCreateBindGroup( m_device, &desc );
++
++    if( !group )
++        return {};
++
++    RHI_BindGroupHandle handle = m_bindGroupPool.Allocate();
++
++    if( !handle )
++    {
++        wgpuBindGroupRelease( group );
++        return {};
++    }
++
++    m_bindGroups[RhiHandleIndex( handle )] = { group };
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyBindGroup( RHI_BindGroupHandle aHandle )
++{
++    deferDestroy( m_bindGroupPool, RHI_DEFERRED_RESOURCE_TYPE::BIND_GROUP, aHandle );
++}
++
++
++void RHI_WEBGPU_DEVICE::BindGroup( uint32_t aGroupIndex, RHI_BindGroupHandle aGroup )
++{
++    if( !m_pass || aGroupIndex >= USER_GROUPS || !m_bindGroupPool.IsValid( aGroup ) )
++        return;
++
++    auto it = m_bindGroups.find( RhiHandleIndex( aGroup ) );
++
++    if( it != m_bindGroups.end() )
++        m_boundGroups[aGroupIndex] = it->second.group;
++}
++
++
++// Render passes and framebuffers
++
++RHI_RenderPassHandle RHI_WEBGPU_DEVICE::CreateRenderPass( const RHI_RENDER_PASS_DESC& aDesc )
++{
++    RHI_RenderPassHandle handle = m_renderPassPool.Allocate();
++
++    if( handle )
++        m_renderPasses[RhiHandleIndex( handle )] = aDesc;
++
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyRenderPass( RHI_RenderPassHandle aHandle )
++{
++    deferDestroy( m_renderPassPool, RHI_DEFERRED_RESOURCE_TYPE::RENDER_PASS, aHandle );
++}
++
++
++RHI_FramebufferHandle RHI_WEBGPU_DEVICE::CreateFramebuffer( const RHI_FRAMEBUFFER_DESC& aDesc )
++{
++    if( aDesc.width == 0 || aDesc.height == 0 )
++        return {};
++
++    FRAMEBUFFER fb;
++    fb.desc = aDesc;
++
++    auto fail = [&]() -> RHI_FramebufferHandle
++    {
++        for( RHI_TextureHandle texture : fb.colorTextures )
++        {
++            auto it = m_textures.find( RhiHandleIndex( texture ) );
++
++            if( it != m_textures.end() )
++            {
++                wgpuTextureViewRelease( it->second.view );
++                wgpuTextureDestroy( it->second.texture );
++                wgpuTextureRelease( it->second.texture );
++            }
++
++            RhiReleasePooledResource( m_textures, m_texturePool, texture.value );
++        }
++
++        if( fb.depthView )
++            wgpuTextureViewRelease( fb.depthView );
++
++        if( fb.depthTexture )
++        {
++            wgpuTextureDestroy( fb.depthTexture );
++            wgpuTextureRelease( fb.depthTexture );
++        }
++
++        return {};
++    };
++
++    for( RHI_TEXTURE_FORMAT format : aDesc.colorFormats )
++    {
++        WGPUTextureDescriptor desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
++        desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc
++                     | WGPUTextureUsage_CopyDst;
++        desc.dimension = WGPUTextureDimension_2D;
++        desc.size = { aDesc.width, aDesc.height, 1 };
++        desc.format = textureFormat( format );
++        desc.mipLevelCount = 1;
++        desc.sampleCount = 1;
++
++        WGPUTexture texture = wgpuDeviceCreateTexture( m_device, &desc );
++
++        if( !texture )
++            return fail();
++
++        // The compositor samples these through texture handles
++        RHI_TextureHandle handle = m_texturePool.Allocate();
++
++        if( !handle )
++        {
++            wgpuTextureDestroy( texture );
++            wgpuTextureRelease( texture );
++            return fail();
++        }
++
++        RHI_TEXTURE_DESC textureDesc;
++        textureDesc.width = aDesc.width;
++        textureDesc.height = aDesc.height;
++        textureDesc.format = format;
++        m_textures[RhiHandleIndex( handle )] = { texture, wgpuTextureCreateView( texture, nullptr ), textureDesc };
++        fb.colorTextures.push_back( handle );
++    }
++
++    if( aDesc.hasDepthStencil )
++    {
++        WGPUTextureDescriptor desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
++        desc.usage = WGPUTextureUsage_RenderAttachment;
++        desc.dimension = WGPUTextureDimension_2D;
++        desc.size = { aDesc.width, aDesc.height, 1 };
++        desc.format = DEPTH_FORMAT;
++        desc.mipLevelCount = 1;
++        desc.sampleCount = 1;
++
++        fb.depthTexture = wgpuDeviceCreateTexture( m_device, &desc );
++
++        if( !fb.depthTexture )
++            return fail();
++
++        fb.depthView = wgpuTextureCreateView( fb.depthTexture, nullptr );
++    }
++
++    RHI_FramebufferHandle handle = m_framebufferPool.Allocate();
++
++    if( !handle )
++        return fail();
++
++    m_framebuffers[RhiHandleIndex( handle )] = std::move( fb );
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroyFramebuffer( RHI_FramebufferHandle aHandle )
++{
++    deferDestroy( m_framebufferPool, RHI_DEFERRED_RESOURCE_TYPE::FRAMEBUFFER, aHandle );
++}
++
++
++RHI_TextureHandle RHI_WEBGPU_DEVICE::GetFramebufferColorTexture( RHI_FramebufferHandle aHandle,
++                                                                 uint32_t aAttachmentIndex ) const
++{
++    if( !m_framebufferPool.IsValid( aHandle ) )
++        return {};
++
++    auto it = m_framebuffers.find( RhiHandleIndex( aHandle ) );
++
++    if( it == m_framebuffers.end() || aAttachmentIndex >= it->second.colorTextures.size() )
++        return {};
++
++    return it->second.colorTextures[aAttachmentIndex];
++}
++
++
++bool RHI_WEBGPU_DEVICE::BeginRenderPass( const RHI_RENDER_PASS_BEGIN_DESC& aDesc )
++{
++    if( m_pass || !m_renderPassPool.IsValid( aDesc.renderPass ) || !m_framebufferPool.IsValid( aDesc.framebuffer ) )
++        return false;
++
++    auto rp = m_renderPasses.find( RhiHandleIndex( aDesc.renderPass ) );
++    auto fb = m_framebuffers.find( RhiHandleIndex( aDesc.framebuffer ) );
++
++    if( rp == m_renderPasses.end() || fb == m_framebuffers.end() )
++        return false;
++
++    const RHI_RENDER_PASS_DESC& rpDesc = rp->second;
++    const FRAMEBUFFER&          framebuffer = fb->second;
++
++    std::vector<WGPURenderPassColorAttachment> colors;
++
++    for( size_t i = 0; i < framebuffer.colorTextures.size() && i < rpDesc.colorAttachments.size(); ++i )
++    {
++        const RHI_COLOR_ATTACHMENT_DESC& attachment = rpDesc.colorAttachments[i];
++        const float* clear = aDesc.hasClearColorOverride && i == 0 ? aDesc.clearColorOverride : attachment.clearColor;
++
++        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
++        color.view = m_textures.at( RhiHandleIndex( framebuffer.colorTextures[i] ) ).view;
++        color.loadOp = loadOp( attachment.loadOp );
++        color.storeOp = storeOp( attachment.storeOp );
++        color.clearValue = { clear[0], clear[1], clear[2], clear[3] };
++        colors.push_back( color );
++    }
++
++    WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
++
++    if( framebuffer.depthView )
++    {
++        const RHI_DEPTH_STENCIL_ATTACHMENT_DESC& rpDepth = rpDesc.depthStencilAttachment;
++        depth.view = framebuffer.depthView;
++        depth.depthLoadOp = loadOp( rpDepth.depthLoadOp );
++        depth.depthStoreOp = storeOp( rpDepth.depthStoreOp );
++        depth.depthClearValue = rpDepth.clearDepth;
++    }
++
++    WGPURenderPassDescriptor desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
++    desc.colorAttachmentCount = colors.size();
++    desc.colorAttachments = colors.data();
++    desc.depthStencilAttachment = framebuffer.depthView ? &depth : nullptr;
++
++    m_encoder = wgpuDeviceCreateCommandEncoder( m_device, nullptr );
++    m_pass = wgpuCommandEncoderBeginRenderPass( m_encoder, &desc );
++    m_passWidth = framebuffer.desc.width;
++    m_passHeight = framebuffer.desc.height;
++
++    m_pipeline = nullptr;
++    m_setPipeline = nullptr;
++    m_boundGroups.fill( nullptr );
++    m_setGroups.fill( nullptr );
++    m_pushSet = false;
++    m_pushUsed = 0;
++
++    // Slot 0 holds zeros for pipelines drawn before any push constants are set
++    m_pushOffset = allocatePushSlot();
++    return true;
++}
++
++
++uint32_t RHI_WEBGPU_DEVICE::allocatePushSlot()
++{
++    const uint32_t offset = m_pushUsed;
++
++    m_pushUsed += PUSH_SLOT_BYTES;
++
++    if( m_pushStaging.size() < m_pushUsed )
++        m_pushStaging.resize( size_t( m_pushChunks.size() + 1 ) * PUSH_CHUNK_BYTES );
++
++    std::memset( m_pushStaging.data() + offset, 0, PUSH_SLOT_BYTES );
++
++    // Each chunk is a buffer and bind group of its own, as a dynamic offset reaches 64 KiB at most
++    if( offset / PUSH_CHUNK_BYTES >= m_pushChunks.size() )
++    {
++        WGPUBufferDescriptor bufferDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
++        bufferDesc.size = PUSH_CHUNK_BYTES;
++        bufferDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
++
++        PUSH_CHUNK chunk;
++        chunk.buffer = wgpuDeviceCreateBuffer( m_device, &bufferDesc );
++
++        WGPUBindGroupEntry entry = WGPU_BIND_GROUP_ENTRY_INIT;
++        entry.binding = 0;
++        entry.buffer = chunk.buffer;
++        entry.offset = 0;
++        entry.size = PUSH_SLOT_BYTES;
++
++        WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++        groupDesc.layout = m_pushLayout;
++        groupDesc.entryCount = 1;
++        groupDesc.entries = &entry;
++        chunk.group = wgpuDeviceCreateBindGroup( m_device, &groupDesc );
++
++        m_pushChunks.push_back( chunk );
++    }
++
++    return offset;
++}
++
++
++bool RHI_WEBGPU_DEVICE::EndRenderPass()
++{
++    if( !m_pass )
++        return false;
++
++    wgpuRenderPassEncoderEnd( m_pass );
++    wgpuRenderPassEncoderRelease( m_pass );
++    m_pass = nullptr;
++
++    // The pass's push constants go into their buffers ahead of the pass on the queue
++    for( uint32_t start = 0; start < m_pushUsed; start += PUSH_CHUNK_BYTES )
++    {
++        const uint32_t bytes = std::min( PUSH_CHUNK_BYTES, m_pushUsed - start );
++        wgpuQueueWriteBuffer( m_queue, m_pushChunks[start / PUSH_CHUNK_BYTES].buffer, 0,
++                              m_pushStaging.data() + start, bytes );
++    }
++
++    WGPUCommandBuffer commands = wgpuCommandEncoderFinish( m_encoder, nullptr );
++    wgpuQueueSubmit( m_queue, 1, &commands );
++    wgpuCommandBufferRelease( commands );
++    wgpuCommandEncoderRelease( m_encoder );
++    m_encoder = nullptr;
++
++    m_pipeline = nullptr;
++    m_setPipeline = nullptr;
++    m_boundGroups.fill( nullptr );
++    m_setGroups.fill( nullptr );
++    return true;
++}
++
++
++void RHI_WEBGPU_DEVICE::SetViewport( const RHI_VIEWPORT& aViewport )
++{
++    if( !m_pass )
++        return;
++
++    // WebGPU rejects a viewport that leaves the target, which would invalidate the whole pass
++    float x = std::max( 0.0f, aViewport.x );
++    float y = std::max( 0.0f, aViewport.y );
++    float w = std::max( 0.0f, std::min( aViewport.width, float( m_passWidth ) - x ) );
++    float h = std::max( 0.0f, std::min( aViewport.height, float( m_passHeight ) - y ) );
++
++    if( ( x != aViewport.x || y != aViewport.y || w != aViewport.width || h != aViewport.height )
++        && m_viewportWarnings++ < 10 )
++    {
++        wxLogTrace( traceRhi, wxS( "WebGPU: viewport %g,%g %gx%g clamped to the %ux%u target" ), aViewport.x,
++                    aViewport.y, aViewport.width, aViewport.height, m_passWidth, m_passHeight );
++    }
++
++    wgpuRenderPassEncoderSetViewport( m_pass, x, y, w, h, std::clamp( aViewport.minDepth, 0.0f, 1.0f ),
++                                      std::clamp( aViewport.maxDepth, 0.0f, 1.0f ) );
++}
++
++
++void RHI_WEBGPU_DEVICE::SetScissor( const RHI_SCISSOR_RECT& aScissor )
++{
++    if( !m_pass )
++        return;
++
++    const int64_t x0 = std::clamp<int64_t>( aScissor.x, 0, m_passWidth );
++    const int64_t y0 = std::clamp<int64_t>( aScissor.y, 0, m_passHeight );
++    const int64_t x1 = std::clamp<int64_t>( int64_t( aScissor.x ) + aScissor.width, x0, m_passWidth );
++    const int64_t y1 = std::clamp<int64_t>( int64_t( aScissor.y ) + aScissor.height, y0, m_passHeight );
++
++    wgpuRenderPassEncoderSetScissorRect( m_pass, uint32_t( x0 ), uint32_t( y0 ), uint32_t( x1 - x0 ),
++                                         uint32_t( y1 - y0 ) );
++}
++
++
++void RHI_WEBGPU_DEVICE::BindPipeline( RHI_PipelineHandle aPipeline )
++{
++    if( !m_pass || !m_pipelinePool.IsValid( aPipeline ) )
++        return;
++
++    auto it = m_pipelines.find( RhiHandleIndex( aPipeline ) );
++    m_pipeline = it == m_pipelines.end() ? nullptr : &it->second;
++}
++
++
++void RHI_WEBGPU_DEVICE::SetPushConstants( const void* aData, size_t aSize )
++{
++    if( !m_pass || !aData || aSize == 0 )
++        return;
++
++    aSize = std::min<size_t>( { aSize, RHI_MAX_PUSH_CONSTANT_BYTES, PUSH_SLOT_BYTES } );
++
++    m_pushOffset = allocatePushSlot();
++    std::memcpy( m_pushStaging.data() + m_pushOffset, aData, aSize );
++    m_pushSet = false;
++}
++
++
++void RHI_WEBGPU_DEVICE::BindVertexBuffer( uint32_t aSlot, RHI_BufferHandle aBuffer )
++{
++    if( !m_pass || aSlot >= MAX_VERTEX_SLOTS || !m_bufferPool.IsValid( aBuffer ) )
++        return;
++
++    auto it = m_buffers.find( RhiHandleIndex( aBuffer ) );
++
++    if( it != m_buffers.end() )
++        wgpuRenderPassEncoderSetVertexBuffer( m_pass, aSlot, it->second.buffer, 0, WGPU_WHOLE_SIZE );
++}
++
++
++void RHI_WEBGPU_DEVICE::BindIndexBuffer( RHI_BufferHandle aBuffer )
++{
++    if( !m_pass || !m_bufferPool.IsValid( aBuffer ) )
++        return;
++
++    auto it = m_buffers.find( RhiHandleIndex( aBuffer ) );
++
++    if( it != m_buffers.end() )
++        wgpuRenderPassEncoderSetIndexBuffer( m_pass, it->second.buffer, WGPUIndexFormat_Uint16, 0, WGPU_WHOLE_SIZE );
++}
++
++
++bool RHI_WEBGPU_DEVICE::prepareDraw()
++{
++    if( !m_pass || !m_pipeline )
++        return false;
++
++    if( m_setPipeline != m_pipeline->pipeline )
++    {
++        wgpuRenderPassEncoderSetPipeline( m_pass, m_pipeline->pipeline );
++        m_setPipeline = m_pipeline->pipeline;
++    }
++
++    for( uint32_t i = 0; i < USER_GROUPS; ++i )
++    {
++        WGPUBindGroup wanted = i < m_pipeline->groupCount ? m_boundGroups[i] : m_emptyGroup;
++
++        // A group the pipeline reads but nobody bound would fail the whole pass
++        if( !wanted )
++            return false;
++
++        if( m_setGroups[i] != wanted )
++        {
++            wgpuRenderPassEncoderSetBindGroup( m_pass, i, wanted, 0, nullptr );
++            m_setGroups[i] = wanted;
++        }
++    }
++
++    if( !m_pushSet )
++    {
++        const uint32_t offset = m_pushOffset % PUSH_CHUNK_BYTES;
++        wgpuRenderPassEncoderSetBindGroup( m_pass, RHI_WEBGPU_PUSH_CONSTANT_GROUP,
++                                           m_pushChunks[m_pushOffset / PUSH_CHUNK_BYTES].group, 1, &offset );
++        m_pushSet = true;
++    }
++
++    return true;
++}
++
++
++void RHI_WEBGPU_DEVICE::Draw( uint32_t aVertexCount, uint32_t aFirstVertex )
++{
++    if( prepareDraw() )
++        wgpuRenderPassEncoderDraw( m_pass, aVertexCount, 1, aFirstVertex, 0 );
++}
++
++
++void RHI_WEBGPU_DEVICE::DrawInstanced( uint32_t aVertexCount, uint32_t aInstanceCount, uint32_t aFirstVertex,
++                                       int32_t /*aVertexOffset*/, uint32_t aFirstInstance )
++{
++    // Non-indexed, as vkCmdDraw in the Vulkan backend
++    if( prepareDraw() )
++        wgpuRenderPassEncoderDraw( m_pass, aVertexCount, aInstanceCount, aFirstVertex, aFirstInstance );
++}
++
++
++void RHI_WEBGPU_DEVICE::DrawIndexedInstanced( uint32_t aIndexCount, uint32_t aInstanceCount, uint32_t aFirstIndex,
++                                              int32_t aVertexOffset, uint32_t aFirstInstance )
++{
++    if( prepareDraw() )
++    {
++        wgpuRenderPassEncoderDrawIndexed( m_pass, aIndexCount, aInstanceCount, aFirstIndex, aVertexOffset,
++                                          aFirstInstance );
++    }
++}
++
++
++// Surfaces and presentation
++
++RHI_SurfaceHandle RHI_WEBGPU_DEVICE::CreateSurface( const RHI_SURFACE_DESC& aDesc )
++{
++    if( !aDesc.window.IsValid() || aDesc.window.displayType != RHI_DISPLAY_TYPE::WEB )
++        return {};
++
++    const uint32_t key = static_cast<uint32_t>( reinterpret_cast<uintptr_t>( aDesc.window.nativeHandle ) );
++
++    if( !kicad_rhi_webgpu_has_canvas( key ) )
++        return {};
++
++    RHI_SurfaceHandle handle = m_surfacePool.Allocate();
++
++    if( handle )
++        m_surfaces[RhiHandleIndex( handle )] = key;
++
++    return handle;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroySurface( RHI_SurfaceHandle aHandle )
++{
++    if( m_surfacePool.IsValid( aHandle ) )
++        RhiReleasePooledResource( m_surfaces, m_surfacePool, aHandle.value );
++}
++
++
++RHI_SwapchainHandle RHI_WEBGPU_DEVICE::CreateSwapchain( const RHI_SWAPCHAIN_DESC& aDesc )
++{
++    auto surface = m_surfaces.find( RhiHandleIndex( aDesc.surface ) );
++
++    if( !m_surfacePool.IsValid( aDesc.surface ) || surface == m_surfaces.end() )
++        return {};
++
++    RHI_SwapchainHandle handle = m_swapchainPool.Allocate();
++
++    if( handle )
++        m_swapchains[RhiHandleIndex( handle )] = { aDesc.surface, surface->second, aDesc.width, aDesc.height };
++
++    return handle;
++}
++
++
++bool RHI_WEBGPU_DEVICE::ResizeSwapchain( RHI_SwapchainHandle aHandle, uint32_t aWidth, uint32_t aHeight, float )
++{
++    auto it = m_swapchains.find( RhiHandleIndex( aHandle ) );
++
++    if( !m_swapchainPool.IsValid( aHandle ) || it == m_swapchains.end() || aWidth == 0 || aHeight == 0 )
++        return false;
++
++    // The canvas takes the new size when it next hands out a texture
++    it->second.width = aWidth;
++    it->second.height = aHeight;
++    return true;
++}
++
++
++void RHI_WEBGPU_DEVICE::DestroySwapchain( RHI_SwapchainHandle aHandle )
++{
++    if( m_swapchainPool.IsValid( aHandle ) )
++        RhiReleasePooledResource( m_swapchains, m_swapchainPool, aHandle.value );
++}
++
++
++bool RHI_WEBGPU_DEVICE::ensureBlitPipeline()
++{
++    if( m_blitPipeline )
++        return true;
++
++    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
++    source.code = stringView( BLIT_WGSL );
++
++    WGPUShaderModuleDescriptor moduleDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
++    moduleDesc.nextInChain = &source.chain;
++    WGPUShaderModule module = wgpuDeviceCreateShaderModule( m_device, &moduleDesc );
++
++    std::array<WGPUBindGroupLayoutEntry, 3> entries;
++    entries.fill( WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT );
++    entries[0].binding = 0;
++    entries[0].visibility = WGPUShaderStage_Fragment;
++    entries[0].texture.sampleType = WGPUTextureSampleType_Float;
++    entries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
++    entries[1].binding = 1;
++    entries[1].visibility = WGPUShaderStage_Fragment;
++    entries[1].sampler.type = WGPUSamplerBindingType_Filtering;
++    entries[2].binding = 2;
++    entries[2].visibility = WGPUShaderStage_Fragment;
++    entries[2].buffer.type = WGPUBufferBindingType_Uniform;
++
++    WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
++    layoutDesc.entryCount = entries.size();
++    layoutDesc.entries = entries.data();
++    m_blitLayout = wgpuDeviceCreateBindGroupLayout( m_device, &layoutDesc );
++
++    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
++    pipelineLayoutDesc.bindGroupLayoutCount = 1;
++    pipelineLayoutDesc.bindGroupLayouts = &m_blitLayout;
++    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout( m_device, &pipelineLayoutDesc );
++
++    // Canvases take the browser's preferred format (rhi_webgpu.js)
++    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
++    target.format = kicad_rhi_webgpu_canvas_bgra() ? WGPUTextureFormat_BGRA8Unorm : WGPUTextureFormat_RGBA8Unorm;
++    target.writeMask = WGPUColorWriteMask_All;
++
++    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
++    fragment.module = module;
++    fragment.entryPoint = stringView( "fs" );
++    fragment.targetCount = 1;
++    fragment.targets = &target;
++
++    WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
++    desc.layout = pipelineLayout;
++    desc.vertex.module = module;
++    desc.vertex.entryPoint = stringView( "vs" );
++    desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
++    desc.fragment = &fragment;
++
++    m_blitPipeline = wgpuDeviceCreateRenderPipeline( m_device, &desc );
++
++    wgpuPipelineLayoutRelease( pipelineLayout );
++    wgpuShaderModuleRelease( module );
++
++    WGPUBufferDescriptor rectDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
++    rectDesc.size = 16;
++    rectDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
++    m_blitRect = wgpuDeviceCreateBuffer( m_device, &rectDesc );
++
++    return m_blitPipeline && m_blitLayout && m_blitRect;
++}
++
++
++RHI_FRAME_OP_RESULT RHI_WEBGPU_DEVICE::Present( RHI_SwapchainHandle aHandle, RHI_FramebufferHandle aSrcFBO,
++                                                const RHI_SCISSOR_RECT* aSourceRect )
++{
++    if( kicad_rhi_webgpu_device_lost() )
++        return RHI_FRAME_OP_RESULT::DEVICE_LOST;
++
++    auto sc = m_swapchains.find( RhiHandleIndex( aHandle ) );
++
++    if( !m_swapchainPool.IsValid( aHandle ) || sc == m_swapchains.end() )
++        return RHI_FRAME_OP_RESULT::ERROR;
++
++    const TEXTURE* source = nullptr;
++
++    if( aSrcFBO )
++    {
++        auto fb = m_framebuffers.find( RhiHandleIndex( aSrcFBO ) );
++
++        if( fb != m_framebuffers.end() && !fb->second.colorTextures.empty() )
++            source = &m_textures.at( RhiHandleIndex( fb->second.colorTextures[0] ) );
++    }
++
++    // Nothing to show yet. Succeeding keeps the render loop from tearing down the swapchain.
++    if( !source )
++        return RHI_FRAME_OP_RESULT::OK;
++
++    if( !ensureBlitPipeline() )
++        return RHI_FRAME_OP_RESULT::ERROR;
++
++    WGPUTexture target = kicad_rhi_webgpu_canvas_texture( m_device, sc->second.canvasKey, sc->second.width,
++                                                          sc->second.height );
++
++    if( !target )
++        return kicad_rhi_webgpu_has_canvas( sc->second.canvasKey ) ? RHI_FRAME_OP_RESULT::ERROR
++                                                                   : RHI_FRAME_OP_RESULT::SURFACE_LOST;
++
++    float rect[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
++
++    if( aSourceRect && source->desc.width > 0 && source->desc.height > 0 )
++    {
++        rect[0] = float( aSourceRect->x ) / source->desc.width;
++        rect[1] = float( aSourceRect->y ) / source->desc.height;
++        rect[2] = float( aSourceRect->width ) / source->desc.width;
++        rect[3] = float( aSourceRect->height ) / source->desc.height;
++    }
++
++    wgpuQueueWriteBuffer( m_queue, m_blitRect, 0, rect, sizeof( rect ) );
++
++    std::array<WGPUBindGroupEntry, 3> entries;
++    entries.fill( WGPU_BIND_GROUP_ENTRY_INIT );
++    entries[0].binding = 0;
++    entries[0].textureView = source->view;
++    entries[1].binding = 1;
++    entries[1].sampler = m_sampler;
++    entries[2].binding = 2;
++    entries[2].buffer = m_blitRect;
++    entries[2].size = sizeof( rect );
++
++    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++    groupDesc.layout = m_blitLayout;
++    groupDesc.entryCount = entries.size();
++    groupDesc.entries = entries.data();
++    WGPUBindGroup group = wgpuDeviceCreateBindGroup( m_device, &groupDesc );
++
++    WGPUTextureView targetView = wgpuTextureCreateView( target, nullptr );
++
++    WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
++    color.view = targetView;
++    color.loadOp = WGPULoadOp_Clear;
++    color.storeOp = WGPUStoreOp_Store;
++    color.clearValue = { 0.0, 0.0, 0.0, 1.0 };
++
++    WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
++    passDesc.colorAttachmentCount = 1;
++    passDesc.colorAttachments = &color;
++
++    WGPUCommandEncoder    encoder = wgpuDeviceCreateCommandEncoder( m_device, nullptr );
++    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass( encoder, &passDesc );
++    wgpuRenderPassEncoderSetPipeline( pass, m_blitPipeline );
++    wgpuRenderPassEncoderSetBindGroup( pass, 0, group, 0, nullptr );
++    wgpuRenderPassEncoderDraw( pass, 3, 1, 0, 0 );
++    wgpuRenderPassEncoderEnd( pass );
++    wgpuRenderPassEncoderRelease( pass );
++
++    WGPUCommandBuffer commands = wgpuCommandEncoderFinish( encoder, nullptr );
++    wgpuQueueSubmit( m_queue, 1, &commands );
++
++    wgpuCommandBufferRelease( commands );
++    wgpuCommandEncoderRelease( encoder );
++    wgpuBindGroupRelease( group );
++    wgpuTextureViewRelease( targetView );
++    wgpuTextureRelease( target );
++
++    return RHI_FRAME_OP_RESULT::OK;
++}
++
++
++// Deferred release
++
++void RHI_WEBGPU_DEVICE::freeResource( const RHI_DEFERRED_RELEASE_ENTRY& aEntry )
++{
++    const uint32_t index = aEntry.handleValue & RHI_HANDLE_INDEX_MASK;
++
++    auto releaseTexture = [&]( uint32_t aTextureValue )
++    {
++        auto it = m_textures.find( aTextureValue & RHI_HANDLE_INDEX_MASK );
++
++        if( it != m_textures.end() )
++        {
++            wgpuTextureViewRelease( it->second.view );
++            wgpuTextureDestroy( it->second.texture );
++            wgpuTextureRelease( it->second.texture );
++        }
++
++        RhiReleasePooledResource( m_textures, m_texturePool, aTextureValue );
++    };
++
++    switch( aEntry.type )
++    {
++    case RHI_DEFERRED_RESOURCE_TYPE::BUFFER:
++        if( auto it = m_buffers.find( index ); it != m_buffers.end() )
++        {
++            wgpuBufferDestroy( it->second.buffer );
++            wgpuBufferRelease( it->second.buffer );
++        }
++
++        RhiReleasePooledResource( m_buffers, m_bufferPool, aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::TEXTURE:
++        releaseTexture( aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::SHADER:
++        if( auto it = m_shaders.find( index ); it != m_shaders.end() )
++            wgpuShaderModuleRelease( it->second.module );
++
++        RhiReleasePooledResource( m_shaders, m_shaderPool, aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::PIPELINE:
++        if( auto it = m_pipelines.find( index ); it != m_pipelines.end() )
++            wgpuRenderPipelineRelease( it->second.pipeline );
++
++        RhiReleasePooledResource( m_pipelines, m_pipelinePool, aEntry.handleValue );
++        break;
++
++    // Layouts stay in m_layoutCache for the pipelines and later groups of the same shape
++    case RHI_DEFERRED_RESOURCE_TYPE::BIND_GROUP_LAYOUT:
++        RhiReleasePooledResource( m_bindGroupLayouts, m_bindGroupLayoutPool, aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::BIND_GROUP:
++        if( auto it = m_bindGroups.find( index ); it != m_bindGroups.end() )
++            wgpuBindGroupRelease( it->second.group );
++
++        RhiReleasePooledResource( m_bindGroups, m_bindGroupPool, aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::RENDER_PASS:
++        RhiReleasePooledResource( m_renderPasses, m_renderPassPool, aEntry.handleValue );
++        break;
++
++    case RHI_DEFERRED_RESOURCE_TYPE::FRAMEBUFFER:
++        if( auto it = m_framebuffers.find( index ); it != m_framebuffers.end() )
++        {
++            for( RHI_TextureHandle texture : it->second.colorTextures )
++                releaseTexture( texture.value );
++
++            if( it->second.depthView )
++                wgpuTextureViewRelease( it->second.depthView );
++
++            if( it->second.depthTexture )
++            {
++                wgpuTextureDestroy( it->second.depthTexture );
++                wgpuTextureRelease( it->second.depthTexture );
++            }
++
++            m_framebuffers.erase( it );
++        }
++
++        m_framebufferPool.Release( RHI_FramebufferHandle{ aEntry.handleValue } );
++        break;
++    }
++}
++
++
++void RHI_WEBGPU_DEVICE::ExecuteDeferredReleases()
++{
++    m_deferredReleaseQueue.ProcessRetired( m_frameCounter,
++                                           [this]( const RHI_DEFERRED_RELEASE_ENTRY& aEntry )
++                                           {
++                                               freeResource( aEntry );
++                                           } );
++}
++
++
++std::unique_ptr<RHI_DEVICE> RhiCreateWebGpuDevice()
++{
++    auto device = std::make_unique<RHI_WEBGPU_DEVICE>();
++
++    if( !device->IsInitialized() )
++        return nullptr;
++
++    return device;
++}
+diff --git a/include/rhi/rhi_platform_device.h b/include/rhi/rhi_platform_device.h
+index 5cf15f7e07ac59af5d55c3fe5e0e8bc76bf057b5..58299b967b3088cf6f48f570d267d6c5e22ce525 100644
+--- a/include/rhi/rhi_platform_device.h
++++ b/include/rhi/rhi_platform_device.h
+@@ -27,8 +27,8 @@ class RHI_DEVICE;
+ 
+ 
+ /**
+- * Create the device of the one RHI backend this platform is built with, Metal on macOS and
+- * Vulkan elsewhere.
++ * Create the device of the one RHI backend this platform is built with, Metal on macOS, WebGPU
++ * under Emscripten and Vulkan elsewhere.
+  *
+  * @param aEnableVulkanValidation turns on the Vulkan validation layers.
+  * @return an initialized device, or nullptr when the backend is not built or cannot start.
+diff --git a/include/rhi/rhi_surface.h b/include/rhi/rhi_surface.h
+index cddb2014554eacedb7d20ecf2e8e99bbde325a0e..47c4d4cf6ee83c41682abdf50f03f80370daf61d 100644
+--- a/include/rhi/rhi_surface.h
++++ b/include/rhi/rhi_surface.h
+@@ -32,14 +32,15 @@ enum class RHI_DISPLAY_TYPE
+     X11     = 1,
+     WAYLAND = 2,
+     WINDOWS = 3,
+-    COCOA   = 4
++    COCOA   = 4,
++    WEB     = 5     ///< a canvas of the web page, see RhiCreateWebGpuDevice()
+ };
+ 
+ /**
+  * Platform-agnostic wrapper for a native window handle.
+  * nativeHandle is the HWND on Windows, the Metal host NSView on macOS, the X11 Window cast to a
+- * pointer, or the wl_surface. nativeDisplay is the CAMetalLayer, the X11 Display or the wl_display,
+- * and is unused on Windows.
++ * pointer, the wl_surface, or on the web the key of the canvas cast to a pointer. nativeDisplay is the
++ * CAMetalLayer, the X11 Display or the wl_display, and is unused on Windows and the web.
+  */
+ struct RHI_NATIVE_WINDOW_HANDLE
+ {
+diff --git a/include/rhi/rhi_types.h b/include/rhi/rhi_types.h
+index bd1ac9193006d03cfab6521592cbe7e45e4b0f41..531d9c343712a2e3387921b7da4ce12a1f9fab20 100644
+--- a/include/rhi/rhi_types.h
++++ b/include/rhi/rhi_types.h
+@@ -28,5 +28,6 @@ enum class RHI_BACKEND
+ {
+     NONE,
+     VULKAN,
+-    METAL
++    METAL,
++    WEBGPU
+ };
+diff --git a/include/rhi/rhi_webgpu_device.h b/include/rhi/rhi_webgpu_device.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7c59611e3fd96987aac7fabdc4478f89e450a80
+--- /dev/null
++++ b/include/rhi/rhi_webgpu_device.h
+@@ -0,0 +1,53 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <rhi/rhi_device.h>
++
++#include <memory>
++
++/**
++ * The WGSL the build translates the shaders to (PrepareShaderForWgsl.cmake) puts the sampler of a
++ * combined image sampler at its texture's binding plus this.
++ */
++constexpr uint32_t RHI_WEBGPU_SAMPLER_BINDING_OFFSET = 16;
++
++/**
++ * Bind group of the uniform block that stands in for push constants in that WGSL, at binding 0.
++ * Pipelines may use the groups below it.
++ */
++constexpr uint32_t RHI_WEBGPU_PUSH_CONSTANT_GROUP = 3;
++
++/**
++ * Create a device on the browser's WebGPU through Emscripten's webgpu.h (emdawnwebgpu).
++ *
++ * WebGPU hands out adapters and devices only through promises, which a C++ caller cannot wait on
++ * without blocking the event loop that resolves them. So the host page creates the GPUDevice in
++ * JavaScript and leaves it in Module.kicadWebGpu.device, with the GPU's name in .name, before any
++ * device is created here. A surface's RHI_NATIVE_WINDOW_HANDLE (display type WEB) holds the key of
++ * an OffscreenCanvas the host put in Module.kicadWebGpu.canvases, and Module.kicadWebGpu.lost is set
++ * once the GPUDevice is lost. See rhi_webgpu.js.
++ *
++ * Frames are submitted as they are drawn and the canvas shows the last one when the calling task
++ * returns, so the device must be driven from an event loop: RENDER_THREAD::StartInline().
++ *
++ * @return nullptr when there is no GPUDevice to use.
++ */
++std::unique_ptr<RHI_DEVICE> RhiCreateWebGpuDevice();
