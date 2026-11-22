@@ -6,7 +6,10 @@
 # Stages, ordered so a change rebuilds as little as possible (each is a cache layer in CI):
 #   toolchain   pinned emsdk + host tools (same as docker/emsdk.Dockerfile; CI checks they match)
 #   deps        wasm32 dependencies (scripts/wasm/deps.sh)                 ~7 min at 24 threads
-#   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
+#   naga        naga-cli, which translates the RHI shaders to WGSL (as docker/emsdk.Dockerfile)
+#   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one;
+#               adds naga and the WebGPU bindings (emdawnwebgpu) as docker/emsdk.Dockerfile does,
+#               after deps so they do not rebuild the dependencies
 #   core        + core-harness: kicad-web-core.mjs/.wasm, precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
@@ -39,8 +42,22 @@ COPY web/include web/include
 RUN bash scripts/wasm/deps.sh \
  && rm -rf build/wasm/obj build/src .cache
 
+# ---- naga: SPIR-V -> WGSL for KiCad's RHI shaders (KiCad patch 0026); naga-cli 30.0.2
+FROM rust@sha256:8514999d4786ef12efe89239e86b3d0a021b94b9d35108c8efe6c79ca7dc1a65 AS naga
+ARG NAGA_VERSION=30.0.2
+RUN cargo install naga-cli --version "${NAGA_VERSION}" --locked && rm -rf /usr/local/cargo/registry
+
 # ---- kicad-libs: everything but the harness, so harness edits keep this layer
 FROM deps AS kicad-libs
+COPY --from=naga /usr/local/cargo/bin/naga /usr/local/bin/naga
+# WebGPU bindings for the RHI's WebGPU device: the release emsdk 6.0.13's own port file pins, by
+# SHA-512, as a local port, so the link never downloads one (same as docker/emsdk.Dockerfile)
+ARG EMDAWNWEBGPU_VERSION=v20260423.175430
+ARG EMDAWNWEBGPU_SHA512=42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6
+RUN mkdir -p /opt/emdawnwebgpu && cd /opt/emdawnwebgpu \
+ && curl -fsSL -o pkg.zip "https://github.com/google/dawn/releases/download/${EMDAWNWEBGPU_VERSION}/emdawnwebgpu_pkg-${EMDAWNWEBGPU_VERSION}.zip" \
+ && echo "${EMDAWNWEBGPU_SHA512}  pkg.zip" | sha512sum -c - \
+ && unzip -q pkg.zip && rm pkg.zip && chmod -R a+rX /opt/emdawnwebgpu
 COPY kicad.lock kicad.lock
 COPY patches/kicad patches/kicad
 COPY scripts/fetch-kicad.sh scripts/fetch-kicad.sh

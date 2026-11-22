@@ -20,6 +20,11 @@ SRC=$BUILD/src/kicad
 B=$BUILD/wasm/kicad
 EMC=$(em-config CACHE)/sysroot
 EXTRA_SUBDIRS=${KICAD_EXTRA_SUBDIRS-$ROOT/core-harness}
+# WebGPU bindings for the RHI's WebGPU device: the local copy in the image (docker/emsdk.Dockerfile),
+# so the link never downloads the port
+EMDAWNWEBGPU_PORT=/opt/emdawnwebgpu/emdawnwebgpu_pkg/emdawnwebgpu.port.py
+[ -f "$EMDAWNWEBGPU_PORT" ] || die "emdawnwebgpu missing at $EMDAWNWEBGPU_PORT (rebuild the emsdk image)"
+command -v naga >/dev/null || die "naga missing (rebuild the emsdk image)"
 
 export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
 unset PKG_CONFIG_PATH
@@ -62,7 +67,8 @@ configure() {
     -DGLM_INCLUDE_DIR="$SYSROOT/include" \
     -DPython3_EXECUTABLE=/usr/bin/python3 -DPYTHON_EXECUTABLE=/usr/bin/python3 \
     -DKICAD_BUILD_QA_TESTS=OFF -DKICAD_BUILD_I18N=OFF -DKICAD_USE_SENTRY=OFF \
-    -DKICAD_UPDATE_CHECK=OFF -DKICAD_INSTALL_DEMOS=OFF -DKICAD_USE_PCH=ON
+    -DKICAD_UPDATE_CHECK=OFF -DKICAD_INSTALL_DEMOS=OFF -DKICAD_USE_PCH=ON \
+    -DKICAD_EMDAWNWEBGPU_PORT="$EMDAWNWEBGPU_PORT"
 }
 
 case ${1:-build} in
