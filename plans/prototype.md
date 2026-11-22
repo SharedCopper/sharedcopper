@@ -143,8 +143,12 @@ Live at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's 
 `/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `3eac5a4`. The ops push
 `6d2e7ff4` itself didn't deploy (an unrelated uberfall host-key upload failed, which skips every
 `deploy-server-bundle`); the next ops push `29df0d1d` deployed sentinel. Updates: ops Renovate
-moves `stacks/sharedcopper/pin.json` to the app's `:latest` in its 7–8 AM / 1–2 PM / 7–8 PM PT
-windows after app-check passes; no manual pin bumps needed.
+(daily 12:00Z run plus a chain after each branch check) should move `stacks/sharedcopper/pin.json`
+to the app's `:latest`. **It didn't on 2026-11-22:** the 11:50Z run listed SharedCopper (and
+practice-field-scheduler) under "Other Branches" on [ops#11](https://github.com/cinderblock/ops/issues/11)
+but left `renovate/ghcr.io-apps` at `08bd2dc2` (already merged into master, gate-manager bump), so
+`:latest` = `ed79355` (`sha256:d3273618…`) never deployed. Manual bump staged as ops `c8daf219`
+(branch `sharedcopper-bump` in the worktree below), unpushed, awaiting the user's yes.
 Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
 the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
 [Fix XB2 Button Tube Interface Fit](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/214a9959-43ac-4ad0-9071-fe98d37edae9)).
