@@ -41,10 +41,14 @@ if [ ! -f "$stamp" ]; then
     7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0 liberation-fonts-ttf-2.1.5.tar.gz)
   t=$(mktemp -d); tar -xf "$lf" -C "$t"; cp "$t"/liberation-fonts-ttf-*/*.ttf "$F/"; rm -rf "$t"
   # Noto Sans (OFL-1.1) from the native image's dated Ubuntu snapshot, as the default face.
-  in_image native bash -c "cp /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf \
-    /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf \
-    /usr/share/fonts/truetype/noto/NotoSans-Italic.ttf \
-    /usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf '$F/'"
+  # NOTO_DIR: where those files already are (the image build's fonts stage installs the same
+  # snapshot's fonts-noto-core), instead of starting the native image.
+  noto=(NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSans-Italic.ttf NotoSans-BoldItalic.ttf)
+  if [ -n "${NOTO_DIR:-}" ]; then
+    for n in "${noto[@]}"; do cp "$NOTO_DIR/$n" "$F/"; done
+  else
+    in_image native bash -c "cd /usr/share/fonts/truetype/noto && cp ${noto[*]} '$F/'"
+  fi
   cat >"$F/fonts.conf" <<EOF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">

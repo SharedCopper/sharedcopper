@@ -9,7 +9,8 @@ service users can rent, with the code released as AGPL.
 
 ## Environment / context
 
-- Repo: `C:\Users\camer\git\Personal Projects\KiCadWeb` (git, branch `master`, local only, no remote yet).
+- Repo: `C:\Users\camer\git\Personal Projects\KiCadWeb` (git, branch `master`), remote
+  `origin` = `github.com/cinderblock/SharedCopper` (public; standard-runner CI is free).
 - KiCad source: pinned in `kicad.lock` (master `4cf93977`, 2026-11-21 5:56 AM PST (13:56Z)).
   Our patch series lives in `patches/kicad/` and is authored on branch `web` of the local clone
   `upstream/kicad` (git-ignored), then exported with `scripts/export-kicad-patches.sh`. Builds
@@ -156,6 +157,37 @@ the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
 
 Prototype limits for XB2 work: view, move/delete footprints and tracks, edit ref/value, server
 DRC. No routing, zone editing, adding parts, or schematic yet.
+
+#### D1 step 1 in detail: the SharedCopper side (this repo; started 2026-11-21 ~9 PM PST)
+This repo's CI publishes `ghcr.io/cinderblock/sharedcopper`; ops pins the digest and runs it
+(container port 8080 → `127.0.0.1:9083`). Usage, config and results: `docs/deploy.md`.
+
+1. [x] Core: KiCad's "Export for Older KiCad Version" (`ExportBoardToOlderVersion`) behind
+       Embind `exportOlder` (dry-run report + export); KiCad patch 0024 (V10 writer rect corners)
+       (`d685e0c`)
+2. [x] Server production mode: env config, board store (upload, list, download native / 10.0),
+       journal + snapshots, resume, `/healthz`, precompressed static, Host + Origin guard (`b08c3fa`)
+3. [x] App: board list page, `/b/<id>`, name asked once, Download (KiCad 10.0 default) (`b08c3fa`)
+4. [x] `Dockerfile` (toolchain → deps → kicad-libs → core → fonts → web → runtime on
+       node:24.22.3-trixie-slim, user `node`, HEALTHCHECK). Cold build on sentinel 577 s
+       (deps 260 s, KiCad libs 165 s, harness 42 s, precompress 79 s); image 139 MB compressed
+5. [x] E2E on sentinel (`scripts/deploy-test.sh`): all steps pass (results: `docs/deploy.md`)
+6. [x] CI workflow `.github/workflows/build.yml`
+7. [ ] Push, watch the run until green; record digest + commit here  ← current
+
+Findings (D1):
+- **Round trip to KiCad 10 is exact** after patch 0024: an unedited ESP-XB2 head board exported
+  for 10.0 equals KiCad 10.0.8's own re-save except `generator_version "10.99"`. Before 0024 the
+  V10 writer swapped `fp_rect` corners in footprints rotated 90/180/270° (69 rects, same geometry):
+  it mapped the normalised board-frame box back instead of writing the library corners.
+- A footprint edited by a collaborator still gets its rect corners swapped (the protobuf path,
+  `ISSUES.md`); geometry and DRC unaffected.
+- DRC (master core) vs KiCad 10.0.8 on the head board: identical per check type except master's
+  new `copper_outside_board` (1 marker: C31 pad 1 [VLED]).
+- The host's Node 22.22.1 on sentinel has no type stripping (`ERR_UNKNOWN_FILE_EXTENSION ".ts"`):
+  run the server in the Playwright image (Node 2x) or the service image, not on the host.
+- Splitting KiCad's libraries (`KICAD_EXTRA_SUBDIRS=` empty) from the harness works: adding the
+  harness later reconfigures and rebuilds 12 steps, not the tree.
 
 ### M3: WebGPU renderer  ← next
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.

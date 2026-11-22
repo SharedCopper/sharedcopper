@@ -10,7 +10,9 @@ uses KiCad's own engines (compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch
 
 ## Status
 
-Prototype: two browsers can edit one real board live through the server (M2). See:
+Prototype: two browsers can edit one real board live through the server (M2), deployable as one
+container ([running it](docs/deploy.md)): upload a board, share its link, edit it together, download
+it back as a KiCad 10.0 file. See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.
@@ -26,9 +28,20 @@ Prototype: two browsers can edit one real board live through the server (M2). Se
 | `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |
 | `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer) |
 | `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)); live collaborative editing in `app/src/collab/` ([results](docs/build/m2-results.md)) |
-| `server/` | The document server: one session per board on the same wasm core, sequenced ops, presence, server-side DRC jobs ([protocol](docs/design/collab-protocol.md)) |
+| `server/` | The document server: one session per board on the same wasm core, sequenced ops, presence, server-side DRC and export jobs, the board store ([protocol](docs/design/collab-protocol.md)) |
+| `Dockerfile`, `.github/workflows/build.yml` | The service image (`ghcr.io/cinderblock/sharedcopper`) and its CI ([running it](docs/deploy.md)) |
 | `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |
 | `upstream/kicad` | Local clone of KiCad master (git-ignored), where the patch series is edited |
+
+## Run it
+
+```bash
+docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
+  -e ALLOWED_HOSTS=sharedcopper.example.com ghcr.io/cinderblock/sharedcopper:latest
+```
+
+Behind a TLS reverse proxy that passes WebSockets. Settings, storage and health check:
+[docs/deploy.md](docs/deploy.md). Building from source: [docs/build/README.md](docs/build/README.md).
 
 ## Licensing
 

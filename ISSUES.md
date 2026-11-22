@@ -34,6 +34,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/collab/smoke.sh` (fidelity section; per-board counts and examples).
 - **Why it matters:** an edit by a collaborator silently rewrites these details in the saved file.
   Fixes belong upstream in the KiCad API serializers (same kind as patch 0022).
+- **Seen in KiCad 10.0 downloads too** (2026-11-21, `scripts/deploy-test.sh` on the ESP-XB2 head
+  board): after Bob set R41's Value, the downloaded file (re-saved by KiCad 10.0.8, diffed against
+  the original) also swaps the two `fp_rect` corner pairs in R41. Same geometry and identical DRC,
+  but a git diff of the user's board shows 8 extra lines per such footprint touched. The unedited
+  round trip is clean (KiCad patch 0024 fixed the same swap in the KiCad 10 writer).
 
 ## Groups and generators are not collaboration ops yet
 

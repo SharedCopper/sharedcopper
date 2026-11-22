@@ -69,6 +69,16 @@ bash scripts/compare/v10-check.sh --original <v10 board> build/v10/x/older.kicad
                                        # KiCad 10 loads + re-saves it, runs DRC; diff vs the original
 ```
 
+The service image (all of the above in one multi-stage `Dockerfile`; CI builds it, see
+[../deploy.md](../deploy.md)) and its end-to-end test:
+
+```bash
+docker build -t sharedcopper:dev .     # ~10 min cold at 24 threads; KiCad's libraries are their own
+                                       # stage, so a core-harness change rebuilds only the harness
+bash scripts/deploy-test.sh sharedcopper:dev   # container + two browsers: upload, edit, DRC,
+                                       # KiCad 10 download, restart and SIGKILL recovery, kicad-cli 10
+```
+
 Run the server yourself (Node 22+, after `scripts/app-assets.sh` or with `--core`/`--fonts`):
 `cd server && bun install && node src/main.ts --core <dir with kicad-web-core.mjs> --fonts <dir>
 --app ../app/dist --doc demo=<board.kicad_pcb> [--journal <dir> [--resume]]`, then open

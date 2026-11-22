@@ -1,0 +1,128 @@
+# SharedCopper: the document server, the web app and KiCad's core (WebAssembly) in one image.
+#
+#   docker build -t sharedcopper .
+#   docker run -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data -e ALLOWED_HOSTS=example.com sharedcopper
+#
+# Stages, ordered so a change rebuilds as little as possible (each is a cache layer in CI):
+#   toolchain   pinned emsdk + host tools (same as docker/emsdk.Dockerfile; CI checks they match)
+#   deps        wasm32 dependencies (scripts/wasm/deps.sh)                 ~7 min at 24 threads
+#   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
+#   core        + core-harness: kicad-web-core.mjs/.wasm, precompressed
+#   fonts       the pinned font set (scripts/fonts.sh)
+#   web         the web app (Vite), typechecks of app and server
+#   server-deps the server's runtime packages (ws)
+#   runtime     Node (slim) running server/src/main.ts as a non-root user
+# Configuration and volume: see README.md "Run it" and server/src/main.ts.
+
+# ---- toolchain (keep the FROM and RUN identical to docker/emsdk.Dockerfile)
+FROM emscripten/emsdk:6.0.13@sha256:fb7864e398acfda863dfcea78b8bc8adad359fa60c6a0bbeb845931de64aa68a AS toolchain
+
+ARG APT_SNAPSHOT=20261115T000000Z
+RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      autoconf automake autotools-dev libtool m4 pkg-config \
+      ninja-build meson ccache \
+      bzip2 unzip file patch \
+      glslang-tools spirv-tools \
+ && rm -rf /var/lib/apt/lists/*
+
+# The scripts' layout (scripts/lib/common.sh): sources and outputs under $ROOT/build
+ENV ROOT=/src CCACHE_DISABLE=1
+WORKDIR /src
+
+# ---- deps
+FROM toolchain AS deps
+COPY scripts/lib scripts/lib
+COPY scripts/wasm/deps.sh scripts/wasm/versions.sh scripts/wasm/flags.sh scripts/wasm/config-shell.sh scripts/wasm/
+COPY web/stubs web/stubs
+COPY web/include web/include
+RUN bash scripts/wasm/deps.sh \
+ && rm -rf build/wasm/obj build/src .cache
+
+# ---- kicad-libs: everything but the harness, so harness edits keep this layer
+FROM deps AS kicad-libs
+COPY kicad.lock kicad.lock
+COPY patches/kicad patches/kicad
+COPY scripts/fetch-kicad.sh scripts/fetch-kicad.sh
+COPY scripts/wasm/kicad.sh scripts/wasm/kicad.sh
+COPY web web
+RUN bash scripts/fetch-kicad.sh && rm -rf build/src/kicad/.git
+RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
+ && rm -rf build/logs
+
+# ---- core: the harness on top, then the module the browsers and the server load
+FROM kicad-libs AS core
+COPY core-harness core-harness
+RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core \
+ && mkdir -p /out/core \
+ && cp build/wasm/kicad/extra/core-harness/kicad-web-core.mjs build/wasm/kicad/extra/core-harness/kicad-web-core.wasm /out/core/
+
+# ---- fonts: GNU FreeFont, Liberation (sha256-pinned downloads) and Noto Sans (dated snapshot)
+FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS fonts
+ARG APT_SNAPSHOT=20261115T000000Z
+RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl unzip fonts-noto-core \
+ && rm -rf /var/lib/apt/lists/*
+ENV ROOT=/src
+WORKDIR /src
+COPY scripts/lib scripts/lib
+COPY scripts/fonts.sh scripts/fonts.sh
+RUN NOTO_DIR=/usr/share/fonts/truetype/noto bash scripts/fonts.sh \
+ && mkdir -p /out/fonts && cp build/fonts/*.ttf /out/fonts/
+
+# ---- web: build the app; typecheck the app and the server (the server imports the app's types)
+FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS web
+WORKDIR /src
+COPY app/package.json app/bun.lock app/
+RUN cd app && bun install --frozen-lockfile
+COPY server/package.json server/bun.lock server/
+RUN cd server && bun install --frozen-lockfile
+COPY app app
+COPY server server
+RUN cd app && bun run build \
+ && cd ../server && bun run typecheck
+
+# ---- server-deps: runtime packages only
+FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS server-deps
+WORKDIR /src/server
+COPY server/package.json server/bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+# ---- runtime
+FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
+WORKDIR /app
+COPY --from=core /out/core core
+COPY --from=fonts /out/fonts fonts
+COPY --from=web /src/app/dist web
+COPY --from=server-deps /src/server/node_modules server/node_modules
+COPY server/package.json server/package.json
+COPY server/src server/src
+COPY server/scripts server/scripts
+# The server imports the wire protocol's types from the app; Node strips type-only imports, the
+# file is here for readers and tools.
+COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
+RUN node server/scripts/precompress.mjs core fonts web \
+ && mkdir -p /data && chown node:node /data
+
+ARG GIT_SHA=""
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080 \
+    DATA_DIR=/data \
+    CORE_DIR=/app/core \
+    FONTS_DIR=/app/fonts \
+    APP_DIR=/app/web \
+    SHAREDCOPPER_REVISION=${GIT_SHA}
+LABEL org.opencontainers.image.title="SharedCopper" \
+      org.opencontainers.image.description="Real-time collaborative KiCad PCB editing in the browser, on KiCad's own core (WebAssembly)" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later AND GPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/cinderblock/SharedCopper"
+
+USER node
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+STOPSIGNAL SIGTERM
+CMD ["node", "server/src/main.ts"]

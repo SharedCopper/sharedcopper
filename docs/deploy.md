@@ -1,0 +1,80 @@
+# Running SharedCopper as a service
+
+One container is the whole service: the document server (Node), the web app, and KiCad's core
+compiled to WebAssembly. CI ([`.github/workflows/build.yml`](../.github/workflows/build.yml))
+builds the [`Dockerfile`](../Dockerfile) on every push to `master` and publishes
+`ghcr.io/cinderblock/sharedcopper:<commit>` (and `:latest`), labelled with
+`org.opencontainers.image.revision`. Deployments pin an image by digest (for the LAN instance:
+the `cinderblock/ops` repo); this repo never deploys anything.
+
+## Container
+
+| | |
+|---|---|
+| Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
+| Volume | `/data`: uploaded boards, op journals, snapshots. Owned by the image's `node` user (uid 1000) |
+| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…}`; the image's `HEALTHCHECK` polls it every 30 s |
+| User | `node` (non-root) |
+| Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
+
+Environment (all optional; the image sets the paths):
+
+| Variable | Default | |
+|---|---|---|
+| `ALLOWED_HOSTS` | (any) | Comma-separated host names the server answers, e.g. `sharedcopper.tomsawyerlabs.com`. Other `Host` headers get `421`; WebSocket upgrades must also come from a page on the same host. Loopback names always pass (health checks) |
+| `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address inside the container |
+| `DATA_DIR` | `/data` | Board store |
+| `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
+| `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
+| `MAX_UPLOAD_MB` | `100` | Largest board upload |
+| `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
+
+The reverse proxy must pass WebSocket upgrades on `/collab` and must not strip the
+`Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` / `Cross-Origin-Resource-Policy`
+headers: the browser runs KiCad's threads on `SharedArrayBuffer`, which needs them. The server
+sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
+
+## Using it
+
+- `/`: the board list. Upload a `.kicad_pcb` (with its `.kicad_pro`, for the design rules).
+  The server loads it in the core first and refuses files KiCad can't read.
+- `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
+  once. Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server.
+- **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
+  Version" (the editor first shows anything the export would approximate or drop and asks), or
+  the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad
+  10 cannot open).
+
+HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
+`GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,
+`GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`.
+
+## Storage and restarts
+
+Per board, `/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
+journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest
+snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
+clean stop (`SIGTERM`) snapshots everything; after a crash (`SIGKILL`) the journal replays the
+edits since the last snapshot, and a torn last line is dropped.
+
+## Verified (2026-11-21, on sentinel)
+
+`scripts/deploy-test.sh` (the image, a fresh volume, two headless Chromium clients) on the
+ESP-XB2 head board (KiCad 10.0, 65 footprints):
+
+- upload through the list page; both browsers open it (~0.7 s) and render it
+- Alice drags C14 with the mouse: at Bob 166 ms after mouse-up; Bob sets R41's Value in the
+  properties panel: at Alice 86 ms after Enter; the browsers' and the server's saves are identical
+- DRC on the server: 99 violations, 157 unconnected (184 ms). KiCad 10.0.8 on the downloaded
+  file: 98 / 157. The difference is one check KiCad 10 doesn't have: master's
+  `copper_outside_board` flags C31 pad 1 [VLED]. Every other check type matches count for count.
+- download for KiCad 10.0 through the UI: `(version 20260206)`; KiCad 10.0.8's `kicad-cli` loads
+  it, re-saves it and runs DRC without errors. Diffed against the original (both re-saved by
+  KiCad 10.0.8), only the edits show: C14's `(at …)`, R41's Value, plus R41's `fp_rect` corner
+  order (same geometry; the protobuf issue in `ISSUES.md`). An unedited board round-trips to
+  exactly what KiCad 10.0.8 writes, except `generator_version` ("10.99").
+- `docker restart`: healthy again in 7 s, same seq, same content, same download bytes; one more
+  edit, then `docker kill -s KILL` and start: the journal brought it back (same seq and bytes)
+
+The KiCad 10 check alone: `scripts/compare/v10-check.sh --original <board> <download>`
+(official `kicad/kicad:10.0.8` image, by digest).

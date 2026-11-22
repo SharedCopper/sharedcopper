@@ -1,0 +1,119 @@
+name: Build image
+
+# Push to master (or a manual run) -> build the image and push it to GHCR. That is the whole job:
+# this repo publishes a *candidate*, it does not deploy.
+#
+# Which image runs is pinned in the ops repo (cinderblock/ops), for the LAN service at
+# https://sharedcopper.tomsawyerlabs.com on sentinel. Shipping a build is two steps: push here,
+# then paste the printed pin.json into ops and push that.
+#
+# The image builds KiCad's core to WebAssembly (Dockerfile). A cold build is long; every stage is
+# cached in the registry (:buildcache), so a rebuild only redoes what changed, and the KiCad
+# libraries stage is cached on its own first so a failure later never throws it away.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/cinderblock/sharedcopper
+  CACHE: ghcr.io/cinderblock/sharedcopper:buildcache
+
+concurrency:
+  group: build-${{ github.ref }}
+  # Don't cancel: a cancelled cold build loses the stage it was in. A newer push waits its turn.
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The Dockerfile's toolchain stage matches docker/emsdk.Dockerfile
+        run: |
+          stage() { sed -n '/^FROM emscripten/,/rm -rf \/var\/lib\/apt\/lists/p' "$1" | sed 's/ AS toolchain$//'; }
+          diff <(stage docker/emsdk.Dockerfile) <(stage Dockerfile)
+
+      - name: Free disk space (the KiCad build tree and its layers need ~15 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the dependencies and KiCad's libraries (cached on their own)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: kicad-libs
+          push: false
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
+
+      - name: Build and push the image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          # ops verifies this label against the commit its pin claims; the deploy fails without it.
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
+
+      - name: Smoke test the image (healthcheck, pages, core headers)
+        run: |
+          docker run -d --name sc -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=sharedcopper.tomsawyerlabs.com \
+            "$IMAGE@${{ steps.push.outputs.digest }}"
+          for i in $(seq 1 120); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' sc)" = healthy ] && break
+            curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
+          curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8080/)" = 421
+          curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-core.wasm | tee headers.txt
+          grep -qi '^cross-origin-embedder-policy: require-corp' headers.txt
+          grep -qi '^content-encoding: br' headers.txt
+          docker logs sc
+          docker rm -f sc
+
+      - name: Summarize how to deploy this build
+        run: |
+          {
+            echo "### Image published"
+            echo
+            echo '```json'
+            echo '{'
+            echo '  "image": "${{ env.IMAGE }}",'
+            echo '  "digest": "${{ steps.push.outputs.digest }}",'
+            echo '  "source": {'
+            echo '    "repo": "${{ github.repository }}",'
+            echo '    "commit": "${{ github.sha }}"'
+            echo '  }'
+            echo '}'
+            echo '```'
+            echo
+            echo "Paste into \`servers/sentinel/stacks/sharedcopper/pin.json\` in cinderblock/ops and push."
+            echo "Nothing reaches sentinel until you do."
+          } >> "$GITHUB_STEP_SUMMARY"
