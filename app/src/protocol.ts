@@ -10,6 +10,8 @@
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
 // "kicadweb.*" messages. Names are versioned like protobuf packages.
 
+import type { ApplyOp, CapturedOp, ItemState } from "./collab/protocol";
+
 export interface Envelope<T extends string = string, P = unknown> {
   id: number;
   type: T;
@@ -37,6 +39,9 @@ export interface LayerInfo {
 export interface HitItem {
   type: string;
   uuid: string;
+  /** The top-level item (a pad's or field's footprint, else the item itself) and its type. */
+  top: string;
+  topType: string;
   layer: number;
   layerName: string;
   net: number;
@@ -87,6 +92,39 @@ export interface ViewerOptions {
   antialias?: "none" | "fast" | "good";
 }
 
+/** A top-level item as the properties panel and the tests see it (core ItemInfo). */
+export interface ItemInfo {
+  kiid: string;
+  type: string;
+  class: string;
+  x: number;
+  y: number;
+  layer: string;
+  locked: boolean;
+  bbox: [number, number, number, number];
+  reference?: string;
+  value?: string;
+  orientation?: number;
+  net?: string;
+}
+
+export interface ListedItem {
+  kiid: string;
+  class: string;
+  ref?: string;
+  x: number;
+  y: number;
+  bbox: [number, number, number, number];
+  locked: boolean;
+}
+
+/** Result of an edit or apply in the core: the captured ops, or why it was refused. */
+export interface EditResult {
+  ok: boolean;
+  error?: string;
+  ops: CapturedOp[];
+}
+
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
@@ -113,6 +151,26 @@ export interface Requests {
     { x0: number; y0: number; nmPerPixel: number; width: number; height: number },
     { camera: Camera },
   ];
+  "kicadweb.viewer.v1.SetSelection": [{ kiids: string[] }, Record<string, never>];
+
+  /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
+   *  order (what every copy of a shared document saves). */
+  "kicadweb.board.v1.Save": [Record<string, never>, { data: ArrayBuffer }];
+  "kicadweb.board.v1.List": [{ class: string; limit?: number }, { items: ListedItem[] }];
+
+  /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
+  "kicadweb.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "kicadweb.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null }];
+  "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
+
+  "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
+  "kicadweb.edit.v1.DragEnd": [Record<string, never>, EditResult];
+  "kicadweb.edit.v1.DragCancel": [Record<string, never>, Record<string, never>];
+  "kicadweb.edit.v1.Delete": [{ kiids: string[] }, EditResult];
+  /** Set KiCad properties by name, e.g. {Reference: "R7"}. */
+  "kicadweb.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
+  "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
+
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
   "kicadweb.viewer.v1.Snapshot": [
     Record<string, never>,
@@ -123,6 +181,8 @@ export interface Requests {
 /** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
 export interface Notifications {
   "kicadweb.viewer.v1.Camera": CameraOp;
+  /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
+  "kicadweb.edit.v1.DragMove": { dx: number; dy: number };
 }
 
 /** Unsolicited messages from the Worker. */

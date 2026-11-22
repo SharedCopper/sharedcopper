@@ -53,9 +53,24 @@ interface KiCadCore {
   viewerHitTest(viewer: number, x: number, y: number): string;
   viewerHighlightNet(viewer: number, net: number): void;
   viewerConfigure(viewer: number, json: string): void;
+  viewerSetSelection(viewer: number, kiidsJson: string): void;
+  saveBoard(board: number): Uint8Array;
+  collabSave(board: number): Uint8Array;
+  listItems(board: number, cls: string, limit: number): string;
+  collabApply(board: number, opsJson: string, capture: boolean): string;
+  collabStateOf(board: number, kiid: string): string;
+  collabFingerprint(board: number, kiid: string): string;
+  editDragBegin(board: number, kiidsJson: string): string;
+  editDragMove(board: number, dx: number, dy: number): void;
+  editDragEnd(board: number): string;
+  editDragCancel(board: number): void;
+  editDelete(board: number, kiidsJson: string): string;
+  editSetProps(board: number, kiid: string, valuesJson: string): string;
+  itemInfo(board: number, kiid: string): string;
 }
 
 let core: KiCadCore | null = null;
+let board = 0;
 let viewer = 0;
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
@@ -81,6 +96,18 @@ function needViewer(): number {
 
 function emit<T extends keyof Events>(type: T, payload: Events[T]) {
   self.postMessage({ id: 0, type, payload } satisfies Envelope);
+}
+
+function needBoard(): number {
+  if (!board) throw new Error("no board open");
+  return board;
+}
+
+/** Run an edit in the core and redraw: edits move items in the view through the commit. */
+function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
+  const r = JSON.parse(fn(need(), needBoard())) as T;
+  scheduleFrame();
+  return r;
 }
 
 function camera(): Camera {
@@ -173,14 +200,70 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const c = need();
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
-    const board = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    board = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
     return { board, loadMs: performance.now() - t, stats: JSON.parse(c.stats(board)) as BoardStats };
   },
 
-  "kicadweb.board.v1.Close"({ board }) {
+  "kicadweb.board.v1.Close"({ board: b }) {
     const c = need();
-    c.freeBoard(board); // frees its viewers too
+    c.editDragCancel(b);
+    c.freeBoard(b); // frees its viewers too
     viewer = 0;
+    if (b === board) board = 0;
+    return {};
+  },
+
+  "kicadweb.board.v1.Save"() {
+    const data = need().collabSave(needBoard());
+    return { data: data.slice().buffer };
+  },
+
+  "kicadweb.board.v1.List"({ class: cls, limit }) {
+    return { items: JSON.parse(need().listItems(needBoard(), cls, limit ?? 0)) };
+  },
+
+  "kicadweb.collab.v1.Apply"({ ops, capture }) {
+    return edit((c, b) => c.collabApply(b, JSON.stringify(ops), capture));
+  },
+
+  "kicadweb.collab.v1.StateOf"({ kiid }) {
+    const r = JSON.parse(need().collabStateOf(needBoard(), kiid)) as { state: string } | null;
+    return { state: r ? r.state : null };
+  },
+
+  "kicadweb.collab.v1.Fingerprint"({ kiid }) {
+    return { fp: need().collabFingerprint(needBoard(), kiid) };
+  },
+
+  "kicadweb.edit.v1.DragBegin"({ kiids }) {
+    return edit((c, b) => c.editDragBegin(b, JSON.stringify(kiids)));
+  },
+
+  "kicadweb.edit.v1.DragEnd"() {
+    return edit((c, b) => c.editDragEnd(b));
+  },
+
+  "kicadweb.edit.v1.DragCancel"() {
+    need().editDragCancel(needBoard());
+    scheduleFrame();
+    return {};
+  },
+
+  "kicadweb.edit.v1.Delete"({ kiids }) {
+    return edit((c, b) => c.editDelete(b, JSON.stringify(kiids)));
+  },
+
+  "kicadweb.edit.v1.SetProps"({ kiid, values }) {
+    return edit((c, b) => c.editSetProps(b, kiid, JSON.stringify(values)));
+  },
+
+  "kicadweb.edit.v1.ItemInfo"({ kiid }) {
+    return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };
+  },
+
+  "kicadweb.viewer.v1.SetSelection"({ kiids }) {
+    need().viewerSetSelection(needViewer(), JSON.stringify(kiids));
+    scheduleFrame();
     return {};
   },
 
@@ -269,6 +352,16 @@ function applyCamera(op: CameraOp) {
 
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
+  if (type === "kicadweb.edit.v1.DragMove") {
+    const { dx, dy } = payload as { dx: number; dy: number };
+    try {
+      need().editDragMove(needBoard(), dx, dy);
+      scheduleFrame();
+    } catch (e) {
+      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+    }
+    return;
+  }
   if (type === "kicadweb.viewer.v1.Camera") {
     try {
       applyCamera(payload as CameraOp);
@@ -281,7 +374,12 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
   try {
     if (!handler) throw new Error(`unknown message type ${type}`);
     const result = await handler(payload);
-    const transfer = type === "kicadweb.viewer.v1.Snapshot" ? [(result as { rgba: ArrayBuffer }).rgba] : [];
+    const transfer =
+      type === "kicadweb.viewer.v1.Snapshot"
+        ? [(result as { rgba: ArrayBuffer }).rgba]
+        : type === "kicadweb.board.v1.Save"
+          ? [(result as { data: ArrayBuffer }).data]
+          : [];
     self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);
   } catch (e) {
     self.postMessage({ id, type, payload: null, error: String((e as Error)?.stack ?? e) } satisfies Envelope);

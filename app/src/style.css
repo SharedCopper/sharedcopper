@@ -156,6 +156,65 @@ button:disabled {
   cursor: crosshair;
 }
 
+.overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.collab-tools {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.collab-tools[hidden],
+.collab-panel[hidden],
+.props[hidden] {
+  display: none;
+}
+
+.collab-line {
+  padding: 0 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.collab-line.stale {
+  color: #b26a00;
+}
+
+.peers {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px;
+}
+
+.peers li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.props label {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 12px;
+}
+
+.props input {
+  font: inherit;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+
 .placeholder {
   position: absolute;
   inset: 0;

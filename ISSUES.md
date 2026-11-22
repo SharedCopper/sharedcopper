@@ -18,3 +18,36 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 ## vme-wren: one DRC violation lists its two items in the opposite order from kicad-cli
 
 - Native and wasm agree with each other; only stock `kicad-cli` differs. Low priority, cosmetic.
+
+## Protobuf round trip: a few footprint details don't survive (collaboration ops)
+
+- **What:** M2 ops carry items as KiCad's IPC-API protobuf. After patch 0022, 46,100 of 46,182
+  corpus items round-trip identically in KiCad's file format. The rest:
+  - `fp_rect` start/end come back swapped in footprints rotated by 90/180/270° (40 footprints;
+    same geometry): `PCB_SHAPE` serializes the board-frame rectangle, which KiCad normalises to
+    a box, so the library-frame corner order is lost.
+  - Footprint-internal groups, constraints and dimensions are not serialized at all
+    (`FOOTPRINT::SerializeDefinition` has no case for them): lost when a collaborator moves such a
+    footprint (api_kitchen_sink, tinytapeout, CM5_MINIMA_3: one footprint each).
+  - Net-tie pad groups `"1,2"` come back as `"1, 2"`; one zone in CM5_MINIMA_3 loses a
+    `thermal_gap` value.
+- **Repro:** `bash scripts/collab/smoke.sh` (fidelity section; per-board counts and examples).
+- **Why it matters:** an edit by a collaborator silently rewrites these details in the saved file.
+  Fixes belong upstream in the KiCad API serializers (same kind as patch 0022).
+
+## Groups and generators are not collaboration ops yet
+
+- **What:** `CollabApply` refuses group/generator states ("groups and generators are not supported
+  by the prototype's ops"); deleting a group member changes the group's membership outside the
+  captured ops.
+- **Why it matters:** boards with groups (StickHub, tinytapeout, vme-wren, CM5_MINIMA_3) can
+  diverge in group membership after deletes. Needs `DeserializeGroup` with the commit, as the API.
+
+## Saved track order can still differ for a late joiner in one edge case
+
+- **What:** patch 0023 writes tracks in the order a reload numbers their nets. Nets that first
+  appear among the tracks (no pads) keep their in-memory code order. A client that joined after
+  the server loaded numbers those nets from the snapshot; if a net *becomes* pad-less after the
+  join (its footprint deleted), the server and that client can order its tracks differently.
+- **Why it matters:** byte convergence of saves for late joiners (content is identical). A fix:
+  rank pad-less nets by name in the reload order (and accept that order on fresh loads).

@@ -3,8 +3,9 @@
 
 import { CoreClient } from "./client";
 import type { HitItem, LayerInfo } from "./protocol";
-import { BoardView } from "./view";
+import { BoardView, type ViewCallbacks } from "./view";
 import { installTestHooks } from "./testing";
+import { startCollab } from "./collab/ui";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -15,6 +16,8 @@ const fitButton = $<HTMLButtonElement>("fit");
 const client = new CoreClient();
 let view: BoardView | null = null;
 let board = 0;
+/** Extra view callbacks (the collaboration layer adds its own). */
+const viewHooks: ViewCallbacks = {};
 
 const base = new URL(import.meta.env.BASE_URL, location.href);
 const ready = client
@@ -91,6 +94,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   $("board-name").textContent = name;
   view = await BoardView.attach(client, stage, board, {
     onFrame: (f) => {
+      viewHooks.onFrame?.(f);
       $("frame").textContent =
         `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, blit ${f.blitMs.toFixed(1)}) · ` +
         `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
@@ -99,8 +103,10 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
       $("pick").textContent = describe(item, net);
     },
     onCursor: (p) => {
+      viewHooks.onCursor?.(p);
       $("cursor").textContent = p ? `X ${mm(p.x)}  Y ${mm(p.y)} mm` : "";
     },
+    onViewChange: () => viewHooks.onViewChange?.(),
   });
   renderLayers(view.layers);
   fitButton.disabled = false;
@@ -155,6 +161,13 @@ stage.addEventListener("drop", (e) => {
 
 const params = new URLSearchParams(location.search);
 const boardParam = params.get("board");
-if (boardParam) void openUrl(boardParam).catch((err) => status(String(err)));
+if (params.get("doc")) {
+  // Live session with the document server (server/): the board comes from the server
+  void startCollab({ client, ready, stage, viewHooks, openBoard, status, describe }, params).catch((err) =>
+    status(`Collaboration failed: ${err}`),
+  );
+} else if (boardParam) {
+  void openUrl(boardParam).catch((err) => status(String(err)));
+}
 
 installTestHooks({ client, ready, openUrl, getView: () => view });

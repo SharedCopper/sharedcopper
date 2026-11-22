@@ -22,6 +22,23 @@ export interface ViewCallbacks {
   onFrame?(frame: FrameEvent): void;
   onPick?(item: HitItem | null, highlightedNet: number): void;
   onCursor?(worldNm: { x: number; y: number } | null): void;
+  /** The canvas moved on screen (a frame landed or the pending CSS transform changed). */
+  onViewChange?(): void;
+}
+
+type Point = { x: number; y: number };
+
+/**
+ * An editing tool on the canvas (select / move). Left-button presses go to the tool first: if it
+ * claims the press (an item under the pointer), a drag moves items instead of panning.
+ */
+export interface ToolHandler {
+  /** Left press at a world point; resolve true to take the drag that may follow. */
+  press(world: Point, css: Point): Promise<boolean>;
+  dragMove(world: Point): void;
+  dragEnd(world: Point): void;
+  /** Left click without a drag (after press resolved). */
+  click(world: Point, css: Point, e: PointerEvent): void;
 }
 
 export class BoardView {
@@ -29,6 +46,7 @@ export class BoardView {
   layers: LayerInfo[] = [];
   camera: Camera | null = null;
   highlightedNet = 0;
+  tool: ToolHandler | null = null;
 
   private seq = 0;
   private pending: { seq: number; t: Affine }[] = [];
@@ -129,6 +147,31 @@ export class BoardView {
     const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
     this.canvas.style.transform =
       t.s === 1 && t.tx === 0 && t.ty === 0 ? "" : `matrix(${t.s}, 0, 0, ${t.s}, ${t.tx}, ${t.ty})`;
+    this.callbacks.onViewChange?.();
+  }
+
+  /** CSS pixel (relative to the host) where a world point is drawn right now. */
+  worldToCss(x: number, y: number): Point | null {
+    if (!this.camera) return null;
+    const c = this.camera;
+    const px = (x - c.centerX) / c.nmPerPixel + c.width / 2;
+    const py = (y - c.centerY) / c.nmPerPixel + c.height / 2;
+    const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
+    return { x: (px / this.dpr) * t.s + t.tx, y: (py / this.dpr) * t.s + t.ty };
+  }
+
+  /** CSS pixels per nm at the current (pending) zoom. */
+  cssPerNm(): number {
+    if (!this.camera) return 0;
+    const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
+    return t.s / this.camera.nmPerPixel / this.dpr;
+  }
+
+  /** Hit test at a CSS-pixel point without highlighting anything. */
+  async hitTest(cssX: number, cssY: number) {
+    const { x, y } = this.toCanvasPixels(cssX, cssY);
+    const { item } = await this.client.request("kicadweb.viewer.v1.HitTest", { x, y });
+    return item;
   }
 
   /** Undo the not-yet-drawn ops so a CSS point maps onto the last drawn frame's pixels. */
@@ -164,34 +207,93 @@ export class BoardView {
 
   private bindInput() {
     const c = this.canvas;
-    let drag: { id: number; x: number; y: number; sx: number; sy: number; button: number; moved: boolean } | null = null;
+    // A press becomes a pan, an item drag (the tool took it) or a click. The tool's decision may
+    // still be on its way (a hit test in the Worker) when the pointer starts moving: moves wait.
+    type Drag = {
+      id: number;
+      x: number;
+      y: number;
+      sx: number;
+      sy: number;
+      button: number;
+      moved: boolean;
+      mode: "undecided" | "pan" | "item";
+      toolTakes?: boolean;
+      last?: { clientX: number; clientY: number };
+    };
+    let drag: Drag | null = null;
     const local = (e: { clientX: number; clientY: number }) => {
       const r = this.host.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
+    const worldOf = (e: { clientX: number; clientY: number }) => {
+      const p = local(e);
+      return this.worldAt(p.x, p.y) ?? { x: 0, y: 0 };
+    };
+    const decide = (d: Drag) => {
+      if (d.mode !== "undecided" || !d.moved || d.toolTakes === undefined) return;
+      d.mode = d.toolTakes ? "item" : "pan";
+      if (d.mode === "pan" && d.last) {
+        this.pan(d.last.clientX - d.x, d.last.clientY - d.y);
+        d.x = d.last.clientX;
+        d.y = d.last.clientY;
+      } else if (d.mode === "item" && d.last) {
+        this.tool?.dragMove(worldOf(d.last));
+      }
+    };
 
     c.addEventListener("pointerdown", (e) => {
       c.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false };
+      const d: Drag = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        sx: e.clientX,
+        sy: e.clientY,
+        button: e.button,
+        moved: false,
+        mode: "undecided",
+      };
+      drag = d;
+      if (e.button === 0 && this.tool) {
+        const p = local(e);
+        void this.tool.press(worldOf(e), p).then((takes) => {
+          d.toolTakes = takes;
+          decide(d);
+        });
+      } else {
+        d.toolTakes = false;
+      }
     });
     c.addEventListener("pointermove", (e) => {
       const p = local(e);
       this.callbacks.onCursor?.(this.worldAt(p.x, p.y));
       if (!drag || drag.id !== e.pointerId) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
-      if (drag.moved) {
+      if (!drag.moved) return;
+      drag.last = { clientX: e.clientX, clientY: e.clientY };
+      decide(drag);
+      if (drag.mode === "pan") {
         this.pan(e.clientX - drag.x, e.clientY - drag.y);
         drag.x = e.clientX;
         drag.y = e.clientY;
+      } else if (drag.mode === "item") {
+        this.tool?.dragMove(worldOf(e));
       }
     });
     const end = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
       const d = drag;
       drag = null;
-      if (!d.moved && d.button === 0) {
+      if (d.mode === "item") {
+        this.tool?.dragEnd(worldOf(e));
+      } else if (!d.moved && d.button === 0) {
         const p = local(e);
-        void this.pick(p.x, p.y);
+        if (this.tool) this.tool.click(worldOf(e), p, e);
+        else void this.pick(p.x, p.y);
+      } else if (d.mode === "undecided") {
+        // Released moved but before the tool answered: drop it (decide() ignores a decided drag)
+        d.mode = "pan";
       }
     };
     c.addEventListener("pointerup", end);

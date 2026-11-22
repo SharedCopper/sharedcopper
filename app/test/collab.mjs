@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Two-browser live-editing test (M2). Runs in the Playwright image on the build host, headless;
+// nothing opens on any screen. Starts the document server (server/src/main.ts) on one board, opens
+// two browser contexts ("Alice" and "Bob") on it and:
+//   - the demo: Alice drags a footprint, deletes a track, edits a reference (real mouse and
+//     keyboard), Bob sees each; cursors both ways; Alice undoes; Bob runs DRC on the server, both
+//     get the markers, which go stale after the next edit
+//   - conflicts: both move the same footprint; move vs rename of the same footprint; delete vs
+//     edit; undo after the other user changed the same item (other property / same property)
+//   - convergence: Alice's, Bob's and the server's saved boards are byte-identical after each step
+//   - latency: commit on one client -> applied in the other's core
+// Writes results.json, screenshots and the final board to --out.
+//
+//   node collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
+//                   --out <dir>
+import { spawn } from "node:child_process";
+import { mkdir, writeFile, copyFile } from "node:fs/promises";
+import { join, dirname, basename } from "node:path";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const board = opt("board");
+const port = Number(opt("port", "8765"));
+await mkdir(out, { recursive: true });
+
+// A copy of the board (and project) the server owns; its journal goes next to the results
+const docDir = join(out, "doc");
+await mkdir(docDir, { recursive: true });
+const stem = basename(board, ".kicad_pcb");
+await copyFile(board, join(docDir, `${stem}.kicad_pcb`));
+await copyFile(board.replace(/\.kicad_pcb$/, ".kicad_pro"), join(docDir, `${stem}.kicad_pro`)).catch(() => {});
+
+const t0 = Date.now();
+const server = spawn(
+  process.execPath,
+  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
+    "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const check = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(check);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { board: stem, steps: [], conflicts: [], latency: {}, serverStartMs: Date.now() - t0 };
+const browser = await chromium.launch({ headless: true });
+result.browser = `chromium ${browser.version()}`;
+
+async function openClient(name) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const logs = [];
+  page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+  const t = Date.now();
+  await page.goto(`${base}/?doc=demo&name=${name}`);
+  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  return { name, page, logs, openMs: Date.now() - t };
+}
+
+const A = await openClient("Alice");
+const B = await openClient("Bob");
+result.openMs = { Alice: A.openMs, Bob: B.openMs };
+
+const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
+const settle = async () => {
+  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+  // Both have applied everything the server sequenced
+  const seq = (await ev(A, () => window.kicadweb.collab.serverHash())).seq;
+  for (const c of [A, B])
+    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+};
+async function converged(label) {
+  await settle();
+  const a = await ev(A, () => window.kicadweb.collab.boardHash());
+  const b = await ev(B, () => window.kicadweb.collab.boardHash());
+  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const ok = a === b && b === s.hash;
+  return { label, ok, seq: s.seq, alice: a.slice(0, 16), bob: b.slice(0, 16), server: s.hash.slice(0, 16) };
+}
+const info = (c, kiid) => ev(c, (k) => window.kicadweb.collab.info(k), kiid);
+const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
+const step = (s) => {
+  result.steps.push(s);
+  console.error(`${s.ok === false ? "FAIL" : "ok  "} ${s.name}${s.note ? ` (${s.note})` : ""}`);
+};
+/** A point on the page where a hit test returns the top-level item kiid (scans its bounding box). */
+async function grabPoint(c, kiid) {
+  return ev(c, async (k) => {
+    const api = window.kicadweb.collab;
+    const i = await api.info(k);
+    const st = document.getElementById("stage").getBoundingClientRect();
+    const cands = [[i.x, i.y]];
+    for (let gy = 1; gy < 6; gy++) for (let gx = 1; gx < 6; gx++) cands.push([i.bbox[0] + (i.bbox[2] * gx) / 6, i.bbox[1] + (i.bbox[3] * gy) / 6]);
+    for (const [x, y] of cands) {
+      const p = api.toClient(x, y);
+      const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
+      if (h && h.top === k) return p;
+    }
+    return null;
+  }, kiid);
+}
+
+/**
+ * Wait in client c until fn(arg) (evaluated in the page, may be async) is truthy; returns the
+ * wait in ms. Polls from here: page.waitForFunction does not wait for a returned promise.
+ */
+async function waitIn(c, fn, arg, timeout = 15000) {
+  const t = Date.now();
+  while (!(await c.page.evaluate(fn, arg))) {
+    if (Date.now() - t > timeout) throw new Error(`timed out in ${c.name} waiting for ${String(fn).slice(0, 120)}`);
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  return Date.now() - t;
+}
+
+try {
+  // ---- pick test items (on Alice; both have the same board)
+  const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
+  const tracks = await ev(A, () => window.kicadweb.collab.list("PCB_TRACK"));
+  const unlocked = fps.filter((f) => !f.locked && f.bbox[2] > 2e6 && f.bbox[3] > 2e6).sort((p, q) => p.x - q.x || p.y - q.y);
+  if (unlocked.length < 8) throw new Error(`need 8 unlocked footprints, have ${unlocked.length}`);
+  const [F1, F2, F3, F4, F5, F6, F7] = unlocked.slice(0, 7).map((f) => f.kiid);
+  const center = (bb) => ({ x: bb[0] + bb[2] / 2, y: bb[1] + bb[3] / 2 });
+
+  // A track to delete by clicking it: the longest track whose midpoint hits the track itself
+  const longest = [...tracks].sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3])).slice(0, 40);
+  let T1 = null;
+  for (const t of longest) {
+    const c = await ev(A, (p) => window.kicadweb.collab.toClient(p.x, p.y), center(t.bbox));
+    const r = await A.page.evaluate(async (p) => {
+      const st = document.getElementById("stage").getBoundingClientRect();
+      return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+    }, c);
+    if (r && r.top === t.kiid) {
+      T1 = { ...t, client: c };
+      break;
+    }
+  }
+  if (!T1) throw new Error("no clickable track found");
+  result.items = { F1, F2, F3, F4, F5, F6, F7, T1: T1.kiid };
+  await shot(A, "00-start");
+
+  // ---- demo 1: Alice drags F1 with the mouse
+  {
+    const before = await info(B, F1);
+    const from = await grabPoint(A, F1);
+    if (!from) throw new Error("cannot grab F1");
+    await A.page.mouse.move(from.x, from.y);
+    await A.page.mouse.down();
+    for (let i = 1; i <= 10; i++) await A.page.mouse.move(from.x + i * 6, from.y + i * 3);
+    await A.page.waitForTimeout(250); // let the live preview frame land for the screenshots
+    await shot(A, "01-dragging");
+    await shot(B, "01-dragging");
+    const t = Date.now();
+    await A.page.mouse.up();
+    const seen = await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i && i.x !== x), [F1, before.x]);
+    const after = await info(B, F1);
+    const atAlice = await info(A, F1);
+    step({ name: "Alice drags a footprint, Bob sees it", ok: after.x !== before.x, mouseUpToBobMs: Date.now() - t, waitMs: seen,
+      from: [before.x, before.y], to: [after.x, after.y], atAlice: [atAlice.x, atAlice.y],
+      aliceLog: (await ev(A, () => window.kicadweb.collab.session.log)).slice(-4) });
+  }
+
+  // ---- demo 2: Alice clicks a track and presses Delete
+  {
+    await A.page.mouse.click(T1.client.x, T1.client.y);
+    await waitIn(A, (k) => window.kicadweb.collab.tool.selection.includes(k), T1.kiid);
+    const t = Date.now();
+    await A.page.keyboard.press("Delete");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i === null), T1.kiid);
+    step({ name: "Alice deletes a track, Bob sees it", ok: true, keyToBobMs: Date.now() - t });
+  }
+
+  // ---- demo 3: Alice edits F2's reference in the properties panel
+  const ref2 = (await info(A, F2)).reference;
+  {
+    const c = await grabPoint(A, F2);
+    if (!c) throw new Error("cannot grab F2");
+    await A.page.mouse.click(c.x, c.y);
+    await waitIn(A, () => !document.getElementById("props").hidden);
+    await A.page.fill("#prop-reference", "EDIT1");
+    const t = Date.now();
+    await A.page.press("#prop-reference", "Enter");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
+    step({ name: "Alice edits a reference, Bob sees it", ok: true, enterToBobMs: Date.now() - t, was: ref2 });
+    await A.page.fill("#prop-value", "4k7-edited");
+    await A.page.press("#prop-value", "Enter");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.value === "4k7-edited"), F2);
+    step({ name: "Alice edits a value, Bob sees it", ok: true });
+  }
+
+  // ---- cursors both ways
+  {
+    const box = await A.page.evaluate(() => document.getElementById("stage").getBoundingClientRect().toJSON());
+    await A.page.mouse.move(box.left + 300, box.top + 250);
+    await B.page.mouse.move(box.left + 500, box.top + 350);
+    const aSeen = await waitIn(B, () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.name === "Alice" && p.presence.cursor));
+    const bSeen = await waitIn(A, () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.name === "Bob" && p.presence.cursor));
+    await B.page.waitForTimeout(100);
+    await shot(B, "02-cursors");
+    await shot(A, "02-cursors");
+    step({ name: "cursors both ways", ok: true, aliceCursorAtBobMs: aSeen, bobCursorAtAliceMs: bSeen });
+  }
+  step({ name: "converged after the demo edits", ...(await converged("demo")) });
+
+  // ---- undo (Alice): the value edit, then the reference edit
+  {
+    await A.page.mouse.click(10, 10); // focus the page, not the input
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.value !== "4k7-edited"), F2);
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, ([k, r]) => window.kicadweb.collab.info(k).then((i) => i.reference === r), [F2, ref2]);
+    step({ name: "Alice undoes her two property edits, Bob sees it", ok: true });
+    await A.page.keyboard.press("Control+Shift+z");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
+    step({ name: "Alice redoes the reference edit", ok: true });
+    step({ name: "converged after undo/redo", ...(await converged("undo")) });
+  }
+
+  // ---- DRC on the server (Bob runs it; both get the markers, tagged with the seq)
+  {
+    const seq = await ev(B, () => window.kicadweb.collab.session.serverSeq);
+    const t = Date.now();
+    await B.page.click("#drc");
+    await waitIn(A, (s) => window.kicadweb.collab.session.drc?.seq === s, seq, 120000);
+    await waitIn(B, (s) => window.kicadweb.collab.session.drc?.seq === s, seq, 120000);
+    const drc = await ev(A, () => { const d = window.kicadweb.collab.session.drc; return { seq: d.seq, violations: d.violations, unconnected: d.unconnected, markers: d.markers.length, ms: d.ms }; });
+    await B.page.waitForTimeout(100);
+    await shot(A, "03-drc");
+    step({ name: "DRC job on the server, markers for both", ok: drc.markers > 0, clickToResultMs: Date.now() - t, ...drc });
+    // Alice moves something: the markers are now stale on both
+    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 1000000, 0), [F7]);
+    await settle();
+    const stale = await Promise.all([A, B].map((c) => ev(c, () => { const s = window.kicadweb.collab.session; return s.drc.seq < s.serverSeq && document.getElementById("drc-summary").textContent.includes("stale"); })));
+    await B.page.waitForTimeout(100);
+    await shot(B, "04-drc-stale");
+    step({ name: "DRC markers marked stale after an edit", ok: stale.every(Boolean) });
+  }
+
+  // ---- conflicts (edits made concurrent on purpose: both clients hold their sends, then release)
+  const concurrent = async (fa, fb) => {
+    await settle();
+    for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.hold(true));
+    await fa();
+    await fb();
+    await ev(A, () => window.kicadweb.collab.session.hold(false));
+    await A.page.waitForTimeout(50); // Alice's group reaches the server first
+    await ev(B, () => window.kicadweb.collab.session.hold(false));
+  };
+  const conflict = async (name, expect) => {
+    const c = await converged(name);
+    const e = await expect();
+    const r = { name, ...c, ...e, ok: c.ok && e.ok };
+    result.conflicts.push(r);
+    console.error(`${r.ok ? "ok  " : "FAIL"} conflict: ${name}`);
+  };
+
+  // C1: both move the same footprint (same properties) -> last writer (Bob) wins, per property
+  {
+    const p0 = await info(A, F3);
+    await concurrent(
+      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2000000, 2000000), [F3]),
+      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 1000000, 3000000), [F3]),
+    );
+    await conflict("both move the same footprint", async () => {
+      const p = await info(A, F3);
+      return { ok: p.x === p0.x + 1000000 && p.y === p0.y + 3000000, start: [p0.x, p0.y], end: [p.x, p.y], rule: "Bob's position (later seq) wins" };
+    });
+  }
+
+  // C1b: both move the same footprint along different axes -> the properties merge
+  {
+    const p0 = await info(A, F3);
+    await concurrent(
+      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2000000, 0), [F3]),
+      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F3]),
+    );
+    await conflict("both move the same footprint, different axes", async () => {
+      const p = await info(A, F3);
+      return { ok: p.x === p0.x + 2000000 && p.y === p0.y + 1000000, moved: [p.x - p0.x, p.y - p0.y], rule: "Position X from Alice, Position Y from Bob" };
+    });
+  }
+
+  // C2: Alice moves F4 while Bob renames it -> both changes kept (per-property merge)
+  {
+    const p0 = await info(A, F4);
+    await concurrent(
+      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 1500000, 1500000), [F4]),
+      () => ev(B, ([k]) => window.kicadweb.collab.setProps(k, { Reference: "MERGED" }), [F4]),
+    );
+    await conflict("move and rename the same footprint", async () => {
+      const p = await info(B, F4);
+      return { ok: p.reference === "MERGED" && p.x === p0.x + 1500000 && p.y === p0.y + 1500000, reference: p.reference, moved: [p.x - p0.x, p.y - p0.y] };
+    });
+  }
+
+  // C3: Alice deletes F5 while Bob moves it -> Bob's edit rejected, F5 stays deleted everywhere
+  {
+    await concurrent(
+      () => ev(A, ([k]) => window.kicadweb.collab.remove([k]), [F5]),
+      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F5]),
+    );
+    await conflict("delete vs move of the same footprint", async () => {
+      const gone = (await info(A, F5)) === null && (await info(B, F5)) === null;
+      const rejected = await ev(B, () => window.kicadweb.collab.session.rejected.map((r) => r.error));
+      return { ok: gone && rejected.length === 1, rejected };
+    });
+  }
+
+  // C4: undo after the other user changed another property of the same item
+  {
+    const p0 = await info(A, F6);
+    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2500000, 0), [F6]);
+    await settle();
+    await ev(B, ([k]) => window.kicadweb.collab.setProps(k, { Value: "BOB-VALUE" }), [F6]);
+    await settle();
+    await ev(A, () => window.kicadweb.collab.session.undo());
+    await conflict("undo of a move after the other user changed the value", async () => {
+      const p = await info(A, F6);
+      return { ok: p.x === p0.x && p.y === p0.y && p.value === "BOB-VALUE", position: [p.x, p.y], value: p.value,
+        rule: "undo restores only the properties the undone op changed" };
+    });
+  }
+
+  // C5: undo after the other user changed the same property
+  {
+    const p0 = await info(A, F7);
+    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 0, 2000000), [F7]);
+    await settle();
+    await ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F7]);
+    await settle();
+    await ev(A, () => window.kicadweb.collab.session.undo());
+    await conflict("undo of a move after the other user moved it again", async () => {
+      const p = await info(A, F7);
+      return { ok: p.x === p0.x && p.y === p0.y, position: [p.x, p.y], start: [p0.x, p0.y],
+        rule: "undo writes back the undone op's old values (Bob's later move of the same properties is overwritten)" };
+    });
+  }
+
+  step({ name: "final convergence", ...(await converged("final")) });
+
+  // ---- latency: commit on the sender -> applied in the other client's core
+  const lat = [];
+  for (const c of [A, B]) lat.push(...(await ev(c, () => window.kicadweb.collab.session.latencies)).map((l) => ({ ...l, at: c.name })));
+  const stats = (xs) => {
+    const s = [...xs].sort((p, q) => p - q);
+    return s.length ? { n: s.length, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] } : null;
+  };
+  result.latency = {
+    peerApplied: stats(lat.filter((l) => l.kind === "peer").map((l) => l.ms)),
+    ownAck: stats(lat.filter((l) => l.kind === "ack").map((l) => l.ms)),
+    serverApply: stats(lat.filter((l) => l.kind === "peer").map((l) => l.serverMs)),
+    clientApply: stats(lat.filter((l) => l.kind === "peer").map((l) => l.applyMs)),
+  };
+  result.server = await (await fetch(`${base}/api/doc/demo/info`)).json();
+
+  // ---- the final board as the server saves it, for the kicad-cli check
+  const res = await fetch(`${base}/api/doc/demo/save`);
+  await writeFile(join(out, "final.kicad_pcb"), Buffer.from(await res.arrayBuffer()));
+  result.finalSeq = Number(res.headers.get("x-kicadweb-seq"));
+  await shot(A, "05-final");
+  await shot(B, "05-final");
+} catch (e) {
+  result.error = String(e.stack || e);
+  console.error(result.error);
+  for (const c of [A, B]) await shot(c, "error").catch(() => {});
+}
+
+for (const c of [A, B]) {
+  result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
+  result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
+}
+result.serverLog = serverLog.join("").split("\n").slice(-20);
+result.ok = !result.error && result.steps.every((s) => s.ok !== false) && result.conflicts.every((c) => c.ok);
+await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, latency: result.latency, steps: result.steps.length, conflicts: result.conflicts.map((c) => [c.name, c.ok]) }));
+await browser.close();
+server.kill("SIGTERM");
+process.exit(result.ok ? 0 : 1);

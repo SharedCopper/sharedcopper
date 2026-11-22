@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The editing tool for M2, in TypeScript on top of the core (report §3.3 option c): select (hit
+// test in the core), drag-move with a live preview (the core moves the items and redraws), delete,
+// and a properties panel for a footprint's reference and value. Every change is a commit in the
+// core, which is what makes it an op for the collaboration session.
+
+import type { CoreClient } from "../client";
+import type { HitItem, ItemInfo } from "../protocol";
+import type { BoardView, ToolHandler } from "../view";
+import type { CollabSession } from "./session";
+
+type Point = { x: number; y: number };
+type Box = [number, number, number, number];
+
+/** Moves snap to this grid (nm): 0.05 mm, a common placement grid. */
+const GRID = 50_000;
+const snap = (v: number) => Math.round(v / GRID) * GRID;
+
+export interface ToolCallbacks {
+  onSelection?(kiids: string[], info: ItemInfo | null): void;
+  onPick?(item: HitItem | null, highlightedNet: number): void;
+}
+
+export class SelectMoveTool implements ToolHandler {
+  selection: string[] = [];
+  private hit: Promise<HitItem | null> = Promise.resolve(null);
+  private pressWorld: Point = { x: 0, y: 0 };
+  private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number } | null = null;
+  private lastPresence = 0;
+  private readonly core: CoreClient;
+  private readonly view: BoardView;
+  private readonly session: CollabSession;
+  private readonly callbacks: ToolCallbacks;
+
+  constructor(core: CoreClient, view: BoardView, session: CollabSession, callbacks: ToolCallbacks = {}) {
+    this.core = core;
+    this.view = view;
+    this.session = session;
+    this.callbacks = callbacks;
+  }
+
+  press(world: Point, css: Point): Promise<boolean> {
+    this.pressWorld = world;
+    this.hit = this.view.hitTest(css.x, css.y);
+    return this.hit.then((h) => !!h);
+  }
+
+  async click(_world: Point, _css: Point, e: PointerEvent) {
+    const hit = await this.hit;
+    if (!hit) {
+      await this.select([]);
+    } else if (e.shiftKey) {
+      const s = new Set(this.selection);
+      if (s.has(hit.top)) s.delete(hit.top);
+      else s.add(hit.top);
+      await this.select([...s]);
+    } else {
+      await this.select([hit.top]);
+    }
+    // As the M1 viewer: a click on copper also highlights its net
+    const net = hit && hit.net > 0 && hit.net !== this.view.highlightedNet ? hit.net : 0;
+    await this.view.highlightNet(net);
+    this.callbacks.onPick?.(hit, net);
+  }
+
+  dragMove(world: Point) {
+    if (!this.drag) {
+      // Set up synchronously so later moves don't start a second drag; the core drag begins once
+      // the hit test is in. Offsets are totals from the press point, so early moves lose nothing.
+      const drag = { start: this.pressWorld, kiids: [] as string[], box: [0, 0, 0, 0] as Box, began: Promise.resolve(false), dx: 0, dy: 0 };
+      this.drag = drag;
+      drag.began = this.beginDrag(drag);
+    }
+    const d = this.drag;
+    d.dx = snap(world.x - d.start.x);
+    d.dy = snap(world.y - d.start.y);
+    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+    const now = performance.now();
+    if (d.kiids.length && now - this.lastPresence > 30) {
+      this.lastPresence = now;
+      this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx: d.dx, dy: d.dy } });
+    }
+  }
+
+  private async beginDrag(d: { kiids: string[]; box: Box; dx: number; dy: number }) {
+    const hit = await this.hit;
+    if (!hit) return false;
+    const kiids = this.selection.includes(hit.top) ? this.selection : [hit.top];
+    // Start the core drag as soon as possible (the preview follows the pointer from then on); the
+    // box for the presence preview is read before the items move
+    d.box = await this.boxOf(kiids);
+    const r = await this.session.beginDrag(() => this.core.request("kicadweb.edit.v1.DragBegin", { kiids }));
+    if (!r.ok) return false;
+    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+    d.kiids = kiids;
+    if (kiids !== this.selection) void this.select(kiids);
+    return true;
+  }
+
+  async dragEnd(world: Point) {
+    const d = this.drag;
+    if (!d) return;
+    this.dragMove(world);
+    this.drag = null;
+    this.session.presence({ drag: null });
+    if (!(await d.began)) return;
+    await this.session.endDrag(() => {
+      this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+      return this.core.request("kicadweb.edit.v1.DragEnd", {});
+    });
+    await this.refresh();
+  }
+
+  async deleteSelection() {
+    if (!this.selection.length) return;
+    const kiids = this.selection;
+    await this.select([]);
+    await this.session.edit(() => this.core.request("kicadweb.edit.v1.Delete", { kiids }));
+  }
+
+  async setProps(kiid: string, values: Record<string, string>) {
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.SetProps", { kiid, values }));
+    await this.refresh();
+    return r;
+  }
+
+  async select(kiids: string[]) {
+    this.selection = kiids;
+    await this.core.request("kicadweb.viewer.v1.SetSelection", { kiids });
+    await this.refresh();
+  }
+
+  /** Re-read the selection after a change (an item may have moved, changed or gone). */
+  async refresh() {
+    const infos = await Promise.all(
+      this.selection.map((kiid) => this.core.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info)),
+    );
+    const alive = infos.filter((i): i is ItemInfo => !!i);
+    if (alive.length !== this.selection.length) {
+      this.selection = alive.map((i) => i.kiid);
+      await this.core.request("kicadweb.viewer.v1.SetSelection", { kiids: this.selection });
+    }
+    this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
+    this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null);
+  }
+
+  private async boxOf(kiids: string[]): Promise<Box> {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const kiid of kiids) {
+      const { info } = await this.core.request("kicadweb.edit.v1.ItemInfo", { kiid });
+      if (!info) continue;
+      const [x, y, w, h] = info.bbox;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w);
+      y1 = Math.max(y1, y + h);
+    }
+    return Number.isFinite(x0) ? [x0, y0, x1 - x0, y1 - y0] : [0, 0, 0, 0];
+  }
+}

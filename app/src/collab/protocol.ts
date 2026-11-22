@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The collaboration wire protocol between the browser and the document server (server/), JSON over
+// one WebSocket per client. Shared by both sides (the server imports it as types only).
+// Design and rules: docs/design/collab-protocol.md.
+
+/** An item state: base64 of the google.protobuf.Any KiCad's BOARD_ITEM::Serialize() writes. */
+export type ItemState = string;
+
+/**
+ * One change to one top-level board item, as the core captures it from a local commit
+ * (core-harness/src/collab.cpp).
+ */
+export interface CapturedOp {
+  kind: "add" | "modify" | "remove";
+  kiid: string;
+  /** KiCad class name, e.g. "FOOTPRINT", "PCB_TRACK". */
+  type: string;
+  before?: ItemState;
+  after?: ItemState;
+  /** modify: KiCad property names that changed (merge-engine property differ). */
+  props?: string[];
+  /** modify: setting `props` on `before` reproduces `after` exactly. */
+  complete?: boolean;
+}
+
+/** An op as the server (or a client) applies it to a board (CollabApply). */
+export type ApplyOp =
+  | { kind: "add"; kiid: string; state: ItemState }
+  | { kind: "modify"; kiid: string; state: ItemState }
+  | { kind: "props"; kiid: string; state: ItemState; props: string[] }
+  | { kind: "remove"; kiid: string };
+
+/** What the server broadcasts: the canonical result of an accepted group, per item. */
+export interface CanonicalOp {
+  kind: "add" | "modify" | "remove";
+  kiid: string;
+  /** add/modify: the item as the server holds it now. */
+  state?: ItemState;
+}
+
+export interface Peer {
+  clientId: string;
+  name: string;
+  color: string;
+}
+
+export interface PresenceState {
+  /** Pointer position on the board, nm. */
+  cursor?: { x: number; y: number } | null;
+  /** Selected top-level items, and their bounding boxes [x, y, w, h] in nm. */
+  selection?: string[];
+  boxes?: [number, number, number, number][];
+  /** A drag in progress: the dragged items' bounding box at the start and the offset so far, nm. */
+  drag?: { kiids: string[]; bbox: [number, number, number, number]; dx: number; dy: number } | null;
+}
+
+export interface DrcMarker {
+  type: string;
+  severity: string;
+  description: string;
+  /** nm */
+  x: number;
+  y: number;
+  items: string[];
+}
+
+export interface DrcResult {
+  /** The document version the job ran on. */
+  seq: number;
+  violations: number;
+  unconnected: number;
+  markers: DrcMarker[];
+  /** Time on the job worker, ms. */
+  ms: number;
+}
+
+// ---- client -> server
+
+export type ClientMessage =
+  | { t: "hello"; doc: string; clientId: string; name: string; color: string }
+  /** One local commit. baseSeq: the last server seq this client had applied when it made it. */
+  | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
+  | ({ t: "presence" } & PresenceState)
+  | { t: "job"; jid: string; kind: "drc" }
+  | { t: "save"; rid: string }
+  | { t: "ping"; rid: string; sentAt: number };
+
+// ---- server -> client
+
+export type ServerMessage =
+  | {
+      t: "welcome";
+      doc: string;
+      seq: number;
+      /** The board as the server holds it at `seq` (KiCad's formatter), base64. */
+      board: string;
+      pro?: string;
+      name: string;
+      you: Peer;
+      peers: Peer[];
+      presence: Record<string, PresenceState>;
+      lastDrc?: DrcResult;
+    }
+  | {
+      t: "ops";
+      seq: number;
+      gid: string;
+      clientId: string;
+      baseSeq: number;
+      ops: CanonicalOp[];
+      /** Echoed from the client's message, for latency measurement. */
+      sentAt: number;
+      /** Server time to validate + apply, ms. */
+      applyMs: number;
+      /** Ops the server merged per property (concurrent edits of the same item). */
+      merged?: string[];
+    }
+  | { t: "reject"; gid: string; seq: number; error: string }
+  | ({ t: "presence"; clientId: string } & PresenceState)
+  | { t: "peer"; event: "join" | "leave"; peer: Peer }
+  | { t: "job"; jid: string; kind: "drc"; status: "running" | "done" | "error"; by: string; seq: number; result?: DrcResult; error?: string }
+  | { t: "saved"; rid: string; seq: number; data: string }
+  | { t: "pong"; rid: string; sentAt: number; seq: number }
+  | { t: "error"; error: string };

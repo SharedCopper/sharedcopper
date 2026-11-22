@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A 2D canvas over the board canvas (no pointer events) for what isn't board data: collaborators'
+// cursors, selections and drag previews (the presence channel), and DRC markers from server jobs,
+// greyed out when the document has moved past the seq the job ran on. Drawn in CSS pixels from
+// world coordinates through BoardView.worldToCss, so it tracks pans and zooms before the next
+// frame lands.
+
+import type { BoardView } from "../view";
+import type { CollabSession } from "./session";
+
+export class Overlay {
+  readonly canvas: HTMLCanvasElement;
+  private readonly host: HTMLElement;
+  private readonly view: BoardView;
+  private readonly session: CollabSession;
+  private queued = false;
+
+  constructor(host: HTMLElement, view: BoardView, session: CollabSession) {
+    this.host = host;
+    this.view = view;
+    this.session = session;
+    this.canvas = document.createElement("canvas");
+    this.canvas.className = "overlay-canvas";
+    host.append(this.canvas);
+  }
+
+  /** Redraw on the next animation frame (coalesced). */
+  draw() {
+    if (this.queued) return;
+    this.queued = true;
+    requestAnimationFrame(() => {
+      this.queued = false;
+      this.paint();
+    });
+  }
+
+  private paint() {
+    const r = this.host.getBoundingClientRect();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    const ctx = this.canvas.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, r.width, r.height);
+    const k = this.view.cssPerNm();
+    if (!k) return;
+
+    const box = (b: [number, number, number, number], dx = 0, dy = 0) => {
+      const p = this.view.worldToCss(b[0] + dx, b[1] + dy);
+      return p ? { x: p.x, y: p.y, w: b[2] * k, h: b[3] * k } : null;
+    };
+
+    // DRC markers (shared job results)
+    const drc = this.session.drc;
+    if (drc) {
+      const stale = drc.seq < this.session.serverSeq;
+      for (const m of drc.markers) {
+        const p = this.view.worldToCss(m.x, m.y);
+        if (!p) continue;
+        const color = stale ? "#8a8a8a" : m.severity === "error" ? "#ff3b30" : "#ffb020";
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - 7);
+        ctx.lineTo(p.x + 6, p.y + 5);
+        ctx.lineTo(p.x - 6, p.y + 5);
+        ctx.closePath();
+        ctx.fillStyle = color + (stale ? "90" : "d0");
+        ctx.fill();
+        ctx.strokeStyle = "#000000a0";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    for (const peer of this.session.peers.values()) {
+      const pr = peer.presence;
+      ctx.strokeStyle = peer.color;
+      ctx.fillStyle = peer.color;
+
+      // Their selection
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      for (const b of pr.boxes ?? []) {
+        const q = box(b);
+        if (q) ctx.strokeRect(q.x - 2, q.y - 2, q.w + 4, q.h + 4);
+      }
+
+      // Their drag in progress: where the items will land
+      if (pr.drag) {
+        const q = box(pr.drag.bbox, pr.drag.dx, pr.drag.dy);
+        if (q) {
+          ctx.setLineDash([6, 4]);
+          ctx.globalAlpha = 0.25;
+          ctx.fillRect(q.x, q.y, q.w, q.h);
+          ctx.globalAlpha = 1;
+          ctx.strokeRect(q.x, q.y, q.w, q.h);
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Their cursor: an arrow and a name tag
+      if (pr.cursor) {
+        const p = this.view.worldToCss(pr.cursor.x, pr.cursor.y);
+        if (p) {
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x, p.y + 16);
+          ctx.lineTo(p.x + 4.5, p.y + 12);
+          ctx.lineTo(p.x + 11, p.y + 12);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.font = "12px system-ui, sans-serif";
+          const tw = ctx.measureText(peer.name).width;
+          ctx.fillStyle = peer.color;
+          ctx.fillRect(p.x + 10, p.y + 14, tw + 8, 16);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(peer.name, p.x + 14, p.y + 26);
+        }
+      }
+    }
+  }
+}

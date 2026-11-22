@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Loads KiCad's wasm core (kicad-web-core.mjs, the same build the browsers run) into this process,
+// with the same pinned configuration as the browser Worker and the M0 comparisons.
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** The Embind surface of kicad-web-core.mjs the server uses (core-harness/src/embind.cpp). */
+export interface KiCadCore {
+  FS: {
+    mkdirTree(path: string): void;
+    writeFile(path: string, data: string | Uint8Array): void;
+  };
+  init(configJson: string): number;
+  version(): string;
+  setEnv(name: string, value: string): void;
+  loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
+  saveBoard(board: number): Uint8Array;
+  /** saveBoard with the tracks in reload order: what every copy of the document saves. */
+  collabSave(board: number): Uint8Array;
+  freeBoard(board: number): void;
+  stats(board: number): string;
+  runDrc(board: number, optsJson: string): string;
+  collabApply(board: number, opsJson: string, capture: boolean): string;
+  collabStateOf(board: number, kiid: string): string;
+  collabFingerprint(board: number, kiid: string): string;
+  itemInfo(board: number, kiid: string): string;
+}
+
+export interface CoreOptions {
+  /** Directory holding kicad-web-core.mjs and .wasm. */
+  coreDir: string;
+  /** Directory of .ttf/.otf files (the pinned font set), optional. */
+  fontsDir?: string;
+  threads?: number;
+}
+
+export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
+  const mod = (await import(pathToFileURL(join(opts.coreDir, "kicad-web-core.mjs")).href)) as {
+    default: (arg?: object) => Promise<KiCadCore>;
+  };
+  // KiCad's own asserts and wx log lines go to stderr; keep them out of the server's log unless asked.
+  const quiet = !process.env.KICADWEB_CORE_LOG;
+  const core = await mod.default(quiet ? { printErr: () => {} } : {});
+
+  const cfg = "/home/web_user/.config/kicad";
+  for (const dir of [cfg, `${cfg}/10.99`]) {
+    core.FS.mkdirTree(dir);
+    core.FS.writeFile(`${dir}/kicad_advanced`, `MaximumThreads=${opts.threads ?? 8}\n`);
+    core.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
+    core.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
+  }
+
+  if (opts.fontsDir && existsSync(opts.fontsDir)) {
+    core.FS.mkdirTree("/fonts");
+    for (const f of readdirSync(opts.fontsDir).filter((n) => /\.(ttf|otf)$/i.test(n)))
+      core.FS.writeFile(`/fonts/${f}`, readFileSync(join(opts.fontsDir, f)));
+    core.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
+  }
+
+  core.init("{}");
+  return core;
+}

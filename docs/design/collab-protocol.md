@@ -1,0 +1,136 @@
+# Collaboration protocol (M2)
+
+How two or more browsers edit one board live through the document server. Implemented in
+`core-harness/src/collab.{h,cpp}` (the core side), `server/` (the server) and `app/src/collab/`
+(the client). Wire types: `app/src/collab/protocol.ts`. Results: [m2-results.md](../build/m2-results.md).
+Background: feasibility report §3.4–3.4b.
+
+## Model
+
+- **Server-authoritative.** One session per document on the server holds the canonical board in
+  the same wasm core the browsers run (identical code, so applying the same op gives the same
+  board everywhere). It sequences, validates, journals and broadcasts.
+- **Optimistic clients.** A local edit is a commit in the client's own core first (0 ms); the
+  server's answer arrives later and is reconciled.
+- **Ops are item states.** KiCad's model is state-based (a commit says "item X now looks like
+  this"), so an op carries the item's state, not a delta like "moved by (dx, dy)".
+
+## Ops
+
+Captured from a local commit by `CAPTURE_COMMIT` (a `BOARD_COMMIT` subclass): one op per
+top-level board item (a footprint, track, via, arc, drawing, zone, ...). A pad or field edit is an
+edit of its footprint (as KiCad's own undo stack treats it).
+
+```ts
+{ kind: "add" | "modify" | "remove", kiid, type,
+  before?: state, after?: state,      // base64 of KiCad's protobuf (BOARD_ITEM::Serialize, an Any)
+  props?: string[],                   // modify: KiCad property names that changed
+  complete?: boolean }                // setting `props` on `before` reproduces `after` exactly
+```
+
+- **Payload**: the item's KiCad IPC-API protobuf (the `SERIALIZABLE` path). It round-trips
+  46,100 of 46,182 items of the 10-board corpus byte-identically in KiCad's own file format
+  after KiCad patch 0022; the rest are listed in `ISSUES.md` (rectangle corner order in rotated
+  footprints, footprint-internal groups/constraints/dimensions, board-level groups which the
+  prototype refuses).
+- **Property list**: `KICAD_DIFF::DiffItemProperties` (KiCad's merge engine) between the commit's
+  pre-edit copy and the item after. A move gives `["Position X", "Position Y"]`, a reference
+  edit `["Reference"]`. `complete` is checked, not assumed: the core applies the properties to a
+  copy of the old item and compares KiCad's s-expression of the result with the new item.
+- **Applying** (`CollabApply`): all ops are validated first, then applied in one `BOARD_COMMIT`
+  the way the IPC API's CreateItems/UpdateItems/DeleteItems handlers do: footprints are replaced
+  (remove + add), other items `CopyFrom`; a `props` op sets only the named properties (KiCad's
+  merge applier). Flags `SKIP_UNDO | SKIP_TEARDROPS`; there is no frame, so no automatic zone
+  refill. Remote ops never enter a local undo stack and never trigger local side effects. (A
+  local edit's own side effects, e.g. teardrops, are captured with it and travel as ops.)
+- Markers (DRC results) and nets are never ops: markers are job results, nets are by name.
+
+## Sequencing and validation (server)
+
+- Each accepted **op group** (one local commit) gets the next `seq`. Groups are all-or-nothing.
+- Validation: an `add` needs an unused KIID (its children's too); a `modify`/`remove` needs a live
+  top-level item, so an edit of something deleted meanwhile is **rejected**; the state must be of
+  the same item and type.
+- **Concurrency rule.** A group carries `baseSeq`, the last seq its client had applied. A
+  `modify` of an item that *another* client changed after `baseSeq` is merged **per property**:
+  only the op's `props` are applied, taking their values from its `after` (last writer wins per
+  property). If the property list is not `complete`, the whole item is replaced (last writer wins
+  per item). Otherwise (no concurrent change) the item is replaced by `after`.
+- The broadcast carries the **canonical result**: each item as the server holds it after the
+  apply. Every client sets its copy to that state, so all converge on the server's board.
+- **Journal**: one JSON line per accepted group (seq, client, baseSeq, the ops as applied) in
+  `<journal>/<doc>.jsonl`; `--resume` replays it onto the loaded board at start-up.
+- **Saves are canonical**: every copy saves with `CTL_TRACKS_IN_RELOAD_ORDER` (KiCad patch 0023):
+  tracks are written in the order a reload would number their nets, not by in-memory net code,
+  so copies loaded at different times (and `kicad-cli` re-saving the file) write the same bytes.
+
+## Client reconciliation (rebase)
+
+The client keeps its **pending** groups (sent, not yet echoed) and, for each item they touch, the
+last **server-confirmed** state.
+
+- **Server group from someone else**, item untouched by pending ops: apply the canonical state.
+- **Item with pending ops** (or our own echo): set the item to the server's state, then re-apply
+  the pending ops on it in order (per property when `complete`, else whole state). An op on an
+  item the server has deleted is skipped; the server will reject it.
+- **Own echo**: the group leaves the pending list; if the server's state equals ours (the usual
+  case) nothing is applied.
+- **Reject**: the group leaves the pending list and the undo stack; its items go back to the
+  confirmed state, then the remaining pending ops are re-applied.
+- **During a drag** incoming groups are held and applied right after the drag's own commit, so
+  the dragged items don't jump under the pointer. All core work (local edits, server groups,
+  undo) goes through one queue.
+
+## Undo (per user)
+
+Each client undoes **only its own** groups, as new ops against the current state:
+
+| Undone op | Inverse | If the item changed since |
+|---|---|---|
+| add | remove | skipped if someone already deleted it |
+| remove | add the `before` state | skipped if the KIID is back |
+| modify | set **only the op's `props`** back to their `before` values (`complete`), else the whole `before` | skipped if deleted |
+
+So undoing a move after a collaborator renamed the same footprint moves it back and keeps the new
+name; undoing a move after a collaborator moved it again writes the old position back (the undo
+is the newest write of those properties). Redo is the inverse of the undo, the same way. The
+inverse goes through the server like any edit (it can be rejected or merged).
+
+## Presence (ephemeral)
+
+`{ cursor: {x, y} nm, selection: kiids, boxes: [x, y, w, h][], drag: { kiids, bbox, dx, dy } | null }`,
+relayed to the other clients, never journaled, sent at most every 30 ms. A remote drag shows as a
+dashed box where the items will land (the items themselves move only on commit). Joiners get the
+current presence in `welcome`.
+
+## Jobs
+
+Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
+canonical save) at the current seq and a job worker (a worker thread with its own copy of the
+core) runs it; the session keeps sequencing meanwhile. Results are broadcast to every client,
+tagged with that seq; a client shows them as **stale** once its seq has moved on. M2 has one job,
+full DRC (`runDrc`, kicad-cli's JSON report); markers are drawn by the client's overlay. A native
+compute worker can take the same job messages later.
+
+## Wire messages (JSON over one WebSocket, `/collab`)
+
+Client → server: `hello {doc, clientId, name, color}`, `ops {gid, baseSeq, ops, sentAt}`,
+`presence {...}`, `job {jid, kind: "drc"}`, `save {rid}`, `ping`.
+Server → client: `welcome {seq, board, pro, peers, presence, lastDrc}` (the board as the server
+holds it, canonical save), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
+applyMs, merged}`, `reject {gid, error}`, `presence`, `peer {join|leave}`,
+`job {jid, status, seq, result}`, `saved {rid, seq, data}`.
+
+## Runtime: Node, not Bun
+
+The server is TypeScript run by Node 22+ (type stripping; no build step), with Bun as the package
+manager (`server/bun.lock`). Bun 1.4.4 hangs instantiating the core: Emscripten's pthread pool
+uses `worker_threads` and never gets its workers loaded under Bun (no error, no output), and
+letting the glue use Bun's Web Worker instead fails with `worker.on is not a function`. Node runs
+the same module as it does for the M0 tests.
+
+## Not covered yet
+
+Board setup / design rules / project settings (they bypass commits and need their own op type);
+groups and generators as ops; net creation and renames; offline edits and reconnect-with-resync;
+authentication and access control; zone refill as a server job.

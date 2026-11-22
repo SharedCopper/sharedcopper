@@ -1,0 +1,22 @@
+{
+  "name": "kicadweb-server",
+  "private": true,
+  "version": "0.0.0",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.13",
+    "@types/ws": "8.18.1",
+    "typescript": "^7.0.2"
+  }
+}

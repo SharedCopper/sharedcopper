@@ -14,11 +14,33 @@
         <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
       </label>
       <button id="fit" type="button" disabled title="Zoom to fit (Home)">Fit</button>
+      <span id="collab-tools" class="collab-tools" hidden>
+        <button id="undo" type="button" disabled title="Undo your last edit (Ctrl+Z)">Undo</button>
+        <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
+        <button id="delete" type="button" disabled title="Delete the selection (Delete)">Delete</button>
+        <button id="drc" type="button" title="Run a full DRC as a job on the server; everyone sees the markers">Run DRC on server</button>
+      </span>
       <span id="board-name" class="board-name"></span>
       <span id="status" class="status">Starting the KiCad core…</span>
     </header>
     <main class="layout">
-      <aside class="sidebar" id="layers" aria-label="Layers"></aside>
+      <aside class="sidebar">
+        <section id="collab-panel" class="collab-panel" hidden>
+          <h2>Session</h2>
+          <div id="collab-status" class="collab-line"></div>
+          <h2>Collaborators</h2>
+          <ul id="peers" class="peers"></ul>
+          <div id="props" class="props" hidden>
+            <h2>Properties</h2>
+            <div id="props-type" class="collab-line"></div>
+            <label>Reference <input id="prop-reference" type="text" spellcheck="false" /></label>
+            <label>Value <input id="prop-value" type="text" spellcheck="false" /></label>
+          </div>
+          <h2>DRC (server job)</h2>
+          <div id="drc-summary" class="collab-line">Not run yet</div>
+        </section>
+        <div id="layers" aria-label="Layers"></div>
+      </aside>
       <section class="stage" id="stage">
         <div class="placeholder" id="placeholder">Open or drop a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) to view it.</div>
       </section>
