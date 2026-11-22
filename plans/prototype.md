@@ -137,6 +137,26 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
 9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
        track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
 
+### D1: LAN deployment on sentinel  ← current (user asked 2026-11-21)
+Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
+the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
+[Fix XB2 Button Tube Interface Fit](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/214a9959-43ac-4ad0-9071-fe98d37edae9)).
+1. [ ] SharedCopper side (agent): production server (static app + COOP/COEP, WebSocket,
+       `/healthz`, persistent boards), "download as KiCad 10.0" via master's downgrade path,
+       Dockerfile + GitHub Actions → `ghcr.io/cinderblock/sharedcopper` (public repo, free CI).
+2. [ ] Ops side (staged by main thread, needs the user's yes per change), in ops worktree
+       `C:/Users/camer/.t3/worktrees/ops/sharedcopper-lan` (branch `sharedcopper-lan`, off
+       `origin/master`; the main ops checkout is behind/dirty, don't use it):
+       - `servers/sentinel/stacks/sharedcopper/` (compose.yml, pin.json; loopback :9083,
+         port registry in `stacks/README.md`),
+       - `servers/sentinel/sites.d/sharedcopper.tomsawyerlabs.com.caddy` (LAN perimeter as ghidra),
+       - `unifi/config/tomsawyerlabs.yaml`: add the name under sentinel's `names:`.
+       - Open question: auth beyond the LAN perimeter (Caddy basic_auth with a secret?).
+3. [ ] User approves → push ops → deploy → smoke test from the LAN.
+
+Prototype limits for XB2 work: view, move/delete footprints and tracks, edit ref/value, server
+DRC. No routing, zone editing, adding parts, or schematic yet.
+
 ### M3: WebGPU renderer  ← next
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
 
