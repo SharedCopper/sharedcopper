@@ -107,6 +107,13 @@
               <label>Name <input name="name" type="text" spellcheck="false" /></label>
             </form>
           </div>
+          <div id="track-props" class="props" hidden>
+            <h2>Track / via</h2>
+            <div id="track-props-type" class="collab-line"></div>
+            <label id="prop-width-row">Width <input id="prop-width" type="number" min="0.01" step="0.01" title="mm" /></label>
+            <label id="prop-diameter-row">Diameter <input id="prop-diameter" type="number" min="0.01" step="0.01" title="mm" /></label>
+            <label id="prop-drill-row">Drill <input id="prop-drill" type="number" min="0.01" step="0.01" title="mm" /></label>
+          </div>
           <h2>DRC (server job)</h2>
           <div id="drc-summary" class="collab-line">Not run yet</div>
         </section>

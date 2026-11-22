@@ -15,14 +15,21 @@ import type { ZoneEditor } from "./zone";
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
 
-/** Moves snap to this grid (nm): 0.05 mm, a common placement grid. */
-const GRID = 50_000;
+/** Moves snap to the page's grid setting (nm). */
+let GRID = 50_000;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
+
+/** The grid moves snap to (the page's grid select). */
+export function setMoveGrid(nm: number) {
+  if (nm > 0) GRID = nm;
+}
 
 export interface ToolCallbacks {
   onSelection?(kiids: string[], info: ItemInfo | null): void;
   onPick?(item: HitItem | null, highlightedNet: number): void;
   onMessage?(text: string): void;
+  /** The selection box changed (redraw the overlay). */
+  onBox?(): void;
 }
 
 /** Items a drag moves with the router (KiCad's drag 45°), keeping their connections. */
@@ -62,7 +69,8 @@ export class SelectMoveTool implements ToolHandler {
     return this.hit.then((h) => !!h);
   }
 
-  hover(_world: Point, e: PointerEvent) {
+  hover(world: Point, e: PointerEvent) {
+    this.pointer = world;
     if (!this.zoneEditor?.zone) return;
     const r = this.view.canvas.getBoundingClientRect();
     const h = this.zoneEditor.handleAt({ x: e.clientX - r.left, y: e.clientY - r.top });
@@ -71,6 +79,78 @@ export class SelectMoveTool implements ToolHandler {
       this.zoneEditor.hover = idx;
       this.view.canvas.style.cursor = idx >= 0 || h ? "move" : "";
     }
+  }
+
+  /** The selection box being dragged (world nm), for the overlay. */
+  box: { from: Point; to: Point } | null = null;
+  /** Clipboard text (KiCad's format) of the last copy here, if the system clipboard is unavailable. */
+  private clipboard = "";
+  /** Last pointer position (world), where Ctrl+V pastes. */
+  pointer: Point = { x: 0, y: 0 };
+
+  boxMove(from: Point, to: Point) {
+    this.box = { from, to };
+    this.callbacks.onBox?.();
+  }
+
+  /** KiCad's rules: dragged left to right, what is inside; right to left, what it touches. */
+  async boxEnd(from: Point, to: Point, e: PointerEvent) {
+    this.box = null;
+    this.callbacks.onBox?.();
+    const crossing = to.x < from.x;
+    const { kiids } = await this.core.request("kicadweb.edit.v1.InBox", { x0: from.x, y0: from.y, x1: to.x, y1: to.y, crossing });
+    await this.select(e.shiftKey ? [...new Set([...this.selection, ...kiids])] : kiids);
+  }
+
+  /** R / Shift+R: rotate the selection 90° counter-clockwise / clockwise. */
+  async rotateSelection(degrees: number) {
+    if (!this.selection.length) return null;
+    const kiids = this.selection;
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Rotate", { kiids, degrees }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't rotate: ${r.error}`);
+    await this.refresh();
+    return r;
+  }
+
+  /** F: flip the selection to the other side. */
+  async flipSelection() {
+    if (!this.selection.length) return null;
+    const kiids = this.selection;
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Flip", { kiids }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't flip: ${r.error}`);
+    await this.refresh();
+    return r;
+  }
+
+  /** Ctrl+C: the selection in KiCad's clipboard format (pastes into pcbnew too). */
+  async copySelection() {
+    if (!this.selection.length) return null;
+    const r = await this.core.request("kicadweb.edit.v1.Copy", { kiids: this.selection });
+    if (!r.ok) return r;
+    this.clipboard = r.text;
+    // The system clipboard too (pastes into pcbnew), without waiting: it may need a permission
+    void navigator.clipboard?.writeText(r.text).catch(() => undefined);
+    this.callbacks.onMessage?.(`Copied ${r.count} item${r.count === 1 ? "" : "s"}`);
+    return r;
+  }
+
+  /** Ctrl+V: paste (the system clipboard if it holds KiCad items, else the last copy) at the pointer. */
+  async paste(at: Point = this.pointer, text?: string) {
+    // The system clipboard if it answers quickly (a permission prompt must not block the paste)
+    const system = navigator.clipboard
+      ? await Promise.race([
+          navigator.clipboard.readText().catch(() => ""),
+          new Promise<string>((resolve) => setTimeout(() => resolve(""), 300)),
+        ])
+      : "";
+    let t = text ?? system;
+    if (!/^\s*\((kicad_pcb|footprint)/.test(t)) t = this.clipboard;
+    if (!t) return null;
+    const p = { x: snap(at.x), y: snap(at.y) };
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Paste", { text: t, x: p.x, y: p.y }));
+    if (r.ok) await this.select((r as { kiids?: string[] }).kiids ?? []);
+    else this.callbacks.onMessage?.(`Can't paste: ${r.error}`);
+    return r;
   }
 
   /** Delete: the zone corner under the pointer, else the selection. */

@@ -62,8 +62,12 @@
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editUpdateFootprint(h, kiid, libDir) -> ops, footprintLibId(h, kiid)
+ *
+ * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
+ *   listInBox(h, x0, y0, x1, y1, crossing), editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  */
 
+#include "basics.h"
 #include "collab.h"
 #include "footprints.h"
 #include "harness.h"
@@ -396,4 +400,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );
     emscripten::function( "editUpdateFootprint", &KICADWEB::EditUpdateFootprint );
     emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
+
+    emscripten::function( "editRotate", &KICADWEB::EditRotate );
+    emscripten::function( "editFlip", &KICADWEB::EditFlip );
+    emscripten::function( "listInBox", &KICADWEB::ListInBox );
+    emscripten::function( "editCopy", &KICADWEB::EditCopy );
+    emscripten::function( "editPaste", &KICADWEB::EditPaste );
 }

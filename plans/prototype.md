@@ -267,7 +267,7 @@ Findings (M3):
 - Sentinel has no GPU (`drmGetDevices2() has not found any devices`): every WebGPU number here is
   SwiftShader.
 
-### M4: real PCB layout tools  ← current
+### M4: real PCB layout tools  — 4 increments done 2026-11-22 (M4 follow-ups below)
 Goal: the user does actual layout on his boards (first: ESP-XB2 head, KiCad 10.0, test copy in
 `.cache/testboards/esp-xb2-head/` on sentinel, read-only original in the ESP-XB2 repo). Order, each
 committed, tested and pushed before the next: (1) ratsnest + KiCad's router, (2) zones, (3) footprints
@@ -310,7 +310,7 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - [x] core-level test `scripts/router/smoke.sh` (routes, via, shove, cancel, drag; 3 copies converge)
    - [x] two-browser test `scripts/layout-test.sh` (R1–R7 green, KiCad 10.0.8 round trip clean)
    - [x] regression (2026-11-22 12:15 AM PST (08:15Z)): M0 corpus as before (after fixing the native
-         harness, broken since M1: `4c6fd08`), collab smoke, M2 two-browser test (same final hash
+         harness, broken since M1: `3214856`), collab smoke, M2 two-browser test (same final hash
          `643ddc747e0702e8`), M1 app test 10/10 boards
    - [x] docs (`docs/build/m4-results.md`, collab protocol, README, deploy, build README)
    - [x] pushed `ee29050` (rebased onto M3; my KiCad patch renumbered 0025 → 0028), CI run
@@ -336,7 +336,19 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - [x] regression (2026-11-22 1:30 AM PST (09:30Z)): smokes, M2 test (same hash), M1 10/10, M0 as
          before; image `fplib` stage built on sentinel (122 s; GitLab answers Node's fetch() with 406,
          so the download uses `https.get`: `scripts/fplib/download.mjs`)
-4. [ ] Basics: grid, rotate/flip, box select, copy/paste, track/via properties, undo/redo, shortcuts
+4. [x] Basics: grid, rotate/flip, box select, copy/paste, track/via properties, undo/redo, shortcuts
+   - core `basics.{h,cpp}` (rotate, flip, box, copy/paste via `CLIPBOARD_IO`), `ItemInfo` width/via
+     sizes; app: box drag, R/F/Ctrl+C/V/D, track panel, moves on the grid select, Home fits (F flips)
+   - layout test B1–B5 green
+5. [ ] M4 follow-ups (not started; none blocks layout on the XB2 boards):
+   - routing: differential pairs, length tuning, route-selected, continue from end; auto-pan; the
+     router with the WebGPU canvas (verified on Cairo only); footprint drag with the router
+   - zones: cutouts/holes and rule areas, multi-layer zones, automatic refill after edits that touch
+     pours (fills are explicit today: B, the server job, or the zone's own edit)
+   - footprints: project/user libraries (only the official set is on the server), change footprint
+   - basics: paste follows the pointer before the click (today it lands at the pointer at once),
+     rotation angle setting, M (move) / D (drag) keys
+   - deploy: the LAN instance (ops change staged in D1) to get M4 to the user
 
 Findings (M4):
 - A `PNS::TOOL_BASE` subclass must override `createInterface()` (patch 0028) or `Reset()` builds a plain
@@ -349,6 +361,22 @@ Findings (M4):
   B.Cu active a back silkscreen text wins over an F.Cu track (as in pcbnew).
 - DRC after routing on a board with stale fills shows new clearance/shorting markers against the old
   zone fills: the router lets tracks cross other nets' pours (the refill clears them). Increment 2.
+- The native harness had been broken since M1 (viewer's `CAIRO_COMPOSITOR` hidden in libkigal.so,
+  every native run exit 127; M0 had no native side): fixed by building it in (`3214856`).
+- Splitting increments in one worktree: keep each increment's edits as exact-substitution scripts
+  (scratchpad `e_*.py` + `sub.py`, all-or-nothing, `--reverse`), so the tested state of one increment
+  can be committed while the next one's edits are parked and re-applied afterwards.
+- GitLab answers Node's `fetch()` (undici adds `sec-fetch-mode`, `accept-language`) with 406 for the
+  library archive; `https.get` works (`scripts/fplib/download.mjs`). The legacy Docker builder on
+  sentinel (no buildx) builds every stage before `--target`.
+- Pasting many items crashed the next save (`OUTPUTFORMATTER::Quotew` on freed strings): items taken
+  out of the clipboard board still pointed at its nets and component classes. Fixed as pcbnew's paste
+  does (`BOARD::MapNets`, `ResolveComponentClassNames`, `RemoveAll`).
+- `navigator.clipboard.readText()` must not be awaited unguarded (permission): the paste races it
+  against 300 ms and falls back to the last copy made in the page.
+- Test gotchas: bounding boxes of footprint texts can reach outside the canvas (grab points must be
+  on the canvas); a drag that starts off the canvas selects page text (`user-select: none` on the
+  stage now); focus left in a panel `<select>` swallows shortcuts (the page ignores keys there).
 
 ## Findings / gotchas
 
@@ -608,6 +636,8 @@ Errors hit and what fixed them (in order):
 - [x] M2 core collaboration layer + patch 0022 (`41ebf8c`), patch 0023 (`95bd117`), server +
       client + two-browser test (`d7135d6`), save-at-seq + docs (this round). e2e green 4/4 runs,
       kicad-cli re-save identical, peer latency median 6–8 ms / max ~100 ms
+- [x] M4 increment 1 routing (`ee29050`), 2 zones (`4a481be`), 3 footprints from libraries
+      (`2a080bd`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
 
 ## Open questions for the user
 
@@ -635,6 +665,11 @@ Errors hit and what fixed them (in order):
   and its callbacks run only when the task returns (design §3). Use `StartInline()`/`RunOnce()`.
 - Don't test WebGPU in headless Chromium with `--enable-unsafe-webgpu` alone: canvases can't
   present; use `app/test/webgpu-flags.mjs`.
+- Don't run ROUTER_TOOL (or other coroutine tools) on Emscripten fibers: Asyncify on the core is
+  +66% wasm and the tools need a PCB_EDIT_FRAME (M4 decision); drive PNS::ROUTER call by call.
+- Don't fill zones on each copy independently: fills travel as zone states (ops) so every copy has
+  the same bytes.
+- Don't bundle KiCad's libraries into the wasm or the app: the server serves them per library.
 - Don't read WebGPU frames back after the task that drew them: the canvas texture is replaced.
 - Don't make WebGPU the default before it has been measured on hardware GPUs and other browsers.
 - Don't submit any patch upstream without the user writing the commit message and MR text

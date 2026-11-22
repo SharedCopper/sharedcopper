@@ -51,7 +51,10 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   the settings (applied at once to a selected zone, whose corners drag in the select tool); Fill all
   (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone). Footprint… (A): search
   KiCad's official libraries, preview, Place (R rotates, F back side, click places); a selected
-  footprint's "Update from library" in the properties panel.
+  footprint's "Update from library" in the properties panel. Basics: R / Shift+R rotate, F flip,
+  a left drag from empty space selects with a box (pan with the middle or right button, or the
+  wheel), Ctrl+C / Ctrl+V / Ctrl+D copy, paste and duplicate (KiCad's clipboard format), the grid
+  select sets the snap grid, the track panel sets a track's width or a via's diameter and drill.
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad

@@ -53,6 +53,9 @@ export interface ToolHandler {
   /** The pointer moved with no button down (or a button down but not dragging yet). */
   hover?(world: Point, e: PointerEvent): void;
   doubleClick?(world: Point, e: MouseEvent): void;
+  /** A left drag on empty space draws a selection box instead of panning (KiCad's selection tool). */
+  boxMove?(from: Point, to: Point): void;
+  boxEnd?(from: Point, to: Point, e: PointerEvent): void;
 }
 
 export class BoardView {
@@ -301,8 +304,9 @@ export class BoardView {
       sy: number;
       button: number;
       moved: boolean;
-      mode: "undecided" | "pan" | "item";
+      mode: "undecided" | "pan" | "item" | "box";
       toolTakes?: boolean;
+      startWorld: Point;
       last?: { clientX: number; clientY: number };
     };
     let drag: Drag | null = null;
@@ -316,13 +320,15 @@ export class BoardView {
     };
     const decide = (d: Drag) => {
       if (d.mode !== "undecided" || !d.moved || d.toolTakes === undefined) return;
-      d.mode = d.toolTakes ? "item" : "pan";
+      d.mode = d.toolTakes ? "item" : d.button === 0 && this.tool?.boxEnd ? "box" : "pan";
       if (d.mode === "pan" && d.last) {
         this.pan(d.last.clientX - d.x, d.last.clientY - d.y);
         d.x = d.last.clientX;
         d.y = d.last.clientY;
       } else if (d.mode === "item" && d.last) {
         this.tool?.dragMove(worldOf(d.last));
+      } else if (d.mode === "box" && d.last) {
+        this.tool?.boxMove?.(d.startWorld, worldOf(d.last));
       }
     };
 
@@ -337,6 +343,7 @@ export class BoardView {
         button: e.button,
         moved: false,
         mode: "undecided",
+        startWorld: worldOf(e),
       };
       drag = d;
       if (e.button === 0 && this.tool) {
@@ -364,6 +371,8 @@ export class BoardView {
         drag.y = e.clientY;
       } else if (drag.mode === "item") {
         this.tool?.dragMove(worldOf(e));
+      } else if (drag.mode === "box") {
+        this.tool?.boxMove?.(drag.startWorld, worldOf(e));
       }
     });
     const end = (e: PointerEvent) => {
@@ -372,6 +381,8 @@ export class BoardView {
       drag = null;
       if (d.mode === "item") {
         this.tool?.dragEnd(worldOf(e));
+      } else if (d.mode === "box") {
+        this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
       } else if (!d.moved && d.button === 0) {
         const p = local(e);
         if (this.tool) this.tool.click(worldOf(e), p, e);

@@ -9,7 +9,7 @@ import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView, ViewCallbacks } from "../view";
 import { Overlay } from "./overlay";
 import { CollabSession } from "./session";
-import { SelectMoveTool } from "./tools";
+import { SelectMoveTool, setMoveGrid } from "./tools";
 import { RouteTool } from "./route";
 import { ZoneDrawTool, ZoneEditor } from "./zone";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
@@ -149,10 +149,41 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   let shown: ItemInfo | null = null;
 
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
+  // Track and via properties (width; diameter and drill), as KiCad's properties panel
+  const trackBox = $("track-props");
+  const tw = $<HTMLInputElement>("prop-width"), vd = $<HTMLInputElement>("prop-diameter"), vh = $<HTMLInputElement>("prop-drill");
+  let trackShown: ItemInfo | null = null;
+  const mmv = (v: number | undefined) => (v === undefined ? "" : String(+(v / 1e6).toFixed(4)));
+  const showTrackProps = (info: ItemInfo | null) => {
+    trackShown = info;
+    trackBox.hidden = !info;
+    if (!info) return;
+    $("track-props-type").textContent = `${info.type} on ${info.layer}${info.net ? ` · ${info.net}` : ""}`;
+    const via = info.class === "PCB_VIA";
+    $("prop-width-row").hidden = via;
+    $("prop-diameter-row").hidden = !via;
+    $("prop-drill-row").hidden = !via;
+    if (document.activeElement !== tw) tw.value = mmv(info.width);
+    if (document.activeElement !== vd) vd.value = mmv(info.diameter);
+    if (document.activeElement !== vh) vh.value = mmv(info.drill);
+  };
+  const setTrackProp = (input: HTMLInputElement, prop: string) =>
+    input.addEventListener("change", () => {
+      const kiid = trackShown?.kiid;
+      const v = Math.round(Number(input.value) * 1e6);
+      if (!kiid || !(v > 0)) return;
+      void tool.setProps(kiid, { [prop]: v } as unknown as Record<string, string>).then((r) => {
+        if (!r.ok) page.status(`${prop}: ${r.error}`);
+      });
+    });
+  setTrackProp(tw, "Width");
+  setTrackProp(vd, "Diameter");
+  setTrackProp(vh, "Hole");
   const tool = new SelectMoveTool(page.client, view, session, {
     onSelection(kiids, info) {
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       shown = info && info.class === "FOOTPRINT" ? info : null;
+      showTrackProps(info && (info.class === "PCB_TRACK" || info.class === "PCB_ARC" || info.class === "PCB_VIA") ? info : null);
       if (shown) void page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid: shown.kiid }).then(({ id }) => {
         $("prop-libid").textContent = id ? `${id.lib}:${id.name}` : "";
       });
@@ -168,6 +199,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       $("pick").textContent = page.describe(item, net);
     },
     onMessage: (text) => page.status(text),
+    onBox: () => overlay.draw(),
   });
   view.tool = tool;
 
@@ -224,6 +256,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     modeSelect.value = info.state?.mode ?? "walkaround";
   };
   const setGrid = async (nm: number) => {
+    setMoveGrid(nm);
     await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nm, nm], origin: [0, 0], snap: true, visible: false });
     try {
       localStorage.setItem(GRID_KEY, String(nm));
@@ -306,7 +339,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onCreated: (kiid) => page.status(`Zone ${kiid.slice(-8)} added and filled`),
   });
-  overlay.painters.push((ctx) => zoneTool.paint(ctx), (ctx) => zoneEditor.paint(ctx));
+  overlay.painters.push((ctx) => zoneTool.paint(ctx), (ctx) => zoneEditor.paint(ctx), (ctx) => {
+    // The selection box: solid when dragged left to right (inside), dashed right to left (touching)
+    const b = tool.box;
+    if (!b) return;
+    const p = view.worldToCss(b.from.x, b.from.y), q = view.worldToCss(b.to.x, b.to.y);
+    if (!p || !q) return;
+    ctx.save();
+    ctx.strokeStyle = session.color;
+    ctx.fillStyle = session.color + "22";
+    ctx.setLineDash(b.to.x < b.from.x ? [5, 4] : []);
+    ctx.fillRect(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(q.x - p.x), Math.abs(q.y - p.y));
+    ctx.strokeRect(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(q.x - p.x), Math.abs(q.y - p.y));
+    ctx.restore();
+  });
   const zoneSelected = async (kiid: string | null) => {
     selectedZone = kiid;
     zoneTitle.textContent = kiid ? "Selected zone" : "New zone";
@@ -544,6 +590,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       setTool("select");
     } else if (toolName === "select" && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "PageUp" || e.key === "PageDown")) {
       route.key(e); // layer switches work in any tool, as in pcbnew
+    } else if (toolName === "select" && e.key.toLowerCase() === "r" && !mod) {
+      e.preventDefault();
+      void tool.rotateSelection(e.shiftKey ? -90 : 90);
+    } else if (toolName === "select" && e.key.toLowerCase() === "f" && !mod) {
+      e.preventDefault();
+      void tool.flipSelection();
+    } else if (mod && e.key.toLowerCase() === "c") {
+      e.preventDefault();
+      void tool.copySelection();
+    } else if (mod && e.key.toLowerCase() === "v" && toolName === "select") {
+      e.preventDefault();
+      void tool.paste();
+    } else if (mod && e.key.toLowerCase() === "d" && toolName === "select") {
+      e.preventDefault();
+      void tool.copySelection().then((r) => (r?.ok ? tool.paste(tool.pointer, r.text) : null));
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       void tool.deleteAtPointer();
@@ -578,6 +639,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fillAll,
     zoneInfo: (kiid: string) => page.client.request("kicadweb.zone.v1.Info", { kiid }).then((r) => r.info),
     selectZone: (kiid: string) => tool.select([kiid]),
+    select: (kiids: string[]) => tool.select(kiids),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
       const { data } = await page.client.request("kicadweb.board.v1.Save", {});

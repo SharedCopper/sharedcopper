@@ -203,7 +203,7 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => {
 fitButton.addEventListener("click", () => view?.fit());
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement) return;
-  if (e.key === "Home" || e.key === "f") view?.fit();
+  if (e.key === "Home") view?.fit(); // KiCad's Zoom to Fit; F flips in the editor
   if (e.key === "Escape" && view) {
     void view.highlightNet(0);
     $("pick").textContent = "";

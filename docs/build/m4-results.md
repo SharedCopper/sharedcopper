@@ -166,6 +166,28 @@ Missing: the user's own/project libraries (only the official set; a board's proj
 aren't uploaded), 3D models, footprint filters from the schematic, a library browser by library
 (search only), "change footprint" (exchange to another `LIB_ID`).
 
+## Increment 4: editing basics
+
+| | How | KiCad's |
+|---|---|---|
+| Grid | grid select in the routing panel (KiCad's PCB grid list, remembered per browser); moves, the router, zone corners and placements snap to it (Ctrl: off grid) | `APP_SETTINGS_BASE::DefaultGridSizeList`, the view's GAL grid |
+| Rotate / flip | R (90° counter-clockwise), Shift+R (clockwise), F (other side), about a lone footprint's anchor or the selection's centre | `BOARD_ITEM::Rotate` / `Flip`, the editor's flip direction |
+| Box selection | a left drag from empty space: left to right takes what is inside, right to left what it touches; Shift adds | `BOARD_ITEM::HitTest( BOX2I, contained )` |
+| Copy / paste / duplicate | Ctrl+C, Ctrl+V at the pointer, Ctrl+D; new UUIDs, nets matched by name | `CLIPBOARD_IO` (KiCad's clipboard s-expression, also on the system clipboard, so it pastes into pcbnew and back) |
+| Track / via properties | track panel: width; via diameter and drill | KiCad's property manager (`Width`, `Diameter`, `Hole`) |
+| Undo / redo | Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, per user (M2) | |
+| Other keys | X route, Z zone, A add footprint, B fill, Ctrl+B unfill, V via, W width, / posture, +/- PgUp/PgDn layers, Delete, Esc, Home zoom to fit | pcbnew's defaults where they exist (Z for zones is ours: pcbnew has no single key) |
+
+Two-browser steps (same test, after footprints; all converge):
+
+| Step | Result |
+|---|---|
+| B1 grid 0.5 mm, Alice drags a footprint | it moves by multiples of 0.5 mm |
+| B2 R, then F on the selected footprint | rotated 90°, then on B.Cu, at Bob |
+| B3 a box drag from outside the board | selects what is inside |
+| B4 Ctrl+C, pointer elsewhere, Ctrl+V; Ctrl+Z | a copy at the pointer at Bob; gone again after the undo |
+| B5 track width 0.3 mm in the track panel | at Bob |
+
 ### What is missing (increment 1)
 
 - Differential pairs, length tuning, "route selected", continue from end, breaking tracks; the

@@ -121,6 +121,11 @@ export interface ItemInfo {
   value?: string;
   orientation?: number;
   net?: string;
+  /** Tracks and arcs. */
+  width?: number;
+  /** Vias. */
+  diameter?: number;
+  drill?: number;
 }
 
 export interface ListedItem {
@@ -350,6 +355,12 @@ export interface Requests {
   /** Set KiCad properties by name, e.g. {Reference: "R7"}. */
   "kicadweb.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
   "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
+  /** Editing basics (core-harness/src/basics.h). */
+  "kicadweb.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
+  "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];
+  "kicadweb.edit.v1.InBox": [{ x0: number; y0: number; x1: number; y1: number; crossing: boolean }, { kiids: string[] }];
+  "kicadweb.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
+  "kicadweb.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
 
   "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
   "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];

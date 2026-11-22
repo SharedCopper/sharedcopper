@@ -113,6 +113,11 @@ interface KiCadCore {
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editUpdateFootprint(board: number, kiid: string, libDir: string): string;
   footprintLibId(board: number, kiid: string): string;
+  editRotate(board: number, kiidsJson: string, degrees: number): string;
+  editFlip(board: number, kiidsJson: string): string;
+  listInBox(board: number, x0: number, y0: number, x1: number, y1: number, crossing: boolean): string;
+  editCopy(board: number, kiidsJson: string): string;
+  editPaste(board: number, text: string, x: number, y: number): string;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -410,6 +415,22 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.edit.v1.SetProps"({ kiid, values }) {
     return edit((c, b) => c.editSetProps(b, kiid, JSON.stringify(values)));
+  },
+
+  "kicadweb.edit.v1.Rotate"({ kiids, degrees }) {
+    return edit((c, b) => c.editRotate(b, JSON.stringify(kiids), degrees));
+  },
+  "kicadweb.edit.v1.Flip"({ kiids }) {
+    return edit((c, b) => c.editFlip(b, JSON.stringify(kiids)));
+  },
+  "kicadweb.edit.v1.InBox"({ x0, y0, x1, y1, crossing }) {
+    return { kiids: JSON.parse(need().listInBox(needBoard(), x0, y0, x1, y1, crossing)) };
+  },
+  "kicadweb.edit.v1.Copy"({ kiids }) {
+    return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
+  },
+  "kicadweb.edit.v1.Paste"({ text, x, y }) {
+    return edit((c, b) => c.editPaste(b, text, x, y));
   },
 
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {

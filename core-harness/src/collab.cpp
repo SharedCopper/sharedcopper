@@ -1156,6 +1156,16 @@ std::string KICADWEB::ItemInfo( int aBoard, const std::string& aKiid )
     if( BOARD_CONNECTED_ITEM* c = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
         j["net"] = utf8( c->GetNetname() );
 
+    if( PCB_VIA* via = dynamic_cast<PCB_VIA*>( item ) )
+    {
+        j["diameter"] = via->GetWidth( PADSTACK::ALL_LAYERS );
+        j["drill"] = via->GetDrillValue();
+    }
+    else if( PCB_TRACK* track = dynamic_cast<PCB_TRACK*>( item ) )
+    {
+        j["width"] = track->GetWidth();
+    }
+
     return j.dump();
 }
 

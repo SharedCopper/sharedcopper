@@ -19,6 +19,10 @@
 // Footprints from KiCad's libraries (app/src/collab/footprints.ts; needs --fplib):
 //   - Alice adds a footprint from the chooser (A, search, preview, Place, R rotates, click)
 //   - Alice updates a board footprint from its library (properties panel)
+// Basics:
+//   - grid: a 0.5 mm grid, a footprint dragged with the mouse lands on it
+//   - R rotates, F flips the selected footprint; a box drag selects; Ctrl+C / Ctrl+V pastes a copy
+//     at the pointer; a track's width set in the track panel; Ctrl+Z undoes the paste
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
 //
 //   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
@@ -509,6 +513,123 @@ try {
       step({ name: `F2 Alice updates ${target.libid} from the library; Bob gets it, same place`,
         ok: /Updated/.test(status) && info && info.x === target.x && info.y === target.y, status, changed: after.hash !== before.hash, ...after });
     }
+  }
+
+  // ---- B1: grid 0.5 mm; Alice drags a footprint with the mouse; it moves by multiples of the grid
+  const placed = result.placedFootprint;
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await A.page.selectOption("#grid", "500000");
+    const before = await ev(B, (k) => window.kicadweb.collab.info(k), placed);
+    await zoomTo(A, before.x, before.y, 15);
+    const grab = await ev(A, async (k) => {
+      const api = window.kicadweb.collab;
+      const i = await api.info(k);
+      const st = document.getElementById("stage").getBoundingClientRect();
+      // The anchor first (a pad), then points of the bounding box that are on the canvas
+      const cands = [[i.x, i.y]];
+      for (let gy = 1; gy < 8; gy++) for (let gx = 1; gx < 8; gx++) cands.push([i.bbox[0] + (i.bbox[2] * gx) / 8, i.bbox[1] + (i.bbox[3] * gy) / 8]);
+      for (const [x, y] of cands) {
+        const p = api.toClient(x, y);
+        if (p.x < st.left + 5 || p.y < st.top + 5 || p.x > st.right - 5 || p.y > st.bottom - 5) continue;
+        const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
+        if (h && h.top === k) return p;
+      }
+      return null;
+    }, placed);
+    await A.page.mouse.move(grab.x, grab.y);
+    await A.page.mouse.down();
+    for (let i = 1; i <= 10; i++) await A.page.mouse.move(grab.x + i * 7, grab.y + i * 5);
+    await A.page.mouse.up();
+    await A.page.waitForTimeout(300);
+    result.b1 = { grab, before: [before.x, before.y], selection: await ev(A, () => window.kicadweb.collab.tool.selection),
+      log: (await ev(A, () => window.kicadweb.collab.session.log)).slice(-2),
+      hitAtGrab: await A.page.evaluate(async (p) => { const st = document.getElementById("stage").getBoundingClientRect(); return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top); }, grab) };
+    await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x !== x), [placed, before.x]);
+    const after = await ev(B, (k) => window.kicadweb.collab.info(k), placed);
+    const dx = after.x - before.x, dy = after.y - before.y;
+    step({ name: "B1 grid 0.5 mm: Alice drags a footprint; it moves by multiples of 0.5 mm", ok: dx % 500000 === 0 && dy % 500000 === 0 && (dx || dy),
+      dx, dy, ...(await converged("B1")) });
+  }
+
+  // ---- B2: R rotates, F flips the selected footprint (KiCad's keys)
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await ev(A, (k) => window.kicadweb.collab.select([k]), placed);
+    const o0 = (await ev(B, (k) => window.kicadweb.collab.info(k), placed)).orientation;
+    await A.page.keyboard.press("r");
+    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation !== o), [placed, o0]);
+    const o1 = (await ev(B, (k) => window.kicadweb.collab.info(k), placed)).orientation;
+    await A.page.keyboard.press("f");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.layer === "B.Cu"), placed);
+    step({ name: "B2 R rotates the footprint 90°, F flips it to B.Cu; Bob has both", ok: ((o1 - o0 + 360) % 360) === 90,
+      orientation: [o0, o1], ...(await converged("B2")) });
+  }
+
+  // ---- B3 + B4: a box drag (left to right) selects; Ctrl+C, then Ctrl+V pastes at the pointer
+  {
+    const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const minX = Math.min(...fps.map((f) => f.bbox[0])), minY = Math.min(...fps.map((f) => f.bbox[1]));
+    const maxX = Math.max(...fps.map((f) => f.bbox[0] + f.bbox[2])), maxY = Math.max(...fps.map((f) => f.bbox[1] + f.bbox[3]));
+    await zoomTo(A, (minX + maxX) / 2, (minY + maxY) / 2, ((maxX - minX) / 1e6) * 1.4);
+    await ev(A, () => window.kicadweb.collab.select([]));
+    // From an empty corner of the canvas to its middle: a window selects what is inside
+    const corner = await A.page.evaluate(async () => {
+      const st = document.getElementById("stage").getBoundingClientRect();
+      for (const [fx, fy] of [[0.02, 0.06], [0.98, 0.06], [0.02, 0.94], [0.98, 0.94]]) {
+        const p = { x: st.width * fx, y: st.height * fy };
+        if (!(await window.kicadweb.collab.view.hitTest(p.x, p.y))) return { x: st.left + p.x, y: st.top + p.y, fx, fy, st };
+      }
+      return null;
+    });
+    if (!corner) throw new Error("no empty corner to start a selection box");
+    const from = { x: corner.x, y: corner.y };
+    const to = { x: corner.st.left + corner.st.width * 0.55, y: corner.st.top + corner.st.height * 0.55 };
+    await A.page.mouse.move(from.x, from.y);
+    await A.page.mouse.down();
+    for (let i = 1; i <= 10; i++) await A.page.mouse.move(from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10);
+    await A.page.waitForTimeout(100);
+    await shot(A, "b3-box");
+    await A.page.mouse.up();
+    await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0, null, 5000).catch(() => {});
+    const selected = await ev(A, () => window.kicadweb.collab.tool.selection);
+    step({ name: "B3 a box drag from empty space selects what is inside it", ok: selected.length > 0, selected: selected.length,
+      direction: corner.fx < 0.5 ? "window" : "crossing" });
+
+    // Copy one footprint (the placed one) and paste it at the pointer
+    await A.page.waitForTimeout(300); // the box selection's own select has landed
+    await ev(A, (k) => window.kicadweb.collab.select([k]), placed);
+    await waitIn(A, (k) => window.kicadweb.collab.tool.selection.join() === k, placed);
+    const n0 = await count(B, "FOOTPRINT");
+    await A.page.keyboard.press("Control+c");
+    await waitIn(A, () => /Copied/.test(document.getElementById("status").textContent), null, 5000).catch(() => {});
+    result.b4 = { afterCopy: await ev(A, () => document.getElementById("status").textContent),
+      selection: await ev(A, () => window.kicadweb.collab.tool.selection), active: await ev(A, () => document.activeElement?.tagName) };
+    const at = await toClient(A, minX + (maxX - minX) * 0.2, minY + (maxY - minY) * 0.2);
+    await A.page.mouse.move(at.x, at.y, { steps: 4 });
+    await A.page.keyboard.press("Control+v");
+    await A.page.waitForTimeout(1500);
+    result.b4.afterPaste = await ev(A, () => document.getElementById("status").textContent);
+    result.b4.log = (await ev(A, () => window.kicadweb.collab.session.log)).slice(-2);
+    await waitIn(B, (n) => window.kicadweb.collab.list("FOOTPRINT").then((l) => l.length === n + 1), n0);
+    step({ name: "B4 Ctrl+C / Ctrl+V: a copy of the footprint at the pointer (KiCad's clipboard format); Bob has it",
+      ...(await converged("B4")) });
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, (n) => window.kicadweb.collab.list("FOOTPRINT").then((l) => l.length === n), n0);
+    step({ name: "B4 Ctrl+Z removes the pasted copy", ...(await converged("B4 undo")) });
+  }
+
+  // ---- B5: a track's width in the track panel
+  {
+    const tracks = await ev(A, () => window.kicadweb.collab.list("PCB_TRACK"));
+    const t = tracks.find((x) => !x.locked);
+    await ev(A, (k) => window.kicadweb.collab.select([k]), t.kiid);
+    await waitIn(A, () => !document.getElementById("track-props").hidden);
+    await A.page.fill("#prop-width", "0.3");
+    await A.page.keyboard.press("Tab");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.width === 300000), t.kiid);
+    step({ name: "B5 Alice sets a track's width to 0.3 mm in the track panel; Bob has it", ...(await converged("B5")) });
   }
 
   result.unroutedEnd = (await ratsnest(A)).length;

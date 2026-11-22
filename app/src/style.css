@@ -390,6 +390,10 @@ a.brand {
   color: #fff;
 }
 
+.stage {
+  user-select: none; /* drags on the board (box selection) must not select page text */
+}
+
 .stage.routing-tool .board-canvas {
   cursor: crosshair;
 }
