@@ -1,102 +1,141 @@
 # M0 results: KiCad core in WebAssembly vs native kicad-cli
 
-Measured 2026-11-21 4:02–4:15 PM PST (2026-11-22 00:02–00:15Z) on `sentinel` (24 threads, Ubuntu
-26.04 host, Docker). KiCad master `4cf93977` (`kicad.lock`) with `patches/kicad/0001–0018`.
-Reproduce: `bash scripts/compare/m0-suite.sh` (after `build-wasm.sh`, `build-native.sh oracle`
-and `build-native.sh harness`; see [README](README.md)).
+Last updated 2026-11-21 6:10 PM PST (2026-11-22 02:10Z), on `sentinel` (24 threads, Docker).
+KiCad master `4cf93977` (`kicad.lock`) with `patches/kicad/0001–0020`.
+Reproduce: `bash scripts/compare/m0-suite.sh` after the builds in [README](README.md).
 
-Three sides, same inputs:
+Sides, same inputs:
 
 - **oracle**: `kicad-cli` built natively from the *pristine* pinned commit (full KiCad, Ubuntu 24.04).
-- **native**: `core-harness` built natively from the patched tree (`KICAD_WEB_CORE=ON`).
-- **wasm**: the same `core-harness` compiled with emsdk 6.0.13, run under Node 24.
+- **oracle+0020**: the same with only our Clipper2 determinism fix (`build-native.sh oracle-clipper`).
+- **native**: `core-harness` built natively from the patched tree (`KICAD_WEB_CORE=ON`), GCC + libstdc++.
+- **wasm**: the same `core-harness` compiled with emsdk 6.0.13 (clang + libc++), run under Node 24.
 
 Jobs per board, each on a fresh copy of the board's `.kicad_pcb/.kicad_pro/.kicad_dru`:
 `upgrade` = `pcb upgrade --force`; `drc` = `pcb drc --format json --units mm --severity-all`;
-`fill` = the same DRC with `--refill-zones --save-board`. Environment on every side: empty
-`fp-lib-table`/`sym-lib-table`, `MaximumThreads=8`, `LC_ALL=C`, `TZ=UTC`.
+`fill` = the same DRC with `--refill-zones --save-board`. Pinned on every side: empty
+`fp-lib-table`/`sym-lib-table`, `MaximumThreads=8`, `LC_ALL=C`, `TZ=UTC`, and one font set
+(`scripts/fonts.sh`: GNU FreeFont 20120503, Liberation 2.1.5, Noto Sans; kicad-cli sees only
+these through `FONTCONFIG_FILE`).
 
-## Byte identity of the saved board (vs kicad-cli)
+## Native vs wasm: identical
 
-Hunk classes: `uuid` = only freshly generated UUIDs differ (KiCad assigns random UUIDs to items
-that have none when loading an old file, so two kicad-cli runs differ the same way); `num` =
-numbers within 1e-5 mm; `shape` = geometry differs.
+After patch 0020, **every saved board is byte-identical between the native and the wasm core** on
+all 10 boards and both jobs (the two UUID-only boards excepted, see below), and DRC reports are
+identical on 8 of 10 (the remaining 2 differ only in reported marker positions, see below).
 
-| Board | Size | load → save, native | load → save, wasm | fill → save, native | fill → save, wasm |
-|---|---|---|---|---|---|
-| pic_programmer | 632 KB | identical | identical | identical | identical |
-| complex_hierarchy | 841 KB | identical | identical | identical | identical |
-| StickHub | 1.0 MB | identical | identical | identical | **shape ×1** |
-| CM5_MINIMA_3 | 3.2 MB | identical | identical | identical | **shape ×11** |
-| video | 5.8 MB | identical | identical | identical | **num ×3, shape ×2** |
-| tinytapeout-demo (TrueType text) | 4.3 MB | shape ×254 | shape ×254 | shape ×254 | shape ×254, num ×6 |
-| qa api_kitchen_sink | 469 KB | identical | identical | identical | identical |
-| qa intersectingzones | 18 KB | identical | identical | identical | identical |
-| qa issue23339_zone_layer_rules | 5 KB | uuid only | uuid only | uuid only | uuid only |
-| vme-wren | 69 MB | uuid only | uuid only | uuid only | uuid only |
+## Byte identity of the saved board vs kicad-cli
 
-Summary: **load → save is byte-identical (or UUID-only) on 9 of 10 boards, native and wasm
-alike.** The tenth (tinytapeout) uses TrueType fonts, whose render cache depends on which font
-file is found: harness and kicad-cli resolve fonts differently (risk R6), native and wasm agree.
-**Zone fill → save matches kicad-cli exactly natively on the same 9 boards; in wasm on 6 of 9.**
-The wasm-only fill differences are deterministic (identical across runs and with 1 or 8
-threads) and sit in a few fill polygons, with 1 nm coordinate deltas next to them: consistent
-with libm last-bit differences (musl in wasm vs glibc, risk R7) tipping polygon operations.
-Not yet proven; that is the next investigation.
+| Board | Size | load→save native / wasm | fill→save native / wasm vs stock kicad-cli | vs kicad-cli + 0020 |
+|---|---|---|---|---|
+| pic_programmer | 632 KB | identical / identical | identical / identical | identical |
+| complex_hierarchy | 841 KB | identical / identical | identical / identical | — |
+| StickHub | 1.0 MB | identical / identical | 1 polygon differs (both) | **identical** |
+| CM5_MINIMA_3 | 3.2 MB | identical / identical | 11 hunks differ (both) | **identical** |
+| video | 5.8 MB | identical / identical | 3 hunks differ (both) | **identical** |
+| tinytapeout-demo (TrueType text) | 4.3 MB | identical / identical | 13 hunks within 1e-5 mm (both) | **identical** |
+| qa api_kitchen_sink | 469 KB | identical / identical | identical / identical | — |
+| qa intersectingzones | 18 KB | identical / identical | identical / identical | — |
+| qa issue23339_zone_layer_rules | 5 KB | UUID-only / UUID-only | UUID-only | — |
+| vme-wren | 69 MB | UUID-only / UUID-only | UUID-only | — |
 
-The Embind module (`kicad-web-core.mjs`, virtual filesystem only) reproduces kicad-cli's
-upgrade output byte for byte through `loadBoard(bytes) → saveBoard()` for pic_programmer and
-video.
+- **UUID-only**: kicad-cli itself writes different UUIDs on every run for items that had none in
+  the old file (verified: two kicad-cli runs on issue23339 differ in exactly those lines).
+- **Fill differences vs stock kicad-cli** are entirely the Clipper2 fix: kicad-cli built with
+  only patch 0020 produces our output byte for byte on all four affected boards.
 
-## DRC reports (JSON minus date/version/source; violations/unconnected)
+## Root cause of the former native/wasm fill differences
 
-| Board | oracle | native | wasm |
+Clipper2 `ClipperBase::ProcessIntersectList()` sorts the intersections of a sweep step with
+`std::sort` by (y descending, x ascending). Intersections at the same point compare equal, so
+their order is unspecified, and libc++ (wasm) and libstdc++ (native) order them differently; the
+processing order then changes the result by a vertex or a few (seen after the zone filler's
+`Inflate` steps). Patch 0020 makes it `std::stable_sort`, as Clipper2 already does for its
+local-minima list (Clipper2 #594). Upstreamable to Clipper2 and to KiCad's vendored copy.
+
+How it was found (scripts under `scripts/compare/`): libm ruled out by preloading Emscripten's
+musl math into the native build (no change); allocator ruled out with glibc malloc tunables;
+compiler ruled out by a clang/libstdc++ native build (identical to GCC); then per-stage fill
+fingerprints (KiCad patch 0019, `KICADWEB_FILL_TRACE`) located the first differing stage, an
+`Inflate` with identical input, which led to the Clipper2 sort.
+
+## DRC reports (JSON minus date/version/source)
+
+| Board | oracle (viol./unconn.) | native vs oracle | wasm vs native |
 |---|---|---|---|
-| pic_programmer, complex_hierarchy, StickHub, CM5_MINIMA_3, video, intersectingzones, issue23339 | — | equal | equal |
-| api_kitchen_sink (24 / 21 with fill) | | equal | 1 marker at a different collision point |
-| vme-wren (598 / 433 with fill) | | 1 violation lists its two items in the other order | same |
-| tinytapeout (671 / 667) | | 1 text-related silk overlap differs (fonts) | same |
+| pic_programmer, complex_hierarchy, StickHub, CM5_MINIMA_3, video, intersectingzones, issue23339 | | equal | equal |
+| tinytapeout (669/1, 665/1 with fill) | | equal | **10 silk markers at other collision points** |
+| api_kitchen_sink (24/0, 21/0) | | equal | **1 silk marker at another collision point** |
+| vme-wren (598/0, 433/0) | | 1 violation lists its 2 items in the other order | equal |
 
-Counts match everywhere. All 31 DRC providers, the 3 board generators and 24 board IO plugins
-register at runtime in both builds (`core-harness selfcheck`).
+Counts match everywhere. The two wasm-vs-native marker differences are deterministic and
+thread-independent, and not caused by libm or the compiler (same tests as above); most likely
+another standard-library tie in which sub-shape pair is reported first. Open.
 
-## Timings (ms, 8 worker threads)
+## Browser Worker (headless, Playwright 1.64.1 in a container)
 
-Harness phases measured inside the process (`std::chrono::steady_clock`):
+`scripts/browser-test.sh`: module Web Worker, COOP/COEP served, `crossOriginIsolated` true,
+24 hardware threads, `MaximumThreads=8`. Timings in ms from inside the core:
+
+| | load | save | zone fill | DRC tests | `saveBoard()` = kicad-cli bytes |
+|---|---|---|---|---|---|
+| pic_programmer, Node 24 (Embind) | 90 | 32 | 252 | 128 | yes |
+| pic_programmer, Chromium 156 | 426* | 78 | 483 | 340 | yes |
+| pic_programmer, Firefox 157 | 77 | 42 | 388 | 200 | yes |
+| video, Node 24 (Embind) | 368 | 145 | 1183 | 365 | yes |
+| video, Chromium 156 | 406 | 224 | 1723 | 658 | yes |
+| video, Firefox 157 | 383 | 270 | 2021 | 819 | yes |
+
+\* first call, includes JIT warm-up. Module start in the Worker: 675 ms (Chromium), 892 ms
+(Firefox); `init()` 40–113 ms. DRC violation counts equal kicad-cli's in both browsers.
+
+## Timings: native vs wasm (Node), ms, 8 worker threads
 
 | Board | load native | load wasm | zone fill native | zone fill wasm | DRC tests native | DRC tests wasm |
 |---|---|---|---|---|---|---|
-| pic_programmer | 23 | 87 | 183 | 251 | 162 | 216 |
-| complex_hierarchy | 28 | 103 | 197 | 267 | 221 | 268 |
-| StickHub | 24 | 103 | 171 | 251 | 144 | 225 |
-| CM5_MINIMA_3 | 120 | 256 | 578 | 611 | 305 | 432 |
-| video | 215 | 362 | 1102 | 1147 | 399 | 434 |
-| tinytapeout-demo | 163 | 369 | 401 | 513 | 585 | 776 |
-| api_kitchen_sink | 88 | 171 | 27 | 40 | 43 | 119 |
-| vme-wren | 1344 | 1698 | 10607 | 11115 | 4531 | 4504 |
+| pic_programmer | 22 | 89 | 184 | 252 | 165 | 213 |
+| complex_hierarchy | 28 | 106 | 200 | 285 | 199 | 267 |
+| StickHub | 25 | 101 | 172 | 246 | 153 | 228 |
+| CM5_MINIMA_3 | 115 | 249 | 535 | 659 | 317 | 435 |
+| video | 212 | 379 | 1084 | 1167 | 368 | 440 |
+| tinytapeout-demo | 159 | 333 | 418 | 514 | 665 | 879 |
+| api_kitchen_sink | 85 | 179 | 26 | 39 | 45 | 125 |
+| vme-wren (69 MB) | 1353 | 1707 | 10741 | 11102 | 4467 | 4382 |
 
-On real boards wasm runs DRC and zone fill at 1.0–1.6× native time; load is 1.3–4× (fixed
-start-up costs dominate small boards). Whole-process wall time for kicad-cli vs the native
-harness is similar (vme-wren: drc 7.4 s vs 6.6 s, fill 21.8 s vs 20.9 s). The wasm CLI pays
-about 5 s per process to start Node, instantiate the module and its 28 pre-started worker
-threads; in-process (Embind) the module instantiates in 0.25 s and `init()` takes 0.04 s.
+Wasm on Node: DRC and fill at 1.0–1.6× native. In browsers: 1.3–2.2× native. The wasm CLI pays
+~5 s per process for Node + module + 28 pre-started worker threads; in-process the module starts
+in 0.25 s.
 
-## Sizes
+## Size
 
-| File | raw | gzip -9 | brotli q11 |
+| `kicad-web-core.wasm` | raw | gzip -9 | brotli q11 |
 |---|---|---|---|
-| `kicad-web-core.wasm` (Embind module, `-O2`) | 32.98 MB | 10.61 MB | 7.22 MB |
-| `core-harness.wasm` (CLI) | 32.78 MB | 10.61 MB | 7.22 MB |
-| `kicad-web-core.mjs` (JS glue incl. wx port JS) | 0.26 MB | 0.06 MB | 0.06 MB |
+| as linked (emcc `-O2`, Binaryen already run) | 32.98 MB | 10.61 MB | 7.23 MB |
+| + `wasm-opt -O3` (89 s) | 32.97 MB | 10.60 MB | 7.21 MB |
+| + `wasm-opt -Oz` (47 s) | 32.19 MB | 10.58 MB | 7.23 MB |
 
-No `wasm-opt` beyond Emscripten's default `-O2` link pass; the wx-GUI share is not measured yet.
+Extra Binaryen passes buy almost nothing. Composition (code 23.5 MB in 39,388 functions + data
+9.3 MB; function sizes attributed to archives through the demangled symbol map and `llvm-nm`,
+`scripts/wasm/size-report.sh`):
+
+| Group | Code | Share |
+|---|---|---|
+| KiCad (pcbcommon 3.0, kicommon 3.0, common 1.5, pcbnew_core 1.0, gal 0.7, kiapi 0.6, router, kimath, importers ~2.5) | 15.55 MB | 66.1% |
+| Third-party (protobuf 0.7, HarfBuzz 0.6, FreeType 0.4, zint 0.4, zstd 0.4, cairo 0.35, pixman 0.24, ...) | 2.71 MB | 11.5% |
+| **wx GUI** (core 1.5, propgrid 0.23, aui, html, stc, gl, image codecs) | **2.35 MB** | **10.0%** |
+| Objects linked directly (DRC providers, generators, harness) | 1.75 MB | 7.5% |
+| wx base (strings, files, config, regex, expat) | 0.89 MB | 3.8% |
+| libc, libc++, mimalloc, embind | 0.26 MB | 1.1% |
+
+Removing wx GUI (Tier B) would save about 10% of code; dropping the foreign-format importers
+(recipe P07) about the same again.
 
 ## Build times on sentinel
 
 | Step | Time |
 |---|---|
 | emsdk image / native image (cold) | 20 s / ~4 min |
-| wasm dependencies (cold) | ~6.5 min (wx fork ~1.5 min) |
-| KiCad core + harness, wasm (~1,800 ninja steps) | ~5 min |
-| native kicad-cli oracle (full KiCad, 2,715 steps) | 22.5 min |
-| native core-harness (1,382 steps) | 7.5–10 min |
+| wasm dependencies (cold) | ~6.5 min |
+| KiCad core + harness, wasm | ~5 min |
+| native kicad-cli (full KiCad, 2,715 steps) | 19–22.5 min |
+| native core-harness (GCC or clang) | 7.5–10 min |

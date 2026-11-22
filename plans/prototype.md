@@ -64,9 +64,17 @@ Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte
        `docs/build/m0-results.md`. 10 boards; load->save identical (or UUID-only) on 9/10 native
        and wasm; fill->save identical natively on 9/10, in wasm on 6/9 (the 3 differ in a few
        fill polygons, deterministically).
-7. [ ] Find the cause of the wasm-only fill differences (StickHub, CM5_MINIMA_3, video) ← next
-8. [ ] Fonts: TrueType boards (tinytapeout) differ from kicad-cli on both sides (R6)
-9. [ ] Browser Worker test (Playwright, headless), `wasm-opt`, wx-GUI share (Tier B decision)
+7. [x] wasm-only fill differences: root cause = Clipper2 `std::sort` of coincident
+       intersections (libc++ vs libstdc++ tie order); patch 0020 (`std::stable_sort`). Native
+       and wasm fills now identical on all 10 boards.
+8. [x] Fonts: pinned font set (`scripts/fonts.sh`) on every side; tinytapeout load->save now
+       identical to kicad-cli.
+9. [x] Browser Worker test (Playwright 1.64.1, headless Chromium 156 + Firefox 157 in a
+       container): load/save/DRC/fill on 2 boards, saves byte-identical to kicad-cli.
+10. [x] Size: `wasm-opt -O3/-Oz` gain ~nothing; wx GUI = 10% of code (2.35 of 23.5 MB).
+11. [ ] DRC marker locations differ native vs wasm on 2 boards (api_kitchen_sink,
+       tinytapeout) ← next; not libm, not compiler, deterministic: likely another
+       standard-library tie (see Findings)
 
 ### M1: browser viewer
 Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom/pan, net highlight.
@@ -211,6 +219,50 @@ Errors hit and what fixed them (in order):
 - Wasm CLI startup ~5 s per process (Node + module + 28 pre-started workers); in-process the
   module instantiates in 0.25 s. Phase timings native vs wasm: DRC/fill 1.0–1.6×.
 
+### Determinism round (2026-11-21 late evening, sentinel)
+
+- **Zone fill native != wasm: root cause found.** Per-stage fingerprints (KiCad patch 0019,
+  `KICADWEB_FILL_TRACE`, `scripts/compare/fill-trace.sh`) showed the first differing stage is
+  always an `Inflate` (post-knockout min-width prune, or re-inflation) with identical input. In
+  there, Clipper2's `ClipperBase::ProcessIntersectList()` does
+  `std::sort(intersect_nodes_, IntersectListSort)` ordering by (y desc, x asc); intersections at
+  the same point compare equal and their order is unspecified: libc++ (wasm) and libstdc++
+  (native) differ, and the processing order changes the output (an extra/missing vertex).
+  Patch 0020: `std::stable_sort` (Clipper2 already did this for `minima_list_`, its #594).
+  After it, native and wasm fills are byte-identical on all 10 boards. Upstreamable to Clipper2
+  (and KiCad's vendored copy).
+- Ruled out first, with evidence: **libm** (Emscripten's musl math, built natively in an Alpine
+  image, LD_PRELOADed for all 14 transcendental imports, bindings verified with LD_DEBUG: no
+  change); **allocator/addresses** (glibc tunables: no change); **compiler** (native build with
+  clang/libstdc++ identical to GCC). Fill is thread-count independent (1 vs 8).
+- Consequence: our core (native and wasm) now differs from *stock* kicad-cli exactly where such
+  ties occur (StickHub, CM5_MINIMA_3, video, tinytapeout fills). `build-native.sh
+  oracle-clipper` builds kicad-cli with only 0020 to show that is the whole difference.
+- **EM_CACHE never reached emcc**: the emsdk image's entrypoint sources `emsdk_env.sh`, which
+  clears an `EM_CACHE` passed with `docker run -e`, so every link rebuilt libc/libc++ in a
+  throwaway cache. Now set after the entrypoint (`env EM_CACHE=... nice ...`).
+- Gotcha: `docker run` here has no stdin, so `bash -s <<EOF` inside a container silently runs
+  nothing; helper steps go through script files.
+- **DRC marker locations** still differ native vs wasm on 2 boards (1 marker in
+  api_kitchen_sink, 10 silk_over_copper markers in tinytapeout): same items, different
+  reported collision point. Deterministic per platform and thread-independent; not libm
+  (musl preload), not the compiler (clang native = GCC native). A stable sort in
+  `shape_collisions.cpp` segment-pair search did not change it (patch dropped). Three
+  approaches failed: stopped per the rules. Next idea: trace which sub-shape pair the silk
+  providers visit first (DRC_RTREE::QueryCollidingPairs order), same method as the fill trace.
+- **Fonts**: tinytapeout names FreeMono and Liberation Mono; kicad-cli found neither and
+  substituted, and so did our lookup, differently. `scripts/fonts.sh` pins GNU FreeFont
+  20120503, Liberation 2.1.5 and Noto Sans; kicad-cli sees only them (`FONTCONFIG_FILE`), the
+  harness via `KICAD_WEB_FONT_DIRS`. load->save now identical to kicad-cli.
+- **Browser**: Playwright image `v1.64.1-noble` (by digest), module Worker, COOP/COEP from a
+  tiny Node server; `crossOriginIsolated` true; nested pthread Workers start fine in both
+  engines; no code changes were needed.
+- **Size**: emcc already runs Binaryen at -O2; extra `wasm-opt -O3` (89 s) and `-Oz` (47 s)
+  change raw size by 0-2% and brotli by ~0. Code 23.5 MB + data 9.3 MB. By library (demangled
+  symbol map x `llvm-nm`): KiCad 66%, third-party 11.5%, **wx GUI 10% (2.35 MB)**, wx base 3.8%,
+  directly linked objects 7.5%, libc/libc++ 1%. Board importers (PADS, CADSTAR, Altium,
+  Allegro, IPC-2581, ODB++, EasyEDA...) add ~2.5 MB: recipe P07 would cut them.
+
 ## Progress log
 
 - [x] Repo initialised, research + report committed
@@ -221,7 +273,8 @@ Errors hit and what fixed them (in order):
 - [x] M0 step 4c/5: `pcbnew_core` + registrars, harness linked with 0 undefined (`dfc5289`)
 - [x] Native oracle (`kicad-cli`, pristine commit) and native harness (`35a8802`)
 - [x] Corpus comparison and timings (`docs/build/m0-results.md`)
-- [ ] wasm-only fill differences (next), fonts parity, browser Worker test
+- [x] Fill determinism fix (0020), fonts, browser Worker test, size breakdown (this round)
+- [ ] DRC marker-location ties (native vs wasm), oracle-with-0020 confirmation
 
 ## Open questions for the user
 

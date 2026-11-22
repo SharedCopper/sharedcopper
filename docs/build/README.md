@@ -26,7 +26,17 @@ bash scripts/build-native.sh oracle    # kicad-cli from the pristine pinned comm
 bash scripts/build-native.sh harness   # core-harness, native, from the patched tree
 bash scripts/compare/m0-suite.sh       # oracle vs native vs wasm on 10 boards, sizes, Embind test
 bash scripts/compare/run.sh demos/video/video.kicad_pcb   # one board
+bash scripts/browser-test.sh           # headless Chromium + Firefox, core in a Web Worker
+bash scripts/wasm/size-report.sh       # (in the emsdk image) wasm-opt passes + size breakdown
+bash scripts/build-native.sh oracle-clipper   # kicad-cli with only the Clipper2 fix (0020)
 ```
+
+Determinism investigation helpers (each says what it does at the top): `compare/fill-trace.sh`
+(per-stage zone fill fingerprints, native vs wasm), `compare/libm-test.sh` and
+`native/musl-math.sh` (Emscripten's libm preloaded into the native build),
+`compare/perturb-test.sh`, `compare/drc-repeat.sh`, `compare/drc-bin-test.sh`,
+`compare/fill-geometry.py`, `compare/classify-diff.py`, `compare/drc-diff.py`.
+Fonts: `scripts/fonts.sh` (the pinned font set every side uses).
 
 Every step is safe to re-run. `build-deps-wasm.sh` skips dependencies whose recipe hasn't
 changed (stamps in `build/wasm/stamps/`); `FORCE=1 bash scripts/build-deps-wasm.sh cairo`
