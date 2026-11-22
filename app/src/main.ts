@@ -29,6 +29,8 @@ const ready = client
     coreUrl: new URL("core/kicad-web-core.mjs", base).href,
     fontsUrl: new URL("fonts/", base).href,
     threads: Math.min(8, navigator.hardwareConcurrency || 4),
+    // Test hook (?loseGpuAt=<n>): simulate losing the GPU device at the n-th present
+    loseGpuAt: Number(new URLSearchParams(location.search).get("loseGpuAt")) || undefined,
   })
   .then((info) => {
     status(`Core ready (module ${info.moduleMs.toFixed(0)} ms, ${info.fonts} fonts)`);

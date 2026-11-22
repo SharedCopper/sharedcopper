@@ -30,7 +30,8 @@ int ViewerCreateGpu( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 /// Why the last ViewerCreateGpu() failed, or "".
 std::string ViewerGpuError();
 
-/// "webgpu" or "cairo".
+/// "cairo", "webgpu", or "webgpu-lost" once the GPU canvas's device is lost (it draws nothing more;
+/// the host falls back to a Cairo viewer).
 std::string ViewerBackend( int aViewer );
 
 void ViewerFree( int aViewer );

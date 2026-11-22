@@ -44,6 +44,14 @@ const layers = opt("layers", "F.Cu,B.Cu,F.SilkS,Edge.Cuts").split(",");
 const timing = new Set(opt("timing", "").split(",").filter(Boolean));
 const renderer = opt("renderer", "cairo");
 const vsDir = opt("vs");
+// Fallback check: WebGPU asked for where the browser has none (Firefox, Chromium without its flags);
+// the board must still draw, with Cairo, and the runner records why instead of failing.
+const allowFallback = args.includes("--allow-fallback");
+if (allowFallback) args.splice(args.indexOf("--allow-fallback"), 1);
+const gpuFlags = process.env.WEBGPU_FLAGS !== "0";
+// Device-loss check: LOSE_GPU_AT=<n> makes KiCad's render loop report the device lost at its n-th
+// present (KICAD_RHI_LOSE_DEVICE); each board must then switch to Cairo by itself and go on.
+const loseGpuAt = Number(process.env.LOSE_GPU_AT || 0);
 const boards = args;
 
 const types = {
@@ -102,7 +110,7 @@ const save = (name, b64) => writeFile(join(outDir, name), Buffer.from(b64, "base
 
 const engine = { chromium, firefox }[browserName];
 // WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
-const launchArgs = [...(renderer === "webgpu" && browserName === "chromium" ? WEBGPU_FLAGS : []), ...LOG_FLAGS];
+const launchArgs = [...(renderer === "webgpu" && browserName === "chromium" && gpuFlags ? WEBGPU_FLAGS : []), ...LOG_FLAGS];
 const browser = await engine.launch({ headless: true, args: launchArgs });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
@@ -112,7 +120,7 @@ page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
 
 const result = { browser: `${browserName} ${browser.version()}`, renderer, dpi, boards: [] };
 const t0 = Date.now();
-await page.goto(`${base}/?renderer=${renderer}`);
+await page.goto(`${base}/?renderer=${renderer}${loseGpuAt ? `&loseGpuAt=${loseGpuAt}` : ""}`);
 await page.waitForFunction(() => window.kicadweb);
 result.init = await page.evaluate(() => window.kicadweb.ready);
 result.initWallMs = Date.now() - t0;
@@ -131,7 +139,18 @@ for (const stem of boards) {
     await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
     r.openWallMs = Date.now() - t;
     r.renderer = await page.evaluate(() => window.kicadweb.rendererInfo());
-    if (r.renderer?.renderer !== renderer) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
+    if (r.renderer?.renderer !== renderer && !allowFallback) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
+    if (loseGpuAt && r.renderer?.renderer === "webgpu") {
+      // Pan until enough frames were presented for the simulated loss, then expect Cairo
+      r.afterLoss = await page.evaluate(async () => {
+        for (let i = 0; i < 50 && window.kicadweb.rendererInfo()?.renderer !== "cairo"; i++) {
+          window.kicadweb.getView().pan(i % 2 ? 3 : -3, 0);
+          await new Promise((res) => setTimeout(res, 200));
+        }
+        return window.kicadweb.rendererInfo();
+      });
+      if (r.afterLoss?.renderer !== "cairo") throw new Error(`no fallback after the device loss: ${JSON.stringify(r.afterLoss)}`);
+    }
     const first = await page.evaluate(() =>
       window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {}).then((s) => ({ stats: s.stats, w: s.width, h: s.height })));
     r.fitFrame = first;

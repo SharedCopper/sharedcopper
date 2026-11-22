@@ -7,9 +7,10 @@
 #   env: DPI (200), TIMING (boards to time, default vme-wren), BROWSER (chromium),
 #        RENDERER (cairo | webgpu: KiCad's GPU canvas on WebGPU, headless Chromium's SwiftShader),
 #        VS (another run's output dir: also compare each layer with that run's render, e.g. the
-#        Cairo run when RENDERER=webgpu)
-# Output: build/viewer/browser/ (Cairo) or build/viewer/browser-webgpu/ (results.json, *-ui.png,
-#         *-highlight.png, *-<layer>-{ours,diff,vs-diff}.png)
+#        Cairo run when RENDERER=webgpu), ALLOW_FALLBACK=1 (a board that fell back to Cairo passes;
+#        for the fallback check, with BROWSER=firefox or DOCKER_EXTRA_ARGS="-e WEBGPU_FLAGS=0")
+# Output: build/viewer/browser/ (Cairo) or build/viewer/browser-webgpu${OUT_SUFFIX}/ (results.json,
+#         console.log, *-ui.png, *-highlight.png, *-<layer>-{ours,diff,vs-diff}.png)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
@@ -23,10 +24,11 @@ log "building the app"
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 RENDERER=${RENDERER:-cairo}
 OUT=$BUILD/viewer/browser
-[ "$RENDERER" = cairo ] || OUT=$BUILD/viewer/browser-$RENDERER
+[ "$RENDERER" = cairo ] || OUT=$BUILD/viewer/browser-$RENDERER${OUT_SUFFIX:-}
 rm -rf "$OUT"
 log "browser test ($RENDERER)"
 in_image playwright node "$ROOT/app/test/run.mjs" --dist "$ROOT/app/dist" \
   --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --boards "$BUILD/compare/runs" \
   --refs "$BUILD/viewer/refs" --out "$OUT" --dpi "${DPI:-200}" --browser "${BROWSER:-chromium}" \
-  --timing "${TIMING:-vme-wren}" --renderer "$RENDERER" ${VS:+--vs "$VS"} "${boards[@]}"
+  --timing "${TIMING:-vme-wren}" --renderer "$RENDERER" ${VS:+--vs "$VS"} ${ALLOW_FALLBACK:+--allow-fallback} \
+  "${boards[@]}"

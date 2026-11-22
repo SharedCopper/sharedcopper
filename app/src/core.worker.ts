@@ -169,7 +169,11 @@ function gpuFailed(reason: string) {
 function drawFrame(force: boolean): { stats: FrameStats; blitMs: number } | null {
   const c = need();
   if (renderer === "webgpu" && (gpu?.lost || rendererLostSent)) return null;
-  if (!c.viewerRender(viewer, force)) return null;
+  if (!c.viewerRender(viewer, force)) {
+    // The render loop lost its device (a present reported it), which the GPUDevice may not show
+    if (renderer === "webgpu" && c.viewerBackend(viewer) === "webgpu-lost") gpuFailed("the GPU canvas lost its device");
+    return null;
+  }
   const t = performance.now();
   if (renderer === "cairo" && ctx && image) {
     image.data.set(c.viewerPixels(viewer));
@@ -273,7 +277,7 @@ async function loadFonts(c: KiCadCore, fontsUrl: string): Promise<number> {
 }
 
 const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
-  async "kicadweb.core.v1.Init"({ coreUrl, fontsUrl, threads }) {
+  async "kicadweb.core.v1.Init"({ coreUrl, fontsUrl, threads, loseGpuAt }) {
     let t = performance.now();
     const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: () => Promise<KiCadCore> };
     const c = await mod.default();
@@ -290,6 +294,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const fonts = fontsUrl ? await loadFonts(c, fontsUrl).catch(() => 0) : 0;
 
     t = performance.now();
+    // KiCad's render loop reads it at its first present
+    if (loseGpuAt) c.setEnv("KICAD_RHI_LOSE_DEVICE", String(loseGpuAt));
     c.init("{}");
     core = c;
     return {

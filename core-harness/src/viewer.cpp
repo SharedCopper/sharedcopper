@@ -802,7 +802,10 @@ std::string KICADWEB::ViewerBackend( int aViewer )
     if( !v )
         return "";
 
-    return v->gpu ? "webgpu" : "cairo";
+    if( !v->gpu )
+        return "cairo";
+
+    return v->gpu->IsLost() ? "webgpu-lost" : "webgpu";
 }
 
 

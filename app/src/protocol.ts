@@ -141,7 +141,13 @@ export interface EditResult {
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
-    { coreUrl: string; fontsUrl?: string; threads?: number },
+    {
+      coreUrl: string;
+      fontsUrl?: string;
+      threads?: number;
+      /** Test hook: the render loop reports the GPU device lost at this present (KICAD_RHI_LOSE_DEVICE). */
+      loseGpuAt?: number;
+    },
     { version: string; moduleMs: number; initMs: number; fonts: number; crossOriginIsolated: boolean },
   ];
   "kicadweb.board.v1.Open": [

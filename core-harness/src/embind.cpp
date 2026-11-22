@@ -25,7 +25,7 @@
  *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
  *   viewerCreateGpu(h, w, h, canvasKey) -> v | 0   KiCad's GPU canvas on WebGPU, presenting into the
  *                                 canvas the page registered (Module.kicadWebGpu, see gpu_canvas.h);
- *                                 viewerGpuError() -> why it returned 0; viewerBackend(v) -> "webgpu" | "cairo"
+ *                                 viewerGpuError() -> why it returned 0; viewerBackend(v) -> "webgpu" | "webgpu-lost" | "cairo"
  *   viewerZoomFit(v), viewerPan(v, dx, dy), viewerZoom(v, factor, sx, sy),
  *   viewerSetViewport(v, x0nm, y0nm, nmPerPixel), viewerCamera(v) -> JSON
  *   viewerRender(v, force) -> bool (drew a frame)

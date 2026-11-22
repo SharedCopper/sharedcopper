@@ -79,7 +79,12 @@ export class BoardView {
     host.replaceChildren(this.canvas);
     const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => this.frameDrawn(f));
     // The GPU canvas stopped: a fresh canvas with the software renderer takes over
-    const offLost = client.on("kicadweb.viewer.v1.RendererLost", () => void this.setRenderer("cairo"));
+    const offLost = client.on("kicadweb.viewer.v1.RendererLost", ({ reason }) => {
+      void this.setRenderer("cairo").then((info) => {
+        this.rendererInfo = { ...info, fallback: reason };
+        this.callbacks.onRenderer?.(this.rendererInfo);
+      });
+    });
     this.unsubscribe = () => {
       offFrame();
       offLost();
