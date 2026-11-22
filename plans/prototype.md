@@ -76,7 +76,12 @@ Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte
        tinytapeout); not libm, not compiler, deterministic: likely another
        standard-library tie (see Findings). Parked in `ISSUES.md` (non-blocking for M1).
 
-### M1: browser viewer  ← current
+### M1: browser viewer  — Cairo viewer done 2026-11-21; WebGPU deferred (decision below)
+
+**Decision (2026-11-21, Claude, reversible):** the Cairo viewer is fast enough for the prototype
+demo (10–93 ms full-board frames on typical boards, 262 ms on the 69 MB vme-wren, 4 ms zoomed).
+The prototype's point is live collaboration, so M2 goes next and the WebGPU device (multi-day)
+moves to M3. When it's picked up: placement A (render on the core Worker), per the design.
 Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom/pan, net highlight.
 Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP dev server.
 1. [x] Core-side viewer (`core-harness/src/viewer.{h,cpp}`, Embind `viewer*`): KiCad's
@@ -100,10 +105,13 @@ Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP
        no frame-time comparison yet. Next: work items 1–5 in the design, starting with the
        `RENDER_THREAD::RunOnce` refactor decision (placement A vs B; recommend A).
 
-### M2: two-browser live editing
+### M2: two-browser live editing  ← current
 Server (same core, native or WASM) with sequenced op log on COMMIT/KIID; move/delete/property
 edits; presence cursors; per-user undo; first remote job (full DRC on the server's native core,
 results tagged with doc seq and shared with all collaborators).
+
+### M3: WebGPU renderer
+`RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
 
 ## Findings / gotchas
 
