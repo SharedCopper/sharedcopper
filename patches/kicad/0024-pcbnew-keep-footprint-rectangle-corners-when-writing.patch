@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 20:49:58 -0800
+Subject: [PATCH] pcbnew: keep footprint rectangle corners when writing for
+ KiCad 10
+
+The KiCad 10 writer mapped the board-frame rectangle of a footprint
+graphic back into the footprint.  That rectangle is normalised, so in a
+footprint rotated by 90, 180 or 270 degrees the start and end corners
+came out swapped: same geometry, but every export rewrote those lines.
+Write the library-frame corners instead, as the current format does.
+
+Assisted-by: Claude Code
+---
+ .../kicad_sexpr/writers/pcb_writer_v10.cpp     | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp b/pcbnew/pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp
+index e5bef46477ae0475a95a61737c65bc9d9b9e5a83..5a7f38dbb08fd4650530c9844f1a64c5149863b7 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp
+@@ -736,9 +736,21 @@ void PCB_WRITER_V10::format( const PCB_SHAPE* aShape ) const
+         break;
+ 
+     case SHAPE_T::RECTANGLE:
+-        m_out->Print( "(%s_rect (start %s) (end %s)", prefix.c_str(),
+-                      formatInternalUnits( aShape->GetStart(), parentFP ).c_str(),
+-                      formatInternalUnits( aShape->GetEnd(), parentFP ).c_str() );
++        // A footprint's rectangle keeps the corners it was drawn with, as KiCad 10 writes them.
++        // The board-frame rectangle is normalised, so mapping it back to the footprint swaps the
++        // corners in footprints rotated by 90, 180 or 270 degrees.
++        if( parentFP && aShape->GetLibraryShape() == SHAPE_T::RECTANGLE )
++        {
++            m_out->Print( "(%s_rect (start %s) (end %s)", prefix.c_str(),
++                          formatInternalUnits( aShape->GetLibraryStart() ).c_str(),
++                          formatInternalUnits( aShape->GetLibraryEnd() ).c_str() );
++        }
++        else
++        {
++            m_out->Print( "(%s_rect (start %s) (end %s)", prefix.c_str(),
++                          formatInternalUnits( aShape->GetStart(), parentFP ).c_str(),
++                          formatInternalUnits( aShape->GetEnd(), parentFP ).c_str() );
++        }
+ 
+         if( aShape->GetCornerRadius() > 0 )
+             m_out->Print( " (radius %s)", formatInternalUnits( aShape->GetCornerRadius() ).c_str() );

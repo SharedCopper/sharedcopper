@@ -60,6 +60,15 @@ bash scripts/collab-test.sh            # server + two headless Chromium clients:
                                        # convergence, latency, kicad-cli re-save of the final board
 ```
 
+Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked
+with a real KiCad 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
+
+```bash
+node core-harness/test/export-older.mjs build/wasm/kicad/extra/core-harness <v10 board> build/v10/x --move C14
+bash scripts/compare/v10-check.sh --original <v10 board> build/v10/x/older.kicad_pcb
+                                       # KiCad 10 loads + re-saves it, runs DRC; diff vs the original
+```
+
 Run the server yourself (Node 22+, after `scripts/app-assets.sh` or with `--core`/`--fonts`):
 `cd server && bun install && node src/main.ts --core <dir with kicad-web-core.mjs> --fonts <dir>
 --app ../app/dist --doc demo=<board.kicad_pcb> [--journal <dir> [--resume]]`, then open

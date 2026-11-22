@@ -19,6 +19,7 @@
 #include <drc/drc_item.h>
 #include <drc/drc_report.h>
 #include <drc/drc_test_provider.h>
+#include <downgrade/board_downgrade.h>
 #include <footprint.h>
 #include <footprint_library_adapter.h>
 #include <generators_mgr.h>
@@ -41,6 +42,8 @@
 #include <zone.h>
 
 #include <wx/filename.h>
+
+#include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <map>
@@ -244,6 +247,130 @@ bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aEr
 
     s->timings["upgrade_save"] = msSince( start );
     return true;
+}
+
+
+std::string KICADWEB::ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, bool aForce,
+                                   const wxString& aSrcPath, const wxString& aOutPath )
+{
+    SESSION* s = session( aHandle );
+
+    if( !s )
+        return "{\"ok\":false,\"error\":\"bad handle\"}";
+
+    // pcbnew_jobs_handler.cpp JobDowngrade(), for a board file, no library folder, no variant.
+    const DOWNGRADE_TARGET* target =
+            aTarget.IsEmpty() ? &GetDowngradeTargets().front() : FindDowngradeTarget( aTarget );
+
+    if( !target )
+    {
+        nlohmann::json out = { { "ok", false },
+                               { "error", "unknown target '" + aTarget.ToStdString() + "'; valid: "
+                                                  + DowngradeTargetNames().ToStdString() } };
+        return out.dump();
+    }
+
+    auto start = CLOCK::now();
+
+    // The classification the user approves runs on the live board (it does not modify it); the
+    // export classifies its own fresh copy again and refuses if anything would block.
+    COMPATIBILITY_REPORT report = ClassifyBoardForDowngrade( s->board.get(), *target );
+    std::string          error;
+    std::string          badToken;
+    bool                 ok = true;
+
+    if( aDryRun )
+    {
+        ok = !report.IsBlocked();
+    }
+    else if( report.IsBlocked() )
+    {
+        ok = false;
+        error = "the board uses features " + target->m_name.ToStdString() + " cannot represent";
+    }
+    else if( report.IsLossy() && !aForce )
+    {
+        ok = false;
+        error = "export would lose data; force it to export anyway";
+    }
+    else
+    {
+        wxString saveError;
+
+        if( !UpgradeSave( aHandle, aSrcPath, &saveError, true ) )
+        {
+            ok = false;
+            error = "save before export failed: " + saveError.ToStdString();
+        }
+        else
+        {
+            wxString bad;
+
+            try
+            {
+                ok = ExportBoardToOlderVersion( aSrcPath, aOutPath, *target, report, &bad );
+            }
+            catch( const IO_ERROR& ioe )
+            {
+                ok = false;
+                error = ioe.What().ToStdString();
+            }
+            catch( const std::exception& e )
+            {
+                ok = false;
+                error = e.what();
+            }
+
+            if( !ok && error.empty() )
+            {
+                badToken = bad.ToStdString();
+                error = badToken.empty() ? "could not export the downgraded board"
+                                         : "the result still uses '" + badToken + "', which "
+                                                   + target->m_name.ToStdString() + " cannot open";
+            }
+        }
+    }
+
+    s->timings[aDryRun ? "export_check" : "export_older"] = msSince( start );
+
+    auto bucketName = []( DOWNGRADE_BUCKET aBucket )
+    {
+        switch( aBucket )
+        {
+        case DOWNGRADE_BUCKET::KEEP:  return "keep";
+        case DOWNGRADE_BUCKET::LOWER: return "lower";
+        case DOWNGRADE_BUCKET::DROP:  return "drop";
+        case DOWNGRADE_BUCKET::BLOCK: return "block";
+        }
+
+        return "unknown";
+    };
+
+    nlohmann::json out;
+    out["ok"] = ok;
+    out["target"] = target->m_id.ToStdString();
+    out["targetName"] = target->m_name.ToStdString();
+    out["boardVersion"] = target->m_boardVersion;
+    out["lossy"] = report.IsLossy();
+    out["blocked"] = report.IsBlocked();
+    out["entries"] = nlohmann::json::array();
+
+    for( const COMPAT_ENTRY& e : report.Entries() )
+    {
+        out["entries"].push_back( { { "bucket", bucketName( e.m_bucket ) },
+                                    { "feature", e.m_feature.ToStdString( wxConvUTF8 ) },
+                                    { "detail", e.m_detail.ToStdString( wxConvUTF8 ) },
+                                    { "count", e.m_count } } );
+    }
+
+    if( !error.empty() )
+        out["error"] = error;
+
+    if( !badToken.empty() )
+        out["unsupportedToken"] = badToken;
+
+    out["ms"] = msSince( start );
+    return out.dump();
 }
 
 

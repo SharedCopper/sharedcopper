@@ -12,6 +12,10 @@
  *   collabSave(h)                 the same, tracks in reload order (KiCad patch 0023)
  *   runDrc(h, optsJson)           -> JSON report (kicad-cli --format json), plus "summary"
  *   fillZones(h)                  -> JSON summary
+ *   exportOlder(h, optsJson)      -> {report: JSON string, data: Uint8Array | null}: KiCad's "Export
+ *                                 for Older KiCad Version" (`kicad-cli pcb downgrade`); opts
+ *                                 {"target": "10.0", "dryRun": bool, "force": bool}; data is the
+ *                                 file in the target's format (null for a dry run or a refusal)
  *   stats(h), selfCheck(), version()
  *   freeBoard(h)                  also frees the board's viewers
  *   setEnv(name, value)           process environment for the core (e.g. KICAD_WEB_FONT_DIRS),
@@ -45,11 +49,14 @@
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include <nlohmann/json.hpp>
+
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <wx/string.h>
 
@@ -65,6 +72,13 @@ void writeBytes( const std::string& aPath, const val& aBytes )
     std::vector<uint8_t> data = emscripten::convertJSArrayToNumberVector<uint8_t>( aBytes );
     std::ofstream        out( aPath, std::ios::binary );
     out.write( reinterpret_cast<const char*>( data.data() ), data.size() );
+}
+
+
+void writeText( const std::string& aPath, const std::string& aData )
+{
+    std::ofstream out( aPath, std::ios::binary );
+    out.write( aData.data(), aData.size() );
 }
 
 
@@ -87,6 +101,7 @@ val toUint8Array( const std::string& aData )
 
 
 std::map<int, std::string> g_paths;
+std::map<int, std::string> g_stems;
 
 
 int init( std::string aConfigJson )
@@ -125,6 +140,7 @@ int loadBoardNamed( val aPcb, val aPro, std::string aStem )
         throw std::runtime_error( "loadBoard: " + err.ToStdString() );
 
     g_paths[h] = dir;
+    g_stems[h] = aStem;
     return h;
 }
 
@@ -163,6 +179,56 @@ std::string runDrc( int aHandle, std::string aOptsJson )
 }
 
 
+val exportOlder( int aHandle, std::string aOptsJson )
+{
+    nlohmann::json opts = nlohmann::json::parse( aOptsJson, nullptr, false );
+
+    if( opts.is_discarded() || !opts.is_object() )
+        throw std::runtime_error( "exportOlder: options must be a JSON object" );
+
+    std::string target = opts.value( "target", std::string() );
+    bool        dryRun = opts.value( "dryRun", false );
+    bool        force = opts.value( "force", false );
+
+    // The source is saved under the board's own name in a folder of its own, with the project
+    // file next to it, so the export resolves the same project variables the board uses.
+    const std::string& dir = g_paths[aHandle];
+    const std::string& stem = g_stems[aHandle];
+    std::string        src = dir + "/export";
+
+    if( !dryRun )
+    {
+        mkdir( src.c_str(), 0755 );
+        struct stat pro;
+        std::string proPath = dir + "/" + stem + ".kicad_pro";
+
+        if( stat( proPath.c_str(), &pro ) == 0 )
+            writeText( src + "/" + stem + ".kicad_pro", readText( proPath ) );
+    }
+
+    std::string out = dir + "/export-out.kicad_pcb";
+    unlink( out.c_str() );
+
+    std::string report = KICADWEB::ExportOlder( aHandle, wxString::FromUTF8( target ), dryRun, force,
+                                                wxString::FromUTF8( src + "/" + stem + ".kicad_pcb" ),
+                                                wxString::FromUTF8( out ) );
+
+    val result = val::object();
+    result.set( "report", report );
+
+    struct stat st;
+
+    if( !dryRun && stat( out.c_str(), &st ) == 0
+        && nlohmann::json::parse( report, nullptr, false ).value( "ok", false ) )
+        result.set( "data", toUint8Array( readText( out ) ) );
+    else
+        result.set( "data", val::null() );
+
+    unlink( out.c_str() );
+    return result;
+}
+
+
 std::string fillZones( int aHandle ) { return KICADWEB::FillZones( aHandle ); }
 std::string stats( int aHandle ) { return KICADWEB::Stats( aHandle ); }
 std::string selfCheck() { return KICADWEB::SelfCheck(); }
@@ -174,6 +240,7 @@ void freeBoard( int aHandle )
     KICADWEB::ViewerFreeAllOf( aHandle );
     KICADWEB::FreeBoard( aHandle );
     g_paths.erase( aHandle );
+    g_stems.erase( aHandle );
 }
 
 void setEnv( std::string aName, std::string aValue )
@@ -216,6 +283,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "collabSave", &collabSave );
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "fillZones", &fillZones );
+    emscripten::function( "exportOlder", &exportOlder );
     emscripten::function( "stats", &stats );
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );

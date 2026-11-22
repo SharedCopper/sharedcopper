@@ -29,6 +29,16 @@ int LoadBoard( const wxString& aPath, wxString* aError );
 ///        0023), so copies of a board loaded at different times save identical files (collaboration)
 bool UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder = false );
 
+/// KiCad's "Export for Older KiCad Version" (`kicad-cli pcb downgrade --target <id>`): classify
+/// what the target loses; unless @a aDryRun, save the board (canonical save) to @a aSrcPath (its
+/// .kicad_pro should sit next to it, for project variables) and write @a aOutPath in the target's
+/// format through ExportBoardToOlderVersion, which fails closed. @a aTarget is "10.0", "9.0", or
+/// empty for the newest target. A lossy export needs @a aForce (as `--force`).
+/// @return JSON: {"ok", "target", "boardVersion", "lossy", "blocked", "entries": [{"bucket",
+///         "feature", "detail", "count"}], "error"?, "unsupportedToken"?}
+std::string ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, bool aForce,
+                         const wxString& aSrcPath, const wxString& aOutPath );
+
 /// Save with BOARD_LOADER::SaveBoard (what `pcb drc --save-board` does).
 bool SaveBoard( int aHandle, const wxString& aOutPath, wxString* aError );
 
