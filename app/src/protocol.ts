@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The message protocol between the UI thread and the core Worker.
+//
+// Every message is an Envelope: a numeric id (a request's id is echoed by its response; 0 means
+// "no reply wanted" or an unsolicited event), a fully-qualified message type name and a payload.
+// This is the shape of KiCad's IPC API envelope (kiapi.common.ApiRequest / ApiResponse: a header
+// plus a google.protobuf.Any whose type_url names the message), so the same channel can later carry
+// IPC-API protobuf messages: `type` becomes the Any type name (e.g.
+// "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
+// "kicadweb.*" messages. Names are versioned like protobuf packages.
+
+export interface Envelope<T extends string = string, P = unknown> {
+  id: number;
+  type: T;
+  payload: P;
+  /** Set on a response when the request failed. */
+  error?: string;
+}
+
+export interface BoardStats {
+  [key: string]: unknown;
+}
+
+export interface LayerInfo {
+  id: number;
+  /** The board's name for the layer. */
+  name: string;
+  /** KiCad's standard name ("F.Cu"); objects use their display name. */
+  canonical?: string;
+  kind: "copper" | "tech" | "user" | "object";
+  /** "#rrggbbaa" from the colour theme. */
+  color: string;
+  visible: boolean;
+}
+
+export interface HitItem {
+  type: string;
+  uuid: string;
+  layer: number;
+  layerName: string;
+  net: number;
+  netName?: string;
+  ref?: string;
+  /** [x, y, w, h] in nm. */
+  bbox: [number, number, number, number];
+}
+
+export interface Camera {
+  centerX: number;
+  centerY: number;
+  scale: number;
+  nmPerPixel: number;
+  width: number;
+  height: number;
+}
+
+/** Core-side timings of one frame, ms. */
+export interface FrameStats {
+  total: number;
+  update: number;
+  draw: number;
+  composite: number;
+  convert: number;
+  frames: number;
+}
+
+export interface FrameEvent {
+  /** Highest camera op sequence number this frame includes. */
+  seq: number;
+  stats: FrameStats;
+  /** Copy into ImageData + putImageData, ms. */
+  blitMs: number;
+  camera: Camera;
+}
+
+export type CameraOp =
+  | { op: "pan"; seq: number; dx: number; dy: number }
+  | { op: "zoom"; seq: number; factor: number; x: number; y: number }
+  | { op: "fit"; seq: number };
+
+export interface ViewerOptions {
+  isolateLayer?: number;
+  background?: string;
+  drawingSheet?: boolean;
+  ratsnest?: boolean;
+  antialias?: "none" | "fast" | "good";
+}
+
+/** Requests: type -> [request payload, response payload]. */
+export interface Requests {
+  "kicadweb.core.v1.Init": [
+    { coreUrl: string; fontsUrl?: string; threads?: number },
+    { version: string; moduleMs: number; initMs: number; fonts: number; crossOriginIsolated: boolean },
+  ];
+  "kicadweb.board.v1.Open": [
+    { name: string; pcb: ArrayBuffer; pro?: ArrayBuffer },
+    { board: number; loadMs: number; stats: BoardStats },
+  ];
+  "kicadweb.board.v1.Close": [{ board: number }, Record<string, never>];
+  "kicadweb.viewer.v1.Attach": [
+    { board: number; canvas: OffscreenCanvas; width: number; height: number },
+    { viewer: number; layers: LayerInfo[]; camera: Camera },
+  ];
+  "kicadweb.viewer.v1.Resize": [{ width: number; height: number }, Record<string, never>];
+  "kicadweb.viewer.v1.Layers": [Record<string, never>, { layers: LayerInfo[] }];
+  "kicadweb.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean }, Record<string, never>];
+  "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
+  "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
+  "kicadweb.viewer.v1.Configure": [ViewerOptions, Record<string, never>];
+  /** Put world (x0, y0) nm at the top-left corner at nmPerPixel, at width x height pixels. */
+  "kicadweb.viewer.v1.SetViewport": [
+    { x0: number; y0: number; nmPerPixel: number; width: number; height: number },
+    { camera: Camera },
+  ];
+  /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
+  "kicadweb.viewer.v1.Snapshot": [
+    Record<string, never>,
+    { width: number; height: number; rgba: ArrayBuffer; stats: FrameStats; wallMs: number },
+  ];
+}
+
+/** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
+export interface Notifications {
+  "kicadweb.viewer.v1.Camera": CameraOp;
+}
+
+/** Unsolicited messages from the Worker. */
+export interface Events {
+  "kicadweb.viewer.v1.Frame": FrameEvent;
+  "kicadweb.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
+}
+
+export type RequestType = keyof Requests;
+export type RequestOf<T extends RequestType> = Requests[T][0];
+export type ResponseOf<T extends RequestType> = Requests[T][1];

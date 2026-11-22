@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The core Worker: runs KiCad's core (kicad-web-core, Embind) and draws the board viewer into an
+// OffscreenCanvas the UI transferred to it. Core calls are synchronous and block on KiCad's
+// thread pool, which is legal here and never on the page's main thread.
+//
+// Camera ops arrive as notifications and only mark the frame dirty; one frame per animation tick
+// draws everything that accumulated, so a slow frame never queues up a backlog of frames.
+
+/// <reference lib="webworker" />
+
+import type {
+  BoardStats,
+  Camera,
+  CameraOp,
+  Envelope,
+  Events,
+  FrameStats,
+  LayerInfo,
+  RequestOf,
+  Requests,
+  RequestType,
+  ResponseOf,
+} from "./protocol";
+
+declare const self: DedicatedWorkerGlobalScope;
+
+/** The Embind surface of kicad-web-core.mjs we use (core-harness/src/embind.cpp). */
+interface KiCadCore {
+  FS: {
+    mkdirTree(path: string): void;
+    writeFile(path: string, data: string | Uint8Array): void;
+  };
+  init(configJson: string): number;
+  version(): string;
+  setEnv(name: string, value: string): void;
+  loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
+  freeBoard(board: number): void;
+  stats(board: number): string;
+  viewerCreate(board: number, width: number, height: number): number;
+  viewerFree(viewer: number): void;
+  viewerResize(viewer: number, width: number, height: number): void;
+  viewerZoomFit(viewer: number): void;
+  viewerPan(viewer: number, dx: number, dy: number): void;
+  viewerZoom(viewer: number, factor: number, x: number, y: number): void;
+  viewerSetViewport(viewer: number, x0: number, y0: number, nmPerPixel: number): void;
+  viewerCamera(viewer: number): string;
+  viewerRender(viewer: number, force: boolean): boolean;
+  viewerPixels(viewer: number): Uint8Array;
+  viewerFrameStats(viewer: number): string;
+  viewerLayers(viewer: number): string;
+  viewerSetLayerVisible(viewer: number, layer: number, visible: boolean): void;
+  viewerHitTest(viewer: number, x: number, y: number): string;
+  viewerHighlightNet(viewer: number, net: number): void;
+  viewerConfigure(viewer: number, json: string): void;
+}
+
+let core: KiCadCore | null = null;
+let viewer = 0;
+let canvas: OffscreenCanvas | null = null;
+let ctx: OffscreenCanvasRenderingContext2D | null = null;
+let image: ImageData | null = null;
+let lastSeq = 0;
+let frameScheduled = false;
+let forceFrame = false;
+
+const raf: (cb: () => void) => void =
+  typeof self.requestAnimationFrame === "function"
+    ? (cb) => self.requestAnimationFrame(() => cb())
+    : (cb) => setTimeout(cb, 0);
+
+function need(): KiCadCore {
+  if (!core) throw new Error("core not initialised");
+  return core;
+}
+
+function needViewer(): number {
+  if (!viewer) throw new Error("no viewer attached");
+  return viewer;
+}
+
+function emit<T extends keyof Events>(type: T, payload: Events[T]) {
+  self.postMessage({ id: 0, type, payload } satisfies Envelope);
+}
+
+function camera(): Camera {
+  return JSON.parse(need().viewerCamera(needViewer())) as Camera;
+}
+
+function layers(): LayerInfo[] {
+  return JSON.parse(need().viewerLayers(needViewer())) as LayerInfo[];
+}
+
+/** Draw if dirty and blit into the canvas. Returns the core stats when a frame was drawn. */
+function drawFrame(force: boolean): { stats: FrameStats; blitMs: number } | null {
+  const c = need();
+  if (!c.viewerRender(viewer, force)) return null;
+  const t = performance.now();
+  if (ctx && image) {
+    image.data.set(c.viewerPixels(viewer));
+    ctx.putImageData(image, 0, 0);
+  }
+  return { stats: JSON.parse(c.viewerFrameStats(viewer)) as FrameStats, blitMs: performance.now() - t };
+}
+
+function scheduleFrame(force = false) {
+  forceFrame ||= force;
+  if (frameScheduled) return;
+  frameScheduled = true;
+  raf(() => {
+    frameScheduled = false;
+    if (!core || !viewer) return;
+    const f = drawFrame(forceFrame);
+    forceFrame = false;
+    if (f) emit("kicadweb.viewer.v1.Frame", { seq: lastSeq, stats: f.stats, blitMs: f.blitMs, camera: camera() });
+  });
+}
+
+function resizeCanvas(width: number, height: number) {
+  if (!canvas) return;
+  canvas.width = width;
+  canvas.height = height;
+  ctx = canvas.getContext("2d", { alpha: false });
+  image = new ImageData(width, height);
+}
+
+async function loadFonts(c: KiCadCore, fontsUrl: string): Promise<number> {
+  // Optional: a manifest.json listing font files next to it (scripts/app-assets.sh).
+  const res = await fetch(new URL("manifest.json", fontsUrl));
+  if (!res.ok) return 0;
+  const files = (await res.json()) as string[];
+  c.FS.mkdirTree("/fonts");
+  await Promise.all(
+    files.map(async (f) => {
+      const r = await fetch(new URL(f, fontsUrl));
+      if (r.ok) c.FS.writeFile(`/fonts/${f}`, new Uint8Array(await r.arrayBuffer()));
+    }),
+  );
+  c.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
+  return files.length;
+}
+
+const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
+  async "kicadweb.core.v1.Init"({ coreUrl, fontsUrl, threads }) {
+    let t = performance.now();
+    const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: () => Promise<KiCadCore> };
+    const c = await mod.default();
+    const moduleMs = performance.now() - t;
+
+    // Same pinned configuration as the M0 comparisons: no global libraries, a thread cap.
+    const cfg = "/home/web_user/.config/kicad";
+    for (const dir of [cfg, `${cfg}/10.99`]) {
+      c.FS.mkdirTree(dir);
+      c.FS.writeFile(`${dir}/kicad_advanced`, `MaximumThreads=${threads ?? 8}\n`);
+      c.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
+      c.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
+    }
+    const fonts = fontsUrl ? await loadFonts(c, fontsUrl).catch(() => 0) : 0;
+
+    t = performance.now();
+    c.init("{}");
+    core = c;
+    return {
+      version: c.version(),
+      moduleMs,
+      initMs: performance.now() - t,
+      fonts,
+      crossOriginIsolated: self.crossOriginIsolated,
+    };
+  },
+
+  "kicadweb.board.v1.Open"({ name, pcb, pro }) {
+    const c = need();
+    const t = performance.now();
+    const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
+    const board = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    return { board, loadMs: performance.now() - t, stats: JSON.parse(c.stats(board)) as BoardStats };
+  },
+
+  "kicadweb.board.v1.Close"({ board }) {
+    const c = need();
+    c.freeBoard(board); // frees its viewers too
+    viewer = 0;
+    return {};
+  },
+
+  "kicadweb.viewer.v1.Attach"({ board, canvas: offscreen, width, height }) {
+    const c = need();
+    if (viewer) c.viewerFree(viewer);
+    canvas = offscreen;
+    resizeCanvas(width, height);
+    viewer = c.viewerCreate(board, width, height);
+    scheduleFrame(true);
+    return { viewer, layers: layers(), camera: camera() };
+  },
+
+  "kicadweb.viewer.v1.Resize"({ width, height }) {
+    resizeCanvas(width, height);
+    need().viewerResize(needViewer(), width, height);
+    scheduleFrame(true);
+    return {};
+  },
+
+  "kicadweb.viewer.v1.Layers"() {
+    return { layers: layers() };
+  },
+
+  "kicadweb.viewer.v1.SetLayerVisible"({ layer, visible }) {
+    need().viewerSetLayerVisible(needViewer(), layer, visible);
+    scheduleFrame();
+    return {};
+  },
+
+  "kicadweb.viewer.v1.HitTest"({ x, y }) {
+    const item = JSON.parse(need().viewerHitTest(needViewer(), x, y));
+    return { item };
+  },
+
+  "kicadweb.viewer.v1.HighlightNet"({ net }) {
+    need().viewerHighlightNet(needViewer(), net);
+    scheduleFrame();
+    return {};
+  },
+
+  "kicadweb.viewer.v1.Configure"(options) {
+    need().viewerConfigure(needViewer(), JSON.stringify(options));
+    scheduleFrame(true);
+    return {};
+  },
+
+  "kicadweb.viewer.v1.SetViewport"({ x0, y0, nmPerPixel, width, height }) {
+    const c = need();
+    resizeCanvas(width, height);
+    c.viewerResize(needViewer(), width, height);
+    c.viewerSetViewport(viewer, x0, y0, nmPerPixel);
+    scheduleFrame(true);
+    return { camera: camera() };
+  },
+
+  "kicadweb.viewer.v1.Snapshot"() {
+    const c = need();
+    const v = needViewer();
+    const t = performance.now();
+    drawFrame(true);
+    const wallMs = performance.now() - t;
+    const cam = camera();
+    const rgba = c.viewerPixels(v).slice().buffer;
+    return { width: cam.width, height: cam.height, rgba, stats: JSON.parse(c.viewerFrameStats(v)), wallMs };
+  },
+};
+
+function applyCamera(op: CameraOp) {
+  const c = need();
+  const v = needViewer();
+  switch (op.op) {
+    case "pan":
+      c.viewerPan(v, op.dx, op.dy);
+      break;
+    case "zoom":
+      c.viewerZoom(v, op.factor, op.x, op.y);
+      break;
+    case "fit":
+      c.viewerZoomFit(v);
+      break;
+  }
+  lastSeq = Math.max(lastSeq, op.seq);
+  scheduleFrame();
+}
+
+self.onmessage = async (event: MessageEvent<Envelope>) => {
+  const { id, type, payload } = event.data;
+  if (type === "kicadweb.viewer.v1.Camera") {
+    try {
+      applyCamera(payload as CameraOp);
+    } catch (e) {
+      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+    }
+    return;
+  }
+  const handler = handlers[type as RequestType] as ((p: unknown) => unknown) | undefined;
+  try {
+    if (!handler) throw new Error(`unknown message type ${type}`);
+    const result = await handler(payload);
+    const transfer = type === "kicadweb.viewer.v1.Snapshot" ? [(result as { rgba: ArrayBuffer }).rgba] : [];
+    self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);
+  } catch (e) {
+    self.postMessage({ id, type, payload: null, error: String((e as Error)?.stack ?? e) } satisfies Envelope);
+  }
+};
+
+export type { Requests };

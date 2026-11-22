@@ -9,3 +9,8 @@ node_modules/
 
 # Download and compiler caches that survive `rm -rf build`
 /.cache/
+
+# Web app: build output and the core/fonts copied in for the dev server (scripts/app-assets.sh)
+/app/dist/
+/app/public/core/
+/app/public/fonts/

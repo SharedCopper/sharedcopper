@@ -27,6 +27,7 @@
 #include <pcb_draw_panel_gal.h>
 #include <pcb_painter.h>
 #include <pcb_view.h>
+#include <pcbnew_settings.h>
 #include <ratsnest/ratsnest_view_item.h>
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
@@ -286,11 +287,20 @@ private:
 };
 
 
-/// The object toggles offered next to the board layers (pcbnew's "Objects" tab, in part).
-const std::vector<GAL_LAYER_ID> OBJECT_LAYERS = {
-    LAYER_TRACKS,        LAYER_VIAS,          LAYER_PADS,          LAYER_ZONES,
-    LAYER_FOOTPRINTS_FR, LAYER_FOOTPRINTS_BK, LAYER_FP_VALUES,     LAYER_FP_REFERENCES,
-    LAYER_FP_TEXT,       LAYER_RATSNEST,      LAYER_DRAWINGSHEET,
+/// The object toggles offered next to the board layers (pcbnew's "Objects" tab, in part), with
+/// their names there (LayerName() does not name all of them).
+const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
+    { LAYER_TRACKS, "Tracks" },
+    { LAYER_VIAS, "Vias" },
+    { LAYER_PADS, "Pads" },
+    { LAYER_ZONES, "Zones" },
+    { LAYER_FOOTPRINTS_FR, "Footprints front" },
+    { LAYER_FOOTPRINTS_BK, "Footprints back" },
+    { LAYER_FP_VALUES, "Values" },
+    { LAYER_FP_REFERENCES, "Reference designators" },
+    { LAYER_FP_TEXT, "Footprint text" },
+    { LAYER_RATSNEST, "Ratsnest" },
+    { LAYER_DRAWINGSHEET, "Drawing sheet" },
 };
 
 
@@ -373,19 +383,26 @@ void addBoard( VIEWER& aViewer )
     BOARD*                   board = aViewer.board;
     std::vector<VIEW_ITEM*> items;
 
+    // An item without view layers must not be added: VIEW::Add() stamps the view into it, but
+    // VIEW::Clear() only detaches the items it stored, so freeing the board after the view would
+    // call into the dead view (seen on api_kitchen_sink: "null function" in VIEW::unlinkItem).
+    // pcbnew skips constraints for the same reason.
+    auto drawable = []( BOARD_ITEM* aItem )
+    {
+        return aItem->Type() != PCB_CONSTRAINT_T && !aItem->ViewGetLayers().empty();
+    };
+
     for( BOARD_ITEM* item : board->GetItemSet() )
     {
-        if( item->Type() == PCB_CONSTRAINT_T )
-            continue;
-
-        items.push_back( item );
+        if( drawable( item ) )
+            items.push_back( item );
 
         if( item->Type() == PCB_FOOTPRINT_T )
         {
             static_cast<FOOTPRINT*>( item )->RunOnChildren(
-                    [&items]( BOARD_ITEM* child )
+                    [&]( BOARD_ITEM* child )
                     {
-                        if( child->Type() != PCB_CONSTRAINT_T )
+                        if( drawable( child ) )
                             items.push_back( child );
                     },
                     RECURSE_MODE::NO_RECURSE );
@@ -428,7 +445,8 @@ int baseLayer( int aLayer )
                      RANGE{ LAYER_VIA_COPPER_START, LAYER_VIA_COPPER_END },
                      RANGE{ LAYER_CLEARANCE_START, LAYER_CLEARANCE_END },
                      RANGE{ LAYER_POINT_START, LAYER_POINT_END },
-                     RANGE{ LAYER_BITMAP_START, LAYER_BITMAP_END } } )
+                     RANGE{ LAYER_BITMAP_START, LAYER_BITMAP_END },
+                     RANGE{ LAYER_DRILL_SYMBOL_START, LAYER_DRILL_SYMBOL_END } } )
     {
         if( aLayer >= r.start && aLayer < r.end )
             return aLayer - r.start;
@@ -465,19 +483,42 @@ bool layerShown( const VIEW& aView, int aLayer )
 }
 
 
+void loadColors( VIEWER& aViewer );
+
+
 void applyVisibility( VIEWER& aViewer )
 {
     PCB_VIEW& view = *aViewer.view;
+    auto*     rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+
+    // Isolation is for comparing with kicad-cli's plots: print mode (no zone outlines or other
+    // editor decorations, as pcbnew's printout), the layer and the drawing sheet in opaque white.
+    rs->SetIsPrinting( aViewer.isolated >= 0 );
+    loadColors( aViewer );
+
+    // The page outline is an editor aid (pcbnew's "show page limits"), not in plots
+    if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        cfg->m_ShowPageLimits = aViewer.isolated < 0;
 
     if( aViewer.isolated >= 0 )
     {
         const int l = aViewer.isolated;
 
+        // The painter's print path flashes pads and vias on the print layers only
+        if( l < PCB_LAYER_ID_COUNT )
+            rs->SetPrintLayers( LSET( { ToLAYER_ID( l ) } ) );
+
         for( int i = 0; i < VIEW::VIEW_MAX_LAYERS; ++i )
             view.SetLayerVisible( i, false );
 
         for( int i : { l, (int) ZONE_LAYER_FOR( l ), (int) PAD_COPPER_LAYER_FOR( l ),
-                       (int) VIA_COPPER_LAYER_FOR( l ), (int) LAYER_TRACKS, (int) LAYER_VIAS,
+                       (int) VIA_COPPER_LAYER_FOR( l ), (int) LAYER_DRAWINGSHEET } )
+        {
+            rs->SetLayerColor( i, COLOR4D::WHITE );
+        }
+
+        for( int i : { l, (int) ZONE_LAYER_FOR( l ), (int) PAD_COPPER_LAYER_FOR( l ),
+                       (int) VIA_COPPER_LAYER_FOR( l ), (int) LAYER_DRAWINGSHEET, (int) LAYER_TRACKS, (int) LAYER_VIAS,
                        (int) LAYER_PADS, (int) LAYER_ZONES, (int) LAYER_FOOTPRINTS_FR,
                        (int) LAYER_FOOTPRINTS_BK, (int) LAYER_FP_VALUES, (int) LAYER_FP_REFERENCES,
                        (int) LAYER_FP_TEXT, (int) LAYER_VIA_THROUGH, (int) LAYER_VIA_BLIND,
@@ -485,6 +526,8 @@ void applyVisibility( VIEWER& aViewer )
         {
             view.SetLayerVisible( i, true );
         }
+
+        view.UpdateAllLayersColor();
     }
     else
     {
@@ -779,11 +822,11 @@ std::string KICADWEB::ViewerLayers( int aViewer )
         out.push_back( j );
     }
 
-    for( GAL_LAYER_ID layer : OBJECT_LAYERS )
+    for( const auto& [layer, name] : OBJECT_LAYERS )
     {
         nlohmann::json j;
         j["id"] = (int) layer;
-        j["name"] = LayerName( layer ).ToStdString( wxConvUTF8 );
+        j["name"] = name;
         j["kind"] = "object";
         j["color"] = colorHex( v->colors->GetColor( layer ) );
         j["visible"] = v->view->IsLayerVisible( layer );
@@ -843,6 +886,15 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
 
         if( !item || !layerShown( view, layer ) || !view.IsVisible( item ) )
             continue;
+
+        // Decorations (shadows, anchors, net names) are not what the user points at
+        if( IsNetnameLayer( layer ) || layer == LAYER_CONFLICTS_SHADOW || layer == LAYER_LOCKED_ITEM_SHADOW
+            || layer == LAYER_CONSTRAINT_SHADOW || layer == LAYER_MARKER_SHADOWS || layer == LAYER_ANCHOR
+            || layer == LAYER_BOARD_OUTLINE_AREA
+            || ( layer >= LAYER_DRILL_SYMBOL_START && layer < LAYER_DRILL_SYMBOL_END ) )
+        {
+            continue;
+        }
 
         if( !view.IsShownAtScale( item->ViewGetLOD( layer, &view ) ) )
             continue;

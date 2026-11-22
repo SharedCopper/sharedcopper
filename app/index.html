@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KiCadWeb viewer</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <strong class="brand">KiCadWeb</strong>
+      <label class="button">
+        Open board…
+        <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
+      </label>
+      <button id="fit" type="button" disabled title="Zoom to fit (Home)">Fit</button>
+      <span id="board-name" class="board-name"></span>
+      <span id="status" class="status">Starting the KiCad core…</span>
+    </header>
+    <main class="layout">
+      <aside class="sidebar" id="layers" aria-label="Layers"></aside>
+      <section class="stage" id="stage">
+        <div class="placeholder" id="placeholder">Open or drop a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) to view it.</div>
+      </section>
+    </main>
+    <footer class="statusbar">
+      <span id="cursor"></span>
+      <span id="pick"></span>
+      <span id="frame"></span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

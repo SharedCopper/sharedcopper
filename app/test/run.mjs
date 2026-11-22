@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Viewer browser test (runs in the Playwright image on the build host, headless; nothing opens on
+// any screen). Serves the built app with the cross-origin isolation headers, opens each board in
+// the real UI and:
+//   - saves a screenshot of the page and the board rendered at kicad-cli's PNG mapping
+//   - compares single layers against kicad-cli `pcb export png` plots (coverage masks)
+//   - clicks a pad through the real input path and checks the net highlight
+//   - with --timing, measures frame times for pan/zoom at fit and zoomed views
+// Writes PNGs and results.json to --out.
+//
+//   node run.mjs --dist app/dist --core <dir> --fonts <dir> --boards <compare/runs> --refs <dir>
+//                --out <dir> [--browser chromium] [--dpi 200] [--layers F.Cu,B.Cu,F.SilkS,Edge.Cuts]
+//                [--timing board,...] board-stem...
+import { createServer } from "node:http";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { createRequire } from "node:module";
+
+const { chromium, firefox } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  if (i < 0) return dflt;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+};
+const dist = opt("dist");
+const coreDir = opt("core");
+const fontsDir = opt("fonts");
+const boardsDir = opt("boards");
+const refsDir = opt("refs");
+const outDir = opt("out");
+const browserName = opt("browser", "chromium");
+const dpi = Number(opt("dpi", "200"));
+const layers = opt("layers", "F.Cu,B.Cu,F.SilkS,Edge.Cuts").split(",");
+const timing = new Set(opt("timing", "").split(",").filter(Boolean));
+const boards = args;
+
+const types = {
+  ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html",
+  ".json": "application/json", ".css": "text/css", ".png": "image/png", ".ttf": "font/ttf", ".otf": "font/otf",
+};
+
+const fontFiles = fontsDir && existsSync(fontsDir)
+  ? (await readdir(fontsDir)).filter((f) => /\.(ttf|otf)$/i.test(f)) : [];
+
+async function refFile(stem, layer) {
+  const dir = join(refsDir, stem, layer.replace(/\./g, "_"));
+  if (!existsSync(dir)) return null;
+  const png = (await readdir(dir)).find((f) => f.endsWith(".png"));
+  return png ? join(dir, png) : null;
+}
+
+// /core/* the wasm build, /fonts/* the pinned fonts (+ manifest.json), /boards/<b>/* the board as
+// given to kicad-cli, /ref/<b>/<layer>.png kicad-cli's plot of that layer, anything else the app.
+async function route(path) {
+  const parts = normalize(decodeURIComponent(path)).split("/").filter(Boolean);
+  const [top, ...rest] = parts;
+  if (top === "core") return join(coreDir, rest.join("/"));
+  if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
+  if (top === "boards") return join(boardsDir, rest[0], "oracle", "drc", rest.slice(1).join("/"));
+  if (top === "ref") return refFile(rest[0], rest[1].replace(/\.png$/, ""));
+  return join(dist, parts.length ? parts.join("/") : "index.html");
+}
+
+const server = createServer(async (req, res) => {
+  const headers = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  };
+  try {
+    const file = await route(new URL(req.url, "http://x").pathname);
+    if (file && file.json) {
+      res.writeHead(200, { ...headers, "Content-Type": "application/json" });
+      return res.end(JSON.stringify(file.json));
+    }
+    const body = await readFile(file);
+    res.writeHead(200, { ...headers, "Content-Type": types[extname(file)] || "application/octet-stream" });
+    res.end(body);
+  } catch {
+    res.writeHead(404, headers);
+    res.end();
+  }
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+await mkdir(outDir, { recursive: true });
+const save = (name, b64) => writeFile(join(outDir, name), Buffer.from(b64, "base64"));
+
+const engine = { chromium, firefox }[browserName];
+const browser = await engine.launch({ headless: true });
+const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+const page = await context.newPage();
+const logs = [];
+page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
+page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+
+const result = { browser: `${browserName} ${browser.version()}`, dpi, boards: [] };
+const t0 = Date.now();
+await page.goto(`${base}/`);
+await page.waitForFunction(() => window.kicadweb);
+result.init = await page.evaluate(() => window.kicadweb.ready);
+result.initWallMs = Date.now() - t0;
+
+// The stage's pixel size, to restore the interactive view after plot-aligned renders.
+const stageBox = async () => page.evaluate(() => {
+  const r = document.getElementById("stage").getBoundingClientRect();
+  return { x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height) };
+});
+
+for (const stem of boards) {
+  const r = { board: stem };
+  result.boards.push(r);
+  try {
+    let t = Date.now();
+    await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
+    r.openWallMs = Date.now() - t;
+    const first = await page.evaluate(() =>
+      window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {}).then((s) => ({ stats: s.stats, w: s.width, h: s.height })));
+    r.fitFrame = first;
+    await page.screenshot({ path: join(outDir, `${stem}-ui.png`) });
+
+    // Click the first pad/track found on a grid, through the real pointer path
+    const box = await stageBox();
+    const target = await page.evaluate(async ({ w, h }) => {
+      for (let gy = 1; gy < 12; gy++)
+        for (let gx = 1; gx < 16; gx++) {
+          const x = Math.round((gx * w) / 16), y = Math.round((gy * h) / 12);
+          const { item } = await window.kicadweb.client.request("kicadweb.viewer.v1.HitTest", { x, y });
+          if (item && item.net > 0) return { x, y, item };
+        }
+      return null;
+    }, box);
+    if (target) {
+      await page.mouse.click(box.x + target.x, box.y + target.y);
+      await page.waitForFunction(() => document.getElementById("pick").textContent.includes("highlighted"), null,
+        { timeout: 30000 });
+      await page.waitForTimeout(300);
+      r.pick = { ...target, statusbar: await page.evaluate(() => document.getElementById("pick").textContent) };
+      await page.screenshot({ path: join(outDir, `${stem}-highlight.png`) });
+      await page.keyboard.press("Escape");
+    }
+
+    if (timing.has(stem)) {
+      const cx = box.w / 2, cy = box.h / 2;
+      const pans = (n, d) => Array.from({ length: n }, (_, i) => ({ op: "pan", dx: i % 2 ? -d : d, dy: 0 }));
+      r.timing = {};
+      r.timing.fitPan = await page.evaluate((ops) => window.kicadweb.measureFrames(ops), pans(12, 20));
+      r.timing.zoomIn = await page.evaluate((ops) => window.kicadweb.measureFrames(ops),
+        Array.from({ length: 5 }, () => ({ op: "zoom", factor: 2, x: cx, y: cy })));
+      r.timing.zoomedPan = await page.evaluate((ops) => window.kicadweb.measureFrames(ops), pans(12, 20));
+      r.timing.fit = await page.evaluate(() => window.kicadweb.measureFrames([{ op: "fit" }]));
+    }
+
+    // Single layers vs kicad-cli
+    r.layers = [];
+    for (const layer of layers) {
+      const ref = await refFile(stem, layer);
+      if (!ref) {
+        r.layers.push({ layer, skipped: "no reference plot" });
+        continue;
+      }
+      try {
+        const c = await page.evaluate(({ u, l, d }) => window.kicadweb.compareLayer(u, l, d),
+          { u: `/ref/${stem}/${layer.replace(/\./g, "_")}.png`, l: layer, d: dpi });
+        const tag = `${stem}-${layer.replace(/\./g, "_")}`;
+        await save(`${tag}-ours.png`, c.oursPng);
+        await save(`${tag}-diff.png`, c.diffPng);
+        delete c.oursPng;
+        delete c.diffPng;
+        r.layers.push(c);
+      } catch (e) {
+        r.layers.push({ layer, error: String(e.message || e) });
+      }
+    }
+
+    // Whole board, all layers, at the same mapping (artefact for side-by-side viewing)
+    const refAny = await refFile(stem, layers[0]);
+    if (refAny) {
+      const size = await page.evaluate(async (u) => {
+        const b = await createImageBitmap(await (await fetch(u)).blob());
+        return { width: b.width, height: b.height };
+      }, `/ref/${stem}/${layers[0].replace(/\./g, "_")}.png`);
+      const s = await page.evaluate((o) => window.kicadweb.snapshotPng(o), { dpi, ...size });
+      await save(`${stem}-all-layers.png`, s.png);
+      r.allLayersMs = s.stats.total;
+    }
+
+    // Back to the interactive view
+    await page.evaluate(({ w, h }) => window.kicadweb.resize(w, h), box);
+    t = Date.now();
+  } catch (e) {
+    r.error = String(e.stack || e);
+    r.consoleTail = logs.slice(-15);
+  }
+  console.error(`${stem}: ${r.error ? "ERROR " + r.error.split("\n")[0] : "ok"}`);
+}
+
+result.wallMs = Date.now() - t0;
+result.consoleErrors = logs.filter((l) => l.startsWith("error") || l.startsWith("pageerror")).slice(-30);
+await writeFile(join(outDir, "results.json"), JSON.stringify(result, null, 2));
+console.log(JSON.stringify(result));
+await browser.close();
+server.close();

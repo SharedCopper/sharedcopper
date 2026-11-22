@@ -7,6 +7,7 @@
  *
  *   init(configJson)              -> 0 on success (idempotent)
  *   loadBoard(pcb, pro?)          -> handle > 0 (throws on error); pro may be null/undefined
+ *   loadBoardNamed(pcb, pro, stem) the same, saved in the virtual filesystem as <stem>.kicad_pcb
  *   saveBoard(h)                  -> Uint8Array, kicad-cli `pcb upgrade --force` semantics
  *   runDrc(h, optsJson)           -> JSON report (kicad-cli --format json), plus "summary"
  *   fillZones(h)                  -> JSON summary
@@ -90,17 +91,21 @@ int init( std::string aConfigJson )
 }
 
 
-int loadBoard( val aPcb, val aPro )
+int loadBoardNamed( val aPcb, val aPro, std::string aStem )
 {
     std::string dir = "/work/" + std::to_string( g_nextDir++ );
     mkdir( "/work", 0755 );
     mkdir( dir.c_str(), 0755 );
 
-    std::string pcb = dir + "/board.kicad_pcb";
+    // The file name shows in the drawing sheet ("File:") and names the project
+    if( aStem.empty() || aStem.find( '/' ) != std::string::npos )
+        aStem = "board";
+
+    std::string pcb = dir + "/" + aStem + ".kicad_pcb";
     writeBytes( pcb, aPcb );
 
     if( !aPro.isNull() && !aPro.isUndefined() )
-        writeBytes( dir + "/board.kicad_pro", aPro );
+        writeBytes( dir + "/" + aStem + ".kicad_pro", aPro );
 
     wxString err;
     int      h = KICADWEB::LoadBoard( wxString::FromUTF8( pcb ), &err );
@@ -110,6 +115,12 @@ int loadBoard( val aPcb, val aPro )
 
     g_paths[h] = dir;
     return h;
+}
+
+
+int loadBoard( val aPcb, val aPro )
+{
+    return loadBoardNamed( aPcb, aPro, "board" );
 }
 
 
@@ -182,6 +193,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 {
     emscripten::function( "init", &init );
     emscripten::function( "loadBoard", &loadBoard );
+    emscripten::function( "loadBoardNamed", &loadBoardNamed );
     emscripten::function( "saveBoard", &saveBoard );
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "fillZones", &fillZones );
