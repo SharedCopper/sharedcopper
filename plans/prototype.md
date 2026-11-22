@@ -138,7 +138,13 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
 9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
        track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
 
-### D1: LAN deployment on sentinel  ← current (user asked 2026-11-21)
+### D1: LAN deployment on sentinel  — live 2026-11-22
+Live at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's choice).
+`/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `3eac5a4`. The ops push
+`6d2e7ff4` itself didn't deploy (an unrelated uberfall host-key upload failed, which skips every
+`deploy-server-bundle`); the next ops push `29df0d1d` deployed sentinel. Updates: ops Renovate
+moves `stacks/sharedcopper/pin.json` to the app's `:latest` in its 7–8 AM / 1–2 PM / 7–8 PM PT
+windows after app-check passes; no manual pin bumps needed.
 Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
 the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
 [Fix XB2 Button Tube Interface Fit](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/214a9959-43ac-4ad0-9071-fe98d37edae9)).
@@ -156,7 +162,7 @@ the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
        - `servers/sentinel/sites.d/sharedcopper.tomsawyerlabs.com.caddy` (LAN perimeter as ghidra),
        - `unifi/config/tomsawyerlabs.yaml`: add the name under sentinel's `names:`.
        - Open question: auth beyond the LAN perimeter (Caddy basic_auth with a secret?).
-3. [ ] User approves → push ops → deploy → smoke test from the LAN.
+3. [x] User approved (2026-11-21) → pushed ops `6d2e7ff4` → deployed via `29df0d1d` → `/healthz` 200.
 
 Prototype limits for XB2 work: view, move/delete footprints and tracks, edit ref/value, server
 DRC. No routing, zone editing, adding parts, or schematic yet.
