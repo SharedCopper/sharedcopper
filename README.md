@@ -20,10 +20,12 @@ Pre-prototype. See:
 
 | Path | What |
 |---|---|
-| `docs/` | Report and research notes |
+| `docs/` | Report, research notes, build docs and results, designs (`docs/design/`) |
 | `plans/` | Living plans |
 | `kicad.lock`, `patches/kicad/` | Pinned upstream KiCad commit and our patch series on it |
 | `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |
+| `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer) |
+| `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)) |
 | `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |
 | `upstream/kicad` | Local clone of KiCad master (git-ignored), where the patch series is edited |
 

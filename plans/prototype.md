@@ -79,6 +79,26 @@ Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte
 ### M1: browser viewer  ← current
 Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom/pan, net highlight.
 Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP dev server.
+1. [x] Core-side viewer (`core-harness/src/viewer.{h,cpp}`, Embind `viewer*`): KiCad's
+       PCB_VIEW + PCB_PAINTER + `CAIRO_BUFFER_GAL` (CAIRO_GAL_BASE minus wxWindow, our code, no
+       KiCad patch needed for the GAL). KiCad patch 0021 splits the layer order/deps/visibility
+       sync out of `pcb_draw_panel_gal.cpp`. Node smoke test renders PNGs (`ec7168f`).
+2. [x] Web app scaffold `app/` (Vite 8, TypeScript 7, Bun): `protocol.ts` (envelope shaped like
+       the IPC API's: id + type name + payload), `core.worker.ts` (core + OffscreenCanvas, one
+       frame per animation tick), `view.ts` (pointer/wheel → camera ops, last frame moved by a
+       CSS transform until the Worker's frame lands), `main.ts` (file open/drop, layer list,
+       status), `testing.ts` (hooks for the headless test).
+3. [x] Pixel comparison vs `kicad-cli pcb export png` (single layers, coverage masks, 200 dpi):
+       `scripts/compare/plot-refs.sh` + `scripts/app-test.sh`. 10 boards × 4 layers; pixels on
+       one side only beyond 1 px: median F.Cu 0.04%, B.Cu 0.03%, F.SilkS 0.47%, Edge.Cuts 2.9%
+       (max 17%: the canvas's 1 px minimum line width). Results: `docs/build/m1-results.md`.
+4. [x] Interaction verified headless (real click → net highlight on 9/10 boards) + frame times
+       on vme-wren: fit 262 ms core / 268 ms wall, zoomed ≥8× 4–5 ms (display-bound 16.7 ms).
+5. [~] WebGPU `RHI_BACKEND::WEBGPU` for GAL_MODERN: **design + shader spike only**
+       (`docs/design/webgpu-rhi.md`). All 20 shader stages → WGSL (naga 30.0.2 after a sampler
+       split) and compile in Chromium; WebGPU works in the headless test browser. No device code,
+       no frame-time comparison yet. Next: work items 1–5 in the design, starting with the
+       `RENDER_THREAD::RunOnce` refactor decision (placement A vs B; recommend A).
 
 ### M2: two-browser live editing
 Server (same core, native or WASM) with sequenced op log on COMMIT/KIID; move/delete/property
@@ -264,6 +284,34 @@ Errors hit and what fixed them (in order):
   directly linked objects 7.5%, libc/libc++ 1%. Board importers (PADS, CADSTAR, Altium,
   Allegro, IPC-2581, ODB++, EasyEDA...) add ~2.5 MB: recipe P07 would cut them.
 
+### M1 findings (2026-11-21 evening, sentinel)
+
+- **No KiCad patch needed for the GAL**: `CAIRO_GAL_BASE` is separable; our `CAIRO_BUFFER_GAL`
+  (core-harness) copies CAIRO_GAL's compositor handling minus wxWindow. Patch 0021 only moves
+  the layer order/deps/visibility sync out of `pcb_draw_panel_gal.cpp` (linking that file drags
+  the whole wx canvas and every GAL backend in). First attempt dropped two function signature
+  lines in the split (`declaration of reference variable 'aList' requires an initializer`).
+- **Cairo caches in screen coordinates**, so pcbnew sets every layer `TARGET_NONCACHED` for
+  Cairo (`setDefaultLayerDeps`); the viewer does the same: every frame repaints what is visible.
+- **Hit-test layer order**: pcbnew's GAL order puts the topmost layer first (lowest order);
+  first version picked the bottom-most (B.Mask).
+- **`null function` in `VIEW::unlinkItem`** freeing api_kitchen_sink after its view: VIEW::Add
+  stamps the view into items with no view layers but never stores them, so `VIEW::Clear()` does
+  not detach them. Skip such items (pcbnew skips constraints for the same reason). Possibly
+  worth an upstream fix in VIEW::Add (stamp only after the empty-layers check).
+- **Plot comparison pitfalls**: `kicad-cli pcb export png --no-antialias` drops sub-pixel lines
+  (pic_programmer's board edge vanished at 150 dpi); the PNG plot includes the drawing sheet;
+  the canvas draws zone outlines/hatching unless `RENDER_SETTINGS::SetIsPrinting(true)`, and
+  print mode flashes pads/vias only on `SetPrintLayers()` (first try: all pads missing); the
+  drawing sheet prints the board's file name, so boards are now saved under their own name
+  (`loadBoardNamed`); page limits come from `PCBNEW_SETTINGS::m_ShowPageLimits`.
+- `LayerName()` names some object layers "In129.Cu" etc.; object toggles carry explicit names.
+- WebGPU needs a secure context: `navigator.gpu` is absent on about:blank. Headless Chromium 156
+  with `--enable-unsafe-webgpu` gives a SwiftShader adapter (8192 textures, 4 bind groups,
+  64 B immediates), also in Workers.
+- naga 30.0.2 rejects combined image samplers in SPIR-V (`invalid id %14`); naga-cli 27.0.3 does
+  not exist on crates.io (build error), 30.0.2 is current.
+
 ## Progress log
 
 - [x] Repo initialised, research + report committed
@@ -276,6 +324,10 @@ Errors hit and what fixed them (in order):
 - [x] Corpus comparison and timings (`docs/build/m0-results.md`)
 - [x] Fill determinism fix (0020), fonts, browser Worker test, size breakdown (this round)
 - [ ] DRC marker-location ties (native vs wasm), oracle-with-0020 confirmation
+- [x] M1 core viewer + patch 0021 (`ec7168f`)
+- [x] M1 web app, browser test, kicad-cli comparison, interaction, timings (`9b51041`)
+- [x] M1 results doc, WebGPU design + shader spike (this round)
+- [ ] M1 WebGPU device (design work items 1–5)
 
 ## Open questions for the user
 
@@ -295,5 +347,11 @@ Errors hit and what fixed them (in order):
   branch `web`, commit, then `scripts/export-kicad-patches.sh`.
 - Don't write `\\n` or backslash-newline through python/sed heredocs in the Bash tool here: it
   turned `\n` into a real newline and joined continued lines. Use the Edit tool for those.
+- Don't plot comparison references with `--no-antialias` (sub-pixel lines vanish), and don't
+  compare composite all-layer renders numerically (canvas blends layers, plots don't).
+- Don't reference `pcb_draw_panel_gal.cpp` symbols from the core (drags in the wx canvas and all
+  GAL backends); use `pcb_view_layers.cpp` (patch 0021).
+- Don't run the RHI render thread's blocking loop in a browser Worker: WebGPU frames present
+  and its callbacks run only when the task returns (design §3).
 - Don't submit any patch upstream without the user writing the commit message and MR text
   (KiCad AGENTS.md policy; posting also needs the user's per-post approval).

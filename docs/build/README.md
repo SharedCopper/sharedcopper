@@ -31,6 +31,24 @@ bash scripts/wasm/size-report.sh       # (in the emsdk image) wasm-opt passes + 
 bash scripts/build-native.sh oracle-clipper   # kicad-cli with only the Clipper2 fix (0020)
 ```
 
+The browser viewer (results: [m1-results.md](m1-results.md)):
+
+```bash
+bash scripts/compare/plot-refs.sh      # kicad-cli PNG plots of 4 layers per board (DPI=200)
+bash scripts/app-test.sh               # build app/, open every board in headless Chromium: layer
+                                       # diffs vs kicad-cli, real click -> net highlight, timings
+bash scripts/app-assets.sh             # copy the core + fonts into app/public for `bun run dev`
+```
+
+Local development of the app (`app/`, Vite + TypeScript, Bun): run `scripts/app-assets.sh` where
+the core was built (or copy `kicad-web-core.mjs/.wasm` into `app/public/core/`), then
+`cd app && bun install && bun run dev`; open `/?board=<url of a .kicad_pcb>` or drop a board
+on the page. The dev server sends the COOP/COEP headers the core's threads need.
+
+WebGPU spike (design: [webgpu-rhi.md](../design/webgpu-rhi.md)): `scripts/webgpu/wgsl-spike.sh`
+(RHI SPIR-V to WGSL with naga), `wgsl-split-spike.sh` (after splitting combined samplers),
+`wgsl-browser.mjs` (compile the WGSL in headless Chromium), `probe.sh` (WebGPU in the test browser).
+
 Determinism investigation helpers (each says what it does at the top): `compare/fill-trace.sh`
 (per-stage zone fill fingerprints, native vs wasm), `compare/libm-test.sh` and
 `native/musl-math.sh` (Emscripten's libm preloaded into the native build),
@@ -62,7 +80,9 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `web/include/` | Stub headers those overrides point at |
 | `web/kiplatform/` | Browser/Node implementation of KiCad's kiplatform layer (GPL, KiCad-derived) |
 | `web/stubs/` | C stand-ins for libcurl, libgit2, nng, GLU and the Fontconfig calls nanosvg makes (built into the sysroot), and `pcbnew_headless_stubs.cpp` for editor-only symbols |
-| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API); `test/` has the Node smoke test and size report |
+| `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), headless test (`test/run.mjs`) |
+| `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
+| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `viewer-smoke.mjs`) and size report |
 | `scripts/native/`, `scripts/build-native.sh` | Native oracle (`kicad-cli`) and native harness builds in the Ubuntu image |
 | `scripts/compare/` | Oracle vs native vs wasm comparison, summary, diff classifiers |
 
