@@ -1,0 +1,80 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb board viewer: KiCad's own VIEW + PCB_PAINTER drawing a loaded board through a GAL that
+ * renders into a memory buffer (no window, no wx canvas). The browser Worker copies the buffer into
+ * an OffscreenCanvas. One viewer per (board, canvas); all calls on the thread that owns the core.
+ *
+ * Coordinates: "screen" is canvas pixels, origin top left; "world" is board nanometres.
+ */
+
+#ifndef KICADWEB_VIEWER_H
+#define KICADWEB_VIEWER_H
+
+#include <cstdint>
+#include <string>
+
+namespace KICADWEB
+{
+/// Create a viewer of the board behind @a aBoardHandle, @a aWidth x @a aHeight pixels, zoomed to
+/// fit. @return a viewer handle > 0, or 0 if there is no such board.
+int ViewerCreate( int aBoardHandle, int aWidth, int aHeight );
+
+void ViewerFree( int aViewer );
+
+/// Free every viewer of a board (before the board itself goes).
+void ViewerFreeAllOf( int aBoardHandle );
+
+void ViewerResize( int aViewer, int aWidth, int aHeight );
+
+/// Fit the board (all items; the page if the board is empty) into the canvas.
+void ViewerZoomFit( int aViewer );
+
+/// Move the view by a screen-space delta (drag by @a aDx, @a aDy pixels).
+void ViewerPan( int aViewer, double aDx, double aDy );
+
+/// Multiply the zoom by @a aFactor, keeping the world point under (@a aSx, @a aSy) in place.
+void ViewerZoom( int aViewer, double aFactor, double aSx, double aSy );
+
+/// Put world point (@a aX0, @a aY0) at the canvas's top-left corner at @a aNmPerPixel nanometres
+/// per pixel (the mapping kicad-cli's PNG plotter uses at scale 1: nm/px = 25.4e6 / dpi).
+void ViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel );
+
+/// JSON: {"centerX","centerY","scale","nmPerPixel","width","height"}.
+std::string ViewerCamera( int aViewer );
+
+/// Draw a frame if anything changed (or always, with @a aForce). @return true if it drew.
+bool ViewerRender( int aViewer, bool aForce );
+
+/// The last frame: RGBA8, straight alpha, width*height*4 bytes, rows top to bottom.
+const uint8_t* ViewerPixels( int aViewer );
+int            ViewerWidth( int aViewer );
+int            ViewerHeight( int aViewer );
+
+/// JSON with the last frame's timings in ms: {"total","update","draw","composite","convert"}.
+std::string ViewerFrameStats( int aViewer );
+
+/// JSON array of the board's layers (stackup order) and the viewer's object toggles:
+/// [{"id","name","canonical","kind":"copper|tech|user|object","color":"#rrggbbaa","visible"}]
+/// ("name" is the board's name for the layer, "canonical" KiCad's, e.g. "F.Cu").
+std::string ViewerLayers( int aViewer );
+
+void ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible );
+
+/// Topmost visible item under the screen point, as JSON (or "null"):
+/// {"type","uuid","layer","layerName","net","netName","ref","bbox":[x,y,w,h]}.
+std::string ViewerHitTest( int aViewer, double aSx, double aSy );
+
+/// Highlight one net (net code > 0) or clear the highlight (<= 0), as pcbnew's highlight tool does.
+void ViewerHighlightNet( int aViewer, int aNetCode );
+
+/// Options as JSON, every key optional:
+///   "isolateLayer": <board layer id>  show only that layer's own geometry (copper: tracks, pads,
+///                    vias and zones on it; no holes, net names, drawing sheet or ratsnest), for
+///                    comparing against kicad-cli's single-layer plots; -1 restores the defaults
+///   "background": "#rrggbb"            canvas colour
+///   "drawingSheet": bool, "ratsnest": bool
+void ViewerConfigure( int aViewer, const std::string& aJson );
+} // namespace KICADWEB
+
+#endif

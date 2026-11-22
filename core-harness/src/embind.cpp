@@ -11,11 +11,24 @@
  *   runDrc(h, optsJson)           -> JSON report (kicad-cli --format json), plus "summary"
  *   fillZones(h)                  -> JSON summary
  *   stats(h), selfCheck(), version()
- *   freeBoard(h)
+ *   freeBoard(h)                  also frees the board's viewers
+ *   setEnv(name, value)           process environment for the core (e.g. KICAD_WEB_FONT_DIRS),
+ *                                 before init()
+ *
+ * Board viewer (viewer.h), drawing with KiCad's VIEW + PCB_PAINTER into a pixel buffer:
+ *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
+ *   viewerZoomFit(v), viewerPan(v, dx, dy), viewerZoom(v, factor, sx, sy),
+ *   viewerSetViewport(v, x0nm, y0nm, nmPerPixel), viewerCamera(v) -> JSON
+ *   viewerRender(v, force) -> bool (drew a frame)
+ *   viewerPixels(v) -> Uint8Array view of the RGBA frame in the wasm heap (copy it out before the
+ *                      next call into the core: the view is invalidated by heap growth)
+ *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
+ *   viewerHitTest(v, sx, sy) -> JSON | "null"; viewerHighlightNet(v, net); viewerConfigure(v, json)
  */
 
 #include "harness.h"
 #include "headless_app.h"
+#include "viewer.h"
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -129,8 +142,37 @@ std::string version() { return KICADWEB::Version(); }
 
 void freeBoard( int aHandle )
 {
+    KICADWEB::ViewerFreeAllOf( aHandle );
     KICADWEB::FreeBoard( aHandle );
     g_paths.erase( aHandle );
+}
+
+void setEnv( std::string aName, std::string aValue )
+{
+    setenv( aName.c_str(), aValue.c_str(), 1 );
+}
+
+
+int viewerCreate( int aBoard, int aWidth, int aHeight )
+{
+    int v = KICADWEB::ViewerCreate( aBoard, aWidth, aHeight );
+
+    if( !v )
+        throw std::runtime_error( "viewerCreate: no such board or bad size" );
+
+    return v;
+}
+
+
+val viewerPixels( int aViewer )
+{
+    const uint8_t* px = KICADWEB::ViewerPixels( aViewer );
+    size_t         n = size_t( KICADWEB::ViewerWidth( aViewer ) ) * KICADWEB::ViewerHeight( aViewer ) * 4;
+
+    if( !px )
+        return val::null();
+
+    return val( emscripten::typed_memory_view( n, px ) );
 }
 
 } // namespace
@@ -147,4 +189,22 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );
     emscripten::function( "freeBoard", &freeBoard );
+    emscripten::function( "setEnv", &setEnv );
+
+    emscripten::function( "viewerCreate", &viewerCreate );
+    emscripten::function( "viewerFree", &KICADWEB::ViewerFree );
+    emscripten::function( "viewerResize", &KICADWEB::ViewerResize );
+    emscripten::function( "viewerZoomFit", &KICADWEB::ViewerZoomFit );
+    emscripten::function( "viewerPan", &KICADWEB::ViewerPan );
+    emscripten::function( "viewerZoom", &KICADWEB::ViewerZoom );
+    emscripten::function( "viewerSetViewport", &KICADWEB::ViewerSetViewport );
+    emscripten::function( "viewerCamera", &KICADWEB::ViewerCamera );
+    emscripten::function( "viewerRender", &KICADWEB::ViewerRender );
+    emscripten::function( "viewerPixels", &viewerPixels );
+    emscripten::function( "viewerFrameStats", &KICADWEB::ViewerFrameStats );
+    emscripten::function( "viewerLayers", &KICADWEB::ViewerLayers );
+    emscripten::function( "viewerSetLayerVisible", &KICADWEB::ViewerSetLayerVisible );
+    emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
+    emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
+    emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );
 }

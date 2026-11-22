@@ -1,0 +1,774 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 18:18:22 -0800
+Subject: [PATCH] pcbnew: move the GAL layer order and visibility sync out of
+ the canvas
+
+ApplyPcbGalLayerOrder(), ApplyPcbGalLayerDeps() and the static
+PCB_DRAW_PANEL_GAL::SyncLayersVisibility( VIEW&, ... ) work on any VIEW,
+but lived in pcb_draw_panel_gal.cpp, so using them linked the wx canvas
+(EDA_DRAW_PANEL_GAL and every GAL backend) into the program.  Move them,
+with the GAL_LAYER_ORDER table, to pcb_view_layers.cpp, and give the
+canvas the table through PcbGalLayerOrder().  No behaviour change.
+
+Lets a headless or offscreen view (the KiCadWeb viewer) set up its layers
+exactly as pcbnew's canvas does.
+
+Assisted-by: Claude Code
+---
+ common/CMakeLists.txt         |   1 +
+ pcbnew/pcb_draw_panel_gal.cpp | 320 +-----------------------------
+ pcbnew/pcb_draw_panel_gal.h   |   5 +
+ pcbnew/pcb_view_layers.cpp    | 356 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 363 insertions(+), 319 deletions(-)
+ create mode 100644 pcbnew/pcb_view_layers.cpp
+
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index 492613ae798768b4b75478caf3e7b0cd9f5c9c3d..a993b6db56662cae2e6876f845f7594d07d87f32 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -1338,6 +1338,7 @@ set( PCB_COMMON_SRCS
+     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/legacy_netlist_reader.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/netlist_reader.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_draw_panel_gal.cpp
++    ${CMAKE_SOURCE_DIR}/pcbnew/pcb_view_layers.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/pcb_netlist.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_origin_transforms.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_painter.cpp
+diff --git a/pcbnew/pcb_draw_panel_gal.cpp b/pcbnew/pcb_draw_panel_gal.cpp
+index 412b6c8f4e9175b8294f4aa00ca8a6c3b8ea6702..e3aa0ad40b0206955180e8c0a38631ee00e37c67 100644
+--- a/pcbnew/pcb_draw_panel_gal.cpp
++++ b/pcbnew/pcb_draw_panel_gal.cpp
+@@ -60,176 +60,6 @@
+ using namespace std::placeholders;
+ 
+ 
+-const int GAL_LAYER_ORDER[] = {
+-    LAYER_UI_START + 9, LAYER_UI_START + 8, LAYER_UI_START + 7, LAYER_UI_START + 6, LAYER_UI_START + 5,
+-    LAYER_UI_START + 4, LAYER_UI_START + 3, LAYER_UI_START + 2, LAYER_UI_START + 1, LAYER_UI_START,
+-
+-    LAYER_GP_OVERLAY, LAYER_ROUTER_PREVIEW_COLLISION, LAYER_SELECT_OVERLAY, LAYER_CONFLICTS_SHADOW,
+-
+-    LAYER_DRC_HIGHLIGHTED, LAYER_DRC_ERROR, LAYER_DRC_WARNING, LAYER_DRC_EXCLUSION, LAYER_MARKER_SHADOWS,
+-
+-    LAYER_PAD_NETNAMES, LAYER_VIA_NETNAMES,
+-
+-    Dwgs_User, ZONE_LAYER_FOR( Dwgs_User ),
+-    POINT_LAYER_FOR( Dwgs_User ), Cmts_User, ZONE_LAYER_FOR( Cmts_User ), POINT_LAYER_FOR( Cmts_User ), Eco1_User,
+-    ZONE_LAYER_FOR( Eco1_User ), POINT_LAYER_FOR( Eco1_User ), Eco2_User, ZONE_LAYER_FOR( Eco2_User ),
+-    POINT_LAYER_FOR( Eco2_User ), Edge_Cuts, ZONE_LAYER_FOR( Edge_Cuts ), POINT_LAYER_FOR( Edge_Cuts ), Margin,
+-    ZONE_LAYER_FOR( Margin ), POINT_LAYER_FOR( Margin ),
+-
+-    User_1, ZONE_LAYER_FOR( User_1 ), POINT_LAYER_FOR( User_1 ), User_2, ZONE_LAYER_FOR( User_2 ),
+-    POINT_LAYER_FOR( User_2 ), User_3, ZONE_LAYER_FOR( User_3 ), POINT_LAYER_FOR( User_3 ), User_4,
+-    ZONE_LAYER_FOR( User_4 ), POINT_LAYER_FOR( User_4 ), User_5, ZONE_LAYER_FOR( User_5 ), POINT_LAYER_FOR( User_5 ),
+-    User_6, ZONE_LAYER_FOR( User_6 ), POINT_LAYER_FOR( User_6 ), User_7, ZONE_LAYER_FOR( User_7 ),
+-    POINT_LAYER_FOR( User_7 ), User_8, ZONE_LAYER_FOR( User_8 ), POINT_LAYER_FOR( User_8 ), User_9,
+-    ZONE_LAYER_FOR( User_9 ), POINT_LAYER_FOR( User_9 ), User_10, ZONE_LAYER_FOR( User_10 ), POINT_LAYER_FOR( User_10 ),
+-    User_11, ZONE_LAYER_FOR( User_11 ), POINT_LAYER_FOR( User_11 ), User_12, ZONE_LAYER_FOR( User_12 ),
+-    POINT_LAYER_FOR( User_12 ), User_13, ZONE_LAYER_FOR( User_13 ), POINT_LAYER_FOR( User_13 ), User_14,
+-    ZONE_LAYER_FOR( User_14 ), POINT_LAYER_FOR( User_14 ), User_15, ZONE_LAYER_FOR( User_15 ),
+-    POINT_LAYER_FOR( User_15 ), User_16, ZONE_LAYER_FOR( User_16 ), POINT_LAYER_FOR( User_16 ), User_17,
+-    ZONE_LAYER_FOR( User_17 ), POINT_LAYER_FOR( User_17 ), User_18, ZONE_LAYER_FOR( User_18 ),
+-    POINT_LAYER_FOR( User_18 ), User_19, ZONE_LAYER_FOR( User_19 ), POINT_LAYER_FOR( User_19 ), User_20,
+-    ZONE_LAYER_FOR( User_20 ), POINT_LAYER_FOR( User_20 ), User_21, ZONE_LAYER_FOR( User_21 ),
+-    POINT_LAYER_FOR( User_21 ), User_22, ZONE_LAYER_FOR( User_22 ), POINT_LAYER_FOR( User_22 ), User_23,
+-    ZONE_LAYER_FOR( User_23 ), POINT_LAYER_FOR( User_23 ), User_24, ZONE_LAYER_FOR( User_24 ),
+-    POINT_LAYER_FOR( User_24 ), User_25, ZONE_LAYER_FOR( User_25 ), POINT_LAYER_FOR( User_25 ), User_26,
+-    ZONE_LAYER_FOR( User_26 ), POINT_LAYER_FOR( User_26 ), User_27, ZONE_LAYER_FOR( User_27 ),
+-    POINT_LAYER_FOR( User_27 ), User_28, ZONE_LAYER_FOR( User_28 ), POINT_LAYER_FOR( User_28 ), User_29,
+-    ZONE_LAYER_FOR( User_29 ), POINT_LAYER_FOR( User_29 ), User_30, ZONE_LAYER_FOR( User_30 ),
+-    POINT_LAYER_FOR( User_30 ), User_31, ZONE_LAYER_FOR( User_31 ), POINT_LAYER_FOR( User_31 ), User_32,
+-    ZONE_LAYER_FOR( User_32 ), POINT_LAYER_FOR( User_32 ), User_33, ZONE_LAYER_FOR( User_33 ),
+-    POINT_LAYER_FOR( User_33 ), User_34, ZONE_LAYER_FOR( User_34 ), POINT_LAYER_FOR( User_34 ), User_35,
+-    ZONE_LAYER_FOR( User_35 ), POINT_LAYER_FOR( User_35 ), User_36, ZONE_LAYER_FOR( User_36 ),
+-    POINT_LAYER_FOR( User_36 ), User_37, ZONE_LAYER_FOR( User_37 ), POINT_LAYER_FOR( User_37 ), User_38,
+-    ZONE_LAYER_FOR( User_38 ), POINT_LAYER_FOR( User_38 ), User_39, ZONE_LAYER_FOR( User_39 ),
+-    POINT_LAYER_FOR( User_39 ), User_40, ZONE_LAYER_FOR( User_40 ), POINT_LAYER_FOR( User_40 ), User_41,
+-    ZONE_LAYER_FOR( User_41 ), POINT_LAYER_FOR( User_41 ), User_42, ZONE_LAYER_FOR( User_42 ),
+-    POINT_LAYER_FOR( User_42 ), User_43, ZONE_LAYER_FOR( User_43 ), POINT_LAYER_FOR( User_43 ), User_44,
+-    ZONE_LAYER_FOR( User_44 ), POINT_LAYER_FOR( User_44 ), User_45, ZONE_LAYER_FOR( User_45 ),
+-    POINT_LAYER_FOR( User_45 ),
+-
+-    POINT_LAYER_FOR( F_Cu ),
+-
+-    LAYER_FP_TEXT, LAYER_FP_REFERENCES, LAYER_FP_VALUES,
+-
+-    LAYER_SUBGRIDS,
+-
+-    LAYER_RATSNEST, LAYER_ANCHOR, LAYER_POINTS, LAYER_VIA_STITCHING, LAYER_LOCKED_ITEM_SHADOW, LAYER_CONSTRAINT_SHADOW,
+-    LAYER_VIA_HOLES, LAYER_VIA_HOLEWALLS,
+-    LAYER_PAD_PLATEDHOLES, LAYER_PAD_HOLEWALLS, LAYER_NON_PLATEDHOLES, LAYER_VIA_THROUGH, LAYER_VIA_BLIND,
+-    LAYER_VIA_BURIED, LAYER_VIA_MICROVIA,
+-
+-    LAYER_PAD_FR_NETNAMES, NETNAMES_LAYER_INDEX( F_Cu ), PAD_COPPER_LAYER_FOR( F_Cu ), VIA_COPPER_LAYER_FOR( F_Cu ),
+-    CLEARANCE_LAYER_FOR( F_Cu ),
+-    // POINT_LAYER_FOR( F_Cu ),
+-    F_Cu, ZONE_LAYER_FOR( F_Cu ), F_Mask, ZONE_LAYER_FOR( F_Mask ), F_SilkS, ZONE_LAYER_FOR( F_SilkS ), F_Paste,
+-    ZONE_LAYER_FOR( F_Paste ), F_Adhes, ZONE_LAYER_FOR( F_Adhes ), F_CrtYd, ZONE_LAYER_FOR( F_CrtYd ), F_Fab,
+-    ZONE_LAYER_FOR( F_Fab ),
+-
+-    NETNAMES_LAYER_INDEX( In1_Cu ), PAD_COPPER_LAYER_FOR( In1_Cu ), VIA_COPPER_LAYER_FOR( In1_Cu ),
+-    CLEARANCE_LAYER_FOR( In1_Cu ), POINT_LAYER_FOR( In1_Cu ), In1_Cu, ZONE_LAYER_FOR( In1_Cu ),
+-    NETNAMES_LAYER_INDEX( In2_Cu ), PAD_COPPER_LAYER_FOR( In2_Cu ), VIA_COPPER_LAYER_FOR( In2_Cu ),
+-    CLEARANCE_LAYER_FOR( In2_Cu ), POINT_LAYER_FOR( In2_Cu ), In2_Cu, ZONE_LAYER_FOR( In2_Cu ),
+-    NETNAMES_LAYER_INDEX( In3_Cu ), PAD_COPPER_LAYER_FOR( In3_Cu ), VIA_COPPER_LAYER_FOR( In3_Cu ),
+-    CLEARANCE_LAYER_FOR( In3_Cu ), POINT_LAYER_FOR( In3_Cu ), In3_Cu, ZONE_LAYER_FOR( In3_Cu ),
+-    NETNAMES_LAYER_INDEX( In4_Cu ), PAD_COPPER_LAYER_FOR( In4_Cu ), VIA_COPPER_LAYER_FOR( In4_Cu ),
+-    CLEARANCE_LAYER_FOR( In4_Cu ), POINT_LAYER_FOR( In4_Cu ), In4_Cu, ZONE_LAYER_FOR( In4_Cu ),
+-    NETNAMES_LAYER_INDEX( In5_Cu ), PAD_COPPER_LAYER_FOR( In5_Cu ), VIA_COPPER_LAYER_FOR( In5_Cu ),
+-    CLEARANCE_LAYER_FOR( In5_Cu ), POINT_LAYER_FOR( In5_Cu ), In5_Cu, ZONE_LAYER_FOR( In5_Cu ),
+-    NETNAMES_LAYER_INDEX( In6_Cu ), PAD_COPPER_LAYER_FOR( In6_Cu ), VIA_COPPER_LAYER_FOR( In6_Cu ),
+-    CLEARANCE_LAYER_FOR( In6_Cu ), POINT_LAYER_FOR( In6_Cu ), In6_Cu, ZONE_LAYER_FOR( In6_Cu ),
+-    NETNAMES_LAYER_INDEX( In7_Cu ), PAD_COPPER_LAYER_FOR( In7_Cu ), VIA_COPPER_LAYER_FOR( In7_Cu ),
+-    CLEARANCE_LAYER_FOR( In7_Cu ), POINT_LAYER_FOR( In7_Cu ), In7_Cu, ZONE_LAYER_FOR( In7_Cu ),
+-    NETNAMES_LAYER_INDEX( In8_Cu ), PAD_COPPER_LAYER_FOR( In8_Cu ), VIA_COPPER_LAYER_FOR( In8_Cu ),
+-    CLEARANCE_LAYER_FOR( In8_Cu ), POINT_LAYER_FOR( In8_Cu ), In8_Cu, ZONE_LAYER_FOR( In8_Cu ),
+-    NETNAMES_LAYER_INDEX( In9_Cu ), PAD_COPPER_LAYER_FOR( In9_Cu ), VIA_COPPER_LAYER_FOR( In9_Cu ),
+-    CLEARANCE_LAYER_FOR( In9_Cu ), POINT_LAYER_FOR( In9_Cu ), In9_Cu, ZONE_LAYER_FOR( In9_Cu ),
+-    NETNAMES_LAYER_INDEX( In10_Cu ), PAD_COPPER_LAYER_FOR( In10_Cu ), VIA_COPPER_LAYER_FOR( In10_Cu ),
+-    CLEARANCE_LAYER_FOR( In10_Cu ), POINT_LAYER_FOR( In10_Cu ), In10_Cu, ZONE_LAYER_FOR( In10_Cu ),
+-    NETNAMES_LAYER_INDEX( In11_Cu ), PAD_COPPER_LAYER_FOR( In11_Cu ), VIA_COPPER_LAYER_FOR( In11_Cu ),
+-    CLEARANCE_LAYER_FOR( In11_Cu ), POINT_LAYER_FOR( In11_Cu ), In11_Cu, ZONE_LAYER_FOR( In11_Cu ),
+-    NETNAMES_LAYER_INDEX( In12_Cu ), PAD_COPPER_LAYER_FOR( In12_Cu ), VIA_COPPER_LAYER_FOR( In12_Cu ),
+-    CLEARANCE_LAYER_FOR( In12_Cu ), POINT_LAYER_FOR( In12_Cu ), In12_Cu, ZONE_LAYER_FOR( In12_Cu ),
+-    NETNAMES_LAYER_INDEX( In13_Cu ), PAD_COPPER_LAYER_FOR( In13_Cu ), VIA_COPPER_LAYER_FOR( In13_Cu ),
+-    CLEARANCE_LAYER_FOR( In13_Cu ), POINT_LAYER_FOR( In13_Cu ), In13_Cu, ZONE_LAYER_FOR( In13_Cu ),
+-    NETNAMES_LAYER_INDEX( In14_Cu ), PAD_COPPER_LAYER_FOR( In14_Cu ), VIA_COPPER_LAYER_FOR( In14_Cu ),
+-    CLEARANCE_LAYER_FOR( In14_Cu ), POINT_LAYER_FOR( In14_Cu ), In14_Cu, ZONE_LAYER_FOR( In14_Cu ),
+-    NETNAMES_LAYER_INDEX( In15_Cu ), PAD_COPPER_LAYER_FOR( In15_Cu ), VIA_COPPER_LAYER_FOR( In15_Cu ),
+-    CLEARANCE_LAYER_FOR( In15_Cu ), POINT_LAYER_FOR( In15_Cu ), In15_Cu, ZONE_LAYER_FOR( In15_Cu ),
+-    NETNAMES_LAYER_INDEX( In16_Cu ), PAD_COPPER_LAYER_FOR( In16_Cu ), VIA_COPPER_LAYER_FOR( In16_Cu ),
+-    CLEARANCE_LAYER_FOR( In16_Cu ), POINT_LAYER_FOR( In16_Cu ), In16_Cu, ZONE_LAYER_FOR( In16_Cu ),
+-    NETNAMES_LAYER_INDEX( In17_Cu ), PAD_COPPER_LAYER_FOR( In17_Cu ), VIA_COPPER_LAYER_FOR( In17_Cu ),
+-    CLEARANCE_LAYER_FOR( In17_Cu ), POINT_LAYER_FOR( In17_Cu ), In17_Cu, ZONE_LAYER_FOR( In17_Cu ),
+-    NETNAMES_LAYER_INDEX( In18_Cu ), PAD_COPPER_LAYER_FOR( In18_Cu ), VIA_COPPER_LAYER_FOR( In18_Cu ),
+-    CLEARANCE_LAYER_FOR( In18_Cu ), POINT_LAYER_FOR( In18_Cu ), In18_Cu, ZONE_LAYER_FOR( In18_Cu ),
+-    NETNAMES_LAYER_INDEX( In19_Cu ), PAD_COPPER_LAYER_FOR( In19_Cu ), VIA_COPPER_LAYER_FOR( In19_Cu ),
+-    CLEARANCE_LAYER_FOR( In19_Cu ), POINT_LAYER_FOR( In19_Cu ), In19_Cu, ZONE_LAYER_FOR( In19_Cu ),
+-    NETNAMES_LAYER_INDEX( In20_Cu ), PAD_COPPER_LAYER_FOR( In20_Cu ), VIA_COPPER_LAYER_FOR( In20_Cu ),
+-    CLEARANCE_LAYER_FOR( In20_Cu ), POINT_LAYER_FOR( In20_Cu ), In20_Cu, ZONE_LAYER_FOR( In20_Cu ),
+-    NETNAMES_LAYER_INDEX( In21_Cu ), PAD_COPPER_LAYER_FOR( In21_Cu ), VIA_COPPER_LAYER_FOR( In21_Cu ),
+-    CLEARANCE_LAYER_FOR( In21_Cu ), POINT_LAYER_FOR( In21_Cu ), In21_Cu, ZONE_LAYER_FOR( In21_Cu ),
+-    NETNAMES_LAYER_INDEX( In22_Cu ), PAD_COPPER_LAYER_FOR( In22_Cu ), VIA_COPPER_LAYER_FOR( In22_Cu ),
+-    CLEARANCE_LAYER_FOR( In22_Cu ), POINT_LAYER_FOR( In22_Cu ), In22_Cu, ZONE_LAYER_FOR( In22_Cu ),
+-    NETNAMES_LAYER_INDEX( In23_Cu ), PAD_COPPER_LAYER_FOR( In23_Cu ), VIA_COPPER_LAYER_FOR( In23_Cu ),
+-    CLEARANCE_LAYER_FOR( In23_Cu ), POINT_LAYER_FOR( In23_Cu ), In23_Cu, ZONE_LAYER_FOR( In23_Cu ),
+-    NETNAMES_LAYER_INDEX( In24_Cu ), PAD_COPPER_LAYER_FOR( In24_Cu ), VIA_COPPER_LAYER_FOR( In24_Cu ),
+-    CLEARANCE_LAYER_FOR( In24_Cu ), POINT_LAYER_FOR( In24_Cu ), In24_Cu, ZONE_LAYER_FOR( In24_Cu ),
+-    NETNAMES_LAYER_INDEX( In25_Cu ), PAD_COPPER_LAYER_FOR( In25_Cu ), VIA_COPPER_LAYER_FOR( In25_Cu ),
+-    CLEARANCE_LAYER_FOR( In25_Cu ), POINT_LAYER_FOR( In25_Cu ), In25_Cu, ZONE_LAYER_FOR( In25_Cu ),
+-    NETNAMES_LAYER_INDEX( In26_Cu ), PAD_COPPER_LAYER_FOR( In26_Cu ), VIA_COPPER_LAYER_FOR( In26_Cu ),
+-    CLEARANCE_LAYER_FOR( In26_Cu ), POINT_LAYER_FOR( In26_Cu ), In26_Cu, ZONE_LAYER_FOR( In26_Cu ),
+-    NETNAMES_LAYER_INDEX( In27_Cu ), PAD_COPPER_LAYER_FOR( In27_Cu ), VIA_COPPER_LAYER_FOR( In27_Cu ),
+-    CLEARANCE_LAYER_FOR( In27_Cu ), POINT_LAYER_FOR( In27_Cu ), In27_Cu, ZONE_LAYER_FOR( In27_Cu ),
+-    NETNAMES_LAYER_INDEX( In28_Cu ), PAD_COPPER_LAYER_FOR( In28_Cu ), VIA_COPPER_LAYER_FOR( In28_Cu ),
+-    CLEARANCE_LAYER_FOR( In28_Cu ), POINT_LAYER_FOR( In28_Cu ), In28_Cu, ZONE_LAYER_FOR( In28_Cu ),
+-    NETNAMES_LAYER_INDEX( In29_Cu ), PAD_COPPER_LAYER_FOR( In29_Cu ), VIA_COPPER_LAYER_FOR( In29_Cu ),
+-    CLEARANCE_LAYER_FOR( In29_Cu ), POINT_LAYER_FOR( In29_Cu ), In29_Cu, ZONE_LAYER_FOR( In29_Cu ),
+-    NETNAMES_LAYER_INDEX( In30_Cu ), PAD_COPPER_LAYER_FOR( In30_Cu ), VIA_COPPER_LAYER_FOR( In30_Cu ),
+-    CLEARANCE_LAYER_FOR( In30_Cu ), POINT_LAYER_FOR( In30_Cu ), In30_Cu, ZONE_LAYER_FOR( In30_Cu ),
+-
+-    LAYER_PAD_BK_NETNAMES, NETNAMES_LAYER_INDEX( B_Cu ), PAD_COPPER_LAYER_FOR( B_Cu ), VIA_COPPER_LAYER_FOR( B_Cu ),
+-    CLEARANCE_LAYER_FOR( B_Cu ), POINT_LAYER_FOR( B_Cu ), B_Cu, ZONE_LAYER_FOR( B_Cu ), B_Mask,
+-    ZONE_LAYER_FOR( B_Mask ), B_SilkS, ZONE_LAYER_FOR( B_SilkS ), B_Paste, ZONE_LAYER_FOR( B_Paste ), B_Adhes,
+-    ZONE_LAYER_FOR( B_Adhes ), B_CrtYd, ZONE_LAYER_FOR( B_CrtYd ), B_Fab, ZONE_LAYER_FOR( B_Fab ),
+-
+-    LAYER_ROUTER_PREVIEW_SHADOW,
+-
+-    BITMAP_LAYER_FOR( Dwgs_User ), BITMAP_LAYER_FOR( Cmts_User ), BITMAP_LAYER_FOR( Eco1_User ),
+-    BITMAP_LAYER_FOR( Eco2_User ), BITMAP_LAYER_FOR( Edge_Cuts ), BITMAP_LAYER_FOR( Margin ),
+-
+-    BITMAP_LAYER_FOR( User_1 ), BITMAP_LAYER_FOR( User_2 ), BITMAP_LAYER_FOR( User_3 ), BITMAP_LAYER_FOR( User_4 ),
+-    BITMAP_LAYER_FOR( User_5 ), BITMAP_LAYER_FOR( User_6 ), BITMAP_LAYER_FOR( User_7 ), BITMAP_LAYER_FOR( User_8 ),
+-    BITMAP_LAYER_FOR( User_9 ), BITMAP_LAYER_FOR( User_10 ), BITMAP_LAYER_FOR( User_11 ), BITMAP_LAYER_FOR( User_12 ),
+-    BITMAP_LAYER_FOR( User_13 ), BITMAP_LAYER_FOR( User_14 ), BITMAP_LAYER_FOR( User_15 ), BITMAP_LAYER_FOR( User_16 ),
+-    BITMAP_LAYER_FOR( User_17 ), BITMAP_LAYER_FOR( User_18 ), BITMAP_LAYER_FOR( User_19 ), BITMAP_LAYER_FOR( User_20 ),
+-    BITMAP_LAYER_FOR( User_21 ), BITMAP_LAYER_FOR( User_22 ), BITMAP_LAYER_FOR( User_23 ), BITMAP_LAYER_FOR( User_24 ),
+-    BITMAP_LAYER_FOR( User_25 ), BITMAP_LAYER_FOR( User_26 ), BITMAP_LAYER_FOR( User_27 ), BITMAP_LAYER_FOR( User_28 ),
+-    BITMAP_LAYER_FOR( User_29 ), BITMAP_LAYER_FOR( User_30 ), BITMAP_LAYER_FOR( User_31 ), BITMAP_LAYER_FOR( User_32 ),
+-    BITMAP_LAYER_FOR( User_33 ), BITMAP_LAYER_FOR( User_34 ), BITMAP_LAYER_FOR( User_35 ), BITMAP_LAYER_FOR( User_36 ),
+-    BITMAP_LAYER_FOR( User_37 ), BITMAP_LAYER_FOR( User_38 ), BITMAP_LAYER_FOR( User_39 ), BITMAP_LAYER_FOR( User_40 ),
+-    BITMAP_LAYER_FOR( User_41 ), BITMAP_LAYER_FOR( User_42 ), BITMAP_LAYER_FOR( User_43 ), BITMAP_LAYER_FOR( User_44 ),
+-    BITMAP_LAYER_FOR( User_45 ),
+-
+-    BITMAP_LAYER_FOR( F_Cu ), BITMAP_LAYER_FOR( F_Mask ), BITMAP_LAYER_FOR( F_SilkS ), BITMAP_LAYER_FOR( F_Paste ),
+-    BITMAP_LAYER_FOR( F_Adhes ), BITMAP_LAYER_FOR( F_CrtYd ), BITMAP_LAYER_FOR( F_Fab ),
+-
+-    BITMAP_LAYER_FOR( In1_Cu ), BITMAP_LAYER_FOR( In2_Cu ), BITMAP_LAYER_FOR( In3_Cu ), BITMAP_LAYER_FOR( In4_Cu ),
+-    BITMAP_LAYER_FOR( In5_Cu ), BITMAP_LAYER_FOR( In6_Cu ), BITMAP_LAYER_FOR( In7_Cu ), BITMAP_LAYER_FOR( In8_Cu ),
+-    BITMAP_LAYER_FOR( In9_Cu ), BITMAP_LAYER_FOR( In10_Cu ), BITMAP_LAYER_FOR( In11_Cu ), BITMAP_LAYER_FOR( In12_Cu ),
+-    BITMAP_LAYER_FOR( In13_Cu ), BITMAP_LAYER_FOR( In14_Cu ), BITMAP_LAYER_FOR( In15_Cu ), BITMAP_LAYER_FOR( In16_Cu ),
+-    BITMAP_LAYER_FOR( In17_Cu ), BITMAP_LAYER_FOR( In18_Cu ), BITMAP_LAYER_FOR( In19_Cu ), BITMAP_LAYER_FOR( In20_Cu ),
+-    BITMAP_LAYER_FOR( In21_Cu ), BITMAP_LAYER_FOR( In22_Cu ), BITMAP_LAYER_FOR( In23_Cu ), BITMAP_LAYER_FOR( In24_Cu ),
+-    BITMAP_LAYER_FOR( In25_Cu ), BITMAP_LAYER_FOR( In26_Cu ), BITMAP_LAYER_FOR( In27_Cu ), BITMAP_LAYER_FOR( In28_Cu ),
+-    BITMAP_LAYER_FOR( In29_Cu ), BITMAP_LAYER_FOR( In30_Cu ),
+-
+-    BITMAP_LAYER_FOR( B_Cu ), BITMAP_LAYER_FOR( B_Mask ), BITMAP_LAYER_FOR( B_SilkS ), BITMAP_LAYER_FOR( B_Paste ),
+-    BITMAP_LAYER_FOR( B_Adhes ), BITMAP_LAYER_FOR( B_CrtYd ), BITMAP_LAYER_FOR( B_Fab ),
+-
+-    LAYER_BOARD_OUTLINE_AREA,
+-
+-    LAYER_DRAWINGSHEET
+-};
+-
+-
+ PCB_DRAW_PANEL_GAL::PCB_DRAW_PANEL_GAL( wxWindow* aParentWindow, wxWindowID aWindowId,
+                                         const wxPoint& aPosition, const wxSize& aSize,
+                                         KIGFX::GAL_DISPLAY_OPTIONS& aOptions, GAL_TYPE aGalType ) :
+@@ -639,73 +469,6 @@ void PCB_DRAW_PANEL_GAL::SyncLayersVisibility( const BOARD* aBoard )
+ }
+ 
+ 
+-void PCB_DRAW_PANEL_GAL::SyncLayersVisibility( KIGFX::VIEW& aView, const BOARD* aBoard, PCB_LAYER_ID aActiveLayer )
+-{
+-    // Load layer & elements visibility settings
+-    for( int i = 0; i < PCB_LAYER_ID_COUNT; ++i )
+-        aView.SetLayerVisible( i, aBoard->IsLayerVisible( PCB_LAYER_ID( i ) ) );
+-
+-    for( GAL_LAYER_ID i = GAL_LAYER_ID_START; i < GAL_LAYER_ID_END; ++i )
+-        aView.SetLayerVisible( i, aBoard->IsElementVisible( i ) );
+-
+-    // Via layers controlled by dependencies
+-    aView.SetLayerVisible( LAYER_VIA_MICROVIA, true );
+-    aView.SetLayerVisible( LAYER_VIA_BLIND, true );
+-    aView.SetLayerVisible( LAYER_VIA_BURIED, true );
+-    aView.SetLayerVisible( LAYER_VIA_THROUGH, true );
+-
+-    // Always enable netname layers, as their visibility is controlled by layer dependencies
+-    for( int i = NETNAMES_LAYER_ID_START; i < NETNAMES_LAYER_ID_END; ++i )
+-        aView.SetLayerVisible( i, true );
+-
+-    for( int i = LAYER_ZONE_START; i < LAYER_ZONE_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    for( int i = LAYER_PAD_COPPER_START; i < LAYER_PAD_COPPER_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    for( int i = LAYER_VIA_COPPER_START; i < LAYER_VIA_COPPER_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    // Holes draw their drill map symbols here. Whether anything appears is governed by the
+-    // documentation layer these depend on, not by this flag
+-    for( int i = LAYER_DRILL_SYMBOL_START; i < LAYER_DRILL_SYMBOL_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    // Clearance outlines show for the copper layer being edited alone. Every caller that applies a
+-    // board's visibility has to leave that one on, or a canvas switch or a layer preset drops the
+-    // outlines until the active layer next changes.
+-    for( int i = LAYER_CLEARANCE_START; i < LAYER_CLEARANCE_END; i++ )
+-        aView.SetLayerVisible( i, false );
+-
+-    if( IsCopperLayer( aActiveLayer ) )
+-        aView.SetLayerVisible( CLEARANCE_LAYER_FOR( aActiveLayer ), true );
+-
+-    for( int i = LAYER_POINT_START; i < LAYER_POINT_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    for( int i = LAYER_BITMAP_START; i < LAYER_BITMAP_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    for( int i = LAYER_UI_START; i < LAYER_UI_END; i++ )
+-        aView.SetLayerVisible( i, true );
+-
+-    // Enable some layers that are GAL specific
+-    aView.SetLayerVisible( LAYER_PAD_PLATEDHOLES, true );
+-    aView.SetLayerVisible( LAYER_NON_PLATEDHOLES, true );
+-    aView.SetLayerVisible( LAYER_PAD_HOLEWALLS, true );
+-    aView.SetLayerVisible( LAYER_VIA_HOLES, true );
+-    aView.SetLayerVisible( LAYER_VIA_HOLEWALLS, true );
+-    aView.SetLayerVisible( LAYER_GP_OVERLAY, true );
+-    aView.SetLayerVisible( LAYER_SELECT_OVERLAY, true );
+-    aView.SetLayerVisible( LAYER_RATSNEST, true );
+-    aView.SetLayerVisible( LAYER_MARKER_SHADOWS, true );
+-    aView.SetLayerVisible( LAYER_DRC_HIGHLIGHTED, true );
+-    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_SHADOW, true );
+-    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_COLLISION, true );
+-}
+-
+-
+ void PCB_DRAW_PANEL_GAL::GetMsgPanelInfo( EDA_DRAW_FRAME* aFrame,
+                                           std::vector<MSG_PANEL_ITEM>& aList )
+ {
+@@ -768,87 +531,6 @@ void PCB_DRAW_PANEL_GAL::OnShow()
+ }
+ 
+ 
+-void ApplyPcbGalLayerOrder( KIGFX::VIEW* aView )
+-{
+-    for( int i = 0; (unsigned) i < sizeof( GAL_LAYER_ORDER ) / sizeof( int ); ++i )
+-    {
+-        int layer = GAL_LAYER_ORDER[i];
+-        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
+-
+-        // MW: Gross hack to make SetTopLayer bring the correct bitmap layer to
+-        // the top of the other bitmaps, but still below all the other layers
+-        if( layer >= LAYER_BITMAP_START && layer < LAYER_BITMAP_END )
+-            aView->SetLayerOrder( layer, i - KIGFX::VIEW::TOP_LAYER_MODIFIER, false );
+-        else
+-            aView->SetLayerOrder( layer, i, false );
+-    }
+-
+-    // Drill symbol layers are not listed in the table above. Each one draws with the
+-    // documentation layer whose map owns it
+-    for( int i = 0; i < PCB_LAYER_ID_COUNT; ++i )
+-    {
+-        const PCB_LAYER_ID boardLayer = static_cast<PCB_LAYER_ID>( i );
+-
+-        aView->SetLayerOrder( DRILL_SYMBOL_LAYER_FOR( boardLayer ),
+-                              aView->GetLayerOrder( boardLayer ), false );
+-    }
+-
+-    aView->SortOrderedLayers();
+-}
+-
+-
+-void ApplyPcbGalLayerDeps( KIGFX::VIEW* aView )
+-{
+-    for( int layer : GAL_LAYER_ORDER )
+-    {
+-        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
+-
+-        if( IsCopperLayer( layer ) )
+-        {
+-            aView->SetRequired( ZONE_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( PAD_COPPER_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( VIA_COPPER_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( CLEARANCE_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( POINT_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( BITMAP_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( GetNetnameLayer( layer ), layer );
+-            aView->SetRequired( DRILL_SYMBOL_LAYER_FOR( layer ), layer );
+-        }
+-        else if( IsNonCopperLayer( layer ) )
+-        {
+-            aView->SetRequired( POINT_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( ZONE_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( BITMAP_LAYER_FOR( layer ), layer );
+-            aView->SetRequired( DRILL_SYMBOL_LAYER_FOR( layer ), layer );
+-        }
+-        else if( IsNetnameLayer( layer ) )
+-        {
+-            aView->SetLayerDisplayOnly( layer );
+-        }
+-    }
+-
+-    aView->SetRequired( LAYER_PAD_NETNAMES, LAYER_PADS );
+-
+-    // The anchor is sized from the zoom at draw time, so a cached copy scales with the view
+-    aView->SetLayerTarget( LAYER_ANCHOR, KIGFX::TARGET_NONCACHED );
+-    aView->SetLayerDisplayOnly( LAYER_ANCHOR );
+-
+-    // Holes can be independent of their host objects (cf: printing drill marks)
+-    aView->SetRequired( LAYER_VIA_HOLES, LAYER_VIAS );
+-    aView->SetRequired( LAYER_VIA_HOLEWALLS, LAYER_VIAS );
+-    aView->SetRequired( LAYER_PAD_PLATEDHOLES, LAYER_PADS );
+-    aView->SetRequired( LAYER_PAD_HOLEWALLS, LAYER_PADS );
+-    aView->SetRequired( LAYER_NON_PLATEDHOLES, LAYER_PADS );
+-
+-    // Via visibility
+-    aView->SetRequired( LAYER_VIA_MICROVIA, LAYER_VIAS );
+-    aView->SetRequired( LAYER_VIA_BLIND, LAYER_VIAS );
+-    aView->SetRequired( LAYER_VIA_BURIED, LAYER_VIAS );
+-    aView->SetRequired( LAYER_VIA_THROUGH, LAYER_VIAS );
+-    aView->SetRequired( LAYER_VIA_NETNAMES, LAYER_VIAS );
+-}
+-
+-
+ void PCB_DRAW_PANEL_GAL::setDefaultLayerOrder()
+ {
+     ApplyPcbGalLayerOrder( m_view );
+@@ -915,7 +597,7 @@ void PCB_DRAW_PANEL_GAL::setDefaultLayerDeps()
+     for( int i = LAYER_DRILL_SYMBOL_START; i < LAYER_DRILL_SYMBOL_END; ++i )
+         m_view->SetLayerTarget( i, KIGFX::TARGET_NONCACHED );
+ 
+-    for( int layer : GAL_LAYER_ORDER )
++    for( int layer : PcbGalLayerOrder() )
+     {
+         if( IsCopperLayer( layer ) || IsNonCopperLayer( layer ) )
+             m_view->SetLayerTarget( BITMAP_LAYER_FOR( layer ), bitmapTarget );
+diff --git a/pcbnew/pcb_draw_panel_gal.h b/pcbnew/pcb_draw_panel_gal.h
+index 6c2a9713517f1b32b0880a8e6bbd44e821c3e185..3db39a320591f795a16f743ef8bec63566525fbb 100644
+--- a/pcbnew/pcb_draw_panel_gal.h
++++ b/pcbnew/pcb_draw_panel_gal.h
+@@ -27,6 +27,8 @@
+ #include <layer_ids.h>
+ #include <pcb_view.h>
+ 
++#include <span>
++
+ class DS_PROXY_VIEW_ITEM;
+ class RATSNEST_VIEW_ITEM;
+ class CONNECTIVITY_DATA;
+@@ -40,6 +42,9 @@ void ApplyPcbGalLayerOrder( KIGFX::VIEW* aView );
+ /// visibility on any view, and keep the zoom-sized footprint anchor uncached.
+ void ApplyPcbGalLayerDeps( KIGFX::VIEW* aView );
+ 
++/// The view layers in pcbnew's canonical GAL order, top first.
++std::span<const int> PcbGalLayerOrder();
++
+ class PCB_DRAW_PANEL_GAL : public EDA_DRAW_PANEL_GAL
+ {
+ public:
+diff --git a/pcbnew/pcb_view_layers.cpp b/pcbnew/pcb_view_layers.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..43be3d8470f15cb5203ca8c863dc8a802917b614
+--- /dev/null
++++ b/pcbnew/pcb_view_layers.cpp
+@@ -0,0 +1,356 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2014-2017 CERN
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ * @author Maciej Suminski <maciej.suminski@cern.ch>
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// pcbnew's GAL layer order and layer dependencies, and the board-to-view layer visibility
++// sync. Kept apart from the wx canvas (pcb_draw_panel_gal.cpp) so views without a
++// PCB_DRAW_PANEL_GAL, such as offscreen and headless ones, can use them without linking it.
++
++#include "pcb_draw_panel_gal.h"
++
++#include <board.h>
++#include <layer_ids.h>
++#include <view/view.h>
++
++#include <span>
++
++
++const int GAL_LAYER_ORDER[] = {
++    LAYER_UI_START + 9, LAYER_UI_START + 8, LAYER_UI_START + 7, LAYER_UI_START + 6, LAYER_UI_START + 5,
++    LAYER_UI_START + 4, LAYER_UI_START + 3, LAYER_UI_START + 2, LAYER_UI_START + 1, LAYER_UI_START,
++
++    LAYER_GP_OVERLAY, LAYER_ROUTER_PREVIEW_COLLISION, LAYER_SELECT_OVERLAY, LAYER_CONFLICTS_SHADOW,
++
++    LAYER_DRC_HIGHLIGHTED, LAYER_DRC_ERROR, LAYER_DRC_WARNING, LAYER_DRC_EXCLUSION, LAYER_MARKER_SHADOWS,
++
++    LAYER_PAD_NETNAMES, LAYER_VIA_NETNAMES,
++
++    Dwgs_User, ZONE_LAYER_FOR( Dwgs_User ),
++    POINT_LAYER_FOR( Dwgs_User ), Cmts_User, ZONE_LAYER_FOR( Cmts_User ), POINT_LAYER_FOR( Cmts_User ), Eco1_User,
++    ZONE_LAYER_FOR( Eco1_User ), POINT_LAYER_FOR( Eco1_User ), Eco2_User, ZONE_LAYER_FOR( Eco2_User ),
++    POINT_LAYER_FOR( Eco2_User ), Edge_Cuts, ZONE_LAYER_FOR( Edge_Cuts ), POINT_LAYER_FOR( Edge_Cuts ), Margin,
++    ZONE_LAYER_FOR( Margin ), POINT_LAYER_FOR( Margin ),
++
++    User_1, ZONE_LAYER_FOR( User_1 ), POINT_LAYER_FOR( User_1 ), User_2, ZONE_LAYER_FOR( User_2 ),
++    POINT_LAYER_FOR( User_2 ), User_3, ZONE_LAYER_FOR( User_3 ), POINT_LAYER_FOR( User_3 ), User_4,
++    ZONE_LAYER_FOR( User_4 ), POINT_LAYER_FOR( User_4 ), User_5, ZONE_LAYER_FOR( User_5 ), POINT_LAYER_FOR( User_5 ),
++    User_6, ZONE_LAYER_FOR( User_6 ), POINT_LAYER_FOR( User_6 ), User_7, ZONE_LAYER_FOR( User_7 ),
++    POINT_LAYER_FOR( User_7 ), User_8, ZONE_LAYER_FOR( User_8 ), POINT_LAYER_FOR( User_8 ), User_9,
++    ZONE_LAYER_FOR( User_9 ), POINT_LAYER_FOR( User_9 ), User_10, ZONE_LAYER_FOR( User_10 ), POINT_LAYER_FOR( User_10 ),
++    User_11, ZONE_LAYER_FOR( User_11 ), POINT_LAYER_FOR( User_11 ), User_12, ZONE_LAYER_FOR( User_12 ),
++    POINT_LAYER_FOR( User_12 ), User_13, ZONE_LAYER_FOR( User_13 ), POINT_LAYER_FOR( User_13 ), User_14,
++    ZONE_LAYER_FOR( User_14 ), POINT_LAYER_FOR( User_14 ), User_15, ZONE_LAYER_FOR( User_15 ),
++    POINT_LAYER_FOR( User_15 ), User_16, ZONE_LAYER_FOR( User_16 ), POINT_LAYER_FOR( User_16 ), User_17,
++    ZONE_LAYER_FOR( User_17 ), POINT_LAYER_FOR( User_17 ), User_18, ZONE_LAYER_FOR( User_18 ),
++    POINT_LAYER_FOR( User_18 ), User_19, ZONE_LAYER_FOR( User_19 ), POINT_LAYER_FOR( User_19 ), User_20,
++    ZONE_LAYER_FOR( User_20 ), POINT_LAYER_FOR( User_20 ), User_21, ZONE_LAYER_FOR( User_21 ),
++    POINT_LAYER_FOR( User_21 ), User_22, ZONE_LAYER_FOR( User_22 ), POINT_LAYER_FOR( User_22 ), User_23,
++    ZONE_LAYER_FOR( User_23 ), POINT_LAYER_FOR( User_23 ), User_24, ZONE_LAYER_FOR( User_24 ),
++    POINT_LAYER_FOR( User_24 ), User_25, ZONE_LAYER_FOR( User_25 ), POINT_LAYER_FOR( User_25 ), User_26,
++    ZONE_LAYER_FOR( User_26 ), POINT_LAYER_FOR( User_26 ), User_27, ZONE_LAYER_FOR( User_27 ),
++    POINT_LAYER_FOR( User_27 ), User_28, ZONE_LAYER_FOR( User_28 ), POINT_LAYER_FOR( User_28 ), User_29,
++    ZONE_LAYER_FOR( User_29 ), POINT_LAYER_FOR( User_29 ), User_30, ZONE_LAYER_FOR( User_30 ),
++    POINT_LAYER_FOR( User_30 ), User_31, ZONE_LAYER_FOR( User_31 ), POINT_LAYER_FOR( User_31 ), User_32,
++    ZONE_LAYER_FOR( User_32 ), POINT_LAYER_FOR( User_32 ), User_33, ZONE_LAYER_FOR( User_33 ),
++    POINT_LAYER_FOR( User_33 ), User_34, ZONE_LAYER_FOR( User_34 ), POINT_LAYER_FOR( User_34 ), User_35,
++    ZONE_LAYER_FOR( User_35 ), POINT_LAYER_FOR( User_35 ), User_36, ZONE_LAYER_FOR( User_36 ),
++    POINT_LAYER_FOR( User_36 ), User_37, ZONE_LAYER_FOR( User_37 ), POINT_LAYER_FOR( User_37 ), User_38,
++    ZONE_LAYER_FOR( User_38 ), POINT_LAYER_FOR( User_38 ), User_39, ZONE_LAYER_FOR( User_39 ),
++    POINT_LAYER_FOR( User_39 ), User_40, ZONE_LAYER_FOR( User_40 ), POINT_LAYER_FOR( User_40 ), User_41,
++    ZONE_LAYER_FOR( User_41 ), POINT_LAYER_FOR( User_41 ), User_42, ZONE_LAYER_FOR( User_42 ),
++    POINT_LAYER_FOR( User_42 ), User_43, ZONE_LAYER_FOR( User_43 ), POINT_LAYER_FOR( User_43 ), User_44,
++    ZONE_LAYER_FOR( User_44 ), POINT_LAYER_FOR( User_44 ), User_45, ZONE_LAYER_FOR( User_45 ),
++    POINT_LAYER_FOR( User_45 ),
++
++    POINT_LAYER_FOR( F_Cu ),
++
++    LAYER_FP_TEXT, LAYER_FP_REFERENCES, LAYER_FP_VALUES,
++
++    LAYER_SUBGRIDS,
++
++    LAYER_RATSNEST, LAYER_ANCHOR, LAYER_POINTS, LAYER_VIA_STITCHING, LAYER_LOCKED_ITEM_SHADOW, LAYER_CONSTRAINT_SHADOW,
++    LAYER_VIA_HOLES, LAYER_VIA_HOLEWALLS,
++    LAYER_PAD_PLATEDHOLES, LAYER_PAD_HOLEWALLS, LAYER_NON_PLATEDHOLES, LAYER_VIA_THROUGH, LAYER_VIA_BLIND,
++    LAYER_VIA_BURIED, LAYER_VIA_MICROVIA,
++
++    LAYER_PAD_FR_NETNAMES, NETNAMES_LAYER_INDEX( F_Cu ), PAD_COPPER_LAYER_FOR( F_Cu ), VIA_COPPER_LAYER_FOR( F_Cu ),
++    CLEARANCE_LAYER_FOR( F_Cu ),
++    // POINT_LAYER_FOR( F_Cu ),
++    F_Cu, ZONE_LAYER_FOR( F_Cu ), F_Mask, ZONE_LAYER_FOR( F_Mask ), F_SilkS, ZONE_LAYER_FOR( F_SilkS ), F_Paste,
++    ZONE_LAYER_FOR( F_Paste ), F_Adhes, ZONE_LAYER_FOR( F_Adhes ), F_CrtYd, ZONE_LAYER_FOR( F_CrtYd ), F_Fab,
++    ZONE_LAYER_FOR( F_Fab ),
++
++    NETNAMES_LAYER_INDEX( In1_Cu ), PAD_COPPER_LAYER_FOR( In1_Cu ), VIA_COPPER_LAYER_FOR( In1_Cu ),
++    CLEARANCE_LAYER_FOR( In1_Cu ), POINT_LAYER_FOR( In1_Cu ), In1_Cu, ZONE_LAYER_FOR( In1_Cu ),
++    NETNAMES_LAYER_INDEX( In2_Cu ), PAD_COPPER_LAYER_FOR( In2_Cu ), VIA_COPPER_LAYER_FOR( In2_Cu ),
++    CLEARANCE_LAYER_FOR( In2_Cu ), POINT_LAYER_FOR( In2_Cu ), In2_Cu, ZONE_LAYER_FOR( In2_Cu ),
++    NETNAMES_LAYER_INDEX( In3_Cu ), PAD_COPPER_LAYER_FOR( In3_Cu ), VIA_COPPER_LAYER_FOR( In3_Cu ),
++    CLEARANCE_LAYER_FOR( In3_Cu ), POINT_LAYER_FOR( In3_Cu ), In3_Cu, ZONE_LAYER_FOR( In3_Cu ),
++    NETNAMES_LAYER_INDEX( In4_Cu ), PAD_COPPER_LAYER_FOR( In4_Cu ), VIA_COPPER_LAYER_FOR( In4_Cu ),
++    CLEARANCE_LAYER_FOR( In4_Cu ), POINT_LAYER_FOR( In4_Cu ), In4_Cu, ZONE_LAYER_FOR( In4_Cu ),
++    NETNAMES_LAYER_INDEX( In5_Cu ), PAD_COPPER_LAYER_FOR( In5_Cu ), VIA_COPPER_LAYER_FOR( In5_Cu ),
++    CLEARANCE_LAYER_FOR( In5_Cu ), POINT_LAYER_FOR( In5_Cu ), In5_Cu, ZONE_LAYER_FOR( In5_Cu ),
++    NETNAMES_LAYER_INDEX( In6_Cu ), PAD_COPPER_LAYER_FOR( In6_Cu ), VIA_COPPER_LAYER_FOR( In6_Cu ),
++    CLEARANCE_LAYER_FOR( In6_Cu ), POINT_LAYER_FOR( In6_Cu ), In6_Cu, ZONE_LAYER_FOR( In6_Cu ),
++    NETNAMES_LAYER_INDEX( In7_Cu ), PAD_COPPER_LAYER_FOR( In7_Cu ), VIA_COPPER_LAYER_FOR( In7_Cu ),
++    CLEARANCE_LAYER_FOR( In7_Cu ), POINT_LAYER_FOR( In7_Cu ), In7_Cu, ZONE_LAYER_FOR( In7_Cu ),
++    NETNAMES_LAYER_INDEX( In8_Cu ), PAD_COPPER_LAYER_FOR( In8_Cu ), VIA_COPPER_LAYER_FOR( In8_Cu ),
++    CLEARANCE_LAYER_FOR( In8_Cu ), POINT_LAYER_FOR( In8_Cu ), In8_Cu, ZONE_LAYER_FOR( In8_Cu ),
++    NETNAMES_LAYER_INDEX( In9_Cu ), PAD_COPPER_LAYER_FOR( In9_Cu ), VIA_COPPER_LAYER_FOR( In9_Cu ),
++    CLEARANCE_LAYER_FOR( In9_Cu ), POINT_LAYER_FOR( In9_Cu ), In9_Cu, ZONE_LAYER_FOR( In9_Cu ),
++    NETNAMES_LAYER_INDEX( In10_Cu ), PAD_COPPER_LAYER_FOR( In10_Cu ), VIA_COPPER_LAYER_FOR( In10_Cu ),
++    CLEARANCE_LAYER_FOR( In10_Cu ), POINT_LAYER_FOR( In10_Cu ), In10_Cu, ZONE_LAYER_FOR( In10_Cu ),
++    NETNAMES_LAYER_INDEX( In11_Cu ), PAD_COPPER_LAYER_FOR( In11_Cu ), VIA_COPPER_LAYER_FOR( In11_Cu ),
++    CLEARANCE_LAYER_FOR( In11_Cu ), POINT_LAYER_FOR( In11_Cu ), In11_Cu, ZONE_LAYER_FOR( In11_Cu ),
++    NETNAMES_LAYER_INDEX( In12_Cu ), PAD_COPPER_LAYER_FOR( In12_Cu ), VIA_COPPER_LAYER_FOR( In12_Cu ),
++    CLEARANCE_LAYER_FOR( In12_Cu ), POINT_LAYER_FOR( In12_Cu ), In12_Cu, ZONE_LAYER_FOR( In12_Cu ),
++    NETNAMES_LAYER_INDEX( In13_Cu ), PAD_COPPER_LAYER_FOR( In13_Cu ), VIA_COPPER_LAYER_FOR( In13_Cu ),
++    CLEARANCE_LAYER_FOR( In13_Cu ), POINT_LAYER_FOR( In13_Cu ), In13_Cu, ZONE_LAYER_FOR( In13_Cu ),
++    NETNAMES_LAYER_INDEX( In14_Cu ), PAD_COPPER_LAYER_FOR( In14_Cu ), VIA_COPPER_LAYER_FOR( In14_Cu ),
++    CLEARANCE_LAYER_FOR( In14_Cu ), POINT_LAYER_FOR( In14_Cu ), In14_Cu, ZONE_LAYER_FOR( In14_Cu ),
++    NETNAMES_LAYER_INDEX( In15_Cu ), PAD_COPPER_LAYER_FOR( In15_Cu ), VIA_COPPER_LAYER_FOR( In15_Cu ),
++    CLEARANCE_LAYER_FOR( In15_Cu ), POINT_LAYER_FOR( In15_Cu ), In15_Cu, ZONE_LAYER_FOR( In15_Cu ),
++    NETNAMES_LAYER_INDEX( In16_Cu ), PAD_COPPER_LAYER_FOR( In16_Cu ), VIA_COPPER_LAYER_FOR( In16_Cu ),
++    CLEARANCE_LAYER_FOR( In16_Cu ), POINT_LAYER_FOR( In16_Cu ), In16_Cu, ZONE_LAYER_FOR( In16_Cu ),
++    NETNAMES_LAYER_INDEX( In17_Cu ), PAD_COPPER_LAYER_FOR( In17_Cu ), VIA_COPPER_LAYER_FOR( In17_Cu ),
++    CLEARANCE_LAYER_FOR( In17_Cu ), POINT_LAYER_FOR( In17_Cu ), In17_Cu, ZONE_LAYER_FOR( In17_Cu ),
++    NETNAMES_LAYER_INDEX( In18_Cu ), PAD_COPPER_LAYER_FOR( In18_Cu ), VIA_COPPER_LAYER_FOR( In18_Cu ),
++    CLEARANCE_LAYER_FOR( In18_Cu ), POINT_LAYER_FOR( In18_Cu ), In18_Cu, ZONE_LAYER_FOR( In18_Cu ),
++    NETNAMES_LAYER_INDEX( In19_Cu ), PAD_COPPER_LAYER_FOR( In19_Cu ), VIA_COPPER_LAYER_FOR( In19_Cu ),
++    CLEARANCE_LAYER_FOR( In19_Cu ), POINT_LAYER_FOR( In19_Cu ), In19_Cu, ZONE_LAYER_FOR( In19_Cu ),
++    NETNAMES_LAYER_INDEX( In20_Cu ), PAD_COPPER_LAYER_FOR( In20_Cu ), VIA_COPPER_LAYER_FOR( In20_Cu ),
++    CLEARANCE_LAYER_FOR( In20_Cu ), POINT_LAYER_FOR( In20_Cu ), In20_Cu, ZONE_LAYER_FOR( In20_Cu ),
++    NETNAMES_LAYER_INDEX( In21_Cu ), PAD_COPPER_LAYER_FOR( In21_Cu ), VIA_COPPER_LAYER_FOR( In21_Cu ),
++    CLEARANCE_LAYER_FOR( In21_Cu ), POINT_LAYER_FOR( In21_Cu ), In21_Cu, ZONE_LAYER_FOR( In21_Cu ),
++    NETNAMES_LAYER_INDEX( In22_Cu ), PAD_COPPER_LAYER_FOR( In22_Cu ), VIA_COPPER_LAYER_FOR( In22_Cu ),
++    CLEARANCE_LAYER_FOR( In22_Cu ), POINT_LAYER_FOR( In22_Cu ), In22_Cu, ZONE_LAYER_FOR( In22_Cu ),
++    NETNAMES_LAYER_INDEX( In23_Cu ), PAD_COPPER_LAYER_FOR( In23_Cu ), VIA_COPPER_LAYER_FOR( In23_Cu ),
++    CLEARANCE_LAYER_FOR( In23_Cu ), POINT_LAYER_FOR( In23_Cu ), In23_Cu, ZONE_LAYER_FOR( In23_Cu ),
++    NETNAMES_LAYER_INDEX( In24_Cu ), PAD_COPPER_LAYER_FOR( In24_Cu ), VIA_COPPER_LAYER_FOR( In24_Cu ),
++    CLEARANCE_LAYER_FOR( In24_Cu ), POINT_LAYER_FOR( In24_Cu ), In24_Cu, ZONE_LAYER_FOR( In24_Cu ),
++    NETNAMES_LAYER_INDEX( In25_Cu ), PAD_COPPER_LAYER_FOR( In25_Cu ), VIA_COPPER_LAYER_FOR( In25_Cu ),
++    CLEARANCE_LAYER_FOR( In25_Cu ), POINT_LAYER_FOR( In25_Cu ), In25_Cu, ZONE_LAYER_FOR( In25_Cu ),
++    NETNAMES_LAYER_INDEX( In26_Cu ), PAD_COPPER_LAYER_FOR( In26_Cu ), VIA_COPPER_LAYER_FOR( In26_Cu ),
++    CLEARANCE_LAYER_FOR( In26_Cu ), POINT_LAYER_FOR( In26_Cu ), In26_Cu, ZONE_LAYER_FOR( In26_Cu ),
++    NETNAMES_LAYER_INDEX( In27_Cu ), PAD_COPPER_LAYER_FOR( In27_Cu ), VIA_COPPER_LAYER_FOR( In27_Cu ),
++    CLEARANCE_LAYER_FOR( In27_Cu ), POINT_LAYER_FOR( In27_Cu ), In27_Cu, ZONE_LAYER_FOR( In27_Cu ),
++    NETNAMES_LAYER_INDEX( In28_Cu ), PAD_COPPER_LAYER_FOR( In28_Cu ), VIA_COPPER_LAYER_FOR( In28_Cu ),
++    CLEARANCE_LAYER_FOR( In28_Cu ), POINT_LAYER_FOR( In28_Cu ), In28_Cu, ZONE_LAYER_FOR( In28_Cu ),
++    NETNAMES_LAYER_INDEX( In29_Cu ), PAD_COPPER_LAYER_FOR( In29_Cu ), VIA_COPPER_LAYER_FOR( In29_Cu ),
++    CLEARANCE_LAYER_FOR( In29_Cu ), POINT_LAYER_FOR( In29_Cu ), In29_Cu, ZONE_LAYER_FOR( In29_Cu ),
++    NETNAMES_LAYER_INDEX( In30_Cu ), PAD_COPPER_LAYER_FOR( In30_Cu ), VIA_COPPER_LAYER_FOR( In30_Cu ),
++    CLEARANCE_LAYER_FOR( In30_Cu ), POINT_LAYER_FOR( In30_Cu ), In30_Cu, ZONE_LAYER_FOR( In30_Cu ),
++
++    LAYER_PAD_BK_NETNAMES, NETNAMES_LAYER_INDEX( B_Cu ), PAD_COPPER_LAYER_FOR( B_Cu ), VIA_COPPER_LAYER_FOR( B_Cu ),
++    CLEARANCE_LAYER_FOR( B_Cu ), POINT_LAYER_FOR( B_Cu ), B_Cu, ZONE_LAYER_FOR( B_Cu ), B_Mask,
++    ZONE_LAYER_FOR( B_Mask ), B_SilkS, ZONE_LAYER_FOR( B_SilkS ), B_Paste, ZONE_LAYER_FOR( B_Paste ), B_Adhes,
++    ZONE_LAYER_FOR( B_Adhes ), B_CrtYd, ZONE_LAYER_FOR( B_CrtYd ), B_Fab, ZONE_LAYER_FOR( B_Fab ),
++
++    LAYER_ROUTER_PREVIEW_SHADOW,
++
++    BITMAP_LAYER_FOR( Dwgs_User ), BITMAP_LAYER_FOR( Cmts_User ), BITMAP_LAYER_FOR( Eco1_User ),
++    BITMAP_LAYER_FOR( Eco2_User ), BITMAP_LAYER_FOR( Edge_Cuts ), BITMAP_LAYER_FOR( Margin ),
++
++    BITMAP_LAYER_FOR( User_1 ), BITMAP_LAYER_FOR( User_2 ), BITMAP_LAYER_FOR( User_3 ), BITMAP_LAYER_FOR( User_4 ),
++    BITMAP_LAYER_FOR( User_5 ), BITMAP_LAYER_FOR( User_6 ), BITMAP_LAYER_FOR( User_7 ), BITMAP_LAYER_FOR( User_8 ),
++    BITMAP_LAYER_FOR( User_9 ), BITMAP_LAYER_FOR( User_10 ), BITMAP_LAYER_FOR( User_11 ), BITMAP_LAYER_FOR( User_12 ),
++    BITMAP_LAYER_FOR( User_13 ), BITMAP_LAYER_FOR( User_14 ), BITMAP_LAYER_FOR( User_15 ), BITMAP_LAYER_FOR( User_16 ),
++    BITMAP_LAYER_FOR( User_17 ), BITMAP_LAYER_FOR( User_18 ), BITMAP_LAYER_FOR( User_19 ), BITMAP_LAYER_FOR( User_20 ),
++    BITMAP_LAYER_FOR( User_21 ), BITMAP_LAYER_FOR( User_22 ), BITMAP_LAYER_FOR( User_23 ), BITMAP_LAYER_FOR( User_24 ),
++    BITMAP_LAYER_FOR( User_25 ), BITMAP_LAYER_FOR( User_26 ), BITMAP_LAYER_FOR( User_27 ), BITMAP_LAYER_FOR( User_28 ),
++    BITMAP_LAYER_FOR( User_29 ), BITMAP_LAYER_FOR( User_30 ), BITMAP_LAYER_FOR( User_31 ), BITMAP_LAYER_FOR( User_32 ),
++    BITMAP_LAYER_FOR( User_33 ), BITMAP_LAYER_FOR( User_34 ), BITMAP_LAYER_FOR( User_35 ), BITMAP_LAYER_FOR( User_36 ),
++    BITMAP_LAYER_FOR( User_37 ), BITMAP_LAYER_FOR( User_38 ), BITMAP_LAYER_FOR( User_39 ), BITMAP_LAYER_FOR( User_40 ),
++    BITMAP_LAYER_FOR( User_41 ), BITMAP_LAYER_FOR( User_42 ), BITMAP_LAYER_FOR( User_43 ), BITMAP_LAYER_FOR( User_44 ),
++    BITMAP_LAYER_FOR( User_45 ),
++
++    BITMAP_LAYER_FOR( F_Cu ), BITMAP_LAYER_FOR( F_Mask ), BITMAP_LAYER_FOR( F_SilkS ), BITMAP_LAYER_FOR( F_Paste ),
++    BITMAP_LAYER_FOR( F_Adhes ), BITMAP_LAYER_FOR( F_CrtYd ), BITMAP_LAYER_FOR( F_Fab ),
++
++    BITMAP_LAYER_FOR( In1_Cu ), BITMAP_LAYER_FOR( In2_Cu ), BITMAP_LAYER_FOR( In3_Cu ), BITMAP_LAYER_FOR( In4_Cu ),
++    BITMAP_LAYER_FOR( In5_Cu ), BITMAP_LAYER_FOR( In6_Cu ), BITMAP_LAYER_FOR( In7_Cu ), BITMAP_LAYER_FOR( In8_Cu ),
++    BITMAP_LAYER_FOR( In9_Cu ), BITMAP_LAYER_FOR( In10_Cu ), BITMAP_LAYER_FOR( In11_Cu ), BITMAP_LAYER_FOR( In12_Cu ),
++    BITMAP_LAYER_FOR( In13_Cu ), BITMAP_LAYER_FOR( In14_Cu ), BITMAP_LAYER_FOR( In15_Cu ), BITMAP_LAYER_FOR( In16_Cu ),
++    BITMAP_LAYER_FOR( In17_Cu ), BITMAP_LAYER_FOR( In18_Cu ), BITMAP_LAYER_FOR( In19_Cu ), BITMAP_LAYER_FOR( In20_Cu ),
++    BITMAP_LAYER_FOR( In21_Cu ), BITMAP_LAYER_FOR( In22_Cu ), BITMAP_LAYER_FOR( In23_Cu ), BITMAP_LAYER_FOR( In24_Cu ),
++    BITMAP_LAYER_FOR( In25_Cu ), BITMAP_LAYER_FOR( In26_Cu ), BITMAP_LAYER_FOR( In27_Cu ), BITMAP_LAYER_FOR( In28_Cu ),
++    BITMAP_LAYER_FOR( In29_Cu ), BITMAP_LAYER_FOR( In30_Cu ),
++
++    BITMAP_LAYER_FOR( B_Cu ), BITMAP_LAYER_FOR( B_Mask ), BITMAP_LAYER_FOR( B_SilkS ), BITMAP_LAYER_FOR( B_Paste ),
++    BITMAP_LAYER_FOR( B_Adhes ), BITMAP_LAYER_FOR( B_CrtYd ), BITMAP_LAYER_FOR( B_Fab ),
++
++    LAYER_BOARD_OUTLINE_AREA,
++
++    LAYER_DRAWINGSHEET
++};
++
++
++std::span<const int> PcbGalLayerOrder()
++{
++    return GAL_LAYER_ORDER;
++}
++
++
++void PCB_DRAW_PANEL_GAL::SyncLayersVisibility( KIGFX::VIEW& aView, const BOARD* aBoard, PCB_LAYER_ID aActiveLayer )
++{
++    // Load layer & elements visibility settings
++    for( int i = 0; i < PCB_LAYER_ID_COUNT; ++i )
++        aView.SetLayerVisible( i, aBoard->IsLayerVisible( PCB_LAYER_ID( i ) ) );
++
++    for( GAL_LAYER_ID i = GAL_LAYER_ID_START; i < GAL_LAYER_ID_END; ++i )
++        aView.SetLayerVisible( i, aBoard->IsElementVisible( i ) );
++
++    // Via layers controlled by dependencies
++    aView.SetLayerVisible( LAYER_VIA_MICROVIA, true );
++    aView.SetLayerVisible( LAYER_VIA_BLIND, true );
++    aView.SetLayerVisible( LAYER_VIA_BURIED, true );
++    aView.SetLayerVisible( LAYER_VIA_THROUGH, true );
++
++    // Always enable netname layers, as their visibility is controlled by layer dependencies
++    for( int i = NETNAMES_LAYER_ID_START; i < NETNAMES_LAYER_ID_END; ++i )
++        aView.SetLayerVisible( i, true );
++
++    for( int i = LAYER_ZONE_START; i < LAYER_ZONE_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    for( int i = LAYER_PAD_COPPER_START; i < LAYER_PAD_COPPER_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    for( int i = LAYER_VIA_COPPER_START; i < LAYER_VIA_COPPER_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    // Holes draw their drill map symbols here. Whether anything appears is governed by the
++    // documentation layer these depend on, not by this flag
++    for( int i = LAYER_DRILL_SYMBOL_START; i < LAYER_DRILL_SYMBOL_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    // Clearance outlines show for the copper layer being edited alone. Every caller that applies a
++    // board's visibility has to leave that one on, or a canvas switch or a layer preset drops the
++    // outlines until the active layer next changes.
++    for( int i = LAYER_CLEARANCE_START; i < LAYER_CLEARANCE_END; i++ )
++        aView.SetLayerVisible( i, false );
++
++    if( IsCopperLayer( aActiveLayer ) )
++        aView.SetLayerVisible( CLEARANCE_LAYER_FOR( aActiveLayer ), true );
++
++    for( int i = LAYER_POINT_START; i < LAYER_POINT_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    for( int i = LAYER_BITMAP_START; i < LAYER_BITMAP_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    for( int i = LAYER_UI_START; i < LAYER_UI_END; i++ )
++        aView.SetLayerVisible( i, true );
++
++    // Enable some layers that are GAL specific
++    aView.SetLayerVisible( LAYER_PAD_PLATEDHOLES, true );
++    aView.SetLayerVisible( LAYER_NON_PLATEDHOLES, true );
++    aView.SetLayerVisible( LAYER_PAD_HOLEWALLS, true );
++    aView.SetLayerVisible( LAYER_VIA_HOLES, true );
++    aView.SetLayerVisible( LAYER_VIA_HOLEWALLS, true );
++    aView.SetLayerVisible( LAYER_GP_OVERLAY, true );
++    aView.SetLayerVisible( LAYER_SELECT_OVERLAY, true );
++    aView.SetLayerVisible( LAYER_RATSNEST, true );
++    aView.SetLayerVisible( LAYER_MARKER_SHADOWS, true );
++    aView.SetLayerVisible( LAYER_DRC_HIGHLIGHTED, true );
++    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_SHADOW, true );
++    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_COLLISION, true );
++}
++
++
++void ApplyPcbGalLayerOrder( KIGFX::VIEW* aView )
++{
++    for( int i = 0; (unsigned) i < sizeof( GAL_LAYER_ORDER ) / sizeof( int ); ++i )
++    {
++        int layer = GAL_LAYER_ORDER[i];
++        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
++
++        // MW: Gross hack to make SetTopLayer bring the correct bitmap layer to
++        // the top of the other bitmaps, but still below all the other layers
++        if( layer >= LAYER_BITMAP_START && layer < LAYER_BITMAP_END )
++            aView->SetLayerOrder( layer, i - KIGFX::VIEW::TOP_LAYER_MODIFIER, false );
++        else
++            aView->SetLayerOrder( layer, i, false );
++    }
++
++    // Drill symbol layers are not listed in the table above. Each one draws with the
++    // documentation layer whose map owns it
++    for( int i = 0; i < PCB_LAYER_ID_COUNT; ++i )
++    {
++        const PCB_LAYER_ID boardLayer = static_cast<PCB_LAYER_ID>( i );
++
++        aView->SetLayerOrder( DRILL_SYMBOL_LAYER_FOR( boardLayer ),
++                              aView->GetLayerOrder( boardLayer ), false );
++    }
++
++    aView->SortOrderedLayers();
++}
++
++
++void ApplyPcbGalLayerDeps( KIGFX::VIEW* aView )
++{
++    for( int layer : GAL_LAYER_ORDER )
++    {
++        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
++
++        if( IsCopperLayer( layer ) )
++        {
++            aView->SetRequired( ZONE_LAYER_FOR( layer ), layer );
++            aView->SetRequired( PAD_COPPER_LAYER_FOR( layer ), layer );
++            aView->SetRequired( VIA_COPPER_LAYER_FOR( layer ), layer );
++            aView->SetRequired( CLEARANCE_LAYER_FOR( layer ), layer );
++            aView->SetRequired( POINT_LAYER_FOR( layer ), layer );
++            aView->SetRequired( BITMAP_LAYER_FOR( layer ), layer );
++            aView->SetRequired( GetNetnameLayer( layer ), layer );
++            aView->SetRequired( DRILL_SYMBOL_LAYER_FOR( layer ), layer );
++        }
++        else if( IsNonCopperLayer( layer ) )
++        {
++            aView->SetRequired( POINT_LAYER_FOR( layer ), layer );
++            aView->SetRequired( ZONE_LAYER_FOR( layer ), layer );
++            aView->SetRequired( BITMAP_LAYER_FOR( layer ), layer );
++            aView->SetRequired( DRILL_SYMBOL_LAYER_FOR( layer ), layer );
++        }
++        else if( IsNetnameLayer( layer ) )
++        {
++            aView->SetLayerDisplayOnly( layer );
++        }
++    }
++
++    aView->SetRequired( LAYER_PAD_NETNAMES, LAYER_PADS );
++
++    // The anchor is sized from the zoom at draw time, so a cached copy scales with the view
++    aView->SetLayerTarget( LAYER_ANCHOR, KIGFX::TARGET_NONCACHED );
++    aView->SetLayerDisplayOnly( LAYER_ANCHOR );
++
++    // Holes can be independent of their host objects (cf: printing drill marks)
++    aView->SetRequired( LAYER_VIA_HOLES, LAYER_VIAS );
++    aView->SetRequired( LAYER_VIA_HOLEWALLS, LAYER_VIAS );
++    aView->SetRequired( LAYER_PAD_PLATEDHOLES, LAYER_PADS );
++    aView->SetRequired( LAYER_PAD_HOLEWALLS, LAYER_PADS );
++    aView->SetRequired( LAYER_NON_PLATEDHOLES, LAYER_PADS );
++
++    // Via visibility
++    aView->SetRequired( LAYER_VIA_MICROVIA, LAYER_VIAS );
++    aView->SetRequired( LAYER_VIA_BLIND, LAYER_VIAS );
++    aView->SetRequired( LAYER_VIA_BURIED, LAYER_VIAS );
++    aView->SetRequired( LAYER_VIA_THROUGH, LAYER_VIAS );
++    aView->SetRequired( LAYER_VIA_NETNAMES, LAYER_VIAS );
++}

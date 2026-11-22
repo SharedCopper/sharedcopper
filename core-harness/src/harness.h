@@ -10,6 +10,8 @@
 
 #include <wx/string.h>
 
+class BOARD;
+
 namespace KICADWEB
 {
 /// Load a .kicad_pcb (and its .kicad_pro, if present) the way kicad-cli does.
@@ -33,6 +35,9 @@ std::string FillZones( int aHandle );
 std::string Stats( int aHandle );
 
 void FreeBoard( int aHandle );
+
+/// The loaded board behind a handle (owned by the session), or nullptr.
+BOARD* GetBoard( int aHandle );
 
 /// Proof that the self-registering objects were linked and ran: DRC providers, generators, IO
 /// plugins. JSON with counts and names, plus "ok".

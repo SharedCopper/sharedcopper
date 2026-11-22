@@ -397,6 +397,13 @@ std::string KICADWEB::Stats( int aHandle )
 }
 
 
+BOARD* KICADWEB::GetBoard( int aHandle )
+{
+    SESSION* s = session( aHandle );
+    return s ? s->board.get() : nullptr;
+}
+
+
 void KICADWEB::FreeBoard( int aHandle )
 {
     g_sessions.erase( aHandle );

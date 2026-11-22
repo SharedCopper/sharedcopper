@@ -20,6 +20,7 @@ set( KICADWEB_HARNESS_LIBS
     core
     kimath
     markdown_lib
+    nlohmann_json
     ${PCBNEW_IO_LIBRARIES}
     ${wxWidgets_LIBRARIES}
     Boost::headers
@@ -28,6 +29,7 @@ set( KICADWEB_HARNESS_LIBS
 add_library( core_harness_common STATIC
     src/harness.cpp
     src/headless_app.cpp
+    src/viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
     )
 

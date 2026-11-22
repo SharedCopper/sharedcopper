@@ -1,0 +1,973 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb board viewer (see viewer.h). The canvas set-up follows pcbnew's PCB_DRAW_PANEL_GAL
+ * (pcbnew/pcb_draw_panel_gal.cpp: DisplayBoard, setDefaultLayerDeps, UpdateColors) and the frame
+ * follows EDA_DRAW_PANEL_GAL::DoRePaint's Cairo path, without the wx window. The GAL is KiCad's
+ * CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL (common/gal/cairo/cairo_gal.cpp) minus
+ * wxWindow: it renders into a cairo image surface we own and converts it to RGBA for the canvas.
+ */
+
+#include "viewer.h"
+#include "harness.h"
+
+#include <board.h>
+#include <board_connected_item.h>
+#include <connectivity/connectivity_data.h>
+#include <drawing_sheet/ds_proxy_view_item.h>
+#include <footprint.h>
+#include <gal/cairo/cairo_compositor.h>
+#include <gal/cairo/cairo_gal.h>
+#include <gal/gal_display_options.h>
+#include <layer_ids.h>
+#include <lset.h>
+#include <pad.h>
+#include <pcb_board_outline.h>
+#include <pcb_display_options.h>
+#include <pcb_draw_panel_gal.h>
+#include <pcb_painter.h>
+#include <pcb_view.h>
+#include <ratsnest/ratsnest_view_item.h>
+#include <settings/color_settings.h>
+#include <settings/settings_manager.h>
+#include <string_utils.h>
+#include <zone.h>
+#include <zoom_defines.h>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <map>
+#include <memory>
+#include <vector>
+
+using namespace KIGFX;
+
+namespace
+{
+using CLOCK = std::chrono::steady_clock;
+
+double msSince( CLOCK::time_point aStart )
+{
+    return std::chrono::duration<double, std::milli>( CLOCK::now() - aStart ).count();
+}
+
+/// Inches per board unit (1 nm), as PCB_DRAW_PANEL_GAL::SwitchBackend sets it.
+constexpr double WORLD_UNIT_LENGTH = 1e-9 / 0.0254;
+
+
+/**
+ * CAIRO_GAL without the wxWindow: draws into a cairo image surface (main buffer plus the
+ * compositor's target buffers, as CAIRO_GAL does) and converts the composited frame to RGBA.
+ */
+class CAIRO_BUFFER_GAL : public CAIRO_GAL_BASE
+{
+public:
+    CAIRO_BUFFER_GAL( GAL_DISPLAY_OPTIONS& aOptions, int aWidth, int aHeight ) :
+            CAIRO_GAL_BASE( aOptions )
+    {
+        m_screenSize = VECTOR2I( aWidth, aHeight );
+        allocate();
+    }
+
+    ~CAIRO_BUFFER_GAL() override
+    {
+        deinitSurface();
+        m_compositor.reset();
+    }
+
+    void BeginDrawing() override
+    {
+        initSurface();
+        CAIRO_GAL_BASE::BeginDrawing();
+
+        if( !m_validCompositor )
+            setCompositor();
+
+        m_compositor->SetMainContext( m_context );
+        m_compositor->SetBuffer( m_mainBuffer );
+        m_drawing = true;
+    }
+
+    void EndDrawing() override
+    {
+        CAIRO_GAL_BASE::EndDrawing();
+
+        auto start = CLOCK::now();
+        m_compositor->DrawBuffer( m_mainBuffer );
+        m_compositor->DrawBuffer( m_overlayBuffer );
+        cairo_surface_flush( m_surface );
+        m_compositeMs = msSince( start );
+
+        start = CLOCK::now();
+        toRgba();
+        m_convertMs = msSince( start );
+
+        m_drawing = false;
+        deinitSurface();
+    }
+
+    void ResizeScreen( int aWidth, int aHeight ) override
+    {
+        deinitSurface();
+        CAIRO_GAL_BASE::ResizeScreen( aWidth, aHeight );
+        allocate();
+
+        if( m_validCompositor )
+            m_compositor->Resize( aWidth, aHeight );
+
+        m_validCompositor = false;
+    }
+
+    int BeginGroup() override
+    {
+        initSurface();
+        return CAIRO_GAL_BASE::BeginGroup();
+    }
+
+    void EndGroup() override
+    {
+        CAIRO_GAL_BASE::EndGroup();
+
+        // CAIRO_GAL ends its surface here; inside a frame that would end the frame's context
+        if( !m_drawing )
+            deinitSurface();
+    }
+
+    void SetTarget( RENDER_TARGET aTarget ) override
+    {
+        // No compositor yet: groups are being recached outside a frame
+        if( !m_validCompositor )
+            return;
+
+        if( m_isInitialized )
+            storePath();
+
+        switch( aTarget )
+        {
+        default:
+        case TARGET_CACHED:
+        case TARGET_NONCACHED: m_compositor->SetBuffer( m_mainBuffer ); break;
+        case TARGET_OVERLAY: m_compositor->SetBuffer( m_overlayBuffer ); break;
+        case TARGET_TEMP: m_compositor->SetBuffer( m_tempBuffer ); break;
+        }
+
+        m_currentTarget = aTarget;
+    }
+
+    RENDER_TARGET GetTarget() const override { return m_currentTarget; }
+
+    void ClearTarget( RENDER_TARGET aTarget ) override
+    {
+        unsigned int current = m_compositor->GetBuffer();
+
+        switch( aTarget )
+        {
+        default:
+        case TARGET_CACHED:
+        case TARGET_NONCACHED: m_compositor->SetBuffer( m_mainBuffer ); break;
+        case TARGET_OVERLAY: m_compositor->SetBuffer( m_overlayBuffer ); break;
+        case TARGET_TEMP: m_compositor->SetBuffer( m_tempBuffer ); break;
+        }
+
+        m_compositor->ClearBuffer( COLOR4D::BLACK );
+        m_compositor->SetBuffer( current );
+    }
+
+    void SetAntialiasing( GAL_ANTIALIASING_MODE aMode )
+    {
+        m_options.antialiasing_mode = aMode;
+
+        if( m_validCompositor )
+            m_compositor->SetAntialiasingMode( aMode );
+
+        m_validCompositor = false;
+    }
+
+    const uint8_t* Rgba() const { return m_rgba.data(); }
+    double         CompositeMs() const { return m_compositeMs; }
+    double         ConvertMs() const { return m_convertMs; }
+
+private:
+    void allocate()
+    {
+        m_stride = cairo_format_stride_for_width( GAL_FORMAT, m_screenSize.x );
+        m_pixels.assign( static_cast<size_t>( m_stride ) * m_screenSize.y, 0 );
+        m_rgba.assign( static_cast<size_t>( m_screenSize.x ) * m_screenSize.y * 4, 0 );
+    }
+
+    void initSurface()
+    {
+        if( m_isInitialized )
+            return;
+
+        m_surface = cairo_image_surface_create_for_data( m_pixels.data(), GAL_FORMAT, m_screenSize.x,
+                                                         m_screenSize.y, m_stride );
+        m_context = cairo_create( m_surface );
+        m_currentContext = m_context;
+        m_isInitialized = true;
+    }
+
+    void deinitSurface()
+    {
+        if( !m_isInitialized )
+            return;
+
+        cairo_destroy( m_context );
+        m_context = nullptr;
+        cairo_surface_destroy( m_surface );
+        m_surface = nullptr;
+        m_isInitialized = false;
+    }
+
+    void setCompositor()
+    {
+        m_compositor = std::make_unique<CAIRO_COMPOSITOR>( &m_currentContext );
+        m_compositor->Resize( m_screenSize.x, m_screenSize.y );
+        m_compositor->SetAntialiasingMode( m_options.antialiasing_mode );
+
+        m_mainBuffer = m_compositor->CreateBuffer();
+        m_overlayBuffer = m_compositor->CreateBuffer();
+        m_tempBuffer = m_compositor->CreateBuffer();
+        m_validCompositor = true;
+    }
+
+    /// Cairo ARGB32 is premultiplied, native-endian (B,G,R,A bytes on wasm32 and x86); ImageData
+    /// wants straight R,G,B,A.
+    void toRgba()
+    {
+        const int w = m_screenSize.x;
+        const int h = m_screenSize.y;
+        uint8_t*  dst = m_rgba.data();
+
+        for( int y = 0; y < h; ++y )
+        {
+            const uint8_t* src = m_pixels.data() + static_cast<size_t>( y ) * m_stride;
+
+            for( int x = 0; x < w; ++x, src += 4, dst += 4 )
+            {
+                const uint8_t a = src[3];
+
+                if( a == 255 || a == 0 )
+                {
+                    dst[0] = src[2];
+                    dst[1] = src[1];
+                    dst[2] = src[0];
+                }
+                else
+                {
+                    dst[0] = static_cast<uint8_t>( std::min( 255, src[2] * 255 / a ) );
+                    dst[1] = static_cast<uint8_t>( std::min( 255, src[1] * 255 / a ) );
+                    dst[2] = static_cast<uint8_t>( std::min( 255, src[0] * 255 / a ) );
+                }
+
+                dst[3] = a;
+            }
+        }
+    }
+
+    std::vector<uint8_t>              m_pixels;
+    std::vector<uint8_t>              m_rgba;
+    int                               m_stride = 0;
+    bool                              m_isInitialized = false;
+    bool                              m_drawing = false;
+    bool                              m_validCompositor = false;
+    std::unique_ptr<CAIRO_COMPOSITOR> m_compositor;
+    unsigned int                      m_mainBuffer = 0;
+    unsigned int                      m_overlayBuffer = 0;
+    unsigned int                      m_tempBuffer = 0;
+    RENDER_TARGET                     m_currentTarget = TARGET_NONCACHED;
+    double                            m_compositeMs = 0;
+    double                            m_convertMs = 0;
+};
+
+
+/// The object toggles offered next to the board layers (pcbnew's "Objects" tab, in part).
+const std::vector<GAL_LAYER_ID> OBJECT_LAYERS = {
+    LAYER_TRACKS,        LAYER_VIAS,          LAYER_PADS,          LAYER_ZONES,
+    LAYER_FOOTPRINTS_FR, LAYER_FOOTPRINTS_BK, LAYER_FP_VALUES,     LAYER_FP_REFERENCES,
+    LAYER_FP_TEXT,       LAYER_RATSNEST,      LAYER_DRAWINGSHEET,
+};
+
+
+struct VIEWER
+{
+    int                                 boardHandle = 0;
+    BOARD*                              board = nullptr;
+    GAL_DISPLAY_OPTIONS                 options;
+    std::unique_ptr<CAIRO_BUFFER_GAL>   gal;
+    std::unique_ptr<PCB_PAINTER>        painter;
+    std::unique_ptr<PCB_VIEW>           view;
+    std::unique_ptr<DS_PROXY_VIEW_ITEM> sheet;
+    std::unique_ptr<RATSNEST_VIEW_ITEM> ratsnest;
+    COLOR_SETTINGS*                     colors = nullptr;
+    COLOR4D                             background;
+    bool                                customBackground = false;
+    int                                 isolated = -1;
+    std::map<int, bool>                 userVisibility; ///< toggles made through the API
+    bool                                showSheet = true;
+    bool                                showRatsnest = true;
+    double                              updateMs = 0;
+    double                              drawMs = 0;
+    double                              totalMs = 0;
+    int                                 frames = 0;
+
+    ~VIEWER()
+    {
+        // Board items outlive the view; detach them so a later view can take them.
+        if( view )
+            view->Clear();
+    }
+};
+
+std::map<int, std::unique_ptr<VIEWER>> g_viewers;
+int                                    g_nextViewer = 1;
+
+
+VIEWER* viewer( int aHandle )
+{
+    auto it = g_viewers.find( aHandle );
+    return it == g_viewers.end() ? nullptr : it->second.get();
+}
+
+
+std::string colorHex( const COLOR4D& aColor )
+{
+    char buf[16];
+    auto c = [&]( double v ) { return static_cast<int>( std::lround( std::clamp( v, 0.0, 1.0 ) * 255 ) ); };
+    std::snprintf( buf, sizeof( buf ), "#%02x%02x%02x%02x", c( aColor.r ), c( aColor.g ), c( aColor.b ),
+                   c( aColor.a ) );
+    return buf;
+}
+
+
+/// PCB_DRAW_PANEL_GAL::setDefaultLayerDeps() for a Cairo canvas: nothing is cached (Cairo would
+/// cache in screen coordinates), overlays on the overlay target.
+void setLayerTargets( PCB_VIEW& aView )
+{
+    for( int i = 0; i < VIEW::VIEW_MAX_LAYERS; i++ )
+        aView.SetLayerTarget( i, TARGET_NONCACHED );
+
+    ApplyPcbGalLayerDeps( &aView );
+
+    for( int layer : { (int) LAYER_CONFLICTS_SHADOW, (int) LAYER_SELECT_OVERLAY, (int) LAYER_GP_OVERLAY,
+                       (int) LAYER_ROUTER_PREVIEW_COLLISION, (int) LAYER_RATSNEST, (int) LAYER_DRC_ERROR,
+                       (int) LAYER_DRC_WARNING, (int) LAYER_DRC_EXCLUSION, (int) LAYER_DRC_HIGHLIGHTED,
+                       (int) LAYER_MARKER_SHADOWS } )
+    {
+        aView.SetLayerTarget( layer, TARGET_OVERLAY );
+    }
+
+    for( int i = LAYER_UI_START; i < LAYER_UI_END; ++i )
+        aView.SetLayerTarget( i, TARGET_OVERLAY );
+}
+
+
+/// PCB_DRAW_PANEL_GAL::DisplayBoard(): every board item, footprints expanded into their children.
+void addBoard( VIEWER& aViewer )
+{
+    BOARD*                   board = aViewer.board;
+    std::vector<VIEW_ITEM*> items;
+
+    for( BOARD_ITEM* item : board->GetItemSet() )
+    {
+        if( item->Type() == PCB_CONSTRAINT_T )
+            continue;
+
+        items.push_back( item );
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            static_cast<FOOTPRINT*>( item )->RunOnChildren(
+                    [&items]( BOARD_ITEM* child )
+                    {
+                        if( child->Type() != PCB_CONSTRAINT_T )
+                            items.push_back( child );
+                    },
+                    RECURSE_MODE::NO_RECURSE );
+        }
+    }
+
+    aViewer.view->AddBatch( items );
+
+    board->UpdateBoardOutline();
+    aViewer.view->Add( board->BoardOutline() );
+
+    if( !board->IsFootprintHolder() && board->GetConnectivity() )
+    {
+        aViewer.ratsnest = std::make_unique<RATSNEST_VIEW_ITEM>( board->GetConnectivity() );
+        aViewer.view->Add( aViewer.ratsnest.get() );
+    }
+
+    DS_PROXY_VIEW_ITEM* sheet = new DS_PROXY_VIEW_ITEM( pcbIUScale, &board->GetPageSettings(),
+                                                        board->GetProject(), &board->GetTitleBlock(),
+                                                        &board->GetProperties() );
+    sheet->SetSheetName( std::string() );
+    sheet->SetSheetPath( std::string() );
+    sheet->SetIsFirstPage( true );
+    sheet->SetFileName( TO_UTF8( board->GetFileName() ) );
+    aViewer.sheet.reset( sheet );
+    aViewer.view->Add( sheet );
+}
+
+
+/// The board layer a view layer belongs to (zone fill, pad/via copper, ...), or the layer itself.
+int baseLayer( int aLayer )
+{
+    struct RANGE
+    {
+        int start, end;
+    };
+
+    for( RANGE r : { RANGE{ LAYER_ZONE_START, LAYER_ZONE_END },
+                     RANGE{ LAYER_PAD_COPPER_START, LAYER_PAD_COPPER_END },
+                     RANGE{ LAYER_VIA_COPPER_START, LAYER_VIA_COPPER_END },
+                     RANGE{ LAYER_CLEARANCE_START, LAYER_CLEARANCE_END },
+                     RANGE{ LAYER_POINT_START, LAYER_POINT_END },
+                     RANGE{ LAYER_BITMAP_START, LAYER_BITMAP_END } } )
+    {
+        if( aLayer >= r.start && aLayer < r.end )
+            return aLayer - r.start;
+    }
+
+    return aLayer;
+}
+
+
+/// Visible as drawn: the layer and the layers it requires (ApplyPcbGalLayerDeps).
+bool layerShown( const VIEW& aView, int aLayer )
+{
+    if( !aView.IsLayerVisible( aLayer ) )
+        return false;
+
+    int base = baseLayer( aLayer );
+
+    if( base != aLayer && !aView.IsLayerVisible( base ) )
+        return false;
+
+    switch( aLayer )
+    {
+    case LAYER_VIA_HOLES:
+    case LAYER_VIA_HOLEWALLS:
+    case LAYER_VIA_MICROVIA:
+    case LAYER_VIA_BLIND:
+    case LAYER_VIA_BURIED:
+    case LAYER_VIA_THROUGH: return aView.IsLayerVisible( LAYER_VIAS );
+    case LAYER_PAD_PLATEDHOLES:
+    case LAYER_PAD_HOLEWALLS:
+    case LAYER_NON_PLATEDHOLES: return aView.IsLayerVisible( LAYER_PADS );
+    default: return true;
+    }
+}
+
+
+void applyVisibility( VIEWER& aViewer )
+{
+    PCB_VIEW& view = *aViewer.view;
+
+    if( aViewer.isolated >= 0 )
+    {
+        const int l = aViewer.isolated;
+
+        for( int i = 0; i < VIEW::VIEW_MAX_LAYERS; ++i )
+            view.SetLayerVisible( i, false );
+
+        for( int i : { l, (int) ZONE_LAYER_FOR( l ), (int) PAD_COPPER_LAYER_FOR( l ),
+                       (int) VIA_COPPER_LAYER_FOR( l ), (int) LAYER_TRACKS, (int) LAYER_VIAS,
+                       (int) LAYER_PADS, (int) LAYER_ZONES, (int) LAYER_FOOTPRINTS_FR,
+                       (int) LAYER_FOOTPRINTS_BK, (int) LAYER_FP_VALUES, (int) LAYER_FP_REFERENCES,
+                       (int) LAYER_FP_TEXT, (int) LAYER_VIA_THROUGH, (int) LAYER_VIA_BLIND,
+                       (int) LAYER_VIA_BURIED, (int) LAYER_VIA_MICROVIA } )
+        {
+            view.SetLayerVisible( i, true );
+        }
+    }
+    else
+    {
+        PCB_DRAW_PANEL_GAL::SyncLayersVisibility( view, aViewer.board, UNDEFINED_LAYER );
+
+        for( const auto& [layer, visible] : aViewer.userVisibility )
+            view.SetLayerVisible( layer, visible );
+
+        if( !aViewer.showSheet )
+            view.SetLayerVisible( LAYER_DRAWINGSHEET, false );
+
+        if( !aViewer.showRatsnest )
+            view.SetLayerVisible( LAYER_RATSNEST, false );
+    }
+
+    view.MarkDirty();
+}
+
+
+/// The colour theme pcbnew's canvas would use without a frame (PCB_DRAW_PANEL_GAL::UpdateColors).
+void loadColors( VIEWER& aViewer )
+{
+    aViewer.colors = ::GetColorSettings( DEFAULT_THEME );
+
+    auto* rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+    rs->LoadColors( aViewer.colors );
+
+    aViewer.gal->SetGridColor( aViewer.colors->GetColor( LAYER_GRID ) );
+    aViewer.gal->SetAxesColor( aViewer.colors->GetColor( LAYER_GRID_AXES ) );
+    aViewer.gal->SetCursorColor( aViewer.colors->GetColor( LAYER_CURSOR ) );
+}
+
+
+double screenScaleFor( const VIEWER& aViewer, double aPixelsPerNm )
+{
+    return aPixelsPerNm / ( aViewer.gal->GetScreenDPI() * WORLD_UNIT_LENGTH );
+}
+
+
+double nmPerPixel( const VIEWER& aViewer )
+{
+    return 1.0 / ( aViewer.gal->GetScreenDPI() * WORLD_UNIT_LENGTH * aViewer.view->GetScale() );
+}
+
+} // namespace
+
+
+int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
+{
+    BOARD* board = GetBoard( aBoardHandle );
+
+    if( !board || aWidth <= 0 || aHeight <= 0 )
+        return 0;
+
+    // Board items belong to one view at a time
+    ViewerFreeAllOf( aBoardHandle );
+
+    auto v = std::make_unique<VIEWER>();
+    v->boardHandle = aBoardHandle;
+    v->board = board;
+    v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
+
+    v->gal = std::make_unique<CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+    v->gal->SetWorldUnitLength( WORLD_UNIT_LENGTH );
+    v->gal->SetGridVisibility( false );
+
+    v->painter = std::make_unique<PCB_PAINTER>( v->gal.get(), FRAME_PCB_EDITOR );
+
+    v->view = std::make_unique<PCB_VIEW>();
+    v->view->SetGAL( v->gal.get() );
+    v->view->SetPainter( v->painter.get() );
+    v->view->SetScaleLimits( ZOOM_MAX_LIMIT_PCBNEW, ZOOM_MIN_LIMIT_PCBNEW );
+
+    ApplyPcbGalLayerOrder( v->view.get() );
+    setLayerTargets( *v->view );
+
+    PCB_DISPLAY_OPTIONS displayOptions;
+    v->view->UpdateDisplayOptions( displayOptions );
+    static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( displayOptions );
+
+    loadColors( *v );
+    addBoard( *v );
+    applyVisibility( *v );
+
+    int handle = g_nextViewer++;
+    g_viewers[handle] = std::move( v );
+    ViewerZoomFit( handle );
+    return handle;
+}
+
+
+void KICADWEB::ViewerFree( int aViewer )
+{
+    g_viewers.erase( aViewer );
+}
+
+
+void KICADWEB::ViewerFreeAllOf( int aBoardHandle )
+{
+    std::erase_if( g_viewers, [&]( const auto& kv ) { return kv.second->boardHandle == aBoardHandle; } );
+}
+
+
+void KICADWEB::ViewerResize( int aViewer, int aWidth, int aHeight )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || aWidth <= 0 || aHeight <= 0 )
+        return;
+
+    VECTOR2D center = v->view->GetCenter();
+    v->gal->ResizeScreen( aWidth, aHeight );
+    v->view->SetCenter( center );
+    v->view->MarkDirty();
+}
+
+
+void KICADWEB::ViewerZoomFit( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    BOX2I bbox = v->board->ComputeBoundingBox( false );
+
+    if( bbox.GetWidth() <= 0 || bbox.GetHeight() <= 0 )
+    {
+        VECTOR2D page = v->board->GetPageSettings().GetSizeIU( pcbIUScale.IU_PER_MILS );
+        bbox = BOX2I( VECTOR2I( 0, 0 ), VECTOR2I( page ) );
+    }
+
+    VECTOR2I screen = v->gal->GetScreenPixelSize();
+    double   pxPerNm = 0.95 * std::min( screen.x / (double) bbox.GetWidth(),
+                                        screen.y / (double) bbox.GetHeight() );
+
+    v->view->SetScale( screenScaleFor( *v, pxPerNm ) );
+    v->view->SetCenter( VECTOR2D( bbox.Centre() ) );
+}
+
+
+void KICADWEB::ViewerPan( int aViewer, double aDx, double aDy )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    VECTOR2D delta = v->view->ToWorld( VECTOR2D( aDx, aDy ), false );
+    v->view->SetCenter( v->view->GetCenter() - delta );
+}
+
+
+void KICADWEB::ViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || !( aFactor > 0 ) )
+        return;
+
+    VECTOR2D anchor = v->view->ToWorld( VECTOR2D( aSx, aSy ) );
+    v->view->SetScale( v->view->GetScale() * aFactor, anchor );
+}
+
+
+void KICADWEB::ViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || !( aNmPerPixel > 0 ) )
+        return;
+
+    VECTOR2I screen = v->gal->GetScreenPixelSize();
+    v->view->SetScale( screenScaleFor( *v, 1.0 / aNmPerPixel ) );
+    v->view->SetCenter( VECTOR2D( aX0 + screen.x * aNmPerPixel / 2.0, aY0 + screen.y * aNmPerPixel / 2.0 ) );
+}
+
+
+std::string KICADWEB::ViewerCamera( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    nlohmann::json j;
+    j["centerX"] = v->view->GetCenter().x;
+    j["centerY"] = v->view->GetCenter().y;
+    j["scale"] = v->view->GetScale();
+    j["nmPerPixel"] = nmPerPixel( *v );
+    j["width"] = v->gal->GetScreenPixelSize().x;
+    j["height"] = v->gal->GetScreenPixelSize().y;
+    return j.dump();
+}
+
+
+bool KICADWEB::ViewerRender( int aViewer, bool aForce )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return false;
+
+    if( !aForce && !v->view->IsDirty() && !v->view->HasPendingItemUpdates() )
+        return false;
+
+    auto start = CLOCK::now();
+
+    if( v->view->HasPendingItemUpdates() )
+        v->view->UpdateItems();
+
+    v->updateMs = msSince( start );
+
+    RENDER_SETTINGS* settings = v->painter->GetSettings();
+    v->gal->SetClearColor( v->customBackground ? v->background : settings->GetBackgroundColor() );
+    v->gal->SetGridColor( settings->GetGridColor() );
+    v->gal->SetCursorColor( settings->GetCursorColor() );
+
+    // Cairo composites every target into one surface, so any change redraws the whole frame
+    v->view->MarkDirty();
+
+    auto drawStart = CLOCK::now();
+    {
+        GAL_DRAWING_CONTEXT ctx( v->gal.get() );
+        v->view->ClearTargets();
+        v->view->Redraw();
+    }
+    v->drawMs = msSince( drawStart ) - v->gal->CompositeMs() - v->gal->ConvertMs();
+    v->totalMs = msSince( start );
+    v->frames++;
+    return true;
+}
+
+
+const uint8_t* KICADWEB::ViewerPixels( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+    return v ? v->gal->Rgba() : nullptr;
+}
+
+
+int KICADWEB::ViewerWidth( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+    return v ? v->gal->GetScreenPixelSize().x : 0;
+}
+
+
+int KICADWEB::ViewerHeight( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+    return v ? v->gal->GetScreenPixelSize().y : 0;
+}
+
+
+std::string KICADWEB::ViewerFrameStats( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    nlohmann::json j;
+    j["total"] = v->totalMs;
+    j["update"] = v->updateMs;
+    j["draw"] = v->drawMs;
+    j["composite"] = v->gal->CompositeMs();
+    j["convert"] = v->gal->ConvertMs();
+    j["frames"] = v->frames;
+    return j.dump();
+}
+
+
+std::string KICADWEB::ViewerLayers( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "[]";
+
+    nlohmann::json out = nlohmann::json::array();
+
+    for( PCB_LAYER_ID layer : v->board->GetEnabledLayers().UIOrder() )
+    {
+        nlohmann::json j;
+        j["id"] = (int) layer;
+        j["name"] = v->board->GetLayerName( layer ).ToStdString( wxConvUTF8 );
+        j["canonical"] = BOARD::GetStandardLayerName( layer ).ToStdString( wxConvUTF8 );
+        j["kind"] = IsCopperLayer( layer ) ? "copper" : IsUserLayer( layer ) ? "user" : "tech";
+        j["color"] = colorHex( v->colors->GetColor( layer ) );
+        j["visible"] = v->view->IsLayerVisible( layer );
+        out.push_back( j );
+    }
+
+    for( GAL_LAYER_ID layer : OBJECT_LAYERS )
+    {
+        nlohmann::json j;
+        j["id"] = (int) layer;
+        j["name"] = LayerName( layer ).ToStdString( wxConvUTF8 );
+        j["kind"] = "object";
+        j["color"] = colorHex( v->colors->GetColor( layer ) );
+        j["visible"] = v->view->IsLayerVisible( layer );
+        out.push_back( j );
+    }
+
+    return out.dump();
+}
+
+
+void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || aLayer < 0 || aLayer >= VIEW::VIEW_MAX_LAYERS )
+        return;
+
+    v->userVisibility[aLayer] = aVisible;
+
+    if( aLayer == LAYER_DRAWINGSHEET )
+        v->showSheet = aVisible;
+    else if( aLayer == LAYER_RATSNEST )
+        v->showRatsnest = aVisible;
+
+    if( v->isolated < 0 )
+    {
+        v->view->SetLayerVisible( aLayer, aVisible );
+        v->view->MarkDirty();
+    }
+}
+
+
+std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    PCB_VIEW& view = *v->view;
+    VECTOR2I  pt = VECTOR2I( view.ToWorld( VECTOR2D( aSx, aSy ) ) );
+    int       accuracy = KiROUND( 3.0 * nmPerPixel( *v ) ); // 3 px slop, like the selection tool's
+
+    BOX2I box( pt - VECTOR2I( accuracy, accuracy ), VECTOR2I( 2 * accuracy, 2 * accuracy ) );
+    std::vector<VIEW::LAYER_ITEM_PAIR> found;
+    view.Query( box, found );
+
+    // pcbnew's layer order puts the topmost layer first (lowest order)
+    BOARD_ITEM* best = nullptr;
+    int         bestLayer = -1;
+    int         bestOrder = std::numeric_limits<int>::max();
+    double      bestArea = 0;
+
+    for( const auto& [viewItem, layer] : found )
+    {
+        BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( viewItem );
+
+        if( !item || !layerShown( view, layer ) || !view.IsVisible( item ) )
+            continue;
+
+        if( !view.IsShownAtScale( item->ViewGetLOD( layer, &view ) ) )
+            continue;
+
+        bool hit = false;
+
+        if( item->Type() == PCB_ZONE_T )
+        {
+            const ZONE* zone = static_cast<const ZONE*>( item );
+            int         base = baseLayer( layer );
+
+            hit = ( base < PCB_LAYER_ID_COUNT
+                    && zone->HitTestFilledArea( ToLAYER_ID( base ), pt, accuracy ) )
+                  || zone->HitTest( pt, accuracy );
+        }
+        else
+        {
+            hit = item->HitTest( pt, accuracy );
+        }
+
+        if( !hit )
+            continue;
+
+        // Footprints only when nothing of their own is under the point
+        int    order = item->Type() == PCB_FOOTPRINT_T ? std::numeric_limits<int>::max() - 1
+                                                       : view.GetLayerOrder( layer );
+        double area = (double) item->GetBoundingBox().GetWidth() * item->GetBoundingBox().GetHeight();
+
+        if( !best || order < bestOrder || ( order == bestOrder && area < bestArea ) )
+        {
+            best = item;
+            bestLayer = layer;
+            bestOrder = order;
+            bestArea = area;
+        }
+    }
+
+    if( !best )
+        return "null";
+
+    nlohmann::json j;
+    j["type"] = best->GetFriendlyName().ToStdString( wxConvUTF8 );
+    j["uuid"] = best->m_Uuid.AsString().ToStdString();
+    j["layer"] = bestLayer;
+
+    int base = baseLayer( bestLayer );
+    j["layerName"] = base < PCB_LAYER_ID_COUNT
+                             ? v->board->GetLayerName( ToLAYER_ID( base ) ).ToStdString( wxConvUTF8 )
+                             : LayerName( bestLayer ).ToStdString( wxConvUTF8 );
+
+    if( BOARD_CONNECTED_ITEM* conn = dynamic_cast<BOARD_CONNECTED_ITEM*>( best ) )
+    {
+        j["net"] = conn->GetNetCode();
+        j["netName"] = conn->GetNetname().ToStdString( wxConvUTF8 );
+    }
+    else
+    {
+        j["net"] = 0;
+    }
+
+    if( FOOTPRINT* fp = best->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( best )
+                                                        : best->GetParentFootprint() )
+    {
+        j["ref"] = fp->GetReference().ToStdString( wxConvUTF8 );
+    }
+
+    BOX2I bb = best->GetBoundingBox();
+    j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
+    return j.dump();
+}
+
+
+void KICADWEB::ViewerHighlightNet( int aViewer, int aNetCode )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    // As BOARD_INSPECTION_TOOL::highlightNet does for the canvas
+    v->painter->GetSettings()->SetHighlight( aNetCode > 0, aNetCode );
+    v->view->UpdateAllLayersColor();
+    v->view->MarkDirty();
+}
+
+
+void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+
+    if( !j.is_object() )
+        return;
+
+    if( j.contains( "background" ) && j["background"].is_string() )
+    {
+        unsigned r = 0, g = 0, b = 0;
+
+        if( std::sscanf( j["background"].get<std::string>().c_str(), "#%02x%02x%02x", &r, &g, &b ) == 3 )
+        {
+            v->background = COLOR4D( r / 255.0, g / 255.0, b / 255.0, 1.0 );
+            v->customBackground = true;
+        }
+    }
+
+    if( j.contains( "drawingSheet" ) )
+        v->showSheet = j["drawingSheet"].get<bool>();
+
+    if( j.contains( "ratsnest" ) )
+        v->showRatsnest = j["ratsnest"].get<bool>();
+
+    if( j.contains( "antialias" ) )
+    {
+        std::string aa = j["antialias"].get<std::string>();
+        v->gal->SetAntialiasing( aa == "none"   ? GAL_ANTIALIASING_MODE::AA_NONE
+                                 : aa == "good" ? GAL_ANTIALIASING_MODE::AA_HIGHQUALITY
+                                                : GAL_ANTIALIASING_MODE::AA_FAST );
+    }
+
+    if( j.contains( "isolateLayer" ) )
+        v->isolated = j["isolateLayer"].get<int>();
+
+    applyVisibility( *v );
+}
