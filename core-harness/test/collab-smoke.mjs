@@ -64,7 +64,7 @@ function clientApply(h, canonical) {
   const [r, ms] = time(() => J(core.collabApply(h, JSON.stringify(canonical), false)));
   return { ...r, ms };
 }
-const saves = () => [S, A, B].map((h) => sha(core.saveBoard(h)));
+const saves = () => [S, A, B].map((h) => sha(core.collabSave(h)));
 const converged = () => new Set(saves()).size === 1;
 
 // Pick a footprint and a track from the board via the save + item info (stateOf needs a kiid):

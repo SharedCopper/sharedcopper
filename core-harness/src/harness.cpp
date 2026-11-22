@@ -220,7 +220,7 @@ int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
 }
 
 
-bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError )
+bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder )
 {
     SESSION* s = session( aHandle );
 
@@ -233,7 +233,7 @@ bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aEr
     {
         RefreshGeneratedTables( *s->board );
 
-        PCB_IO_KICAD_SEXPR io;
+        PCB_IO_KICAD_SEXPR io( CTL_FOR_BOARD | ( aReloadOrder ? CTL_TRACKS_IN_RELOAD_ORDER : 0 ) );
         io.SaveBoard( aOutPath, *s->board );
     }
     catch( const IO_ERROR& ioe )

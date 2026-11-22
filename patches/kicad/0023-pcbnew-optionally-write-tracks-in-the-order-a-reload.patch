@@ -1,0 +1,136 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 19:20:18 -0800
+Subject: [PATCH] pcbnew: optionally write tracks in the order a reload would
+ number their nets
+
+Board files list the tracks sorted by net code, but net codes are not
+saved: a reload numbers nets in the order they first appear in the file.
+After edits that change that order (delete a footprint, and its nets
+first appear later, in the tracks), the save is not a fixed point: reload
+and re-save, and the tracks come out in another order.
+
+Add CTL_TRACKS_IN_RELOAD_ORDER: sort the tracks by the order a reload would
+give their nets (first appearance in the footprints and board graphics;
+nets that first appear in the tracks keep their code order).  Off by
+default, so ordinary saves are unchanged.  Needed where several copies of
+a board, loaded at different times, must save byte-identical files.
+
+Assisted-by: Claude Code
+---
+ include/ctl_flags.h                           |  3 +
+ .../pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp | 74 ++++++++++++++++++-
+ 2 files changed, 76 insertions(+), 1 deletion(-)
+
+diff --git a/include/ctl_flags.h b/include/ctl_flags.h
+index e5760d9630cb739f6ce91d2f13964afd530ba18b..b16310fa439f077a39e96ae130aeeba25df6fb27 100644
+--- a/include/ctl_flags.h
++++ b/include/ctl_flags.h
+@@ -45,3 +45,6 @@
+ #define CTL_OMIT_COLOR              (1 << 11)   ///< Omit the color attribute in .kicad_xxx files.
+ #define CTL_OMIT_HYPERLINK          (1 << 12)   ///< Omit the hyperlink attribute in .kicad_xxx
+                                                 ///< files.
++#define CTL_TRACKS_IN_RELOAD_ORDER  (1 << 13)   ///< Board files: write the tracks in the order a
++                                                ///< reload and re-save would, whatever the
++                                                ///< in-memory net codes.
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+index a3b257845f452a44009455acd5b3e3e3cba812de..c2158d86442136cda1ed1dcfd5f0d0608e67772e 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+@@ -24,6 +24,9 @@
+ #include <wx/msgdlg.h>
+ #include <wx/mstream.h>
+ 
++#include <algorithm>
++#include <map>
++
+ #include <board.h>
+ #include <board_design_settings.h>
+ #include <callback_gal.h>
+@@ -929,8 +932,77 @@ void PCB_IO_KICAD_SEXPR::format( const BOARD* aBoard ) const
+                                                                 aBoard->Drawings().end() );
+     std::set<PCB_TRACK*, PCB_TRACK::cmp_tracks> sorted_tracks( aBoard->Tracks().begin(),
+                                                                aBoard->Tracks().end() );
++    std::vector<PCB_TRACK*> ordered_tracks( sorted_tracks.begin(), sorted_tracks.end() );
+     std::set<PCB_POINT*, PCB_POINT::cmp_points> sorted_points( aBoard->Points().begin(),
+                                                                aBoard->Points().end() );
++
++    // Tracks are sorted by net code, but net codes exist only in memory: a reload numbers the nets
++    // in the order they first appear in the file.  On a board edited since it was loaded (say a
++    // footprint was deleted, so its nets now first appear later) the two orders differ, and a
++    // reload and re-save writes the tracks in another order.  With CTL_TRACKS_IN_RELOAD_ORDER,
++    // sort the tracks by the order a reload would give their nets instead: first appearance in
++    // the footprints and board graphics, which precede the tracks; nets that first appear in the
++    // tracks keep their code order, which a reload preserves.  For a board as loaded from a file
++    // without a net table, both orders are the same.
++    if( ( m_ctl & CTL_TRACKS_IN_RELOAD_ORDER ) && !( m_ctl & CTL_OMIT_PAD_NETS ) )
++    {
++        std::map<const NETINFO_ITEM*, int> netRank;
++
++        auto rankNet =
++                [&]( const BOARD_CONNECTED_ITEM* aItem )
++                {
++                    if( aItem->GetNetCode() > 0 )
++                        netRank.emplace( aItem->GetNet(), (int) netRank.size() );
++                };
++
++        auto rankShape =
++                [&]( const BOARD_ITEM* aItem )
++                {
++                    if( aItem->Type() == PCB_SHAPE_T )
++                        rankNet( static_cast<const PCB_SHAPE*>( aItem ) );
++                };
++
++        // The same items, in the same order, as format( FOOTPRINT ) writes nets for
++        for( BOARD_ITEM* item : sorted_footprints )
++        {
++            const FOOTPRINT* fp = static_cast<const FOOTPRINT*>( item );
++
++            for( BOARD_ITEM* gr : std::set<BOARD_ITEM*, FOOTPRINT::cmp_drawings>( fp->GraphicalItems().begin(),
++                                                                                 fp->GraphicalItems().end() ) )
++            {
++                rankShape( gr );
++            }
++
++            for( PAD* pad : std::set<PAD*, FOOTPRINT::cmp_pads>( fp->Pads().begin(), fp->Pads().end() ) )
++                rankNet( pad );
++
++            for( ZONE* zone : std::set<ZONE*, FOOTPRINT::cmp_zones>( fp->Zones().begin(), fp->Zones().end() ) )
++            {
++                if( zone->IsOnCopperLayer() && !zone->GetIsRuleArea() )
++                    rankNet( zone );
++            }
++        }
++
++        for( BOARD_ITEM* item : sorted_drawings )
++            rankShape( item );
++
++        auto rank =
++                [&]( const PCB_TRACK* aTrack ) -> int
++                {
++                    if( aTrack->GetNetCode() <= 0 )
++                        return -1;
++
++                    auto it = netRank.find( aTrack->GetNet() );
++                    return it != netRank.end() ? it->second : (int) netRank.size() + aTrack->GetNetCode();
++                };
++
++        // Stable: within a net, cmp_tracks' order (layer, type, UUID) stays
++        std::stable_sort( ordered_tracks.begin(), ordered_tracks.end(),
++                          [&]( const PCB_TRACK* a, const PCB_TRACK* b )
++                          {
++                              return rank( a ) < rank( b );
++                          } );
++    }
+     std::set<BOARD_ITEM*, BOARD_ITEM::ptr_cmp> sorted_zones( aBoard->Zones().begin(),
+                                                              aBoard->Zones().end() );
+     std::set<BOARD_ITEM*, BOARD_ITEM::ptr_cmp> sorted_groups( aBoard->Groups().begin(),
+@@ -956,7 +1028,7 @@ void PCB_IO_KICAD_SEXPR::format( const BOARD* aBoard ) const
+     // Do not save PCB_MARKERs, they can be regenerated easily.
+ 
+     // Save the tracks and vias.
+-    for( PCB_TRACK* track : sorted_tracks )
++    for( PCB_TRACK* track : ordered_tracks )
+         Format( track );
+ 
+     // Save the polygon (which are the newer technology) zones.

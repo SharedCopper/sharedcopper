@@ -9,6 +9,7 @@
  *   loadBoard(pcb, pro?)          -> handle > 0 (throws on error); pro may be null/undefined
  *   loadBoardNamed(pcb, pro, stem) the same, saved in the virtual filesystem as <stem>.kicad_pcb
  *   saveBoard(h)                  -> Uint8Array, kicad-cli `pcb upgrade --force` semantics
+ *   collabSave(h)                 the same, tracks in reload order (KiCad patch 0023)
  *   runDrc(h, optsJson)           -> JSON report (kicad-cli --format json), plus "summary"
  *   fillZones(h)                  -> JSON summary
  *   stats(h), selfCheck(), version()
@@ -134,16 +135,23 @@ int loadBoard( val aPcb, val aPro )
 }
 
 
-val saveBoard( int aHandle )
+val saveBoardWith( int aHandle, bool aReloadOrder )
 {
     std::string out = g_paths[aHandle] + "/saved.kicad_pcb";
     wxString    err;
 
-    if( !KICADWEB::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err ) )
+    if( !KICADWEB::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err, aReloadOrder ) )
         throw std::runtime_error( "saveBoard: " + err.ToStdString() );
 
     return toUint8Array( readText( out ) );
 }
+
+
+val saveBoard( int aHandle ) { return saveBoardWith( aHandle, false ); }
+
+/// The collaboration save: tracks in the order a reload numbers their nets, so the server's and
+/// every client's copy (loaded at different times) save byte-identical files.
+val collabSave( int aHandle ) { return saveBoardWith( aHandle, true ); }
 
 
 std::string runDrc( int aHandle, std::string aOptsJson )
@@ -205,6 +213,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "loadBoard", &loadBoard );
     emscripten::function( "loadBoardNamed", &loadBoardNamed );
     emscripten::function( "saveBoard", &saveBoard );
+    emscripten::function( "collabSave", &collabSave );
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "stats", &stats );

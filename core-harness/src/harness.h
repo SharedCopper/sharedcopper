@@ -25,7 +25,9 @@ namespace KICADWEB
 int LoadBoard( const wxString& aPath, wxString* aError );
 
 /// `kicad-cli pcb upgrade --force`: refresh generated tables and save in the current format.
-bool UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError );
+/// @param aReloadOrder write tracks in the order a reload would number their nets (KiCad patch
+///        0023), so copies of a board loaded at different times save identical files (collaboration)
+bool UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder = false );
 
 /// Save with BOARD_LOADER::SaveBoard (what `pcb drc --save-board` does).
 bool SaveBoard( int aHandle, const wxString& aOutPath, wxString* aError );
