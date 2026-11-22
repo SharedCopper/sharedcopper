@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 17:02:41 -0800
+Subject: [PATCH] zone_filler: optional per-stage fill fingerprint trace for
+ the web core
+
+Under KICAD_WEB_CORE, setting KICADWEB_FILL_TRACE prints one line per zone
+filler stage (zone, layer, stage name, point count, FNV-1a hash of the
+points) to stderr, at every place the existing DebugZoneFiller dump hooks
+in, plus the per-zone result.  It lets the native and WebAssembly builds
+be compared stage by stage when their fills differ.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ pcbnew/zone_filler.cpp | 53 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+
+diff --git a/pcbnew/zone_filler.cpp b/pcbnew/zone_filler.cpp
+index ffa7c66101f85215b56dfab2102abd9323d89724..0fd3c37cd36bdb126082f04f190afc2c3fa7e5be 100644
+--- a/pcbnew/zone_filler.cpp
++++ b/pcbnew/zone_filler.cpp
+@@ -3089,7 +3089,58 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET&
+ }
+ 
+ 
++#ifdef KICAD_WEB_CORE
++// KiCadWeb: with KICADWEB_FILL_TRACE set, print a fingerprint of the fill polygons at every
++// zone-filler stage (zone, layer, stage, point count, FNV-1a hash of the points), so native and
++// WebAssembly builds can be compared stage by stage.
++static void kicadwebTraceFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aPolys,
++                               const wxString& aStage )
++{
++    static const bool enabled = getenv( "KICADWEB_FILL_TRACE" ) != nullptr;
++
++    if( !enabled )
++        return;
++
++    uint64_t hash = 1469598103934665603ULL;
++    size_t   count = 0;
++
++    auto mix = [&]( int64_t v )
++    {
++        for( int i = 0; i < 8; ++i )
++        {
++            hash ^= ( v >> ( 8 * i ) ) & 0xff;
++            hash *= 1099511628211ULL;
++        }
++    };
++
++    for( int ii = 0; ii < aPolys.OutlineCount(); ++ii )
++    {
++        for( int jj = 0; jj < aPolys.HoleCount( ii ) + 1; ++jj )
++        {
++            const SHAPE_LINE_CHAIN& chain = jj == 0 ? aPolys.COutline( ii ) : aPolys.CHole( ii, jj - 1 );
++            mix( -1 );
++
++            for( int kk = 0; kk < chain.PointCount(); ++kk )
++            {
++                mix( chain.CPoint( kk ).x );
++                mix( chain.CPoint( kk ).y );
++                ++count;
++            }
++        }
++    }
++
++    fprintf( stderr, "FILLTRACE %s %s %s %zu %016llx\n", aZone->m_Uuid.AsString().ToStdString().c_str(),
++             LSET::Name( aLayer ).ToStdString().c_str(), aStage.ToStdString().c_str(), count,
++             (unsigned long long) hash );
++}
++#define KICADWEB_TRACE_FILL( a, c ) kicadwebTraceFill( aZone, aLayer, a, c )
++#else
++#define KICADWEB_TRACE_FILL( a, c )
++#endif
++
++
+ #define DUMP_POLYS_TO_COPPER_LAYER( a, b, c ) \
++    KICADWEB_TRACE_FILL( a, c ); \
+     { if( m_debugZoneFiller && aDebugLayer == b ) \
+         { \
+             m_board->SetLayerName( b, c ); \
+@@ -3654,6 +3705,8 @@ bool ZONE_FILLER::fillSingleZone( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_S
+     {
+         if( fillCopperZone( aZone, aLayer, debugLayer, smoothedPoly, maxExtents, aFillPolys ) )
+             aZone->SetNeedRefill( false );
++
++        KICADWEB_TRACE_FILL( aFillPolys, wxT( "fill-single-zone-result" ) );
+     }
+     else
+     {

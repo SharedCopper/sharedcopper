@@ -55,9 +55,10 @@ in_image() {
     -e KICAD_CONFIG_HOME -e KICAD_WEB_FONT_DIRS -e LC_ALL -e TZ \
     -e CCACHE_DIR="$CACHE/ccache" -e CCACHE_MAXSIZE=30G \
     -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
-    -e EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" \
     ${DOCKER_EXTRA_ARGS:-} \
-    "$tag" nice -n 10 "$@"
+    "$tag" env EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" nice -n 10 "$@"
+  # (EM_CACHE is set after the image's entrypoint: the emsdk image's entrypoint sources
+  # emsdk_env.sh, which clears an EM_CACHE passed with `docker run -e`.)
 }
 
 # Run "$@", appending wall time to build/logs/timings.log under the given label.

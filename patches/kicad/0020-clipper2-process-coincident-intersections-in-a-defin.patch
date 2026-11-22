@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 17:09:10 -0800
+Subject: [PATCH] clipper2: process coincident intersections in a defined order
+
+ClipperBase::ProcessIntersectList() sorted the intersection list with
+std::sort, whose order for equal keys (intersections at the same point)
+is unspecified and differs between standard libraries.  The order in
+which coincident intersections are processed can change the output
+(here: one extra vertex in a zone fill after inflating), so libstdc++
+and libc++ builds of the same code produced different fills.  Use
+std::stable_sort, as Clipper2 already does for its local-minima list
+(#594), so ties keep the order in which they were found.
+
+Assisted-by: Claude Code
+---
+ thirdparty/clipper2/Clipper2Lib/src/clipper.engine.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/thirdparty/clipper2/Clipper2Lib/src/clipper.engine.cpp b/thirdparty/clipper2/Clipper2Lib/src/clipper.engine.cpp
+index fb6b0e8572c31d66c1a16d54186106e95d477faf..cdeeb456ade6cd8067f8c95e72c69fd7381a28c8 100644
+--- a/thirdparty/clipper2/Clipper2Lib/src/clipper.engine.cpp
++++ b/thirdparty/clipper2/Clipper2Lib/src/clipper.engine.cpp
+@@ -2626,8 +2626,10 @@ namespace Clipper2Lib {
+     //that edge intersections are processed from the bottom up, but it's also
+     //crucial that intersections only occur between adjacent edges.
+ 
+-    //First we do a quicksort so intersections proceed in a bottom up order ...
+-    std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), (IntersectListSort()));
++    //First we sort so intersections proceed in a bottom up order ...
++    //(stable: intersections at the same point keep the order they were found in, so the
++    //result does not depend on the standard library's std::sort; cf. #594 for minima_list_)
++    std::stable_sort(intersect_nodes_.begin(), intersect_nodes_.end(), (IntersectListSort()));
+     //Now as we process these intersections, we must sometimes adjust the order
+     //to ensure that intersecting edges are always adjacent ...
+ 

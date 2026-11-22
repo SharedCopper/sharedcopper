@@ -9,7 +9,7 @@ set -euo pipefail
 what=${1:?oracle|harness}
 case $what in
   oracle) KICAD_NO_PATCHES=1 bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-pristine" ;;
-  harness) bash "$ROOT/scripts/fetch-kicad.sh" ;;
+  harness|harness-clang) bash "$ROOT/scripts/fetch-kicad.sh" ;;
 esac
 mkdir -p "$LOGS"
 set +e

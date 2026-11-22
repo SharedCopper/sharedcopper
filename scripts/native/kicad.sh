@@ -28,19 +28,27 @@ case ${1:-} in
     ninja -C "$b" -j "$JOBS"
     ninja -C "$b" install >/dev/null
     LD_LIBRARY_PATH="$N/oracle-install/lib" "$N/oracle-install/bin/kicad-cli" version ;;
-  harness)
+  harness|harness-clang)
+    # harness-clang: the same build compiled by clang (with libstdc++), to tell compiler effects
+    # from library/ABI effects when native and wasm results differ.
     src=$BUILD/src/kicad
     b=$N/core
-    want=$( { sed -n '/^  harness)/,/^  \*)/p' "$0"; cat "$ROOT/core-harness/CMakeLists.txt"; } | sha256sum | cut -c1-16)
+    compiler=()
+    if [ "$1" = harness-clang ]; then
+      b=$N/core-clang
+      # (No C++20 module scanning: it would need clang-scan-deps.)
+      compiler=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_SCAN_FOR_MODULES=OFF)
+    fi
+    want=$( { echo "$1"; sed -n '/^  harness|/,/^  \*)/p' "$0"; cat "$ROOT/core-harness/CMakeLists.txt"; } | sha256sum | cut -c1-16)
     if [ ! -f "$b/build.ninja" ] || [ "$(cat "$b/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
       # Function/data sections let the linker drop the editor code that whole-linked generators
       # drag in (see core-harness/CMakeLists.txt); wasm objects have that granularity anyway.
-      cmake -S "$src" -B "$b" "${common_flags[@]}" -DKICAD_WEB_CORE=ON \
+      cmake -S "$src" -B "$b" "${common_flags[@]}" "${compiler[@]}" -DKICAD_WEB_CORE=ON \
         -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness" \
         -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
         -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections"
       echo "$want" >"$b/.kicadweb-configure"
     fi
     ninja -C "$b" -j "$JOBS" core-harness ;;
-  *) die "usage: kicad.sh oracle|harness" ;;
+  *) die "usage: kicad.sh oracle|harness|harness-clang" ;;
 esac

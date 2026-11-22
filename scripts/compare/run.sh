@@ -12,7 +12,8 @@
 #                                                         | core-harness drc B drc.json --refill-zones --save-board B
 # Results: build/compare/results.tsv (one row per board/side/job) and build/compare/summary.txt.
 # Environment pinned on all sides: empty fp/sym library tables, MaximumThreads=$THREADS, LC_ALL=C,
-# TZ=UTC, fonts from the same directory (build/compare/fonts, Noto from the native image).
+# TZ=UTC, and one pinned font set (scripts/fonts.sh): kicad-cli sees it through a fonts.conf that
+# lists only that directory, the harness through KICAD_WEB_FONT_DIRS.
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 
@@ -41,10 +42,8 @@ rm -rf "$C/runs"
 export LC_ALL=C TZ=UTC
 
 # Same font files for every side (the oracle finds them through fontconfig).
-if [ ! -d "$C/fonts" ]; then
-  in_image native bash -c "mkdir -p '$C/fonts' && cp -r /usr/share/fonts/truetype/noto/. '$C/fonts/'"
-fi
-export KICAD_WEB_FONT_DIRS=$C/fonts
+FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
+export KICAD_WEB_FONT_DIRS=$FONTS
 
 config_dir() { # side -> fresh KICAD_CONFIG_HOME
   local d=$C/runs/cfg-$1
@@ -81,9 +80,9 @@ run_job() { # board side job -> work dir with outputs
   case $side in
     oracle)
       case $job in
-        upgrade) in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" "$ORACLE" pcb upgrade --force "$name" ;;
-        drc)     in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" "$ORACLE" pcb drc --format json --units mm --severity-all -o "$w/drc.json" "$name" ;;
-        fill)    in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" "$ORACLE" pcb drc --format json --units mm --severity-all --refill-zones --save-board -o "$w/drc.json" "$name" ;;
+        upgrade) in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" FONTCONFIG_FILE="$FONTS/fonts.conf" "$ORACLE" pcb upgrade --force "$name" ;;
+        drc)     in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" FONTCONFIG_FILE="$FONTS/fonts.conf" "$ORACLE" pcb drc --format json --units mm --severity-all -o "$w/drc.json" "$name" ;;
+        fill)    in_image native env LD_LIBRARY_PATH="$ORACLE_LIB" KICAD_STOCK_DATA_HOME="$ORACLE_DATA" FONTCONFIG_FILE="$FONTS/fonts.conf" "$ORACLE" pcb drc --format json --units mm --severity-all --refill-zones --save-board -o "$w/drc.json" "$name" ;;
       esac >"$w/log.txt" 2>&1 ;;
     native|wasm)
       local -a cmd
