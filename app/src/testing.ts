@@ -8,7 +8,7 @@
 // They use only the public Worker protocol, the same one the UI uses.
 
 import type { CoreClient } from "./client";
-import type { FrameEvent, ViewerOptions } from "./protocol";
+import type { FrameEvent, Renderer, ViewerOptions } from "./protocol";
 import type { BoardView } from "./view";
 
 interface Hooks {
@@ -86,23 +86,12 @@ export function installTestHooks(h: Hooks) {
   }
 
   /**
-   * Render @a layer alone at kicad-cli's PNG mapping (scale 1: page origin at pixel 0, dpi pixels
-   * per inch) at the reference PNG's size, and compare coverage masks. The reference is a
-   * `kicad-cli pcb export png --layers <layer> --drill-shape-opt 0` plot (anti-aliased: without
-   * it Cairo drops sub-pixel lines such as board edges). Both are thresholded at 50% coverage:
-   * the reference's alpha, ours drawn opaque white on black in print mode (viewer isolation).
+   * Coverage masks of a reference and our render compared: pixels set on one side only, with and
+   * without a set pixel of the other side within @a tolerancePx. The reference is thresholded on its
+   * alpha when its background is transparent, else on its distance from the background colour.
    */
-  async function compareLayer(refUrl: string, layer: string, dpi: number, tolerancePx = 1) {
-    const ref = await decodePng(refUrl);
+  async function compareMasks(ref: ImageData, ours: Uint8ClampedArray, tolerancePx: number) {
     const { width: w, height: hgt } = ref;
-    const snap = await plotAlignedSnapshot(dpi, w, hgt, {
-      isolateLayer: await layerId(layer),
-      background: "#000000",
-      antialias: "fast",
-    });
-    const ours = new Uint8ClampedArray(snap.rgba);
-
-    // Reference background: transparent, unless the plot used the theme background.
     const bg = [ref.data[0], ref.data[1], ref.data[2], ref.data[3]];
     const refOn = new Uint8Array(w * hgt);
     const ourOn = new Uint8Array(w * hgt);
@@ -143,12 +132,7 @@ export function installTestHooks(h: Hooks) {
       diff.set([c[0], c[1], c[2], 255], o);
     }
     const union = both + oursOnly + refOnly;
-    await client.request("kicadweb.viewer.v1.Configure", { isolateLayer: -1, antialias: "fast" });
     return {
-      layer,
-      dpi,
-      width: w,
-      height: hgt,
       refPixels: both + refOnly,
       ourPixels: both + oursOnly,
       iou: union ? both / union : 1,
@@ -156,9 +140,55 @@ export function installTestHooks(h: Hooks) {
       mismatchBeyondTolerance: union ? (oursOnlyFar + refOnlyFar) / union : 0,
       oursOnlyFar,
       refOnlyFar,
-      renderMs: snap.stats.total,
-      oursPng: await toPngBase64(w, hgt, ours),
       diffPng: await toPngBase64(w, hgt, diff),
+    };
+  }
+
+  /**
+   * Render @a layer alone at kicad-cli's PNG mapping (scale 1: page origin at pixel 0, dpi pixels
+   * per inch) at the reference PNG's size, and compare coverage masks. The reference is a
+   * `kicad-cli pcb export png --layers <layer> --drill-shape-opt 0` plot (anti-aliased: without
+   * it Cairo drops sub-pixel lines such as board edges). Both are thresholded at 50% coverage:
+   * the reference's alpha, ours drawn opaque white on black in print mode (viewer isolation).
+   *
+   * With @a otherUrl (the same layer as the other renderer drew it, its `oursPng`), the same render
+   * is compared with that too: `vsOther`, Cairo against WebGPU.
+   */
+  async function compareLayer(refUrl: string, layer: string, dpi: number, tolerancePx = 1, otherUrl?: string) {
+    const ref = await decodePng(refUrl);
+    const { width: w, height: hgt } = ref;
+    const snap = await plotAlignedSnapshot(dpi, w, hgt, {
+      isolateLayer: await layerId(layer),
+      background: "#000000",
+      antialias: "fast",
+    });
+    const ours = new Uint8ClampedArray(snap.rgba);
+    const vsRef = await compareMasks(ref, ours, tolerancePx);
+
+    let vsOther: (Awaited<ReturnType<typeof compareMasks>> & { error?: string }) | { error: string } | undefined;
+    if (otherUrl) {
+      try {
+        const other = await decodePng(otherUrl);
+        vsOther =
+          other.width === w && other.height === hgt
+            ? await compareMasks(other, ours, tolerancePx)
+            : { error: `size ${other.width}x${other.height}, ours ${w}x${hgt}` };
+      } catch (e) {
+        vsOther = { error: String(e) };
+      }
+    }
+
+    await client.request("kicadweb.viewer.v1.Configure", { isolateLayer: -1, antialias: "fast" });
+    return {
+      layer,
+      dpi,
+      width: w,
+      height: hgt,
+      ...vsRef,
+      vsOther,
+      renderMs: snap.stats.total,
+      backend: snap.stats.backend,
+      oursPng: await toPngBase64(w, hgt, ours),
     };
   }
 
@@ -190,7 +220,16 @@ export function installTestHooks(h: Hooks) {
   ) {
     const view = h.getView();
     if (!view) throw new Error("no board open");
-    const results: { op: string; wallMs: number; coreMs: number; drawMs: number; blitMs: number }[] = [];
+    const results: {
+      op: string;
+      wallMs: number;
+      coreMs: number;
+      drawMs: number;
+      blitMs: number;
+      gpuMs?: number;
+      submitMs?: number;
+      cameraOnly?: boolean;
+    }[] = [];
     for (const op of ops) {
       const t = performance.now();
       let wait: Promise<FrameEvent>;
@@ -204,6 +243,9 @@ export function installTestHooks(h: Hooks) {
         coreMs: f.stats.total,
         drawMs: f.stats.draw,
         blitMs: f.blitMs,
+        gpuMs: f.gpuMs,
+        submitMs: f.stats.submit,
+        cameraOnly: f.stats.cameraOnly,
       });
     }
     return results;
@@ -214,7 +256,16 @@ export function installTestHooks(h: Hooks) {
     await client.request("kicadweb.viewer.v1.Snapshot", {});
   }
 
+  /** Draw with another renderer (a new canvas), as the toolbar's renderer switch does. */
+  async function setRenderer(renderer: Renderer) {
+    const view = h.getView();
+    if (!view) throw new Error("no board open");
+    return view.setRenderer(renderer);
+  }
+
+  const rendererInfo = () => h.getView()?.rendererInfo ?? null;
+
   Object.assign(window, {
-    kicadweb: { ...h, compareLayer, snapshotPng, measureFrames, resize, layerId },
+    kicadweb: { ...h, compareLayer, snapshotPng, measureFrames, resize, layerId, setRenderer, rendererInfo },
   });
 }

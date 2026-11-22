@@ -27,6 +27,10 @@
           </select>
         </span>
       </span>
+      <select id="renderer" aria-label="Renderer" title="How the board is drawn: KiCad's software canvas (Cairo) or its GPU canvas (WebGPU, falls back to Cairo where the browser has none)">
+        <option value="cairo">Cairo (software)</option>
+        <option value="webgpu">WebGPU (GPU)</option>
+      </select>
       <span id="board-name" class="board-name"></span>
       <span id="status" class="status">Starting the KiCad core…</span>
     </header>
@@ -55,6 +59,7 @@
     <footer class="statusbar">
       <span id="cursor"></span>
       <span id="pick"></span>
+      <span id="renderer-status"></span>
       <span id="frame"></span>
     </footer>
     <dialog id="name-dialog" class="name-dialog">

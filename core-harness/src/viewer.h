@@ -20,6 +20,19 @@ namespace KICADWEB
 /// fit. @return a viewer handle > 0, or 0 if there is no such board.
 int ViewerCreate( int aBoardHandle, int aWidth, int aHeight );
 
+/// Create a viewer that draws with KiCad's GPU canvas (GAL_MODERN on WebGPU) straight into the page's
+/// canvas registered as Module.kicadWebGpu.canvases[@a aCanvasKey] (RhiCreateWebGpuDevice()), the
+/// page having created the GPUDevice first. @return a viewer handle > 0, or 0 if there is no such
+/// board or the GPU canvas cannot be made (ViewerGpuError() says why); the board's other viewers
+/// are left alone then, so the caller can fall back to ViewerCreate().
+int ViewerCreateGpu( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey );
+
+/// Why the last ViewerCreateGpu() failed, or "".
+std::string ViewerGpuError();
+
+/// "webgpu" or "cairo".
+std::string ViewerBackend( int aViewer );
+
 void ViewerFree( int aViewer );
 
 /// Free every viewer of a board (before the board itself goes).
@@ -43,7 +56,9 @@ void ViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel 
 /// JSON: {"centerX","centerY","scale","nmPerPixel","width","height"}.
 std::string ViewerCamera( int aViewer );
 
-/// Draw a frame if anything changed (or always, with @a aForce). @return true if it drew.
+/// Draw a frame if anything changed (or always, with @a aForce). @return true if it drew. A GPU
+/// viewer submits the frame to the GPU and presents it into its canvas, which shows it when the
+/// calling task returns; it has no pixels to read here (ViewerPixels() is null).
 bool ViewerRender( int aViewer, bool aForce );
 
 /// The last frame: RGBA8, straight alpha, width*height*4 bytes, rows top to bottom.

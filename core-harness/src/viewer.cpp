@@ -3,12 +3,15 @@
  *
  * KiCadWeb board viewer (see viewer.h). The canvas set-up follows pcbnew's PCB_DRAW_PANEL_GAL
  * (pcbnew/pcb_draw_panel_gal.cpp: DisplayBoard, setDefaultLayerDeps, UpdateColors) and the frame
- * follows EDA_DRAW_PANEL_GAL::DoRePaint's Cairo path, without the wx window. The GAL is KiCad's
- * CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL (common/gal/cairo/cairo_gal.cpp) minus
- * wxWindow: it renders into a cairo image surface we own and converts it to RGBA for the canvas.
+ * follows EDA_DRAW_PANEL_GAL::DoRePaint, without the wx window. Two GALs:
+ *
+ * - Cairo: KiCad's CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL (common/gal/cairo/cairo_gal.cpp)
+ *   minus wxWindow: it renders into a cairo image surface we own and converts it to RGBA for the canvas.
+ * - GPU: KiCad's GAL_MODERN on WebGPU, presenting straight into the page's canvas (gpu_canvas.h).
  */
 
 #include "viewer.h"
+#include "gpu_canvas.h"
 #include "harness.h"
 
 #include <board.h>
@@ -38,6 +41,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -309,11 +313,20 @@ struct VIEWER
     int                                 boardHandle = 0;
     BOARD*                              board = nullptr;
     GAL_DISPLAY_OPTIONS                 options;
-    std::unique_ptr<CAIRO_BUFFER_GAL>   gal;
+
+    // Declared before the view and painter, which use the GAL until they go
+    std::unique_ptr<KICADWEB::GPU_CANVAS> gpu;      ///< GAL_MODERN on WebGPU, or
+    std::unique_ptr<CAIRO_BUFFER_GAL>     cairo;    ///< the software canvas
+    KIGFX::GAL*                           gal = nullptr;    ///< whichever of the two draws
+
     std::unique_ptr<PCB_PAINTER>        painter;
     std::unique_ptr<PCB_VIEW>           view;
     std::unique_ptr<DS_PROXY_VIEW_ITEM> sheet;
     std::unique_ptr<RATSNEST_VIEW_ITEM> ratsnest;
+
+    /// With a retained scene (GPU), the ratsnest of moving items, which changes every frame, is its
+    /// own overlay item and `ratsnest` holds the cached board lines (PCB_DRAW_PANEL_GAL::addRatsnest)
+    std::unique_ptr<RATSNEST_VIEW_ITEM> localRatsnest;
     COLOR_SETTINGS*                     colors = nullptr;
     COLOR4D                             background;
     bool                                customBackground = false;
@@ -325,6 +338,11 @@ struct VIEWER
     double                              drawMs = 0;
     double                              totalMs = 0;
     int                                 frames = 0;
+
+    bool retained() const { return gpu != nullptr; }
+
+    /// The isolation the retained scene's items were last drawn for (applyVisibility)
+    int  cachedIsolated = -1;
 
     std::vector<KIID>                   selection;
 
@@ -357,6 +375,84 @@ std::string colorHex( const COLOR4D& aColor )
     std::snprintf( buf, sizeof( buf ), "#%02x%02x%02x%02x", c( aColor.r ), c( aColor.g ), c( aColor.b ),
                    c( aColor.a ) );
     return buf;
+}
+
+
+/// PCB_DRAW_PANEL_GAL::setDefaultLayerDeps() for an accelerated canvas with a retained scene
+/// (GAL_MODERN): board layers cached, the ratsnest and drawing sheet with them, overlays on top.
+void setRetainedLayerTargets( PCB_VIEW& aView, KIGFX::GAL& aGal )
+{
+    for( int i = 0; i < VIEW::VIEW_MAX_LAYERS; i++ )
+        aView.SetLayerTarget( i, TARGET_CACHED );
+
+    // A map's offset changes while its hole owners do not
+    for( int i = LAYER_DRILL_SYMBOL_START; i < LAYER_DRILL_SYMBOL_END; ++i )
+        aView.SetLayerTarget( i, TARGET_NONCACHED );
+
+    ApplyPcbGalLayerDeps( &aView );
+
+    aView.SetLayerTarget( LAYER_CONFLICTS_SHADOW, TARGET_OVERLAY );
+    aView.SetLayerDisplayOnly( LAYER_LOCKED_ITEM_SHADOW );
+    aView.SetLayerDisplayOnly( LAYER_CONFLICTS_SHADOW );
+    aView.SetLayerDisplayOnly( LAYER_CONSTRAINT_SHADOW );
+    aView.SetLayerDisplayOnly( LAYER_BOARD_OUTLINE_AREA );
+    aView.SetLayerTarget( LAYER_SELECT_OVERLAY, TARGET_OVERLAY );
+    aView.SetLayerDisplayOnly( LAYER_SELECT_OVERLAY );
+    aView.SetLayerTarget( LAYER_GP_OVERLAY, TARGET_OVERLAY );
+    aView.SetLayerDisplayOnly( LAYER_GP_OVERLAY );
+    aView.SetLayerTarget( LAYER_ROUTER_PREVIEW_SHADOW, TARGET_NONCACHED );
+    aView.SetLayerDisplayOnly( LAYER_ROUTER_PREVIEW_SHADOW );
+    aView.SetLayerTarget( LAYER_ROUTER_PREVIEW_COLLISION, TARGET_OVERLAY );
+    aView.SetLayerDisplayOnly( LAYER_ROUTER_PREVIEW_COLLISION );
+
+    // The retained scene caches the board's ratsnest; the moving part is the local item
+    aView.SetLayerTarget( LAYER_RATSNEST, TARGET_CACHED );
+    aView.SetLayerDisplayOnly( LAYER_RATSNEST );
+    aView.SetRequired( RATSNEST_VIEW_ITEM::LOCAL_LAYER, LAYER_RATSNEST );
+    aGal.SetSceneLayerOverlayAlpha( LAYER_RATSNEST );
+
+    for( int layer : { (int) LAYER_DRC_ERROR, (int) LAYER_DRC_WARNING, (int) LAYER_DRC_EXCLUSION,
+                       (int) LAYER_DRC_HIGHLIGHTED, (int) LAYER_MARKER_SHADOWS } )
+    {
+        aView.SetLayerTarget( layer, TARGET_OVERLAY );
+    }
+
+    aView.SetLayerDisplayOnly( LAYER_MARKER_SHADOWS );
+    aView.SetLayerTarget( LAYER_DRAWINGSHEET, TARGET_CACHED );
+    aView.SetLayerDisplayOnly( LAYER_DRAWINGSHEET );
+    aView.SetLayerDisplayOnly( LAYER_GRID );
+
+    for( int i = LAYER_UI_START; i < LAYER_UI_END; ++i )
+    {
+        aView.SetLayerTarget( i, TARGET_OVERLAY );
+        aView.SetLayerDisplayOnly( i );
+    }
+}
+
+
+/// PCB_DRAW_PANEL_GAL::updateCanvasFadedLayers(): with a retained scene, the cached board layers fade
+/// as a whole (high contrast) instead of being recoloured element by element.
+void setCanvasFadedLayers( VIEWER& aViewer )
+{
+    auto* settings = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+    std::bitset<MAX_LAYERS_FOR_VIEW> layers;
+
+    if( aViewer.retained() )
+    {
+        for( int layer = 0; layer < PCB_LAYER_ID_COUNT; ++layer )
+        {
+            for( int viewLayer : { layer, static_cast<int>( ZONE_LAYER_FOR( layer ) ),
+                                   static_cast<int>( PAD_COPPER_LAYER_FOR( layer ) ),
+                                   static_cast<int>( VIA_COPPER_LAYER_FOR( layer ) ),
+                                   static_cast<int>( CLEARANCE_LAYER_FOR( layer ) ) } )
+            {
+                if( aViewer.view->IsCached( viewLayer ) )
+                    layers.set( viewLayer );
+            }
+        }
+    }
+
+    settings->SetCanvasFadedLayers( layers );
 }
 
 
@@ -414,6 +510,10 @@ void addBoard( VIEWER& aViewer )
         }
     }
 
+    // The retained scene draws zones from their cached triangulation, as DisplayBoard prepares it
+    if( aViewer.retained() )
+        board->CacheTriangulation();
+
     aViewer.view->AddBatch( items );
 
     board->UpdateBoardOutline();
@@ -421,7 +521,19 @@ void addBoard( VIEWER& aViewer )
 
     if( !board->IsFootprintHolder() && board->GetConnectivity() )
     {
-        aViewer.ratsnest = std::make_unique<RATSNEST_VIEW_ITEM>( board->GetConnectivity() );
+        if( aViewer.retained() )
+        {
+            aViewer.ratsnest = std::make_unique<RATSNEST_VIEW_ITEM>( board->GetConnectivity(),
+                                                                     RATSNEST_VIEW_ITEM::PART::BOARD );
+            aViewer.localRatsnest = std::make_unique<RATSNEST_VIEW_ITEM>( board->GetConnectivity(),
+                                                                          RATSNEST_VIEW_ITEM::PART::LOCAL );
+            aViewer.view->Add( aViewer.localRatsnest.get() );
+        }
+        else
+        {
+            aViewer.ratsnest = std::make_unique<RATSNEST_VIEW_ITEM>( board->GetConnectivity() );
+        }
+
         aViewer.view->Add( aViewer.ratsnest.get() );
     }
 
@@ -548,6 +660,15 @@ void applyVisibility( VIEWER& aViewer )
             view.SetLayerVisible( LAYER_RATSNEST, false );
     }
 
+    // A retained scene keeps what each item drew when it was cached, so a change of what items draw
+    // (print mode, the page limits, the print layers) needs them drawn again. Cairo draws everything
+    // each frame.
+    if( aViewer.retained() && aViewer.isolated != aViewer.cachedIsolated )
+    {
+        view.UpdateAllItems( KIGFX::ALL );
+        aViewer.cachedIsolated = aViewer.isolated;
+    }
+
     view.MarkDirty();
 }
 
@@ -580,34 +701,62 @@ double nmPerPixel( const VIEWER& aViewer )
 } // namespace
 
 
-int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
+namespace
 {
-    BOARD* board = GetBoard( aBoardHandle );
+std::string g_lastGpuError;
+
+
+int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
+{
+    BOARD* board = KICADWEB::GetBoard( aBoardHandle );
 
     if( !board || aWidth <= 0 || aHeight <= 0 )
         return 0;
-
-    // Board items belong to one view at a time
-    ViewerFreeAllOf( aBoardHandle );
 
     auto v = std::make_unique<VIEWER>();
     v->boardHandle = aBoardHandle;
     v->board = board;
     v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
 
-    v->gal = std::make_unique<CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+    if( aCanvasKey > 0 )
+    {
+        g_lastGpuError.clear();
+
+        // Board items belong to one view at a time, and the GPU canvas must exist before the view
+        // takes them, so a failure leaves the board's current viewers alone
+        v->gpu = KICADWEB::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError );
+
+        if( !v->gpu )
+            return 0;
+
+        v->gal = v->gpu->Gal();
+    }
+    else
+    {
+        v->cairo = std::make_unique<CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->gal = v->cairo.get();
+    }
+
+    KICADWEB::ViewerFreeAllOf( aBoardHandle );
+
     v->gal->SetWorldUnitLength( WORLD_UNIT_LENGTH );
     v->gal->SetGridVisibility( false );
 
-    v->painter = std::make_unique<PCB_PAINTER>( v->gal.get(), FRAME_PCB_EDITOR );
+    v->painter = std::make_unique<PCB_PAINTER>( v->gal, FRAME_PCB_EDITOR );
 
     v->view = std::make_unique<PCB_VIEW>();
-    v->view->SetGAL( v->gal.get() );
+    v->view->SetGAL( v->gal );
     v->view->SetPainter( v->painter.get() );
     v->view->SetScaleLimits( ZOOM_MAX_LIMIT_PCBNEW, ZOOM_MIN_LIMIT_PCBNEW );
 
     ApplyPcbGalLayerOrder( v->view.get() );
-    setLayerTargets( *v->view );
+
+    if( v->retained() )
+        setRetainedLayerTargets( *v->view, *v->gal );
+    else
+        setLayerTargets( *v->view );
+
+    setCanvasFadedLayers( *v );
 
     PCB_DISPLAY_OPTIONS displayOptions;
     v->view->UpdateDisplayOptions( displayOptions );
@@ -618,12 +767,42 @@ int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
     applyVisibility( *v );
 
     // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
-    SetSessionView( aBoardHandle, v->view.get() );
+    KICADWEB::SetSessionView( aBoardHandle, v->view.get() );
 
     int handle = g_nextViewer++;
     g_viewers[handle] = std::move( v );
-    ViewerZoomFit( handle );
+    KICADWEB::ViewerZoomFit( handle );
     return handle;
+}
+} // namespace
+
+
+int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
+{
+    return createViewer( aBoardHandle, aWidth, aHeight, 0 );
+}
+
+
+int KICADWEB::ViewerCreateGpu( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
+{
+    return aCanvasKey > 0 ? createViewer( aBoardHandle, aWidth, aHeight, aCanvasKey ) : 0;
+}
+
+
+std::string KICADWEB::ViewerGpuError()
+{
+    return g_lastGpuError;
+}
+
+
+std::string KICADWEB::ViewerBackend( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "";
+
+    return v->gpu ? "webgpu" : "cairo";
 }
 
 
@@ -647,9 +826,18 @@ void KICADWEB::ViewerResize( int aViewer, int aWidth, int aHeight )
         return;
 
     VECTOR2D center = v->view->GetCenter();
-    v->gal->ResizeScreen( aWidth, aHeight );
+
+    if( v->gpu )
+        v->gpu->Resize( aWidth, aHeight );
+    else
+        v->gal->ResizeScreen( aWidth, aHeight );
+
     v->view->SetCenter( center );
     v->view->MarkDirty();
+
+    // New target sizes need a fresh upload, which the camera fast path would skip
+    if( v->gpu )
+        v->view->MarkGeometryDirty();
 }
 
 
@@ -742,6 +930,30 @@ bool KICADWEB::ViewerRender( int aViewer, bool aForce )
     if( !aForce && !v->view->IsDirty() && !v->view->HasPendingItemUpdates() )
         return false;
 
+    // Nothing else updates the cached board lines when a move starts or ends or a highlight changes
+    // (PCB_DRAW_PANEL_GAL::beforeRedraw)
+    if( v->localRatsnest && v->ratsnest->BoardInputsChanged( v->view.get() ) )
+        v->view->Update( v->ratsnest.get() );
+
+    if( v->gpu )
+    {
+        RENDER_SETTINGS* settings = v->painter->GetSettings();
+        auto             start = CLOCK::now();
+        bool             drew = v->gpu->Render( *v->view, v->customBackground ? v->background
+                                                                              : settings->GetBackgroundColor(),
+                                                settings->GetGridColor(), settings->GetCursorColor(), aForce );
+
+        if( drew )
+        {
+            v->updateMs = v->gpu->UpdateMs();
+            v->drawMs = v->gpu->DrawMs();
+            v->totalMs = msSince( start );
+            v->frames++;
+        }
+
+        return drew;
+    }
+
     auto start = CLOCK::now();
 
     if( v->view->HasPendingItemUpdates() )
@@ -759,11 +971,11 @@ bool KICADWEB::ViewerRender( int aViewer, bool aForce )
 
     auto drawStart = CLOCK::now();
     {
-        GAL_DRAWING_CONTEXT ctx( v->gal.get() );
+        GAL_DRAWING_CONTEXT ctx( v->gal );
         v->view->ClearTargets();
         v->view->Redraw();
     }
-    v->drawMs = msSince( drawStart ) - v->gal->CompositeMs() - v->gal->ConvertMs();
+    v->drawMs = msSince( drawStart ) - v->cairo->CompositeMs() - v->cairo->ConvertMs();
     v->totalMs = msSince( start );
     v->frames++;
     return true;
@@ -773,7 +985,7 @@ bool KICADWEB::ViewerRender( int aViewer, bool aForce )
 const uint8_t* KICADWEB::ViewerPixels( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
-    return v ? v->gal->Rgba() : nullptr;
+    return v && v->cairo ? v->cairo->Rgba() : nullptr;
 }
 
 
@@ -802,9 +1014,24 @@ std::string KICADWEB::ViewerFrameStats( int aViewer )
     j["total"] = v->totalMs;
     j["update"] = v->updateMs;
     j["draw"] = v->drawMs;
-    j["composite"] = v->gal->CompositeMs();
-    j["convert"] = v->gal->ConvertMs();
     j["frames"] = v->frames;
+
+    if( v->gpu )
+    {
+        // GPU work runs after the call; the page measures when it finishes (onSubmittedWorkDone)
+        j["backend"] = "webgpu";
+        j["composite"] = 0;
+        j["convert"] = 0;
+        j["submit"] = v->gpu->SubmitMs();
+        j["cameraOnly"] = v->gpu->LastWasCameraOnly();
+    }
+    else
+    {
+        j["backend"] = "cairo";
+        j["composite"] = v->cairo->CompositeMs();
+        j["convert"] = v->cairo->ConvertMs();
+    }
+
     return j.dump();
 }
 
@@ -1026,10 +1253,16 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
 
     if( j.contains( "antialias" ) )
     {
-        std::string aa = j["antialias"].get<std::string>();
-        v->gal->SetAntialiasing( aa == "none"   ? GAL_ANTIALIASING_MODE::AA_NONE
-                                 : aa == "good" ? GAL_ANTIALIASING_MODE::AA_HIGHQUALITY
-                                                : GAL_ANTIALIASING_MODE::AA_FAST );
+        std::string           aa = j["antialias"].get<std::string>();
+        GAL_ANTIALIASING_MODE mode = aa == "none"   ? GAL_ANTIALIASING_MODE::AA_NONE
+                                     : aa == "good" ? GAL_ANTIALIASING_MODE::AA_HIGHQUALITY
+                                                    : GAL_ANTIALIASING_MODE::AA_FAST;
+
+        // The GPU canvas reads the mode at each frame (supersampled layer targets for "good")
+        if( v->cairo )
+            v->cairo->SetAntialiasing( mode );
+        else
+            v->options.antialiasing_mode = mode;
     }
 
     if( j.contains( "isolateLayer" ) )
@@ -1049,6 +1282,9 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
         // pcbnew's frame does this after a commit (PCB_DRAW_PANEL_GAL::RedrawRatsnest)
         if( v->ratsnest )
             v->view->Update( v->ratsnest.get() );
+
+        if( v->localRatsnest )
+            v->view->Update( v->localRatsnest.get() );
 
         // Items replaced by a commit (a footprint is replaced as a whole) lose their flags
         for( const KIID& id : v->selection )

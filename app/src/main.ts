@@ -4,8 +4,8 @@
 // board locally.
 
 import { CoreClient } from "./client";
-import type { HitItem, LayerInfo } from "./protocol";
-import { BoardView, type ViewCallbacks } from "./view";
+import type { HitItem, LayerInfo, Renderer } from "./protocol";
+import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { installTestHooks } from "./testing";
 import { startCollab } from "./collab/ui";
 
@@ -16,6 +16,8 @@ const layersEl = $("layers");
 const fitButton = $<HTMLButtonElement>("fit");
 
 const client = new CoreClient();
+// The core Worker's own messages (WebGPU errors, renderer fallbacks) go to the browser console
+client.on("kicadweb.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
 let view: BoardView | null = null;
 let board = 0;
 /** Extra view callbacks (the collaboration layer adds its own). */
@@ -40,6 +42,50 @@ const ready = client
 function status(text: string) {
   statusEl.textContent = text;
 }
+
+// Renderer: KiCad's software canvas (Cairo, the default) or its GPU canvas on WebGPU. ?renderer=
+// overrides the choice saved in this browser; WebGPU falls back to Cairo where it cannot draw.
+const RENDERER_KEY = "sharedcopper.renderer";
+const rendererSelect = $<HTMLSelectElement>("renderer");
+const rendererEl = $("renderer-status");
+
+function savedRenderer(): Renderer {
+  const asked = new URLSearchParams(location.search).get("renderer");
+  if (asked === "webgpu" || asked === "cairo") return asked;
+  try {
+    const saved = localStorage.getItem(RENDERER_KEY);
+    if (saved === "webgpu" || saved === "cairo") return saved;
+  } catch {
+    // storage blocked: the default
+  }
+  return "cairo";
+}
+
+let wantedRenderer = savedRenderer();
+rendererSelect.value = wantedRenderer;
+
+function showRenderer(info: RendererInfo) {
+  if (info.renderer === "webgpu") {
+    rendererEl.textContent = "WebGPU";
+    rendererEl.title = `KiCad's GPU canvas on WebGPU (${info.gpu ?? "GPU"})`;
+  } else if (info.fallback) {
+    rendererEl.textContent = "Cairo (WebGPU unavailable)";
+    rendererEl.title = `WebGPU was asked for but cannot draw here: ${info.fallback}. KiCad's software canvas draws instead.`;
+  } else {
+    rendererEl.textContent = "Cairo";
+    rendererEl.title = "KiCad's software canvas (Cairo)";
+  }
+}
+
+rendererSelect.addEventListener("change", () => {
+  wantedRenderer = rendererSelect.value === "webgpu" ? "webgpu" : "cairo";
+  try {
+    localStorage.setItem(RENDERER_KEY, wantedRenderer);
+  } catch {
+    // storage blocked: this page only
+  }
+  if (view) void view.setRenderer(wantedRenderer).catch((err) => status(`Renderer switch failed: ${err}`));
+});
 
 const mm = (nm: number) => (nm / 1e6).toFixed(3);
 
@@ -94,22 +140,33 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   const opened = await client.request("kicadweb.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
   $("board-name").textContent = name;
-  view = await BoardView.attach(client, stage, board, {
-    onFrame: (f) => {
-      viewHooks.onFrame?.(f);
-      $("frame").textContent =
-        `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, blit ${f.blitMs.toFixed(1)}) · ` +
-        `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
+  view = await BoardView.attach(
+    client,
+    stage,
+    board,
+    {
+      onFrame: (f) => {
+        viewHooks.onFrame?.(f);
+        const last = f.gpuMs !== undefined ? `gpu ${f.gpuMs.toFixed(1)}` : `blit ${f.blitMs.toFixed(1)}`;
+        $("frame").textContent =
+          `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, ${last}) · ` +
+          `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
+      },
+      onRenderer: (info) => {
+        showRenderer(info);
+        if (info.fallback) status(`WebGPU unavailable, drawing with Cairo: ${info.fallback}`);
+      },
+      onPick: (item, net) => {
+        $("pick").textContent = describe(item, net);
+      },
+      onCursor: (p) => {
+        viewHooks.onCursor?.(p);
+        $("cursor").textContent = p ? `X ${mm(p.x)}  Y ${mm(p.y)} mm` : "";
+      },
+      onViewChange: () => viewHooks.onViewChange?.(),
     },
-    onPick: (item, net) => {
-      $("pick").textContent = describe(item, net);
-    },
-    onCursor: (p) => {
-      viewHooks.onCursor?.(p);
-      $("cursor").textContent = p ? `X ${mm(p.x)}  Y ${mm(p.y)} mm` : "";
-    },
-    onViewChange: () => viewHooks.onViewChange?.(),
-  });
+    wantedRenderer,
+  );
   renderLayers(view.layers);
   fitButton.disabled = false;
   status(`${name}: loaded in ${opened.loadMs.toFixed(0)} ms`);

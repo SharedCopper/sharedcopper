@@ -6,7 +6,7 @@
 // big boards still pan and zoom smoothly.
 
 import type { CoreClient } from "./client";
-import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo } from "./protocol";
+import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 
 /** Uniform scale + translation in CSS pixels: p' = s*p + t. */
 interface Affine {
@@ -24,6 +24,17 @@ export interface ViewCallbacks {
   onCursor?(worldNm: { x: number; y: number } | null): void;
   /** The canvas moved on screen (a frame landed or the pending CSS transform changed). */
   onViewChange?(): void;
+  /** The renderer changed: attached, switched, or fell back to Cairo (`fallback` says why). */
+  onRenderer?(info: RendererInfo): void;
+}
+
+export interface RendererInfo {
+  /** What draws the board now. */
+  renderer: Renderer;
+  /** The GPU's name when WebGPU draws. */
+  gpu?: string;
+  /** Why WebGPU was asked for but Cairo draws. */
+  fallback?: string;
 }
 
 type Point = { x: number; y: number };
@@ -42,17 +53,20 @@ export interface ToolHandler {
 }
 
 export class BoardView {
-  readonly canvas: HTMLCanvasElement;
+  canvas: HTMLCanvasElement;
   layers: LayerInfo[] = [];
   camera: Camera | null = null;
   highlightedNet = 0;
   tool: ToolHandler | null = null;
+  rendererInfo: RendererInfo = { renderer: "cairo" };
 
   private seq = 0;
   private pending: { seq: number; t: Affine }[] = [];
   private dpr = Math.max(1, window.devicePixelRatio || 1);
   private size = { w: 0, h: 0 };
   private resizeQueued = false;
+  private board = 0;
+  private switching: Promise<RendererInfo> | null = null;
   private readonly observer: ResizeObserver;
   private readonly unsubscribe: () => void;
 
@@ -61,27 +75,76 @@ export class BoardView {
     private readonly host: HTMLElement,
     private readonly callbacks: ViewCallbacks,
   ) {
-    this.canvas = document.createElement("canvas");
-    this.canvas.className = "board-canvas";
+    this.canvas = this.newCanvas();
     host.replaceChildren(this.canvas);
-    this.unsubscribe = client.on("kicadweb.viewer.v1.Frame", (f) => this.frameDrawn(f));
+    const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => this.frameDrawn(f));
+    // The GPU canvas stopped: a fresh canvas with the software renderer takes over
+    const offLost = client.on("kicadweb.viewer.v1.RendererLost", () => void this.setRenderer("cairo"));
+    this.unsubscribe = () => {
+      offFrame();
+      offLost();
+    };
     this.observer = new ResizeObserver(() => this.queueResize());
-    this.bindInput();
   }
 
-  /** Show a loaded board in @a host (replacing whatever canvas was there). */
-  static async attach(client: CoreClient, host: HTMLElement, board: number, callbacks: ViewCallbacks = {}) {
+  /**
+   * Show a loaded board in @a host (replacing whatever canvas was there), drawn by @a renderer
+   * (WebGPU falls back to Cairo where it cannot draw; see rendererInfo).
+   */
+  static async attach(
+    client: CoreClient,
+    host: HTMLElement,
+    board: number,
+    callbacks: ViewCallbacks = {},
+    renderer: Renderer = "cairo",
+  ) {
     const view = new BoardView(client, host, callbacks);
-    const { w, h } = view.pixelSize();
-    view.size = { w, h };
-    const offscreen = view.canvas.transferControlToOffscreen();
-    const res = await client.request("kicadweb.viewer.v1.Attach", { board, canvas: offscreen, width: w, height: h }, [
-      offscreen,
-    ]);
-    view.layers = res.layers;
-    view.camera = res.camera;
+    view.board = board;
+    await view.attachCanvas(view.canvas, renderer);
     view.observer.observe(host);
     return view;
+  }
+
+  /**
+   * Draw with another renderer: a canvas can hold only one kind of context, so a new canvas takes the
+   * old one's place. The core keeps the camera, layer toggles, highlight and selection.
+   */
+  setRenderer(renderer: Renderer): Promise<RendererInfo> {
+    const run = async () => {
+      if (this.switching) await this.switching.catch(() => undefined);
+      const canvas = this.newCanvas();
+      await this.attachCanvas(canvas, renderer);
+      this.canvas.replaceWith(canvas);
+      this.canvas = canvas;
+      this.applyPending();
+      return this.rendererInfo;
+    };
+    const p = run();
+    this.switching = p;
+    return p;
+  }
+
+  private newCanvas() {
+    const canvas = document.createElement("canvas");
+    canvas.className = "board-canvas";
+    this.bindInput(canvas);
+    return canvas;
+  }
+
+  private async attachCanvas(canvas: HTMLCanvasElement, renderer: Renderer) {
+    const { w, h } = this.pixelSize();
+    this.size = { w, h };
+    const offscreen = canvas.transferControlToOffscreen();
+    const res = await this.client.request(
+      "kicadweb.viewer.v1.Attach",
+      { board: this.board, canvas: offscreen, width: w, height: h, renderer },
+      [offscreen],
+    );
+    this.layers = res.layers;
+    this.camera = res.camera;
+    this.pending = [];
+    this.rendererInfo = { renderer: res.renderer, gpu: res.gpu, fallback: res.fallback };
+    this.callbacks.onRenderer?.(this.rendererInfo);
   }
 
   dispose() {
@@ -205,8 +268,7 @@ export class BoardView {
     });
   }
 
-  private bindInput() {
-    const c = this.canvas;
+  private bindInput(c: HTMLCanvasElement) {
     // A press becomes a pan, an item drag (the tool took it) or a click. The tool's decision may
     // still be on its way (a hit test in the Worker) when the pointer starts moving: moves wait.
     type Drag = {

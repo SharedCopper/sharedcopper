@@ -6,9 +6,15 @@
 //
 // Camera ops arrive as notifications and only mark the frame dirty; one frame per animation tick
 // draws everything that accumulated, so a slow frame never queues up a backlog of frames.
+//
+// Two renderers (protocol.ts Renderer): KiCad's Cairo GAL renders into a pixel buffer that is
+// blitted into a 2D canvas, or KiCad's GPU canvas (GAL_MODERN) draws on WebGPU straight into the
+// canvas, its render loop running one step per frame on this thread (placement A, gpu.ts). Any
+// WebGPU failure tells the UI (RendererLost), which attaches a fresh canvas that falls back to Cairo.
 
 /// <reference lib="webworker" />
 
+import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
 import type {
   BoardStats,
   Camera,
@@ -17,10 +23,12 @@ import type {
   Events,
   FrameStats,
   LayerInfo,
+  Renderer,
   RequestOf,
   Requests,
   RequestType,
   ResponseOf,
+  ViewerOptions,
 } from "./protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -38,6 +46,9 @@ interface KiCadCore {
   freeBoard(board: number): void;
   stats(board: number): string;
   viewerCreate(board: number, width: number, height: number): number;
+  viewerCreateGpu(board: number, width: number, height: number, canvasKey: number): number;
+  viewerGpuError(): string;
+  viewerBackend(viewer: number): string;
   viewerFree(viewer: number): void;
   viewerResize(viewer: number, width: number, height: number): void;
   viewerZoomFit(viewer: number): void;
@@ -79,6 +90,30 @@ let lastSeq = 0;
 let frameScheduled = false;
 let forceFrame = false;
 
+let renderer: Renderer = "cairo";
+/** The WebGPU device (made on first use) and, once WebGPU failed, why: it is not tried again. */
+let gpu: GpuState | null = null;
+let gpuUnavailable: string | null = null;
+/** Key of the canvas the GPU viewer draws into, in gpu.canvases. */
+let canvasKey = 0;
+let nextCanvasKey = 1;
+let rendererLostSent = false;
+
+/** What the UI set on the viewer, replayed when it attaches a new canvas for the same board. */
+const viewerState = {
+  layers: new Map<number, boolean>(),
+  net: 0,
+  selection: [] as string[],
+  options: {} as ViewerOptions,
+};
+
+function resetViewerState() {
+  viewerState.layers.clear();
+  viewerState.net = 0;
+  viewerState.selection = [];
+  viewerState.options = {};
+}
+
 const raf: (cb: () => void) => void =
   typeof self.requestAnimationFrame === "function"
     ? (cb) => self.requestAnimationFrame(() => cb())
@@ -118,12 +153,25 @@ function layers(): LayerInfo[] {
   return JSON.parse(need().viewerLayers(needViewer())) as LayerInfo[];
 }
 
-/** Draw if dirty and blit into the canvas. Returns the core stats when a frame was drawn. */
+/** The GPU canvas cannot go on: the UI attaches a new canvas, which falls back to Cairo. */
+function gpuFailed(reason: string) {
+  gpuUnavailable ??= reason;
+  if (renderer !== "webgpu" || rendererLostSent) return;
+  rendererLostSent = true;
+  emit("kicadweb.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped: ${reason}; falling back to Cairo` });
+  emit("kicadweb.viewer.v1.RendererLost", { reason });
+}
+
+/**
+ * Draw if dirty: Cairo blits its pixels into the canvas, WebGPU has presented into it already.
+ * Returns the core stats when a frame was drawn.
+ */
 function drawFrame(force: boolean): { stats: FrameStats; blitMs: number } | null {
   const c = need();
+  if (renderer === "webgpu" && (gpu?.lost || rendererLostSent)) return null;
   if (!c.viewerRender(viewer, force)) return null;
   const t = performance.now();
-  if (ctx && image) {
+  if (renderer === "cairo" && ctx && image) {
     image.data.set(c.viewerPixels(viewer));
     ctx.putImageData(image, 0, 0);
   }
@@ -139,16 +187,73 @@ function scheduleFrame(force = false) {
     if (!core || !viewer) return;
     const f = drawFrame(forceFrame);
     forceFrame = false;
-    if (f) emit("kicadweb.viewer.v1.Frame", { seq: lastSeq, stats: f.stats, blitMs: f.blitMs, camera: camera() });
+    if (!f) return;
+    const seq = lastSeq;
+    const cam = camera();
+    if (renderer === "webgpu" && gpu) {
+      // The frame event waits for the GPU, so the UI's frame times include its work
+      const done = performance.now();
+      const errorsBefore = gpu.errors;
+      const g = gpu;
+      void g.device.queue.onSubmittedWorkDone().then(() => {
+        if (g.errors > errorsBefore) gpuFailed(g.lastError ?? "WebGPU error");
+        emit("kicadweb.viewer.v1.Frame", { seq, stats: f.stats, blitMs: 0, gpuMs: performance.now() - done, camera: cam });
+      });
+    } else {
+      emit("kicadweb.viewer.v1.Frame", { seq, stats: f.stats, blitMs: f.blitMs, camera: cam });
+    }
   });
 }
 
 function resizeCanvas(width: number, height: number) {
-  if (!canvas) return;
+  // The GPU canvas sizes its canvas itself when it presents
+  if (!canvas || renderer !== "cairo") return;
   canvas.width = width;
   canvas.height = height;
   ctx = canvas.getContext("2d", { alpha: false });
   image = new ImageData(width, height);
+}
+
+/** A GPU viewer drawing into the current canvas, or why there cannot be one. */
+async function attachGpu(c: KiCadCore, b: number, width: number, height: number): Promise<number | string> {
+  if (gpuUnavailable) return gpuUnavailable;
+  if (!canvas) return "no canvas";
+  if (!gpu || gpu.lost) {
+    const g = await createGpu(
+      (level, text) => emit("kicadweb.core.v1.Log", { level, text }),
+      (reason) => gpuFailed(`device lost: ${reason}`),
+    );
+    if (typeof g === "string") {
+      gpuUnavailable = g;
+      return g;
+    }
+    gpu = g;
+    (c as KiCadCore & { kicadWebGpu?: GpuState }).kicadWebGpu = g;
+  }
+  const key = nextCanvasKey++;
+  gpu.canvases[key] = canvas;
+  // The GPU canvas makes its pipelines here, whose errors WebGPU reports only asynchronously
+  const { result: v, error } = await withGpuErrors(gpu, () => c.viewerCreateGpu(b, width, height, key));
+  if (!v || error) {
+    if (v) c.viewerFree(v);
+    delete gpu.canvases[key];
+    gpuUnavailable = `the GPU canvas failed: ${error ?? c.viewerGpuError()}`;
+    return gpuUnavailable;
+  }
+  canvasKey = key;
+  return v;
+}
+
+/** Re-apply what the UI set on the previous viewer of the board, and its camera. */
+function restoreViewer(c: KiCadCore, previous: Camera | null, width: number, height: number) {
+  if (Object.keys(viewerState.options).length) c.viewerConfigure(viewer, JSON.stringify(viewerState.options));
+  for (const [layer, visible] of viewerState.layers) c.viewerSetLayerVisible(viewer, layer, visible);
+  if (viewerState.net > 0) c.viewerHighlightNet(viewer, viewerState.net);
+  if (viewerState.selection.length) c.viewerSetSelection(viewer, JSON.stringify(viewerState.selection));
+  if (previous) {
+    const nmpp = previous.nmPerPixel;
+    c.viewerSetViewport(viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
+  }
 }
 
 async function loadFonts(c: KiCadCore, fontsUrl: string): Promise<number> {
@@ -209,6 +314,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     c.editDragCancel(b);
     c.freeBoard(b); // frees its viewers too
     viewer = 0;
+    if (gpu && canvasKey) delete gpu.canvases[canvasKey];
+    canvasKey = 0;
+    resetViewerState();
     if (b === board) board = 0;
     return {};
   },
@@ -263,18 +371,49 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.viewer.v1.SetSelection"({ kiids }) {
     need().viewerSetSelection(needViewer(), JSON.stringify(kiids));
+    viewerState.selection = [...kiids];
     scheduleFrame();
     return {};
   },
 
-  "kicadweb.viewer.v1.Attach"({ board, canvas: offscreen, width, height }) {
+  async "kicadweb.viewer.v1.Attach"({ board: b, canvas: offscreen, width, height, renderer: wanted }) {
     const c = need();
+    // A new canvas for the board already shown keeps the view as the UI left it
+    const previous = viewer ? camera() : null;
     if (viewer) c.viewerFree(viewer);
+    viewer = 0;
+    if (gpu && canvasKey) delete gpu.canvases[canvasKey];
+    canvasKey = 0;
     canvas = offscreen;
-    resizeCanvas(width, height);
-    viewer = c.viewerCreate(board, width, height);
+    ctx = null;
+    image = null;
+    rendererLostSent = false;
+
+    let fallback: string | undefined;
+    renderer = "cairo";
+    if (wanted === "webgpu") {
+      const v = await attachGpu(c, b, width, height);
+      if (typeof v === "number") {
+        viewer = v;
+        renderer = "webgpu";
+      } else {
+        fallback = v;
+      }
+    }
+    if (!viewer) {
+      resizeCanvas(width, height);
+      viewer = c.viewerCreate(b, width, height);
+    }
+    restoreViewer(c, previous, width, height);
     scheduleFrame(true);
-    return { viewer, layers: layers(), camera: camera() };
+    return {
+      viewer,
+      layers: layers(),
+      camera: camera(),
+      renderer,
+      gpu: renderer === "webgpu" ? gpu?.name : undefined,
+      fallback,
+    };
   },
 
   "kicadweb.viewer.v1.Resize"({ width, height }) {
@@ -290,6 +429,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.viewer.v1.SetLayerVisible"({ layer, visible }) {
     need().viewerSetLayerVisible(needViewer(), layer, visible);
+    viewerState.layers.set(layer, visible);
     scheduleFrame();
     return {};
   },
@@ -301,12 +441,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.viewer.v1.HighlightNet"({ net }) {
     need().viewerHighlightNet(needViewer(), net);
+    viewerState.net = net;
     scheduleFrame();
     return {};
   },
 
   "kicadweb.viewer.v1.Configure"(options) {
     need().viewerConfigure(needViewer(), JSON.stringify(options));
+    viewerState.options = { ...viewerState.options, ...options };
     scheduleFrame(true);
     return {};
   },
@@ -320,10 +462,24 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { camera: camera() };
   },
 
-  "kicadweb.viewer.v1.Snapshot"() {
+  async "kicadweb.viewer.v1.Snapshot"() {
     const c = need();
     const v = needViewer();
     const t = performance.now();
+    if (renderer === "webgpu" && gpu && canvas) {
+      if (!drawFrame(true)) throw new Error(`the GPU canvas did not draw (${gpuUnavailable ?? "no frame"})`);
+      // Read back in the task that drew it, before the canvas presents and replaces its texture;
+      // the wall time includes the GPU's work and the readback
+      const frame = await readCanvas(gpu, canvas);
+      const wallMs = performance.now() - t;
+      return {
+        width: frame.width,
+        height: frame.height,
+        rgba: frame.rgba.buffer as ArrayBuffer,
+        stats: JSON.parse(c.viewerFrameStats(v)),
+        wallMs,
+      };
+    }
     drawFrame(true);
     const wallMs = performance.now() - t;
     const cam = camera();

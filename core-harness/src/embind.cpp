@@ -23,6 +23,9 @@
  *
  * Board viewer (viewer.h), drawing with KiCad's VIEW + PCB_PAINTER into a pixel buffer:
  *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
+ *   viewerCreateGpu(h, w, h, canvasKey) -> v | 0   KiCad's GPU canvas on WebGPU, presenting into the
+ *                                 canvas the page registered (Module.kicadWebGpu, see gpu_canvas.h);
+ *                                 viewerGpuError() -> why it returned 0; viewerBackend(v) -> "webgpu" | "cairo"
  *   viewerZoomFit(v), viewerPan(v, dx, dy), viewerZoom(v, factor, sx, sy),
  *   viewerSetViewport(v, x0nm, y0nm, nmPerPixel), viewerCamera(v) -> JSON
  *   viewerRender(v, force) -> bool (drew a frame)
@@ -260,6 +263,13 @@ int viewerCreate( int aBoard, int aWidth, int aHeight )
 }
 
 
+/// 0 when the GPU canvas cannot be made: the page falls back to viewerCreate (viewerGpuError says why).
+int viewerCreateGpu( int aBoard, int aWidth, int aHeight, int aCanvasKey )
+{
+    return KICADWEB::ViewerCreateGpu( aBoard, aWidth, aHeight, aCanvasKey );
+}
+
+
 val viewerPixels( int aViewer )
 {
     const uint8_t* px = KICADWEB::ViewerPixels( aViewer );
@@ -291,6 +301,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "setEnv", &setEnv );
 
     emscripten::function( "viewerCreate", &viewerCreate );
+    emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
+    emscripten::function( "viewerGpuError", &KICADWEB::ViewerGpuError );
+    emscripten::function( "viewerBackend", &KICADWEB::ViewerBackend );
     emscripten::function( "viewerFree", &KICADWEB::ViewerFree );
     emscripten::function( "viewerResize", &KICADWEB::ViewerResize );
     emscripten::function( "viewerZoomFit", &KICADWEB::ViewerZoomFit );

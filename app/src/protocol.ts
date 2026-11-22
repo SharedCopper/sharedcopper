@@ -68,14 +68,27 @@ export interface FrameStats {
   composite: number;
   convert: number;
   frames: number;
+  backend?: Renderer;
+  /** GPU canvas: the render loop step (uploads, passes, present) of `total`. */
+  submit?: number;
+  /** GPU canvas: the frame only moved the camera and reused the retained scene. */
+  cameraOnly?: boolean;
 }
+
+/**
+ * Which canvas draws the board: KiCad's software Cairo GAL into a pixel buffer, or KiCad's GPU
+ * canvas (GAL_MODERN) on WebGPU.
+ */
+export type Renderer = "cairo" | "webgpu";
 
 export interface FrameEvent {
   /** Highest camera op sequence number this frame includes. */
   seq: number;
   stats: FrameStats;
-  /** Copy into ImageData + putImageData, ms. */
+  /** Cairo: copy into ImageData + putImageData, ms. */
   blitMs: number;
+  /** WebGPU: from the end of the core's frame until the GPU finished it (onSubmittedWorkDone), ms. */
+  gpuMs?: number;
   camera: Camera;
 }
 
@@ -136,9 +149,14 @@ export interface Requests {
     { board: number; loadMs: number; stats: BoardStats },
   ];
   "kicadweb.board.v1.Close": [{ board: number }, Record<string, never>];
+  /**
+   * Draw the board into this canvas, with the renderer asked for (default "cairo"). WebGPU falls back
+   * to Cairo when the browser has none or the GPU canvas fails (`fallback` says why). A viewer that
+   * was attached before keeps its camera, layer toggles, highlight and selection.
+   */
   "kicadweb.viewer.v1.Attach": [
-    { board: number; canvas: OffscreenCanvas; width: number; height: number },
-    { viewer: number; layers: LayerInfo[]; camera: Camera },
+    { board: number; canvas: OffscreenCanvas; width: number; height: number; renderer?: Renderer },
+    { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
   "kicadweb.viewer.v1.Resize": [{ width: number; height: number }, Record<string, never>];
   "kicadweb.viewer.v1.Layers": [Record<string, never>, { layers: LayerInfo[] }];
@@ -188,6 +206,8 @@ export interface Notifications {
 /** Unsolicited messages from the Worker. */
 export interface Events {
   "kicadweb.viewer.v1.Frame": FrameEvent;
+  /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
+  "kicadweb.viewer.v1.RendererLost": { reason: string };
   "kicadweb.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
 }
 
