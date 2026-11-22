@@ -93,7 +93,6 @@ screen space), so the full-board view of a large board is the slow case; the GPU
 
 ## WebGPU
 
-Design and spike: [docs/design/webgpu-rhi.md](../design/webgpu-rhi.md). All 20 RHI shader stages
-translate to WGSL (naga 30.0.2, after splitting combined image samplers) and compile in
-Chromium's WebGPU; headless Chromium has a WebGPU adapter (SwiftShader) in Workers. No device
-code yet, so no WebGPU frame times.
+Done in M3: KiCad's GPU canvas (GAL_MODERN) on WebGPU, with pixel comparisons and frame times
+against these Cairo numbers in [m3-results.md](m3-results.md). Design:
+[docs/design/webgpu-rhi.md](../design/webgpu-rhi.md).

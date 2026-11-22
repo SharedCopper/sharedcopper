@@ -12,7 +12,9 @@ uses KiCad's own engines (compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch
 
 Prototype: two browsers can edit one real board live through the server (M2), deployable as one
 container ([running it](docs/deploy.md)): upload a board, share its link, edit it together, download
-it back as a KiCad 10.0 file. See:
+it back as a KiCad 10.0 file. Boards draw with KiCad's software canvas (Cairo) by default, or
+with KiCad's own GPU canvas on WebGPU (M3, toolbar setting, [results](docs/build/m3-results.md)),
+which falls back to Cairo where the browser has no WebGPU. See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.
@@ -27,7 +29,7 @@ it back as a KiCad 10.0 file. See:
 | `kicad.lock`, `patches/kicad/` | Pinned upstream KiCad commit and our patch series on it |
 | `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |
 | `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer) |
-| `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)); live collaborative editing in `app/src/collab/` ([results](docs/build/m2-results.md)) |
+| `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)), Cairo or WebGPU ([results](docs/build/m3-results.md)); live collaborative editing in `app/src/collab/` ([results](docs/build/m2-results.md)) |
 | `server/` | The document server: one session per board on the same wasm core, sequenced ops, presence, server-side DRC and export jobs, the board store ([protocol](docs/design/collab-protocol.md)) |
 | `Dockerfile`, `.github/workflows/build.yml` | The service image (`ghcr.io/cinderblock/sharedcopper`) and its CI ([running it](docs/deploy.md)) |
 | `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |

@@ -45,8 +45,20 @@ the core was built (or copy `kicad-web-core.mjs/.wasm` into `app/public/core/`),
 `cd app && bun install && bun run dev`; open `/?board=<url of a .kicad_pcb>` or drop a board
 on the page. The dev server sends the COOP/COEP headers the core's threads need.
 
-WebGPU spike (design: [webgpu-rhi.md](../design/webgpu-rhi.md)): `scripts/webgpu/wgsl-spike.sh`
-(RHI SPIR-V to WGSL with naga), `wgsl-split-spike.sh` (after splitting combined samplers),
+The WebGPU renderer (KiCad's GPU canvas; results: [m3-results.md](m3-results.md), design:
+[webgpu-rhi.md](../design/webgpu-rhi.md)) builds with the rest: the emsdk image carries naga (the
+build translates the RHI shaders to WGSL) and Emscripten's WebGPU bindings as a local port.
+
+```bash
+RENDERER=webgpu VS=$PWD/build/viewer/browser bash scripts/app-test.sh   # GPU canvas vs kicad-cli and vs Cairo
+python3 -I scripts/compare/m3-summary.py build/viewer/browser build/viewer/browser-webgpu
+RENDERER=webgpu bash scripts/collab-test.sh                              # M2 test on WebGPU
+ALLOW_FALLBACK=1 BROWSER=firefox RENDERER=webgpu OUT_SUFFIX=-ff bash scripts/app-test.sh pic_programmer
+ALLOW_FALLBACK=1 DOCKER_EXTRA_ARGS="-e LOSE_GPU_AT=3" RENDERER=webgpu OUT_SUFFIX=-loss bash scripts/app-test.sh pic_programmer
+bash scripts/webgpu/present-probe.sh   # can the headless browser present WebGPU canvases (and with which flags)
+```
+
+Spike tools from before the device existed: `scripts/webgpu/wgsl-spike.sh`, `wgsl-split-spike.sh`,
 `wgsl-browser.mjs` (compile the WGSL in headless Chromium), `probe.sh` (WebGPU in the test browser).
 
 Live collaboration (results: [m2-results.md](m2-results.md), design:

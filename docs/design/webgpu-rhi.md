@@ -1,7 +1,8 @@
 # WebGPU device for KiCad's RHI (GAL_MODERN in the browser)
 
-Status: design + spike, 2026-11-21. Nothing here renders yet; the Cairo viewer
-([m1-results](../build/m1-results.md)) is what the app uses today.
+Status: implemented (M3, 2026-11-21/22), placement A. The app draws with it when the renderer
+setting is "WebGPU" (default Cairo); results in [m3-results](../build/m3-results.md). Where the
+build differs from the design below, see [As built](#as-built).
 
 ## Goal
 
@@ -103,6 +104,26 @@ Recommendation: **A first** (measure), B only if scene building and rendering co
 4. Surface/swapchain on the OffscreenCanvas; viewer switch Cairo ↔ WebGPU in the app.
 5. Frame-time comparison with the Cairo viewer on vme-wren (the numbers in m1-results).
 
-## Not done
+## As built
 
-No device code, no render-thread change, no frame-time comparison: each needs the items above.
+KiCad patches 0025–0027 (`patches/kicad/`), `core-harness/src/gpu_canvas.{h,cpp}`,
+`app/src/gpu.ts`. Differences from the design above, and why:
+
+| Design | Built | Why |
+|---|---|---|
+| Push constants via `setImmediates` | A uniform block at **group 3**, binding 0, filled per draw through a dynamic offset into a per-pass ring of 256-byte slots; every pipeline layout spans groups 0–3 (empty layouts for unused ones) | The emdawnwebgpu that emsdk 6.0.13 pins (v20260423.175430) declares `immediateSize` in `webgpu.h` but its JavaScript ignores it and has no `SetImmediates`. The uniform path also works in browsers without immediates |
+| WGSL step: sampler split, then naga | The same, plus `var<immediate>` → `@group(3) @binding(0) var<uniform>` after naga (`cmake/BuildSteps/PrepareShaderForWgsl.cmake`, CMake only, no Python) | as above |
+| Device from JSPI or created in JS | Created in JS (`app/src/gpu.ts`), left in `Module.kicadWebGpu` with the canvases; the C++ device imports it (`WebGPU.importJsDevice`, `common/rhi/rhi_webgpu.js`) | No JSPI/Asyncify needed |
+| Surface on the OffscreenCanvas | `RHI_DISPLAY_TYPE::WEB`, native handle = the canvas's key; `Present()` blits into `getCurrentTexture()` of a context configured with the browser's **preferred** format | `rgba8unorm` canvases are not supported everywhere |
+| `ReadbackFramebufferPixels` via `mapAsync` + JSPI | Returns false; the page copies the canvas's current texture in the task that drew it (`readCanvas`) | Same pixels the user sees, no JSPI |
+| `RENDER_THREAD::RunOnce` | `StartInline()` + `RunOnce()`; fences complete by draining the control queue on the same thread | as designed |
+| Depth | `depth32float` (no stencil) | The RHI never uses stencil; `depth32float-stencil8` is optional in WebGPU |
+| Y flip | Same projection flip as Vulkan/Metal, no viewport flip | naga moves the translated shaders into Vulkan's clip space (it negates `position.y`), and WebGPU has no negative viewports |
+
+Every render pass is its own command buffer, submitted at `EndRenderPass()`, so a buffer write
+between passes lands between them on the queue, as the other backends guarantee.
+
+Headless Chromium presents WebGPU canvases only with Vulkan on SwiftShader in the GPU process
+(`app/test/webgpu-flags.mjs`, `scripts/webgpu/present-probe.mjs`); with `--enable-unsafe-webgpu`
+alone the swap chain's shared image cannot be created and the device is lost ("A valid external
+Instance reference no longer exists").

@@ -103,7 +103,7 @@ Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP
        (max 17%: the canvas's 1 px minimum line width). Results: `docs/build/m1-results.md`.
 4. [x] Interaction verified headless (real click → net highlight on 9/10 boards) + frame times
        on vme-wren: fit 262 ms core / 268 ms wall, zoomed ≥8× 4–5 ms (display-bound 16.7 ms).
-5. [~] WebGPU `RHI_BACKEND::WEBGPU` for GAL_MODERN: **design + shader spike only**
+5. [x] WebGPU `RHI_BACKEND::WEBGPU` for GAL_MODERN: done in M3 (below). In M1: design + shader spike
        (`docs/design/webgpu-rhi.md`). All 20 shader stages → WGSL (naga 30.0.2 after a sampler
        split) and compile in Chromium; WebGPU works in the headless test browser. No device code,
        no frame-time comparison yet. Next: work items 1–5 in the design, starting with the
@@ -200,8 +200,64 @@ Findings (D1):
   for this (public) package; an anonymous pull works (`DOCKER_CONFIG=$(mktemp -d) docker pull`).
   Not changed. The ops deploy logs in with its own token, but worth knowing if a pull fails.
 
-### M3: WebGPU renderer  ← next
+### M3: WebGPU renderer  ← current (started 2026-11-21 10:30 PM PST (06:30Z))
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
+Results: `docs/build/m3-results.md`. Worktree branch `worktree-agent-aef372114e0533744`, KiCad clone
+`upstream/kicad` inside that worktree (the shared one in the main checkout is another thread's).
+
+Decisions (this milestone):
+- Placement A (render on the core Worker), decided before M3. RENDER_THREAD runs inline
+  (`StartInline()` + `RunOnce()`, patch 0025); one loop step per animation frame, the canvas
+  presents when the Worker's task returns.
+- The page creates the GPUDevice in JS (WebGPU's promises) and leaves it in `Module.kicadWebGpu`
+  with the canvases; the C++ device imports it (`WebGPU.importJsDevice`). No JSPI/Asyncify.
+- **Push constants = uniform block at group 3 with a dynamic offset**, not WebGPU immediates: the
+  emdawnwebgpu that emsdk 6.0.13 pins (v20260423.175430) has `immediateSize` in the C header but
+  its JS ignores it and has no `SetImmediates`. Also works in browsers without immediates.
+- Readback: the page reads the canvas back (`copyTextureToBuffer` + `mapAsync`, `app/src/gpu.ts`);
+  `ReadbackFramebufferPixels` returns false.
+- WebGPU defaults **off**: a renderer select in the toolbar (saved per browser), `?renderer=webgpu`
+  overrides; any WebGPU failure (no `navigator.gpu`, no adapter, pipeline errors, uncaptured
+  errors, device lost) swaps in a fresh canvas with Cairo.
+
+1. [x] Toolchain: `docker/emsdk.Dockerfile` gets naga-cli 30.0.2 (multi-stage from the pinned
+       rust image) and the emdawnwebgpu package emsdk's own port file pins (SHA-512 checked),
+       unpacked as a local port; `kicad.sh` passes `-DKICAD_EMDAWNWEBGPU_PORT`. Image builds.
+2. [x] Patch 0026: WGSL in the build (`PrepareShaderForWgsl.cmake`: sampler split, immediates →
+       uniform group 3; glslang → spirv-opt → naga; `RHI_SHADER_BLOB::wgsl`). All 20 stages build.
+3. [x] Patch 0025: `RENDER_THREAD::StartInline/RunOnce` (loop split into start/step/finish).
+4. [x] Patch 0027: `RHI_WEBGPU_DEVICE` (`common/rhi/rhi_webgpu_device.cpp`, `rhi_webgpu.js`),
+       `RHI_BACKEND::WEBGPU`, `RHI_DISPLAY_TYPE::WEB`. `librhi.a` compiles for wasm.
+5. [x] Core: `core-harness/src/gpu_canvas.{h,cpp}` (DoRePaint's RHI path, camera fast path,
+       retained-scene layer targets, split ratsnest), `viewerCreateGpu`; app: `gpu.ts`, renderer
+       switch with fallback, test hooks.
+6. [x] First pixels in headless Chromium (SwiftShader) after two fixes (Findings).
+7. [x] Pixel comparison on the corpus: WebGPU vs kicad-cli median F.Cu 0.00%, B.Cu 0.01%,
+       F.SilkS 0.27%, Edge.Cuts 2.98% (Cairo 0.04/0.03/0.47/2.87%); WebGPU vs Cairo median ≤0.21%.
+8. [x] Frame times on vme-wren (SwiftShader): pan at fit 17 ms wall / 0.2 ms core (Cairo 270 /
+       260); full-scene redraws ~2 s of software GPU time (Cairo 0.28 s). Needs a real GPU.
+9. [x] M2 two-browser test passes with WebGPU on and off; fallback checked in Firefox, flagless
+       Chromium and on a simulated device loss.
+10. [~] M0 suite + native harness, service image, deploy test (running), then push. ← current
+
+Findings (M3):
+- **Headless Chromium cannot present WebGPU canvases with `--enable-unsafe-webgpu` alone**: the
+  GPU process logs `Could not find SharedImageBackingFactory ... WebgpuSwapChainTexture` and the
+  device is lost ("A valid external Instance reference no longer exists", reason `destroyed`)
+  on the first present. `--enable-features=Vulkan --use-vulkan=swiftshader
+  --use-angle=swiftshader --use-webgpu-adapter=swiftshader` fixes it (shell and new headless
+  alike; `scripts/webgpu/present-probe.sh`). The fallback to Cairo worked in that failure.
+- Preferred canvas format there is `rgba8unorm`; the device still configures the preferred format
+  and the blit follows it (BGRA elsewhere), readback swizzles.
+- **Retained scene vs display changes**: isolation (print mode, page limits) changed what items
+  draw, but GAL_MODERN keeps cached groups, so the page-limits outline survived into the layer
+  renders (four white edge lines, F.Cu 5.9% mismatch). Recache all items when isolation changes.
+- emdawnwebgpu has no `SetImmediates` (see decisions); its imported devices are never destroyed
+  by a release.
+- TypeScript 7's DOM library has the WebGPU types but not the `GPUBufferUsage`/`GPUMapMode`
+  values: numeric constants in `gpu.ts`.
+- Sentinel has no GPU (`drmGetDevices2() has not found any devices`): every WebGPU number here is
+  SwiftShader.
 
 ## Findings / gotchas
 
@@ -456,7 +512,8 @@ Errors hit and what fixed them (in order):
 - [x] M1 core viewer + patch 0021 (`ec7168f`)
 - [x] M1 web app, browser test, kicad-cli comparison, interaction, timings (`9b51041`)
 - [x] M1 results doc, WebGPU design + shader spike (this round)
-- [ ] M1 WebGPU device (design work items 1–5) → M3
+- [x] M1 WebGPU device (design work items 1–5) → done in M3 (patches 0025–0027, GPU canvas,
+      renderer switch, `docs/build/m3-results.md`)
 - [x] M2 core collaboration layer + patch 0022 (`41ebf8c`), patch 0023 (`95bd117`), server +
       client + two-browser test (`d7135d6`), save-at-seq + docs (this round). e2e green 4/4 runs,
       kicad-cli re-save identical, peer latency median 6–8 ms / max ~100 ms
@@ -484,6 +541,10 @@ Errors hit and what fixed them (in order):
 - Don't reference `pcb_draw_panel_gal.cpp` symbols from the core (drags in the wx canvas and all
   GAL backends); use `pcb_view_layers.cpp` (patch 0021).
 - Don't run the RHI render thread's blocking loop in a browser Worker: WebGPU frames present
-  and its callbacks run only when the task returns (design §3).
+  and its callbacks run only when the task returns (design §3). Use `StartInline()`/`RunOnce()`.
+- Don't test WebGPU in headless Chromium with `--enable-unsafe-webgpu` alone: canvases can't
+  present; use `app/test/webgpu-flags.mjs`.
+- Don't read WebGPU frames back after the task that drew them: the canvas texture is replaced.
+- Don't make WebGPU the default before it has been measured on hardware GPUs and other browsers.
 - Don't submit any patch upstream without the user writing the commit message and MR text
   (KiCad AGENTS.md policy; posting also needs the user's per-post approval).

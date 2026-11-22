@@ -40,6 +40,8 @@ sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
   The server loads it in the core first and refuses files KiCad can't read.
 - `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
   once. Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server.
+  The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
+  its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
   Version" (the editor first shows anything the export would approximate or drop and asks), or
   the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad
