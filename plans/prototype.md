@@ -148,7 +148,7 @@ to the app's `:latest`. **It didn't on 2026-11-22:** the 11:50Z run listed Share
 practice-field-scheduler) under "Other Branches" on [ops#11](https://github.com/cinderblock/ops/issues/11)
 but left `renovate/ghcr.io-apps` at `08bd2dc2` (already merged into master, gate-manager bump), so
 `:latest` = `ed79355` (`sha256:d3273618…`) never deployed. Bumped by hand in ops `c8daf219`
-(user approved); `/healthz` reported revision `ed79355` at 2026-11-22 ~11:10 AM PST (19:10Z).
+(user approved); `/healthz` reported revision `ed79355` at 2026-11-22 ~11:00 AM PST (19:00Z).
 The stall itself is being investigated in the ops thread
 [Renovate stalled on renovate/ghcr.io-apps](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a0b2fb73-14b0-4323-8322-ceadeccd7e07).
 Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
