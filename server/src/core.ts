@@ -27,6 +27,23 @@ export interface KiCadCore {
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;
   itemInfo(board: number, kiid: string): string;
+  /** KiCad's "Export for Older KiCad Version": {report (ExportReport JSON), data (file or null)}. */
+  exportOlder(board: number, optsJson: string): { report: string; data: Uint8Array | null };
+}
+
+/** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */
+export interface ExportReport {
+  ok: boolean;
+  /** Target id ("10.0") and name ("KiCad 10.0"), and its board file version. */
+  target: string;
+  targetName: string;
+  boardVersion: number;
+  lossy: boolean;
+  blocked: boolean;
+  entries: { bucket: "keep" | "lower" | "drop" | "block"; feature: string; detail: string; count: number }[];
+  error?: string;
+  unsupportedToken?: string;
+  ms: number;
 }
 
 export interface CoreOptions {

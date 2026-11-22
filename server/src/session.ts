@@ -13,8 +13,7 @@
 //    so every client converges on the server's state
 //  - presence is relayed, never journaled
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { WebSocket } from "ws";
 import type {
   ApplyOp,
@@ -26,7 +25,7 @@ import type {
   PresenceState,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
-import type { KiCadCore } from "./core.ts";
+import type { ExportReport, KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
 
 interface Client {
@@ -35,7 +34,7 @@ interface Client {
   presence: PresenceState;
 }
 
-interface JournalEntry {
+export interface JournalEntry {
   seq: number;
   gid: string;
   clientId: string;
@@ -52,7 +51,7 @@ export class DocSession {
   seq = 0;
   private readonly core: KiCadCore;
   private readonly board: number;
-  private readonly pro: Uint8Array | null;
+  readonly pro: Uint8Array | null;
   private readonly clients = new Set<Client>();
   /** Per KIID: which client changed it at which seq (for the concurrency test). */
   private readonly history = new Map<string, { seq: number; clientId: string }[]>();
@@ -65,43 +64,107 @@ export class DocSession {
   private readonly jobs: JobRunner;
   lastDrc: DrcResult | undefined;
   readonly stats = { groups: 0, rejected: 0, merged: 0, applyMs: [] as number[] };
+  /** The seq of the last snapshot written (or started from). */
+  private snapshotSeq = 0;
+  /** When the last group was accepted (ms since the epoch), or 0. */
+  lastChange = 0;
 
-  constructor(opts: { core: KiCadCore; id: string; pcbPath: string; journalDir?: string; jobs: JobRunner; resume?: boolean }) {
+  constructor(opts: {
+    core: KiCadCore;
+    id: string;
+    /** File stem: the board's name in the core and in downloads. */
+    name: string;
+    pro: Uint8Array | null;
+    jobs: JobRunner;
+    /** The canonical save at seq 0; every rebuild starts from it. */
+    base: Uint8Array;
+    /** The accepted groups so far (seq 1..n, in order), replayed onto the board at start. */
+    entries?: JournalEntry[];
+    /** A canonical save at a later seq to start from instead of replaying everything from base. */
+    snapshot?: { seq: number; data: Uint8Array };
+    /** Where accepted groups are appended (one JSON line each), if anywhere. */
+    journalPath?: string | null;
+  }) {
     this.core = opts.core;
     this.id = opts.id;
+    this.name = opts.name;
     this.jobs = opts.jobs;
-    const proPath = opts.pcbPath.replace(/\.kicad_pcb$/, ".kicad_pro");
-    this.pro = existsSync(proPath) ? readFileSync(proPath) : null;
-    this.name = basename(opts.pcbPath).replace(/\.kicad_pcb$/, "");
-    this.board = this.core.loadBoardNamed(readFileSync(opts.pcbPath), this.pro, this.name);
-    this.base = this.core.collabSave(this.board);
+    this.pro = opts.pro;
+    this.base = opts.base;
+    this.journalPath = opts.journalPath ?? null;
 
-    this.journalPath = opts.journalDir ? join(opts.journalDir, `${this.id}.jsonl`) : null;
-    if (this.journalPath) {
-      mkdirSync(dirname(this.journalPath), { recursive: true });
-      if (existsSync(this.journalPath)) {
-        if (opts.resume) this.replay(this.journalPath);
-        else appendFileSync(this.journalPath, JSON.stringify({ restart: Date.now(), from: opts.pcbPath }) + "\n");
+    const entries = opts.entries ?? [];
+    const snap = opts.snapshot && entries.some((e) => e.seq === opts.snapshot!.seq) ? opts.snapshot : undefined;
+    this.board = this.core.loadBoardNamed(snap ? snap.data : this.base, this.pro, this.name);
+    for (const e of entries) {
+      if (!snap || e.seq > snap.seq) {
+        const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+        if (!r.ok) throw new Error(`${this.id}: journal replay failed at seq ${e.seq}: ${r.error}`);
       }
-    }
-  }
-
-  /** Re-apply a journal onto the freshly loaded board (deterministic: same core, same ops). */
-  private replay(path: string) {
-    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      const e = JSON.parse(line) as JournalEntry | { restart: number };
-      if (!("seq" in e)) {
-        this.seq = 0; // a restart without --resume began a new history
-        this.entries.length = 0;
-        continue;
-      }
-      const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
-      if (!r.ok) throw new Error(`journal replay failed at seq ${e.seq}: ${r.error}`);
       this.seq = e.seq;
       this.entries.push(e);
       for (const op of e.ops) this.noteHistory(op.kiid, e.seq, e.clientId);
     }
+    this.snapshotSeq = snap ? snap.seq : 0;
+  }
+
+  /** The canonical save of a board file as first loaded: the seq-0 base of a new document. */
+  static baseOf(core: KiCadCore, pcb: Uint8Array, pro: Uint8Array | null, name: string): Uint8Array {
+    const h = core.loadBoardNamed(pcb, pro, name);
+    try {
+      return core.collabSave(h);
+    } finally {
+      core.freeBoard(h);
+    }
+  }
+
+  /** The accepted groups in a journal file. A restart marker (a run without resume) begins a new
+   *  history; a torn last line (a crash mid-append) is dropped. */
+  static readJournal(path: string): JournalEntry[] {
+    if (!existsSync(path)) return [];
+    const entries: JournalEntry[] = [];
+    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+    lines.forEach((line, i) => {
+      let e: JournalEntry | { restart: number };
+      try {
+        e = JSON.parse(line);
+      } catch (err) {
+        if (i === lines.length - 1) return; // torn write at a crash
+        throw new Error(`${path}: line ${i + 1}: ${err}`);
+      }
+      if (!("seq" in e)) entries.length = 0;
+      else entries.push(e);
+    });
+    return entries;
+  }
+
+  /** The board as KiCad's formatter writes it now, if it changed since the last snapshot. */
+  takeSnapshot(): { seq: number; data: Uint8Array } | null {
+    if (this.seq === this.snapshotSeq) return null;
+    const snap = { seq: this.seq, data: this.core.collabSave(this.board) };
+    this.snapshotSeq = snap.seq;
+    return snap;
+  }
+
+  get groupsSinceSnapshot() {
+    return this.seq - this.snapshotSeq;
+  }
+
+  get clientCount() {
+    return this.clients.size;
+  }
+
+  /** "KiCad 10.0" compatibility of the board now (dry run of the export; does not modify it). */
+  compatibility(target: string) {
+    const r = this.core.exportOlder(this.board, JSON.stringify({ target, dryRun: true }));
+    return JSON.parse(r.report) as ExportReport;
+  }
+
+  /** Close: free the board (the session must not be used afterwards). */
+  close() {
+    for (const c of this.clients) c.ws.close(1001, "document closed");
+    this.clients.clear();
+    this.core.freeBoard(this.board);
   }
 
   private noteHistory(kiid: string, seq: number, clientId: string) {
@@ -263,6 +326,7 @@ export class DocSession {
       id: this.id,
       name: this.name,
       seq: this.seq,
+      lastChange: this.lastChange || null,
       clients: [...this.clients].map((c) => c.peer),
       groups: this.stats.groups,
       rejected: this.stats.rejected,

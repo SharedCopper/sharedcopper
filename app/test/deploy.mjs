@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// End-to-end test of a running SharedCopper server (the container), driven by
+// scripts/deploy-test.sh in the Playwright image on the build host, headless.
+//
+//   node deploy.mjs --base <url> --out <dir> --phase edit --board <file.kicad_pcb> [--move <ref>] [--value-of <ref>]
+//   node deploy.mjs --base <url> --out <dir> --phase verify      (after a restart; reads <out>/state.json)
+//
+// edit:   uploads the board through the list page's form, opens it in two browsers (Alice, Bob) at
+//         /b/<id>, Alice drags a footprint with the mouse, Bob changes another footprint's Value in
+//         the properties panel, both converge with the server; Bob runs DRC on the server; Alice
+//         downloads the board for KiCad 10.0 through the UI. Writes state.json and the download.
+// verify: the board is still there at the same seq with the same content (a fresh client's copy
+//         and the server's save hash the same as before the restart), downloads it again for
+//         KiCad 10.0 (must equal the first download), then makes one more edit and records the
+//         server's state for a crash test (the script kills the container and compares).
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { join, basename } from "node:path";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const base = opt("base");
+const out = opt("out");
+const phase = opt("phase", "edit");
+await mkdir(out, { recursive: true });
+const sha = (data) => createHash("sha256").update(data).digest("hex");
+const statePath = join(out, "state.json");
+const result = { phase, base, steps: [] };
+const step = (s) => {
+  result.steps.push(s);
+  console.error(`${s.ok === false ? "FAIL" : "ok  "} ${s.name}${s.note ? ` (${s.note})` : ""}`);
+};
+
+const browser = await chromium.launch({ headless: true });
+result.browser = `chromium ${browser.version()}`;
+const clients = [];
+
+async function openClient(name, path) {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
+  const page = await context.newPage();
+  const logs = [];
+  page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+  const c = { name, page, logs };
+  clients.push(c);
+  if (path) {
+    const t = Date.now();
+    await page.goto(`${base}${path}${path.includes("?") ? "&" : "?"}name=${name}`);
+    await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    c.openMs = Date.now() - t;
+  }
+  return c;
+}
+const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
+const info = (c, kiid) => ev(c, (k) => window.kicadweb.collab.info(k), kiid);
+const shot = (c, name) => c.page.screenshot({ path: join(out, `${phase}-${name}-${c.name}.png`) });
+
+async function waitIn(c, fn, arg, timeout = 20000) {
+  const t = Date.now();
+  while (!(await c.page.evaluate(fn, arg))) {
+    if (Date.now() - t > timeout) throw new Error(`timed out in ${c.name} waiting for ${String(fn).slice(0, 120)}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return Date.now() - t;
+}
+
+async function settle(list) {
+  for (const c of list) await ev(c, () => window.kicadweb.collab.session.settled());
+  const seq = (await ev(list[0], () => window.kicadweb.collab.serverHash())).seq;
+  for (const c of list) await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of list) await ev(c, () => window.kicadweb.collab.session.settled());
+}
+
+/** Every client's copy and the server's save hash the same. */
+async function converged(list, label) {
+  await settle(list);
+  const hashes = [];
+  for (const c of list) hashes.push(await ev(c, () => window.kicadweb.collab.boardHash()));
+  const s = await ev(list[0], () => window.kicadweb.collab.serverHash());
+  const ok = hashes.every((h) => h === s.hash);
+  step({ name: `converged: ${label}`, ok, seq: s.seq, server: s.hash.slice(0, 16), clients: hashes.map((h) => h.slice(0, 16)) });
+  return s;
+}
+
+/** A page point where the hit test returns the footprint (scans its bounding box). */
+async function grabPoint(c, kiid) {
+  return ev(c, async (k) => {
+    const api = window.kicadweb.collab;
+    const i = await api.info(k);
+    const st = document.getElementById("stage").getBoundingClientRect();
+    const cands = [[i.x, i.y]];
+    for (let gy = 1; gy < 8; gy++) for (let gx = 1; gx < 8; gx++) cands.push([i.bbox[0] + (i.bbox[2] * gx) / 8, i.bbox[1] + (i.bbox[3] * gy) / 8]);
+    for (const [x, y] of cands) {
+      const p = api.toClient(x, y);
+      if (!p) continue;
+      const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
+      if (h && h.top === k) return p;
+    }
+    return null;
+  }, kiid);
+}
+
+/** Download through the editor's Download button (the format menu at its default, KiCad 10.0). */
+async function uiDownload(c, file) {
+  const fmt = await c.page.$eval("#download-format", (s) => s.value);
+  const [download] = await Promise.all([c.page.waitForEvent("download", { timeout: 60000 }), c.page.click("#download")]);
+  const path = join(out, file);
+  await download.saveAs(path);
+  const data = await readFile(path);
+  return { format: fmt, suggested: download.suggestedFilename(), bytes: data.length, sha256: sha(data), version: Number(/\(version (\d+)\)/.exec(data.subarray(0, 200).toString())?.[1]) };
+}
+
+async function footprintByRef(c, ref) {
+  const fps = await ev(c, () => window.kicadweb.collab.list("FOOTPRINT"));
+  for (const f of fps) if (f.ref === ref) return f;
+  throw new Error(`no footprint ${ref}`);
+}
+
+let failed = false;
+try {
+  const health = await (await fetch(`${base}/healthz`)).json();
+  step({ name: "healthz", ok: health.status === "ok", health });
+
+  if (phase === "edit") {
+    // ---- upload through the board list page (the real form)
+    const board = opt("board");
+    const L = await openClient("Lister");
+    await L.page.goto(`${base}/`);
+    await L.page.fill("#name", "Lister");
+    await L.page.setInputFiles("#files", [board, board.replace(/\.kicad_pcb$/, ".kicad_pro")]);
+    await L.page.fill("#title", "ESP-XB2 head (deploy test)");
+    const t0 = Date.now();
+    await Promise.all([L.page.waitForURL(/\/b\/[a-z0-9]+$/, { timeout: 120000 }), L.page.click("#submit")]);
+    const id = /\/b\/([a-z0-9]+)$/.exec(L.page.url())[1];
+    await L.page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    step({ name: "upload via the list page, editor opens", ok: true, id, ms: Date.now() - t0 });
+    await shot(L, "uploaded");
+    await L.page.context().close();
+    clients.splice(clients.indexOf(L), 1);
+    const listing = await (await fetch(`${base}/api/boards`)).json();
+    step({ name: "board listed", ok: listing.some((b) => b.id === id), meta: listing.find((b) => b.id === id) });
+
+    const A = await openClient("Alice", `/b/${id}`);
+    const B = await openClient("Bob", `/b/${id}`);
+    result.openMs = { Alice: A.openMs, Bob: B.openMs };
+    await shot(A, "open");
+    const stats = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT").then((f) => f.length));
+    step({ name: "board renders in both", ok: stats > 0, footprints: stats });
+
+    // ---- Alice drags a footprint with the mouse; Bob sees it
+    const moveRef = opt("move", "C14");
+    const F = await footprintByRef(A, moveRef);
+    const before = await info(B, F.kiid);
+    const from = await grabPoint(A, F.kiid);
+    if (!from) throw new Error(`cannot grab ${moveRef}`);
+    await A.page.mouse.move(from.x, from.y);
+    await A.page.mouse.down();
+    for (let i = 1; i <= 12; i++) await A.page.mouse.move(from.x + i * 5, from.y + i * 2);
+    await A.page.waitForTimeout(200);
+    await shot(B, "alice-dragging");
+    const t1 = Date.now();
+    await A.page.mouse.up();
+    await waitIn(B, ([k, x, y]) => window.kicadweb.collab.info(k).then((i) => i && (i.x !== x || i.y !== y)), [F.kiid, before.x, before.y]);
+    const after = await info(B, F.kiid);
+    step({ name: `Alice drags ${moveRef}, Bob sees it`, ok: true, ms: Date.now() - t1, from: [before.x, before.y], to: [after.x, after.y] });
+
+    // ---- Bob edits another footprint's Value in the properties panel
+    const valueRef = opt("value-of", "R41");
+    const G = await footprintByRef(B, valueRef);
+    const gp = await grabPoint(B, G.kiid);
+    if (!gp) throw new Error(`cannot grab ${valueRef}`);
+    await B.page.mouse.click(gp.x, gp.y);
+    await waitIn(B, () => !document.getElementById("props").hidden);
+    const newValue = "DEPLOY-TEST";
+    await B.page.fill("#prop-value", newValue);
+    const t2 = Date.now();
+    await B.page.press("#prop-value", "Enter");
+    await waitIn(A, ([k, v]) => window.kicadweb.collab.info(k).then((i) => i?.value === v), [G.kiid, newValue]);
+    step({ name: `Bob sets ${valueRef}'s Value, Alice sees it`, ok: true, ms: Date.now() - t2 });
+
+    const conv = await converged([A, B], "after the edits");
+
+    // ---- DRC on the server (the ESP-XB2 head board in the web app)
+    await B.page.click("#drc");
+    await waitIn(A, () => /violations/.test(document.getElementById("drc-summary").textContent), null, 120000);
+    const drc = await ev(A, () => document.getElementById("drc-summary").textContent);
+    await shot(A, "drc");
+    step({ name: "DRC job on the server, both see the result", ok: true, drc });
+
+    // ---- Alice downloads for KiCad 10.0 through the UI
+    const dl = await uiDownload(A, "download-1.kicad_pcb");
+    step({ name: "download for KiCad 10.0 (UI)", ok: dl.version === 20260206 && dl.format === "kicad10", ...dl });
+    const native = Buffer.from(await (await fetch(`${base}/api/boards/${id}/download?format=native`)).arrayBuffer());
+    await writeFile(join(out, "native-1.kicad_pcb"), native);
+    step({ name: "download native (HTTP)", ok: sha(native) === conv.hash, sha256: sha(native).slice(0, 16), version: Number(/\(version (\d+)\)/.exec(native.subarray(0, 200).toString())?.[1]) });
+
+    await writeFile(statePath, JSON.stringify({ id, seq: conv.seq, hash: conv.hash, moved: { ref: moveRef, kiid: F.kiid, x: after.x, y: after.y }, value: { ref: valueRef, kiid: G.kiid, value: newValue }, download: dl, board: basename(board) }, null, 2));
+  } else {
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    const meta = await (await fetch(`${base}/api/boards/${state.id}`)).json();
+    step({ name: "board still at the same seq after the restart", ok: meta.seq === state.seq, seq: meta.seq, expected: state.seq });
+    const C = await openClient("Carol", `/b/${state.id}`);
+    await shot(C, "reopened");
+    const conv = await converged([C], "fresh client after the restart");
+    step({ name: "same content as before the restart", ok: conv.hash === state.hash, hash: conv.hash.slice(0, 16), expected: state.hash.slice(0, 16) });
+    const moved = await info(C, state.moved.kiid);
+    const valued = await info(C, state.value.kiid);
+    step({ name: "the edits are there", ok: moved.x === state.moved.x && moved.y === state.moved.y && valued.value === state.value.value });
+    const dl = await uiDownload(C, "download-2.kicad_pcb");
+    step({ name: "KiCad 10.0 download identical to the one before the restart", ok: dl.sha256 === state.download.sha256, sha256: dl.sha256.slice(0, 16) });
+
+    // One more edit for the crash test: the script SIGKILLs the container and compares
+    const r = await ev(C, (k) => window.kicadweb.collab.moveBy([k], 635000, 0), state.moved.kiid);
+    const conv2 = await converged([C], "after one more edit");
+    state.crash = { seq: conv2.seq, hash: conv2.hash, move: r?.ok ?? r };
+    await writeFile(statePath, JSON.stringify(state, null, 2));
+  }
+} catch (e) {
+  failed = true;
+  step({ name: "exception", ok: false, note: String(e?.stack ?? e) });
+  for (const c of clients) await shot(c, "failure").catch(() => {});
+}
+
+result.logs = Object.fromEntries(clients.map((c) => [c.name, c.logs.slice(-30)]));
+result.ok = !failed && result.steps.every((s) => s.ok !== false);
+await writeFile(join(out, `result-${phase}.json`), JSON.stringify(result, null, 2));
+await browser.close();
+console.log(JSON.stringify({ phase, ok: result.ok, steps: result.steps.map((s) => `${s.ok === false ? "FAIL" : "ok"} ${s.name}`) }));
+process.exit(result.ok ? 0 : 1);

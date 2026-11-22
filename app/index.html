@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>KiCadWeb viewer</title>
+    <title>SharedCopper</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <header class="toolbar">
-      <strong class="brand">KiCadWeb</strong>
+      <a class="brand" href="/" title="All boards">SharedCopper</a>
       <label class="button">
         Open board…
         <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
@@ -19,6 +19,13 @@
         <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button id="delete" type="button" disabled title="Delete the selection (Delete)">Delete</button>
         <button id="drc" type="button" title="Run a full DRC as a job on the server; everyone sees the markers">Run DRC on server</button>
+        <span class="download">
+          <button id="download" type="button" title="Download the board as the server holds it now">Download</button>
+          <select id="download-format" aria-label="Download format" title="File format of the download">
+            <option value="kicad10" selected>KiCad 10.0</option>
+            <option value="native">KiCad nightly (native)</option>
+          </select>
+        </span>
       </span>
       <span id="board-name" class="board-name"></span>
       <span id="status" class="status">Starting the KiCad core…</span>
@@ -50,6 +57,14 @@
       <span id="pick"></span>
       <span id="frame"></span>
     </footer>
+    <dialog id="name-dialog" class="name-dialog">
+      <form method="dialog">
+        <label>Your name, shown to the others on this board
+          <input id="name-input" type="text" required maxlength="40" autocomplete="nickname" spellcheck="false" />
+        </label>
+        <button type="submit">Join</button>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -37,10 +37,87 @@ export interface CollabPage {
   describe(item: HitItem | null, net: number): string;
 }
 
+const NAME_KEY = "sharedcopper.name";
+
+function storedName() {
+  try {
+    return localStorage.getItem(NAME_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** The name others see: ?name=, else the one this browser used before, else ask once. */
+async function resolveName(params: URLSearchParams): Promise<string> {
+  const fromUrl = params.get("name");
+  if (fromUrl) return fromUrl;
+  const stored = storedName();
+  if (stored) return stored;
+  const dialog = document.getElementById("name-dialog") as HTMLDialogElement | null;
+  const input = document.getElementById("name-input") as HTMLInputElement | null;
+  if (!dialog || !input) return `user-${Math.floor(Math.random() * 1000)}`;
+  dialog.showModal();
+  await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+  const name = input.value.trim() || `user-${Math.floor(Math.random() * 1000)}`;
+  try {
+    localStorage.setItem(NAME_KEY, name);
+  } catch {
+    // private window: ask again next time
+  }
+  return name;
+}
+
+interface ExportReport {
+  ok: boolean;
+  targetName: string;
+  lossy: boolean;
+  blocked: boolean;
+  entries: { bucket: string; feature: string; detail: string; count: number }[];
+  error?: string;
+}
+
+/** Download the board as the server holds it now, in KiCad 10.0 format (after KiCad's own
+ *  compatibility check, confirming anything the export would approximate or drop) or natively. */
+async function download(doc: string, format: string, status: (text: string) => void) {
+  const api = `/api/boards/${encodeURIComponent(doc)}`;
+  let force = false;
+  if (format === "kicad10") {
+    const report = (await (await fetch(`${api}/compat?target=10.0`)).json()) as ExportReport;
+    const lines = report.entries
+      .filter((e) => e.bucket !== "keep")
+      .map((e) => `- ${e.bucket === "lower" ? "approximated" : e.bucket === "drop" ? "dropped" : "blocks export"}: ${e.feature} (${e.count})${e.detail ? `: ${e.detail}` : ""}`);
+    if (report.blocked) {
+      status(`Cannot export for ${report.targetName}`);
+      alert(`This board cannot be saved for ${report.targetName}:\n\n${lines.join("\n")}`);
+      return;
+    }
+    if (report.lossy) {
+      if (!confirm(`Saving for ${report.targetName} changes these features:\n\n${lines.join("\n")}\n\nDownload anyway?`)) return;
+      force = true;
+    }
+  }
+  status("Preparing the download…");
+  const res = await fetch(`${api}/download?format=${format}${force ? "&force=1" : ""}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    status(`Download failed: ${body.error ?? res.status}`);
+    return;
+  }
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const fileName = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? "board.kicad_pcb");
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"}, seq ${res.headers.get("X-SharedCopper-Seq")})`);
+}
+
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const doc = params.get("doc")!;
-  const name = params.get("name") || `user-${Math.floor(Math.random() * 1000)}`;
+  const name = await resolveName(params);
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
 
@@ -142,6 +219,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("redo").addEventListener("click", () => void session.redo());
   $("delete").addEventListener("click", () => void tool.deleteSelection());
   $("drc").addEventListener("click", () => session.runDrc());
+  $("download").addEventListener("click", () =>
+    void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
+  );
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement) return;
     const mod = e.ctrlKey || e.metaKey;
@@ -161,6 +241,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   render();
   page.status(`${welcome.name}: live with ${session.peers.size} other(s) · seq ${welcome.seq}`);
+  document.title = `${welcome.name} · SharedCopper`;
 
   // Hooks for the two-browser test (app/test/collab.mjs)
   const api = {

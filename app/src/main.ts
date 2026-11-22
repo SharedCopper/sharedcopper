@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// KiCadWeb board viewer: page wiring (file input, layer list, status), the core runs in a Worker.
+// SharedCopper board page: page wiring (file input, layer list, status), the core runs in a Worker.
+// /b/<id> (or ?doc=<id>) is a live session with the document server; /view and ?board=<url> view a
+// board locally.
 
 import { CoreClient } from "./client";
 import type { HitItem, LayerInfo } from "./protocol";
@@ -161,6 +163,8 @@ stage.addEventListener("drop", (e) => {
 
 const params = new URLSearchParams(location.search);
 const boardParam = params.get("board");
+const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
+if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
 if (params.get("doc")) {
   // Live session with the document server (server/): the board comes from the server
   void startCollab({ client, ready, stage, viewHooks, openBoard, status, describe }, params).catch((err) =>

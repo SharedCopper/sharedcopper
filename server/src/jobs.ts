@@ -6,7 +6,7 @@
 
 import { Worker } from "node:worker_threads";
 import type { DrcResult } from "../../app/src/collab/protocol.ts";
-import type { CoreOptions } from "./core.ts";
+import type { CoreOptions, ExportReport } from "./core.ts";
 
 export interface DrcJob {
   pcb: Uint8Array;
@@ -15,7 +15,22 @@ export interface DrcJob {
   seq: number;
 }
 
-type Reply = { id: number; ok: true; result: DrcResult } | { id: number; ok: false; error: string };
+export interface ExportJob {
+  pcb: Uint8Array;
+  pro: Uint8Array | null;
+  stem: string;
+  /** Downgrade target id, e.g. "10.0". */
+  target: string;
+  /** Export even if the target loses something (`kicad-cli pcb downgrade --force`). */
+  force: boolean;
+}
+
+export interface ExportResult {
+  report: ExportReport;
+  data: Uint8Array | null;
+}
+
+type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
 export class JobRunner {
   private worker: Worker | null = null;
@@ -49,10 +64,19 @@ export class JobRunner {
   }
 
   drc(job: DrcJob): Promise<DrcResult> {
+    return this.run<DrcResult>("drc", job);
+  }
+
+  /** KiCad's export for an older version, on a snapshot of the document. */
+  exportOlder(job: ExportJob): Promise<ExportResult> {
+    return this.run<ExportResult>("export", job);
+  }
+
+  private run<T>(kind: string, job: object): Promise<T> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, (r) => (r.ok ? resolve(r.result) : reject(new Error(r.error))));
-      this.ensure().postMessage({ id, kind: "drc", ...job });
+      this.pending.set(id, (r) => (r.ok ? resolve(r.result as T) : reject(new Error(r.error))));
+      this.ensure().postMessage({ id, kind, ...job });
     });
   }
 

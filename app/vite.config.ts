@@ -12,5 +12,9 @@ export default defineConfig({
   server: { headers: isolation },
   preview: { headers: isolation },
   worker: { format: "es" },
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    // index.html: the board page (editor / viewer); boards.html: the board list the server shows at /
+    rollupOptions: { input: { index: "index.html", boards: "boards.html" } },
+  },
 });

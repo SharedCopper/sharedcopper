@@ -1,125 +1,354 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// KiCadWeb document server: one session per open document (session.ts), the wasm core in-process,
-// clients over a WebSocket at /collab, heavy jobs on a job worker (jobs.ts). It also serves the web
-// app, the core and the fonts with the cross-origin isolation headers the core's threads need, so a
-// single origin is enough for a demo or a LAN install.
+// SharedCopper document server: one session per open document (session.ts), the wasm core
+// in-process, clients over a WebSocket at /collab, heavy jobs (DRC, export for older KiCad) on a
+// job worker (jobs.ts). It also serves the web app, the core and the fonts with the cross-origin
+// isolation headers the core's threads need, so one origin (one container) is the whole service.
 //
-//   node server/src/main.ts --core <dir> [--fonts <dir>] [--app <dist dir>] [--port 8080]
-//        [--journal <dir>] [--resume] --doc <id>=<board.kicad_pcb> [--doc ...]
+// Configuration: environment variables (the container), or the same settings as flags (dev/tests):
 //
-// HTTP: GET /api/docs, GET /api/doc/<id>/save[?seq=N] (the board now, or rebuilt at an earlier seq;
-// X-KiCadWeb-Seq header),
-// GET /api/doc/<id>/info. Runs on Node 22+ (type stripping); see docs/design/collab-protocol.md for
-// why not Bun.
+//   PORT / --port               8080           listen port
+//   HOST / --host               127.0.0.1      listen address (the image sets 0.0.0.0)
+//   DATA_DIR / --data           (none)         board store: uploads, journals, snapshots (store.ts);
+//                                              without it only --doc documents exist, in memory
+//   ALLOWED_HOSTS / --allowed-hosts  (any)     comma list of Host names to answer (DNS rebinding /
+//                                              cross-site WebSocket guard); loopback always allowed
+//   CORE_DIR / --core                          kicad-web-core.mjs/.wasm (+ precompressed .br/.gz)
+//   FONTS_DIR / --fonts                        the pinned font set
+//   APP_DIR / --app                            the built web app (app/dist)
+//   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
+//   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
+//
+//   --doc <id>=<board.kicad_pcb> [--journal <dir> [--resume]]   documents from files (M2 tests)
+//
+// HTTP: GET /healthz; GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?);
+// GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
+// GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N].
+// Pages: / (board list), /b/<id> (the editor), /view (local viewer).
+// Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMessage, Peer } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
 import { DocSession } from "./session.ts";
+import { BoardStore } from "./store.ts";
 
 const { values } = parseArgs({
   options: {
     core: { type: "string" },
     fonts: { type: "string" },
     app: { type: "string" },
-    port: { type: "string", default: "8080" },
-    host: { type: "string", default: "127.0.0.1" },
+    port: { type: "string" },
+    host: { type: "string" },
+    data: { type: "string" },
+    "allowed-hosts": { type: "string" },
     journal: { type: "string" },
     resume: { type: "boolean", default: false },
     doc: { type: "string", multiple: true, default: [] },
   },
 });
+const env = process.env;
+const cfg = {
+  port: Number(values.port ?? env.PORT ?? 8080),
+  host: values.host ?? env.HOST ?? "127.0.0.1",
+  coreDir: values.core ?? env.CORE_DIR,
+  fontsDir: values.fonts ?? env.FONTS_DIR,
+  appDir: values.app ?? env.APP_DIR,
+  dataDir: values.data ?? env.DATA_DIR,
+  allowedHosts: (values["allowed-hosts"] ?? env.ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
+  snapshotEvery: Number(env.SNAPSHOT_EVERY ?? 50),
+  snapshotIntervalMs: Number(env.SNAPSHOT_INTERVAL_S ?? 60) * 1000,
+  maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
+  threads: Number(env.CORE_THREADS ?? 8),
+  revision: env.SHAREDCOPPER_REVISION || null,
+};
 
-if (!values.core) throw new Error("--core <dir with kicad-web-core.mjs> is required");
-const coreOptions = { coreDir: resolve(values.core), fontsDir: values.fonts ? resolve(values.fonts) : undefined };
+if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
+const coreOptions = {
+  coreDir: resolve(cfg.coreDir),
+  fontsDir: cfg.fontsDir ? resolve(cfg.fontsDir) : undefined,
+  threads: cfg.threads,
+};
+const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
 
+const started = Date.now();
 const t0 = performance.now();
 const core = await loadCore(coreOptions);
 const jobs = new JobRunner(coreOptions);
 jobs.warm();
 
-const docs = new Map<string, DocSession>();
+const store = cfg.dataDir
+  ? new BoardStore({ dataDir: resolve(cfg.dataDir), core, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+  : null;
+
+// Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
+const fileDocs = new Map<string, DocSession>();
 for (const spec of values.doc) {
   const eq = spec.indexOf("=");
   const id = eq > 0 ? spec.slice(0, eq) : spec.replace(/^.*\//, "").replace(/\.kicad_pcb$/, "");
-  const path = eq > 0 ? spec.slice(eq + 1) : spec;
-  docs.set(id, new DocSession({ core, id, pcbPath: resolve(path), journalDir: values.journal, jobs, resume: values.resume }));
+  const path = resolve(eq > 0 ? spec.slice(eq + 1) : spec);
+  const proPath = path.replace(/\.kicad_pcb$/, ".kicad_pro");
+  const pro = existsSync(proPath) ? readFileSync(proPath) : null;
+  const name = path.replace(/^.*[\\/]/, "").replace(/\.kicad_pcb$/, "");
+  const journalPath = values.journal ? join(values.journal, `${id}.jsonl`) : null;
+  if (journalPath && existsSync(journalPath) && !values.resume) {
+    // A run without --resume starts a new history; the marker tells a later --resume so
+    appendFileSync(journalPath, JSON.stringify({ restart: Date.now(), from: path }) + "\n");
+  } else if (journalPath) {
+    mkdirSync(values.journal!, { recursive: true });
+  }
+  const entries = journalPath && values.resume ? DocSession.readJournal(journalPath) : [];
+  const base = DocSession.baseOf(core, readFileSync(path), pro, name);
+  fileDocs.set(id, new DocSession({ core, id, name, pro, jobs, base, entries, journalPath }));
 }
-console.log(`core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; docs: ${[...docs.keys()].join(", ")}`);
+
+const session = (id: string) => fileDocs.get(id) ?? store?.session(id) ?? null;
+console.log(
+  `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
+    (store ? `data ${resolve(cfg.dataDir!)}` : "no data dir") +
+    (fileDocs.size ? `; docs: ${[...fileDocs.keys()].join(", ")}` : ""),
+);
+
+// ---- HTTP
 
 const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
   "Cross-Origin-Resource-Policy": "same-origin",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
 };
 const types: Record<string, string> = {
-  ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html",
-  ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml",
+  ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
+  ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
   ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
 };
 
-function sendFile(res: ServerResponse, root: string, rel: string) {
+/** Loopback names always pass the Host check (health checks, local tests). */
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+function hostAllowed(hostHeader: string | undefined) {
+  if (!cfg.allowedHosts.length) return true;
+  if (!hostHeader) return false;
+  const host = hostHeader.toLowerCase().replace(/:\d+$/, "");
+  return loopback.has(host) || cfg.allowedHosts.includes(host);
+}
+
+/** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
+function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "revalidate" | "immutable" = "revalidate") {
   const file = normalize(join(root, rel));
-  if (!file.startsWith(normalize(root)) || !existsSync(file) || !statSync(file).isFile()) return false;
-  res.writeHead(200, { ...isolation, "Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-  res.end(readFileSync(file));
+  if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
+  const accept = String(req.headers["accept-encoding"] ?? "");
+  let body = file;
+  let encoding: string | undefined;
+  for (const [enc, ext] of [["br", ".br"], ["gzip", ".gz"]] as const) {
+    if (new RegExp(`\\b${enc}\\b`).test(accept) && existsSync(file + ext)) {
+      body = file + ext;
+      encoding = enc;
+      break;
+    }
+  }
+  const st = statSync(body);
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${encoding ? `-${encoding}` : ""}"`;
+  const headers: Record<string, string> = {
+    ...isolation,
+    "Content-Type": types[extname(file)] ?? "application/octet-stream",
+    "Cache-Control": cache === "immutable" ? "public, max-age=31536000, immutable" : "no-cache",
+    ETag: etag,
+    Vary: "Accept-Encoding",
+  };
+  if (encoding) headers["Content-Encoding"] = encoding;
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  headers["Content-Length"] = String(st.size);
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") res.end();
+  else createReadStream(body).pipe(res);
   return true;
 }
 
 function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  res.writeHead(status, { ...isolation, "Content-Type": "application/json", ...headers });
+  res.writeHead(status, { ...isolation, "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(body));
 }
 
-function route(req: IncomingMessage, res: ServerResponse) {
-  const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
-  const parts = path.split("/").filter(Boolean);
+function attachment(res: ServerResponse, name: string, data: Uint8Array, headers: Record<string, string> = {}) {
+  const ascii = name.replace(/[^A-Za-z0-9._ -]/g, "_");
+  res.writeHead(200, {
+    ...isolation,
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    "Content-Length": String(data.length),
+    "Cache-Control": "no-store",
+    ...headers,
+  });
+  res.end(data);
+}
 
-  if (parts[0] === "api") {
-    if (parts[1] === "docs") return json(res, 200, [...docs.values()].map((d) => d.info()));
-    const doc = parts[1] === "doc" ? docs.get(parts[2] ?? "") : undefined;
-    if (!doc) return json(res, 404, { error: "no such document" });
-    if (parts[3] === "info") return json(res, 200, doc.info());
-    if (parts[3] === "save") {
-      const at = new URL(req.url ?? "/", "http://x").searchParams.get("seq");
-      let saved: { seq: number; data: Uint8Array };
-      try {
-        saved = doc.save(at === null ? undefined : Number(at));
-      } catch (e) {
-        return json(res, 400, { error: String(e) });
-      }
-      const { seq, data } = saved;
-      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "X-KiCadWeb-Seq": String(seq) });
-      return res.end(data);
+async function readUpload(req: IncomingMessage) {
+  const length = Number(req.headers["content-length"] ?? 0);
+  if (length > cfg.maxUploadBytes) throw Object.assign(new Error(`upload larger than ${cfg.maxUploadBytes >> 20} MB`), { status: 413 });
+  const request = new Request("http://upload/", {
+    method: "POST",
+    headers: { "content-type": String(req.headers["content-type"] ?? "") },
+    body: Readable.toWeb(req) as ReadableStream,
+    duplex: "half",
+  } as RequestInit);
+  const form = await request.formData();
+  const pcb = form.get("pcb");
+  if (!(pcb instanceof File)) throw Object.assign(new Error("missing the pcb file field"), { status: 400 });
+  if (pcb.size > cfg.maxUploadBytes) throw Object.assign(new Error("upload too large"), { status: 413 });
+  const pro = form.get("pro");
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
+  return {
+    pcb: new Uint8Array(await pcb.arrayBuffer()),
+    pro: pro instanceof File && pro.size ? new Uint8Array(await pro.arrayBuffer()) : null,
+    fileName: pcb.name || "board.kicad_pcb",
+    title: text("title"),
+    uploadedBy: text("by"),
+  };
+}
+
+async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
+  if (parts.length === 2) {
+    if (req.method === "GET") {
+      const boards = store ? store.list() : [];
+      const docs = [...fileDocs.values()].map((d) => ({ ...d.info(), open: true }));
+      return json(res, 200, [...docs, ...boards]);
     }
-    return json(res, 404, { error: "unknown endpoint" });
+    if (req.method === "POST") {
+      if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
+      const upload = await readUpload(req);
+      try {
+        const meta = store.create(upload);
+        return json(res, 201, { ...meta, url: `/b/${meta.id}` });
+      } catch (e) {
+        return json(res, 400, { error: String((e as Error).message ?? e) });
+      }
+    }
+    return json(res, 405, { error: "method not allowed" });
   }
 
-  if (parts[0] === "core" && sendFile(res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
+  const id = parts[2] ?? "";
+  const doc = session(id);
+  if (!doc) return json(res, 404, { error: "no such board" });
+  const what = parts[3] ?? "";
+
+  if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info() });
+
+  if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
+
+  if (what === "download" || what === "save") {
+    const at = query.get("seq");
+    let saved: { seq: number; data: Uint8Array };
+    try {
+      saved = doc.save(at === null ? undefined : Number(at));
+    } catch (e) {
+      return json(res, 400, { error: String(e) });
+    }
+    const format = what === "save" ? "native" : (query.get("format") ?? "kicad10");
+    const headers = { "X-SharedCopper-Seq": String(saved.seq), "X-KiCadWeb-Seq": String(saved.seq) };
+    if (format === "native") return attachment(res, `${doc.name}.kicad_pcb`, saved.data, headers);
+    if (format !== "kicad10" && format !== "kicad9") return json(res, 400, { error: `unknown format ${format}` });
+    const target = format === "kicad10" ? "10.0" : "9.0";
+    const r = await jobs.exportOlder({ pcb: saved.data, pro: doc.pro, stem: doc.name, target, force: query.get("force") === "1" });
+    if (!r.report.ok || !r.data) return json(res, 409, { error: r.report.error ?? "export refused", report: r.report });
+    return attachment(res, `${doc.name}.kicad_pcb`, r.data, { ...headers, "X-SharedCopper-Format": `KiCad ${target} (${r.report.boardVersion})` });
+  }
+  return json(res, 404, { error: "unknown endpoint" });
+}
+
+async function route(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://x");
+  const path = decodeURIComponent(url.pathname);
+  const parts = path.split("/").filter(Boolean);
+
+  if (path === "/healthz") {
+    return json(res, 200, {
+      status: "ok",
+      core: core.version(),
+      revision: cfg.revision,
+      uptimeS: Math.round((Date.now() - started) / 1000),
+      boards: store ? store.list().length : fileDocs.size,
+    });
+  }
+  if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
+
+  // The M2 endpoints (/api/doc/<id>/save|info) are the same as /api/boards/<id>/...
+  if (parts[0] === "api" && (parts[1] === "boards" || parts[1] === "doc" || parts[1] === "docs")) {
+    if (parts[1] === "docs") return boardsApi(req, res, ["api", "boards"], url.searchParams);
+    if (parts[1] === "doc" && parts[3] === "info") return boardsApi(req, res, ["api", "boards", parts[2] ?? ""], url.searchParams);
+    return boardsApi(req, res, ["api", "boards", ...parts.slice(2)], url.searchParams);
+  }
+  if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });
+
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
   if (parts[0] === "fonts" && coreOptions.fontsDir) {
     if (parts[1] === "manifest.json")
       return json(res, 200, readdirSync(coreOptions.fontsDir).filter((f) => /\.(ttf|otf)$/i.test(f)));
-    if (sendFile(res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
+    if (sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
   }
-  if (values.app) {
-    if (sendFile(res, values.app, parts.join("/") || "index.html")) return;
-    if (!extname(path) && sendFile(res, values.app, "index.html")) return;
+  if (appDir) {
+    // Pages: the board list at /, the editor at /b/<id> (and /?doc=), the local viewer at /view
+    if (parts.length === 0) {
+      const page = store && !url.searchParams.has("doc") && !url.searchParams.has("board") ? "boards.html" : "index.html";
+      if (sendFile(req, res, appDir, page)) return;
+    }
+    if ((parts[0] === "b" && parts.length === 2) || (parts[0] === "view" && parts.length === 1))
+      if (sendFile(req, res, appDir, "index.html")) return;
+    if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
+    if (sendFile(req, res, appDir, parts.join("/"))) return;
   }
   res.writeHead(404, isolation);
   res.end();
 }
 
-const http = createServer(route);
-const wss = new WebSocketServer({ server: http, path: "/collab", maxPayload: 256 * 1024 * 1024 });
+const http = createServer((req, res) => {
+  route(req, res).catch((e) => {
+    const status = (e as { status?: number }).status ?? 500;
+    if (status === 500) console.error(`${req.method} ${req.url}:`, e);
+    if (!res.headersSent) json(res, status, { error: String((e as Error).message ?? e) });
+    else res.destroy();
+  });
+});
+
+// ---- WebSocket
+
+const wss = new WebSocketServer({
+  server: http,
+  path: "/collab",
+  maxPayload: 256 * 1024 * 1024,
+  verifyClient: ({ req, origin }: { req: IncomingMessage; origin?: string }) => {
+    if (!hostAllowed(req.headers.host)) return false;
+    // A browser page from another site must not join (cross-site WebSocket hijacking)
+    if (origin && origin !== "null") {
+      try {
+        if (new URL(origin).host.toLowerCase() !== String(req.headers.host).toLowerCase()) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  },
+});
 
 wss.on("connection", (ws: WebSocket) => {
-  let session: DocSession | null = null;
+  let doc: DocSession | null = null;
   let client: ReturnType<DocSession["join"]> | null = null;
 
   ws.on("message", (data) => {
@@ -130,31 +359,45 @@ wss.on("connection", (ws: WebSocket) => {
       return ws.send(JSON.stringify({ t: "error", error: "bad JSON" }));
     }
     if (msg.t === "hello") {
-      session = docs.get(msg.doc) ?? null;
-      if (!session) return ws.send(JSON.stringify({ t: "error", error: `no document ${msg.doc}` }));
-      const peer: Peer = { clientId: msg.clientId, name: msg.name, color: msg.color };
-      client = session.join(ws, peer);
+      try {
+        doc = session(msg.doc);
+      } catch (e) {
+        return ws.send(JSON.stringify({ t: "error", error: `cannot open ${msg.doc}: ${e}` }));
+      }
+      if (!doc) return ws.send(JSON.stringify({ t: "error", error: `no document ${msg.doc}` }));
+      const peer: Peer = {
+        clientId: String(msg.clientId).slice(0, 64),
+        name: String(msg.name).slice(0, 64),
+        color: /^#[0-9a-f]{3,8}$/i.test(msg.color) ? msg.color : "#888888",
+      };
+      client = doc.join(ws, peer);
       return;
     }
-    if (!session || !client) return ws.send(JSON.stringify({ t: "error", error: "say hello first" }));
+    if (!doc || !client) return ws.send(JSON.stringify({ t: "error", error: "say hello first" }));
     try {
-      session.handle(client, msg);
+      doc.handle(client, msg);
     } catch (e) {
       ws.send(JSON.stringify({ t: "error", error: String(e) }));
     }
   });
   ws.on("close", () => {
-    if (session && client) session.leave(client);
+    if (doc && client) doc.leave(client);
   });
 });
 
-http.listen(Number(values.port), values.host, () => console.log(`listening on http://${values.host}:${values.port}`));
+http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
 
-const stop = async () => {
+let stopping = false;
+const stop = async (signal: string) => {
+  if (stopping) return;
+  stopping = true;
+  console.log(`${signal}: writing snapshots and stopping`);
+  store?.close();
+  for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();
   await jobs.close();
   process.exit(0);
 };
-process.on("SIGTERM", stop);
-process.on("SIGINT", stop);
+process.on("SIGTERM", () => void stop("SIGTERM"));
+process.on("SIGINT", () => void stop("SIGINT"));

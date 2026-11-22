@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SharedCopper</title>
+    <link rel="stylesheet" href="/src/boards.css" />
+  </head>
+  <body>
+    <header class="top">
+      <strong class="brand">SharedCopper</strong>
+      <span class="tagline">Edit KiCad boards together, live</span>
+      <label class="you">Your name <input id="name" type="text" maxlength="40" autocomplete="nickname" spellcheck="false" /></label>
+    </header>
+    <main class="page">
+      <section class="card">
+        <h1>Add a board</h1>
+        <form id="upload" class="upload">
+          <label class="drop" id="drop">
+            <input id="files" type="file" accept=".kicad_pcb,.kicad_pro" multiple />
+            <span id="drop-text">Choose or drop a <code>.kicad_pcb</code> (and its <code>.kicad_pro</code>, for its design rules)</span>
+          </label>
+          <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
+          <button id="submit" type="submit" disabled>Upload and open</button>
+          <span id="upload-status" class="muted"></span>
+        </form>
+        <p class="muted small">
+          KiCad 10.0 and newer board files. Everyone who opens a board's link edits the same copy;
+          download it back as a KiCad 10.0 file (or in KiCad nightly's format) any time.
+        </p>
+      </section>
+      <section class="card">
+        <h1>Boards</h1>
+        <table class="boards">
+          <thead>
+            <tr><th>Board</th><th>Added</th><th>Last change</th><th>Format</th><th>Now</th><th></th></tr>
+          </thead>
+          <tbody id="boards"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+        </table>
+      </section>
+    </main>
+    <footer class="foot muted small">
+      SharedCopper runs KiCad's own engine, compiled to WebAssembly. Not affiliated with or endorsed by
+      the KiCad project. <a href="https://github.com/cinderblock/SharedCopper">Source (AGPL-3.0)</a>
+    </footer>
+    <script type="module" src="/src/boards.ts"></script>
+  </body>
+</html>

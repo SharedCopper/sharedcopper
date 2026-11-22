@@ -6,7 +6,7 @@
 
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult } from "../../app/src/collab/protocol.ts";
-import { loadCore, type CoreOptions, type KiCadCore } from "./core.ts";
+import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 
 interface DrcReport {
   summary: { violations: number; unconnected: number; timings_ms?: Record<string, number>; error?: string };
@@ -56,12 +56,28 @@ function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem:
   }
 }
 
-parentPort!.on("message", async (msg: { id: number; kind: string; pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }) => {
+function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  try {
+    const r = c.exportOlder(h, JSON.stringify({ target: job.target, force: job.force }));
+    return { report: JSON.parse(r.report) as ExportReport, data: r.data };
+  } finally {
+    c.freeBoard(h);
+  }
+}
+
+type JobMessage = { id: number; kind: string; pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number; target: string; force: boolean };
+
+parentPort!.on("message", async (msg: JobMessage) => {
   try {
     const c = await getCore();
     if (msg.kind === "warm") return;
-    if (msg.kind !== "drc") throw new Error(`unknown job kind ${msg.kind}`);
-    parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
+    if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
+    if (msg.kind === "export") {
+      const result = exportOlder(c, msg);
+      return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);
+    }
+    throw new Error(`unknown job kind ${msg.kind}`);
   } catch (e) {
     parentPort!.postMessage({ id: msg.id, ok: false, error: String((e as Error)?.stack ?? e) });
   }
