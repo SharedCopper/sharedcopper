@@ -85,13 +85,15 @@ for line in open(symbols_path, encoding="utf-8", errors="replace"):
 owner = {}
 for a in archives:
     try:
-        out = subprocess.run([nm, "--defined-only", "--no-sort", a], capture_output=True, text=True).stdout
+        # Demangled, as the Emscripten symbol map is.
+        out = subprocess.run([nm, "--defined-only", "--no-sort", "--demangle", a],
+                             capture_output=True, text=True).stdout
     except OSError:
         continue
     lib = os.path.basename(a)
     for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 3 and parts[1] in "TtWw":
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[1] in "TtWw":
             owner.setdefault(parts[2], lib)
 
 
