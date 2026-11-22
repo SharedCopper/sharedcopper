@@ -38,7 +38,7 @@ service users can rent, with the code released as AGPL.
 
 ## Milestones
 
-### M0: headless core → WASM  ← current
+### M0: headless core → WASM  — done 2026-11-21 (except item 11, parked in ISSUES.md)
 Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte-identical to
 `kicad-cli`'s output, run connectivity + DRC + zone fill, report timings and `.wasm` size.
 1. [x] Build recipe: `docs/build/m0-recipe.md` (design only, nothing built yet; §7 = ordered
@@ -73,11 +73,12 @@ Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte
        container): load/save/DRC/fill on 2 boards, saves byte-identical to kicad-cli.
 10. [x] Size: `wasm-opt -O3/-Oz` gain ~nothing; wx GUI = 10% of code (2.35 of 23.5 MB).
 11. [ ] DRC marker locations differ native vs wasm on 2 boards (api_kitchen_sink,
-       tinytapeout) ← next; not libm, not compiler, deterministic: likely another
-       standard-library tie (see Findings)
+       tinytapeout); not libm, not compiler, deterministic: likely another
+       standard-library tie (see Findings). Parked in `ISSUES.md` (non-blocking for M1).
 
-### M1: browser viewer
+### M1: browser viewer  ← current
 Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom/pan, net highlight.
+Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP dev server.
 
 ### M2: two-browser live editing
 Server (same core, native or WASM) with sequenced op log on COMMIT/KIID; move/delete/property
