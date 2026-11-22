@@ -1,12 +1,12 @@
-# KiCadWeb (working name)
+# SharedCopper
 
-A browser-native, real-time collaborative PCB/schematic editor that uses KiCad's own engines
-(compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch` / `.kicad_pro` files stay 100%
-compatible.
+**SharedCopper for KiCad:** a browser-native, real-time collaborative PCB/schematic editor that
+uses KiCad's own engines (compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch` /
+`.kicad_pro` files stay 100% compatible.
 
-> "KiCadWeb" is an internal working name only. KiCad's trademark policy does not allow
-> "KiCad X" product names; the public name will be "X for KiCad"-style.
-> This project is not affiliated with or endorsed by the KiCad project.
+> SharedCopper is not affiliated with or endorsed by the KiCad project. "KiCad" is a trademark
+> of its owner and is used here only to describe compatibility.
+> (The local checkout folder may still be called `KiCadWeb`, the project's early working name.)
 
 ## Status
 

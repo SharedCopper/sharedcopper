@@ -25,6 +25,9 @@ service users can rent, with the code released as AGPL.
 
 ## Decisions already made (don't re-ask)
 
+- **Name: SharedCopper** ("SharedCopper for KiCad"), chosen 2026-11-21. Public GitHub repo
+  `cinderblock/SharedCopper` (public approved). Local folder stays `KiCadWeb`.
+
 - Architecture B2 (core→WASM + web-native UI + WebGPU RHI + server-authoritative collab).
 - Desktop wx GUI is dropped.
 - Plugin target: KiCad 11 IPC API, plugins hosted server-side; no SWIG.
