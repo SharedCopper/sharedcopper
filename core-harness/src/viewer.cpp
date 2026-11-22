@@ -326,8 +326,13 @@ struct VIEWER
     double                              totalMs = 0;
     int                                 frames = 0;
 
+    std::vector<KIID>                   selection;
+
     ~VIEWER()
     {
+        // Commits on the board stop updating this view
+        KICADWEB::SetSessionView( boardHandle, nullptr );
+
         // Board items outlive the view; detach them so a later view can take them.
         if( view )
             view->Clear();
@@ -611,6 +616,9 @@ int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
     loadColors( *v );
     addBoard( *v );
     applyVisibility( *v );
+
+    // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
+    SetSessionView( aBoardHandle, v->view.get() );
 
     int handle = g_nextViewer++;
     g_viewers[handle] = std::move( v );
@@ -961,6 +969,12 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
         j["ref"] = fp->GetReference().ToStdString( wxConvUTF8 );
     }
 
+    // The top-level board item (what a select/move/delete tool acts on): a footprint for its pads,
+    // fields and graphics, the item itself otherwise
+    BOARD_ITEM* top = best->GetParentFootprint() ? best->GetParentFootprint() : best;
+    j["top"] = top->m_Uuid.AsString().ToStdString();
+    j["topType"] = top->GetFriendlyName().ToStdString( wxConvUTF8 );
+
     BOX2I bb = best->GetBoundingBox();
     j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
     return j.dump();
@@ -1022,4 +1036,81 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
         v->isolated = j["isolateLayer"].get<int>();
 
     applyVisibility( *v );
+}
+
+
+void KICADWEB::ViewerAfterCommit( int aBoardHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        // pcbnew's frame does this after a commit (PCB_DRAW_PANEL_GAL::RedrawRatsnest)
+        if( v->ratsnest )
+            v->view->Update( v->ratsnest.get() );
+
+        // Items replaced by a commit (a footprint is replaced as a whole) lose their flags
+        for( const KIID& id : v->selection )
+        {
+            if( BOARD_ITEM* item = v->board->ResolveItem( id, true ); item && !item->IsSelected() )
+            {
+                item->SetSelected();
+                item->RunOnChildren( []( BOARD_ITEM* c ) { c->SetSelected(); }, RECURSE_MODE::RECURSE );
+                v->view->Update( item );
+            }
+        }
+
+        v->view->MarkDirty();
+    }
+}
+
+
+void KICADWEB::ViewerSetSelection( int aViewer, const std::string& aKiidsJson )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    auto mark = [&]( const KIID& aId, bool aOn )
+    {
+        BOARD_ITEM* item = v->board->ResolveItem( aId, true );
+
+        if( !item )
+            return;
+
+        auto set = [aOn]( BOARD_ITEM* i )
+        {
+            if( aOn )
+                i->SetSelected();
+            else
+                i->ClearSelected();
+        };
+
+        // As PCB_SELECTION_TOOL::highlight: the item and everything in it
+        set( item );
+        item->RunOnChildren( set, RECURSE_MODE::RECURSE );
+        v->view->Update( item );
+    };
+
+    for( const KIID& id : v->selection )
+        mark( id, false );
+
+    v->selection.clear();
+    nlohmann::json j = nlohmann::json::parse( aKiidsJson, nullptr, false );
+
+    if( j.is_array() )
+    {
+        for( const auto& id : j )
+        {
+            if( id.is_string() )
+                v->selection.emplace_back( wxString::FromUTF8( id.get<std::string>() ) );
+        }
+    }
+
+    for( const KIID& id : v->selection )
+        mark( id, true );
+
+    v->view->MarkDirty();
 }

@@ -1,0 +1,1198 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb collaboration layer in the core (see collab.h and docs/design/collab-protocol.md).
+ * The apply path follows KiCad's IPC API handlers (pcbnew/api/api_handler_board.cpp:
+ * handleCreateUpdateItemsInternal, deleteItemsInternal): deserialize, then apply inside a
+ * BOARD_COMMIT; footprints are replaced as a whole (remove + add), other items by CopyFrom.
+ * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
+ *
+ * Op JSON
+ *   in  (CollabApply):  {"kind":"add",    "kiid","state"}
+ *                       {"kind":"modify", "kiid","state"}            whole-item replace
+ *                       {"kind":"props",  "kiid","state","props":[names]}
+ *                                                    set only these properties, taking their
+ *                                                    values from "state" (per-property merge)
+ *                       {"kind":"remove", "kiid"}
+ *   out (captured):     {"kind":"add|modify|remove","kiid","type",
+ *                        "before"?: state, "after"?: state,
+ *                        "props"?: [names of the properties that changed (modify)],
+ *                        "complete"?: true if setting "props" on "before" gives "after" exactly}
+ *   state = base64 of the serialized google.protobuf.Any from BOARD_ITEM::Serialize().
+ */
+
+#include "collab.h"
+#include "harness.h"
+#include "viewer.h"
+
+#include <api/api_pcb_utils.h>
+#include <api/api_utils.h>
+#include <api/board/board_types.pb.h>
+#include <board.h>
+#include <board_commit.h>
+#include <diff_merge/property_diff.h>
+#include <footprint.h>
+#include <pcb_dimension.h>
+#include <pcb_group.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+#include <pcb_marker.h>
+#include <pcb_track.h>
+#include <properties/property_mgr.h>
+#include <tool/tool_manager.h>
+#include <view/view.h>
+#include <zone.h>
+
+#include <google/protobuf/any.pb.h>
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <algorithm>
+#include <optional>
+#include <set>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+// ---------------------------------------------------------------------------------------------
+// Encoding helpers
+
+const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+
+std::string b64encode( const std::string& aIn )
+{
+    std::string out;
+    out.reserve( ( aIn.size() + 2 ) / 3 * 4 );
+    size_t i = 0;
+
+    for( ; i + 2 < aIn.size(); i += 3 )
+    {
+        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 ) | uint8_t( aIn[i + 2] );
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += B64[( n >> 6 ) & 63];
+        out += B64[n & 63];
+    }
+
+    if( i + 1 == aIn.size() )
+    {
+        uint32_t n = uint8_t( aIn[i] ) << 16;
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += "==";
+    }
+    else if( i + 2 == aIn.size() )
+    {
+        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 );
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += B64[( n >> 6 ) & 63];
+        out += '=';
+    }
+
+    return out;
+}
+
+
+std::string b64decode( const std::string& aIn )
+{
+    static int8_t rev[256];
+    static bool   init = false;
+
+    if( !init )
+    {
+        std::fill( std::begin( rev ), std::end( rev ), -1 );
+
+        for( int i = 0; i < 64; ++i )
+            rev[uint8_t( B64[i] )] = i;
+
+        init = true;
+    }
+
+    std::string out;
+    out.reserve( aIn.size() / 4 * 3 );
+    uint32_t buf = 0;
+    int      bits = 0;
+
+    for( char c : aIn )
+    {
+        int8_t v = rev[uint8_t( c )];
+
+        if( v < 0 )
+            continue; // padding, whitespace
+
+        buf = ( buf << 6 ) | v;
+        bits += 6;
+
+        if( bits >= 8 )
+        {
+            bits -= 8;
+            out += char( ( buf >> bits ) & 0xff );
+        }
+    }
+
+    return out;
+}
+
+
+std::string utf8( const wxString& aStr )
+{
+    return std::string( aStr.ToUTF8() );
+}
+
+
+std::string kiidStr( const KIID& aId )
+{
+    return utf8( aId.AsString() );
+}
+
+
+KIID kiidFrom( const std::string& aStr )
+{
+    return KIID( wxString::FromUTF8( aStr ) );
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Item helpers
+
+std::string serializeState( const BOARD_ITEM* aItem )
+{
+    google::protobuf::Any any;
+    aItem->Serialize( any );
+    std::string bytes;
+    any.SerializeToString( &bytes );
+    return b64encode( bytes );
+}
+
+
+/// KiCad's own s-expression of one item (the file format), the reference for "same item".
+std::string formatItem( const BOARD_ITEM* aItem )
+{
+    try
+    {
+        PCB_IO_KICAD_SEXPR io;
+        io.Format( aItem );
+        return io.GetStringOutput( true );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return "<format error: " + utf8( e.What() ) + ">";
+    }
+}
+
+
+std::string fingerprint( const std::string& aText )
+{
+    uint64_t h = 1469598103934665603ULL;
+
+    for( unsigned char c : aText )
+    {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+
+    char buf[17];
+    std::snprintf( buf, sizeof( buf ), "%016llx", (unsigned long long) h );
+    return buf;
+}
+
+
+/// Items an op can name: top-level board items, not derived data (markers) or nets.
+bool isSyncable( const BOARD_ITEM* aItem )
+{
+    if( !aItem || aItem->GetParentFootprint() )
+        return false;
+
+    switch( aItem->Type() )
+    {
+    case PCB_MARKER_T:
+    case PCB_NETINFO_T:
+    case PCB_T: return false;
+    default: return true;
+    }
+}
+
+
+BOARD_ITEM* resolveTop( BOARD* aBoard, const std::string& aKiid )
+{
+    BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
+    return isSyncable( item ) ? item : nullptr;
+}
+
+
+/// Create a detached item (parent: the board, not added) from a serialized state, as the API's
+/// CreateItems handler does. Groups and generators are not supported yet (they need the commit to
+/// resolve their members).
+std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& aState, std::string* aError )
+{
+    google::protobuf::Any any;
+
+    if( !any.ParseFromString( b64decode( aState ) ) )
+    {
+        *aError = "state is not a serialized protobuf Any";
+        return nullptr;
+    }
+
+    std::optional<KICAD_T> type = kiapi::common::TypeNameFromAny( any );
+
+    if( !type )
+    {
+        *aError = "unknown item type " + any.type_url();
+        return nullptr;
+    }
+
+    if( *type == PCB_DIMENSION_T )
+    {
+        kiapi::board::types::Dimension dimension;
+
+        if( !any.UnpackTo( &dimension ) )
+        {
+            *aError = "failed to unpack dimension";
+            return nullptr;
+        }
+
+        switch( dimension.dimension_style_case() )
+        {
+        case kiapi::board::types::Dimension::kAligned: type = PCB_DIM_ALIGNED_T; break;
+        case kiapi::board::types::Dimension::kOrthogonal: type = PCB_DIM_ORTHOGONAL_T; break;
+        case kiapi::board::types::Dimension::kRadial: type = PCB_DIM_RADIAL_T; break;
+        case kiapi::board::types::Dimension::kLeader: type = PCB_DIM_LEADER_T; break;
+        case kiapi::board::types::Dimension::kCenter: type = PCB_DIM_CENTER_T; break;
+        default: break;
+        }
+    }
+
+    if( *type == PCB_GROUP_T || *type == PCB_GENERATOR_T )
+    {
+        *aError = "groups and generators are not supported by the prototype's ops";
+        return nullptr;
+    }
+
+    std::unique_ptr<BOARD_ITEM> item = CreateItemForType( *type, aBoard );
+
+    if( !item )
+    {
+        *aError = "cannot create an item of type " + any.type_url();
+        return nullptr;
+    }
+
+    if( !item->Deserialize( any ) )
+    {
+        *aError = "could not deserialize " + utf8( item->GetClass() );
+        return nullptr;
+    }
+
+    return item;
+}
+
+
+std::vector<wxString> propNames( const json& aProps )
+{
+    std::vector<wxString> names;
+
+    if( aProps.is_array() )
+    {
+        for( const json& n : aProps )
+        {
+            if( n.is_string() )
+                names.push_back( wxString::FromUTF8( n.get<std::string>() ) );
+        }
+    }
+
+    return names;
+}
+
+
+/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
+size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::vector<wxString>& aNames )
+{
+    std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+
+    for( const wxString& name : aNames )
+    {
+        KICAD_DIFF::PROPERTY_RESOLUTION r;
+        r.name = name;
+        r.kind = KICAD_DIFF::PROP_RES::THEIRS;
+        resolutions.push_back( r );
+    }
+
+    KICAD_DIFF::PROPERTY_APPLY_COUNTS counts =
+            KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr );
+    return counts.failed;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Capture
+
+/**
+ * A BOARD_COMMIT that records what it pushed, as ops on top-level items: before-states taken
+ * from the commit's own copies (made at Stage time, freed during Push), after-states read once
+ * Push is done. Entries staged during Push (teardrop updates) are recorded too.
+ */
+class CAPTURE_COMMIT : public BOARD_COMMIT
+{
+public:
+    CAPTURE_COMMIT( TOOL_MANAGER* aMgr ) :
+            BOARD_COMMIT( aMgr, true, false )
+    {
+    }
+
+    struct REC
+    {
+        int                         type;   ///< CHT_ADD / CHT_REMOVE / CHT_MODIFY
+        BOARD_ITEM*                 item;
+        KIID                        id;
+        std::string                 beforeState;
+        std::unique_ptr<BOARD_ITEM> before; ///< our own clone of the pre-edit item (modify)
+    };
+
+    /// Push and return the ops (JSON array).
+    json PushAndCapture( const wxString& aMessage, int aFlags )
+    {
+        m_recs.clear();
+
+        for( const COMMIT_LINE& entry : m_entries )
+            record( entry.m_item, entry.m_type, entry.m_copy );
+
+        m_inPush = true;
+        Push( aMessage, aFlags | SKIP_UNDO );
+        m_inPush = false;
+
+        return collect();
+    }
+
+    /// Removed items nobody owns once a frameless commit is pushed: free them after capture.
+    std::vector<BOARD_ITEM*> m_orphans;
+
+protected:
+    void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen ) override
+    {
+        BOARD_COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
+
+        if( m_inPush )
+            record( aItem, aType, aCopy );
+    }
+
+private:
+    void record( EDA_ITEM* aItem, int aType, EDA_ITEM* aCopy )
+    {
+        if( !aItem || !aItem->IsBOARD_ITEM() )
+            return;
+
+        BOARD_ITEM* item = static_cast<BOARD_ITEM*>( aItem );
+        int         type = aType & CHT_TYPE;
+
+        if( item->Type() == PCB_MARKER_T || item->Type() == PCB_NETINFO_T )
+            return;
+
+        REC rec;
+
+        if( FOOTPRINT* parent = item->GetParentFootprint() )
+        {
+            // A child edit is an edit of its footprint (its pre-edit state is not available here)
+            rec.type = CHT_MODIFY;
+            rec.item = parent;
+            rec.id = parent->m_Uuid;
+            m_recs.push_back( std::move( rec ) );
+            return;
+        }
+
+        rec.type = type;
+        rec.item = item;
+        rec.id = item->m_Uuid;
+
+        if( type == CHT_MODIFY && aCopy && aCopy->IsBOARD_ITEM() )
+        {
+            rec.before.reset( static_cast<BOARD_ITEM*>( aCopy->Clone() ) );
+            rec.beforeState = serializeState( rec.before.get() );
+        }
+        else if( type == CHT_REMOVE )
+        {
+            rec.beforeState = serializeState( item );
+        }
+
+        m_recs.push_back( std::move( rec ) );
+    }
+
+    json collect()
+    {
+        BOARD* board = GetBoard();
+
+        // Coalesce per KIID, keeping first-seen order: remove+add of the same id is a replace
+        // (a footprint updated as a whole), add+remove cancels, the first before-state wins.
+        struct NET_CHANGE
+        {
+            int                         type = 0;
+            BOARD_ITEM*                 item = nullptr;
+            std::string                 beforeState;
+            std::unique_ptr<BOARD_ITEM> before;
+        };
+
+        std::vector<KIID>                order;
+        std::map<KIID, NET_CHANGE>       changes;
+        std::set<BOARD_ITEM*>            removed;
+
+        for( REC& rec : m_recs )
+        {
+            if( rec.type == CHT_REMOVE )
+                removed.insert( rec.item );
+        }
+
+        // Removed items are unowned after a frameless push (no undo list): free them once captured,
+        // unless the same object is back on the board
+        for( BOARD_ITEM* item : removed )
+        {
+            if( board->ResolveItem( item->m_Uuid, true ) != item )
+                m_orphans.push_back( item );
+        }
+
+        for( REC& rec : m_recs )
+        {
+            auto [it, inserted] = changes.try_emplace( rec.id );
+            NET_CHANGE& c = it->second;
+
+            if( inserted )
+            {
+                order.push_back( rec.id );
+                c.type = rec.type;
+                c.item = rec.item;
+                c.beforeState = std::move( rec.beforeState );
+                c.before = std::move( rec.before );
+                continue;
+            }
+
+            if( c.type == CHT_ADD && rec.type == CHT_REMOVE )
+                c.type = 0;                                     // added and removed: nothing
+            else if( c.type == CHT_REMOVE && rec.type == CHT_ADD )
+                c.type = CHT_MODIFY;                            // replaced
+            else if( c.type == CHT_MODIFY && rec.type == CHT_REMOVE )
+                c.type = CHT_REMOVE;
+
+            if( c.beforeState.empty() && !rec.beforeState.empty() )
+            {
+                c.beforeState = std::move( rec.beforeState );
+                c.before = std::move( rec.before );
+            }
+
+            if( rec.type != CHT_REMOVE )
+                c.item = rec.item;
+        }
+
+        json ops = json::array();
+
+        for( const KIID& id : order )
+        {
+            NET_CHANGE& c = changes[id];
+
+            if( c.type == 0 )
+                continue;
+
+            // What is on the board now decides add/modify vs remove
+            BOARD_ITEM* live = board->ResolveItem( id, true );
+
+            if( c.type != CHT_REMOVE && live != c.item )
+                live = isSyncable( live ) ? live : nullptr;
+
+            json op;
+            op["kiid"] = kiidStr( id );
+
+            if( c.type == CHT_REMOVE || !live )
+            {
+                if( c.type == CHT_ADD )
+                    continue;
+
+                op["kind"] = "remove";
+                op["type"] = c.item ? utf8( c.item->GetClass() ) : "";
+                op["before"] = c.beforeState;
+            }
+            else
+            {
+                op["type"] = utf8( live->GetClass() );
+                op["after"] = serializeState( live );
+
+                if( c.type == CHT_ADD )
+                {
+                    op["kind"] = "add";
+                }
+                else
+                {
+                    op["kind"] = "modify";
+
+                    if( !c.beforeState.empty() )
+                        op["before"] = c.beforeState;
+
+                    if( !c.before && !c.beforeState.empty() )
+                    {
+                        std::string err;
+                        c.before = createFromState( board, c.beforeState, &err );
+                    }
+
+                    if( c.before )
+                    {
+                        // Which properties changed, and whether they say everything that changed:
+                        // setting them on the old item must reproduce the new one exactly.
+                        json names = json::array();
+
+                        for( const KICAD_DIFF::PROPERTY_DELTA& d :
+                             KICAD_DIFF::DiffItemProperties( c.before.get(), live ) )
+                        {
+                            names.push_back( utf8( d.name ) );
+                        }
+
+                        std::unique_ptr<BOARD_ITEM> probe( static_cast<BOARD_ITEM*>( c.before->Clone() ) );
+                        size_t failed = applyProps( probe.get(), live, propNames( names ) );
+
+                        op["props"] = names;
+                        op["complete"] = failed == 0 && !names.empty()
+                                         && formatItem( probe.get() ) == formatItem( live );
+                    }
+                }
+            }
+
+            ops.push_back( op );
+        }
+
+        m_recs.clear();
+        return ops;
+    }
+
+    std::vector<REC> m_recs;
+    bool             m_inPush = false;
+};
+
+
+/// Push a capturing commit, free what it removed, refresh the viewers; returns the ops.
+json pushCaptured( int aBoard, CAPTURE_COMMIT& aCommit, const wxString& aMessage, int aFlags = 0 )
+{
+    json ops = aCommit.PushAndCapture( aMessage, aFlags );
+
+    for( BOARD_ITEM* orphan : aCommit.m_orphans )
+        delete orphan;
+
+    aCommit.m_orphans.clear();
+    KICADWEB::ViewerAfterCommit( aBoard );
+    return ops;
+}
+
+
+std::string errorJson( const std::string& aError, int aIndex = -1 )
+{
+    json j;
+    j["ok"] = false;
+    j["error"] = aError;
+
+    if( aIndex >= 0 )
+        j["index"] = aIndex;
+
+    return j.dump();
+}
+
+
+std::string opsJson( const json& aOps )
+{
+    json j;
+    j["ok"] = true;
+    j["ops"] = aOps;
+    return j.dump();
+}
+
+
+struct DRAG
+{
+    std::unique_ptr<CAPTURE_COMMIT> commit;
+    std::vector<BOARD_ITEM*>        items;
+    VECTOR2I                        applied;
+};
+
+std::map<int, DRAG> g_drags;
+
+} // namespace
+
+
+std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" );
+
+    json ops = json::parse( aOpsJson, nullptr, false );
+
+    if( !ops.is_array() )
+        return errorJson( "ops must be a JSON array" );
+
+    // Validate everything and build the new items before touching the board
+    struct PREPARED
+    {
+        std::string                 kind;
+        BOARD_ITEM*                 target = nullptr;
+        std::unique_ptr<BOARD_ITEM> item;
+        std::vector<wxString>       props;
+    };
+
+    std::vector<PREPARED> prepared;
+    std::set<std::string> seenAdds;
+
+    for( size_t i = 0; i < ops.size(); ++i )
+    {
+        const json& op = ops[i];
+        PREPARED    p;
+        p.kind = op.value( "kind", "" );
+        std::string kiid = op.value( "kiid", "" );
+        std::string err;
+
+        if( kiid.empty() )
+            return errorJson( "op without kiid", i );
+
+        BOARD_ITEM* existing = board->ResolveItem( kiidFrom( kiid ), true );
+
+        if( p.kind == "add" )
+        {
+            if( existing || seenAdds.count( kiid ) )
+                return errorJson( "add: an item with KIID " + kiid + " already exists", i );
+
+            p.item = createFromState( board, op.value( "state", "" ), &err );
+
+            if( !p.item )
+                return errorJson( "add: " + err, i );
+
+            if( kiidStr( p.item->m_Uuid ) != kiid )
+                return errorJson( "add: state KIID does not match the op's", i );
+
+            // A footprint's children must not collide with live items either
+            bool clash = false;
+            p.item->RunOnChildren(
+                    [&]( BOARD_ITEM* c )
+                    {
+                        clash |= board->ResolveItem( c->m_Uuid, true ) != nullptr;
+                    },
+                    RECURSE_MODE::RECURSE );
+
+            if( clash )
+                return errorJson( "add: a child KIID of " + kiid + " is already in use", i );
+
+            seenAdds.insert( kiid );
+        }
+        else if( p.kind == "modify" || p.kind == "props" || p.kind == "remove" )
+        {
+            if( !existing )
+                return errorJson( p.kind + ": no item with KIID " + kiid + " (deleted?)", i );
+
+            if( !isSyncable( existing ) )
+                return errorJson( p.kind + ": " + kiid + " is not a top-level board item", i );
+
+            p.target = existing;
+
+            if( p.kind != "remove" )
+            {
+                p.item = createFromState( board, op.value( "state", "" ), &err );
+
+                if( !p.item )
+                    return errorJson( p.kind + ": " + err, i );
+
+                if( p.item->Type() != existing->Type() || p.item->m_Uuid != existing->m_Uuid )
+                    return errorJson( p.kind + ": state is of another item or type", i );
+            }
+
+            if( p.kind == "props" )
+            {
+                p.props = propNames( op.value( "props", json::array() ) );
+
+                if( p.props.empty() )
+                    return errorJson( "props: no property names", i );
+            }
+        }
+        else
+        {
+            return errorJson( "unknown op kind '" + p.kind + "'", i );
+        }
+
+        prepared.push_back( std::move( p ) );
+    }
+
+    // Apply in one commit. Remote ops are not the local user's edits: no undo entry, and none of a
+    // local edit's side effects (teardrops; zone refill needs a frame, so never runs here).
+    CAPTURE_COMMIT commit( tools );
+
+    for( PREPARED& p : prepared )
+    {
+        if( p.kind == "add" )
+        {
+            commit.Add( p.item.release() );
+        }
+        else if( p.kind == "remove" )
+        {
+            commit.Remove( p.target );
+        }
+        else if( p.kind == "modify" && ( p.target->Type() == PCB_FOOTPRINT_T ) )
+        {
+            // As the API: a footprint is replaced, the commit and view can't follow new children
+            EDA_GROUP* parentGroup = p.target->GetParentGroup();
+            commit.Remove( p.target );
+            BOARD_ITEM* added = p.item.release();
+            commit.Add( added );
+
+            if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( parentGroup ) )
+                group->AddItem( added );
+        }
+        else if( p.kind == "modify" )
+        {
+            EDA_GROUP*  parentGroup = p.target->GetParentGroup();
+            BOARD_ITEM* parent = p.target->GetParent();
+
+            commit.Modify( p.target );
+            p.target->CopyFrom( p.item.get() );
+
+            if( parentGroup )
+                p.target->SetParentGroup( parentGroup );
+
+            if( parent )
+                p.target->SetParent( parent );
+        }
+        else // props
+        {
+            commit.Modify( p.target );
+
+            if( size_t failed = applyProps( p.target, p.item.get(), p.props ) )
+                wxLogTrace( wxS( "KICADWEB_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
+        }
+    }
+
+    json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
+    return opsJson( aCapture ? captured : json::array() );
+}
+
+
+std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return "null";
+
+    BOARD_ITEM* item = resolveTop( board, aKiid );
+
+    if( !item )
+        return "null";
+
+    json j;
+    j["kiid"] = aKiid;
+    j["type"] = utf8( item->GetClass() );
+    j["state"] = serializeState( item );
+    j["fp"] = fingerprint( formatItem( item ) );
+    return j.dump();
+}
+
+
+std::string KICADWEB::CollabFingerprint( int aBoard, const std::string& aKiid )
+{
+    BOARD*      board = GetBoard( aBoard );
+    BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
+    return item ? fingerprint( formatItem( item ) ) : "";
+}
+
+
+std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" );
+
+    EditDragCancel( aBoard );
+
+    json ids = json::parse( aKiidsJson, nullptr, false );
+    DRAG drag;
+    drag.commit = std::make_unique<CAPTURE_COMMIT>( tools );
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            BOARD_ITEM* item = id.is_string() ? resolveTop( board, id.get<std::string>() ) : nullptr;
+
+            if( !item )
+                return errorJson( "drag: no top-level item " + id.dump() );
+
+            if( item->IsLocked() )
+                return errorJson( "drag: " + id.get<std::string>() + " is locked" );
+
+            drag.items.push_back( item );
+        }
+    }
+
+    if( drag.items.empty() )
+        return errorJson( "drag: nothing to move" );
+
+    // As the move tool: stage first (the copy is the before-state), then edit the live items
+    for( BOARD_ITEM* item : drag.items )
+        drag.commit->Modify( item );
+
+    g_drags[aBoard] = std::move( drag );
+    return "{\"ok\":true}";
+}
+
+
+void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return;
+
+    DRAG&    drag = it->second;
+    VECTOR2I target( KiROUND( aDx ), KiROUND( aDy ) );
+    VECTOR2I delta = target - drag.applied;
+
+    if( delta == VECTOR2I( 0, 0 ) )
+        return;
+
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    for( BOARD_ITEM* item : drag.items )
+    {
+        item->Move( delta );
+
+        if( tools && tools->GetView() )
+            tools->GetView()->Update( item );
+    }
+
+    drag.applied = target;
+}
+
+
+std::string KICADWEB::EditDragEnd( int aBoard )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return errorJson( "no drag in progress" );
+
+    DRAG drag = std::move( it->second );
+    g_drags.erase( it );
+
+    if( drag.applied == VECTOR2I( 0, 0 ) )
+    {
+        drag.commit->Revert();
+        return opsJson( json::array() );
+    }
+
+    return opsJson( pushCaptured( aBoard, *drag.commit, wxS( "Move" ) ) );
+}
+
+
+void KICADWEB::EditDragCancel( int aBoard )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return;
+
+    it->second.commit->Revert();
+    g_drags.erase( it );
+    ViewerAfterCommit( aBoard );
+}
+
+
+std::string KICADWEB::EditDelete( int aBoard, const std::string& aKiidsJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" );
+
+    json           ids = json::parse( aKiidsJson, nullptr, false );
+    CAPTURE_COMMIT commit( tools );
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            BOARD_ITEM* item = id.is_string() ? resolveTop( board, id.get<std::string>() ) : nullptr;
+
+            if( !item )
+                return errorJson( "delete: no top-level item " + id.dump() );
+
+            commit.Remove( item );
+        }
+    }
+
+    if( commit.Empty() )
+        return opsJson( json::array() );
+
+    return opsJson( pushCaptured( aBoard, commit, wxS( "Delete" ) ) );
+}
+
+
+std::string KICADWEB::EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" );
+
+    BOARD_ITEM* item = resolveTop( board, aKiid );
+
+    if( !item )
+        return errorJson( "set: no top-level item " + aKiid );
+
+    json values = json::parse( aValuesJson, nullptr, false );
+
+    if( !values.is_object() )
+        return errorJson( "set: values must be an object" );
+
+    PROPERTY_MANAGER& pm = PROPERTY_MANAGER::Instance();
+    CAPTURE_COMMIT    commit( tools );
+    commit.Modify( item );
+
+    for( const auto& [name, value] : values.items() )
+    {
+        PROPERTY_BASE* prop = pm.GetProperty( item, wxString::FromUTF8( name ) );
+
+        if( !prop || !prop->Writeable( item ) )
+        {
+            commit.Revert();
+            return errorJson( "set: no writeable property '" + name + "'" );
+        }
+
+        wxAny any;
+
+        if( value.is_string() )
+            any = wxString::FromUTF8( value.get<std::string>() );
+        else if( value.is_boolean() )
+            any = value.get<bool>();
+        else if( value.is_number_integer() )
+            any = value.get<int>();
+        else if( value.is_number() )
+            any = value.get<double>();
+
+        bool ok = !any.IsNull() && item->Set( prop, any );
+
+        if( !ok )
+        {
+            commit.Revert();
+            return errorJson( "set: property '" + name + "' rejected the value" );
+        }
+    }
+
+    return opsJson( pushCaptured( aBoard, commit, wxS( "Edit properties" ) ) );
+}
+
+
+std::string KICADWEB::ItemInfo( int aBoard, const std::string& aKiid )
+{
+    BOARD*      board = GetBoard( aBoard );
+    BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
+
+    if( !item )
+        return "null";
+
+    json j;
+    j["kiid"] = aKiid;
+    j["type"] = utf8( item->GetFriendlyName() );
+    j["class"] = utf8( item->GetClass() );
+    j["x"] = item->GetPosition().x;
+    j["y"] = item->GetPosition().y;
+    j["layer"] = utf8( board->GetLayerName( item->GetLayer() ) );
+    j["locked"] = item->IsLocked();
+
+    BOX2I bb = item->GetBoundingBox();
+    j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
+
+    if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( item ) )
+    {
+        j["reference"] = utf8( fp->GetReference() );
+        j["value"] = utf8( fp->GetValue() );
+        j["orientation"] = fp->GetOrientationDegrees();
+    }
+
+    if( BOARD_CONNECTED_ITEM* c = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+        j["net"] = utf8( c->GetNetname() );
+
+    return j.dump();
+}
+
+
+std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLimit )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return "[]";
+
+    std::vector<BOARD_ITEM*> items;
+
+    if( aClass.empty() || aClass == "FOOTPRINT" )
+        items.insert( items.end(), board->Footprints().begin(), board->Footprints().end() );
+
+    if( aClass.empty() || aClass == "PCB_TRACK" || aClass == "PCB_VIA" || aClass == "PCB_ARC" )
+    {
+        for( PCB_TRACK* t : board->Tracks() )
+        {
+            if( aClass.empty() || utf8( t->GetClass() ) == aClass )
+                items.push_back( t );
+        }
+    }
+
+    json out = json::array();
+
+    for( BOARD_ITEM* item : items )
+    {
+        if( aLimit > 0 && (int) out.size() >= aLimit )
+            break;
+
+        BOX2I bb = item->GetBoundingBox();
+        json  j;
+        j["kiid"] = kiidStr( item->m_Uuid );
+        j["class"] = utf8( item->GetClass() );
+        j["x"] = item->GetPosition().x;
+        j["y"] = item->GetPosition().y;
+        j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
+        j["locked"] = item->IsLocked();
+
+        if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( item ) )
+            j["ref"] = utf8( fp->GetReference() );
+
+        out.push_back( j );
+    }
+
+    return out.dump();
+}
+
+
+std::string KICADWEB::FidelityReport( int aBoard, int aMaxExamples )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" );
+
+    struct COUNT
+    {
+        int total = 0, same = 0, differ = 0, failed = 0;
+    };
+
+    std::map<std::string, COUNT> counts;
+    std::map<std::string, int>   sigs;
+    json                         examples = json::array();
+    std::vector<BOARD_ITEM*>     items;
+
+    for( FOOTPRINT* fp : board->Footprints() )
+        items.push_back( fp );
+
+    for( PCB_TRACK* t : board->Tracks() )
+        items.push_back( t );
+
+    for( BOARD_ITEM* d : board->Drawings() )
+        items.push_back( d );
+
+    for( ZONE* z : board->Zones() )
+        items.push_back( z );
+
+    for( PCB_GROUP* g : board->Groups() )
+        items.push_back( g );
+
+    for( BOARD_ITEM* item : items )
+    {
+        std::string cls = utf8( item->GetClass() );
+        COUNT&      c = counts[cls];
+        c.total++;
+
+        std::string err;
+        std::unique_ptr<BOARD_ITEM> copy = createFromState( board, serializeState( item ), &err );
+
+        if( !copy )
+        {
+            c.failed++;
+
+            if( (int) examples.size() < aMaxExamples )
+                examples.push_back( { { "class", cls }, { "kiid", kiidStr( item->m_Uuid ) }, { "error", err } } );
+
+            continue;
+        }
+
+        std::string a = formatItem( item );
+        std::string b = formatItem( copy.get() );
+
+        if( a == b )
+        {
+            c.same++;
+            continue;
+        }
+
+        c.differ++;
+
+        // Where the first difference is: the s-expression tokens enclosing it, e.g. "fp_text/at"
+        size_t at = 0;
+
+        while( at < a.size() && at < b.size() && a[at] == b[at] )
+            at++;
+
+        std::string sig;
+        int         depth = 0;
+
+        for( size_t i = std::min( at, a.size() ); i-- > 0 && sig.size() < 60; )
+        {
+            if( a[i] == ')' )
+            {
+                depth++;
+            }
+            else if( a[i] == '(' )
+            {
+                if( depth > 0 )
+                {
+                    depth--;
+                    continue;
+                }
+
+                size_t e = a.find_first_of( " ()\"", i + 1 );
+                std::string tok = a.substr( i + 1, e - i - 1 );
+                sig = sig.empty() ? tok : tok + "/" + sig;
+
+                if( tok == "footprint" || std::count( sig.begin(), sig.end(), '/' ) >= 2 )
+                    break;
+            }
+        }
+
+        sigs[cls + ":" + sig]++;
+
+        if( (int) examples.size() < aMaxExamples )
+        {
+
+            size_t from = at > 60 ? at - 60 : 0;
+            examples.push_back( { { "class", cls },
+                                  { "kiid", kiidStr( item->m_Uuid ) },
+                                  { "where", sig },
+                                  { "at", at },
+                                  { "original", a.substr( from, 160 ) },
+                                  { "roundTrip", b.substr( from, 160 ) } } );
+        }
+    }
+
+    json out;
+    out["ok"] = true;
+    int total = 0, same = 0;
+
+    for( const auto& [cls, c] : counts )
+    {
+        out["byClass"][cls] = { { "total", c.total }, { "same", c.same }, { "differ", c.differ }, { "failed", c.failed } };
+        total += c.total;
+        same += c.same;
+    }
+
+    out["total"] = total;
+    out["same"] = same;
+    out["differences"] = sigs;
+    out["examples"] = examples;
+    return out.dump();
+}

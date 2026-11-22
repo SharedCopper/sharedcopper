@@ -25,8 +25,18 @@
  *                      next call into the core: the view is invalidated by heap growth)
  *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
  *   viewerHitTest(v, sx, sy) -> JSON | "null"; viewerHighlightNet(v, net); viewerConfigure(v, json)
+ *   viewerSetSelection(v, kiidsJson)
+ *
+ * Collaboration (collab.h; op JSON in collab.cpp):
+ *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
+ *   collabFingerprint(h, kiid)
+ *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm), editDragEnd(h) -> ops, editDragCancel(h)
+ *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
+ *   itemInfo(h, kiid) -> JSON|"null"; listItems(h, class, limit) -> JSON
+ *   fidelityReport(h, maxExamples) -> JSON
  */
 
+#include "collab.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "viewer.h"
@@ -219,4 +229,18 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
     emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );
+    emscripten::function( "viewerSetSelection", &KICADWEB::ViewerSetSelection );
+
+    emscripten::function( "collabApply", &KICADWEB::CollabApply );
+    emscripten::function( "collabStateOf", &KICADWEB::CollabStateOf );
+    emscripten::function( "collabFingerprint", &KICADWEB::CollabFingerprint );
+    emscripten::function( "editDragBegin", &KICADWEB::EditDragBegin );
+    emscripten::function( "editDragMove", &KICADWEB::EditDragMove );
+    emscripten::function( "editDragEnd", &KICADWEB::EditDragEnd );
+    emscripten::function( "editDragCancel", &KICADWEB::EditDragCancel );
+    emscripten::function( "editDelete", &KICADWEB::EditDelete );
+    emscripten::function( "editSetProps", &KICADWEB::EditSetProps );
+    emscripten::function( "itemInfo", &KICADWEB::ItemInfo );
+    emscripten::function( "fidelityReport", &KICADWEB::FidelityReport );
+    emscripten::function( "listItems", &KICADWEB::ListItems );
 }

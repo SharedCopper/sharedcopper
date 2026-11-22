@@ -1,0 +1,62 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb collaboration layer in the core (docs/design/collab-protocol.md):
+ *
+ *  - local edits run through a CAPTURE_COMMIT (a BOARD_COMMIT that records what it staged) and
+ *    come back as ops: one per top-level board item, with the item's KiCad protobuf state
+ *    (SERIALIZABLE::Serialize) before and after, and the names of the properties that changed
+ *    (KiCad's merge-engine property differ, KICAD_DIFF::DiffItemProperties)
+ *  - remote ops apply through a plain BOARD_COMMIT the way the IPC API's CreateItems /
+ *    UpdateItems / DeleteItems handlers do, with SKIP_UNDO | SKIP_TEARDROPS and no frame (no
+ *    undo entry, no automatic zone refill, no teardrop regeneration on peers)
+ *
+ * Every function takes a board handle (harness.h) and speaks JSON; item states are base64 of the
+ * serialized google.protobuf.Any. Op JSON (in and out) is documented in collab.cpp.
+ */
+
+#ifndef KICADWEB_COLLAB_H
+#define KICADWEB_COLLAB_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// Apply ops (JSON array) atomically: all are validated first, nothing changes if one fails.
+/// @param aCapture also return the resulting ops (the canonical after-states), as a server does.
+/// @return {"ok":true,"ops":[...]} or {"ok":false,"error":"...","index":n}
+std::string CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
+
+/// {"kiid","type","state","fp"} of a top-level item, or "null" if there is no such item.
+std::string CollabStateOf( int aBoard, const std::string& aKiid );
+
+/// Fingerprint (hash of KiCad's s-expression for the item) of a live item, "" if absent.
+std::string CollabFingerprint( int aBoard, const std::string& aKiid );
+
+/// Interactive move: begin on top-level items (JSON array of KIIDs), move by a total offset from
+/// the start (nm; the items and the view follow live), then end (commit; returns the ops) or cancel.
+std::string EditDragBegin( int aBoard, const std::string& aKiidsJson );
+void        EditDragMove( int aBoard, double aDx, double aDy );
+std::string EditDragEnd( int aBoard );
+void        EditDragCancel( int aBoard );
+
+/// Delete top-level items (JSON array of KIIDs); returns the ops.
+std::string EditDelete( int aBoard, const std::string& aKiidsJson );
+
+/// Set properties by KiCad property name, e.g. {"Reference":"R7","Value":"10k"}; returns the ops.
+std::string EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson );
+
+/// The item's type, reference/value (footprints), position, bounding box and its editable
+/// string properties, for the UI's properties panel. "null" if absent.
+std::string ItemInfo( int aBoard, const std::string& aKiid );
+
+/// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC"; "" for all of
+/// those), at most @a aLimit (0: no limit): [{"kiid","class","ref"?,"x","y","bbox","locked"}].
+std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
+
+/// Protobuf round-trip fidelity: for every top-level item, KiCad's s-expression of the item vs of
+/// Deserialize(Serialize(item)). JSON summary with per-type counts and the first differences.
+std::string FidelityReport( int aBoard, int aMaxExamples );
+} // namespace KICADWEB
+
+#endif

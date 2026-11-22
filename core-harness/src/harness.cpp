@@ -61,6 +61,7 @@ struct SESSION
 {
     std::unique_ptr<BOARD>             board;
     std::unique_ptr<TOOL_MANAGER>      tools;
+    KIGFX::VIEW*                       view = nullptr;
     std::map<std::string, double>      timings;
 };
 
@@ -117,7 +118,7 @@ TOOL_MANAGER* toolManager( SESSION& aSession )
     if( !aSession.tools )
         aSession.tools = std::make_unique<TOOL_MANAGER>();
 
-    aSession.tools->SetEnvironment( aSession.board.get(), nullptr, nullptr,
+    aSession.tools->SetEnvironment( aSession.board.get(), aSession.view, nullptr,
                                     Kiface().KifaceSettings(), nullptr );
     return aSession.tools.get();
 }
@@ -174,7 +175,13 @@ int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
 
     if( !project )
     {
-        settingsManager.LoadProject( pro.GetFullPath(), true );
+        // Only the first project is made active: making another active unloads the active one
+        // (SETTINGS_MANAGER::LoadProject, "No MDI yet"), which would leave the boards already loaded
+        // with a dangling project. Later boards (a server holding several documents, a client's
+        // second board) get passive projects of their own.
+        static bool s_haveActive = false;
+        settingsManager.LoadProject( pro.GetFullPath(), !s_haveActive );
+        s_haveActive = true;
         project = settingsManager.GetProject( pro.GetFullPath() );
     }
 
@@ -401,6 +408,25 @@ BOARD* KICADWEB::GetBoard( int aHandle )
 {
     SESSION* s = session( aHandle );
     return s ? s->board.get() : nullptr;
+}
+
+
+TOOL_MANAGER* KICADWEB::GetToolManager( int aHandle )
+{
+    SESSION* s = session( aHandle );
+    return s ? toolManager( *s ) : nullptr;
+}
+
+
+void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
+{
+    if( SESSION* s = session( aHandle ) )
+    {
+        s->view = aView;
+
+        if( s->tools )
+            toolManager( *s );
+    }
 }
 
 

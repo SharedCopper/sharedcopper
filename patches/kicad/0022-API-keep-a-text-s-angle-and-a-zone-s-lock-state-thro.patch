@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 19:06:44 -0800
+Subject: [PATCH] API: keep a text's angle and a zone's lock state through
+ Serialize/Deserialize
+
+PCB_TEXT::Deserialize() let EDA_TEXT::Deserialize() set the text
+attributes directly, which leaves the library-frame angle (what
+GetTextAngle() reports and the file formatter writes) untouched: a
+board text came back at 0 degrees, and a footprint field at its
+footprint's orientation.  Set the angle through SetTextAngle() so both
+follow.
+
+ZONE::Serialize() and Deserialize() ignored the message's locked field.
+
+Found by round-tripping every item of real boards through the API
+messages and comparing the formatter's output before and after.
+
+Assisted-by: Claude Code
+---
+ pcbnew/pcb_text.cpp | 6 ++++++
+ pcbnew/zone.cpp     | 3 +++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/pcbnew/pcb_text.cpp b/pcbnew/pcb_text.cpp
+index 857291d6d1f07aeea728671100a7c07bbb2752e8..289a76221bcebb6d857a9aac618a78991f61cb18 100644
+--- a/pcbnew/pcb_text.cpp
++++ b/pcbnew/pcb_text.cpp
+@@ -159,6 +159,12 @@ bool PCB_TEXT::Deserialize( const kiapi::board::types::BoardText& boardText )
+ 
+     const types::Text& text = boardText.text();
+ 
++    // EDA_TEXT::Deserialize() sets the attributes directly; route the angle through SetTextAngle()
++    // so the library-frame angle that GetTextAngle() reports follows it.  Without this, a text
++    // round-tripped through the API comes back at 0 degrees (or at its footprint's orientation).
++    if( text.has_attributes() )
++        SetTextAngle( EDA_ANGLE( text.attributes().angle().value_degrees(), DEGREES_T ) );
++
+     SetPosition( UnpackVector2( text.position() ) );
+     kiapi::common::UnpackCustomProperties( boardText.custom_properties(), *this );
+ 
+diff --git a/pcbnew/zone.cpp b/pcbnew/zone.cpp
+index 0b510317db2888804365c6f249e322223ba1eb4b..5583237d2a199fbcf69ae1136e4542f89bfd6806 100644
+--- a/pcbnew/zone.cpp
++++ b/pcbnew/zone.cpp
+@@ -287,6 +287,8 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
+ 
+     zone.mutable_id()->set_value( m_Uuid.AsStdString() );
+     PackLayerSet( *zone.mutable_layers(), GetLayerSet() );
++    zone.set_locked( IsLocked() ? kiapi::common::types::LockedState::LS_LOCKED
++                                : kiapi::common::types::LockedState::LS_UNLOCKED );
+ 
+     if( m_isRuleArea )
+         zone.set_type( types::ZT_RULE_AREA );
+@@ -415,6 +417,7 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+ 
+     SetUuidDirect( KIID( zone.id().value() ) );
+     SetLayerSet( UnpackLayerSet( zone.layers() ) );
++    SetLocked( zone.locked() == kiapi::common::types::LockedState::LS_LOCKED );
+     SetAssignedPriority( zone.priority() );
+     SetZoneName( wxString::FromUTF8( zone.name() ) );
+     kiapi::common::UnpackCustomProperties( zone.custom_properties(), *this );

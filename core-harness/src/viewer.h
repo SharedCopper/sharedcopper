@@ -62,7 +62,8 @@ std::string ViewerLayers( int aViewer );
 void ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible );
 
 /// Topmost visible item under the screen point, as JSON (or "null"):
-/// {"type","uuid","layer","layerName","net","netName","ref","bbox":[x,y,w,h]}.
+/// {"type","uuid","layer","layerName","net","netName","ref","top","topType","bbox":[x,y,w,h]}
+/// ("top" is the top-level item: the footprint of a pad or field, else the item).
 std::string ViewerHitTest( int aViewer, double aSx, double aSy );
 
 /// Highlight one net (net code > 0) or clear the highlight (<= 0), as pcbnew's highlight tool does.
@@ -75,6 +76,13 @@ void ViewerHighlightNet( int aViewer, int aNetCode );
 ///   "background": "#rrggbb"            canvas colour
 ///   "drawingSheet": bool, "ratsnest": bool
 void ViewerConfigure( int aViewer, const std::string& aJson );
+
+/// After a commit on the board: refresh the ratsnest item and re-flag the selection on every viewer
+/// of the board (commits move items in the view themselves, through the session's tool manager).
+void ViewerAfterCommit( int aBoardHandle );
+
+/// Show these top-level items (JSON array of KIIDs) as selected, as pcbnew's selection tool does.
+void ViewerSetSelection( int aViewer, const std::string& aKiidsJson );
 } // namespace KICADWEB
 
 #endif

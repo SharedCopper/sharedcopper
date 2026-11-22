@@ -11,6 +11,12 @@
 #include <wx/string.h>
 
 class BOARD;
+class TOOL_MANAGER;
+
+namespace KIGFX
+{
+class VIEW;
+}
 
 namespace KICADWEB
 {
@@ -38,6 +44,13 @@ void FreeBoard( int aHandle );
 
 /// The loaded board behind a handle (owned by the session), or nullptr.
 BOARD* GetBoard( int aHandle );
+
+/// The session's headless TOOL_MANAGER (kicad-cli's CLI branch), created on first use; its view is
+/// the board's viewer, if one is attached (SetSessionView), so commits update the canvas as in pcbnew.
+TOOL_MANAGER* GetToolManager( int aHandle );
+
+/// Attach (or detach, with nullptr) the view that commits on this board update.
+void SetSessionView( int aHandle, KIGFX::VIEW* aView );
 
 /// Proof that the self-registering objects were linked and ran: DRC providers, generators, IO
 /// plugins. JSON with counts and names, plus "ok".

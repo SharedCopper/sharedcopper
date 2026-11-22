@@ -27,6 +27,7 @@ set( KICADWEB_HARNESS_LIBS
     )
 
 add_library( core_harness_common STATIC
+    src/collab.cpp
     src/harness.cpp
     src/headless_app.cpp
     src/viewer.cpp
