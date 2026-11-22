@@ -145,7 +145,10 @@ the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
 1. [x] SharedCopper side (agent): production server (static app + COOP/COEP, WebSocket,
        `/healthz`, persistent boards), "download as KiCad 10.0" via master's downgrade path,
        Dockerfile + GitHub Actions → `ghcr.io/cinderblock/sharedcopper` (public repo, free CI).
-2. [ ] Ops side (staged by main thread, needs the user's yes per change), in ops worktree
+2. [x] Ops side **staged, not pushed** (2026-11-21): ops commit `0930701a` on branch
+       `sharedcopper-lan` (stack pinned to `sha256:d42d22a8…` / `3eac5a4`, Caddy site, UniFi
+       name; LAN perimeter only, no auth). Awaiting the user's yes to push to ops `master`
+       (which deploys sentinel and syncs UniFi DNS). Worktree:
        `C:/Users/camer/.t3/worktrees/ops/sharedcopper-lan` (branch `sharedcopper-lan`, off
        `origin/master`; the main ops checkout is behind/dirty, don't use it):
        - `servers/sentinel/stacks/sharedcopper/` (compose.yml, pin.json; loopback :9083,
