@@ -4,8 +4,12 @@
 # (scripts/compare/plot-refs.sh first), net highlight through a real click, frame timings.
 #
 #   scripts/app-test.sh [board-stem ...]     (default: the M0 corpus)
-#   env: DPI (200), TIMING (boards to time, default vme-wren), BROWSER (chromium)
-# Output: build/viewer/browser/ (results.json, *-ui.png, *-highlight.png, *-<layer>-{ours,diff}.png)
+#   env: DPI (200), TIMING (boards to time, default vme-wren), BROWSER (chromium),
+#        RENDERER (cairo | webgpu: KiCad's GPU canvas on WebGPU, headless Chromium's SwiftShader),
+#        VS (another run's output dir: also compare each layer with that run's render, e.g. the
+#        Cairo run when RENDERER=webgpu)
+# Output: build/viewer/browser/ (Cairo) or build/viewer/browser-webgpu/ (results.json, *-ui.png,
+#         *-highlight.png, *-<layer>-{ours,diff,vs-diff}.png)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
@@ -17,10 +21,12 @@ log "building the app"
 (cd "$ROOT/app" && bun install --frozen-lockfile >/dev/null && bun run build >&2)
 
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
+RENDERER=${RENDERER:-cairo}
 OUT=$BUILD/viewer/browser
+[ "$RENDERER" = cairo ] || OUT=$BUILD/viewer/browser-$RENDERER
 rm -rf "$OUT"
-log "browser test"
+log "browser test ($RENDERER)"
 in_image playwright node "$ROOT/app/test/run.mjs" --dist "$ROOT/app/dist" \
   --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --boards "$BUILD/compare/runs" \
   --refs "$BUILD/viewer/refs" --out "$OUT" --dpi "${DPI:-200}" --browser "${BROWSER:-chromium}" \
-  --timing "${TIMING:-vme-wren}" "${boards[@]}"
+  --timing "${TIMING:-vme-wren}" --renderer "$RENDERER" ${VS:+--vs "$VS"} "${boards[@]}"

@@ -6,16 +6,21 @@
 //   - compares single layers against kicad-cli `pcb export png` plots (coverage masks)
 //   - clicks a pad through the real input path and checks the net highlight
 //   - with --timing, measures frame times for pan/zoom at fit and zoomed views
+//   - with --renderer webgpu, draws with KiCad's GPU canvas on WebGPU (Chromium's software adapter,
+//     SwiftShader, headless) instead of the Cairo canvas; it fails a board that fell back to Cairo
+//   - with --vs <dir of another run>, also compares each layer with that run's render of it
+//     (Cairo against WebGPU)
 // Writes PNGs and results.json to --out.
 //
 //   node run.mjs --dist app/dist --core <dir> --fonts <dir> --boards <compare/runs> --refs <dir>
 //                --out <dir> [--browser chromium] [--dpi 200] [--layers F.Cu,B.Cu,F.SilkS,Edge.Cuts]
-//                [--timing board,...] board-stem...
+//                [--timing board,...] [--renderer cairo|webgpu] [--vs <dir>] board-stem...
 import { createServer } from "node:http";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
+import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium, firefox } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -37,6 +42,8 @@ const browserName = opt("browser", "chromium");
 const dpi = Number(opt("dpi", "200"));
 const layers = opt("layers", "F.Cu,B.Cu,F.SilkS,Edge.Cuts").split(",");
 const timing = new Set(opt("timing", "").split(",").filter(Boolean));
+const renderer = opt("renderer", "cairo");
+const vsDir = opt("vs");
 const boards = args;
 
 const types = {
@@ -63,6 +70,7 @@ async function route(path) {
   if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
   if (top === "boards") return join(boardsDir, rest[0], "oracle", "drc", rest.slice(1).join("/"));
   if (top === "ref") return refFile(rest[0], rest[1].replace(/\.png$/, ""));
+  if (top === "vs" && vsDir) return join(vsDir, rest.join("/"));
   return join(dist, parts.length ? parts.join("/") : "index.html");
 }
 
@@ -93,16 +101,18 @@ await mkdir(outDir, { recursive: true });
 const save = (name, b64) => writeFile(join(outDir, name), Buffer.from(b64, "base64"));
 
 const engine = { chromium, firefox }[browserName];
-const browser = await engine.launch({ headless: true });
+// WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
+const launchArgs = [...(renderer === "webgpu" && browserName === "chromium" ? WEBGPU_FLAGS : []), ...LOG_FLAGS];
+const browser = await engine.launch({ headless: true, args: launchArgs });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
 const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
 
-const result = { browser: `${browserName} ${browser.version()}`, dpi, boards: [] };
+const result = { browser: `${browserName} ${browser.version()}`, renderer, dpi, boards: [] };
 const t0 = Date.now();
-await page.goto(`${base}/`);
+await page.goto(`${base}/?renderer=${renderer}`);
 await page.waitForFunction(() => window.kicadweb);
 result.init = await page.evaluate(() => window.kicadweb.ready);
 result.initWallMs = Date.now() - t0;
@@ -120,6 +130,8 @@ for (const stem of boards) {
     let t = Date.now();
     await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
     r.openWallMs = Date.now() - t;
+    r.renderer = await page.evaluate(() => window.kicadweb.rendererInfo());
+    if (r.renderer?.renderer !== renderer) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
     const first = await page.evaluate(() =>
       window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {}).then((s) => ({ stats: s.stats, w: s.width, h: s.height })));
     r.fitFrame = first;
@@ -166,13 +178,16 @@ for (const stem of boards) {
         continue;
       }
       try {
-        const c = await page.evaluate(({ u, l, d }) => window.kicadweb.compareLayer(u, l, d),
-          { u: `/ref/${stem}/${layer.replace(/\./g, "_")}.png`, l: layer, d: dpi });
         const tag = `${stem}-${layer.replace(/\./g, "_")}`;
+        const other = vsDir && existsSync(join(vsDir, `${tag}-ours.png`)) ? `/vs/${tag}-ours.png` : undefined;
+        const c = await page.evaluate(({ u, l, d, o }) => window.kicadweb.compareLayer(u, l, d, 1, o),
+          { u: `/ref/${stem}/${layer.replace(/\./g, "_")}.png`, l: layer, d: dpi, o: other });
         await save(`${tag}-ours.png`, c.oursPng);
         await save(`${tag}-diff.png`, c.diffPng);
+        if (c.vsOther?.diffPng) await save(`${tag}-vs-diff.png`, c.vsOther.diffPng);
         delete c.oursPng;
         delete c.diffPng;
+        if (c.vsOther) delete c.vsOther.diffPng;
         r.layers.push(c);
       } catch (e) {
         r.layers.push({ layer, error: String(e.message || e) });
@@ -204,6 +219,7 @@ for (const stem of boards) {
 result.wallMs = Date.now() - t0;
 result.consoleErrors = logs.filter((l) => l.startsWith("error") || l.startsWith("pageerror")).slice(-30);
 await writeFile(join(outDir, "results.json"), JSON.stringify(result, null, 2));
+await writeFile(join(outDir, "console.log"), logs.join("\n") + "\n");
 console.log(JSON.stringify(result));
 await browser.close();
 server.close();

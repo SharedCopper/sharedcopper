@@ -9,14 +9,17 @@
 //     edit; undo after the other user changed the same item (other property / same property)
 //   - convergence: Alice's, Bob's and the server's saved boards are byte-identical after each step
 //   - latency: commit on one client -> applied in the other's core
+//   - with --renderer webgpu, both clients draw with KiCad's GPU canvas on WebGPU (headless
+//     Chromium's SwiftShader); the run fails if either fell back to Cairo
 // Writes results.json, screenshots and the final board to --out.
 //
 //   node collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
-//                   --out <dir>
+//                   --out <dir> [--renderer cairo|webgpu]
 import { spawn } from "node:child_process";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { createRequire } from "node:module";
+import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -28,6 +31,7 @@ const opt = (name, dflt) => {
 const out = opt("out");
 const board = opt("board");
 const port = Number(opt("port", "8765"));
+const renderer = opt("renderer", "cairo");
 await mkdir(out, { recursive: true });
 
 // A copy of the board (and project) the server owns; its journal goes next to the results
@@ -59,8 +63,9 @@ await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 
-const result = { board: stem, steps: [], conflicts: [], latency: {}, serverStartMs: Date.now() - t0 };
-const browser = await chromium.launch({ headless: true });
+const result = { board: stem, renderer, steps: [], conflicts: [], latency: {}, serverStartMs: Date.now() - t0 };
+// WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
+const browser = await chromium.launch({ headless: true, args: [...(renderer === "webgpu" ? WEBGPU_FLAGS : []), ...LOG_FLAGS] });
 result.browser = `chromium ${browser.version()}`;
 
 async function openClient(name) {
@@ -70,14 +75,18 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   const t = Date.now();
-  await page.goto(`${base}/?doc=demo&name=${name}`);
+  await page.goto(`${base}/?doc=demo&name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
-  return { name, page, logs, openMs: Date.now() - t };
+  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  if (drawnWith?.renderer !== renderer)
+    throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
+  return { name, page, logs, openMs: Date.now() - t, renderer: drawnWith };
 }
 
 const A = await openClient("Alice");
 const B = await openClient("Bob");
 result.openMs = { Alice: A.openMs, Bob: B.openMs };
+result.drawnWith = { Alice: A.renderer, Bob: B.renderer };
 
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const settle = async () => {
@@ -397,8 +406,12 @@ try {
 for (const c of [A, B]) {
   result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
+  // Still drawing with the renderer asked for: a WebGPU failure mid-run falls back to Cairo
+  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.kicadweb.rendererInfo()).catch(() => null);
 }
 result.serverLog = serverLog.join("").split("\n").slice(-20);
+const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
+if (!kept && !result.error) result.error = `a client stopped drawing with ${renderer}`;
 result.ok = !result.error && result.steps.every((s) => s.ok !== false) && result.conflicts.every((c) => c.ok);
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
 console.log(JSON.stringify({ ok: result.ok, error: result.error, latency: result.latency, steps: result.steps.length, conflicts: result.conflicts.map((c) => [c.name, c.ok]) }));

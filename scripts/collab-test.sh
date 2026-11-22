@@ -5,14 +5,16 @@
 # and re-saving it (`pcb upgrade --force`) must give the same bytes.
 #
 #   scripts/collab-test.sh [board-stem]     (default pic_programmer, from the M0 comparison runs)
-# Output: build/collab/e2e/ (results.json, screenshots, final.kicad_pcb, journal/)
+#   env: RENDERER=webgpu draws both clients with KiCad's GPU canvas on WebGPU (default cairo)
+# Output: build/collab/e2e/ or build/collab/e2e-<renderer>/ (results.json, screenshots,
+#         final.kicad_pcb, journal/)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
 stem=${1:-pic_programmer}
 board=$BUILD/compare/runs/$stem/oracle/drc/$stem.kicad_pcb
 [ -f "$board" ] || die "missing $board (run scripts/compare/m0-suite.sh first)"
-OUT=$BUILD/collab/e2e
+OUT=$BUILD/collab/e2e${RENDERER:+-$RENDERER}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -25,7 +27,7 @@ log "two-browser test"
 set +e
 in_image playwright node "$ROOT/app/test/collab.mjs" --server "$ROOT/server/src/main.ts" \
   --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
-  --board "$board" --out "$OUT"
+  --board "$board" --out "$OUT" --renderer "${RENDERER:-cairo}"
 status=$?
 set -e
 
