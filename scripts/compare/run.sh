@@ -20,9 +20,11 @@ set -euo pipefail
 THREADS=${THREADS:-8}
 SRC=$BUILD/src/kicad
 C=${COMPARE_DIR:-$BUILD/compare}
-ORACLE=$BUILD/native/oracle-install/bin/kicad-cli
-ORACLE_LIB=$BUILD/native/oracle-install/lib
-ORACLE_DATA=$BUILD/native/oracle-install/share/kicad
+# ORACLE_PREFIX picks another kicad-cli install (e.g. build/native/clipper-oracle-install).
+ORACLE_PREFIX=${ORACLE_PREFIX:-$BUILD/native/oracle-install}
+ORACLE=$ORACLE_PREFIX/bin/kicad-cli
+ORACLE_LIB=$ORACLE_PREFIX/lib
+ORACLE_DATA=$ORACLE_PREFIX/share/kicad
 NATIVE=$BUILD/native/core/extra/core-harness/core-harness
 WASM=$BUILD/wasm/kicad/extra/core-harness/core-harness.js
 

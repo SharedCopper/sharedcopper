@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>KiCad web core: Worker test</title>
+<script type="module">
+  // Starts the core in a module Web Worker and exposes its result to the test driver.
+  const params = new URLSearchParams(location.search);
+  const worker = new Worker("/test/worker.mjs", { type: "module" });
+  window.__result = null;
+  worker.onmessage = (e) => { window.__result = e.data; };
+  worker.onerror = (e) => { window.__result = { error: String(e.message || e) }; };
+  worker.postMessage({ boards: params.getAll("board"), threads: Number(params.get("threads") || 8) });
+</script>

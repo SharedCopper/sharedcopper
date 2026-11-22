@@ -20,14 +20,18 @@ common_flags=(
 )
 
 case ${1:-} in
-  oracle)
-    src=$BUILD/src/kicad-pristine
-    b=$N/oracle
+  oracle|oracle-*)
+    # oracle: pristine commit. oracle-<name>: the tree build/src/kicad-<name> (e.g. the pristine
+    # commit plus one fix), installed to build/native/<name>-install.
+    name=${1#oracle}; name=${name#-}
+    src=$BUILD/src/kicad-${name:-pristine}
+    b=$N/${name:+$name-}oracle
+    prefix=$N/${name:+$name-}oracle-install
     [ -f "$b/build.ninja" ] ||
-      cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$N/oracle-install"
+      cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$prefix"
     ninja -C "$b" -j "$JOBS"
     ninja -C "$b" install >/dev/null
-    LD_LIBRARY_PATH="$N/oracle-install/lib" "$N/oracle-install/bin/kicad-cli" version ;;
+    LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/kicad-cli" version ;;
   harness|harness-clang)
     # harness-clang: the same build compiled by clang (with libstdc++), to tell compiler effects
     # from library/ABI effects when native and wasm results differ.

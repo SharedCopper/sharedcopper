@@ -96,9 +96,10 @@ for b in boards:
     for job in ("drc", "fill"):
         d = {s: drc_norm(runs / b / s / job / "drc.json") for s in SIDES}
         eq = {s: ("EQUAL" if d[s] is not None and d[s] == d["oracle"] else "DIFFERENT") for s in ("native", "wasm")}
-        print("%-22s %-5s oracle=%s native=%s %s wasm=%s %s" % (
+        nw = "native==wasm" if d["native"] is not None and d["native"] == d["wasm"] else "native!=wasm"
+        print("%-22s %-5s oracle=%s native=%s %s wasm=%s %s  %s" % (
             b, job, drc_counts(d["oracle"]), drc_counts(d["native"]), eq["native"],
-            drc_counts(d["wasm"]), eq["wasm"]))
+            drc_counts(d["wasm"]), eq["wasm"], nw))
 
 print()
 print("== Wall time per job, ms (process start to exit, includes init and load)")

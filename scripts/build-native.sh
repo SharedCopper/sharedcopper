@@ -9,6 +9,9 @@ set -euo pipefail
 what=${1:?oracle|harness}
 case $what in
   oracle) KICAD_NO_PATCHES=1 bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-pristine" ;;
+  # The pristine commit plus only the Clipper2 determinism fix (0020), to show that this fix
+  # is the only difference between our fills and stock kicad-cli's.
+  oracle-clipper) KICAD_ONLY_PATCHES='0020-*' bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-clipper" ;;
   harness|harness-clang) bash "$ROOT/scripts/fetch-kicad.sh" ;;
 esac
 mkdir -p "$LOGS"

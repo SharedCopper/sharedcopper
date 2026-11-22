@@ -8,6 +8,7 @@
 #
 #   scripts/fetch-kicad.sh [dest]        (default dest: build/src/kicad)
 #   KICAD_NO_PATCHES=1 scripts/fetch-kicad.sh build/src/kicad-pristine
+#   KICAD_ONLY_PATCHES='0020-*' scripts/fetch-kicad.sh build/src/kicad-oracle-0020
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=../kicad.lock
@@ -19,6 +20,15 @@ patches=("$ROOT"/patches/kicad/*.patch)
 shopt -u nullglob
 # KICAD_NO_PATCHES=1: the pristine upstream commit (the native kicad-cli oracle is built from it).
 [ -z "${KICAD_NO_PATCHES:-}" ] || patches=()
+# KICAD_ONLY_PATCHES='<glob>': apply just the matching patches (e.g. an oracle with one fix).
+if [ -n "${KICAD_ONLY_PATCHES:-}" ]; then
+  keep=()
+  for p in "${patches[@]}"; do
+    # shellcheck disable=SC2053
+    [[ $(basename "$p") == $KICAD_ONLY_PATCHES ]] && keep+=("$p")
+  done
+  patches=("${keep[@]}")
+fi
 
 want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
 stamp=$SRC/.git/kicadweb-series
