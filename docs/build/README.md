@@ -18,6 +18,16 @@ bash scripts/build-kicad-wasm.sh configure
 bash scripts/build-kicad-wasm.sh build [target...]   # e.g. kimath core kicommon pcbcommon
 ```
 
+Native builds and the comparison against `kicad-cli` (results:
+[m0-results.md](m0-results.md)):
+
+```bash
+bash scripts/build-native.sh oracle    # kicad-cli from the pristine pinned commit (~23 min cold)
+bash scripts/build-native.sh harness   # core-harness, native, from the patched tree
+bash scripts/compare/m0-suite.sh       # oracle vs native vs wasm on 10 boards, sizes, Embind test
+bash scripts/compare/run.sh demos/video/video.kicad_pcb   # one board
+```
+
 Every step is safe to re-run. `build-deps-wasm.sh` skips dependencies whose recipe hasn't
 changed (stamps in `build/wasm/stamps/`); `FORCE=1 bash scripts/build-deps-wasm.sh cairo`
 rebuilds one. `KEEP_GOING=1` makes the KiCad build collect all errors (`ninja -k 0`).
@@ -41,7 +51,10 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `web/cmake/` | Find-module overrides for libraries the web core doesn't have (OCC, ngspice, Fontconfig) |
 | `web/include/` | Stub headers those overrides point at |
 | `web/kiplatform/` | Browser/Node implementation of KiCad's kiplatform layer (GPL, KiCad-derived) |
-| `web/stubs/` | C stand-ins for libcurl, libgit2 and nng, built into the sysroot |
+| `web/stubs/` | C stand-ins for libcurl, libgit2, nng, GLU and the Fontconfig calls nanosvg makes (built into the sysroot), and `pcbnew_headless_stubs.cpp` for editor-only symbols |
+| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API); `test/` has the Node smoke test and size report |
+| `scripts/native/`, `scripts/build-native.sh` | Native oracle (`kicad-cli`) and native harness builds in the Ubuntu image |
+| `scripts/compare/` | Oracle vs native vs wasm comparison, summary, diff classifiers |
 
 ## Editing the KiCad patches
 

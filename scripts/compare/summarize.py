@@ -5,6 +5,7 @@ and timings. Usage: summarize.py <build/compare dir>. Writes diffs next to the r
 
 import csv
 import difflib
+import re
 import hashlib
 import json
 import sys
@@ -31,6 +32,32 @@ def drc_norm(p: Path):
     return d
 
 
+NUM = re.compile(r"-?\d+\.?\d*(?:e-?\d+)?")
+UID = re.compile(r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"')
+
+
+def classify(diff_lines, tol=1e-5):
+    """Count hunks that differ only in uuids, only in numbers within tol (mm), or in shape."""
+    hunks, cur = [], None
+    for line in diff_lines:
+        if line.startswith("@@"):
+            cur = {"-": [], "+": []}
+            hunks.append(cur)
+        elif cur is not None and line[:1] in "-+" and not line.startswith(("---", "+++")):
+            cur[line[0]].append(line[1:])
+    k = {"uuid": 0, "num": 0, "shape": 0}
+    for h in hunks:
+        a, b = "\n".join(h["-"]), "\n".join(h["+"])
+        if UID.sub("U", a) == UID.sub("U", b):
+            k["uuid"] += 1
+        elif NUM.sub("N", a) == NUM.sub("N", b) and all(
+                abs(float(x) - float(y)) <= tol for x, y in zip(NUM.findall(a), NUM.findall(b))):
+            k["num"] += 1
+        else:
+            k["shape"] += 1
+    return ",".join("%s%d" % (n, v) for n, v in k.items() if v)
+
+
 def drc_counts(d):
     if d is None:
         return "-"
@@ -42,7 +69,9 @@ by = {(r["board"], r["side"], r["job"]): r for r in rows}
 boards = list(dict.fromkeys(r["board"] for r in rows))
 
 print("== Byte identity of the saved .kicad_pcb (vs oracle kicad-cli)")
-print("%-22s %-8s %-8s %-8s %s" % ("board", "job", "native", "wasm", "native==wasm"))
+print("DIFF hunks: uuid = only freshly generated UUIDs differ, num = numbers within 1e-5 mm,")
+print("shape = geometry differs (e.g. a fill polygon outline)")
+print("%-28s %-8s %-22s %-22s %s" % ("board", "job", "native", "wasm", "native==wasm"))
 for b in boards:
     for job in ("upgrade", "fill"):
         h = {s: sha(runs / b / s / job / (b + ".kicad_pcb")) for s in SIDES}
@@ -57,10 +86,9 @@ for b in boards:
                 c = (runs / b / s / job / (b + ".kicad_pcb")).read_text(errors="replace").splitlines()
                 diff = list(difflib.unified_diff(a, c, "oracle", s, n=1, lineterm=""))
                 (runs / b / s / job / "vs-oracle.diff").write_text("\n".join(diff) + "\n")
-                changed = sum(1 for l in diff if l.startswith(("+", "-")) and not l.startswith(("+++", "---")))
-                verdict[s] = "DIFF(%d)" % changed
+                verdict[s] = "DIFF:" + classify(diff)
         nw = "yes" if h["native"] and h["native"] == h["wasm"] else "no"
-        print("%-22s %-8s %-8s %-8s %s" % (b, job, verdict["native"], verdict["wasm"], nw))
+        print("%-28s %-8s %-22s %-22s %s" % (b, job, verdict["native"], verdict["wasm"], nw))
 
 print()
 print("== DRC report (JSON without date/version/source; violations/unconnected)")

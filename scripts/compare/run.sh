@@ -18,7 +18,7 @@ set -euo pipefail
 
 THREADS=${THREADS:-8}
 SRC=$BUILD/src/kicad
-C=$BUILD/compare
+C=${COMPARE_DIR:-$BUILD/compare}
 ORACLE=$BUILD/native/oracle-install/bin/kicad-cli
 ORACLE_LIB=$BUILD/native/oracle-install/lib
 ORACLE_DATA=$BUILD/native/oracle-install/share/kicad

@@ -50,17 +50,23 @@ Exit criteria: in Node and in a browser Worker, load 3 real boards, re-save byte
        protoc), Boost headers + Locale, FreeType, HarfBuzz, Pixman, Cairo, GLM, SQLite,
        curl/libgit2/nng headers, PCBJam wx fork (no `--enable-utf8`), C stubs for curl/libgit2/
        nng/fontconfig. Vendored libs (Clipper2, fmt, nlohmann, ...) build with KiCad.
-4. [ ] KiCad core for wasm (`scripts/build-kicad-wasm.sh`) ← current
+4. [x] KiCad core for wasm (`scripts/build-kicad-wasm.sh`)
        - [x] configure succeeds with `KICAD_WEB_CORE=ON` (patches 0001–0007 + `web/` layer)
-       - [x] every library compiles; `ninja` (all) passes: kicommon, common, pcbcommon, gal,
-             kiapi, kimath, kiplatform, connectivity, pnsrouter, the IO plugin libs and the
-             pcbnew objects (as static `_pcbnew.kiface`). 2026-11-21 2:50 PM PST (22:50Z).
+       - [x] every library compiles; `ninja` (all) passes. 2026-11-21 2:50 PM PST (22:50Z).
        - [x] P06 pcbnew source filter (0014), P08 singleton guard (0010), P09 libcontext (0008)
-       - [ ] P06 rest: `pcbnew_core` STATIC + `pcbnew_core_registrars` OBJECT (whole-archive)
-       - [ ] link `core-harness` (step 5); fill `web/stubs` from the undefined list; zero
-             undefined symbols
-       - [ ] pick one zlib (sysroot vs Emscripten port pulled by wx-config, see Findings)
-5. [ ] `core-harness`: tiny C++ entry point + Embind API (load/save/drc/fill) + Node test.
+       - [x] P06 rest: `pcbnew_core` STATIC + `pcbnew_core_registrars` OBJECT (0015)
+       - [x] link `core-harness` with **zero undefined symbols** (0016–0018 + `web/stubs`)
+       - [x] one zlib (sysroot); `-sUSE_ZLIB/-sUSE_LIBPNG` stripped from wx-config; the build
+             fails if a link ever retrieves an Emscripten port
+5. [x] `core-harness` (CLI, native + wasm/Node) and `kicad-web-core.mjs` (Embind API);
+       runtime self-check: 31 DRC providers, 3 generators, 24 IO plugins registered.
+6. [x] Corpus comparison vs native `kicad-cli` (`scripts/compare/m0-suite.sh`): results in
+       `docs/build/m0-results.md`. 10 boards; load->save identical (or UUID-only) on 9/10 native
+       and wasm; fill->save identical natively on 9/10, in wasm on 6/9 (the 3 differ in a few
+       fill polygons, deterministically).
+7. [ ] Find the cause of the wasm-only fill differences (StickHub, CM5_MINIMA_3, video) ← next
+8. [ ] Fonts: TrueType boards (tinytapeout) differ from kicad-cli on both sides (R6)
+9. [ ] Browser Worker test (Playwright, headless), `wasm-opt`, wx-GUI share (Tier B decision)
 
 ### M1: browser viewer
 Cairo→canvas first pixels, then WebGPU `RHI_DEVICE` + GAL_MODERN; layers, zoom/pan, net highlight.
@@ -163,6 +169,48 @@ Errors hit and what fixed them (in order):
   Our patch commits carry `Assisted-by: Claude Code`; any patch proposed upstream needs the user
   to write its message and MR text.
 
+### Harness, oracle and comparison findings (2026-11-21 evening, sentinel)
+
+- **Zero undefined symbols** in the wasm link of `core-harness` and `kicad-web-core`, after
+  0015–0018 and stubs: libgit2 (49 functions), libcurl (3), GLU tessellator (9, abort), and
+  `web/stubs/pcbnew_headless_stubs.cpp` (`PCB_EDIT_FRAME::UpdateUserInterface`,
+  `ShowBoardSetupDialog`, `S3D_CACHE::GetModel`, the `EDA_3D_VIEWER_SETTINGS` key function).
+  Errors met on the way: `duplicate symbol: wxGetContentRect(...)` (KiCad copies a wx-private
+  function; static wx links both: 0016 makes KiCad's copy static); generators reference
+  `DIALOG_TUNING_PATTERN_PROPERTIES`, `DIALOG_MICROVIA_STACK`, `DIALOG_VIA_STITCH_PROPERTIES`
+  (+ `DIALOG_TRACK_VIA_PROPERTIES`, `VIA_CROSS_SECTION_PREVIEW`): kept in the source set (0017);
+  `typeinfo for PCB_EDIT_FRAME` from `getEditFrame<>()`'s `wxASSERT(dynamic_cast)`: skipped under
+  `KICAD_WEB_CORE` like `QA_TEST` (0017); `S3D_CACHE::S3D_CACHE()` from `project_pcb.cpp`: no 3D
+  cache in the web core (0018); `CalcModelMatrix` (ODB++ export): `3d-viewer/3d_math.cpp` built in.
+- **Registration verified at runtime**, not just linked: `selfcheck` lists 31 DRC providers,
+  `tuning_pattern`/`via_stack`/`via_stitch` generators and 24 board IO plugins, native and wasm.
+- Runtime fixes: a `.mjs` executable is a module factory that never runs `main()` (CLI is `.js`);
+  `ReferenceError: getConfigEntryLength is not defined` = wx port's JS glue missing: link
+  `build/wasm/wx.js` and `wx-dom.js` with `--pre-js` (in `SHELL:` form: CMake de-duplicated the
+  repeated `--pre-js` flag and dropped the second file: `wasm-ld: unknown file type: wx-dom.js`).
+- **The progress-reporter trap**: with `CLI_PROGRESS_REPORTER` passed in, DRC ran zero tests
+  (0.2 ms) and fills differed (743 lines). `KeepRefreshing()` returns false there, which the DRC
+  cache generator and the zone filler read as "cancelled". kicad-cli runs jobs through
+  `KIWAY::ProcessJob()` with *no* reporter; the harness now does the same.
+- Native harness link: GNU ld and ELF lld report undefined symbols in every extracted object,
+  wasm-ld only in live code. Whole-linked generators pull `drawing_tool.cpp` (via
+  `ViaSnapRange()`), which drags editor code (167 undefined natively, 0 in wasm). Native build
+  uses lld + `-ffunction-sections/-fdata-sections` + `--gc-sections` +
+  `--unresolved-symbols=ignore-in-object-files`; a data relocation to a missing vtable without
+  section GC failed at load (`symbol lookup error: undefined symbol: _ZTV22DIALOG_IMPORT_GRAPHICS`).
+- Oracle: `kicad-cli` install has no RPATH (`libkigal.so.10.99.0: cannot open shared object
+  file`): run with `LD_LIBRARY_PATH=<prefix>/lib`; data dir via `KICAD_STOCK_DATA_HOME`. Both
+  native images need glslang-tools + spirv-tools (`RHI shader tool glslangValidator not found`).
+- UUID-only diffs (vme-wren, issue23339) are kicad-cli's own nondeterminism: two oracle runs on
+  the same file differ in exactly those UUIDs (items without UUIDs get random ones at load).
+- wasm-only fill differences are deterministic: identical hashes over 2 runs × {1, 8} threads,
+  so not a threading race (R8). 1 nm deltas next to polygon-shape differences point at libm (R7).
+  Next test: native harness against musl (Alpine image) — if it reproduces wasm's output, libm
+  is confirmed and the fix is a deterministic math layer or accepting tolerance for fills.
+- Sizes: 33 MB raw, 10.6 MB gzip, 7.2 MB brotli (`-O2`, no extra `wasm-opt`).
+- Wasm CLI startup ~5 s per process (Node + module + 28 pre-started workers); in-process the
+  module instantiates in 0.25 s. Phase timings native vs wasm: DRC/fill 1.0–1.6×.
+
 ## Progress log
 
 - [x] Repo initialised, research + report committed
@@ -170,8 +218,10 @@ Errors hit and what fixed them (in order):
 - [x] M0 step 2: pinned images (`3a98dc6`, `077b0a2`)
 - [x] M0 step 3: wasm deps (`9c5d847`)
 - [x] M0 step 4a: configure (`427b845`); 4b: all libraries compile (patches 0008–0014)
-- [ ] M0 step 4c: `pcbnew_core` archive + registrars, then step 5 (`core-harness` link)
-- [ ] Native oracle build in `kicadweb-native` image (image built; build script not written)
+- [x] M0 step 4c/5: `pcbnew_core` + registrars, harness linked with 0 undefined (`dfc5289`)
+- [x] Native oracle (`kicad-cli`, pristine commit) and native harness (`35a8802`)
+- [x] Corpus comparison and timings (`docs/build/m0-results.md`)
+- [ ] wasm-only fill differences (next), fonts parity, browser Worker test
 
 ## Open questions for the user
 
