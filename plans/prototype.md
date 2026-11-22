@@ -142,7 +142,7 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
 Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
 the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
 [Fix XB2 Button Tube Interface Fit](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/214a9959-43ac-4ad0-9071-fe98d37edae9)).
-1. [ ] SharedCopper side (agent): production server (static app + COOP/COEP, WebSocket,
+1. [x] SharedCopper side (agent): production server (static app + COOP/COEP, WebSocket,
        `/healthz`, persistent boards), "download as KiCad 10.0" via master's downgrade path,
        Dockerfile + GitHub Actions → `ghcr.io/cinderblock/sharedcopper` (public repo, free CI).
 2. [ ] Ops side (staged by main thread, needs the user's yes per change), in ops worktree
@@ -173,7 +173,12 @@ This repo's CI publishes `ghcr.io/cinderblock/sharedcopper`; ops pins the digest
        (deps 260 s, KiCad libs 165 s, harness 42 s, precompress 79 s); image 139 MB compressed
 5. [x] E2E on sentinel (`scripts/deploy-test.sh`): all steps pass (results: `docs/deploy.md`)
 6. [x] CI workflow `.github/workflows/build.yml`
-7. [ ] Push, watch the run until green; record digest + commit here  ← current
+7. [x] Pushed `3eac5a4`; CI run
+       [44989038843](https://github.com/cinderblock/SharedCopper/actions/runs/44989038843) green on
+       the first try, cold: 36 min (2026-11-21 9:21–9:57 PM PST (05:21–05:57Z)); KiCad libs stage
+       29.5 min on the 4-vCPU runner. **Image `ghcr.io/cinderblock/sharedcopper@sha256:d42d22a892ba8cc4cdfa20fa42cac6ae5a704adf46e51b702af46129d3c83416`,
+       source commit `3eac5a4c107e2624fb3b1290c1823feebd27a190`.** Package is public (inherited
+       from the repo; anonymous pull works). `scripts/deploy-test.sh` passes on that exact image.
 
 Findings (D1):
 - **Round trip to KiCad 10 is exact** after patch 0024: an unedited ESP-XB2 head board exported
@@ -188,6 +193,9 @@ Findings (D1):
   run the server in the Playwright image (Node 2x) or the service image, not on the host.
 - Splitting KiCad's libraries (`KICAD_EXTRA_SUBDIRS=` empty) from the harness works: adding the
   harness later reconfigures and rebuilds 12 steps, not the tree.
+- sentinel's `~/.docker/config.json` holds a ghcr.io credential that GHCR answers with `denied`
+  for this (public) package; an anonymous pull works (`DOCKER_CONFIG=$(mktemp -d) docker pull`).
+  Not changed. The ops deploy logs in with its own token, but worth knowing if a pull fails.
 
 ### M3: WebGPU renderer  ← next
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.

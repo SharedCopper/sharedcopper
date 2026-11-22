@@ -59,7 +59,9 @@ edits since the last snapshot, and a torn last line is dropped.
 
 ## Verified (2026-11-21, on sentinel)
 
-`scripts/deploy-test.sh` (the image, a fresh volume, two headless Chromium clients) on the
+First published image: `ghcr.io/cinderblock/sharedcopper@sha256:d42d22a892ba8cc4cdfa20fa42cac6ae5a704adf46e51b702af46129d3c83416`
+from commit `3eac5a4` (cold CI build 36 min). `scripts/deploy-test.sh` (the image, a fresh volume,
+two headless Chromium clients) passes on that image, on the
 ESP-XB2 head board (KiCad 10.0, 65 footprints):
 
 - upload through the list page; both browsers open it (~0.7 s) and render it
