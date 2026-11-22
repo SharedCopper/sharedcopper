@@ -1,0 +1,82 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb interactive router: KiCad's own push-and-shove router (PNS::ROUTER behind
+ * PNS::TOOL_BASE and PNS_KICAD_IFACE) driven call by call from the web UI, instead of by
+ * ROUTER_TOOL's coroutine event loop (plans/prototype.md, M4: approach (b)). Each call is one UI
+ * event (pointer moved, click, key); the logic is ROUTER_TOOL's (pcbnew/router/router_tool.cpp:
+ * performRouting, prepareInteractive, handleLayerSwitch, updateSizesAfterRouterEvent,
+ * performDragging). The route is committed through a capturing BOARD_COMMIT, so it comes back as
+ * collaboration ops.
+ *
+ * Needs a viewer on the board (the router snaps with the view's grid and draws its previews into
+ * the view). Coordinates are board nanometres; @a aMods: 1 Shift, 2 Ctrl, 4 Alt.
+ *
+ * Every call returns JSON: {"ok", "error"?, "state": {...}, "ops"?: [...]}, where state is
+ * {"routing", "dragging", "mode", "layer", "layerName", "net", "width", "widthSource", "clearance",
+ *  "via": {"diameter", "drill"}, "placingVia", "end": [x, y], "failure"?,
+ *  "preview": {"tracks": [{"layer", "width", "pts": [x0, y0, x1, y1, ...]}], "vias": [{"x", "y", "d"}]}}
+ * and "ops" (when the call committed) are the captured ops of the whole interaction.
+ */
+
+#ifndef KICADWEB_ROUTER_H
+#define KICADWEB_ROUTER_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// Start routing at a point (click with the route tool): from the item under it (pad, track, via)
+/// or from empty space, on @a aLayer (a board copper layer; -1: the active layer) unless the start
+/// item is not on that layer.
+std::string RouterStart( int aBoard, double aX, double aY, int aLayer, int aMods );
+
+/// The pointer moved: the head follows it (walkaround / shove / highlight collisions).
+std::string RouterMove( int aBoard, double aX, double aY, int aMods );
+
+/// Click while routing: fix the route up to here (a via being placed switches layer); finishing on
+/// the target ends the route and commits it.
+std::string RouterClick( int aBoard, double aX, double aY, int aMods );
+
+/// End the route here and commit (double click, End).
+std::string RouterFinish( int aBoard );
+
+/// Abandon the route in progress (Escape): nothing is committed.
+std::string RouterCancel( int aBoard );
+
+/// Undo the last fixed segment (Backspace).
+std::string RouterUndoSegment( int aBoard );
+
+/// Switch the route to another copper layer (a via goes in when routing has started), or, idle,
+/// make it the active layer. @a aLayer: a board layer id, or -2 next / -3 previous copper layer.
+std::string RouterSwitchLayer( int aBoard, int aLayer );
+
+/// Place a via (V): through (0), blind/buried (1) or micro (2), to the other layer of the pair or
+/// toward the nearest unrouted connection.
+std::string RouterPlaceVia( int aBoard, int aViaType );
+
+/// Swap the posture of the head's corner (/).
+std::string RouterFlipPosture( int aBoard );
+
+/// Settings, all optional: {"mode": "walkaround|shove|highlight", "trackWidthIndex", "viaSizeIndex",
+/// "layerPair": [top, bottom], "freeAngle": bool, "activeLayer"}. Takes effect on a route in progress.
+std::string RouterConfigure( int aBoard, const std::string& aJson );
+
+/// The current state plus the choices: {"state", "trackWidths": [nm] (index 0: from the net class),
+/// "trackWidthIndex", "viaSizes": [{"diameter","drill"}], "viaSizeIndex", "layerPair",
+/// "copperLayers": [{"id","name"}], "activeLayer"}.
+std::string RouterInfo( int aBoard );
+
+/// Drag existing tracks and vias with the router (KiCad's drag 45° / free angle): begin on the
+/// track or via under the point, follow the pointer, end (commit, Ctrl: even with violations in
+/// highlight mode) or cancel.
+std::string RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods );
+std::string RouterDragMove( int aBoard, double aX, double aY, int aMods );
+std::string RouterDragEnd( int aBoard, double aX, double aY, int aMods );
+std::string RouterDragCancel( int aBoard );
+
+/// The board's view is about to change (a viewer attached or freed): the router lets go of it.
+void RouterViewChanged( int aBoard );
+} // namespace KICADWEB
+
+#endif

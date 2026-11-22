@@ -42,11 +42,22 @@
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
  *   itemInfo(h, kiid) -> JSON|"null"; listItems(h, class, limit) -> JSON
  *   fidelityReport(h, maxExamples) -> JSON
+ *
+ * Grid and active layer (viewer.h): viewerSetGrid(v, sx, sy, ox, oy, snap, visible), viewerGrid(v),
+ * viewerSetActiveLayer(v, layer)
+ *
+ * Interactive router (router.h; every call returns JSON {ok, error?, state, ops?}):
+ *   routerStart(h, x, y, layer, mods), routerMove(h, x, y, mods), routerClick(h, x, y, mods),
+ *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerSwitchLayer(h, layer),
+ *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
+ *   routerDragBegin(h, x, y, freeAngle, mods), routerDragMove(h, x, y, mods),
+ *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
  */
 
 #include "collab.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "router.h"
 #include "viewer.h"
 
 #include <emscripten/bind.h>
@@ -333,4 +344,25 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "itemInfo", &KICADWEB::ItemInfo );
     emscripten::function( "fidelityReport", &KICADWEB::FidelityReport );
     emscripten::function( "listItems", &KICADWEB::ListItems );
+    emscripten::function( "listRatsnest", &KICADWEB::ListRatsnest );
+
+    emscripten::function( "viewerSetGrid", &KICADWEB::ViewerSetGrid );
+    emscripten::function( "viewerGrid", &KICADWEB::ViewerGrid );
+    emscripten::function( "viewerSetActiveLayer", &KICADWEB::ViewerSetActiveLayer );
+
+    emscripten::function( "routerStart", &KICADWEB::RouterStart );
+    emscripten::function( "routerMove", &KICADWEB::RouterMove );
+    emscripten::function( "routerClick", &KICADWEB::RouterClick );
+    emscripten::function( "routerFinish", &KICADWEB::RouterFinish );
+    emscripten::function( "routerCancel", &KICADWEB::RouterCancel );
+    emscripten::function( "routerUndoSegment", &KICADWEB::RouterUndoSegment );
+    emscripten::function( "routerSwitchLayer", &KICADWEB::RouterSwitchLayer );
+    emscripten::function( "routerPlaceVia", &KICADWEB::RouterPlaceVia );
+    emscripten::function( "routerFlipPosture", &KICADWEB::RouterFlipPosture );
+    emscripten::function( "routerConfigure", &KICADWEB::RouterConfigure );
+    emscripten::function( "routerInfo", &KICADWEB::RouterInfo );
+    emscripten::function( "routerDragBegin", &KICADWEB::RouterDragBegin );
+    emscripten::function( "routerDragMove", &KICADWEB::RouterDragMove );
+    emscripten::function( "routerDragEnd", &KICADWEB::RouterDragEnd );
+    emscripten::function( "routerDragCancel", &KICADWEB::RouterDragCancel );
 }

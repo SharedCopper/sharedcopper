@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The route tool (KiCad's "Route Single Track", X) on top of the core's interactive router: KiCad's
+// own push-and-shove router (PNS) runs in the core, this file only turns pointer and key events
+// into router calls (core-harness/src/router.h). Clicks start and fix the route, the head follows
+// the pointer (walkaround, shove or highlight collisions), V places a via, / flips the posture, W
+// changes the track width, +/- switch layers, Backspace removes the last segment, Escape abandons
+// the route, a double click or End finishes it.
+//
+// A route is one commit in the core when it ends, so it reaches collaborators as one op group;
+// while it is in progress their edits are held back (as during a drag) and the route's preview goes
+// out on the presence channel so they see it being drawn.
+
+import type { CoreClient } from "../client";
+import type { EditResult, RequestOf, RouterConfig, RouterInfo, RouterPoint, RouterResult, RouterState } from "../protocol";
+
+/** Router requests that answer with a RouterResult. */
+type RouterCall =
+  | "kicadweb.router.v1.Start"
+  | "kicadweb.router.v1.Move"
+  | "kicadweb.router.v1.Click"
+  | "kicadweb.router.v1.Finish"
+  | "kicadweb.router.v1.Cancel"
+  | "kicadweb.router.v1.UndoSegment"
+  | "kicadweb.router.v1.SwitchLayer"
+  | "kicadweb.router.v1.PlaceVia"
+  | "kicadweb.router.v1.FlipPosture"
+  | "kicadweb.router.v1.Configure";
+import type { ToolHandler } from "../view";
+import type { CollabSession } from "./session";
+
+type Point = { x: number; y: number };
+
+export const modsOf = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boolean; altKey: boolean }) =>
+  (e.shiftKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0) | (e.altKey ? 4 : 0);
+
+/**
+ * Pointer moves for the core, one request in flight at a time: the newest position wins, so a slow
+ * router step never builds up a queue of stale moves.
+ */
+export class MoveQueue {
+  private next: RouterPoint | null = null;
+  private running: Promise<void> | null = null;
+
+  constructor(private readonly send: (p: RouterPoint) => Promise<void>) {}
+
+  push(p: RouterPoint) {
+    this.next = p;
+    this.running ??= this.pump();
+  }
+
+  /** Resolves once every move pushed so far has been sent and answered. */
+  async flush() {
+    while (this.running) await this.running;
+  }
+
+  /** Drop a move that has not been sent yet. */
+  clear() {
+    this.next = null;
+  }
+
+  private async pump() {
+    try {
+      while (this.next) {
+        const p = this.next;
+        this.next = null;
+        await this.send(p);
+      }
+    } finally {
+      this.running = null;
+    }
+  }
+}
+
+/** The router's preview as presence: what collaborators draw of a route in progress. */
+export function routePresence(state: RouterState | undefined) {
+  if (!state?.preview || !(state.routing || state.dragging)) return null;
+  return { net: state.net, layerName: state.layerName, tracks: state.preview.tracks, vias: state.preview.vias };
+}
+
+export interface RouteCallbacks {
+  onState?(state: RouterState | null, message?: string): void;
+}
+
+export class RouteTool implements ToolHandler {
+  routing = false;
+  state: RouterState | null = null;
+  info: RouterInfo | null = null;
+  /** Time spent in the core per router call (ms), for the status line and the tests. */
+  readonly timings: { kind: string; ms: number }[] = [];
+
+  private readonly moves: MoveQueue;
+  private lastPresence = 0;
+  private presenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private busy: Promise<unknown> = Promise.resolve();
+  /** Router calls queued or running (a start may still be on its way when Escape comes). */
+  private inFlight = 0;
+  private readonly core: CoreClient;
+  private readonly session: CollabSession;
+  private readonly callbacks: RouteCallbacks;
+
+  constructor(core: CoreClient, session: CollabSession, callbacks: RouteCallbacks = {}) {
+    this.core = core;
+    this.session = session;
+    this.callbacks = callbacks;
+    this.moves = new MoveQueue(async (p) => {
+      if (!this.routing) return;
+      this.update(await this.call("kicadweb.router.v1.Move", p));
+    });
+  }
+
+  /** The active layer: where the next route starts (unless its start item is elsewhere). */
+  get activeLayer() {
+    return this.info?.activeLayer ?? 0;
+  }
+
+  async refreshInfo() {
+    this.info = await this.core.request("kicadweb.router.v1.Info", {});
+    if (this.info.ok && this.info.state) this.update(this.info);
+    return this.info;
+  }
+
+  // ---- ToolHandler: clicks route, drags pan the view
+
+  press(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  dragMove() {}
+
+  dragEnd() {}
+
+  hover(world: Point, e: PointerEvent) {
+    if (this.routing) this.moves.push({ x: world.x, y: world.y, mods: modsOf(e) });
+  }
+
+  click(world: Point, _css: Point, e: PointerEvent) {
+    void this.clickAt({ x: world.x, y: world.y, mods: modsOf(e) });
+  }
+
+  doubleClick() {
+    void this.finish();
+  }
+
+  // ---- Actions (also the test hooks)
+
+  /** Start a route here, or fix the route in progress up to here (finishing it on its target). */
+  clickAt(p: RouterPoint): Promise<RouterResult> {
+    return this.serial(async () => {
+      this.moves.clear();
+      await this.moves.flush();
+      if (!this.routing) {
+        let result: RouterResult = { ok: false };
+        await this.session.beginDrag(async () => {
+          result = await this.call("kicadweb.router.v1.Start", { ...p, layer: this.activeLayer });
+          return { ok: result.ok, error: result.error };
+        });
+        this.routing = result.ok && !!result.state?.routing;
+        this.update(result);
+        return result;
+      }
+      const r = await this.call("kicadweb.router.v1.Click", p);
+      return this.afterStep(r);
+    });
+  }
+
+  /** Move the head to a point (what a pointer move does), waiting for the router. */
+  moveTo(p: RouterPoint) {
+    return this.serial(async () => {
+      this.moves.push(p);
+      await this.moves.flush();
+      return this.state;
+    });
+  }
+
+  finish() {
+    return this.serial(async () => (this.routing ? this.afterStep(await this.call("kicadweb.router.v1.Finish", {})) : null));
+  }
+
+  cancel() {
+    return this.serial(async () => {
+      if (!this.routing) return null;
+      this.moves.clear();
+      await this.moves.flush();
+      return this.afterStep(await this.call("kicadweb.router.v1.Cancel", {}));
+    });
+  }
+
+  undoSegment() {
+    return this.step("kicadweb.router.v1.UndoSegment", {});
+  }
+
+  placeVia(type = 0) {
+    return this.step("kicadweb.router.v1.PlaceVia", { type });
+  }
+
+  flipPosture() {
+    return this.step("kicadweb.router.v1.FlipPosture", {});
+  }
+
+  /** layer: a board layer id, -2 next or -3 previous copper layer. */
+  async switchLayer(layer: number) {
+    const r = await this.step("kicadweb.router.v1.SwitchLayer", { layer });
+    if (this.info && r.state) this.info.activeLayer = r.state.layer;
+    return r;
+  }
+
+  async configure(cfg: RouterConfig) {
+    const r = await this.step("kicadweb.router.v1.Configure", cfg);
+    await this.refreshInfo();
+    return r;
+  }
+
+  /** W / Shift+W: the next or previous width of the board's list (index 0: the net class's). */
+  cycleWidth(dir: 1 | -1) {
+    const n = this.info?.trackWidths.length ?? 0;
+    if (!this.info || n < 2) return Promise.resolve(null);
+    const i = (this.info.trackWidthIndex + dir + n) % n;
+    return this.configure({ trackWidthIndex: i });
+  }
+
+  /** Keys while this tool is active; true if handled. */
+  key(e: KeyboardEvent): boolean {
+    const k = e.key;
+    const mod = e.ctrlKey || e.metaKey;
+    if (k === "Escape") {
+      if (!this.routing && !this.inFlight) return false;
+      void this.cancel();
+    } else if (k === "Backspace" && this.routing) {
+      void this.undoSegment();
+    } else if (k === "End" && this.routing) {
+      void this.finish();
+    } else if (k.toLowerCase() === "v" && !mod && e.altKey && e.shiftKey) {
+      void this.placeVia(1);
+    } else if (k.toLowerCase() === "v" && mod) {
+      void this.placeVia(2);
+    } else if (k.toLowerCase() === "v" && !mod) {
+      void this.placeVia(0);
+    } else if (k === "/") {
+      void this.flipPosture();
+    } else if (k === "+" || k === "=") {
+      void this.switchLayer(-2);
+    } else if (k === "-") {
+      void this.switchLayer(-3);
+    } else if (k === "PageUp") {
+      void this.switchLayer(0); // F.Cu
+    } else if (k === "PageDown") {
+      void this.switchLayer(2); // B.Cu
+    } else if (k.toLowerCase() === "w" && !mod) {
+      void this.cycleWidth(e.shiftKey ? -1 : 1);
+    } else {
+      return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
+  // ---- internals
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    this.inFlight++;
+    const run = () => fn().finally(() => this.inFlight--);
+    const p = this.busy.then(run, run);
+    this.busy = p.catch(() => undefined);
+    return p;
+  }
+
+  private step<T extends RouterCall>(type: T, payload: RequestOf<T>): Promise<RouterResult> {
+    return this.serial(async () => {
+      await this.moves.flush();
+      const r = await this.call(type, payload);
+      this.update(r);
+      return r;
+    });
+  }
+
+  private async call<T extends RouterCall>(type: T, payload: RequestOf<T>): Promise<RouterResult> {
+    const t = performance.now();
+    const r = (await this.core.request(type, payload)) as RouterResult;
+    this.timings.push({ kind: type.split(".").pop()!, ms: performance.now() - t });
+    if (this.timings.length > 2000) this.timings.splice(0, 1000);
+    return r;
+  }
+
+  /** After a click, finish or cancel: if the route ended, its ops become one op group. */
+  private async afterStep(r: RouterResult): Promise<RouterResult> {
+    const ended = r.ok && (r.ops !== undefined || !r.state?.routing);
+    if (ended && this.routing) {
+      this.routing = false;
+      const ops = r.ops ?? [];
+      await this.session.endDrag(async (): Promise<EditResult | Record<string, never>> =>
+        ops.length ? { ok: true, ops } : {},
+      );
+      this.sendPresence(null, true);
+    }
+    this.update(r);
+    return r;
+  }
+
+  private update(r: RouterResult) {
+    if (r.state) this.state = r.state;
+    if (r.state && this.info) this.info.activeLayer = r.state.layer;
+    this.callbacks.onState?.(this.state, r.ok ? r.state?.failure : r.error);
+    if (this.routing) this.sendPresence(routePresence(r.state), false);
+  }
+
+  /** At most every 30 ms, the last state always goes out. */
+  private sendPresence(route: ReturnType<typeof routePresence>, now: boolean) {
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    const t = performance.now();
+    if (now || t - this.lastPresence >= 30) {
+      this.lastPresence = t;
+      this.session.presence({ route });
+    } else {
+      this.presenceTimer = setTimeout(() => this.sendPresence(route, true), 30 - (t - this.lastPresence));
+    }
+  }
+}

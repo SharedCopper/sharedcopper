@@ -72,6 +72,16 @@ bash scripts/collab-test.sh            # server + two headless Chromium clients:
                                        # convergence, latency, kicad-cli re-save of the final board
 ```
 
+Layout tools (M4, results: [m4-results.md](m4-results.md)):
+
+```bash
+bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-XB2 head test copy, routes,
+                                       # via, shove, cancel, drag 45°; 3 copies converge; router timings
+bash scripts/layout-test.sh            # server + two headless Chromium clients: the layout tools by mouse
+                                       # and keyboard, convergence, then the KiCad 10.0.8 round trip
+bash scripts/router/fiber-spike.sh     # approach (a) measured: Emscripten fibers + Asyncify on the core
+```
+
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked
 with a real KiCad 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
 

@@ -10,6 +10,19 @@ import type { BoardView, ViewCallbacks } from "../view";
 import { Overlay } from "./overlay";
 import { CollabSession } from "./session";
 import { SelectMoveTool } from "./tools";
+import { RouteTool } from "./route";
+import type { RouterState } from "../protocol";
+
+/** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
+const GRIDS: [string, number][] = [
+  ["1000 mil", 25_400_000], ["500 mil", 12_700_000], ["250 mil", 6_350_000], ["200 mil", 5_080_000],
+  ["100 mil", 2_540_000], ["50 mil", 1_270_000], ["25 mil", 635_000], ["20 mil", 508_000], ["10 mil", 254_000],
+  ["5 mil", 127_000], ["2 mil", 50_800], ["1 mil", 25_400], ["5.0 mm", 5_000_000], ["2.5 mm", 2_500_000],
+  ["1.0 mm", 1_000_000], ["0.5 mm", 500_000], ["0.25 mm", 250_000], ["0.2 mm", 200_000], ["0.1 mm", 100_000],
+  ["0.05 mm", 50_000], ["0.025 mm", 25_000], ["0.01 mm", 10_000],
+];
+const GRID_KEY = "sharedcopper.grid";
+const mmText = (nm: number) => `${+(nm / 1e6).toFixed(4)} mm`;
 
 const PALETTE = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599", "#d6336c"];
 
@@ -147,8 +160,102 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onPick(item, net) {
       $("pick").textContent = page.describe(item, net);
     },
+    onMessage: (text) => page.status(text),
   });
   view.tool = tool;
+
+  // ---- Routing: KiCad's router in the core (route.ts), tool switching, router settings
+  const routeStatus = $("route-status");
+  const layerSelect = $<HTMLSelectElement>("route-layer");
+  const widthSelect = $<HTMLSelectElement>("route-width");
+  const viaSelect = $<HTMLSelectElement>("route-via");
+  const modeSelect = $<HTMLSelectElement>("route-mode");
+  const gridSelect = $<HTMLSelectElement>("grid");
+  const unroutedLine = $("unrouted");
+  const describeRoute = (s: RouterState | null, message?: string) => {
+    if (!s) return "";
+    const what = s.routing
+      ? `Routing ${s.net || "(no net)"} on ${s.layerName}${s.placingVia ? " · placing a via (click)" : ""}`
+      : s.dragging ? `Dragging ${s.net || "a track"}` : `Idle on ${s.layerName}`;
+    const size = `track ${mmText(s.width)}${s.widthSource ? ` (${s.widthSource})` : ""} · via ${mmText(s.via.diameter)}/${mmText(s.via.drill)}`;
+    return `${what} · ${size} · ${s.mode}${message ? ` · ${message}` : ""}`;
+  };
+  const route = new RouteTool(page.client, session, {
+    onState(s, message) {
+      routeStatus.textContent = describeRoute(s, message);
+      if (s && document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
+    },
+  });
+  const updateUnrouted = async () => {
+    const { edges } = await page.client.request("kicadweb.board.v1.Ratsnest", {});
+    unroutedLine.textContent = `${edges.length} unrouted connection${edges.length === 1 ? "" : "s"}`;
+  };
+  const fillRouterChoices = async () => {
+    const info = await route.refreshInfo();
+    if (!info.ok) return;
+    layerSelect.replaceChildren(
+      ...info.copperLayers.map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
+    );
+    layerSelect.value = String(info.activeLayer);
+    const widths = info.trackWidths.length ? info.trackWidths : [0];
+    widthSelect.replaceChildren(
+      ...widths.map((w, i) =>
+        Object.assign(document.createElement("option"), { value: String(i), textContent: i === 0 ? "Use net class width" : `Track: ${mmText(w)}` }),
+      ),
+    );
+    widthSelect.value = String(Math.max(0, info.trackWidthIndex));
+    const vias = info.viaSizes.length ? info.viaSizes : [{ diameter: 0, drill: 0 }];
+    viaSelect.replaceChildren(
+      ...vias.map((v, i) =>
+        Object.assign(document.createElement("option"), {
+          value: String(i),
+          textContent: i === 0 ? "Use net class via" : `Via: ${mmText(v.diameter)} / ${mmText(v.drill)}`,
+        }),
+      ),
+    );
+    viaSelect.value = String(Math.max(0, info.viaSizeIndex));
+    modeSelect.value = info.state?.mode ?? "walkaround";
+  };
+  const setGrid = async (nm: number) => {
+    await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nm, nm], origin: [0, 0], snap: true, visible: false });
+    try {
+      localStorage.setItem(GRID_KEY, String(nm));
+    } catch {
+      // private window: not remembered
+    }
+  };
+  gridSelect.replaceChildren(
+    ...GRIDS.map(([label, nm]) => Object.assign(document.createElement("option"), { value: String(nm), textContent: `Grid: ${label}` })),
+  );
+  let gridNm = 100_000;
+  try {
+    gridNm = Number(localStorage.getItem(GRID_KEY)) || gridNm;
+  } catch {
+    // no storage
+  }
+  gridSelect.value = String(gridNm);
+  await setGrid(gridNm);
+  gridSelect.addEventListener("change", () => void setGrid(Number(gridSelect.value)));
+  layerSelect.addEventListener("change", () => void route.switchLayer(Number(layerSelect.value)));
+  widthSelect.addEventListener("change", () => void route.configure({ trackWidthIndex: Number(widthSelect.value) }));
+  viaSelect.addEventListener("change", () => void route.configure({ viaSizeIndex: Number(viaSelect.value) }));
+  modeSelect.addEventListener("change", () => void route.configure({ mode: modeSelect.value as RouterState["mode"] }));
+  await fillRouterChoices();
+  await updateUnrouted();
+
+  type ToolName = "select" | "route";
+  let toolName: ToolName = "select";
+  const setTool = (name: ToolName) => {
+    if (name === toolName) return;
+    if (toolName === "route") void route.cancel();
+    toolName = name;
+    view.tool = name === "route" ? route : tool;
+    page.stage.classList.toggle("routing-tool", name === "route");
+    for (const n of ["select", "route"] as const) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name));
+    page.status(name === "route" ? "Route: click a pad or track to start (V via, / posture, W width, +/- layer, Esc cancel)" : "Select");
+  };
+  $("tool-select").addEventListener("click", () => setTool("select"));
+  $("tool-route").addEventListener("click", () => setTool("route"));
 
   let lastCursor = 0;
   page.viewHooks.onViewChange = () => overlay.draw();
@@ -163,6 +270,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // Panel and overlay follow the session; the selection is re-read after document changes
   let seenSeq = session.serverSeq;
   const render = () => {
+    if (session.serverSeq !== seenSeq) void updateUnrouted();
     const pending = session.pendingCount;
     $("collab-status").textContent =
       `${session.connected ? "connected" : "disconnected"} · ${doc} · seq ${session.serverSeq}` +
@@ -214,6 +322,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   commitField("Value", valInput);
 
   $("collab-tools").hidden = false;
+  $("route-panel").hidden = false;
   $("collab-panel").hidden = false;
   $("undo").addEventListener("click", () => void session.undo());
   $("redo").addEventListener("click", () => void session.redo());
@@ -223,9 +332,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
   window.addEventListener("keydown", (e) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (e.key === "Delete" || e.key === "Backspace") {
+    if (toolName === "route" && route.key(e)) return;
+    if (e.key.toLowerCase() === "x" && !mod) {
+      setTool("route");
+    } else if (e.key === "Escape" && toolName === "route") {
+      setTool("select");
+    } else if (toolName === "select" && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "PageUp" || e.key === "PageDown")) {
+      route.key(e); // layer switches work in any tool, as in pcbnew
+    } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       void tool.deleteSelection();
     } else if (mod && e.key.toLowerCase() === "z") {
@@ -247,7 +363,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const api = {
     session,
     tool,
+    route,
     view,
+    setTool,
+    ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
+    routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
       const { data } = await page.client.request("kicadweb.board.v1.Save", {});
       return sha256(data);

@@ -345,6 +345,7 @@ struct VIEWER
     int  cachedIsolated = -1;
 
     std::vector<KIID>                   selection;
+    PCB_LAYER_ID                        activeLayer = F_Cu;
 
     ~VIEWER()
     {
@@ -1156,8 +1157,10 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
         if( !hit )
             continue;
 
-        // Footprints only when nothing of their own is under the point
+        // Footprints only when nothing of their own is under the point; zones lose to anything else on
+        // the copper (as pcbnew's selection heuristics: a click on a track in a pour picks the track)
         int    order = item->Type() == PCB_FOOTPRINT_T ? std::numeric_limits<int>::max() - 1
+                       : item->Type() == PCB_ZONE_T    ? std::numeric_limits<int>::max() - 2
                                                        : view.GetLayerOrder( layer );
         double area = (double) item->GetBoundingBox().GetWidth() * item->GetBoundingBox().GetHeight();
 
@@ -1204,6 +1207,7 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
     BOARD_ITEM* top = best->GetParentFootprint() ? best->GetParentFootprint() : best;
     j["top"] = top->m_Uuid.AsString().ToStdString();
     j["topType"] = top->GetFriendlyName().ToStdString( wxConvUTF8 );
+    j["topClass"] = top->GetClass().ToStdString( wxConvUTF8 );
 
     BOX2I bb = best->GetBoundingBox();
     j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
@@ -1352,4 +1356,122 @@ void KICADWEB::ViewerSetSelection( int aViewer, const std::string& aKiidsJson )
         mark( id, true );
 
     v->view->MarkDirty();
+}
+
+
+void KICADWEB::ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double aOriginX, double aOriginY,
+                              bool aSnap, bool aVisible )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || aSizeX <= 0 || aSizeY <= 0 )
+        return;
+
+    v->gal->SetGridSize( VECTOR2D( aSizeX, aSizeY ) );
+    v->gal->SetGridOrigin( VECTOR2D( aOriginX, aOriginY ) );
+    v->options.m_gridSnapping = aSnap ? KIGFX::GRID_SNAPPING::ALWAYS : KIGFX::GRID_SNAPPING::NEVER;
+    v->gal->SetGridVisibility( aVisible );
+    v->view->MarkDirty();
+}
+
+
+std::string KICADWEB::ViewerGrid( int aViewer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    nlohmann::json j;
+    j["size"] = { v->gal->GetGridSize().x, v->gal->GetGridSize().y };
+    j["origin"] = { v->gal->GetGridOrigin().x, v->gal->GetGridOrigin().y };
+    j["snap"] = v->gal->GetGridSnapping();
+    j["visible"] = v->gal->GetGridVisibility();
+    j["activeLayer"] = (int) v->activeLayer;
+    return j.dump();
+}
+
+
+/// PCB_DRAW_PANEL_GAL::SetHighContrastLayer + SetTopLayer without the canvas: the active layer and
+/// what belongs with it draw on top.
+void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || aLayer < 0 || aLayer >= PCB_LAYER_ID_COUNT )
+        return;
+
+    PCB_LAYER_ID            layer = ToLAYER_ID( aLayer );
+    KIGFX::VIEW&            view = *v->view;
+    KIGFX::RENDER_SETTINGS* rs = v->painter->GetSettings();
+
+    v->activeLayer = layer;
+    rs->SetActiveLayer( layer );
+    rs->ClearHighContrastLayers();
+    rs->SetLayerIsHighContrast( layer );
+
+    view.ClearTopLayers();
+    ApplyPcbGalLayerOrder( &view );
+    view.SetTopLayer( layer );
+
+    const std::vector<int> always = {
+        LAYER_VIA_THROUGH,     LAYER_VIA_BLIND,             LAYER_VIA_BURIED,         LAYER_VIA_MICROVIA,
+        LAYER_VIA_HOLES,       LAYER_VIA_HOLEWALLS,         LAYER_PAD_PLATEDHOLES,    LAYER_PAD_HOLEWALLS,
+        LAYER_NON_PLATEDHOLES, LAYER_PAD_NETNAMES,          LAYER_VIA_NETNAMES,       LAYER_SELECT_OVERLAY,
+        LAYER_GP_OVERLAY,      LAYER_ROUTER_PREVIEW_SHADOW, LAYER_ROUTER_PREVIEW_COLLISION,
+        LAYER_RATSNEST,        LAYER_ANCHOR,                LAYER_DRC_HIGHLIGHTED,    LAYER_DRC_ERROR,
+        LAYER_DRC_WARNING,     LAYER_DRC_EXCLUSION,         LAYER_MARKER_SHADOWS,     LAYER_CONFLICTS_SHADOW,
+        LAYER_CONSTRAINT_SHADOW
+    };
+
+    for( int l : always )
+        view.SetTopLayer( l );
+
+    for( int i = LAYER_UI_START; i < LAYER_UI_END; i++ )
+        view.SetTopLayer( i );
+
+    const std::vector<int> front = { F_Cu,   F_Adhes, F_Paste,
+                                     F_SilkS, F_Mask, F_Fab,
+                                     F_CrtYd, LAYER_PAD_FR_NETNAMES, NETNAMES_LAYER_INDEX( F_Cu ) };
+    const std::vector<int> back = { B_Cu,   B_Adhes, B_Paste,
+                                    B_SilkS, B_Mask, B_Fab,
+                                    B_CrtYd, LAYER_PAD_BK_NETNAMES, NETNAMES_LAYER_INDEX( B_Cu ) };
+    std::vector<int>       extra;
+
+    if( IsFrontLayer( layer ) )
+        extra = front;
+    else if( IsBackLayer( layer ) )
+        extra = back;
+    else if( IsCopperLayer( layer ) )
+        extra = { layer, NETNAMES_LAYER_INDEX( layer ) };
+
+    for( int l : extra )
+    {
+        view.SetTopLayer( l );
+
+        if( l < PCB_LAYER_ID_COUNT )
+        {
+            view.SetTopLayer( ZONE_LAYER_FOR( l ) );
+            view.SetTopLayer( PAD_COPPER_LAYER_FOR( l ) );
+            view.SetTopLayer( VIA_COPPER_LAYER_FOR( l ) );
+            view.SetTopLayer( CLEARANCE_LAYER_FOR( l ) );
+            view.SetTopLayer( POINT_LAYER_FOR( l ) );
+        }
+    }
+
+    view.UpdateAllLayersOrder();
+    view.UpdateAllLayersColor();
+    view.MarkDirty();
+}
+
+
+int KICADWEB::ViewerOfBoard( int aBoardHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle == aBoardHandle )
+            return handle;
+    }
+
+    return 0;
 }

@@ -7,6 +7,8 @@
  */
 
 #include "harness.h"
+#include "router.h"
+#include "view_controls.h"
 
 #include <board.h>
 #include <board_commit.h>
@@ -62,9 +64,10 @@ double msSince( CLOCK::time_point aStart )
 
 struct SESSION
 {
-    std::unique_ptr<BOARD>             board;
-    std::unique_ptr<TOOL_MANAGER>      tools;
-    KIGFX::VIEW*                       view = nullptr;
+    std::unique_ptr<BOARD>                       board;
+    std::unique_ptr<KICADWEB::WEB_VIEW_CONTROLS> controls; ///< pointer input for interactive tools
+    std::unique_ptr<TOOL_MANAGER>                tools;
+    KIGFX::VIEW*                                 view = nullptr;
     std::map<std::string, double>      timings;
 };
 
@@ -121,7 +124,7 @@ TOOL_MANAGER* toolManager( SESSION& aSession )
     if( !aSession.tools )
         aSession.tools = std::make_unique<TOOL_MANAGER>();
 
-    aSession.tools->SetEnvironment( aSession.board.get(), aSession.view, nullptr,
+    aSession.tools->SetEnvironment( aSession.board.get(), aSession.view, aSession.controls.get(),
                                     Kiface().KifaceSettings(), nullptr );
     return aSession.tools.get();
 }
@@ -549,11 +552,25 @@ void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
 {
     if( SESSION* s = session( aHandle ) )
     {
+        if( s->view == aView )
+            return;
+
+        // The router draws its previews into the view: it lets go of the old one first
+        RouterViewChanged( aHandle );
+
         s->view = aView;
+        s->controls.reset( aView ? new WEB_VIEW_CONTROLS( aView ) : nullptr );
 
         if( s->tools )
             toolManager( *s );
     }
+}
+
+
+KICADWEB::WEB_VIEW_CONTROLS* KICADWEB::GetSessionControls( int aHandle )
+{
+    SESSION* s = session( aHandle );
+    return s ? s->controls.get() : nullptr;
 }
 
 

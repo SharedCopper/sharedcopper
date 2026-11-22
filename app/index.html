@@ -15,6 +15,10 @@
       </label>
       <button id="fit" type="button" disabled title="Zoom to fit (Home)">Fit</button>
       <span id="collab-tools" class="collab-tools" hidden>
+        <span class="tool-group" role="group" aria-label="Tool">
+          <button id="tool-select" type="button" aria-pressed="true" title="Select and move (Esc)">Select</button>
+          <button id="tool-route" type="button" aria-pressed="false" title="Route tracks with KiCad's router (X)">Route</button>
+        </span>
         <button id="undo" type="button" disabled title="Undo your last edit (Ctrl+Z)">Undo</button>
         <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button id="delete" type="button" disabled title="Delete the selection (Delete)">Delete</button>
@@ -46,6 +50,22 @@
             <div id="props-type" class="collab-line"></div>
             <label>Reference <input id="prop-reference" type="text" spellcheck="false" /></label>
             <label>Value <input id="prop-value" type="text" spellcheck="false" /></label>
+          </div>
+          <div id="route-panel" class="route-panel" hidden>
+            <h2>Routing</h2>
+            <div id="route-status" class="collab-line"></div>
+            <div id="unrouted" class="collab-line"></div>
+            <label>Layer <select id="route-layer" title="Active layer: where new tracks start (+/- or PgUp/PgDn)"></select></label>
+            <label>Width <select id="route-width" title="Track width (W / Shift+W)"></select></label>
+            <label>Via <select id="route-via" title="Via size"></select></label>
+            <label>Mode
+              <select id="route-mode" title="How the router treats obstacles">
+                <option value="walkaround">Walk around</option>
+                <option value="shove">Shove</option>
+                <option value="highlight">Highlight collisions</option>
+              </select>
+            </label>
+            <label>Grid <select id="grid" title="Grid the router snaps to"></select></label>
           </div>
           <h2>DRC (server job)</h2>
           <div id="drc-summary" class="collab-line">Not run yet</div>

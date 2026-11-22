@@ -54,6 +54,10 @@ std::string ItemInfo( int aBoard, const std::string& aKiid );
 /// those), at most @a aLimit (0: no limit): [{"kiid","class","ref"?,"x","y","bbox","locked"}].
 std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 
+/// Unrouted connections (the ratsnest's edges), at most @a aLimit (0: all): [{"net","netName",
+/// "a":[x,y],"aItem","aTop","aType","aLayer","b":[x,y],"bItem",...,"length"}] (nm, KIIDs).
+std::string ListRatsnest( int aBoard, int aLimit );
+
 /// Protobuf round-trip fidelity: for every top-level item, KiCad's s-expression of the item vs of
 /// Deserialize(Serialize(item)). JSON summary with per-type counts and the first differences.
 std::string FidelityReport( int aBoard, int aMaxExamples );

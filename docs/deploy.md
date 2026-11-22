@@ -39,7 +39,11 @@ sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
 - `/`: the board list. Upload a `.kicad_pcb` (with its `.kicad_pro`, for the design rules).
   The server loads it in the core first and refuses files KiCad can't read.
 - `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
-  once. Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server.
+  once. Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server; route
+  (X) with KiCad's router: walk around / shove / highlight collisions, V via, / posture, W width,
+  +/- or PgUp/PgDn layer, Backspace last segment, Esc cancel, double click or End to finish; dragging
+  a track or via in the select tool drags it with the router (45°). The routing panel sets the
+  active layer, width, via size, mode and grid, and shows the unrouted count.
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad

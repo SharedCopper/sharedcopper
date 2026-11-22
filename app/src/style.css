@@ -76,6 +76,8 @@ button {
   background: var(--bg);
   color: var(--text);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 button:disabled {
@@ -93,6 +95,8 @@ button:disabled {
 .status {
   color: var(--muted);
   margin-left: auto;
+  min-width: 0;
+  flex: 0 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -283,4 +287,36 @@ a.brand {
 .name-dialog input {
   font: inherit;
   padding: 4px 8px;
+}
+
+.route-panel[hidden] {
+  display: none;
+}
+
+.route-panel label {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 12px;
+}
+
+.route-panel select {
+  font: inherit;
+  min-width: 0;
+}
+
+.tool-group {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.tool-group button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.stage.routing-tool .board-canvas {
+  cursor: crosshair;
 }

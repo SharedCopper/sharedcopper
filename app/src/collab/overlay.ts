@@ -101,6 +101,33 @@ export class Overlay {
         }
       }
 
+      // Their route (or router drag) in progress: the router's preview, in their colour
+      if (pr.route) {
+        ctx.save();
+        ctx.globalAlpha = 0.6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const t of pr.route.tracks) {
+          ctx.lineWidth = Math.max(1.5, t.width * k);
+          ctx.beginPath();
+          for (let i = 0; i + 1 < t.pts.length; i += 2) {
+            const p = this.view.worldToCss(t.pts[i], t.pts[i + 1]);
+            if (!p) continue;
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+        for (const v of pr.route.vias) {
+          const p = this.view.worldToCss(v.x, v.y);
+          if (!p) continue;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(2, (v.d / 2) * k), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Their cursor: an arrow and a name tag
       if (pr.cursor) {
         const p = this.view.worldToCss(pr.cursor.x, pr.cursor.y);

@@ -42,6 +42,8 @@ export interface HitItem {
   /** The top-level item (a pad's or field's footprint, else the item itself) and its type. */
   top: string;
   topType: string;
+  /** KiCad class name of the top-level item ("PCB_TRACK", "FOOTPRINT", "ZONE", ...). */
+  topClass: string;
   layer: number;
   layerName: string;
   net: number;
@@ -138,6 +140,92 @@ export interface EditResult {
   ops: CapturedOp[];
 }
 
+/** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
+export interface RoutePreview {
+  /** Polylines: points as [x0, y0, x1, y1, ...] nm. */
+  tracks: { layer: number; width: number; pts: number[] }[];
+  vias: { x: number; y: number; d: number }[];
+}
+
+export interface RouterState {
+  routing: boolean;
+  dragging: boolean;
+  mode: "walkaround" | "shove" | "highlight";
+  freeAngle: boolean;
+  /** Board layer id and name the route is on (idle: the active layer). */
+  layer: number;
+  layerName: string;
+  net: string;
+  width: number;
+  widthSource: string;
+  clearance: number;
+  via: { diameter: number; drill: number };
+  placingVia: boolean;
+  start: [number, number];
+  end: [number, number];
+  failure?: string;
+  preview?: RoutePreview;
+}
+
+export interface RouterResult {
+  ok: boolean;
+  error?: string;
+  state?: RouterState;
+  /** Set when the call committed: the captured ops of the whole route or drag. */
+  ops?: CapturedOp[];
+  commits?: number;
+}
+
+export interface RouterInfo extends RouterResult {
+  trackWidths: number[];
+  trackWidthIndex: number;
+  viaSizes: { diameter: number; drill: number }[];
+  viaSizeIndex: number;
+  layerPair: [number, number];
+  copperLayers: { id: number; name: string }[];
+  activeLayer: number;
+}
+
+export interface RouterConfig {
+  mode?: RouterState["mode"];
+  freeAngle?: boolean;
+  trackWidthIndex?: number;
+  viaSizeIndex?: number;
+  layerPair?: [number, number];
+  activeLayer?: number;
+}
+
+/** An unrouted connection (a ratsnest edge), nm. */
+export interface RatsnestEdge {
+  net: number;
+  netName: string;
+  a: [number, number];
+  b: [number, number];
+  aItem?: string;
+  aTop?: string;
+  aType?: string;
+  aLayer?: number;
+  bItem?: string;
+  bTop?: string;
+  bType?: string;
+  bLayer?: number;
+  length: number;
+}
+
+export interface GridSettings {
+  size: [number, number];
+  origin: [number, number];
+  snap: boolean;
+  visible: boolean;
+}
+
+/** Pointer position for the router: world nm, modifiers 1 Shift, 2 Ctrl, 4 Alt. */
+export interface RouterPoint {
+  x: number;
+  y: number;
+  mods?: number;
+}
+
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
@@ -194,6 +282,29 @@ export interface Requests {
   /** Set KiCad properties by name, e.g. {Reference: "R7"}. */
   "kicadweb.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
   "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
+
+  "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
+  "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
+  "kicadweb.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];
+
+  /** The interactive router (KiCad's PNS router in the core; router.h). */
+  "kicadweb.router.v1.Start": [RouterPoint & { layer: number }, RouterResult];
+  "kicadweb.router.v1.Move": [RouterPoint, RouterResult];
+  "kicadweb.router.v1.Click": [RouterPoint, RouterResult];
+  "kicadweb.router.v1.Finish": [Record<string, never>, RouterResult];
+  "kicadweb.router.v1.Cancel": [Record<string, never>, RouterResult];
+  "kicadweb.router.v1.UndoSegment": [Record<string, never>, RouterResult];
+  /** layer: a board layer id, -2 next or -3 previous copper layer. */
+  "kicadweb.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
+  /** type: 0 through, 1 blind/buried, 2 micro. */
+  "kicadweb.router.v1.PlaceVia": [{ type: number }, RouterResult];
+  "kicadweb.router.v1.FlipPosture": [Record<string, never>, RouterResult];
+  "kicadweb.router.v1.Configure": [RouterConfig, RouterResult];
+  "kicadweb.router.v1.Info": [Record<string, never>, RouterInfo];
+  "kicadweb.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean }, RouterResult];
+  "kicadweb.router.v1.DragMove": [RouterPoint, RouterResult];
+  "kicadweb.router.v1.DragEnd": [RouterPoint, RouterResult];
+  "kicadweb.router.v1.DragCancel": [Record<string, never>, RouterResult];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
   "kicadweb.viewer.v1.Snapshot": [

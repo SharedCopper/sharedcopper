@@ -32,6 +32,7 @@ add_library( core_harness_common STATIC
     src/gpu_canvas.cpp
     src/harness.cpp
     src/headless_app.cpp
+    src/router.cpp
     src/viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
     )

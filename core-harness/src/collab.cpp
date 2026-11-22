@@ -22,6 +22,7 @@
  */
 
 #include "collab.h"
+#include "capture.h"
 #include "harness.h"
 #include "viewer.h"
 
@@ -30,6 +31,8 @@
 #include <api/board/board_types.pb.h>
 #include <board.h>
 #include <board_commit.h>
+#include <connectivity/connectivity_algo.h>
+#include <connectivity/connectivity_data.h>
 #include <diff_merge/property_diff.h>
 #include <footprint.h>
 #include <pcb_dimension.h>
@@ -361,10 +364,32 @@ public:
             record( entry.m_item, entry.m_type, entry.m_copy );
 
         m_inPush = true;
-        Push( aMessage, aFlags | SKIP_UNDO );
+        BOARD_COMMIT::Push( aMessage, aFlags | SKIP_UNDO );
         m_inPush = false;
 
         return collect();
+    }
+
+    /// A Push() from KiCad code that owns this commit (the router's interface) captures too: the
+    /// ops go to the group sink as one group, the removed items to the orphan sink.
+    void Push( const wxString& aMessage = wxEmptyString, int aFlags = 0 ) override
+    {
+        json ops = PushAndCapture( aMessage, aFlags );
+
+        if( m_groupSink && !ops.empty() )
+            m_groupSink->push_back( std::move( ops ) );
+
+        if( m_orphanSink )
+        {
+            m_orphanSink->insert( m_orphanSink->end(), m_orphans.begin(), m_orphans.end() );
+            m_orphans.clear();
+        }
+    }
+
+    void SetSinks( std::vector<json>* aGroups, std::vector<BOARD_ITEM*>* aOrphans )
+    {
+        m_groupSink = aGroups;
+        m_orphanSink = aOrphans;
     }
 
     /// Removed items nobody owns once a frameless commit is pushed: free them after capture.
@@ -562,8 +587,10 @@ private:
         return ops;
     }
 
-    std::vector<REC> m_recs;
-    bool             m_inPush = false;
+    std::vector<REC>          m_recs;
+    bool                      m_inPush = false;
+    std::vector<json>*        m_groupSink = nullptr;
+    std::vector<BOARD_ITEM*>* m_orphanSink = nullptr;
 };
 
 
@@ -613,6 +640,116 @@ struct DRAG
 std::map<int, DRAG> g_drags;
 
 } // namespace
+
+
+std::unique_ptr<BOARD_COMMIT> KICADWEB::MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector<json>* aGroups,
+                                                           std::vector<BOARD_ITEM*>* aOrphans )
+{
+    auto commit = std::make_unique<CAPTURE_COMMIT>( aMgr );
+    commit->SetSinks( aGroups, aOrphans );
+    return commit;
+}
+
+
+json KICADWEB::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
+{
+    if( aGroups.empty() )
+        return json::array();
+
+    if( aGroups.size() == 1 )
+        return aGroups.front();
+
+    BOARD*                      board = GetBoard( aBoard );
+    std::vector<std::string>    order;
+    std::map<std::string, json> merged;
+
+    for( const json& group : aGroups )
+    {
+        for( const json& op : group )
+        {
+            const std::string kiid = op.value( "kiid", "" );
+            auto              it = merged.find( kiid );
+
+            if( it == merged.end() )
+            {
+                order.push_back( kiid );
+                merged[kiid] = op;
+                continue;
+            }
+
+            json&             m = it->second;
+            const std::string was = m.is_object() ? m.value( "kind", "" ) : "";
+            const std::string now = op.value( "kind", "" );
+
+            if( was == "add" && now == "remove" )
+            {
+                m = json();                                     // never existed outside
+            }
+            else if( was == "remove" && now == "add" )
+            {
+                m["kind"] = "modify";                           // replaced
+                m["after"] = op["after"];
+            }
+            else if( was.empty() )
+            {
+                m = op;
+            }
+            else if( now == "remove" )
+            {
+                json before = m.contains( "before" ) ? m["before"] : op.value( "before", json() );
+                m = op;
+
+                if( was == "add" )
+                    m = json();
+                else if( !before.is_null() )
+                    m["before"] = before;
+            }
+            else
+            {
+                m["after"] = op["after"];                       // add or modify, newer state
+            }
+        }
+    }
+
+    json ops = json::array();
+
+    for( const std::string& kiid : order )
+    {
+        json& m = merged[kiid];
+
+        if( !m.is_object() || !m.contains( "kind" ) )
+            continue;
+
+        if( m["kind"] == "modify" && board && m.contains( "before" ) )
+        {
+            // The property list of the whole interaction, checked like a single commit's
+            std::string                 err;
+            std::unique_ptr<BOARD_ITEM> before = createFromState( board, m["before"].get<std::string>(), &err );
+            BOARD_ITEM*                 live = resolveTop( board, kiid );
+
+            m.erase( "props" );
+            m.erase( "complete" );
+
+            if( before && live )
+            {
+                json names = json::array();
+
+                for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( before.get(), live ) )
+                    names.push_back( utf8( d.name ) );
+
+                std::unique_ptr<BOARD_ITEM> probe( static_cast<BOARD_ITEM*>( before->Clone() ) );
+                size_t failed = applyProps( probe.get(), live, propNames( names ) );
+
+                m["props"] = names;
+                m["complete"] = failed == 0 && !names.empty() && formatItem( probe.get() ) == formatItem( live );
+            }
+        }
+
+        ops.push_back( std::move( m ) );
+    }
+
+    return ops;
+}
 
 
 std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
@@ -1195,4 +1332,48 @@ std::string KICADWEB::FidelityReport( int aBoard, int aMaxExamples )
     out["differences"] = sigs;
     out["examples"] = examples;
     return out.dump();
+}
+
+
+std::string KICADWEB::ListRatsnest( int aBoard, int aLimit )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   edges = json::array();
+
+    if( !board )
+        return edges.dump();
+
+    auto anchor = [&]( const std::shared_ptr<const CN_ANCHOR>& aNode, json& aOut, const char* aKey )
+    {
+        BOARD_CONNECTED_ITEM* item = aNode ? aNode->Parent() : nullptr;
+        aOut[aKey] = { aNode->Pos().x, aNode->Pos().y };
+
+        if( item )
+        {
+            BOARD_ITEM* top = item->GetParentFootprint() ? static_cast<BOARD_ITEM*>( item->GetParentFootprint() ) : item;
+            aOut[std::string( aKey ) + "Item"] = kiidStr( item->m_Uuid );
+            aOut[std::string( aKey ) + "Top"] = kiidStr( top->m_Uuid );
+            aOut[std::string( aKey ) + "Type"] = utf8( item->GetClass() );
+            aOut[std::string( aKey ) + "Layer"] = (int) item->GetLayer();
+        }
+    };
+
+    board->GetConnectivity()->RunOnUnconnectedEdges(
+            [&]( CN_EDGE& aEdge )
+            {
+                if( aLimit > 0 && (int) edges.size() >= aLimit )
+                    return false;
+
+                json e;
+                BOARD_CONNECTED_ITEM* src = aEdge.GetSourceNode() ? aEdge.GetSourceNode()->Parent() : nullptr;
+                e["net"] = src ? src->GetNetCode() : 0;
+                e["netName"] = src ? utf8( src->GetNetname() ) : "";
+                anchor( aEdge.GetSourceNode(), e, "a" );
+                anchor( aEdge.GetTargetNode(), e, "b" );
+                e["length"] = aEdge.GetLength();
+                edges.push_back( std::move( e ) );
+                return true;
+            } );
+
+    return edges.dump();
 }

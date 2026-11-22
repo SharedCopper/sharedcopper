@@ -50,6 +50,9 @@ export interface ToolHandler {
   dragEnd(world: Point): void;
   /** Left click without a drag (after press resolved). */
   click(world: Point, css: Point, e: PointerEvent): void;
+  /** The pointer moved with no button down (or a button down but not dragging yet). */
+  hover?(world: Point, e: PointerEvent): void;
+  doubleClick?(world: Point, e: MouseEvent): void;
 }
 
 export class BoardView {
@@ -171,6 +174,20 @@ export class BoardView {
 
   pan(cssDx: number, cssDy: number): number {
     return this.cameraOp({ op: "pan", seq: 0, dx: cssDx * this.dpr, dy: cssDy * this.dpr }, { s: 1, tx: cssDx, ty: cssDy });
+  }
+
+  /** Show the board from world point (x0, y0) nm at the canvas's top-left, at nmPerCssPixel. */
+  async setViewport(x0: number, y0: number, nmPerCssPixel: number) {
+    const { w, h } = this.size;
+    const { camera } = await this.client.request("kicadweb.viewer.v1.SetViewport", {
+      x0,
+      y0,
+      nmPerPixel: nmPerCssPixel / this.dpr,
+      width: w,
+      height: h,
+    });
+    this.camera = camera;
+    this.applyPending();
   }
 
   async setLayerVisible(layer: number, visible: boolean) {
@@ -335,6 +352,7 @@ export class BoardView {
     c.addEventListener("pointermove", (e) => {
       const p = local(e);
       this.callbacks.onCursor?.(this.worldAt(p.x, p.y));
+      if (!drag || drag.mode === "undecided") this.tool?.hover?.(worldOf(e), e);
       if (!drag || drag.id !== e.pointerId) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
       if (!drag.moved) return;
@@ -369,6 +387,9 @@ export class BoardView {
     });
     c.addEventListener("pointerleave", () => this.callbacks.onCursor?.(null));
     c.addEventListener("contextmenu", (e) => e.preventDefault());
+    c.addEventListener("dblclick", (e) => {
+      if (e.button === 0) this.tool?.doubleClick?.(worldOf(e), e);
+    });
     c.addEventListener(
       "wheel",
       (e) => {

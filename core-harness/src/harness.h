@@ -64,6 +64,11 @@ TOOL_MANAGER* GetToolManager( int aHandle );
 /// Attach (or detach, with nullptr) the view that commits on this board update.
 void SetSessionView( int aHandle, KIGFX::VIEW* aView );
 
+class WEB_VIEW_CONTROLS;
+
+/// The pointer input of the board's interactive tools (exists while a view is attached).
+WEB_VIEW_CONTROLS* GetSessionControls( int aHandle );
+
 /// Proof that the self-registering objects were linked and ran: DRC providers, generators, IO
 /// plugins. JSON with counts and names, plus "ok".
 std::string SelfCheck();

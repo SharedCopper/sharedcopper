@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 22:34:08 -0800
+Subject: [PATCH] router: let PNS::TOOL_BASE run without an edit frame
+
+A host with no PCB edit frame (a headless core driving the router from its
+own UI) could not use PNS::TOOL_BASE: Reset(), checkSnap() and
+pickSingleItem() read the editor settings, magnetic-item settings and
+contrast mode from frame(). Take them from the tool manager's settings and
+the view's render settings when there is no frame, as PCB_GRID_HELPER
+already does for headless callers, and let a subclass supply the router
+interface Reset() creates.
+
+Assisted-by: Claude Code
+---
+ pcbnew/router/pns_tool_base.cpp | 40 ++++++++++++++++++++++++++++-----
+ pcbnew/router/pns_tool_base.h   | 10 +++++++++
+ 2 files changed, 45 insertions(+), 5 deletions(-)
+
+diff --git a/pcbnew/router/pns_tool_base.cpp b/pcbnew/router/pns_tool_base.cpp
+index 877fee0422ebef2e5e028ac9f3057fb372b21588..a974db48e5e4a933e44b066a12181fc67973dba0 100644
+--- a/pcbnew/router/pns_tool_base.cpp
++++ b/pcbnew/router/pns_tool_base.cpp
+@@ -86,7 +86,7 @@ void TOOL_BASE::Reset( RESET_REASON aReason )
+         return;
+     }
+ 
+-    m_iface = new PNS_KICAD_IFACE;
++    m_iface = createInterface();
+     m_iface->SetBoard( board() );
+     m_iface->SetView( getView() );
+     m_iface->SetHostTool( this );
+@@ -98,14 +98,43 @@ void TOOL_BASE::Reset( RESET_REASON aReason )
+ 
+     m_router->UpdateSizes( m_savedSizes );
+ 
+-    PCBNEW_SETTINGS* settings = frame()->GetPcbNewSettings();
++    PCBNEW_SETTINGS* settings = pcbnewSettings();
+ 
+     if( !settings->m_PnsSettings )
+         settings->m_PnsSettings = std::make_unique<ROUTING_SETTINGS>( settings, "tools.pns" );
+ 
+     m_router->LoadSettings( settings->m_PnsSettings.get() );
+ 
+-    m_gridHelper = new PCB_GRID_HELPER( m_toolMgr, frame()->GetMagneticItemsSettings() );
++    m_gridHelper = new PCB_GRID_HELPER( m_toolMgr, magneticSettings() );
++}
++
++
++PNS_KICAD_IFACE* TOOL_BASE::createInterface()
++{
++    return new PNS_KICAD_IFACE;
++}
++
++
++PCBNEW_SETTINGS* TOOL_BASE::pcbnewSettings() const
++{
++    if( auto* editFrame = frame() )
++        return editFrame->GetPcbNewSettings();
++
++    return dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() );
++}
++
++
++MAGNETIC_SETTINGS* TOOL_BASE::magneticSettings() const
++{
++    if( auto* editFrame = frame() )
++        return editFrame->GetMagneticItemsSettings();
++
++    static MAGNETIC_SETTINGS fallback;
++
++    if( PCBNEW_SETTINGS* cfg = pcbnewSettings() )
++        return &cfg->m_MagneticItems;
++
++    return &fallback;
+ }
+ 
+ 
+@@ -234,7 +263,8 @@ ITEM* TOOL_BASE::pickSingleItem( const VECTOR2I& aWhere, NET_HANDLE aNet, int aL
+ 
+     ITEM* rv = nullptr;
+ 
+-    bool highContrast = ( frame()->GetDisplayOptions().m_ContrastModeDisplay != HIGH_CONTRAST_MODE::NORMAL );
++    bool highContrast = frame() ? frame()->GetDisplayOptions().m_ContrastModeDisplay != HIGH_CONTRAST_MODE::NORMAL
++                                : getView()->GetPainter()->GetSettings()->GetHighContrast();
+ 
+     for( ITEM* item : prioritized )
+     {
+@@ -318,7 +348,7 @@ bool TOOL_BASE::checkSnap( ITEM *aItem )
+             return false;
+     }
+ 
+-    MAGNETIC_SETTINGS* magSettings = frame()->GetMagneticItemsSettings();
++    MAGNETIC_SETTINGS* magSettings = magneticSettings();
+ 
+     pnss.SetSnapToPads( magSettings->pads == MAGNETIC_OPTIONS::CAPTURE_CURSOR_IN_TRACK_TOOL
+                         || magSettings->pads == MAGNETIC_OPTIONS::CAPTURE_ALWAYS );
+diff --git a/pcbnew/router/pns_tool_base.h b/pcbnew/router/pns_tool_base.h
+index 75324256a85e00888ad7aed4436ea93b87b09f40..896a4c72afabda0f218b6c389e9b2996869899b1 100644
+--- a/pcbnew/router/pns_tool_base.h
++++ b/pcbnew/router/pns_tool_base.h
+@@ -36,6 +36,8 @@
+ class PCB_GRID_HELPER;
+ 
+ class PNS_KICAD_IFACE;
++class PCBNEW_SETTINGS;
++struct MAGNETIC_SETTINGS;
+ class PNS_TUNE_STATUS_POPUP;
+ 
+ namespace PNS
+@@ -70,6 +72,14 @@ protected:
+ 
+     virtual void setSelectableItemMask( int aMask );
+ 
++    /// The interface Reset() gives the router; a host without an edit frame can supply its own.
++    virtual PNS_KICAD_IFACE* createInterface();
++
++    /// The editor settings and magnetic-item settings, from the edit frame or, for a host with no
++    /// frame (a headless core), from the tool manager's settings.
++    PCBNEW_SETTINGS*   pcbnewSettings() const;
++    MAGNETIC_SETTINGS* magneticSettings() const;
++
+ protected:
+     SIZES_SETTINGS   m_savedSizes;       // Stores sizes settings between router invocations
+     ITEM*            m_startItem;

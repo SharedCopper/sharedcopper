@@ -267,6 +267,69 @@ Findings (M3):
 - Sentinel has no GPU (`drmGetDevices2() has not found any devices`): every WebGPU number here is
   SwiftShader.
 
+### M4: real PCB layout tools  ← current
+Goal: the user does actual layout on his boards (first: ESP-XB2 head, KiCad 10.0, test copy in
+`.cache/testboards/esp-xb2-head/` on sentinel, read-only original in the ESP-XB2 repo). Order, each
+committed, tested and pushed before the next: (1) ratsnest + KiCad's router, (2) zones, (3) footprints
+from KiCad's libraries, (4) basics (grid, rotate/flip, box select, copy/paste, track/via properties,
+shortcuts). Every tool must work under collaboration (two-browser test, byte-identical saves) and keep
+the KiCad 10.0 download round trip clean (KiCad 10.0.8 `kicad-cli`). Results: `docs/build/m4-results.md`.
+
+Worktree: `.claude/worktrees/agent-ac2be2868ced73d0b` (branch `worktree-agent-…`), sentinel checkout
+`~/build/KiCadWeb-89b3d45e` (seeded from the main checkout's oracle install, corpus and caches).
+KiCad patches are authored in this worktree's own `upstream/kicad` clone (branch `web`).
+
+**Router decision (2026-11-21 11 PM PST (07:00Z), Claude): approach (b)**, KiCad's `PNS::ROUTER`
+driven call by call from a C++ web-router tool (`core-harness/src/router.cpp`, a `PNS::TOOL_BASE`
+subclass registered in the board's tool manager), UI events from TypeScript. (a) rejected with numbers
+(`scripts/router/fiber-spike.sh`):
+- Emscripten fibers work with our legacy Wasm EH only under Asyncify (new EH: `wasm-opt --asyncify`
+  aborts; JSPI: `emscripten_fiber_swap` needs Asyncify's runtime, `Asyncify.State` undefined).
+- Asyncify on the real core once a switch is reachable through an indirect call (as `Wait()` is, from
+  `TOOL_MANAGER`'s virtual dispatch): **35.1 → 58.1 MB wasm (+66%), gzip 11.2 → 16.5 MB (+47%), link
+  32 → 160 s**, and every instrumented function (DRC, fill) pays Asyncify's runtime overhead.
+  `ASYNCIFY_IGNORE_INDIRECT` keeps the size (+0.1%) but cannot unwind through virtual calls.
+- `ROUTER_TOOL` needs a `PCB_EDIT_FRAME`: 56 `frame()` uses in `router_tool.cpp` (infobars, layer
+  selection dialogs, canvas, undo block); the core has no frame.
+- (b) keeps the router itself identical (walkaround, shove, optimizer, rules, via logic, drag 45°) and
+  ports only the event loop (`performRouting`, `handleLayerSwitch`, `performDragging`, ~500 lines).
+  It needs KiCad patch 0028 (PNS::TOOL_BASE without an edit frame). Router step in the core: median
+  0.5 ms, p90 3 ms per pointer move (Node, ESP-XB2 head); in the browser the move round trip is
+  ~23 ms median, dominated by the Cairo frame the Worker draws between moves.
+
+1. [~] Ratsnest + interactive routing (KiCad's PNS router)
+   - [x] KiCad patch 0028 (TOOL_BASE frameless: settings, magnetic items, contrast, `createInterface`)
+   - [x] core: `router.{h,cpp}` (start/move/click/finish/cancel/undo segment, layer switch with via,
+         V via, posture, widths/vias from the board's lists or net class, modes, router drag 45°/free),
+         `WEB_PNS_IFACE` commits through a capturing commit (one op group per route), board listener
+         resyncs the router's world after remote ops; `view_controls.h` (pointer for headless tools);
+         viewer grid + active layer; `listRatsnest`; hit test: zones lose to tracks/pads
+   - [x] app: route tool (X, clicks, V, /, W, +/-, PgUp/PgDn, Backspace, End, Esc, double click),
+         routing panel (layer, width, via, mode, grid, unrouted count), router drag of tracks/vias in
+         the select tool, route previews over presence (overlay draws them in the peer's colour)
+   - [x] core-level test `scripts/router/smoke.sh` (routes, via, shove, cancel, drag; 3 copies converge)
+   - [x] two-browser test `scripts/layout-test.sh` (R1–R7 green, KiCad 10.0.8 round trip clean)
+   - [x] regression (2026-11-22 12:15 AM PST (08:15Z)): M0 corpus as before (after fixing the native
+         harness, broken since M1: `4c6fd08`), collab smoke, M2 two-browser test (same final hash
+         `643ddc747e0702e8`), M1 app test 10/10 boards
+   - [x] docs (`docs/build/m4-results.md`, collab protocol, README, deploy, build README)
+   - [ ] push, CI image smoke
+2. [ ] Zones: draw outline (45°/free), properties, corner edit, refill local + server job
+3. [ ] Footprints from KiCad's libraries (pinned release, lazy per-library fetch, chooser, update)
+4. [ ] Basics: grid, rotate/flip, box select, copy/paste, track/via properties, undo/redo, shortcuts
+
+Findings (M4):
+- A `PNS::TOOL_BASE` subclass must override `createInterface()` (patch 0028) or `Reset()` builds a plain
+  `PNS_KICAD_IFACE`, whose commits are not captured (first run: routes landed on Alice's board but sent
+  no ops; static_cast of the plain interface then read garbage).
+- `ninja -t commands` link lines end with `&& :`: flags appended after them go to `:` (first spike
+  "measured" Asyncify at +0 bytes).
+- A click on a track inside a copper pour hit the zone (fill layer orders above the track): zones now
+  lose to any other item, as pcbnew's selection heuristics do. The active layer draws on top, so with
+  B.Cu active a back silkscreen text wins over an F.Cu track (as in pcbnew).
+- DRC after routing on a board with stale fills shows new clearance/shorting markers against the old
+  zone fills: the router lets tracks cross other nets' pours (the refill clears them). Increment 2.
+
 ## Findings / gotchas
 
 - No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,

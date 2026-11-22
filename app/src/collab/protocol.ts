@@ -53,6 +53,13 @@ export interface PresenceState {
   boxes?: [number, number, number, number][];
   /** A drag in progress: the dragged items' bounding box at the start and the offset so far, nm. */
   drag?: { kiids: string[]; bbox: [number, number, number, number]; dx: number; dy: number } | null;
+  /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */
+  route?: {
+    net: string;
+    layerName: string;
+    tracks: { layer: number; width: number; pts: number[] }[];
+    vias: { x: number; y: number; d: number }[];
+  } | null;
 }
 
 export interface DrcMarker {

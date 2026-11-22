@@ -78,7 +78,7 @@ std::string ViewerLayers( int aViewer );
 void ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible );
 
 /// Topmost visible item under the screen point, as JSON (or "null"):
-/// {"type","uuid","layer","layerName","net","netName","ref","top","topType","bbox":[x,y,w,h]}
+/// {"type","uuid","layer","layerName","net","netName","ref","top","topType","topClass","bbox":[x,y,w,h]}
 /// ("top" is the top-level item: the footprint of a pad or field, else the item).
 std::string ViewerHitTest( int aViewer, double aSx, double aSy );
 
@@ -99,6 +99,20 @@ void ViewerAfterCommit( int aBoardHandle );
 
 /// Show these top-level items (JSON array of KIIDs) as selected, as pcbnew's selection tool does.
 void ViewerSetSelection( int aViewer, const std::string& aKiidsJson );
+
+/// Grid (KiCad's GAL grid: what snapping and the router align to), nm: size, origin, whether
+/// positions snap to it, whether it is drawn.
+void ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double aOriginX, double aOriginY, bool aSnap,
+                    bool aVisible );
+
+/// JSON {"size":[x,y],"origin":[x,y],"snap","visible","activeLayer"}.
+std::string ViewerGrid( int aViewer );
+
+/// The active layer (pcbnew's SetActiveLayer for the canvas): drawn on top with what belongs to it.
+void ViewerSetActiveLayer( int aViewer, int aLayer );
+
+/// The viewer showing a board (0 if none).
+int ViewerOfBoard( int aBoardHandle );
 } // namespace KICADWEB
 
 #endif

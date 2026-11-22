@@ -9,6 +9,7 @@ import type { CoreClient } from "../client";
 import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
+import { MoveQueue, routePresence } from "./route";
 
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
@@ -20,12 +21,20 @@ const snap = (v: number) => Math.round(v / GRID) * GRID;
 export interface ToolCallbacks {
   onSelection?(kiids: string[], info: ItemInfo | null): void;
   onPick?(item: HitItem | null, highlightedNet: number): void;
+  onMessage?(text: string): void;
 }
+
+/** Items a drag moves with the router (KiCad's drag 45°), keeping their connections. */
+const ROUTER_DRAGGED = new Set(["PCB_TRACK", "PCB_ARC", "PCB_VIA"]);
 
 export class SelectMoveTool implements ToolHandler {
   selection: string[] = [];
   private hit: Promise<HitItem | null> = Promise.resolve(null);
+  private pressHit: HitItem | null = null;
   private pressWorld: Point = { x: 0, y: 0 };
+  private rdrag: { began: Promise<boolean>; moves: MoveQueue } | null = null;
+  /** Drag tracks and vias with the router (true) or move them like any item (false). */
+  routerDrag = true;
   private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number } | null = null;
   private lastPresence = 0;
   private readonly core: CoreClient;
@@ -42,7 +51,8 @@ export class SelectMoveTool implements ToolHandler {
 
   press(world: Point, css: Point): Promise<boolean> {
     this.pressWorld = world;
-    this.hit = this.view.hitTest(css.x, css.y);
+    this.pressHit = null;
+    this.hit = this.view.hitTest(css.x, css.y).then((h) => (this.pressHit = h));
     return this.hit.then((h) => !!h);
   }
 
@@ -65,6 +75,10 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   dragMove(world: Point) {
+    if (this.rdrag || (!this.drag && this.routerDrag && this.pressHit && ROUTER_DRAGGED.has(this.pressHit.topClass))) {
+      this.routerDragMove(world);
+      return;
+    }
     if (!this.drag) {
       // Set up synchronously so later moves don't start a second drag; the core drag begins once
       // the hit test is in. Offsets are totals from the press point, so early moves lose nothing.
@@ -98,7 +112,48 @@ export class SelectMoveTool implements ToolHandler {
     return true;
   }
 
+  /** Drag a track or via with KiCad's router: its neighbours follow (drag 45°). */
+  private routerDragMove(world: Point) {
+    if (!this.rdrag) {
+      const start = this.pressWorld;
+      let began: Promise<boolean> = Promise.resolve(false);
+      const moves = new MoveQueue(async (p) => {
+        if (!(await began)) return;
+        const r = await this.core.request("kicadweb.router.v1.DragMove", p);
+        const now = performance.now();
+        if (now - this.lastPresence > 30) {
+          this.lastPresence = now;
+          this.session.presence({ route: routePresence(r.state) });
+        }
+      });
+      began = this.session
+        .beginDrag(async () => {
+          const r = await this.core.request("kicadweb.router.v1.DragBegin", { x: start.x, y: start.y });
+          if (!r.ok) this.callbacks.onMessage?.(`Can't drag: ${r.error}`);
+          return { ok: r.ok, error: r.error };
+        })
+        .then((r) => r.ok);
+      this.rdrag = { began, moves };
+    }
+    this.rdrag.moves.push({ x: world.x, y: world.y });
+  }
+
   async dragEnd(world: Point) {
+    if (this.rdrag) {
+      const rd = this.rdrag;
+      this.rdrag = null;
+      rd.moves.clear();
+      await rd.moves.flush();
+      if (!(await rd.began)) return;
+      await this.session.endDrag(async () => {
+        const r = await this.core.request("kicadweb.router.v1.DragEnd", { x: world.x, y: world.y });
+        if (r.error) this.callbacks.onMessage?.(r.error);
+        return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
+      });
+      this.session.presence({ route: null });
+      await this.refresh();
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     this.dragMove(world);

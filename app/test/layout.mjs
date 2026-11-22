@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// M4 two-browser layout test: the PCB layout tools under collaboration, driven like a user (mouse
+// and keyboard) in two headless Chromium contexts, "Alice" and "Bob", against the document server.
+// Runs in the Playwright image on the build host; nothing opens on any screen. After every step
+// the boards of Alice, Bob and the server must be byte-identical (KiCad's formatter).
+//
+// Routing (KiCad's router in the core, app/src/collab/route.ts):
+//   - Alice routes an unrouted connection pad to pad with the route tool (X, clicks, pointer moves);
+//     Bob sees the route in progress (presence) and then the tracks
+//   - a route with a via (V) that changes layer, finished with a double click
+//   - a route in shove mode; a route abandoned with Escape (no change)
+//   - Bob moves a footprint while Alice routes (his op waits until her route is committed)
+//   - Alice drags a track with the router (drag 45°) in the select tool
+//   - Alice undoes the drag and a route (per-user undo)
+// Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
+//
+//   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
+//                   --out <dir> [--only route]
+import { spawn } from "node:child_process";
+import { mkdir, writeFile, copyFile } from "node:fs/promises";
+import { join, basename } from "node:path";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const board = opt("board");
+const port = Number(opt("port", "8766"));
+await mkdir(out, { recursive: true });
+
+const docDir = join(out, "doc");
+await mkdir(docDir, { recursive: true });
+const stem = basename(board, ".kicad_pcb");
+await copyFile(board, join(docDir, `${stem}.kicad_pcb`));
+await copyFile(board.replace(/\.kicad_pcb$/, ".kicad_pro"), join(docDir, `${stem}.kicad_pro`)).catch(() => {});
+
+const server = spawn(
+  process.execPath,
+  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
+    "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const check = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(check);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { board: stem, steps: [], timings: {} };
+const browser = await chromium.launch({ headless: true });
+result.browser = `chromium ${browser.version()}`;
+
+async function openClient(name) {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const logs = [];
+  page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+  await page.goto(`${base}/?doc=demo&name=${name}`);
+  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  return { name, page, logs };
+}
+
+const A = await openClient("Alice");
+const B = await openClient("Bob");
+
+const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
+const settle = async () => {
+  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+  const seq = (await ev(A, () => window.kicadweb.collab.serverHash())).seq;
+  for (const c of [A, B])
+    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+};
+async function converged(label) {
+  await settle();
+  const a = await ev(A, () => window.kicadweb.collab.boardHash());
+  const b = await ev(B, () => window.kicadweb.collab.boardHash());
+  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  return { label, converged: a === b && b === s.hash, seq: s.seq, hash: s.hash.slice(0, 16), alice: a.slice(0, 16), bob: b.slice(0, 16) };
+}
+const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
+const step = (s) => {
+  const ok = s.ok !== false && s.converged !== false;
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${s.note ? ` (${s.note})` : ""}${ok ? "" : " " + JSON.stringify(s).slice(0, 600)}`);
+};
+async function waitIn(c, fn, arg, timeout = 15000) {
+  const t = Date.now();
+  while (!(await c.page.evaluate(fn, arg))) {
+    if (Date.now() - t > timeout) throw new Error(`timed out in ${c.name} waiting for ${String(fn).slice(0, 120)}`);
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  return Date.now() - t;
+}
+const toClient = (c, x, y) => ev(c, ([x, y]) => window.kicadweb.collab.toClient(x, y), [x, y]);
+const count = (c, cls) => ev(c, (k) => window.kicadweb.collab.list(k).then((l) => l.length), cls);
+const ratsnest = (c) => ev(c, () => window.kicadweb.collab.ratsnest());
+const routing = (c) => ev(c, () => window.kicadweb.collab.route.routing);
+const peerRoute = (c) => ev(c, () => [...window.kicadweb.collab.session.peers.values()].map((p) => p.presence.route).find(Boolean) ?? null);
+
+/** Zoom Alice's and Bob's views onto a region (world nm) so pads are big enough to click. */
+async function zoomTo(c, x, y, mmAcross) {
+  await ev(c, async ([x, y, w]) => {
+    const st = document.getElementById("stage").getBoundingClientRect();
+    const nmPerPx = (w * 1e6) / st.width;
+    await window.kicadweb.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
+  }, [x, y, mmAcross]);
+  await c.page.waitForTimeout(150);
+}
+
+/** Route edge e with the mouse: click its start, move along, then click its end (or double click). */
+async function routeWithMouse(c, e, { via = false, finishWithDoubleClick = false, steps = 10, name } = {}) {
+  const from = await toClient(c, e.a[0], e.a[1]);
+  const to = await toClient(c, e.b[0], e.b[1]);
+  await c.page.mouse.move(from.x, from.y);
+  await c.page.mouse.click(from.x, from.y);
+  await waitIn(c, () => window.kicadweb.collab.route.routing, null, 5000).catch(() => {});
+  const started = await routing(c);
+  let presence = null;
+  for (let i = 1; i <= steps; i++) {
+    await c.page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+    await c.page.waitForTimeout(16);
+    if (via && i === Math.floor(steps / 2)) {
+      await c.page.keyboard.press("v");
+      await waitIn(c, () => window.kicadweb.collab.route.state?.placingVia, null, 5000).catch(() => {});
+      const m = await c.page.evaluate(() => window.kicadweb.collab.route.state?.placingVia);
+      await c.page.mouse.click(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+      result[`${name}-viaPlacing`] = m;
+    }
+    if (i === steps - 2) {
+      await c.page.waitForTimeout(120);
+      await shot(c, `${name}-routing`);
+      const other = c === A ? B : A;
+      await other.page.waitForTimeout(80);
+      presence = await peerRoute(other);
+      await shot(other, `${name}-routing`);
+    }
+  }
+  await c.page.waitForTimeout(60);
+  const t = Date.now();
+  if (finishWithDoubleClick) await c.page.mouse.dblclick(to.x, to.y);
+  else await c.page.mouse.click(to.x, to.y);
+  await waitIn(c, () => !window.kicadweb.collab.route.routing, null, 8000).catch(() => {});
+  if (await routing(c)) await c.page.keyboard.press("End");
+  await waitIn(c, () => !window.kicadweb.collab.route.routing, null, 8000);
+  return { started, presenceTracks: presence?.tracks?.length ?? 0, presenceNet: presence?.net, clickAt: t };
+}
+
+try {
+  // ---- choose connections to route: pad to pad, short, on the front copper, distinct nets
+  const edges = (await ratsnest(A))
+    .filter((e) => e.aType === "PAD" && e.bType === "PAD" && e.length > 1_200_000 && e.length < 8_000_000)
+    .sort((p, q) => p.length - q.length);
+  if (edges.length < 4) throw new Error(`need 4 pad-to-pad connections, have ${edges.length}`);
+  const unroutedStart = (await ratsnest(A)).length;
+  result.unroutedStart = unroutedStart;
+  const used = new Set();
+  const pick = () => {
+    const e = edges.find((x) => !used.has(x.aTop) && !used.has(x.bTop));
+    used.add(e.aTop);
+    used.add(e.bTop);
+    return e;
+  };
+  await shot(A, "r0-start");
+
+  // ---- R1: Alice routes a connection with the mouse; Bob sees it in progress, then the tracks
+  {
+    const e = pick();
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    await A.page.keyboard.press("x");
+    const tracksBefore = await count(B, "PCB_TRACK");
+    const r = await routeWithMouse(A, e, { name: "r1" });
+    const seenMs = await waitIn(B, (n) => window.kicadweb.collab.list("PCB_TRACK").then((l) => l.length > n), tracksBefore);
+    const pair = (x) => [x.aItem, x.bItem].sort().join();
+    const stillUnrouted = (await ratsnest(B)).some((x) => pair(x) === pair(e));
+    await shot(A, "r1-done");
+    await shot(B, "r1-done");
+    step({ name: "R1 Alice routes a connection with the mouse; Bob saw it in progress and then got the tracks",
+      ok: r.started && r.presenceTracks > 0 && !stillUnrouted, net: e.netName, presenceNet: r.presenceNet,
+      presenceTracks: r.presenceTracks, clickToBobMs: Date.now() - r.clickAt - 0, waitMs: seenMs, stillUnrouted,
+      ...(await converged("R1")) });
+  }
+
+  // ---- R2: a route with a via (V), finished with a double click
+  {
+    const e = pick();
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    const viasBefore = await count(B, "PCB_VIA");
+    const r = await routeWithMouse(A, e, { name: "r2", via: true, finishWithDoubleClick: true });
+    await waitIn(B, (n) => window.kicadweb.collab.list("PCB_VIA").then((l) => l.length > n), viasBefore);
+    await shot(A, "r2-done");
+    step({ name: "R2 a route with a via (V), finished with a double click", ok: r.started && result["r2-viaPlacing"] === true,
+      net: e.netName, vias: (await count(B, "PCB_VIA")) - viasBefore, ...(await converged("R2")) });
+  }
+
+  // ---- R3: shove mode, chosen in the panel
+  {
+    const e = pick();
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    await A.page.selectOption("#route-mode", "shove");
+    await waitIn(A, () => window.kicadweb.collab.route.state?.mode === "shove", null, 5000).catch(() => {});
+    const mode = await ev(A, () => window.kicadweb.collab.route.state?.mode);
+    const n0 = await count(B, "PCB_TRACK");
+    const r = await routeWithMouse(A, e, { name: "r3" });
+    await waitIn(B, (n) => window.kicadweb.collab.list("PCB_TRACK").then((l) => l.length !== n), n0);
+    step({ name: "R3 a route in shove mode", ok: r.started && mode === "shove", mode, ...(await converged("R3")) });
+    await A.page.selectOption("#route-mode", "walkaround");
+  }
+
+  // ---- R4: Escape abandons a route: nothing changes
+  {
+    const e = pick();
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    const before = await converged("before R4");
+    const from = await toClient(A, e.a[0], e.a[1]);
+    const to = await toClient(A, e.b[0], e.b[1]);
+    await A.page.mouse.move(from.x, from.y);
+    await A.page.mouse.click(from.x, from.y);
+    await A.page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
+    await A.page.keyboard.press("/");
+    await waitIn(A, () => window.kicadweb.collab.route.routing, null, 5000).catch(() => {});
+    const started = await routing(A);
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => !window.kicadweb.collab.route.routing, null, 5000);
+    const tool = await ev(A, () => document.getElementById("tool-route").getAttribute("aria-pressed"));
+    const after = await converged("R4");
+    step({ name: "R4 Escape abandons a route (no change), the route tool stays", ok: started && tool === "true" && after.hash === before.hash,
+      started, tool, ...after });
+  }
+
+  // ---- R5: Bob moves a footprint while Alice routes; his edit waits for her commit, both land
+  {
+    const e = pick();
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    const fps = await ev(B, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const other = fps.filter((f) => !f.locked && f.kiid !== e.aTop && f.kiid !== e.bTop).sort((p, q) => p.y - q.y)[0];
+    const from = await toClient(A, e.a[0], e.a[1]);
+    const to = await toClient(A, e.b[0], e.b[1]);
+    await A.page.mouse.move(from.x, from.y);
+    await A.page.mouse.click(from.x, from.y);
+    await waitIn(A, () => window.kicadweb.collab.route.routing, null, 5000).catch(() => {});
+    const startedR5 = await routing(A);
+    const startMessage = await ev(A, () => ({
+      route: document.getElementById("route-status").textContent,
+      status: document.getElementById("status").textContent,
+      tool: document.getElementById("tool-route").getAttribute("aria-pressed"),
+      log: window.kicadweb.collab.session.log.slice(-3),
+      timings: window.kicadweb.collab.route.timings.slice(-3),
+    }));
+    await A.page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
+    const moved = await ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 1_000_000, 0), [other.kiid]);
+    await A.page.waitForTimeout(300);
+    const heldAtAlice = await ev(A, (k) => window.kicadweb.collab.info(k).then((i) => i.x), other.kiid);
+    await A.page.mouse.move(to.x, to.y, { steps: 5 });
+    await A.page.mouse.click(to.x, to.y);
+    await waitIn(A, () => !window.kicadweb.collab.route.routing, null, 8000).catch(() => {});
+    if (await routing(A)) await A.page.keyboard.press("End");
+    await waitIn(A, () => !window.kicadweb.collab.route.routing, null, 8000);
+    const c = await converged("R5");
+    const final = await ev(A, (k) => window.kicadweb.collab.info(k).then((i) => i.x), other.kiid);
+    step({ name: "R5 Bob moves a footprint while Alice routes: held during her route, then both land",
+      ok: startedR5 && moved.ok && heldAtAlice === other.x && final === other.x + 1_000_000, startedR5, startMessage,
+      heldAtAlice, final, start: other.x, ...c });
+  }
+
+  // ---- R6: Alice drags a track with the router (select tool, drag 45°)
+  let draggedTrack = null;
+  {
+    await A.page.keyboard.press("Escape"); // back to the select tool
+    const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK")))
+      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 800_000)
+      .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
+    let done = false;
+    const misses = [];
+    // The active layer draws on top (as in pcbnew): make it the front copper, then the back
+    const candidates = [];
+    for (const key of ["PageUp", "PageDown"]) for (const t of tracks.slice(0, 30)) candidates.push({ key, t });
+    let activeKey = null;
+    for (const { key, t } of candidates) {
+      if (key !== activeKey) {
+        await A.page.keyboard.press(key);
+        await A.page.waitForTimeout(100);
+        activeKey = key;
+      }
+      const cx = t.bbox[0] + t.bbox[2] / 2, cy = t.bbox[1] + t.bbox[3] / 2;
+      await zoomTo(A, cx, cy, 12);
+      const p = await toClient(A, cx, cy);
+      const hit = await A.page.evaluate(async (p) => {
+        const st = document.getElementById("stage").getBoundingClientRect();
+        return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+      }, p);
+      if (!hit || hit.top !== t.kiid) {
+        if (misses.length < 4) misses.push({ track: t.kiid, bbox: t.bbox, p, hit });
+        continue;
+      }
+      await zoomTo(B, cx, cy, 12);
+      const before = await converged("before R6");
+      await A.page.mouse.move(p.x, p.y);
+      await A.page.mouse.down();
+      const horizontal = t.bbox[2] > t.bbox[3];
+      for (let i = 1; i <= 12; i++) await A.page.mouse.move(p.x + (horizontal ? 0 : i * 3), p.y + (horizontal ? i * 3 : 0));
+      await A.page.waitForTimeout(200);
+      await shot(A, "r6-dragging");
+      await shot(B, "r6-dragging");
+      await A.page.mouse.up();
+      await settle();
+      const after = await converged("R6");
+      draggedTrack = t.kiid;
+      const log = (await ev(A, () => window.kicadweb.collab.session.log)).slice(-2);
+      // The router re-creates the dragged segments (adds), a plain move would modify the track
+      const byRouter = log.some((l) => / add PCB_TRACK /.test(l));
+      step({ name: "R6 Alice drags a track with the router (drag 45°)", ok: after.hash !== before.hash && byRouter, track: t.kiid,
+        byRouter, ...after, log });
+      done = true;
+      break;
+    }
+    if (!done) step({ name: "R6 Alice drags a track with the router", ok: false, note: "no grabbable track", misses, tracks: tracks.length });
+  }
+
+  // ---- R7: Alice undoes the drag, then her last route (Ctrl+Z twice)
+  {
+    const beforeR6 = result.steps.find((s) => s.name.startsWith("R5"))?.hash;
+    await A.page.keyboard.press("Control+z");
+    const c1 = await converged("R7 undo drag");
+    await A.page.keyboard.press("Control+z");
+    const c2 = await converged("R7 undo route");
+    step({ name: "R7 Alice undoes the drag (board as before it), then a route", ok: !draggedTrack || c1.hash === beforeR6,
+      afterUndoDrag: c1.hash, expected: beforeR6, ...c2 });
+    await A.page.keyboard.press("Control+Shift+z");
+    step({ name: "R7 redo the route", ...(await converged("R7 redo")) });
+  }
+
+  result.unroutedEnd = (await ratsnest(A)).length;
+  const t = await ev(A, () => window.kicadweb.collab.route.timings);
+  const stats = (xs) => {
+    const s = [...xs].sort((p, q) => p - q);
+    return s.length ? { n: s.length, median: +s[Math.floor(s.length / 2)].toFixed(1), p90: +s[Math.floor(s.length * 0.9)].toFixed(1), max: +s[s.length - 1].toFixed(1) } : null;
+  };
+  for (const kind of [...new Set(t.map((x) => x.kind))]) result.timings[kind] = stats(t.filter((x) => x.kind === kind).map((x) => x.ms));
+  const lat = (await ev(B, () => window.kicadweb.collab.session.latencies)).filter((l) => l.kind === "peer");
+  result.timings.peerApplied = stats(lat.map((l) => l.ms));
+
+  step({ name: "final convergence", ...(await converged("final")) });
+
+  // ---- downloads: native (the server's canonical save) and for KiCad 10.0
+  const res = await fetch(`${base}/api/doc/demo/save`);
+  await writeFile(join(out, "final.kicad_pcb"), Buffer.from(await res.arrayBuffer()));
+  const v10 = await fetch(`${base}/api/boards/demo/download?format=kicad10&force=1`);
+  await writeFile(join(out, "download.kicad_pcb"), Buffer.from(await v10.arrayBuffer()));
+  result.download = { status: v10.status, seq: v10.headers.get("x-sharedcopper-seq") };
+  await shot(A, "r9-final");
+  await shot(B, "r9-final");
+} catch (e) {
+  result.error = String(e.stack || e);
+  console.error(result.error);
+  for (const c of [A, B]) await shot(c, "error").catch(() => {});
+}
+
+for (const c of [A, B]) {
+  result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
+  result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
+}
+result.serverLog = serverLog.join("").split("\n").slice(-20);
+result.ok = !result.error && result.steps.every((s) => s.ok);
+await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, timings: result.timings, steps: result.steps.map((s) => [s.name, s.ok]) }));
+await browser.close();
+server.kill("SIGTERM");
+process.exit(result.ok ? 0 : 1);

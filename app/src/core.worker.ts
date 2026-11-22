@@ -78,6 +78,24 @@ interface KiCadCore {
   editDelete(board: number, kiidsJson: string): string;
   editSetProps(board: number, kiid: string, valuesJson: string): string;
   itemInfo(board: number, kiid: string): string;
+  listRatsnest(board: number, limit: number): string;
+  viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
+  viewerSetActiveLayer(viewer: number, layer: number): void;
+  routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
+  routerMove(board: number, x: number, y: number, mods: number): string;
+  routerClick(board: number, x: number, y: number, mods: number): string;
+  routerFinish(board: number): string;
+  routerCancel(board: number): string;
+  routerUndoSegment(board: number): string;
+  routerSwitchLayer(board: number, layer: number): string;
+  routerPlaceVia(board: number, type: number): string;
+  routerFlipPosture(board: number): string;
+  routerConfigure(board: number, json: string): string;
+  routerInfo(board: number): string;
+  routerDragBegin(board: number, x: number, y: number, freeAngle: boolean, mods: number): string;
+  routerDragMove(board: number, x: number, y: number, mods: number): string;
+  routerDragEnd(board: number, x: number, y: number, mods: number): string;
+  routerDragCancel(board: number): string;
 }
 
 let core: KiCadCore | null = null;
@@ -318,6 +336,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.board.v1.Close"({ board: b }) {
     const c = need();
     c.editDragCancel(b);
+    c.routerCancel(b);
+    c.routerDragCancel(b);
     c.freeBoard(b); // frees its viewers too
     viewer = 0;
     if (gpu && canvasKey) delete gpu.canvases[canvasKey];
@@ -373,6 +393,68 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {
     return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };
+  },
+
+  "kicadweb.board.v1.Ratsnest"({ limit }) {
+    return { edges: JSON.parse(need().listRatsnest(needBoard(), limit ?? 0)) };
+  },
+
+  "kicadweb.viewer.v1.SetGrid"({ size, origin, snap, visible }) {
+    need().viewerSetGrid(needViewer(), size[0], size[1], origin[0], origin[1], snap, visible);
+    scheduleFrame(true);
+    return {};
+  },
+
+  "kicadweb.viewer.v1.SetActiveLayer"({ layer }) {
+    need().viewerSetActiveLayer(needViewer(), layer);
+    scheduleFrame(true);
+    return {};
+  },
+
+  "kicadweb.router.v1.Start"({ x, y, layer, mods }) {
+    return edit((c, b) => c.routerStart(b, x, y, layer, mods ?? 0));
+  },
+  "kicadweb.router.v1.Move"({ x, y, mods }) {
+    return edit((c, b) => c.routerMove(b, x, y, mods ?? 0));
+  },
+  "kicadweb.router.v1.Click"({ x, y, mods }) {
+    return edit((c, b) => c.routerClick(b, x, y, mods ?? 0));
+  },
+  "kicadweb.router.v1.Finish"() {
+    return edit((c, b) => c.routerFinish(b));
+  },
+  "kicadweb.router.v1.Cancel"() {
+    return edit((c, b) => c.routerCancel(b));
+  },
+  "kicadweb.router.v1.UndoSegment"() {
+    return edit((c, b) => c.routerUndoSegment(b));
+  },
+  "kicadweb.router.v1.SwitchLayer"({ layer }) {
+    return edit((c, b) => c.routerSwitchLayer(b, layer));
+  },
+  "kicadweb.router.v1.PlaceVia"({ type }) {
+    return edit((c, b) => c.routerPlaceVia(b, type));
+  },
+  "kicadweb.router.v1.FlipPosture"() {
+    return edit((c, b) => c.routerFlipPosture(b));
+  },
+  "kicadweb.router.v1.Configure"(cfg) {
+    return edit((c, b) => c.routerConfigure(b, JSON.stringify(cfg)));
+  },
+  "kicadweb.router.v1.Info"() {
+    return edit((c, b) => c.routerInfo(b));
+  },
+  "kicadweb.router.v1.DragBegin"({ x, y, mods, freeAngle }) {
+    return edit((c, b) => c.routerDragBegin(b, x, y, !!freeAngle, mods ?? 0));
+  },
+  "kicadweb.router.v1.DragMove"({ x, y, mods }) {
+    return edit((c, b) => c.routerDragMove(b, x, y, mods ?? 0));
+  },
+  "kicadweb.router.v1.DragEnd"({ x, y, mods }) {
+    return edit((c, b) => c.routerDragEnd(b, x, y, mods ?? 0));
+  },
+  "kicadweb.router.v1.DragCancel"() {
+    return edit((c, b) => c.routerDragCancel(b));
   },
 
   "kicadweb.viewer.v1.SetSelection"({ kiids }) {

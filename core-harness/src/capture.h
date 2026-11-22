@@ -1,0 +1,33 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: the capturing commit (collab.cpp) for KiCad code that creates and pushes its own
+ * commits, such as the router's interface (router.cpp).
+ */
+
+#ifndef KICADWEB_CAPTURE_H
+#define KICADWEB_CAPTURE_H
+
+#include <memory>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+class BOARD_COMMIT;
+class BOARD_ITEM;
+class TOOL_MANAGER;
+
+namespace KICADWEB
+{
+/// A BOARD_COMMIT (board editor, no frame) whose Push() captures ops, as the edit API's commits
+/// do: each push appends its ops (a JSON array, one op group) to @a aGroups and the items it
+/// removed, which nothing owns after a frameless push, to @a aOrphans for the caller to free.
+std::unique_ptr<BOARD_COMMIT> MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector<nlohmann::json>* aGroups,
+                                                 std::vector<BOARD_ITEM*>* aOrphans );
+
+/// Merge op groups captured in order (several commits of one interaction) into one group: per
+/// KIID, add then remove cancels, the first before-state and the last after-state win.
+nlohmann::json MergeOpGroups( int aBoard, const std::vector<nlohmann::json>& aGroups );
+} // namespace KICADWEB
+
+#endif

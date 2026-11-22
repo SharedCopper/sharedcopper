@@ -98,10 +98,23 @@ inverse goes through the server like any edit (it can be rejected or merged).
 
 ## Presence (ephemeral)
 
-`{ cursor: {x, y} nm, selection: kiids, boxes: [x, y, w, h][], drag: { kiids, bbox, dx, dy } | null }`,
+`{ cursor: {x, y} nm, selection: kiids, boxes: [x, y, w, h][], drag: { kiids, bbox, dx, dy } | null,
+route: { net, layerName, tracks: [{layer, width, pts}], vias: [{x, y, d}] } | null }`,
 relayed to the other clients, never journaled, sent at most every 30 ms. A remote drag shows as a
-dashed box where the items will land (the items themselves move only on commit). Joiners get the
+dashed box where the items will land (the items themselves move only on commit). A route in progress
+(M4: KiCad's router in the sender's core) sends the router's preview, the head and every track it
+shoved, which the others draw in the sender's colour until the route is committed. Joiners get the
 current presence in `welcome`.
+
+## Interactive tools (M4)
+
+Routing and router drags run in the sender's core like a drag: the client holds incoming server
+groups while the route is in progress (so the router's world doesn't change under it) and applies
+them after the route's commit. The router commits once per route (KiCad's `ROUTER::CommitRouting`),
+through a capturing commit, so a route is one op group: adds of the new tracks and vias, and
+removes/modifies of what it shoved or replaced. A drag 45° re-creates the dragged segments (new KIIDs),
+as pcbnew does. The router's world is resynced from the board before the next route whenever anything
+else changed the board (a board listener). Undo of a route is the inverse group, as for any edit.
 
 ## Jobs
 
