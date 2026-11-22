@@ -105,12 +105,36 @@ Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP
        no frame-time comparison yet. Next: work items 1–5 in the design, starting with the
        `RENDER_THREAD::RunOnce` refactor decision (placement A vs B; recommend A).
 
-### M2: two-browser live editing  ← current
+### M2: two-browser live editing  — done 2026-11-21 7:30 PM PST (2026-11-22 03:30Z)
 Server (same core, native or WASM) with sequenced op log on COMMIT/KIID; move/delete/property
 edits; presence cursors; per-user undo; first remote job (full DRC on the server's native core,
 results tagged with doc seq and shared with all collaborators).
 
-### M3: WebGPU renderer
+Demo: two headless browsers open one real board through the server; A drags a footprint,
+deletes a track, edits a reference/value; B sees each within ~100 ms of commit; cursors both
+ways; per-user undo; "Run DRC on server" job pinned to a seq, markers for both (stale if the
+doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2-results.md`.
+
+1. [x] Probe: Bun runs the wasm core → **no** (hangs; see M2 findings). Server runs on Node 22+
+       (type stripping), Bun manages packages. Recorded in the design doc.
+2. [x] Core: `CAPTURE_COMMIT` (before-states at Stage, after-states after Push, changed property
+       names + a completeness check via `KICAD_DIFF`); `CollabApply` through a plain BOARD_COMMIT
+       (`SKIP_UNDO|SKIP_TEARDROPS`, no frame) following the API handlers (`41ebf8c`)
+3. [x] Fidelity check: protobuf kept as the payload after patch 0022 (52,081/52,136 corpus items
+       round-trip identically; rest in ISSUES.md)
+4. [x] Core edit API: drag session, delete, set props, state-of, item info/list, selection
+       flags; viewer follows commits through the session's tool manager
+5. [x] Server (`server/`): sessions, seq, validation, journal (+`--resume`, save at any seq),
+       broadcast, presence, canonical saves (patch 0023), DRC job on a worker thread (`d7135d6`)
+6. [x] Client: CollabSession (optimistic, rebase, reject rollback, per-user undo/redo), tool,
+       overlay, panel
+7. [x] Two-client Playwright scenario on sentinel (`scripts/collab-test.sh`): all steps and six
+       conflict cases pass, byte-identical saves, kicad-cli re-save identical
+8. [x] Docs: `docs/build/m2-results.md`, `docs/design/collab-protocol.md`, READMEs, 2 images
+9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
+       track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
+
+### M3: WebGPU renderer  ← next
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
 
 ## Findings / gotchas
@@ -320,6 +344,37 @@ Errors hit and what fixed them (in order):
 - naga 30.0.2 rejects combined image samplers in SPIR-V (`invalid id %14`); naga-cli 27.0.3 does
   not exist on crates.io (build error), 30.0.2 is current.
 
+### M2 findings (2026-11-21 evening, sentinel)
+
+- **Bun can't host the core** (deviation from "server on Bun"): `bun server/test/bun-probe.mjs`
+  printed nothing and hung until `timeout` killed it (exit 124): Emscripten's pthread pool is built
+  on `worker_threads` and its workers never report loaded under Bun 1.4.4. Patching the glue to use
+  Bun's Web Worker instead: `TypeError: worker.on is not a function`. Third probe (wrapping the
+  module's Worker): `TypeError: Attempted to assign to readonly property`. Stopped there. The
+  server is TypeScript run by **Node 22+ with type stripping** (no build step), Bun stays the
+  package manager (`server/bun.lock`). Same module under Node: load 93 ms, DRC 219 ms.
+- **Loading a second board unloaded the first one's project** → `RuntimeError: null function or
+  function signature mismatch` in `BOARD::IsLayerVisible` (via `FOOTPRINT::GetBoundingBox` in
+  `BOARD_COMMIT::propagateDamage`): `SETTINGS_MANAGER::LoadProject(path, true)` unloads the active
+  project ("No MDI yet"). The harness now makes only the first project active. Symbolised with
+  the `.symbols` map (`--emit-symbol-map`).
+- **Protobuf round trip** (scripts/collab/smoke.sh, per item: KiCad s-expression before vs after
+  Serialize→Deserialize): first run 50,728/52,136 identical; the big loss was **text angles**
+  (`PCB_TEXT::Deserialize` set the EDA_TEXT attributes but not the library-frame angle that
+  `GetTextAngle()` reports: board text came back at 0°, footprint fields at the footprint's
+  orientation) and zone lock state. Patch 0022 fixes both → 52,081/52,136. Rest in ISSUES.md.
+- **Save is not a fixed point after edits** (stock KiCad too): tracks are written sorted by
+  in-memory net code, but a reload numbers nets by first appearance. After Alice deleted a
+  footprint, `kicad-cli pcb upgrade` on the server's save moved 32 segments (`17881,18008d17880` /
+  `18430a18303,18430`). Patch 0023 adds opt-in `CTL_TRACKS_IN_RELOAD_ORDER`; every collaborating
+  copy saves with it (`collabSave`), ordinary saves (M0 parity) unchanged.
+- `BOARD_COMMIT(TOOL_MANAGER*, true, false)` (as the API) is needed for ratsnest updates; the plain
+  `BOARD_COMMIT(TOOL_MANAGER*)` without a frame is not a board-editor commit and skips them.
+  Removed items are never freed by a frameless Push (no undo list owns them): the capture frees them.
+- Core-level smoke (3 copies of pic_programmer): footprint move capture: props `[Position X,
+  Position Y]`, complete; drag end 66 ms (includes connectivity), server apply 5 ms, peer apply
+  3.5 ms; every scenario converged.
+
 ## Progress log
 
 - [x] Repo initialised, research + report committed
@@ -335,7 +390,10 @@ Errors hit and what fixed them (in order):
 - [x] M1 core viewer + patch 0021 (`ec7168f`)
 - [x] M1 web app, browser test, kicad-cli comparison, interaction, timings (`9b51041`)
 - [x] M1 results doc, WebGPU design + shader spike (this round)
-- [ ] M1 WebGPU device (design work items 1–5)
+- [ ] M1 WebGPU device (design work items 1–5) → M3
+- [x] M2 core collaboration layer + patch 0022 (`41ebf8c`), patch 0023 (`95bd117`), server +
+      client + two-browser test (`d7135d6`), save-at-seq + docs (this round). e2e green 4/4 runs,
+      kicad-cli re-save identical, peer latency median 6–8 ms / max ~100 ms
 
 ## Open questions for the user
 

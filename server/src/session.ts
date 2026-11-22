@@ -57,6 +57,11 @@ export class DocSession {
   /** Per KIID: which client changed it at which seq (for the concurrency test). */
   private readonly history = new Map<string, { seq: number; clientId: string }[]>();
   private readonly journalPath: string | null;
+  /** The board as saved right after loading (seq 0) and every accepted group since: any past seq
+   *  can be rebuilt from them (save(seq)). Loading a save is deterministic (every item has a KIID);
+   *  loading the original file may not be (items without UUIDs get random ones). */
+  private readonly base: Uint8Array;
+  private readonly entries: JournalEntry[] = [];
   private readonly jobs: JobRunner;
   lastDrc: DrcResult | undefined;
   readonly stats = { groups: 0, rejected: 0, merged: 0, applyMs: [] as number[] };
@@ -69,6 +74,7 @@ export class DocSession {
     this.pro = existsSync(proPath) ? readFileSync(proPath) : null;
     this.name = basename(opts.pcbPath).replace(/\.kicad_pcb$/, "");
     this.board = this.core.loadBoardNamed(readFileSync(opts.pcbPath), this.pro, this.name);
+    this.base = this.core.collabSave(this.board);
 
     this.journalPath = opts.journalDir ? join(opts.journalDir, `${this.id}.jsonl`) : null;
     if (this.journalPath) {
@@ -87,11 +93,13 @@ export class DocSession {
       const e = JSON.parse(line) as JournalEntry | { restart: number };
       if (!("seq" in e)) {
         this.seq = 0; // a restart without --resume began a new history
+        this.entries.length = 0;
         continue;
       }
       const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
       if (!r.ok) throw new Error(`journal replay failed at seq ${e.seq}: ${r.error}`);
       this.seq = e.seq;
+      this.entries.push(e);
       for (const op of e.ops) this.noteHistory(op.kiid, e.seq, e.clientId);
     }
   }
@@ -148,8 +156,10 @@ export class DocSession {
       }
       case "job":
         return void this.runJob(c, msg.jid);
-      case "save":
-        return this.send(c, { t: "saved", rid: msg.rid, seq: this.seq, data: b64(this.core.collabSave(this.board)) });
+      case "save": {
+        const { seq, data } = this.save(msg.seq ?? this.seq);
+        return this.send(c, { t: "saved", rid: msg.rid, seq, data: b64(data) });
+      }
       case "ping":
         return this.send(c, { t: "pong", rid: msg.rid, sentAt: msg.sentAt, seq: this.seq });
       default:
@@ -195,10 +205,9 @@ export class DocSession {
     const seq = ++this.seq;
     const canonical: CanonicalOp[] = (r.ops ?? []).map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
     for (const o of canonical) this.noteHistory(o.kiid, seq, c.peer.clientId);
-    if (this.journalPath) {
-      const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
-      appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
-    }
+    const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
+    this.entries.push(entry);
+    if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
     const applyMs = performance.now() - t0;
     this.stats.groups++;
     this.stats.merged += planned.merged.length;
@@ -230,9 +239,22 @@ export class DocSession {
     }
   }
 
-  /** The board as KiCad's formatter writes it now. */
-  save(): { seq: number; data: Uint8Array } {
-    return { seq: this.seq, data: this.core.collabSave(this.board) };
+  /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */
+  save(seq = this.seq): { seq: number; data: Uint8Array } {
+    if (seq === this.seq) return { seq, data: this.core.collabSave(this.board) };
+    if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
+    // Rebuild: the seq-0 save plus the groups up to seq, on a scratch copy
+    const h = this.core.loadBoardNamed(this.base, this.pro, `${this.name}-at-${seq}`);
+    try {
+      for (const e of this.entries) {
+        if (e.seq > seq) break;
+        const r = JSON.parse(this.core.collabApply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+        if (!r.ok) throw new Error(`replay failed at seq ${e.seq}: ${r.error}`);
+      }
+      return { seq, data: this.core.collabSave(h) };
+    } finally {
+      this.core.freeBoard(h);
+    }
   }
 
   info() {

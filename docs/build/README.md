@@ -49,6 +49,22 @@ WebGPU spike (design: [webgpu-rhi.md](../design/webgpu-rhi.md)): `scripts/webgpu
 (RHI SPIR-V to WGSL with naga), `wgsl-split-spike.sh` (after splitting combined samplers),
 `wgsl-browser.mjs` (compile the WGSL in headless Chromium), `probe.sh` (WebGPU in the test browser).
 
+Live collaboration (results: [m2-results.md](m2-results.md), design:
+[collab-protocol.md](../design/collab-protocol.md)):
+
+```bash
+bash scripts/collab/smoke.sh           # core-level: 3 copies of a board as server + 2 clients, all op
+                                       # kinds and conflicts, saves compared; protobuf round-trip
+                                       # fidelity report on the corpus
+bash scripts/collab-test.sh            # server + two headless Chromium clients: demo, conflicts,
+                                       # convergence, latency, kicad-cli re-save of the final board
+```
+
+Run the server yourself (Node 22+, after `scripts/app-assets.sh` or with `--core`/`--fonts`):
+`cd server && bun install && node src/main.ts --core <dir with kicad-web-core.mjs> --fonts <dir>
+--app ../app/dist --doc demo=<board.kicad_pcb> [--journal <dir> [--resume]]`, then open
+`http://127.0.0.1:8080/?doc=demo&name=Alice` in two browsers.
+
 Determinism investigation helpers (each says what it does at the top): `compare/fill-trace.sh`
 (per-stage zone fill fingerprints, native vs wasm), `compare/libm-test.sh` and
 `native/musl-math.sh` (Emscripten's libm preloaded into the native build),
@@ -80,7 +96,9 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `web/include/` | Stub headers those overrides point at |
 | `web/kiplatform/` | Browser/Node implementation of KiCad's kiplatform layer (GPL, KiCad-derived) |
 | `web/stubs/` | C stand-ins for libcurl, libgit2, nng, GLU and the Fontconfig calls nanosvg makes (built into the sysroot), and `pcbnew_headless_stubs.cpp` for editor-only symbols |
-| `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), headless test (`test/run.mjs`) |
+| `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), headless tests (`test/run.mjs`, `test/collab.mjs`) |
+| `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
+| `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `viewer-smoke.mjs`) and size report |
 | `scripts/native/`, `scripts/build-native.sh` | Native oracle (`kicad-cli`) and native harness builds in the Ubuntu image |

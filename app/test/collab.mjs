@@ -373,6 +373,15 @@ try {
   };
   result.server = await (await fetch(`${base}/api/doc/demo/info`)).json();
 
+  // ---- the server can rebuild any past seq: the board at the demo checkpoint must hash as it did then
+  {
+    const demo = result.steps.find((s) => s.label === "demo");
+    const r = await fetch(`${base}/api/doc/demo/save?seq=${demo.seq}`);
+    const { createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(Buffer.from(await r.arrayBuffer())).digest("hex").slice(0, 16);
+    step({ name: `server rebuilds the board at seq ${demo.seq}`, ok: hash === demo.server, hash, expected: demo.server });
+  }
+
   // ---- the final board as the server saves it, for the kicad-cli check
   const res = await fetch(`${base}/api/doc/demo/save`);
   await writeFile(join(out, "final.kicad_pcb"), Buffer.from(await res.arrayBuffer()));

@@ -29,7 +29,7 @@ edit of its footprint (as KiCad's own undo stack treats it).
 ```
 
 - **Payload**: the item's KiCad IPC-API protobuf (the `SERIALIZABLE` path). It round-trips
-  46,100 of 46,182 items of the 10-board corpus byte-identically in KiCad's own file format
+  52,081 of 52,136 items of the 10-board corpus byte-identically in KiCad's own file format
   after KiCad patch 0022; the rest are listed in `ISSUES.md` (rectangle corner order in rotated
   footprints, footprint-internal groups/constraints/dimensions, board-level groups which the
   prototype refuses).

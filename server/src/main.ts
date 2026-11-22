@@ -8,7 +8,8 @@
 //   node server/src/main.ts --core <dir> [--fonts <dir>] [--app <dist dir>] [--port 8080]
 //        [--journal <dir>] [--resume] --doc <id>=<board.kicad_pcb> [--doc ...]
 //
-// HTTP: GET /api/docs, GET /api/doc/<id>/save (the board at the current seq; X-KiCadWeb-Seq header),
+// HTTP: GET /api/docs, GET /api/doc/<id>/save[?seq=N] (the board now, or rebuilt at an earlier seq;
+// X-KiCadWeb-Seq header),
 // GET /api/doc/<id>/info. Runs on Node 22+ (type stripping); see docs/design/collab-protocol.md for
 // why not Bun.
 
@@ -86,7 +87,14 @@ function route(req: IncomingMessage, res: ServerResponse) {
     if (!doc) return json(res, 404, { error: "no such document" });
     if (parts[3] === "info") return json(res, 200, doc.info());
     if (parts[3] === "save") {
-      const { seq, data } = doc.save();
+      const at = new URL(req.url ?? "/", "http://x").searchParams.get("seq");
+      let saved: { seq: number; data: Uint8Array };
+      try {
+        saved = doc.save(at === null ? undefined : Number(at));
+      } catch (e) {
+        return json(res, 400, { error: String(e) });
+      }
+      const { seq, data } = saved;
       res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "X-KiCadWeb-Seq": String(seq) });
       return res.end(data);
     }

@@ -83,7 +83,8 @@ export type ClientMessage =
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
   | ({ t: "presence" } & PresenceState)
   | { t: "job"; jid: string; kind: "drc" }
-  | { t: "save"; rid: string }
+  /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
+  | { t: "save"; rid: string; seq?: number }
   | { t: "ping"; rid: string; sentAt: number };
 
 // ---- server -> client

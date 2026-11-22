@@ -21,7 +21,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 ## Protobuf round trip: a few footprint details don't survive (collaboration ops)
 
-- **What:** M2 ops carry items as KiCad's IPC-API protobuf. After patch 0022, 46,100 of 46,182
+- **What:** M2 ops carry items as KiCad's IPC-API protobuf. After patch 0022, 52,081 of 52,136
   corpus items round-trip identically in KiCad's file format. The rest:
   - `fp_rect` start/end come back swapped in footprints rotated by 90/180/270° (40 footprints;
     same geometry): `PCB_SHAPE` serializes the board-frame rectangle, which KiCad normalises to
