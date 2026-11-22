@@ -14,7 +14,6 @@
 #include <board_loader.h>
 #include <board_tables/generated_table_refresh.h>
 #include <build_version.h>
-#include <cli_progress_reporter.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
@@ -152,8 +151,10 @@ void fillAllZones( SESSION& aSession )
     if( !tools->FindTool( ZONE_FILLER_TOOL_NAME ) )
         tools->RegisterTool( new ZONE_FILLER_TOOL );
 
-    tools->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, &CLI_PROGRESS_REPORTER::GetInstance(),
-                                                      true );
+    // kicad-cli runs jobs through KIWAY::ProcessJob() with no progress reporter, and a reporter
+    // changes behaviour: CLI_PROGRESS_REPORTER::KeepRefreshing() returns false, which the zone
+    // filler and the DRC cache generator treat as "cancelled".
+    tools->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true );
 }
 
 } // namespace
@@ -304,7 +305,7 @@ std::string KICADWEB::RunDrc( int aHandle, bool aRefillZones, const wxString& aJ
 
     auto testStart = CLOCK::now();
 
-    drcEngine->SetProgressReporter( &CLI_PROGRESS_REPORTER::GetInstance() );
+    drcEngine->SetProgressReporter( nullptr );     // as kicad-cli; see fillAllZones()
     drcEngine->SetViolationHandler(
             [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
                  const std::function<void( PCB_MARKER* )>& aPathGenerator )

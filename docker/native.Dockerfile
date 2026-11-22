@@ -20,4 +20,5 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
       libfreetype-dev libharfbuzz-dev libfontconfig-dev \
       fonts-noto-core \
       glslang-tools spirv-tools \
+      lld \
  && rm -rf /var/lib/apt/lists/*

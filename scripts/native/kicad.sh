@@ -27,14 +27,18 @@ case ${1:-} in
       cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$N/oracle-install"
     ninja -C "$b" -j "$JOBS"
     ninja -C "$b" install >/dev/null
-    "$N/oracle-install/bin/kicad-cli" version ;;
+    LD_LIBRARY_PATH="$N/oracle-install/lib" "$N/oracle-install/bin/kicad-cli" version ;;
   harness)
     src=$BUILD/src/kicad
     b=$N/core
-    want=$(cat "$ROOT/core-harness/CMakeLists.txt" | sha256sum | cut -c1-16)
+    want=$( { sed -n '/^  harness)/,/^  \*)/p' "$0"; cat "$ROOT/core-harness/CMakeLists.txt"; } | sha256sum | cut -c1-16)
     if [ ! -f "$b/build.ninja" ] || [ "$(cat "$b/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
+      # Function/data sections let the linker drop the editor code that whole-linked generators
+      # drag in (see core-harness/CMakeLists.txt); wasm objects have that granularity anyway.
       cmake -S "$src" -B "$b" "${common_flags[@]}" -DKICAD_WEB_CORE=ON \
-        -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness"
+        -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness" \
+        -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
+        -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections"
       echo "$want" >"$b/.kicadweb-configure"
     fi
     ninja -C "$b" -j "$JOBS" core-harness ;;

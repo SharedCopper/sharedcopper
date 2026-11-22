@@ -54,6 +54,22 @@ endif()
 add_executable( core-harness src/cli_main.cpp )
 target_link_libraries( core-harness PRIVATE core_harness_common pcbnew_core_registrars )
 
+if( NOT EMSCRIPTEN )
+    # Link natively with lld too: it resolves archives the same way as wasm-ld (lazily, in any
+    # order), so the native and wasm programs pull the same objects. (GNU ld's single pass would
+    # also need the circular KiCad libraries grouped.)
+    #
+    # Whole-linked generators reference editor helpers (e.g. ViaSnapRange() in drawing_tool.cpp),
+    # which drag editor-only code into the link. wasm-ld reports undefined symbols only in code
+    # that is live after garbage collection, and reports none; ELF lld reports them in every
+    # extracted object. So the wasm link is the strict check (zero undefined), and natively the
+    # unreachable editor references are left unresolved. --why-extract records why each archive
+    # member was pulled.
+    target_link_options( core-harness PRIVATE -fuse-ld=lld -Wl,--gc-sections
+                         -Wl,--unresolved-symbols=ignore-in-object-files
+                         -Wl,--why-extract=why-extract.txt )
+endif()
+
 if( EMSCRIPTEN )
     # wx's WebAssembly port calls JavaScript helpers from EM_ASM blocks; they ship as pre-js files.
     find_file( KICADWEB_WX_JS wx.js PATH_SUFFIXES share/wx-wasm REQUIRED )

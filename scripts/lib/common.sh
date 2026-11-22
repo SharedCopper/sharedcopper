@@ -56,6 +56,7 @@ in_image() {
     -e CCACHE_DIR="$CACHE/ccache" -e CCACHE_MAXSIZE=30G \
     -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
     -e EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" \
+    ${DOCKER_EXTRA_ARGS:-} \
     "$tag" nice -n 10 "$@"
 }
 
