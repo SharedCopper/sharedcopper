@@ -313,8 +313,18 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
          harness, broken since M1: `4c6fd08`), collab smoke, M2 two-browser test (same final hash
          `643ddc747e0702e8`), M1 app test 10/10 boards
    - [x] docs (`docs/build/m4-results.md`, collab protocol, README, deploy, build README)
-   - [ ] push, CI image smoke
-2. [ ] Zones: draw outline (45°/free), properties, corner edit, refill local + server job
+   - [x] pushed `ee29050` (rebased onto M3; my KiCad patch renumbered 0025 → 0028), CI run
+         [45002226596](https://github.com/cinderblock/SharedCopper/actions/runs/45002226596)
+2. [x] Zones: draw outline (45°/free), properties, corner edit, refill local + server job
+   - [x] core `zones.{h,cpp}`: `POLYGON_GEOM_MANAGER` drawing, `ZONE_SETTINGS`, outline edit, `ZONE_FILLER`
+         fills as capturing commits (fills travel in the zone protobuf); `listNets`; `ListItems("ZONE")`
+   - [x] server: fill job (`runFillJob`: worker fills a snapshot, applied as a server op group if the
+         seq is unchanged, else rerun)
+   - [x] app: zone tool (Z), zone panel (new-zone settings / selected zone), corner handles in the
+         select tool, Fill all (B) / Unfill (Ctrl+B) / Fill on server, outline presence
+   - [x] tests: `scripts/zones/smoke.sh`, layout test Z1–Z5 (green, KiCad 10.0.8 round trip clean)
+   - [x] regression (2026-11-22 1:00 AM PST (09:00Z)): zones/router/collab smoke, M2 test (same hash),
+         M1 app test 10/10, M0 as before; committed and pushed
 3. [ ] Footprints from KiCad's libraries (pinned release, lazy per-library fetch, chooser, update)
 4. [ ] Basics: grid, rotate/flip, box select, copy/paste, track/via properties, undo/redo, shortcuts
 

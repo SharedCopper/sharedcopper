@@ -18,6 +18,7 @@
         <span class="tool-group" role="group" aria-label="Tool">
           <button id="tool-select" type="button" aria-pressed="true" title="Select and move (Esc)">Select</button>
           <button id="tool-route" type="button" aria-pressed="false" title="Route tracks with KiCad's router (X)">Route</button>
+          <button id="tool-zone" type="button" aria-pressed="false" title="Draw a filled zone (Z)">Zone</button>
         </span>
         <button id="undo" type="button" disabled title="Undo your last edit (Ctrl+Z)">Undo</button>
         <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -66,6 +67,42 @@
               </select>
             </label>
             <label>Grid <select id="grid" title="Grid the router snaps to"></select></label>
+          </div>
+          <div id="zone-panel" class="route-panel">
+            <h2>Zones</h2>
+            <div id="zone-status" class="collab-line"></div>
+            <div class="zone-buttons">
+              <button id="zone-fill" type="button" title="Fill all zones here; everyone gets the fills (B)">Fill all</button>
+              <button id="zone-unfill" type="button" title="Unfill all zones (Ctrl+B)">Unfill</button>
+              <button id="zone-fill-server" type="button" title="Fill all zones as a job on the server">Fill on server</button>
+            </div>
+            <div id="zone-job" class="collab-line"></div>
+            <h3 id="zone-title">New zone</h3>
+            <form id="zone-form" class="zone-form">
+              <label>Net <select name="net"></select></label>
+              <label>Layer <select name="layer"></select></label>
+              <label>Priority <input name="priority" type="number" min="0" step="1" /></label>
+              <label>Clearance <input name="clearance" type="number" min="0" step="0.01" title="mm" /></label>
+              <label>Min width <input name="minWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
+              <label>Pads
+                <select name="padConnection">
+                  <option value="thermal">Thermal reliefs</option>
+                  <option value="solid">Solid</option>
+                  <option value="pth">Thermal reliefs for PTH</option>
+                  <option value="none">None</option>
+                  <option value="inherited">Inherited</option>
+                </select>
+              </label>
+              <label>Relief gap <input name="thermalGap" type="number" min="0" step="0.01" title="mm" /></label>
+              <label>Spoke width <input name="thermalSpokeWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
+              <label>Fill
+                <select name="fillMode">
+                  <option value="solid">Solid</option>
+                  <option value="hatch">Hatched</option>
+                </select>
+              </label>
+              <label>Name <input name="name" type="text" spellcheck="false" /></label>
+            </form>
           </div>
           <h2>DRC (server job)</h2>
           <div id="drc-summary" class="collab-line">Not run yet</div>

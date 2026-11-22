@@ -226,6 +226,50 @@ export interface RouterPoint {
   mods?: number;
 }
 
+/** KiCad zone settings (core-harness/src/zones.h), nm. */
+export interface ZoneSettings {
+  net?: string;
+  netCode?: number;
+  layers?: number[];
+  name?: string;
+  priority?: number;
+  clearance?: number;
+  minWidth?: number;
+  padConnection?: "thermal" | "solid" | "none" | "pth" | "inherited";
+  thermalGap?: number;
+  thermalSpokeWidth?: number;
+  fillMode?: "solid" | "hatch";
+  islandRemoval?: "always" | "never" | "area";
+  minIslandArea?: number;
+  ruleArea?: boolean;
+}
+
+export type Pt = [number, number];
+
+export interface ZoneInfo {
+  kiid: string;
+  settings: ZoneSettings;
+  filled: boolean;
+  outline: Pt[];
+  holes: Pt[][];
+  outlines: number;
+}
+
+/** The zone outline being drawn: locked corners, the leader to the pointer, the closing line. */
+export interface ZoneDrawState {
+  ok: boolean;
+  error?: string;
+  warning?: string;
+  drawing: boolean;
+  points?: Pt[];
+  leader?: Pt[];
+  loop?: Pt[];
+  mode?: "45" | "free";
+  /** Set when the zone was created: the ops (the zone, filled), and its KIID. */
+  ops?: CapturedOp[];
+  kiid?: string;
+}
+
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
@@ -305,6 +349,21 @@ export interface Requests {
   "kicadweb.router.v1.DragMove": [RouterPoint, RouterResult];
   "kicadweb.router.v1.DragEnd": [RouterPoint, RouterResult];
   "kicadweb.router.v1.DragCancel": [Record<string, never>, RouterResult];
+
+  /** Zones (core-harness/src/zones.h). */
+  "kicadweb.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
+  "kicadweb.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
+  "kicadweb.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
+  "kicadweb.zone.v1.DrawBegin": [{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
+  "kicadweb.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
+  "kicadweb.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
+  "kicadweb.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];
+  "kicadweb.zone.v1.DrawFinish": [Record<string, never>, ZoneDrawState];
+  "kicadweb.zone.v1.DrawCancel": [Record<string, never>, ZoneDrawState];
+  "kicadweb.zone.v1.DrawMode": [{ mode: "45" | "free" }, ZoneDrawState];
+  "kicadweb.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
+  "kicadweb.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
+  "kicadweb.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
   "kicadweb.viewer.v1.Snapshot": [

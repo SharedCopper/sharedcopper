@@ -54,6 +54,8 @@ export interface PresenceState {
   /** A drag in progress: the dragged items' bounding box at the start and the offset so far, nm. */
   drag?: { kiids: string[]; bbox: [number, number, number, number]; dx: number; dy: number } | null;
   /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */
+  /** A zone outline being drawn: corners so far plus the leader to the pointer, nm. */
+  polygon?: { layerName: string; points: [number, number][]; leader: [number, number][] } | null;
   route?: {
     net: string;
     layerName: string;
@@ -89,7 +91,7 @@ export type ClientMessage =
   /** One local commit. baseSeq: the last server seq this client had applied when it made it. */
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
   | ({ t: "presence" } & PresenceState)
-  | { t: "job"; jid: string; kind: "drc" }
+  | { t: "job"; jid: string; kind: "drc" | "fill" }
   /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
   | { t: "save"; rid: string; seq?: number }
   | { t: "ping"; rid: string; sentAt: number };
@@ -127,7 +129,18 @@ export type ServerMessage =
   | { t: "reject"; gid: string; seq: number; error: string }
   | ({ t: "presence"; clientId: string } & PresenceState)
   | { t: "peer"; event: "join" | "leave"; peer: Peer }
-  | { t: "job"; jid: string; kind: "drc"; status: "running" | "done" | "error"; by: string; seq: number; result?: DrcResult; error?: string }
+  | {
+      t: "job";
+      jid: string;
+      kind: "drc" | "fill";
+      status: "running" | "done" | "error";
+      by: string;
+      seq: number;
+      result?: DrcResult;
+      /** A fill job: the seq it filled, zones filled, how many changed, fill time on the worker. */
+      fill?: { seq: number; zones: number; changed: number; ms: number };
+      error?: string;
+    }
   | { t: "saved"; rid: string; seq: number; data: string }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   | { t: "error"; error: string };

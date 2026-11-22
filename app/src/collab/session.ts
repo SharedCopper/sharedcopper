@@ -91,6 +91,7 @@ export class CollabSession {
   peers = new Map<string, RemotePeer>();
   drc: DrcResult | null = null;
   job: JobState | null = null;
+  fillJob: (JobState & { fill?: { seq: number; zones: number; changed: number; ms: number } }) | null = null;
   /** Everything measured, for the status bar and the tests. */
   readonly latencies: LatencySample[] = [];
   readonly log: string[] = [];
@@ -275,6 +276,11 @@ export class CollabSession {
     this.sendNow({ t: "job", jid: uid(), kind: "drc" });
   }
 
+  /** Fill every zone as a job on the server; the fills arrive as an op group from the server. */
+  fillOnServer() {
+    this.sendNow({ t: "job", jid: uid(), kind: "fill" });
+  }
+
   /** The board as the server holds it now (KiCad's formatter), with its seq. */
   serverSave(): Promise<{ seq: number; data: Uint8Array }> {
     const rid = uid();
@@ -334,6 +340,11 @@ export class CollabSession {
         this.changed();
         return;
       case "job":
+        if (msg.kind === "fill") {
+          this.fillJob = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error, fill: msg.fill };
+          this.changed();
+          return;
+        }
         this.job = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error };
         if (msg.status === "done" && msg.result) this.drc = msg.result;
         this.changed();

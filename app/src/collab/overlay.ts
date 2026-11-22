@@ -15,6 +15,8 @@ export class Overlay {
   private readonly view: BoardView;
   private readonly session: CollabSession;
   private queued = false;
+  /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
+  readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
 
   constructor(host: HTMLElement, view: BoardView, session: CollabSession) {
     this.host = host;
@@ -101,6 +103,24 @@ export class Overlay {
         }
       }
 
+      // Their zone outline in progress (or a corner being dragged)
+      if (pr.polygon?.points?.length) {
+        ctx.save();
+        ctx.lineWidth = 1.5;
+        const line = (pts: [number, number][]) => {
+          ctx.beginPath();
+          pts.forEach(([x, y], i) => {
+            const p = this.view.worldToCss(x, y);
+            if (p) (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+          });
+          ctx.stroke();
+        };
+        line(pr.polygon.points);
+        ctx.setLineDash([6, 4]);
+        if (pr.polygon.leader.length) line(pr.polygon.leader);
+        ctx.restore();
+      }
+
       // Their route (or router drag) in progress: the router's preview, in their colour
       if (pr.route) {
         ctx.save();
@@ -151,5 +171,7 @@ export class Overlay {
         }
       }
     }
+
+    for (const paint of this.painters) paint(ctx);
   }
 }

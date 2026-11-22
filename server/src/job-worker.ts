@@ -56,6 +56,17 @@ function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem:
   }
 }
 
+function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }) {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  try {
+    const r = JSON.parse(c.zoneFill(h, "[]", false)) as { ok: boolean; error?: string; ops: unknown[]; ms: number; zones: number };
+    if (!r.ok) throw new Error(r.error ?? "fill failed");
+    return { seq: job.seq, ops: r.ops, ms: r.ms, zones: r.zones };
+  } finally {
+    c.freeBoard(h);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -73,6 +84,7 @@ parentPort!.on("message", async (msg: JobMessage) => {
     const c = await getCore();
     if (msg.kind === "warm") return;
     if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
+    if (msg.kind === "fill") return parentPort!.postMessage({ id: msg.id, ok: true, result: fill(c, msg) });
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);

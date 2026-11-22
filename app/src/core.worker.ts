@@ -96,6 +96,19 @@ interface KiCadCore {
   routerDragMove(board: number, x: number, y: number, mods: number): string;
   routerDragEnd(board: number, x: number, y: number, mods: number): string;
   routerDragCancel(board: number): string;
+  listNets(board: number): string;
+  zoneDefaults(board: number, layer: number): string;
+  zoneInfo(board: number, kiid: string): string;
+  zoneDrawBegin(board: number, x: number, y: number, settingsJson: string): string;
+  zoneDrawMove(board: number, x: number, y: number, mods: number): string;
+  zoneDrawClick(board: number, x: number, y: number, mods: number): string;
+  zoneDrawUndo(board: number): string;
+  zoneDrawFinish(board: number): string;
+  zoneDrawCancel(board: number): string;
+  zoneDrawMode(board: number, mode: string): string;
+  zoneSetSettings(board: number, kiid: string, settingsJson: string, refill: boolean): string;
+  zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
+  zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
 }
 
 let core: KiCadCore | null = null;
@@ -455,6 +468,46 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.router.v1.DragCancel"() {
     return edit((c, b) => c.routerDragCancel(b));
+  },
+
+  "kicadweb.board.v1.Nets"() {
+    return { nets: JSON.parse(need().listNets(needBoard())) };
+  },
+  "kicadweb.zone.v1.Defaults"({ layer }) {
+    return { settings: JSON.parse(need().zoneDefaults(needBoard(), layer)) };
+  },
+  "kicadweb.zone.v1.Info"({ kiid }) {
+    return { info: JSON.parse(need().zoneInfo(needBoard(), kiid)) };
+  },
+  "kicadweb.zone.v1.DrawBegin"({ x, y, settings }) {
+    return JSON.parse(need().zoneDrawBegin(needBoard(), x, y, JSON.stringify(settings)));
+  },
+  "kicadweb.zone.v1.DrawMove"({ x, y, mods }) {
+    return JSON.parse(need().zoneDrawMove(needBoard(), x, y, mods ?? 0));
+  },
+  "kicadweb.zone.v1.DrawClick"({ x, y, mods }) {
+    return edit((c, b) => c.zoneDrawClick(b, x, y, mods ?? 0));
+  },
+  "kicadweb.zone.v1.DrawUndo"() {
+    return JSON.parse(need().zoneDrawUndo(needBoard()));
+  },
+  "kicadweb.zone.v1.DrawFinish"() {
+    return edit((c, b) => c.zoneDrawFinish(b));
+  },
+  "kicadweb.zone.v1.DrawCancel"() {
+    return JSON.parse(need().zoneDrawCancel(needBoard()));
+  },
+  "kicadweb.zone.v1.DrawMode"({ mode }) {
+    return JSON.parse(need().zoneDrawMode(needBoard(), mode));
+  },
+  "kicadweb.zone.v1.SetSettings"({ kiid, settings, refill }) {
+    return edit((c, b) => c.zoneSetSettings(b, kiid, JSON.stringify(settings), refill));
+  },
+  "kicadweb.zone.v1.SetOutline"({ kiid, outline, holes, refill }) {
+    return edit((c, b) => c.zoneSetOutline(b, kiid, JSON.stringify({ outline, holes: holes ?? [] }), refill));
+  },
+  "kicadweb.zone.v1.Fill"({ kiids, unfill }) {
+    return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
   },
 
   "kicadweb.viewer.v1.SetSelection"({ kiids }) {

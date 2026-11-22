@@ -116,6 +116,15 @@ removes/modifies of what it shoved or replaced. A drag 45° re-creates the dragg
 as pcbnew does. The router's world is resynced from the board before the next route whenever anything
 else changed the board (a board listener). Undo of a route is the inverse group, as for any edit.
 
+Zone fills are derived data but travel as data: a fill is a commit that modifies the zones, and a
+zone's protobuf state carries its filled polygons, so applying the op gives every copy the same fill
+bytes (no copy refills on its own). A client fills locally (B) and sends the zones' new states like
+any edit, or asks for a **fill job** (`job {kind: "fill"}`): the job worker fills a snapshot at the
+current seq; if the session is still at that seq the zones' states are applied as a group from
+`clientId: "server"` (journaled and broadcast like any group), otherwise the job runs again on the
+newer snapshot. The job's `job` messages carry `fill: {seq, zones, changed, ms}`. A zone drawn in
+progress goes out as presence `polygon: {points, leader}`.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the

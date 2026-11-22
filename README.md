@@ -15,7 +15,8 @@ container ([running it](docs/deploy.md)): upload a board, share its link, edit i
 it back as a KiCad 10.0 file. Boards draw with KiCad's software canvas (Cairo) by default, or
 with KiCad's own GPU canvas on WebGPU (M3, toolbar setting, [results](docs/build/m3-results.md)),
 which falls back to Cairo where the browser has no WebGPU. Layout tools (M4, in progress): routing
-with KiCad's own push-and-shove router, everyone sees routes as they are drawn
+with KiCad's own push-and-shove router and zones (KiCad's filler, fills shared as data), everyone
+sees routes and outlines as they are drawn
 ([results](docs/build/m4-results.md)). See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

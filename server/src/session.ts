@@ -218,7 +218,7 @@ export class DocSession {
         return this.broadcast({ t: "presence", clientId: c.peer.clientId, ...state }, c);
       }
       case "job":
-        return void this.runJob(c, msg.jid);
+        return void (msg.kind === "fill" ? this.runFillJob(c, msg.jid) : this.runJob(c, msg.jid));
       case "save": {
         const { seq, data } = this.save(msg.seq ?? this.seq);
         return this.send(c, { t: "saved", rid: msg.rid, seq, data: b64(data) });
@@ -300,6 +300,50 @@ export class DocSession {
     } catch (e) {
       this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
     }
+  }
+
+  /**
+   * Zone fill as a job (report §3.4b; fills are derived data): KiCad's filler runs on a job worker
+   * against a snapshot at the current seq and returns the zones' filled states. If nothing changed
+   * meanwhile they are applied as one op group from the server, journaled and broadcast like any
+   * edit, so every copy of the board gets the same fill; if the board moved on, the job runs again on
+   * the newer snapshot (a few times, then gives up as stale).
+   */
+  private async runFillJob(c: Client, jid: string) {
+    const by = c.peer.clientId;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const seq = this.seq;
+      this.broadcast({ t: "job", jid, kind: "fill", status: "running", by, seq });
+      try {
+        const r = await this.jobs.fill({ pcb: this.core.collabSave(this.board), pro: this.pro, stem: this.name, seq });
+        if (this.seq !== seq) continue; // someone edited the board meanwhile: fill the newer one
+        const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
+        const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops) : { ok: true as const, seq };
+        if (!applied.ok) throw new Error(applied.error);
+        this.broadcast({ t: "job", jid, kind: "fill", status: "done", by, seq: applied.seq, fill: { seq, zones: r.zones, changed: ops.length, ms: r.ms } });
+        return;
+      } catch (e) {
+        this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq, error: String(e) });
+        return;
+      }
+    }
+    this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
+  }
+
+  /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group. */
+  private applyServerGroup(gid: string, ops: ApplyOp[]): { ok: true; seq: number } | { ok: false; error: string } {
+    const t0 = performance.now();
+    const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+    if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
+    const seq = ++this.seq;
+    const canonical: CanonicalOp[] = (r.ops ?? []).map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
+    for (const o of canonical) this.noteHistory(o.kiid, seq, "server");
+    const entry: JournalEntry = { seq, gid, clientId: "server", baseSeq: seq - 1, at: Date.now(), ops };
+    this.entries.push(entry);
+    if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
+    this.stats.groups++;
+    this.broadcast({ t: "ops", seq, gid, clientId: "server", baseSeq: seq - 1, ops: canonical, sentAt: Date.now(), applyMs: performance.now() - t0 });
+    return { ok: true, seq };
   }
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */

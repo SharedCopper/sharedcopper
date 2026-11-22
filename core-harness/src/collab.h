@@ -50,8 +50,8 @@ std::string EditSetProps( int aBoard, const std::string& aKiid, const std::strin
 /// string properties, for the UI's properties panel. "null" if absent.
 std::string ItemInfo( int aBoard, const std::string& aKiid );
 
-/// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC"; "" for all of
-/// those), at most @a aLimit (0: no limit): [{"kiid","class","ref"?,"x","y","bbox","locked"}].
+/// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC", "ZONE"; "" for
+/// all but zones), at most @a aLimit (0: no limit): [{"kiid","class","ref"?,"x","y","bbox","locked"}].
 std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 
 /// Unrouted connections (the ratsnest's edges), at most @a aLimit (0: all): [{"net","netName",

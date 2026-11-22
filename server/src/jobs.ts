@@ -5,7 +5,7 @@
 // runs. M2 runs the wasm core here; a native compute worker can take the same messages later.
 
 import { Worker } from "node:worker_threads";
-import type { DrcResult } from "../../app/src/collab/protocol.ts";
+import type { CapturedOp, DrcResult } from "../../app/src/collab/protocol.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
 
 export interface DrcJob {
@@ -23,6 +23,15 @@ export interface ExportJob {
   target: string;
   /** Export even if the target loses something (`kicad-cli pcb downgrade --force`). */
   force: boolean;
+}
+
+/** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
+export interface FillResult {
+  seq: number;
+  ops: CapturedOp[];
+  zones: number;
+  /** Fill time in the worker's core, ms. */
+  ms: number;
 }
 
 export interface ExportResult {
@@ -65,6 +74,11 @@ export class JobRunner {
 
   drc(job: DrcJob): Promise<DrcResult> {
     return this.run<DrcResult>("drc", job);
+  }
+
+  /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */
+  fill(job: DrcJob): Promise<FillResult> {
+    return this.run<FillResult>("fill", job);
   }
 
   /** KiCad's export for an older version, on a snapshot of the document. */

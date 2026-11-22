@@ -10,6 +10,7 @@ import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 import { MoveQueue, routePresence } from "./route";
+import type { ZoneEditor } from "./zone";
 
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
@@ -35,6 +36,9 @@ export class SelectMoveTool implements ToolHandler {
   private rdrag: { began: Promise<boolean>; moves: MoveQueue } | null = null;
   /** Drag tracks and vias with the router (true) or move them like any item (false). */
   routerDrag = true;
+  /** Corner handles of a selected zone (set by the page). */
+  zoneEditor: ZoneEditor | null = null;
+  private handleDrag: { index: number; insert: boolean } | null = null;
   private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number } | null = null;
   private lastPresence = 0;
   private readonly core: CoreClient;
@@ -50,13 +54,41 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   press(world: Point, css: Point): Promise<boolean> {
+    this.handleDrag = this.zoneEditor?.handleAt(css) ?? null;
+    if (this.handleDrag) return Promise.resolve(true);
     this.pressWorld = world;
     this.pressHit = null;
     this.hit = this.view.hitTest(css.x, css.y).then((h) => (this.pressHit = h));
     return this.hit.then((h) => !!h);
   }
 
+  hover(_world: Point, e: PointerEvent) {
+    if (!this.zoneEditor?.zone) return;
+    const r = this.view.canvas.getBoundingClientRect();
+    const h = this.zoneEditor.handleAt({ x: e.clientX - r.left, y: e.clientY - r.top });
+    const idx = h && !h.insert ? h.index : -1;
+    if (idx !== this.zoneEditor.hover) {
+      this.zoneEditor.hover = idx;
+      this.view.canvas.style.cursor = idx >= 0 || h ? "move" : "";
+    }
+  }
+
+  /** Delete: the zone corner under the pointer, else the selection. */
+  async deleteAtPointer() {
+    if (this.zoneEditor?.zone && this.zoneEditor.hover >= 0) {
+      const r = await this.zoneEditor.deleteCorner(this.zoneEditor.hover);
+      this.zoneEditor.hover = -1;
+      await this.refresh();
+      return r;
+    }
+    return this.deleteSelection();
+  }
+
   async click(_world: Point, _css: Point, e: PointerEvent) {
+    if (this.handleDrag) {
+      this.handleDrag = null;
+      return;
+    }
     const hit = await this.hit;
     if (!hit) {
       await this.select([]);
@@ -75,6 +107,11 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   dragMove(world: Point) {
+    if (this.handleDrag && this.zoneEditor) {
+      if (!this.zoneEditor.dragging) this.zoneEditor.begin(this.handleDrag);
+      this.zoneEditor.move(world);
+      return;
+    }
     if (this.rdrag || (!this.drag && this.routerDrag && this.pressHit && ROUTER_DRAGGED.has(this.pressHit.topClass))) {
       this.routerDragMove(world);
       return;
@@ -139,6 +176,12 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   async dragEnd(world: Point) {
+    if (this.handleDrag && this.zoneEditor) {
+      this.handleDrag = null;
+      await this.zoneEditor.end(world);
+      await this.refresh();
+      return;
+    }
     if (this.rdrag) {
       const rd = this.rdrag;
       this.rdrag = null;
@@ -197,6 +240,9 @@ export class SelectMoveTool implements ToolHandler {
       await this.core.request("kicadweb.viewer.v1.SetSelection", { kiids: this.selection });
     }
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
+    if (this.zoneEditor && !this.zoneEditor.dragging) {
+      await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
+    }
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null);
   }
 

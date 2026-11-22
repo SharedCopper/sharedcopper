@@ -1181,6 +1181,9 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
         }
     }
 
+    if( aClass == "ZONE" )
+        items.insert( items.end(), board->Zones().begin(), board->Zones().end() );
+
     json out = json::array();
 
     for( BOARD_ITEM* item : items )

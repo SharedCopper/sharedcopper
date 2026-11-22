@@ -52,6 +52,12 @@
  *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
  *   routerDragBegin(h, x, y, freeAngle, mods), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
+ *
+ * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
+ *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
+ *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
+ *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
+ *   zoneFill(h, kiidsJson, unfill) -> ops
  */
 
 #include "collab.h"
@@ -59,6 +65,7 @@
 #include "headless_app.h"
 #include "router.h"
 #include "viewer.h"
+#include "zones.h"
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -365,4 +372,18 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "routerDragMove", &KICADWEB::RouterDragMove );
     emscripten::function( "routerDragEnd", &KICADWEB::RouterDragEnd );
     emscripten::function( "routerDragCancel", &KICADWEB::RouterDragCancel );
+
+    emscripten::function( "listNets", &KICADWEB::ListNets );
+    emscripten::function( "zoneDefaults", &KICADWEB::ZoneDefaults );
+    emscripten::function( "zoneInfo", &KICADWEB::ZoneInfo );
+    emscripten::function( "zoneDrawBegin", &KICADWEB::ZoneDrawBegin );
+    emscripten::function( "zoneDrawMove", &KICADWEB::ZoneDrawMove );
+    emscripten::function( "zoneDrawClick", &KICADWEB::ZoneDrawClick );
+    emscripten::function( "zoneDrawUndo", &KICADWEB::ZoneDrawUndo );
+    emscripten::function( "zoneDrawFinish", &KICADWEB::ZoneDrawFinish );
+    emscripten::function( "zoneDrawCancel", &KICADWEB::ZoneDrawCancel );
+    emscripten::function( "zoneDrawMode", &KICADWEB::ZoneDrawMode );
+    emscripten::function( "zoneSetSettings", &KICADWEB::ZoneSetSettings );
+    emscripten::function( "zoneSetOutline", &KICADWEB::ZoneSetOutline );
+    emscripten::function( "zoneFill", &KICADWEB::ZoneFill );
 }

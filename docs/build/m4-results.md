@@ -81,6 +81,57 @@ pad (that connection leaves the ratsnest), a route with a via, a shove-mode rout
 (no change), a router drag of a track; each shared through the server copy, all three saves identical
 after each.
 
+## Increment 2: zones
+
+- **Draw** (zone tool, Z): KiCad's own polygon geometry manager (`POLYGON_GEOM_MANAGER`, 45° or free
+  leader, / toggles), corners on the grid (Ctrl: off grid), Backspace removes a corner, a click on the
+  first corner or a double click closes the outline (`ZONE_CREATE_HELPER::OnComplete`'s rules), Esc
+  abandons it. The zone gets the settings in the zone panel and is created **filled** (as pcbnew's
+  automatic refill). Collaborators see the outline being drawn (presence).
+- **Settings** (zone panel; for the selected zone they apply at once and refill it): net, layer,
+  priority, clearance, minimum width, pad connection, thermal relief gap and spoke width, fill mode,
+  name. KiCad's `ZONE_SETTINGS` (`<<` from the zone, `ExportSetting` back).
+- **Corners** (select tool on a selected zone): drag a corner, drag an edge's midpoint to add one,
+  Delete over a corner removes it; the outline must not cross itself; the zone is refilled in the
+  same commit.
+- **Fills are derived data, shared as data** (report §3.4b): a fill is an edit of the zones' states,
+  whose protobuf carries the filled polygons, so every copy ends up with the same fill bytes.
+  - *Fill all* (B) / *Unfill* (Ctrl+B) run KiCad's `ZONE_FILLER` in the browser's core (instant).
+  - *Fill on server* is a job pinned to a seq: the job worker fills a snapshot; if the board hasn't
+    moved on, the zones' new states are applied as one op group from the server (journaled,
+    broadcast); otherwise the job reruns on the newer snapshot (3 tries).
+
+| ESP-XB2 head, 7 zones (Node, core level) | ms |
+|---|---|
+| draw → zone created and filled | 82 |
+| fill all | 115 |
+| fill on a job copy | 116 |
+| server fill job, browser test (worker time) | 149 |
+
+Two-browser steps (same test, after the routing steps; all converge):
+
+| Step | Result |
+|---|---|
+| Z1 Alice presses Z, picks GND and B.Cu in the panel, clicks 4 corners and the first again | Bob sees the outline as it's drawn, then the filled zone (net, layer, 4 corners) |
+| Z2 Alice selects the zone and drags a corner handle | new outline and fill at Bob |
+| Z3 Alice sets the clearance to 0.5 mm in the panel | at Bob, refilled |
+| Z4 Bob clicks "Fill on server" | job done at the seq it filled (7 zones, 149 ms), fills reach everyone |
+| Z5 Alice presses B | same fills everywhere |
+
+The KiCad 10.0 download after routing and zones loads, re-saves and runs DRC in KiCad 10.0.8
+(`(version 20260206)`); unconnected items 159 → 107 (the new GND zone and the routes).
+
+![Bob watching Alice draw a zone](img/m4-z1-drawing-Bob.jpg)
+
+![Alice's view after the fills, the zone selected with its corner handles](img/m4-z5-filled-Alice.jpg)
+
+Core-level: `bash scripts/zones/smoke.sh` (draw, settings, outline, crossing outline refused, fill,
+unfill, a fill on a job copy; three copies converge after each).
+
+Missing: cutouts and holes drawing (holes are kept when editing corners), keepout/rule areas, multi-
+layer zones from the panel (one layer at a time), hatch parameters, "fill zones when needed"
+automatically after edits (fills are explicit: B, the server job, or a zone's own edit).
+
 ### What is missing (increment 1)
 
 - Differential pairs, length tuning, "route selected", continue from end, breaking tracks; the

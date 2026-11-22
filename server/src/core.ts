@@ -27,6 +27,8 @@ export interface KiCadCore {
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;
   itemInfo(board: number, kiid: string): string;
+  /** Fill (or unfill) zones (KIIDs JSON, "[]": all) in a capturing commit: {ok, ops, ms, zones}. */
+  zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
   /** KiCad's "Export for Older KiCad Version": {report (ExportReport JSON), data (file or null)}. */
   exportOlder(board: number, optsJson: string): { report: string; data: Uint8Array | null };
 }

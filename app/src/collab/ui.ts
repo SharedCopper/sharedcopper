@@ -11,7 +11,8 @@ import { Overlay } from "./overlay";
 import { CollabSession } from "./session";
 import { SelectMoveTool } from "./tools";
 import { RouteTool } from "./route";
-import type { RouterState } from "../protocol";
+import { ZoneDrawTool, ZoneEditor } from "./zone";
+import type { RouterState, ZoneSettings } from "../protocol";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
 const GRIDS: [string, number][] = [
@@ -146,10 +147,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const valInput = $<HTMLInputElement>("prop-value");
   let shown: ItemInfo | null = null;
 
+  let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
   const tool = new SelectMoveTool(page.client, view, session, {
     onSelection(kiids, info) {
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       shown = info && info.class === "FOOTPRINT" ? info : null;
+      void zoneSelectedHook(info && info.class === "ZONE" ? info.kiid : null);
       propsBox.hidden = !shown;
       if (shown) {
         $("props-type").textContent = `${shown.type} on ${shown.layer}`;
@@ -243,19 +246,109 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await fillRouterChoices();
   await updateUnrouted();
 
-  type ToolName = "select" | "route";
+  // ---- Zones: draw (zone tool), settings (zone panel), corners (select tool), fills
+  const zoneForm = $<HTMLFormElement>("zone-form");
+  const zoneTitle = $("zone-title");
+  const zoneStatus = $("zone-status");
+  const zf = <T extends HTMLElement>(name: string) => zoneForm.elements.namedItem(name) as T;
+  const nm = (mm: string) => Math.round(Number(mm) * 1e6);
+  const mmField = (nmv: number | undefined) => (nmv === undefined ? "" : String(+(nmv / 1e6).toFixed(4)));
+  let selectedZone: string | null = null;
+  const { nets } = await page.client.request("kicadweb.board.v1.Nets", {});
+  zf<HTMLSelectElement>("net").replaceChildren(
+    ...nets.map((n) => Object.assign(document.createElement("option"), { value: n.name, textContent: n.name || "<no net>" })),
+  );
+  zf<HTMLSelectElement>("layer").replaceChildren(
+    ...(route.info?.copperLayers ?? []).map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
+  );
+  const showZoneSettings = (s: ZoneSettings) => {
+    zf<HTMLSelectElement>("net").value = s.net ?? "";
+    zf<HTMLSelectElement>("layer").value = String(s.layers?.[0] ?? route.activeLayer);
+    zf<HTMLInputElement>("priority").value = String(s.priority ?? 0);
+    zf<HTMLInputElement>("clearance").value = mmField(s.clearance);
+    zf<HTMLInputElement>("minWidth").value = mmField(s.minWidth);
+    zf<HTMLSelectElement>("padConnection").value = s.padConnection ?? "thermal";
+    zf<HTMLInputElement>("thermalGap").value = mmField(s.thermalGap);
+    zf<HTMLInputElement>("thermalSpokeWidth").value = mmField(s.thermalSpokeWidth);
+    zf<HTMLSelectElement>("fillMode").value = s.fillMode ?? "solid";
+    zf<HTMLInputElement>("name").value = s.name ?? "";
+  };
+  const readZoneSettings = (): ZoneSettings => ({
+    net: zf<HTMLSelectElement>("net").value,
+    layers: [Number(zf<HTMLSelectElement>("layer").value)],
+    priority: Number(zf<HTMLInputElement>("priority").value) || 0,
+    clearance: nm(zf<HTMLInputElement>("clearance").value),
+    minWidth: nm(zf<HTMLInputElement>("minWidth").value),
+    padConnection: zf<HTMLSelectElement>("padConnection").value as ZoneSettings["padConnection"],
+    thermalGap: nm(zf<HTMLInputElement>("thermalGap").value),
+    thermalSpokeWidth: nm(zf<HTMLInputElement>("thermalSpokeWidth").value),
+    fillMode: zf<HTMLSelectElement>("fillMode").value as ZoneSettings["fillMode"],
+    name: zf<HTMLInputElement>("name").value,
+  });
+  showZoneSettings((await page.client.request("kicadweb.zone.v1.Defaults", { layer: route.activeLayer })).settings);
+  const snapToGrid = (p: { x: number; y: number }) => {
+    const g = Number(gridSelect.value) || 100_000;
+    return { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
+  };
+  const zoneEditor = new ZoneEditor(page.client, view, session, snapToGrid);
+  tool.zoneEditor = zoneEditor;
+  const zoneTool = new ZoneDrawTool(page.client, view, session, {
+    newZoneSettings: readZoneSettings,
+    onState(s, message) {
+      zoneStatus.textContent =
+        (s?.drawing ? `Drawing a zone: ${s.points?.length ?? 0} corners · ${s.mode === "free" ? "free angle" : "45°"}` : `New zones: ${zoneTool.mode === "free" ? "free angle" : "45°"} (/ toggles)`) +
+        (message ? ` · ${message}` : "");
+      overlay.draw();
+    },
+    onCreated: (kiid) => page.status(`Zone ${kiid.slice(-8)} added and filled`),
+  });
+  overlay.painters.push((ctx) => zoneTool.paint(ctx), (ctx) => zoneEditor.paint(ctx));
+  const zoneSelected = async (kiid: string | null) => {
+    selectedZone = kiid;
+    zoneTitle.textContent = kiid ? "Selected zone" : "New zone";
+    if (kiid) {
+      const { info } = await page.client.request("kicadweb.zone.v1.Info", { kiid });
+      if (info) showZoneSettings(info.settings);
+    }
+  };
+  zoneForm.addEventListener("change", () => {
+    if (!selectedZone) return;
+    const kiid = selectedZone;
+    void session
+      .edit(() => page.client.request("kicadweb.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }))
+      .then((r) => page.status(r.ok ? "Zone settings changed (refilled)" : `Zone settings refused: ${r.error}`));
+  });
+  zoneForm.addEventListener("submit", (e) => e.preventDefault());
+  const fillAll = async (unfill = false) => {
+    page.status(unfill ? "Unfilling zones…" : "Filling zones…");
+    const r = await session.edit(() => page.client.request("kicadweb.zone.v1.Fill", { kiids: [], unfill }));
+    page.status(r.ok ? `${unfill ? "Unfilled" : "Filled"} ${(r as { zones?: number }).zones ?? ""} zones locally (${((r as { ms?: number }).ms ?? 0).toFixed(0)} ms)` : `Fill failed: ${r.error}`);
+    return r;
+  };
+  $("zone-fill").addEventListener("click", () => void fillAll());
+  $("zone-unfill").addEventListener("click", () => void fillAll(true));
+  $("zone-fill-server").addEventListener("click", () => session.fillOnServer());
+
+  type ToolName = "select" | "route" | "zone";
+  const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const setTool = (name: ToolName) => {
     if (name === toolName) return;
     if (toolName === "route") void route.cancel();
+    if (toolName === "zone") void zoneTool.cancel();
     toolName = name;
-    view.tool = name === "route" ? route : tool;
-    page.stage.classList.toggle("routing-tool", name === "route");
-    for (const n of ["select", "route"] as const) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name));
-    page.status(name === "route" ? "Route: click a pad or track to start (V via, / posture, W width, +/- layer, Esc cancel)" : "Select");
+    view.tool = name === "route" ? route : name === "zone" ? zoneTool : tool;
+    page.stage.classList.toggle("routing-tool", name !== "select");
+    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name));
+    page.status(
+      name === "route" ? "Route: click a pad or track to start (V via, / posture, W width, +/- layer, Esc cancel)"
+      : name === "zone" ? "Zone: click the corners (/ 45° or free, Backspace removes a corner, double click closes, Esc cancels)"
+      : "Select",
+    );
+    if (name === "zone") void zoneSelected(null);
   };
-  $("tool-select").addEventListener("click", () => setTool("select"));
-  $("tool-route").addEventListener("click", () => setTool("route"));
+  for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
+  zoneSelectedHook = zoneSelected;
 
   let lastCursor = 0;
   page.viewHooks.onViewChange = () => overlay.draw();
@@ -286,6 +379,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         return li;
       }),
     );
+    const fj = session.fillJob;
+    $("zone-job").textContent = !fj ? ""
+      : fj.status === "running" ? `Filling on the server (seq ${fj.seq})…`
+      : fj.status === "error" ? `Server fill failed: ${fj.error}`
+      : `Filled on the server at seq ${fj.fill?.seq}: ${fj.fill?.zones} zones, ${fj.fill?.changed} changed, ${fj.fill?.ms.toFixed(0)} ms`;
     const drc = session.drc;
     const job = session.job;
     const line = $("drc-summary");
@@ -335,15 +433,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
+    if (toolName === "zone" && zoneTool.key(e)) return;
     if (e.key.toLowerCase() === "x" && !mod) {
       setTool("route");
-    } else if (e.key === "Escape" && toolName === "route") {
+    } else if (e.key.toLowerCase() === "z" && !mod && !e.shiftKey) {
+      setTool("zone");
+    } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+      e.preventDefault();
+      void fillAll(mod);
+    } else if (e.key === "Escape" && toolName !== "select") {
       setTool("select");
     } else if (toolName === "select" && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "PageUp" || e.key === "PageDown")) {
       route.key(e); // layer switches work in any tool, as in pcbnew
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      void tool.deleteSelection();
+      void tool.deleteAtPointer();
     } else if (mod && e.key.toLowerCase() === "z") {
       e.preventDefault();
       void (e.shiftKey ? session.redo() : session.undo());
@@ -367,6 +471,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view,
     setTool,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
+    zoneTool,
+    zoneEditor,
+    fillAll,
+    zoneInfo: (kiid: string) => page.client.request("kicadweb.zone.v1.Info", { kiid }).then((r) => r.info),
+    selectZone: (kiid: string) => tool.select([kiid]),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
       const { data } = await page.client.request("kicadweb.board.v1.Save", {});

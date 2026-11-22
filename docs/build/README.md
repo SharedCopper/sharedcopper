@@ -77,6 +77,7 @@ Layout tools (M4, results: [m4-results.md](m4-results.md)):
 ```bash
 bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-XB2 head test copy, routes,
                                        # via, shove, cancel, drag 45°; 3 copies converge; router timings
+bash scripts/zones/smoke.sh            # core-level: draw a zone, settings, corners, fills, a fill job; converge
 bash scripts/layout-test.sh            # server + two headless Chromium clients: the layout tools by mouse
                                        # and keyboard, convergence, then the KiCad 10.0.8 round trip
 bash scripts/router/fiber-spike.sh     # approach (a) measured: Emscripten fibers + Asyncify on the core

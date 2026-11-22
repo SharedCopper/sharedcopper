@@ -12,6 +12,10 @@
 //   - Bob moves a footprint while Alice routes (his op waits until her route is committed)
 //   - Alice drags a track with the router (drag 45°) in the select tool
 //   - Alice undoes the drag and a route (per-user undo)
+// Zones (app/src/collab/zone.ts):
+//   - Alice draws a GND zone on B.Cu with the zone tool (Z); Bob sees the outline being drawn
+//   - Alice drags a zone corner; changes the clearance in the zone panel
+//   - Bob fills all zones as a server job; Alice fills all zones locally (B)
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
 //
 //   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
@@ -343,6 +347,102 @@ try {
       afterUndoDrag: c1.hash, expected: beforeR6, ...c2 });
     await A.page.keyboard.press("Control+Shift+z");
     step({ name: "R7 redo the route", ...(await converged("R7 redo")) });
+  }
+
+  // ---- Z1: Alice draws a zone with the zone tool (Z): net and layer from the panel, 4 corners, a
+  //      click on the first closes it; Bob sees the outline being drawn, then the filled zone
+  let Z = null;
+  {
+    const fp = (await ev(A, () => window.kicadweb.collab.list("FOOTPRINT")))[0];
+    const [fx, fy, fw, fh] = fp.bbox;
+    const g = 100000;
+    const r = (v) => Math.round(v / g) * g;
+    const corners = [[r(fx - 1e6), r(fy - 1e6)], [r(fx + fw + 1e6), r(fy - 1e6)], [r(fx + fw + 1e6), r(fy + fh + 1e6)], [r(fx - 1e6), r(fy + fh + 1e6)]];
+    for (const c of [A, B]) await zoomTo(c, fx + fw / 2, fy + fh / 2, Math.max(8, (fw / 1e6) * 3));
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await A.page.keyboard.press("z");
+    await A.page.selectOption('#zone-form select[name="net"]', "GND");
+    await A.page.selectOption('#zone-form select[name="layer"]', "2");
+    const zonesBefore = await count(B, "ZONE");
+    let polygonSeen = 0;
+    for (const [i, [x, y]] of [...corners, corners[0]].entries()) {
+      const p = await toClient(A, x, y);
+      await A.page.mouse.move(p.x - 20, p.y - 10, { steps: 2 });
+      await A.page.mouse.move(p.x, p.y, { steps: 3 });
+      await A.page.mouse.click(p.x, p.y);
+      await A.page.waitForTimeout(60);
+      if (i === 3) {
+        await A.page.waitForTimeout(150);
+        polygonSeen = await ev(B, () => [...window.kicadweb.collab.session.peers.values()].map((p) => p.presence.polygon?.points?.length ?? 0).find(Boolean) ?? 0);
+        await shot(A, "z1-drawing");
+        await shot(B, "z1-drawing");
+      }
+    }
+    await waitIn(B, (n) => window.kicadweb.collab.list("ZONE").then((l) => l.length > n), zonesBefore);
+    const zones = await ev(B, () => window.kicadweb.collab.list("ZONE"));
+    Z = zones[zones.length - 1].kiid;
+    for (const z of zones) {
+      const i = await ev(B, (k) => window.kicadweb.collab.zoneInfo(k), z.kiid);
+      if (i.settings.net === "GND" && i.settings.layers[0] === 2 && i.outline.length === 4) Z = z.kiid;
+    }
+    const info = await ev(B, (k) => window.kicadweb.collab.zoneInfo(k), Z);
+    await shot(A, "z1-done");
+    await shot(B, "z1-done");
+    step({ name: "Z1 Alice draws a GND zone on B.Cu with the zone tool; Bob saw the outline, then the filled zone",
+      ok: polygonSeen > 0 && info.settings.net === "GND" && info.filled, polygonSeen, settings: info.settings,
+      corners: info.outline.length, ...(await converged("Z1")) });
+  }
+
+  // ---- Z2: Alice drags a corner of the zone (select tool, corner handles)
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
+    await ev(A, (k) => window.kicadweb.collab.selectZone(k), Z);
+    await waitIn(A, () => !!window.kicadweb.collab.zoneEditor.zone);
+    const before = await ev(B, (k) => window.kicadweb.collab.zoneInfo(k), Z);
+    const [cx, cy] = before.outline[2];
+    const p = await toClient(A, cx, cy);
+    await A.page.mouse.move(p.x, p.y);
+    await A.page.mouse.down();
+    for (let i = 1; i <= 8; i++) await A.page.mouse.move(p.x + i * 4, p.y + i * 3);
+    await A.page.waitForTimeout(120);
+    await shot(A, "z2-corner");
+    await A.page.mouse.up();
+    await waitIn(B, ([k, x]) => window.kicadweb.collab.zoneInfo(k).then((i) => i.outline[2][0] !== x), [Z, cx]);
+    const after = await ev(B, (k) => window.kicadweb.collab.zoneInfo(k), Z);
+    step({ name: "Z2 Alice drags a zone corner; Bob gets the new outline, refilled", ok: after.filled, from: [cx, cy], to: after.outline[2],
+      ...(await converged("Z2")) });
+  }
+
+  // ---- Z3: Alice changes the zone's clearance in the panel
+  {
+    await A.page.fill('#zone-form input[name="clearance"]', "0.5");
+    await A.page.keyboard.press("Tab");
+    await waitIn(B, (k) => window.kicadweb.collab.zoneInfo(k).then((i) => i.settings.clearance === 500000), Z);
+    step({ name: "Z3 Alice sets the zone clearance to 0.5 mm in the panel; Bob has it", ...(await converged("Z3")) });
+  }
+
+  // ---- Z4: Bob fills all zones as a job on the server; everyone gets the server's fills
+  {
+    const seq0 = (await converged("before Z4")).seq;
+    await B.page.click("#zone-fill-server");
+    await waitIn(B, () => window.kicadweb.collab.session.fillJob?.status === "done" || window.kicadweb.collab.session.fillJob?.status === "error", null, 60000);
+    const job = await ev(B, () => window.kicadweb.collab.session.fillJob);
+    const c = await converged("Z4");
+    step({ name: "Z4 Bob fills the zones on the server (job); the fills reach everyone", ok: job.status === "done" && c.seq >= seq0,
+      job, ...c });
+  }
+
+  // ---- Z5: Alice fills all zones locally (B)
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("b");
+    await waitIn(A, () => /Filled \d* ?zones locally/.test(document.getElementById("status").textContent), null, 30000);
+    step({ name: "Z5 Alice fills all zones here (B); Bob gets the same fills",
+      status: await ev(A, () => document.getElementById("status").textContent), ...(await converged("Z5")) });
+    await shot(A, "z5-filled");
   }
 
   result.unroutedEnd = (await ratsnest(A)).length;

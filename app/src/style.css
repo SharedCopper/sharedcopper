@@ -301,9 +301,26 @@ a.brand {
   padding: 2px 12px;
 }
 
-.route-panel select {
+.route-panel select,
+.route-panel input {
   font: inherit;
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sidebar h3 {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 8px 12px 2px;
+}
+
+.zone-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 12px;
 }
 
 .tool-group {

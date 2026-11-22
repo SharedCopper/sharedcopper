@@ -43,7 +43,10 @@ sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
   (X) with KiCad's router: walk around / shove / highlight collisions, V via, / posture, W width,
   +/- or PgUp/PgDn layer, Backspace last segment, Esc cancel, double click or End to finish; dragging
   a track or via in the select tool drags it with the router (45°). The routing panel sets the
-  active layer, width, via size, mode and grid, and shows the unrouted count.
+  active layer, width, via size, mode and grid, and shows the unrouted count. Zone (Z): click the
+  corners (/ 45° or free, Backspace, double click or the first corner closes); the zone panel holds
+  the settings (applied at once to a selected zone, whose corners drag in the select tool); Fill all
+  (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone).
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
