@@ -200,7 +200,7 @@ Findings (D1):
   for this (public) package; an anonymous pull works (`DOCKER_CONFIG=$(mktemp -d) docker pull`).
   Not changed. The ops deploy logs in with its own token, but worth knowing if a pull fails.
 
-### M3: WebGPU renderer  ← current (started 2026-11-21 10:30 PM PST (06:30Z))
+### M3: WebGPU renderer  — done 2026-11-21 11:58 PM PST (07:58Z), except hardware-GPU timing (item 11)
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
 Results: `docs/build/m3-results.md`. Worktree branch `worktree-agent-aef372114e0533744`, KiCad clone
 `upstream/kicad` inside that worktree (the shared one in the main checkout is another thread's).
@@ -238,7 +238,15 @@ Decisions (this milestone):
        260); full-scene redraws ~2 s of software GPU time (Cairo 0.28 s). Needs a real GPU.
 9. [x] M2 two-browser test passes with WebGPU on and off; fallback checked in Firefox, flagless
        Chromium and on a simulated device loss.
-10. [~] M0 suite + native harness, service image, deploy test (running), then push. ← current
+10. [x] M0 suite unchanged (same identity/DRC table as before M3), native harness builds with
+        patch 0025, service image builds with naga + emdawnwebgpu, `scripts/deploy-test.sh` passes
+        on it. Pushed `5d90c06` 2026-11-21 11:58 PM PST (07:58Z); CI run
+        [45000587324](https://github.com/cinderblock/SharedCopper/actions/runs/45000587324) green in
+        19 min (11:57 PM–12:16 AM PST (07:57–08:16Z)), image
+        `ghcr.io/cinderblock/sharedcopper@sha256:060b17a2927e76d770bd7014bc5ba4e2f6ec4e8b934018d39f046f0c378386a1`.
+        WebGPU is off by default there, so a deploy of it changes nothing until a user picks it.
+11. [ ] Next: frame times on a hardware GPU (sentinel has none); Safari / Firefox WebGPU; then
+        decide whether WebGPU becomes the default.
 
 Findings (M3):
 - **Headless Chromium cannot present WebGPU canvases with `--enable-unsafe-webgpu` alone**: the

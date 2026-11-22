@@ -118,6 +118,13 @@ median 18 ms (Cairo) / 28 ms (WebGPU), max 189 / 223 ms.
 
 ![The M2 test on WebGPU: server DRC markers and a selection over the GPU canvas](img/m3-collab-webgpu-drc.jpg)
 
+## Nothing else moved
+
+- M0 suite (`scripts/compare/m0-suite.sh`): the same byte-identity and DRC table as before M3;
+  the native harness builds with the render-loop change (patch 0025).
+- The service image builds with naga and the WebGPU bindings, and `scripts/deploy-test.sh` passes
+  on it (upload, two browsers editing, server DRC, KiCad 10 download, restart and SIGKILL recovery).
+
 ## Size
 
 `kicad-web-core.wasm` 35.28 MB, from 35.10 MB before M3 (+0.18 MB): GAL_MODERN and most of the
