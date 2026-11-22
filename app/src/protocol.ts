@@ -270,6 +270,30 @@ export interface ZoneDrawState {
   kiid?: string;
 }
 
+/** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
+export interface FpIndex {
+  version: string;
+  source: string;
+  license: string;
+  libs: { name: string; count: number }[];
+  /** [library, footprint, description, keywords, pad count, "smd" | "tht" | "mixed" | ""] */
+  footprints: [string, string, string, string, number, string][];
+}
+
+/** A library footprint's shapes for the chooser's preview (core-harness/src/footprints.h), nm. */
+export interface FootprintPreview {
+  ok: boolean;
+  error?: string;
+  lib: string;
+  name: string;
+  descr: string;
+  tags: string;
+  pads: number;
+  bbox: [number, number, number, number];
+  /** Polygon outlines per layer class: [x0, y0, x1, y1, ...]. */
+  layers: Record<string, number[][]>;
+}
+
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
@@ -364,6 +388,16 @@ export interface Requests {
   "kicadweb.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
   "kicadweb.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
   "kicadweb.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
+
+  /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */
+  "kicadweb.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
+  "kicadweb.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
+  "kicadweb.edit.v1.AddFootprint": [
+    { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },
+    EditResult & { kiid?: string },
+  ];
+  "kicadweb.edit.v1.UpdateFootprint": [{ kiid: string; lib: string }, EditResult];
+  "kicadweb.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
   "kicadweb.viewer.v1.Snapshot": [

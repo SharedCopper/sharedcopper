@@ -16,7 +16,8 @@ it back as a KiCad 10.0 file. Boards draw with KiCad's software canvas (Cairo) b
 with KiCad's own GPU canvas on WebGPU (M3, toolbar setting, [results](docs/build/m3-results.md)),
 which falls back to Cairo where the browser has no WebGPU. Layout tools (M4, in progress): routing
 with KiCad's own push-and-shove router and zones (KiCad's filler, fills shared as data), everyone
-sees routes and outlines as they are drawn
+sees routes and outlines as they are drawn; footprints from KiCad's official libraries (pinned
+release, fetched one library at a time)
 ([results](docs/build/m4-results.md)). See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
@@ -52,4 +53,6 @@ Behind a TLS reverse proxy that passes WebSockets. Settings, storage and health 
 
 New code in this repository is licensed under the [GNU AGPL-3.0-or-later](LICENSE). KiCad
 source (and our patches to KiCad files) stays under KiCad's GPL-3.0-or-later; combining the two
-is permitted by section 13 of both licenses. KiCad libraries are CC-BY-SA 4.0.
+is permitted by section 13 of both licenses. KiCad libraries are CC-BY-SA 4.0 (with the KiCad
+libraries exception); the image serves an unmodified release of the footprint libraries
+(`fplib.lock`), credited in the footprint chooser.

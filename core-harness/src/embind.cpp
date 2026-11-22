@@ -58,9 +58,14 @@
  *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
  *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
  *   zoneFill(h, kiidsJson, unfill) -> ops
+ *
+ * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
+ *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
+ *   editUpdateFootprint(h, kiid, libDir) -> ops, footprintLibId(h, kiid)
  */
 
 #include "collab.h"
+#include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
@@ -386,4 +391,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "zoneSetSettings", &KICADWEB::ZoneSetSettings );
     emscripten::function( "zoneSetOutline", &KICADWEB::ZoneSetOutline );
     emscripten::function( "zoneFill", &KICADWEB::ZoneFill );
+
+    emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
+    emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );
+    emscripten::function( "editUpdateFootprint", &KICADWEB::EditUpdateFootprint );
+    emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
 }

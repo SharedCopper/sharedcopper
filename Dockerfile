@@ -88,6 +88,19 @@ COPY scripts/fonts.sh scripts/fonts.sh
 RUN NOTO_DIR=/usr/share/fonts/truetype/noto bash scripts/fonts.sh \
  && mkdir -p /out/fonts && cp build/fonts/*.ttf /out/fonts/
 
+# ---- fplib: KiCad's official footprint libraries (fplib.lock), one bundle per library plus a search
+# index (scripts/fplib/), precompressed here so the layer is cached until the pinned release changes
+FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS fplib
+ENV ROOT=/src
+WORKDIR /src
+COPY fplib.lock fplib.lock
+COPY scripts/lib scripts/lib
+COPY scripts/fplib scripts/fplib
+COPY server/scripts/precompress.mjs server/scripts/precompress.mjs
+RUN bash scripts/fplib/fetch.sh >/tmp/fplib-dir \
+ && mv "$(tail -1 /tmp/fplib-dir)" /out-fplib && rm -rf build .cache /tmp/fplib-dir \
+ && node server/scripts/precompress.mjs /out-fplib
+
 # ---- web: build the app; typecheck the app and the server (the server imports the app's types)
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS web
 WORKDIR /src
@@ -111,6 +124,7 @@ FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b
 WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts
+COPY --from=fplib /out-fplib fplib
 COPY --from=web /src/app/dist web
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
@@ -130,6 +144,7 @@ ENV NODE_ENV=production \
     CORE_DIR=/app/core \
     FONTS_DIR=/app/fonts \
     APP_DIR=/app/web \
+    FPLIB_DIR=/app/fplib \
     SHAREDCOPPER_REVISION=${GIT_SHA}
 LABEL org.opencontainers.image.title="SharedCopper" \
       org.opencontainers.image.description="Real-time collaborative KiCad PCB editing in the browser, on KiCad's own core (WebAssembly)" \

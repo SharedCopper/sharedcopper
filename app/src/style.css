@@ -316,6 +316,62 @@ a.brand {
   margin: 8px 12px 2px;
 }
 
+.fp-chooser {
+  width: min(860px, 94vw);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 12px;
+}
+
+.fp-head,
+.fp-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-head input {
+  flex: 1;
+  font: inherit;
+  padding: 4px 8px;
+}
+
+.fp-count,
+.fp-license,
+.fp-info {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fp-license {
+  margin-right: auto;
+}
+
+.fp-body {
+  display: flex;
+  gap: 12px;
+  margin: 10px 0;
+}
+
+.fp-body select {
+  flex: 1;
+  min-width: 0;
+  font: 12px ui-monospace, monospace;
+}
+
+.fp-side {
+  width: 320px;
+  flex-shrink: 0;
+}
+
+.fp-side canvas {
+  width: 320px;
+  height: 240px;
+  border-radius: 4px;
+}
+
 .zone-buttons {
   display: flex;
   flex-wrap: wrap;

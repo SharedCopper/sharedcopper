@@ -95,6 +95,9 @@ jobs:
           curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-core.wasm | tee headers.txt
           grep -qi '^cross-origin-embedder-policy: require-corp' headers.txt
           grep -qi '^content-encoding: br' headers.txt
+          # KiCad's footprint libraries: the search index and one library bundle
+          curl -fsS -H 'Accept-Encoding: br' -o /dev/null http://127.0.0.1:8080/fplib/index.json
+          curl -fsS -o /dev/null http://127.0.0.1:8080/fplib/libs/Resistor_SMD.json
           docker logs sc
           docker rm -f sc
 

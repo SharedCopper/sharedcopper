@@ -28,11 +28,14 @@ Environment (all optional; the image sets the paths):
 | `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
 | `MAX_UPLOAD_MB` | `100` | Largest board upload |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
+| `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
 
 The reverse proxy must pass WebSocket upgrades on `/collab` and must not strip the
 `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` / `Cross-Origin-Resource-Policy`
 headers: the browser runs KiCad's threads on `SharedArrayBuffer`, which needs them. The server
-sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
+sends the core (33 MB) precompressed (7.7 MB brotli), with ETags. The footprint libraries (155
+libraries, 15,468 footprints, 190 MB of `.kicad_mod`) are one JSON bundle per library, also
+precompressed; a browser fetches a library only when a footprint from it is previewed or placed.
 
 ## Using it
 
@@ -46,7 +49,9 @@ sends the core (33 MB) precompressed (7.7 MB brotli), with ETags.
   active layer, width, via size, mode and grid, and shows the unrouted count. Zone (Z): click the
   corners (/ 45° or free, Backspace, double click or the first corner closes); the zone panel holds
   the settings (applied at once to a selected zone, whose corners drag in the select tool); Fill all
-  (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone).
+  (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone). Footprint… (A): search
+  KiCad's official libraries, preview, Place (R rotates, F back side, click places); a selected
+  footprint's "Update from library" in the properties panel.
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad

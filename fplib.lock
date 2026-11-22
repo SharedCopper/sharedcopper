@@ -1,0 +1,7 @@
+# KiCad's official footprint libraries served by SharedCopper (scripts/fplib/fetch.sh).
+# Shell syntax: KEY=value. CC-BY-SA 4.0 with the KiCad libraries exception (LICENSE.md in the release).
+FPLIB_VERSION=10.0.8
+FPLIB_URL=https://gitlab.com/kicad/libraries/kicad-footprints/-/archive/10.0.8/kicad-footprints-10.0.8.tar.gz
+# Commit of the tag, for humans: a337146e0909 (2026-10-27). GitLab generates the archive; if its
+# bytes ever change, check the new one and update the sum.
+FPLIB_SHA256=94d712756d3129df9886fd005a69669973a31865827eadf762722eeefcdb1763

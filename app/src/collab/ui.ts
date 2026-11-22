@@ -12,6 +12,7 @@ import { CollabSession } from "./session";
 import { SelectMoveTool } from "./tools";
 import { RouteTool } from "./route";
 import { ZoneDrawTool, ZoneEditor } from "./zone";
+import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import type { RouterState, ZoneSettings } from "../protocol";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
@@ -152,6 +153,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onSelection(kiids, info) {
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       shown = info && info.class === "FOOTPRINT" ? info : null;
+      if (shown) void page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid: shown.kiid }).then(({ id }) => {
+        $("prop-libid").textContent = id ? `${id.lib}:${id.name}` : "";
+      });
       void zoneSelectedHook(info && info.class === "ZONE" ? info.kiid : null);
       propsBox.hidden = !shown;
       if (shown) {
@@ -329,17 +333,106 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("zone-unfill").addEventListener("click", () => void fillAll(true));
   $("zone-fill-server").addEventListener("click", () => session.fillOnServer());
 
-  type ToolName = "select" | "route" | "zone";
+  // ---- Footprints from KiCad's libraries: chooser (A), placement, update from library
+  const fplib = new FootprintLibrary(page.client, new URL("/fplib/", location.href).href);
+  const placeTool = new PlaceTool(page.client, view, session, snapToGrid, (kiid, message) => {
+    page.status(message);
+    setTool("select");
+    if (kiid) void tool.select([kiid]);
+  }, () => overlay.draw());
+  overlay.painters.push((ctx) => placeTool.paint(ctx));
+  const chooser = $<HTMLDialogElement>("fp-chooser");
+  const fpSearch = $<HTMLInputElement>("fp-search");
+  const fpResults = $<HTMLSelectElement>("fp-results");
+  const fpPreview = $<HTMLCanvasElement>("fp-preview");
+  let previewed: Awaited<ReturnType<typeof fplib.preview>> | null = null;
+  const fillResults = () => {
+    const found = fplib.search(fpSearch.value);
+    fpResults.replaceChildren(
+      ...found.map((f) =>
+        Object.assign(document.createElement("option"), {
+          value: `${f.lib}:${f.name}`,
+          textContent: `${f.lib}:${f.name}`,
+          title: `${f.descr}\n${f.tags}\n${f.pads} pads ${f.kind}`,
+        }),
+      ),
+    );
+    $("fp-count").textContent = `${found.length}${found.length === 200 ? "+" : ""} of ${fplib.index?.footprints.length ?? 0}`;
+  };
+  const showPreview = async () => {
+    const [lib, name] = fpResults.value.split(":");
+    if (!lib || !name) return;
+    try {
+      previewed = await fplib.preview(lib, name);
+      drawPreview(fpPreview, previewed);
+      $("fp-info").textContent = previewed.ok ? `${previewed.descr} · ${previewed.pads} pads · ${previewed.tags}` : `${previewed.error}`;
+    } catch (e) {
+      $("fp-info").textContent = String(e);
+    }
+  };
+  const openChooser = async () => {
+    try {
+      const idx = await fplib.load();
+      $("fp-license").innerHTML = "";
+      const a = Object.assign(document.createElement("a"), { href: idx.source, target: "_blank", rel: "noopener", textContent: `KiCad libraries ${idx.version}` });
+      $("fp-license").append(a, document.createTextNode(", CC-BY-SA 4.0 with the KiCad libraries exception"));
+    } catch (e) {
+      page.status(String(e));
+      return;
+    }
+    fillResults();
+    chooser.showModal();
+    fpSearch.focus();
+  };
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  fpSearch.addEventListener("input", () => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(fillResults, 120);
+  });
+  fpSearch.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" && fpResults.options.length) {
+      e.preventDefault();
+      fpResults.focus();
+      fpResults.selectedIndex = 0;
+      void showPreview();
+    }
+  });
+  fpResults.addEventListener("change", () => void showPreview());
+  fpResults.addEventListener("dblclick", () => chooser.close("place"));
+  chooser.addEventListener("close", () => {
+    if (chooser.returnValue !== "place" || !previewed?.ok) return;
+    placeTool.start(previewed.lib, previewed.name, previewed);
+    setTool("place");
+    page.status(`Placing ${previewed.lib}:${previewed.name}: click to place (R rotate, F back side, Esc cancel)`);
+  });
+  $("add-footprint").addEventListener("click", () => void openChooser());
+  $("prop-update").addEventListener("click", async () => {
+    if (!shown) return;
+    const kiid = shown.kiid;
+    const { id } = await page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid });
+    await fplib.load().catch(() => null);
+    if (!id || !fplib.has(id.lib)) {
+      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in KiCad's official libraries (the only ones the server has)`);
+      return;
+    }
+    await fplib.ensure(id.lib);
+    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid, lib: id.lib }));
+    page.status(r.ok ? `Updated ${shown?.reference ?? ""} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
+  });
+
+  type ToolName = "select" | "route" | "zone" | "place";
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const setTool = (name: ToolName) => {
     if (name === toolName) return;
     if (toolName === "route") void route.cancel();
     if (toolName === "zone") void zoneTool.cancel();
+    const leavingPlacement = toolName === "place" && placeTool.pending;
     toolName = name;
-    view.tool = name === "route" ? route : name === "zone" ? zoneTool : tool;
+    if (leavingPlacement) placeTool.cancel(false);
+    view.tool = name === "route" ? route : name === "zone" ? zoneTool : name === "place" ? placeTool : tool;
     page.stage.classList.toggle("routing-tool", name !== "select");
-    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name));
+    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name || (n === "select" && name === "place")));
     page.status(
       name === "route" ? "Route: click a pad or track to start (V via, / posture, W width, +/- layer, Esc cancel)"
       : name === "zone" ? "Zone: click the corners (/ 45° or free, Backspace removes a corner, double click closes, Esc cancels)"
@@ -434,6 +527,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
+    if (toolName === "place" && placeTool.key(e)) return;
+    if (e.key.toLowerCase() === "a" && !mod && !e.shiftKey && toolName === "select") {
+      e.preventDefault();
+      void openChooser();
+      return;
+    }
     if (e.key.toLowerCase() === "x" && !mod) {
       setTool("route");
     } else if (e.key.toLowerCase() === "z" && !mod && !e.shiftKey) {
@@ -473,6 +572,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     zoneTool,
     zoneEditor,
+    fplib,
+    placeTool,
+    openChooser,
     fillAll,
     zoneInfo: (kiid: string) => page.client.request("kicadweb.zone.v1.Info", { kiid }).then((r) => r.info),
     selectZone: (kiid: string) => tool.select([kiid]),

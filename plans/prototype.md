@@ -325,7 +325,17 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - [x] tests: `scripts/zones/smoke.sh`, layout test Z1–Z5 (green, KiCad 10.0.8 round trip clean)
    - [x] regression (2026-11-22 1:00 AM PST (09:00Z)): zones/router/collab smoke, M2 test (same hash),
          M1 app test 10/10, M0 as before; committed and pushed
-3. [ ] Footprints from KiCad's libraries (pinned release, lazy per-library fetch, chooser, update)
+3. [x] Footprints from KiCad's libraries (pinned release, lazy per-library fetch, chooser, update)
+   - [x] `fplib.lock` (kicad-footprints 10.0.8, sha256 pinned), `scripts/fplib/{fetch.sh,bundle.mjs}`,
+         Dockerfile stage `fplib` (bundled + precompressed, cached), server `/fplib/` (`FPLIB_DIR`)
+   - [x] core `footprints.{h,cpp}`: preview shapes, place (as `PlaceFootprint`), update
+         (`BOARD::ExchangeFootprint`, update-dialog defaults), `LIB_ID`
+   - [x] app: chooser (A; search, preview, licence line), placement tool (R, F, Esc), "Update from
+         library" in the properties panel; worker fetches a library once into `/fplib/<Lib>.pretty`
+   - [x] layout test F1, F2 green (+ KiCad 10.0.8 round trip)
+   - [x] regression (2026-11-22 1:30 AM PST (09:30Z)): smokes, M2 test (same hash), M1 10/10, M0 as
+         before; image `fplib` stage built on sentinel (122 s; GitLab answers Node's fetch() with 406,
+         so the download uses `https.get`: `scripts/fplib/download.mjs`)
 4. [ ] Basics: grid, rotate/flip, box select, copy/paste, track/via properties, undo/redo, shortcuts
 
 Findings (M4):

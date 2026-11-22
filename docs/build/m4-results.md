@@ -132,6 +132,40 @@ Missing: cutouts and holes drawing (holes are kept when editing corners), keepou
 layer zones from the panel (one layer at a time), hatch parameters, "fill zones when needed"
 automatically after edits (fills are explicit: B, the server job, or a zone's own edit).
 
+## Increment 3: footprints from KiCad's libraries
+
+- The server serves a pinned release of KiCad's official footprint libraries (`fplib.lock`:
+  kicad-footprints **10.0.8**, archive sha256 pinned): 155 libraries, 15,468 footprints. At image
+  build (`Dockerfile` stage `fplib`, cached) `scripts/fplib/bundle.mjs` writes one JSON bundle per
+  library (190 MB in all, precompressed), a search index (3.9 MB: library, name, description,
+  keywords, pad count, SMD/THT) and KiCad's global `fp-lib-table`. **Nothing is bundled into the
+  wasm**; the browser fetches a library the first time one of its footprints is previewed or placed
+  and writes it into the core's virtual filesystem as `/fplib/<Library>.pretty/*.kicad_mod`.
+- Chooser (A, or "Footprint…"): search on every word (name, library, description, keywords), the
+  preview is the core's own shapes (pads and graphics through KiCad's `TransformShapeToPolygon`,
+  copper, silk, fab, courtyard), Place (or double click). The licence line under it links the
+  release: *KiCad libraries 10.0.8, CC-BY-SA 4.0 with the KiCad libraries exception*.
+- Placement: the footprint's outline follows the pointer on the grid (R rotates, F flips to the back,
+  Esc cancels), a click places it as pcbnew's `PlaceFootprint` does (pads without nets, `LIB_ID`
+  set, reference `REF**`), one op; collaborators see a box where it will land.
+- Update from library (properties panel of a footprint): the footprint's `LIB_ID` must name one of
+  the official libraries (the only ones the server has; a project-local library is reported as not
+  available); KiCad's `BOARD::ExchangeFootprint` with the Update dialog's defaults (keep position,
+  texts and fabrication attributes, reset clearance overrides and 3D models).
+
+Two-browser steps (same test, after routing and zones; all converge, KiCad 10.0.8 round trip clean):
+
+| Step | Result |
+|---|---|
+| F1 Alice presses A, searches "R_0603_1608Metric resistor" (2 of 15,468), previews, Place, R, click | Bob has `Resistor_SMD:R_0603_1608Metric` at the click, rotated 90° |
+| F2 Alice selects R2 (`Resistor_SMD:R_0402_1005Metric`), "Update from library" | updated in place at Bob |
+
+![The footprint chooser](img/m4-f1-chooser.jpg)
+
+Missing: the user's own/project libraries (only the official set; a board's project libraries
+aren't uploaded), 3D models, footprint filters from the schematic, a library browser by library
+(search only), "change footprint" (exchange to another `LIB_ID`).
+
 ### What is missing (increment 1)
 
 - Differential pairs, length tuning, "route selected", continue from end, breaking tracks; the

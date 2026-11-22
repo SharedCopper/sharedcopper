@@ -20,11 +20,12 @@ log "building the app and the server's dependencies"
 (cd "$ROOT/server" && bun install --frozen-lockfile >/dev/null)
 
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
+FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
 log "two-browser layout test"
 set +e
 in_image playwright node "$ROOT/app/test/layout.mjs" --server "$ROOT/server/src/main.ts" \
   --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
-  --board "$board" --out "$OUT"
+  --fplib "$FPLIB" --board "$board" --out "$OUT"
 status=$?
 set -e
 

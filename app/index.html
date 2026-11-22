@@ -19,6 +19,7 @@
           <button id="tool-select" type="button" aria-pressed="true" title="Select and move (Esc)">Select</button>
           <button id="tool-route" type="button" aria-pressed="false" title="Route tracks with KiCad's router (X)">Route</button>
           <button id="tool-zone" type="button" aria-pressed="false" title="Draw a filled zone (Z)">Zone</button>
+          <button id="add-footprint" type="button" title="Add a footprint from KiCad's libraries (A)">Footprint…</button>
         </span>
         <button id="undo" type="button" disabled title="Undo your last edit (Ctrl+Z)">Undo</button>
         <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -51,6 +52,8 @@
             <div id="props-type" class="collab-line"></div>
             <label>Reference <input id="prop-reference" type="text" spellcheck="false" /></label>
             <label>Value <input id="prop-value" type="text" spellcheck="false" /></label>
+            <div class="collab-line"><span id="prop-libid"></span>
+              <button id="prop-update" type="button" title="Replace it with its library version (pcbnew's Update Footprint from Library)">Update from library</button></div>
           </div>
           <div id="route-panel" class="route-panel" hidden>
             <h2>Routing</h2>
@@ -119,6 +122,26 @@
       <span id="renderer-status"></span>
       <span id="frame"></span>
     </footer>
+    <dialog id="fp-chooser" class="fp-chooser">
+      <form method="dialog">
+        <div class="fp-head">
+          <input id="fp-search" type="search" placeholder="Search footprints: name, description, keywords (e.g. 0603 resistor)" spellcheck="false" autocomplete="off" />
+          <span id="fp-count" class="fp-count"></span>
+        </div>
+        <div class="fp-body">
+          <select id="fp-results" size="16" aria-label="Footprints"></select>
+          <div class="fp-side">
+            <canvas id="fp-preview" width="320" height="240"></canvas>
+            <div id="fp-info" class="fp-info"></div>
+          </div>
+        </div>
+        <div class="fp-foot">
+          <span id="fp-license" class="fp-license"></span>
+          <button value="cancel" type="submit">Cancel</button>
+          <button id="fp-place" value="place" type="submit">Place</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="name-dialog" class="name-dialog">
       <form method="dialog">
         <label>Your name, shown to the others on this board

@@ -16,6 +16,8 @@
 //   CORE_DIR / --core                          kicad-web-core.mjs/.wasm (+ precompressed .br/.gz)
 //   FONTS_DIR / --fonts                        the pinned font set
 //   APP_DIR / --app                            the built web app (app/dist)
+//   FPLIB_DIR / --fplib                        KiCad's footprint libraries, bundled (scripts/fplib/),
+//                                              served at /fplib/ (index.json, libs/<Library>.json)
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
 //
@@ -44,6 +46,7 @@ const { values } = parseArgs({
     core: { type: "string" },
     fonts: { type: "string" },
     app: { type: "string" },
+    fplib: { type: "string" },
     port: { type: "string" },
     host: { type: "string" },
     data: { type: "string" },
@@ -60,6 +63,7 @@ const cfg = {
   coreDir: values.core ?? env.CORE_DIR,
   fontsDir: values.fonts ?? env.FONTS_DIR,
   appDir: values.app ?? env.APP_DIR,
+  fplibDir: values.fplib ?? env.FPLIB_DIR,
   dataDir: values.data ?? env.DATA_DIR,
   allowedHosts: (values["allowed-hosts"] ?? env.ALLOWED_HOSTS ?? "")
     .split(",")
@@ -298,6 +302,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
   if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
+  if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"))) return;
   if (parts[0] === "fonts" && coreOptions.fontsDir) {
     if (parts[1] === "manifest.json")
       return json(res, 200, readdirSync(coreOptions.fontsDir).filter((f) => /\.(ttf|otf)$/i.test(f)));

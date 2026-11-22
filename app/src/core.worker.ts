@@ -109,7 +109,15 @@ interface KiCadCore {
   zoneSetSettings(board: number, kiid: string, settingsJson: string, refill: boolean): string;
   zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
+  footprintPreview(libDir: string, name: string): string;
+  editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
+  editUpdateFootprint(board: number, kiid: string, libDir: string): string;
+  footprintLibId(board: number, kiid: string): string;
 }
+
+/** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
+const fplibs = new Map<string, number>();
+const libDir = (lib: string) => `/fplib/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
 let board = 0;
@@ -468,6 +476,32 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.router.v1.DragCancel"() {
     return edit((c, b) => c.routerDragCancel(b));
+  },
+
+  async "kicadweb.fplib.v1.Ensure"({ url, lib }) {
+    const c = need();
+    const have = fplibs.get(lib);
+    if (have !== undefined) return { count: have, cached: true };
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`library ${lib}: HTTP ${res.status}`);
+    const bundle = (await res.json()) as { footprints: Record<string, string> };
+    c.FS.mkdirTree(libDir(lib));
+    const names = Object.keys(bundle.footprints);
+    for (const name of names) c.FS.writeFile(`${libDir(lib)}/${name}.kicad_mod`, bundle.footprints[name]);
+    fplibs.set(lib, names.length);
+    return { count: names.length, cached: false };
+  },
+  "kicadweb.fplib.v1.Preview"({ lib, name }) {
+    return { preview: JSON.parse(need().footprintPreview(libDir(lib), name)) };
+  },
+  "kicadweb.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
+    return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
+  },
+  "kicadweb.edit.v1.UpdateFootprint"({ kiid, lib }) {
+    return edit((c, b) => c.editUpdateFootprint(b, kiid, libDir(lib)));
+  },
+  "kicadweb.edit.v1.FootprintLibId"({ kiid }) {
+    return { id: JSON.parse(need().footprintLibId(needBoard(), kiid)) };
   },
 
   "kicadweb.board.v1.Nets"() {

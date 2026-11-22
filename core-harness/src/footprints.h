@@ -1,0 +1,38 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb footprints from libraries (plans/prototype.md, M4 increment 3): KiCad's official footprint
+ * libraries, fetched one library at a time into the core's virtual filesystem by the web app
+ * (<root>/<Library>.pretty/<footprint>.kicad_mod, the layout of KiCad's global library table with
+ * KICAD10_FOOTPRINT_DIR = <root>), loaded with KiCad's own s-expression reader. Placing a footprint
+ * and updating one from its library are capturing commits (collaboration ops carry the footprint's
+ * whole state, so collaborators need no library).
+ */
+
+#ifndef KICADWEB_FOOTPRINTS_H
+#define KICADWEB_FOOTPRINTS_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// A library footprint for the chooser's preview: {"ok", "lib", "name", "descr", "tags", "pads",
+/// "bbox": [x, y, w, h] (around its origin, nm), "layers": {"copper"|"silk"|"fab"|"courtyard"|
+/// "back": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.
+std::string FootprintPreview( const std::string& aLibDir, const std::string& aName );
+
+/// Place a library footprint at (@a aX, @a aY), as pcbnew's Add Footprint: JSON options
+/// {"lib": nickname, "side": "front"|"back", "rotation": degrees}. Returns {"ok", "ops", "kiid"}.
+std::string EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,
+                              double aY, const std::string& aOptsJson );
+
+/// Update a footprint from its library (pcbnew's "Update Footprint from Library", its defaults:
+/// keep positions, texts and fabrication attributes, reset clearance overrides and 3D models).
+/// Returns {"ok", "ops"}.
+std::string EditUpdateFootprint( int aBoard, const std::string& aKiid, const std::string& aLibDir );
+
+/// The library a board footprint came from: {"lib", "name"} of its LIB_ID ("null" if absent).
+std::string FootprintLibId( int aBoard, const std::string& aKiid );
+} // namespace KICADWEB
+
+#endif

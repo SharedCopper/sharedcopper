@@ -16,6 +16,9 @@
 //   - Alice draws a GND zone on B.Cu with the zone tool (Z); Bob sees the outline being drawn
 //   - Alice drags a zone corner; changes the clearance in the zone panel
 //   - Bob fills all zones as a server job; Alice fills all zones locally (B)
+// Footprints from KiCad's libraries (app/src/collab/footprints.ts; needs --fplib):
+//   - Alice adds a footprint from the chooser (A, search, preview, Place, R rotates, click)
+//   - Alice updates a board footprint from its library (properties panel)
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
 //
 //   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
@@ -46,6 +49,7 @@ await copyFile(board.replace(/\.kicad_pcb$/, ".kicad_pro"), join(docDir, `${stem
 const server = spawn(
   process.execPath,
   [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
+    ...(opt("fplib") ? ["--fplib", opt("fplib")] : []),
     "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
   { stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -443,6 +447,68 @@ try {
     step({ name: "Z5 Alice fills all zones here (B); Bob gets the same fills",
       status: await ev(A, () => document.getElementById("status").textContent), ...(await converged("Z5")) });
     await shot(A, "z5-filled");
+  }
+
+  // ---- F1: Alice adds a footprint from KiCad's libraries: A, search, preview, Place, R, click
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    const fpsBefore = await count(B, "FOOTPRINT");
+    await A.page.keyboard.press("a");
+    await waitIn(A, () => document.getElementById("fp-chooser").open, null, 30000);
+    await A.page.fill("#fp-search", "R_0603_1608Metric resistor");
+    await waitIn(A, () => [...document.getElementById("fp-results").options].some((o) => o.value === "Resistor_SMD:R_0603_1608Metric"), null, 5000);
+    await A.page.selectOption("#fp-results", "Resistor_SMD:R_0603_1608Metric");
+    await waitIn(A, () => document.getElementById("fp-info").textContent.includes("pads"), null, 30000);
+    const info = await ev(A, () => document.getElementById("fp-info").textContent);
+    await shot(A, "f1-chooser");
+    await A.page.click("#fp-place");
+    await waitIn(A, () => !!window.kicadweb.collab.placeTool.pending);
+    const st = await A.page.evaluate(() => document.getElementById("stage").getBoundingClientRect());
+    const target = { x: st.left + st.width * 0.7, y: st.top + st.height * 0.3 };
+    await A.page.mouse.move(target.x - 30, target.y, { steps: 3 });
+    await A.page.mouse.move(target.x, target.y, { steps: 3 });
+    await A.page.keyboard.press("r");
+    await A.page.waitForTimeout(100);
+    await shot(A, "f1-placing");
+    await A.page.mouse.click(target.x, target.y);
+    await waitIn(B, (n) => window.kicadweb.collab.list("FOOTPRINT").then((l) => l.length > n), fpsBefore);
+    const added = (await ev(B, () => window.kicadweb.collab.list("FOOTPRINT"))).find((f) => f.ref === "REF**");
+    const placed = added ? await ev(B, (k) => window.kicadweb.collab.info(k), added.kiid) : null;
+    await shot(B, "f1-placed");
+    step({ name: "F1 Alice adds Resistor_SMD:R_0603_1608Metric from the library chooser (search, preview, R, click); Bob has it",
+      ok: !!placed && placed.orientation === 90, info, placed: placed && { ref: placed.reference, value: placed.value, orientation: placed.orientation, x: placed.x, y: placed.y },
+      ...(await converged("F1")) });
+    result.placedFootprint = added?.kiid;
+  }
+
+  // ---- F2: Alice updates a board footprint from its library (properties panel)
+  {
+    const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
+    await ev(A, () => window.kicadweb.collab.fplib.load());
+    // The first footprint whose library is one of KiCad's official ones
+    const target = await ev(A, async (list) => {
+      const api = window.kicadweb.collab;
+      for (const f of list) {
+        await api.tool.select([f.kiid]);
+        await new Promise((r) => setTimeout(r, 30));
+        const lib = document.getElementById("prop-libid").textContent.split(":")[0];
+        if (lib && api.fplib.has(lib) && f.ref !== "REF**") return { kiid: f.kiid, libid: document.getElementById("prop-libid").textContent, x: f.x, y: f.y };
+      }
+      return null;
+    }, fps);
+    if (!target) {
+      step({ name: "F2 update a footprint from its library", ok: false, note: "no footprint from an official library" });
+    } else {
+      const before = await converged("before F2");
+      await A.page.click("#prop-update");
+      await waitIn(A, () => /Updated|Update failed|not in KiCad/.test(document.getElementById("status").textContent), null, 30000);
+      const status = await ev(A, () => document.getElementById("status").textContent);
+      const after = await converged("F2");
+      const info = await ev(B, (k) => window.kicadweb.collab.info(k), target.kiid);
+      step({ name: `F2 Alice updates ${target.libid} from the library; Bob gets it, same place`,
+        ok: /Updated/.test(status) && info && info.x === target.x && info.y === target.y, status, changed: after.hash !== before.hash, ...after });
+    }
   }
 
   result.unroutedEnd = (await ratsnest(A)).length;

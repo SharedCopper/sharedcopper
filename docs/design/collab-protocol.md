@@ -125,6 +125,11 @@ current seq; if the session is still at that seq the zones' states are applied a
 newer snapshot. The job's `job` messages carry `fill: {seq, zones, changed, ms}`. A zone drawn in
 progress goes out as presence `polygon: {points, leader}`.
 
+A footprint placed from a library is an `add` op whose state is the whole footprint (pads,
+graphics, fields, its `LIB_ID`), so collaborators never need the library; "update from library" is
+a `modify` (or remove + add) of the footprint like any edit. A footprint being placed shows to the
+others as a drag box (presence) until the click.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
