@@ -46,6 +46,12 @@ target_include_directories( core_harness_common PRIVATE
 
 target_link_libraries( core_harness_common PUBLIC ${KICADWEB_HARNESS_LIBS} )
 
+if( NOT EMSCRIPTEN )
+    # Natively the KiCad libraries are shared and export only their API: the viewer's buffer GAL
+    # needs the Cairo compositor, which libkigal.so keeps hidden (no GAL_API), so build it in.
+    target_sources( core_harness_common PRIVATE ${CMAKE_SOURCE_DIR}/common/gal/cairo/cairo_compositor.cpp )
+endif()
+
 if( EMSCRIPTEN )
     # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in
     # web/stubs/GLU_stub.c, the browser has none). Both live in the sysroot.
