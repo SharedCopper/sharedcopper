@@ -3,7 +3,8 @@
 // WebGPU for KiCad's GPU canvas, on the core Worker (placement A of docs/design/webgpu-rhi.md).
 //
 // WebGPU hands out devices only through promises, which the core's C++ cannot wait on, so this
-// module creates the GPUDevice and leaves it, with the canvases the viewer draws into, where the
+// module creates the GPUDevice and leaves it, with the Worker's own canvases the viewer draws into
+// (each frame leaves them as an ImageBitmap, core.worker.ts present()), where the
 // core's WebGPU device looks for it: Module.kicadWebGpu (KiCad patch 0027, common/rhi/rhi_webgpu.js).
 // It also reads frames back (WebGPU reads back only asynchronously) and catches GPU errors.
 
@@ -98,7 +99,8 @@ export async function withGpuErrors<T>(state: GpuState, fn: () => T): Promise<{ 
 
 /**
  * The frame the canvas holds now, as RGBA rows top to bottom. Call it in the same task as the
- * render that drew it: the canvas's texture is presented, and replaced, when the task returns.
+ * render that drew it and before the frame is taken from the canvas (transferToImageBitmap): its
+ * copy is submitted before the first await.
  */
 export async function readCanvas(
   state: GpuState,

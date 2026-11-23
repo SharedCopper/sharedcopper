@@ -4,7 +4,7 @@
 // board locally.
 
 import { CoreClient } from "./client";
-import type { HitItem, LayerInfo, Renderer } from "./protocol";
+import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { installTestHooks } from "./testing";
 import { startCollab } from "./collab/ui";
@@ -168,6 +168,23 @@ function describe(item: HitItem | null, net: number) {
   return `${where}${item.type} on ${item.layerName}${netText}`;
 }
 
+// Frame times in the status bar; WebGPU's GPU time arrives after the frame (FrameGpu)
+let lastFrame: FrameEvent | null = null;
+let lastGpu: FrameGpuEvent | null = null;
+client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
+  lastGpu = g;
+  showFrame();
+});
+
+function showFrame() {
+  const f = lastFrame;
+  if (!f) return;
+  const gpu = lastGpu && view?.rendererInfo.renderer === "webgpu" ?`, gpu ${lastGpu.gpuMs.toFixed(1)}` : "";
+  $("frame").textContent =
+    `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, blit ${f.blitMs.toFixed(1)}${gpu}) · ` +
+    `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
+}
+
 async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   await ready;
   status(`Loading ${name}…`);
@@ -186,10 +203,8 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
     {
       onFrame: (f) => {
         viewHooks.onFrame?.(f);
-        const last = f.gpuMs !== undefined ? `gpu ${f.gpuMs.toFixed(1)}` : `blit ${f.blitMs.toFixed(1)}`;
-        $("frame").textContent =
-          `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, ${last}) · ` +
-          `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
+        lastFrame = f;
+        showFrame();
       },
       onRenderer: (info) => {
         showRenderer(info);

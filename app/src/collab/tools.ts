@@ -140,7 +140,8 @@ export class SelectMoveTool implements ToolHandler {
     this.pointer = world;
     this.heldMods = modsOf(e);
     if (!this.zoneEditor?.zone) return;
-    const r = this.view.canvas.getBoundingClientRect();
+    // Relative to the stage (worldToCss's frame), not the canvas, which moves with pending zooms and pans
+    const r = this.view.canvas.parentElement!.getBoundingClientRect();
     const h = this.zoneEditor.handleAt({ x: e.clientX - r.left, y: e.clientY - r.top });
     const idx = h && !h.insert ? h.index : -1;
     if (idx !== this.zoneEditor.hover) {

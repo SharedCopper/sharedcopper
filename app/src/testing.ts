@@ -211,10 +211,22 @@ export function installTestHooks(h: Hooks) {
     };
   }
 
+  /** WebGPU: the GPU's report for a frame (FrameGpu), which follows the frame itself. */
+  const gpuDone = (frame: number) =>
+    new Promise<{ gpuMs: number; at: number }>((resolve) => {
+      const off = client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
+        if (g.frame === frame) {
+          off();
+          resolve({ gpuMs: g.gpuMs, at: performance.now() });
+        }
+      });
+    });
+
   /**
    * Run camera ops one at a time through the same path as input (BoardView -> Worker frame loop)
-   * and time each: wall = op sent -> frame event received on the UI thread; core = the core's
-   * frame total. Coordinates in CSS pixels.
+   * and time each: wall = op sent -> frame (with its image) received on the UI thread; core = the
+   * core's frame total. WebGPU also: gpu = the GPU's work after the core's frame, gpuWall = op sent ->
+   * GPU done (the frame is shown without waiting for it). Coordinates in CSS pixels.
    */
   async function measureFrames(
     ops: ({ op: "pan"; dx: number; dy: number } | { op: "zoom"; factor: number; x: number; y: number } | { op: "fit" })[],
@@ -228,6 +240,7 @@ export function installTestHooks(h: Hooks) {
       drawMs: number;
       blitMs: number;
       gpuMs?: number;
+      gpuWallMs?: number;
       submitMs?: number;
       cameraOnly?: boolean;
     }[] = [];
@@ -238,13 +251,17 @@ export function installTestHooks(h: Hooks) {
       else if (op.op === "zoom") wait = nextFrame(view.zoomAt(op.factor, op.x, op.y));
       else wait = nextFrame(view.fit());
       const f = await wait;
+      const wallMs = performance.now() - t;
+      // Subscribed in the task the frame arrived in: its FrameGpu comes later
+      const gpu = view.rendererInfo.renderer === "webgpu" ? await gpuDone(f.frame) : null;
       results.push({
         op: op.op,
-        wallMs: performance.now() - t,
+        wallMs,
         coreMs: f.stats.total,
         drawMs: f.stats.draw,
         blitMs: f.blitMs,
-        gpuMs: f.gpuMs,
+        gpuMs: gpu?.gpuMs,
+        gpuWallMs: gpu ? gpu.at - t : undefined,
         submitMs: f.stats.submit,
         cameraOnly: f.stats.cameraOnly,
       });

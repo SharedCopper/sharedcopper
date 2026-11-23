@@ -4,6 +4,12 @@
 // Worker, and keeps the last drawn frame moving with the input until the Worker's next frame
 // arrives (the ops not yet drawn are applied to the canvas as a CSS transform), so slow frames on
 // big boards still pan and zoom smoothly.
+//
+// The Worker draws into a canvas of its own and sends each frame as an ImageBitmap with the camera
+// it was drawn with and the newest op it includes. This canvas shows it (ImageBitmapRenderingContext)
+// in the same task that drops the CSS transform for the ops it includes, so the image and the
+// transform always change in the same rendering update: what is on screen is the drawn camera with
+// the ops not drawn yet, never one of them twice or neither.
 
 import type { CoreClient } from "./client";
 import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer } from "./protocol";
@@ -20,6 +26,12 @@ interface Affine {
 
 const compose = (a: Affine, b: Affine): Affine => ({ s: b.s * a.s, tx: b.s * a.tx + b.tx, ty: b.s * a.ty + b.ty });
 const IDENTITY: Affine = { s: 1, tx: 0, ty: 0 };
+
+/**
+ * Camera op numbers, shared by every view of the page: the Worker's frames carry the newest op they
+ * include, and that only grows across boards and renderers.
+ */
+let cameraSeq = 0;
 
 export interface ViewCallbacks {
   onFrame?(frame: FrameEvent): void;
@@ -71,15 +83,19 @@ export interface ToolHandler {
 }
 
 export class BoardView {
-  canvas: HTMLCanvasElement;
+  readonly canvas: HTMLCanvasElement;
   layers: LayerInfo[] = [];
+  /** The camera the frame on screen was drawn with (before the pending ops). */
   camera: Camera | null = null;
   highlightedNet = 0;
   tool: ToolHandler | null = null;
   rendererInfo: RendererInfo = { renderer: "cairo" };
 
-  private seq = 0;
+  /** Camera ops sent but not in the frame on screen yet, applied to it as a CSS transform. */
   private pending: { seq: number; t: Affine }[] = [];
+  /** Newest op included in the frame on screen. */
+  private shownSeq = -1;
+  private readonly bitmaps: ImageBitmapRenderingContext;
   private dpr = Math.max(1, window.devicePixelRatio || 1);
   private size = { w: 0, h: 0 };
   private resizeQueued = false;
@@ -93,10 +109,15 @@ export class BoardView {
     private readonly host: HTMLElement,
     private readonly callbacks: ViewCallbacks,
   ) {
-    this.canvas = this.newCanvas();
+    this.canvas = document.createElement("canvas");
+    this.canvas.className = "board-canvas";
+    const bitmaps = this.canvas.getContext("bitmaprenderer");
+    if (!bitmaps) throw new Error("this browser cannot show ImageBitmaps in a canvas (no bitmaprenderer context)");
+    this.bitmaps = bitmaps;
+    this.bindInput(this.canvas);
     host.replaceChildren(this.canvas);
     const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => this.frameDrawn(f));
-    // The GPU canvas stopped: a fresh canvas with the software renderer takes over
+    // The GPU canvas stopped: the software renderer takes over
     const offLost = client.on("kicadweb.viewer.v1.RendererLost", ({ reason }) => {
       void this.setRenderer("cairo").then((info) => {
         this.rendererInfo = { ...info, fallback: reason };
@@ -123,23 +144,19 @@ export class BoardView {
   ) {
     const view = new BoardView(client, host, callbacks);
     view.board = board;
-    await view.attachCanvas(view.canvas, renderer);
+    await view.attachViewer(renderer);
     view.observer.observe(host);
     return view;
   }
 
   /**
-   * Draw with another renderer: a canvas can hold only one kind of context, so a new canvas takes the
-   * old one's place. The core keeps the camera, layer toggles, highlight and selection.
+   * Draw with another renderer. The core keeps the camera, layer toggles, highlight and selection; the
+   * frame on screen and the pending ops stay until the new renderer's first frame replaces them.
    */
   setRenderer(renderer: Renderer): Promise<RendererInfo> {
     const run = async () => {
       if (this.switching) await this.switching.catch(() => undefined);
-      const canvas = this.newCanvas();
-      await this.attachCanvas(canvas, renderer);
-      this.canvas.replaceWith(canvas);
-      this.canvas = canvas;
-      this.applyPending();
+      await this.attachViewer(renderer);
       return this.rendererInfo;
     };
     const p = run();
@@ -147,25 +164,13 @@ export class BoardView {
     return p;
   }
 
-  private newCanvas() {
-    const canvas = document.createElement("canvas");
-    canvas.className = "board-canvas";
-    this.bindInput(canvas);
-    return canvas;
-  }
-
-  private async attachCanvas(canvas: HTMLCanvasElement, renderer: Renderer) {
+  private async attachViewer(renderer: Renderer) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };
-    const offscreen = canvas.transferControlToOffscreen();
-    const res = await this.client.request(
-      "kicadweb.viewer.v1.Attach",
-      { board: this.board, canvas: offscreen, width: w, height: h, renderer },
-      [offscreen],
-    );
+    const res = await this.client.request("kicadweb.viewer.v1.Attach", { board: this.board, width: w, height: h, renderer });
     this.layers = res.layers;
-    this.camera = res.camera;
-    this.pending = [];
+    // Until the first frame lands, input maps through the viewer's camera
+    if (this.shownSeq < 0) this.camera = res.camera;
     this.rendererInfo = { renderer: res.renderer, gpu: res.gpu, fallback: res.fallback };
     this.callbacks.onRenderer?.(this.rendererInfo);
   }
@@ -191,18 +196,31 @@ export class BoardView {
     return this.cameraOp({ op: "pan", seq: 0, dx: cssDx * this.dpr, dy: cssDy * this.dpr }, { s: 1, tx: cssDx, ty: cssDy });
   }
 
-  /** Show the board from world point (x0, y0) nm at the canvas's top-left, at nmPerCssPixel. */
+  /**
+   * Show the board from world point (x0, y0) nm at the canvas's top-left, at nmPerCssPixel. Resolves
+   * once the frame drawn with that camera is on the canvas.
+   */
   async setViewport(x0: number, y0: number, nmPerCssPixel: number) {
     const { w, h } = this.size;
-    const { camera } = await this.client.request("kicadweb.viewer.v1.SetViewport", {
-      x0,
-      y0,
-      nmPerPixel: nmPerCssPixel / this.dpr,
-      width: w,
-      height: h,
+    // The Worker draws the new camera in its next frame (forced), which follows the response
+    let answered = false;
+    let off = () => {};
+    const drawn = new Promise<void>((resolve) => {
+      off = this.client.on("kicadweb.viewer.v1.Frame", () => answered && resolve());
     });
-    this.camera = camera;
-    this.applyPending();
+    try {
+      await this.client.request("kicadweb.viewer.v1.SetViewport", {
+        x0,
+        y0,
+        nmPerPixel: nmPerCssPixel / this.dpr,
+        width: w,
+        height: h,
+      });
+      answered = true;
+      await drawn;
+    } finally {
+      off();
+    }
   }
 
   async setLayerVisible(layer: number, visible: boolean) {
@@ -223,7 +241,7 @@ export class BoardView {
 
   /** Hit test at a CSS-pixel point; highlights the item's net (or clears the highlight). */
   async pick(cssX: number, cssY: number) {
-    const { x, y } = this.toCanvasPixels(cssX, cssY);
+    const { x, y } = this.toCorePixels(cssX, cssY);
     const { item } = await this.client.request("kicadweb.viewer.v1.HitTest", { x, y });
     const net = item && item.net > 0 && item.net !== this.highlightedNet ? item.net : 0;
     await this.highlightNet(net);
@@ -232,7 +250,7 @@ export class BoardView {
   }
 
   private cameraOp(op: CameraOp, t: Affine): number {
-    op.seq = ++this.seq;
+    op.seq = ++cameraSeq;
     this.client.notify("kicadweb.viewer.v1.Camera", op);
     if (op.op !== "fit") {
       this.pending.push({ seq: op.seq, t });
@@ -241,7 +259,27 @@ export class BoardView {
     return op.seq;
   }
 
+  /**
+   * A frame from the Worker: its image, its camera and the end of the CSS transform for the ops it
+   * includes, all in this task, so they reach the screen in the same rendering update.
+   */
   private frameDrawn(frame: FrameEvent) {
+    // Frames come in drawing order, whose seq never goes down; an older one would show the past
+    if (frame.seq < this.shownSeq) {
+      frame.bitmap.close();
+      return;
+    }
+    this.shownSeq = frame.seq;
+    const { bitmap } = frame;
+    if (this.canvas.width !== bitmap.width || this.canvas.height !== bitmap.height) {
+      this.canvas.width = bitmap.width;
+      this.canvas.height = bitmap.height;
+    }
+    // One image pixel per device pixel, as worldToCss() and toCanvasPixels() assume (also while a
+    // resize is on its way)
+    this.canvas.style.width = `${bitmap.width / this.dpr}px`;
+    this.canvas.style.height = `${bitmap.height / this.dpr}px`;
+    this.bitmaps.transferFromImageBitmap(bitmap);
     this.camera = frame.camera;
     this.pending = this.pending.filter((p) => p.seq > frame.seq);
     this.applyPending();
@@ -274,9 +312,18 @@ export class BoardView {
 
   /** Hit test at a CSS-pixel point without highlighting anything. */
   async hitTest(cssX: number, cssY: number) {
-    const { x, y } = this.toCanvasPixels(cssX, cssY);
+    const { x, y } = this.toCorePixels(cssX, cssY);
     const { item } = await this.client.request("kicadweb.viewer.v1.HitTest", { x, y });
     return item;
+  }
+
+  /**
+   * A CSS point in the core's screen pixels, for requests that the core maps through its camera: the
+   * core has applied every op sent before the request, pending ones included, so its camera is the
+   * one on screen (drawn camera + CSS transform).
+   */
+  private toCorePixels(cssX: number, cssY: number) {
+    return { x: cssX * this.dpr, y: cssY * this.dpr };
   }
 
   /** Undo the not-yet-drawn ops so a CSS point maps onto the last drawn frame's pixels. */

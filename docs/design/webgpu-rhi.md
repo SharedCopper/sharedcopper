@@ -39,7 +39,7 @@ maps almost one to one:
 | render pass / framebuffer | `beginRenderPass` with the framebuffer's attachments |
 | `SetPushConstants` | `setImmediates` (≤ 64 B; KiCad uses ≤ 20 B). Fallback without immediates: one dynamic-offset uniform buffer per frame |
 | 16-bit indices, instancing | native |
-| surface / swapchain | `GPUCanvasContext` of the OffscreenCanvas the UI transferred; `Present()` is implicit at the end of the task |
+| surface / swapchain | `GPUCanvasContext` of an OffscreenCanvas the Worker owns; after each frame the Worker takes the image with `transferToImageBitmap()` and sends it to the UI with the frame's camera (the UI shows it in the same task as it moves its CSS transform). Originally the canvas the UI transferred, presented implicitly at the end of the task; changed in M5 (zoom stutter) |
 | `ReadbackFramebufferPixels` (sync) | not available synchronously: only for tests, via `mapAsync` + JSPI, or dropped |
 
 Combined samplers become separate bindings: the bind group layouts the RHI builds for a

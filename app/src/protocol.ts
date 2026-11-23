@@ -90,15 +90,28 @@ export interface FrameStats {
  */
 export type Renderer = "cairo" | "webgpu";
 
+/**
+ * A drawn frame: its image and the camera it was drawn with travel together, so the UI shows the
+ * image and changes its CSS transform in the same rendering update.
+ */
 export interface FrameEvent {
   /** Highest camera op sequence number this frame includes. */
   seq: number;
+  /** The Worker's frame counter (FrameGpu refers to it). */
+  frame: number;
   stats: FrameStats;
-  /** Cairo: copy into ImageData + putImageData, ms. */
+  /** Moving the frame out of the core, ms: Cairo's copy into ImageData + putImageData, then transferToImageBitmap. */
   blitMs: number;
-  /** WebGPU: from the end of the core's frame until the GPU finished it (onSubmittedWorkDone), ms. */
-  gpuMs?: number;
   camera: Camera;
+  /** The frame's image (transferred), for an ImageBitmapRenderingContext. */
+  bitmap: ImageBitmap;
+}
+
+/** WebGPU: the GPU finished a frame (onSubmittedWorkDone). The frame was shown without waiting for this. */
+export interface FrameGpuEvent {
+  frame: number;
+  /** From the end of the core's frame until the GPU finished it, ms. */
+  gpuMs: number;
 }
 
 export type CameraOp =
@@ -399,12 +412,14 @@ export interface Requests {
   ];
   "kicadweb.board.v1.Close": [{ board: number }, Record<string, never>];
   /**
-   * Draw the board into this canvas, with the renderer asked for (default "cairo"). WebGPU falls back
-   * to Cairo when the browser has none or the GPU canvas fails (`fallback` says why). A viewer that
-   * was attached before keeps its camera, layer toggles, highlight and selection.
+   * Draw the board at this size (device pixels) with the renderer asked for (default "cairo"), into a
+   * canvas the Worker owns; every frame comes back as a Frame event carrying its image. WebGPU falls
+   * back to Cairo when the browser has none or the GPU canvas fails (`fallback` says why). A viewer
+   * that was attached before keeps its camera, layer toggles, highlight and selection, and camera ops
+   * sent while it attaches apply to the new viewer.
    */
   "kicadweb.viewer.v1.Attach": [
-    { board: number; canvas: OffscreenCanvas; width: number; height: number; renderer?: Renderer },
+    { board: number; width: number; height: number; renderer?: Renderer },
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
   "kicadweb.viewer.v1.Resize": [{ width: number; height: number }, Record<string, never>];
@@ -542,6 +557,7 @@ export interface Notifications {
 /** Unsolicited messages from the Worker. */
 export interface Events {
   "kicadweb.viewer.v1.Frame": FrameEvent;
+  "kicadweb.viewer.v1.FrameGpu": FrameGpuEvent;
   /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
   "kicadweb.viewer.v1.RendererLost": { reason: string };
   "kicadweb.core.v1.Log": { level: "info" | "warn" | "error"; text: string };

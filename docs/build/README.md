@@ -94,6 +94,8 @@ bash scripts/selection/smoke.sh        # core-level: KiCad's selection tool, scr
                                        # answers, pcbnew's expected ones; a click grid over vme-wren
 bash scripts/selection-test.sh         # server + two headless Chromium clients: clicks, modifiers, box,
                                        # long press menu, filter chips, drag preference, phone width
+bash scripts/zoom-test.sh              # headless Chromium, Cairo and WebGPU: rapid wheel zooms on XB2 head
+                                       # and vme-wren; every composited frame at the zoom asked for
 ```
 
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked

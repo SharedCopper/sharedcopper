@@ -160,11 +160,11 @@ button:disabled {
   touch-action: none;
 }
 
+/* Sized by view.ts to the frame it shows (one image pixel per device pixel) */
 .board-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 0;
+  top: 0;
   transform-origin: 0 0;
   cursor: crosshair;
 }
