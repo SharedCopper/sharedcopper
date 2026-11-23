@@ -16,6 +16,7 @@
 //   S11 presence: Bob sees Alice's selection
 //   S12 the edit tools' selection: R on a pad rotates its footprint, Delete on a pad selects its footprint
 //   S13 phone width: the panel wraps, the menu stays on screen
+//   S14 the layer list tints the layers the selected items are on
 // After every edit the boards of Alice, Bob and the server must be byte-identical.
 //
 //   node selection.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
@@ -476,6 +477,33 @@ try {
     const stillThere = !!(await info(A, F.fp.kiid));
     step({ name: "S12 R on a pad rotates its footprint; Delete on a pad selects its footprint and deletes nothing",
       ok: ((rotated - o0 + 360) % 360) === 90 && sameSet(promotedSel, [F.fp.kiid]) && toFp && stillThere, rotated, o0, promotedSel, toFp, stillThere, ...conv });
+  }
+
+  // ---- S14 the layer list tints the selection's layers
+  {
+    const tinted = (c, want) =>
+      waitIn(c, (w) => JSON.stringify([...document.querySelectorAll("#layers .layer.selected")].map((r) => r.textContent).sort()) === JSON.stringify([...w].sort()), want, 3000)
+        .then(() => true, () => false);
+    const layerOf = async (kiid) => (await ev(A, (k) => window.kicadweb.collab.info(k), kiid)).layer;
+    await zoomF();
+    await A.page.keyboard.press("Escape");
+    await clickAt(A, F.body);
+    await selectionIs(A, [F.fp.kiid]);
+    const bodyLayer = await layerOf(F.fp.kiid);
+    const body = await tinted(A, [bodyLayer]);
+    await clickAt(A, F.ref);
+    await selectionIs(A, [F.ref.kiid]);
+    const refLayer = await layerOf(F.ref.kiid);
+    const field = await tinted(A, [refLayer]);
+    await clickAt(A, F.body, ["Shift"]);
+    await selectionIs(A, [F.ref.kiid, F.fp.kiid]);
+    const both = await tinted(A, [...new Set([bodyLayer, refLayer])]);
+    await shot(A, "s14-layers");
+    await A.page.keyboard.press("Escape");
+    await selectionIs(A, []);
+    const cleared = await tinted(A, []);
+    step({ name: "S14 the layer list tints the layers the selected items are on", ok: body && field && both && cleared,
+      body, field, both, cleared, bodyLayer, refLayer });
   }
 
   // ---- S13 phone width

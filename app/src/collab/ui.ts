@@ -50,6 +50,8 @@ export interface CollabPage {
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
   status(text: string): void;
+  /** Tint these layers (board layer names) in the layer list: where the selection is. */
+  markSelectedLayers(names: Iterable<string>): void;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -183,7 +185,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), `sharedcopper.selectionFilter.${doc}`);
   await selectionPanel.init();
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
-    onSelection(kiids, info) {
+    onSelection(kiids, info, items) {
+      page.markSelectedLayers(items.map((i) => i.layer));
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       shown = info && info.class === "FOOTPRINT" ? info : null;
       showTrackProps(info && (info.class === "PCB_TRACK" || info.class === "PCB_ARC" || info.class === "PCB_VIA") ? info : null);

@@ -91,6 +91,16 @@ rendererSelect.addEventListener("change", () => {
 
 const mm = (nm: number) => (nm / 1e6).toFixed(3);
 
+/** The layer list's rows by the board's layer name (what ItemInfo's `layer` carries). */
+const layerRows = new Map<string, HTMLElement>();
+/** The layers the selected items are on: their rows are tinted. */
+let selectedLayers = new Set<string>();
+
+function markSelectedLayers(names: Iterable<string>) {
+  selectedLayers = new Set(names);
+  for (const [name, row] of layerRows) row.classList.toggle("selected", selectedLayers.has(name));
+}
+
 function renderLayers(layers: LayerInfo[]) {
   const groups: [string, LayerInfo["kind"][]][] = [
     ["Copper", ["copper"]],
@@ -99,6 +109,7 @@ function renderLayers(layers: LayerInfo[]) {
     ["Objects", ["object"]],
   ];
   layersEl.replaceChildren();
+  layerRows.clear();
   for (const [title, kinds] of groups) {
     const items = layers.filter((l) => kinds.includes(l.kind));
     if (!items.length) continue;
@@ -108,6 +119,10 @@ function renderLayers(layers: LayerInfo[]) {
     for (const l of items) {
       const row = document.createElement("label");
       row.className = "layer";
+      if (l.kind !== "object") {
+        layerRows.set(l.name, row);
+        row.classList.toggle("selected", selectedLayers.has(l.name));
+      }
       const box = document.createElement("input");
       box.type = "checkbox";
       box.checked = l.visible;
@@ -138,6 +153,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   fitButton.disabled = true;
   view?.dispose();
   view = null;
+  markSelectedLayers([]);
   if (board) await client.request("kicadweb.board.v1.Close", { board });
   const opened = await client.request("kicadweb.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
@@ -229,7 +245,7 @@ if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[
 if (params.get("doc")) {
   // Live session with the document server (server/): the board comes from the server
   collabMode = true;
-  void startCollab({ client, ready, stage, viewHooks, openBoard, status }, params).catch((err) =>
+  void startCollab({ client, ready, stage, viewHooks, openBoard, status, markSelectedLayers }, params).catch((err) =>
     status(`Collaboration failed: ${err}`),
   );
 } else if (boardParam) {

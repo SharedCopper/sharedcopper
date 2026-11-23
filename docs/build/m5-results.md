@@ -85,6 +85,9 @@ candidate.
 - The selection box is drawn by the page overlay in `SELECTION_AREA`'s colours rather than by the core
   (a core frame per pointer move would be slow on Cairo).
 - No "Override locks" toggle yet: locked items never move or change, as pcbnew with the override off.
+- Added: the layer list tints the layers the selected items are on (each item's own layer, as
+  `GetLayer()` gives it: a footprint's side, a field's silkscreen or fab layer); pcbnew's Appearance
+  panel has no such cue. Browser step S14.
 - Not done (out of scope): select connected / net, cross-probing, lasso selection, high-contrast mode
   in the UI, and pcbnew's 300 ms "drag after a held press" on macOS.
 

@@ -55,7 +55,7 @@ export function modsOf(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolea
 }
 
 export interface ToolCallbacks {
-  onSelection?(kiids: string[], info: ItemInfo | null): void;
+  onSelection?(kiids: string[], info: ItemInfo | null, items: ItemInfo[]): void;
   /** KiCad's description of what a click took (one item), for the status line. */
   onDescribe?(text: string): void;
   onMessage?(text: string): void;
@@ -564,7 +564,7 @@ export class SelectMoveTool implements ToolHandler {
     if (this.zoneEditor && !this.zoneEditor.dragging) {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
     }
-    this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null);
+    this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
   }
 
   private cssOf(world: Point): Point {
