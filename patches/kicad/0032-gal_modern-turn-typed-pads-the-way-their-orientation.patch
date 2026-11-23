@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 23 Nov 2026 15:11:03 -0800
+Subject: [PATCH] gal_modern: turn typed pads the way their orientation says
+
+A pad's orientation turns it counterclockwise on screen, but the pad
+shader turns an instance by its rotation clockwise (Y points down), so
+pads at angles other than multiples of 90 degrees were drawn mirrored
+about their own axes. Text already passes its angle negated; pads now
+do the same.
+
+Assisted-by: Claude Code
+---
+ common/gal/gal_modern.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/common/gal/gal_modern.cpp b/common/gal/gal_modern.cpp
+index 435fba9e372befcd0badf761bdcd23d5069f00aa..4a6ed324356645961806e3c01471bbf432819ce9 100644
+--- a/common/gal/gal_modern.cpp
++++ b/common/gal/gal_modern.cpp
+@@ -2123,7 +2123,9 @@ RHI_INSTANCE& GAL_MODERN::addPadInstance( const VECTOR2D& aCenter, double aHalfW
+ 
+     RHI_INSTANCE inst = makeInstance( aColor );
+     inst.SetPosition( static_cast<float>( center.x ), static_cast<float>( center.y ) );
+-    inst.SetRotation( static_cast<float>( aRotation + xformAngle() ) );
++    // A pad's orientation turns it counterclockwise on screen; the shader turns by the instance's
++    // rotation the other way (Y points down), so the pad goes in against it, as text does
++    inst.SetRotation( static_cast<float>( xformAngle() - aRotation ) );
+     inst.SetParam( 0, static_cast<float>( aHalfWidth * scale ) );
+     inst.SetParam( 1, static_cast<float>( aHalfHeight * scale ) );
+     inst.SetParam( 2, static_cast<float>( aCornerRadius * scale ) );

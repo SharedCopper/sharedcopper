@@ -96,6 +96,9 @@ bash scripts/selection-test.sh         # server + two headless Chromium clients:
                                        # long press menu, filter chips, drag preference, phone width
 bash scripts/zoom-test.sh              # headless Chromium, Cairo and WebGPU: rapid wheel zooms on XB2 head
                                        # and vme-wren; every composited frame at the zoom asked for
+bash scripts/gpu-test.sh               # headless Chromium, WebGPU vs Cairo on XB2 head and pic_programmer:
+                                       # WebGPU -> Cairo -> WebGPU draws the same frame, each layer's
+                                       # coverage matches Cairo's, close-ups of both (build/gpu/)
 ```
 
 Change Footprints (pcbnew's Edit > Change Footprints on KiCad's own exchange code, patch 0031;

@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 23 Nov 2026 15:11:04 -0800
+Subject: [PATCH] view: drop the items' cached groups in VIEW::Clear()
+
+Clear() empties the GAL's cache but left each item's group numbers in
+its view data, unlike Remove(). A view that took the items later, on
+another GAL, found them already cached: it freed its own groups under
+those numbers and drew nothing for the items.
+
+Assisted-by: Claude Code
+---
+ common/view/view.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/common/view/view.cpp b/common/view/view.cpp
+index d874984936531193cf5b92b265af63c0556e3028..3020e94c5e60fef55610bf4e79fbcc0192ec250a 100644
+--- a/common/view/view.cpp
++++ b/common/view/view.cpp
+@@ -1780,10 +1780,15 @@ void VIEW::Clear()
+     // to this view, which could cause issues if they're later removed and re-added.
+     clearPendingItems();
+ 
++    // The GAL cache is cleared below, so the items' group numbers go too, as in Remove(). A view that
++    // takes the items later would otherwise free or draw its own groups under those numbers.
+     for( VIEW_ITEM* item : *m_allItems )
+     {
+         if( item && item->m_viewPrivData )
++        {
++            item->m_viewPrivData->deleteGroups();
+             item->m_viewPrivData->m_view = nullptr;
++        }
+     }
+ 
+     m_allItems->clear();
