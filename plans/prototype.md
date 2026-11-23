@@ -401,7 +401,7 @@ heuristics, `GENERAL_COLLECTOR`, the selection filter) instead of the TS hit-tes
 `app/src/collab/tools.ts`.
 1. [ ] Click / Shift / Ctrl modifiers, box select (L→R inside, R→L crossing), selection filter,
        cycling/disambiguation of overlapping items: matched to KiCad 10.0.8, tested on the XB2 board.
-2. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when he answers.
+2. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
 3. [ ] Deploy (ops pin bump or Renovate), then tell the ESP-XB2 thread.
 
 ## Findings / gotchas
