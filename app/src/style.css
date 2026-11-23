@@ -235,6 +235,12 @@ button:disabled {
 }
 
 @media (max-width: 640px) {
+  /* The toolbar's buttons wrap instead of widening the page */
+  .toolbar,
+  .collab-tools {
+    flex-wrap: wrap;
+  }
+
   .layout {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 160px;
