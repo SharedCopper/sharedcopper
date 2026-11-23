@@ -112,8 +112,8 @@ const step = (s) => {
   console.error(`${s.ok === false ? "FAIL" : "ok  "} ${s.name}${s.note ? ` (${s.note})` : ""}`);
 };
 /** A point on the page where a hit test returns the top-level item kiid (scans its bounding box). */
-async function grabPoint(c, kiid) {
-  return ev(c, async (k) => {
+async function grabPoint(c, kiid, body = false) {
+  return ev(c, async ([k, body]) => {
     const api = window.kicadweb.collab;
     const i = await api.info(k);
     const st = document.getElementById("stage").getBoundingClientRect();
@@ -122,10 +122,12 @@ async function grabPoint(c, kiid) {
     for (const [x, y] of cands) {
       const p = api.toClient(x, y);
       const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
-      if (h && h.top === k) return p;
+      // body: the footprint itself and nothing else (a click there selects the footprint, not a
+      // pad or a text, and needs no clarification menu)
+      if (body ? h && h.uuid === k && (await api.candidates(x, y)).length === 1 : h && h.top === k) return p;
     }
     return null;
-  }, kiid);
+  }, [kiid, body]);
 }
 
 /**
@@ -205,7 +207,7 @@ try {
   // ---- demo 3: Alice edits F2's reference in the properties panel
   const ref2 = (await info(A, F2)).reference;
   {
-    const c = await grabPoint(A, F2);
+    const c = await grabPoint(A, F2, true);
     if (!c) throw new Error("cannot grab F2");
     await A.page.mouse.click(c.x, c.y);
     await waitIn(A, () => !document.getElementById("props").hidden);

@@ -89,8 +89,8 @@ async function converged(list, label) {
 }
 
 /** A page point where the hit test returns the footprint (scans its bounding box). */
-async function grabPoint(c, kiid) {
-  return ev(c, async (k) => {
+async function grabPoint(c, kiid, body = false) {
+  return ev(c, async ([k, body]) => {
     const api = window.kicadweb.collab;
     const i = await api.info(k);
     const st = document.getElementById("stage").getBoundingClientRect();
@@ -100,10 +100,12 @@ async function grabPoint(c, kiid) {
       const p = api.toClient(x, y);
       if (!p) continue;
       const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
-      if (h && h.top === k) return p;
+      // body: the footprint itself and nothing else (a click there selects the footprint, not a
+      // pad or a text, and needs no clarification menu)
+      if (body ? h && h.uuid === k && (await api.candidates(x, y)).length === 1 : h && h.top === k) return p;
     }
     return null;
-  }, kiid);
+  }, [kiid, body]);
 }
 
 /** Download through the editor's Download button (the format menu at its default, KiCad 10.0). */
@@ -176,7 +178,7 @@ try {
     // ---- Bob edits another footprint's Value in the properties panel
     const valueRef = opt("value-of", "R41");
     const G = await footprintByRef(B, valueRef);
-    const gp = await grabPoint(B, G.kiid);
+    const gp = await grabPoint(B, G.kiid, true);
     if (!gp) throw new Error(`cannot grab ${valueRef}`);
     await B.page.mouse.click(gp.x, gp.y);
     await waitIn(B, () => !document.getElementById("props").hidden);
