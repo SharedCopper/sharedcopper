@@ -110,7 +110,8 @@ interface KiCadCore {
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
   footprintPreview(libDir: string, name: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
-  editUpdateFootprint(board: number, kiid: string, libDir: string): string;
+  editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
+  footprintInfo(board: number, kiidOrRef: string): string;
   footprintLibId(board: number, kiid: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
@@ -135,7 +136,8 @@ interface KiCadCore {
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
 const fplibs = new Map<string, number>();
-const libDir = (lib: string) => `/fplib/${lib}.pretty`;
+const FPLIB_ROOT = "/fplib";
+const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
 let board = 0;
@@ -525,8 +527,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
     return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
-  "kicadweb.edit.v1.UpdateFootprint"({ kiid, lib }) {
-    return edit((c, b) => c.editUpdateFootprint(b, kiid, libDir(lib)));
+  "kicadweb.edit.v1.UpdateFootprint"({ kiid }) {
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }] })));
+  },
+  "kicadweb.edit.v1.ExchangeFootprints"(request) {
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify(request)));
+  },
+  "kicadweb.edit.v1.FootprintInfo"(who) {
+    return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };
   },
   "kicadweb.edit.v1.FootprintLibId"({ kiid }) {
     return { id: JSON.parse(need().footprintLibId(needBoard(), kiid)) };

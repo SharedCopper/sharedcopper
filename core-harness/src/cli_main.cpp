@@ -12,10 +12,14 @@
  *   core-harness select <in.kicad_pcb> <script.json> <out.json>
  *       KiCad's selection tool on a viewer of the board (selection_script.h); the script's
  *       "viewer": {"width", "height", "x0", "y0", "nmPerPixel"} sets the view
+ *   core-harness exchange <in.kicad_pcb> <libroot> <request.json> <out.kicad_pcb> <result.json>
+ *       pcbnew's Change/Update Footprints (footprints.h EditExchangeFootprints, libraries at
+ *       <libroot>/<nickname>.pretty), saved as every collaborating copy saves (tracks in reload order)
  *
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
 
+#include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "selection_script.h"
@@ -37,7 +41,7 @@ static int usage()
 {
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
                      "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
-                     "select IN SCRIPT.json OUT.json\n" );
+                     "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json\n" );
     return 2;
 }
 
@@ -154,6 +158,36 @@ int main( int argc, char** argv )
         std::ofstream file( argv[4], std::ios::binary );
         file << out;
         result = nlohmann::json( { { "steps", nlohmann::json::parse( out )["steps"].size() } } ).dump();
+    }
+    else if( cmd == "exchange" && argc == 7 )
+    {
+        int h = load( argv[2] );
+
+        if( !h )
+            return 1;
+
+        std::ifstream     in( argv[4], std::ios::binary );
+        std::stringstream ss;
+        ss << in.rdbuf();
+
+        std::string    out = KICADWEB::EditExchangeFootprints( h, argv[3], ss.str() );
+        nlohmann::json j = nlohmann::json::parse( out, nullptr, false );
+        std::ofstream  file( argv[6], std::ios::binary );
+        file << out;
+
+        if( !j.is_object() || !j.value( "ok", false ) )
+        {
+            fprintf( stderr, "exchange failed: %s\n", out.c_str() );
+            return 1;
+        }
+
+        if( !KICADWEB::UpgradeSave( h, wxString::FromUTF8( argv[5] ), &err, true ) )
+        {
+            fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
+            return 1;
+        }
+
+        result = nlohmann::json( { { "exchanged", j["results"].size() }, { "ops", j["ops"].size() } } ).dump();
     }
     else if( cmd == "stats" && argc == 3 )
     {

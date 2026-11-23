@@ -1,0 +1,718 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 22 Nov 2026 23:56:03 -0800
+Subject: [PATCH] exchange: let Change/Update Footprints run without the dialog
+
+A host with no PCB edit frame (a headless core whose UI runs elsewhere)
+could not change or update footprints the way the Change Footprints and
+Update Footprints dialogs do: the per-footprint step, the match modes
+and the dialog's default options lived in the dialog, and the library
+loader in the frame.
+
+Move them to footprint_exchange.{h,cpp}: the options with the dialog's
+initial values, the match test, the exchange of one footprint (load,
+exchange through a commit the caller pushes, the report line) and of
+every matching footprint in the dialog's order, with the loader passed
+in. The dialog now calls these, so its behavior is unchanged.
+
+Split the step LoadFootprintFromProject() applies to a freshly loaded
+footprint (clear nets, apply the board's footprint text and graphic
+styles) into PrepareLibraryFootprint(), for hosts that read a library
+themselves.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                         |   1 +
+ pcbnew/dialogs/dialog_exchange_footprints.cpp | 193 +++++++-----------
+ pcbnew/dialogs/dialog_exchange_footprints.h   |   5 +-
+ pcbnew/footprint_exchange.cpp                 | 193 ++++++++++++++++++
+ pcbnew/footprint_exchange.h                   | 133 ++++++++++++
+ pcbnew/netlist_reader/pcb_netlist_utils.cpp   |  28 +--
+ pcbnew/netlist_reader/pcb_netlist_utils.h     |   7 +
+ 7 files changed, 428 insertions(+), 132 deletions(-)
+ create mode 100644 pcbnew/footprint_exchange.cpp
+ create mode 100644 pcbnew/footprint_exchange.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index bb99184a5a4841793026b2d1d4e006b5efe4bb7b..244304603ed159e818c9387bccff4c500a081aff 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -452,6 +452,7 @@ set( PCBNEW_CLASS_SRCS
+     footprint_info_impl.cpp
+     footprint_wizard.cpp
+     footprint_editor_utils.cpp
++    footprint_exchange.cpp
+     footprint_editor_settings.cpp
+     footprint_editor_tab_context.cpp
+     fp_tree_synchronizing_adapter.cpp
+diff --git a/pcbnew/dialogs/dialog_exchange_footprints.cpp b/pcbnew/dialogs/dialog_exchange_footprints.cpp
+index 3117cb1ada53a66cf276f9319101745bab06f79d..f135dd777bc97f494b29e27e6af1e2a808d5514a 100644
+--- a/pcbnew/dialogs/dialog_exchange_footprints.cpp
++++ b/pcbnew/dialogs/dialog_exchange_footprints.cpp
+@@ -23,6 +23,7 @@
+ #include <bitmaps.h>
+ #include <board.h>
+ #include <footprint.h>
++#include <footprint_exchange.h>
+ #include <footprint_utils.h>
+ #include <pad.h>
+ #include <dialog_exchange_footprints.h>
+@@ -59,6 +60,19 @@ static wxString formatPadChanges( const PAD_CHANGE_SUMMARY& aChanges )
+ }
+ 
+ 
++static FOOTPRINT_EXCHANGE_MATCH matchModeOf( int aMatchMode )
++{
++    switch( aMatchMode )
++    {
++    case ID_MATCH_FP_SELECTED: return FOOTPRINT_EXCHANGE_MATCH::SELECTION;
++    case ID_MATCH_FP_REF:      return FOOTPRINT_EXCHANGE_MATCH::REFERENCE;
++    case ID_MATCH_FP_VAL:      return FOOTPRINT_EXCHANGE_MATCH::VALUE;
++    case ID_MATCH_FP_ID:       return FOOTPRINT_EXCHANGE_MATCH::FPID;
++    default:                   return FOOTPRINT_EXCHANGE_MATCH::ALL;
++    }
++}
++
++
+ DIALOG_EXCHANGE_FOOTPRINTS::DIALOG_EXCHANGE_FOOTPRINTS( PCB_EDIT_FRAME* aParent, FOOTPRINT* aFootprint,
+                                                         bool updateMode, bool selectedMode ) :
+         DIALOG_EXCHANGE_FOOTPRINTS_BASE( aParent ),
+@@ -107,16 +121,18 @@ DIALOG_EXCHANGE_FOOTPRINTS::DIALOG_EXCHANGE_FOOTPRINTS( PCB_EDIT_FRAME* aParent,
+     m_upperSizer->Layout();
+ 
+     // initialize controls based on update mode in case there is no saved state yet
+-    m_removeExtraBox->SetValue(          false );
+-    m_resetTextItemLayers->SetValue(     m_updateMode ? false : true  );
+-    m_resetTextItemEffects->SetValue(    m_updateMode ? false : true  );
+-    m_resetTextItemPositions->SetValue(  m_updateMode ? false : true  );
+-    m_resetTextItemContent->SetValue(    m_updateMode ? false : true  );
+-    m_resetFabricationAttrs->SetValue(   m_updateMode ? false : true  );
+-    m_resetClearanceOverrides->SetValue( true );
+-    m_reset3DModels->SetValue(           true );
+-    m_resetTransform->SetValue(          m_updateMode ? false : true );
+-    m_matchPadPositions->SetValue(       true );
++    FOOTPRINT_EXCHANGE_OPTIONS defaults = FOOTPRINT_EXCHANGE_OPTIONS::Defaults( m_updateMode );
++
++    m_removeExtraBox->SetValue(          defaults.removeExtraTexts );
++    m_resetTextItemLayers->SetValue(     defaults.resetTextLayers );
++    m_resetTextItemEffects->SetValue(    defaults.resetTextEffects );
++    m_resetTextItemPositions->SetValue(  defaults.resetTextPositions );
++    m_resetTextItemContent->SetValue(    defaults.resetTextContent );
++    m_resetFabricationAttrs->SetValue(   defaults.resetFabricationAttrs );
++    m_resetClearanceOverrides->SetValue( defaults.resetClearanceOverrides );
++    m_reset3DModels->SetValue(           defaults.reset3DModels );
++    m_resetTransform->SetValue(          defaults.resetTransform );
++    m_matchPadPositions->SetValue(       defaults.matchPadPositions );
+ 
+     // initialize match-mode
+     if( m_updateMode )
+@@ -173,24 +189,37 @@ bool DIALOG_EXCHANGE_FOOTPRINTS::TransferDataToWindow()
+ 
+ bool DIALOG_EXCHANGE_FOOTPRINTS::isMatch( FOOTPRINT* aFootprint )
+ {
+-    LIB_ID specifiedID;
++    wxString specified;
+ 
+     switch( *m_matchMode )
+     {
+     case ID_MATCH_FP_ALL:
+-        return true;
+-    case ID_MATCH_FP_SELECTED:
+-        return aFootprint == m_currentFootprint || aFootprint->IsSelected();
+-    case ID_MATCH_FP_REF:
+-        return WildCompareString( m_specifiedRef->GetValue(), aFootprint->GetReference(), false );
+-    case ID_MATCH_FP_VAL:
+-        return WildCompareString( m_specifiedValue->GetValue(), aFootprint->GetValue(), false );
+-    case ID_MATCH_FP_ID:
+-        specifiedID.Parse( m_specifiedID->GetValue() );
+-        return aFootprint->GetFPID() == specifiedID;
+-    default:
+-        return false;   // just to quiet compiler warnings....
++    case ID_MATCH_FP_SELECTED: break;
++    case ID_MATCH_FP_REF:      specified = m_specifiedRef->GetValue();   break;
++    case ID_MATCH_FP_VAL:      specified = m_specifiedValue->GetValue(); break;
++    case ID_MATCH_FP_ID:       specified = m_specifiedID->GetValue();    break;
++    default:                   return false;   // just to quiet compiler warnings....
+     }
++
++    return FootprintExchangeMatches( aFootprint, matchModeOf( *m_matchMode ), specified, m_currentFootprint );
++}
++
++
++FOOTPRINT_EXCHANGE_OPTIONS DIALOG_EXCHANGE_FOOTPRINTS::options() const
++{
++    FOOTPRINT_EXCHANGE_OPTIONS opts;
++
++    opts.matchPadPositions = m_matchPadPositions->GetValue();
++    opts.removeExtraTexts = m_removeExtraBox->GetValue();
++    opts.resetTextLayers = m_resetTextItemLayers->GetValue();
++    opts.resetTextEffects = m_resetTextItemEffects->GetValue();
++    opts.resetTextPositions = m_resetTextItemPositions->GetValue();
++    opts.resetTextContent = m_resetTextItemContent->GetValue();
++    opts.resetFabricationAttrs = m_resetFabricationAttrs->GetValue();
++    opts.resetClearanceOverrides = m_resetClearanceOverrides->GetValue();
++    opts.reset3DModels = m_reset3DModels->GetValue();
++    opts.resetTransform = m_resetTransform->GetValue();
++    return opts;
+ }
+ 
+ 
+@@ -378,108 +407,34 @@ void DIALOG_EXCHANGE_FOOTPRINTS::OnOKClicked( wxCommandEvent& aEvent )
+ 
+ void DIALOG_EXCHANGE_FOOTPRINTS::processMatchingFootprints()
+ {
+-    LIB_ID   newFPID;
+-
+-    if( m_parent->GetBoard()->Footprints().empty() )
+-        return;
++    LIB_ID newFPID;
+ 
+     if( !m_updateMode )
+-    {
+         newFPID.Parse( m_newID->GetValue() );
+ 
+-        if( !newFPID.IsValid() )
+-            return;
+-    }
+-
+-    /*
+-     * NB: the change is done from the last footprint because processFootprint() modifies the
+-     * last item in the list.
+-     */
+-    for( FOOTPRINT* footprint : std::ranges::reverse_view( m_parent->GetBoard()->Footprints() ) )
+-    {
+-        if( !isMatch( footprint ) )
+-            continue;
+-
+-        if( m_updateMode )
+-            processFootprint( footprint, footprint->GetFPID() );
+-        else
+-            processFootprint( footprint, newFPID );
+-    }
+-}
+-
+-
+-void DIALOG_EXCHANGE_FOOTPRINTS::processFootprint( FOOTPRINT* aFootprint, const LIB_ID& aNewFPID )
+-{
+-    LIB_ID    oldFPID = aFootprint->GetFPID();
+-    wxString  msg;
+-
+-    // Load new footprint.
+-    if( m_updateMode )
++    std::vector<FOOTPRINT_EXCHANGE_RESULT> results =
++            ExchangeMatchingFootprints( m_parent->GetBoard(),
++                                        [&]( FOOTPRINT* aFootprint )
++                                        {
++                                            return isMatch( aFootprint );
++                                        },
++                                        newFPID, m_updateMode, options(),
++                                        m_parent->GetPcbNewSettings()->m_FlipDirection,
++                                        [&]( const LIB_ID& aFPID )
++                                        {
++                                            return m_parent->LoadFootprint( aFPID );
++                                        },
++                                        m_commit, &m_MessageWindow->Reporter() );
++
++    for( const FOOTPRINT_EXCHANGE_RESULT& result : results )
+     {
+-        msg.Printf( _( "Updated footprint %s (%s)" ) + wxS( ": " ),
+-                    aFootprint->GetReference(),
+-                    oldFPID.Format().c_str() );
+-    }
+-    else
+-    {
+-        msg.Printf( _( "Changed footprint %s from '%s' to '%s'" ) + wxS( ": " ),
+-                    aFootprint->GetReference(),
+-                    oldFPID.Format().c_str(),
+-                    aNewFPID.Format().c_str() );
+-    }
+-
+-    FOOTPRINT* newFootprint = m_parent->LoadFootprint( aNewFPID );
+-
+-    if( !newFootprint )
+-    {
+-        msg += _( "*** library footprint not found ***" );
+-        m_MessageWindow->Report( msg, RPT_SEVERITY_ERROR );
+-        return;
+-    }
+-
+-    bool updated = !m_updateMode || aFootprint->FootprintNeedsUpdate( newFootprint );
+-    bool shifted = false;
+-
+-    PAD_CHANGE_SUMMARY padChanges = m_updateMode ? ComparePads( *aFootprint, *newFootprint ) : PAD_CHANGE_SUMMARY();
+-
+-    m_parent->GetBoard()->ExchangeFootprint( aFootprint, newFootprint, m_commit,
+-                                             m_parent->GetPcbNewSettings()->m_FlipDirection,
+-                                             m_matchPadPositions->GetValue(),
+-                                             m_removeExtraBox->GetValue(),
+-                                             m_resetTextItemLayers->GetValue(),
+-                                             m_resetTextItemEffects->GetValue(),
+-                                             m_resetTextItemPositions->GetValue(),
+-                                             m_resetTextItemContent->GetValue(),
+-                                             m_resetFabricationAttrs->GetValue(),
+-                                             m_resetClearanceOverrides->GetValue(),
+-                                             m_reset3DModels->GetValue(),
+-                                             m_resetTransform->GetValue(),
+-                                             &updated, &shifted );
+-
+-    if( aFootprint == m_currentFootprint )
+-        m_currentFootprint = newFootprint;
+-
+-    if( newFootprint )
+-        m_newFootprints.push_back( newFootprint );
+-
+-    if( m_updateMode && !updated )
+-    {
+-        if( shifted )
+-            msg += _( ": (shifted/rotated to match pad positions)" );
+-        else
+-            msg += _( ": (no changes)" );
++        if( result.newFootprint )
++        {
++            if( result.oldFootprint == m_currentFootprint )
++                m_currentFootprint = result.newFootprint;
+ 
+-        m_MessageWindow->Report( msg, RPT_SEVERITY_INFO );
+-    }
+-    else if( padChanges.Any() )
+-    {
+-        msg += wxString::Format( _( ": pads changed (%s)" ), formatPadChanges( padChanges ) );
+-        m_MessageWindow->Report( msg, RPT_SEVERITY_WARNING );
+-    }
+-    else
+-    {
+-        msg += _( ": OK" );
+-        m_MessageWindow->Report( msg, RPT_SEVERITY_ACTION );
++            m_newFootprints.push_back( result.newFootprint );
++        }
+     }
+ }
+ 
+diff --git a/pcbnew/dialogs/dialog_exchange_footprints.h b/pcbnew/dialogs/dialog_exchange_footprints.h
+index c4e074e6769f63ec6dad3be9220dca9663af6aaa..ee7053c73694c75bc4b1fba7a82abaa32c655547 100644
+--- a/pcbnew/dialogs/dialog_exchange_footprints.h
++++ b/pcbnew/dialogs/dialog_exchange_footprints.h
+@@ -24,6 +24,7 @@
+ #include <dialog_exchange_footprints_base.h>
+ 
+ #include <board_commit.h>
++#include <footprint_exchange.h>
+ 
+ class PCB_EDIT_FRAME;
+ class FOOTPRINT;
+@@ -64,6 +65,9 @@ private:
+ 
+     bool isMatch( FOOTPRINT* );
+ 
++    /// The update/reset options as the dialog's check boxes set them.
++    FOOTPRINT_EXCHANGE_OPTIONS options() const;
++
+     /**
+      * Ask before an update that moves, adds or removes pads on any matching footprint.
+      *
+@@ -71,7 +75,6 @@ private:
+      */
+     bool confirmPadChanges();
+     void processMatchingFootprints();
+-    void processFootprint( FOOTPRINT* aFootprint, const LIB_ID& aNewFPID );
+ 
+ private:
+     BOARD_COMMIT    m_commit;
+diff --git a/pcbnew/footprint_exchange.cpp b/pcbnew/footprint_exchange.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d2ec17da60537c5e0d815a5e2091ea6973aa6a6
+--- /dev/null
++++ b/pcbnew/footprint_exchange.cpp
+@@ -0,0 +1,193 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <footprint_exchange.h>
++
++#include <board.h>
++#include <board_commit.h>
++#include <footprint.h>
++#include <lib_id.h>
++#include <reporter.h>
++#include <string_utils.h>
++
++#include <ranges>
++
++#include <wx/intl.h>
++
++
++static wxString formatPadChanges( const PAD_CHANGE_SUMMARY& aChanges )
++{
++    return wxString::Format( _( "%d moved, %d added, %d removed" ), aChanges.moved, aChanges.added, aChanges.removed );
++}
++
++
++FOOTPRINT_EXCHANGE_OPTIONS FOOTPRINT_EXCHANGE_OPTIONS::Defaults( bool aUpdateMode )
++{
++    FOOTPRINT_EXCHANGE_OPTIONS opts;
++
++    opts.removeExtraTexts = false;
++    opts.resetTextLayers = !aUpdateMode;
++    opts.resetTextEffects = !aUpdateMode;
++    opts.resetTextPositions = !aUpdateMode;
++    opts.resetTextContent = !aUpdateMode;
++    opts.resetFabricationAttrs = !aUpdateMode;
++    opts.resetClearanceOverrides = true;
++    opts.reset3DModels = true;
++    opts.resetTransform = !aUpdateMode;
++    opts.matchPadPositions = true;
++    return opts;
++}
++
++
++bool FootprintExchangeMatches( const FOOTPRINT* aFootprint, FOOTPRINT_EXCHANGE_MATCH aMode,
++                               const wxString& aSpecified, const FOOTPRINT* aCurrent )
++{
++    LIB_ID specifiedID;
++
++    switch( aMode )
++    {
++    case FOOTPRINT_EXCHANGE_MATCH::ALL:
++        return true;
++    case FOOTPRINT_EXCHANGE_MATCH::SELECTION:
++        return aFootprint == aCurrent || aFootprint->IsSelected();
++    case FOOTPRINT_EXCHANGE_MATCH::REFERENCE:
++        return WildCompareString( aSpecified, aFootprint->GetReference(), false );
++    case FOOTPRINT_EXCHANGE_MATCH::VALUE:
++        return WildCompareString( aSpecified, aFootprint->GetValue(), false );
++    case FOOTPRINT_EXCHANGE_MATCH::FPID:
++        specifiedID.Parse( aSpecified );
++        return aFootprint->GetFPID() == specifiedID;
++    }
++
++    return false;
++}
++
++
++FOOTPRINT_EXCHANGE_RESULT ExchangeFootprintFromLibrary( BOARD* aBoard, FOOTPRINT* aFootprint,
++                                                        const LIB_ID& aNewFPID, bool aUpdateMode,
++                                                        const FOOTPRINT_EXCHANGE_OPTIONS& aOptions,
++                                                        FLIP_DIRECTION aFlipDirection,
++                                                        const FOOTPRINT_LOADER& aLoader,
++                                                        BOARD_COMMIT& aCommit )
++{
++    FOOTPRINT_EXCHANGE_RESULT result;
++    LIB_ID                    oldFPID = aFootprint->GetFPID();
++
++    result.oldFootprint = aFootprint;
++
++    // Load new footprint.
++    if( aUpdateMode )
++    {
++        result.message.Printf( _( "Updated footprint %s (%s)" ) + wxS( ": " ),
++                               aFootprint->GetReference(),
++                               oldFPID.Format().c_str() );
++    }
++    else
++    {
++        result.message.Printf( _( "Changed footprint %s from '%s' to '%s'" ) + wxS( ": " ),
++                               aFootprint->GetReference(),
++                               oldFPID.Format().c_str(),
++                               aNewFPID.Format().c_str() );
++    }
++
++    FOOTPRINT* newFootprint = aLoader( aNewFPID );
++
++    if( !newFootprint )
++    {
++        result.message += _( "*** library footprint not found ***" );
++        result.severity = RPT_SEVERITY_ERROR;
++        return result;
++    }
++
++    result.updated = !aUpdateMode || aFootprint->FootprintNeedsUpdate( newFootprint );
++    result.padChanges = aUpdateMode ? ComparePads( *aFootprint, *newFootprint ) : PAD_CHANGE_SUMMARY();
++
++    aBoard->ExchangeFootprint( aFootprint, newFootprint, aCommit, aFlipDirection,
++                               aOptions.matchPadPositions,
++                               aOptions.removeExtraTexts,
++                               aOptions.resetTextLayers,
++                               aOptions.resetTextEffects,
++                               aOptions.resetTextPositions,
++                               aOptions.resetTextContent,
++                               aOptions.resetFabricationAttrs,
++                               aOptions.resetClearanceOverrides,
++                               aOptions.reset3DModels,
++                               aOptions.resetTransform,
++                               &result.updated, &result.shifted );
++
++    result.newFootprint = newFootprint;
++
++    if( aUpdateMode && !result.updated )
++    {
++        if( result.shifted )
++            result.message += _( ": (shifted/rotated to match pad positions)" );
++        else
++            result.message += _( ": (no changes)" );
++
++        result.severity = RPT_SEVERITY_INFO;
++    }
++    else if( result.padChanges.Any() )
++    {
++        result.message += wxString::Format( _( ": pads changed (%s)" ), formatPadChanges( result.padChanges ) );
++        result.severity = RPT_SEVERITY_WARNING;
++    }
++    else
++    {
++        result.message += _( ": OK" );
++        result.severity = RPT_SEVERITY_ACTION;
++    }
++
++    return result;
++}
++
++
++std::vector<FOOTPRINT_EXCHANGE_RESULT>
++ExchangeMatchingFootprints( BOARD* aBoard, const std::function<bool( FOOTPRINT* )>& aMatch,
++                            const LIB_ID& aNewFPID, bool aUpdateMode,
++                            const FOOTPRINT_EXCHANGE_OPTIONS& aOptions, FLIP_DIRECTION aFlipDirection,
++                            const FOOTPRINT_LOADER& aLoader, BOARD_COMMIT& aCommit, REPORTER* aReporter )
++{
++    std::vector<FOOTPRINT_EXCHANGE_RESULT> results;
++
++    if( aBoard->Footprints().empty() )
++        return results;
++
++    if( !aUpdateMode && !aNewFPID.IsValid() )
++        return results;
++
++    /*
++     * NB: the change is done from the last footprint because the exchange modifies the
++     * last item in the list.
++     */
++    for( FOOTPRINT* footprint : std::ranges::reverse_view( aBoard->Footprints() ) )
++    {
++        if( !aMatch( footprint ) )
++            continue;
++
++        results.push_back( ExchangeFootprintFromLibrary( aBoard, footprint,
++                                                         aUpdateMode ? footprint->GetFPID() : aNewFPID,
++                                                         aUpdateMode, aOptions, aFlipDirection, aLoader,
++                                                         aCommit ) );
++
++        if( aReporter )
++            aReporter->Report( results.back().message, results.back().severity );
++    }
++
++    return results;
++}
+diff --git a/pcbnew/footprint_exchange.h b/pcbnew/footprint_exchange.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a89dcd2921d0c9c87876ea4609ff0a1213f470c0
+--- /dev/null
++++ b/pcbnew/footprint_exchange.h
+@@ -0,0 +1,133 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <functional>
++#include <vector>
++
++#include <wx/string.h>
++
++#include <core/mirror.h>
++#include <footprint_utils.h>
++#include <widgets/report_severity.h>
++
++class BOARD;
++class BOARD_COMMIT;
++class FOOTPRINT;
++class LIB_ID;
++class REPORTER;
++
++
++/**
++ * The "update/reset" options of the Update Footprints and Change Footprints dialogs, as passed
++ * to BOARD::ExchangeFootprint().
++ */
++struct FOOTPRINT_EXCHANGE_OPTIONS
++{
++    bool matchPadPositions = true;
++    bool removeExtraTexts = false;
++    bool resetTextLayers = false;
++    bool resetTextEffects = false;
++    bool resetTextPositions = false;
++    bool resetTextContent = false;
++    bool resetFabricationAttrs = false;
++    bool resetClearanceOverrides = true;
++    bool reset3DModels = true;
++    bool resetTransform = false;
++
++    /**
++     * The dialog's initial options before it has saved any state: an update keeps the board's
++     * texts, fabrication attributes and transform, a change takes the library footprint's.
++     */
++    static FOOTPRINT_EXCHANGE_OPTIONS Defaults( bool aUpdateMode );
++};
++
++
++/**
++ * Which footprints an exchange applies to (the dialog's match modes).
++ */
++enum class FOOTPRINT_EXCHANGE_MATCH
++{
++    ALL,        ///< every footprint on the board
++    SELECTION,  ///< the dialog's current footprint and the selected ones
++    REFERENCE,  ///< reference designator, wildcards allowed
++    VALUE,      ///< value, wildcards allowed
++    FPID        ///< footprint library id
++};
++
++
++/**
++ * @return true if @a aFootprint is one the exchange applies to.
++ * @param aSpecified is the reference or value pattern, or the library id, of the match mode.
++ * @param aCurrent is the footprint the dialog was opened on (SELECTED mode), or nullptr.
++ */
++bool FootprintExchangeMatches( const FOOTPRINT* aFootprint, FOOTPRINT_EXCHANGE_MATCH aMode,
++                               const wxString& aSpecified, const FOOTPRINT* aCurrent );
++
++
++/**
++ * The outcome of exchanging one footprint.
++ */
++struct FOOTPRINT_EXCHANGE_RESULT
++{
++    FOOTPRINT*         oldFootprint = nullptr; ///< the board footprint it replaces
++    FOOTPRINT*         newFootprint = nullptr; ///< the footprint now on the board (committed),
++                                               ///< nullptr if the library footprint was not found
++    bool               updated = false;        ///< an update changed something
++    bool               shifted = false;        ///< moved/rotated to keep the pads in place
++    PAD_CHANGE_SUMMARY padChanges;             ///< pads moved, added or removed (update mode)
++    wxString           message;                ///< the dialog's report line
++    SEVERITY           severity = RPT_SEVERITY_ACTION;
++};
++
++
++/**
++ * Loads a footprint from a library: what PCB_BASE_FRAME::LoadFootprint() does for the dialog.
++ * Returns a new footprint the caller owns, or nullptr if it is not found.
++ */
++using FOOTPRINT_LOADER = std::function<FOOTPRINT*( const LIB_ID& aFPID )>;
++
++
++/**
++ * Exchange one board footprint for a library footprint through @a aCommit, as the Update
++ * Footprints (@a aUpdateMode, from its own library id) and Change Footprints (to @a aNewFPID)
++ * dialogs do. The caller pushes the commit.
++ */
++FOOTPRINT_EXCHANGE_RESULT ExchangeFootprintFromLibrary( BOARD* aBoard, FOOTPRINT* aFootprint,
++                                                        const LIB_ID& aNewFPID, bool aUpdateMode,
++                                                        const FOOTPRINT_EXCHANGE_OPTIONS& aOptions,
++                                                        FLIP_DIRECTION aFlipDirection,
++                                                        const FOOTPRINT_LOADER& aLoader,
++                                                        BOARD_COMMIT& aCommit );
++
++
++/**
++ * Exchange every footprint @a aMatch accepts, from the last on the board to the first (the
++ * order the dialog uses), reporting one line per footprint to @a aReporter (may be nullptr).
++ * In change mode @a aNewFPID must be valid; in update mode each footprint is updated from its
++ * own library id. The caller pushes the commit.
++ *
++ * @return the results, in the order the footprints were exchanged.
++ */
++std::vector<FOOTPRINT_EXCHANGE_RESULT>
++ExchangeMatchingFootprints( BOARD* aBoard, const std::function<bool( FOOTPRINT* )>& aMatch,
++                            const LIB_ID& aNewFPID, bool aUpdateMode,
++                            const FOOTPRINT_EXCHANGE_OPTIONS& aOptions, FLIP_DIRECTION aFlipDirection,
++                            const FOOTPRINT_LOADER& aLoader, BOARD_COMMIT& aCommit, REPORTER* aReporter );
+diff --git a/pcbnew/netlist_reader/pcb_netlist_utils.cpp b/pcbnew/netlist_reader/pcb_netlist_utils.cpp
+index 7f0ee7ce025fd3ffdc8e06f47ddfff78a69039d3..85799fd4c50047a905dd1e2dd16ad4c133f4c657 100644
+--- a/pcbnew/netlist_reader/pcb_netlist_utils.cpp
++++ b/pcbnew/netlist_reader/pcb_netlist_utils.cpp
+@@ -36,21 +36,25 @@ FOOTPRINT* LoadFootprintFromProject( BOARD* aBoard, const LIB_ID& aFootprintId,
+     }
+ 
+     if( footprint )
+-    {
+-        // If the footprint is found, clear all net info to be sure there are no broken links to
+-        // any netinfo list (should be not needed, but it can be edited from the footprint editor )
+-        footprint->ClearAllNets();
++        PrepareLibraryFootprint( aBoard, footprint );
+ 
+-        if( aBoard && !aBoard->IsFootprintHolder() )
+-        {
+-            BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
++    return footprint;
++}
+ 
+-            footprint->ApplyDefaultSettings( *aBoard, bds.m_StyleFPFields, bds.m_StyleFPText, bds.m_StyleFPShapes,
+-                                             bds.m_StyleFPDimensions, bds.m_StyleFPBarcodes );
+-        }
+-    }
+ 
+-    return footprint;
++void PrepareLibraryFootprint( BOARD* aBoard, FOOTPRINT* aFootprint )
++{
++    // Clear all net info to be sure there are no broken links to any netinfo list (should be
++    // not needed, but it can be edited from the footprint editor )
++    aFootprint->ClearAllNets();
++
++    if( aBoard && !aBoard->IsFootprintHolder() )
++    {
++        BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
++
++        aFootprint->ApplyDefaultSettings( *aBoard, bds.m_StyleFPFields, bds.m_StyleFPText, bds.m_StyleFPShapes,
++                                          bds.m_StyleFPDimensions, bds.m_StyleFPBarcodes );
++    }
+ }
+ 
+ 
+diff --git a/pcbnew/netlist_reader/pcb_netlist_utils.h b/pcbnew/netlist_reader/pcb_netlist_utils.h
+index 10b8ccca8d7709336ffce0ea118451a9952ca877..e8efe75e03c80b33328d2b6b4889efbaaaec0967 100644
+--- a/pcbnew/netlist_reader/pcb_netlist_utils.h
++++ b/pcbnew/netlist_reader/pcb_netlist_utils.h
+@@ -26,6 +26,13 @@ class FOOTPRINT;
+ FOOTPRINT* LoadFootprintFromProject( BOARD* aBoard, const LIB_ID& aFootprintId,
+                                      bool aKeepUuid = false );
+ 
++/**
++ * Make a footprint just loaded from a library ready for \a aBoard, as LoadFootprintFromProject()
++ * does: no nets, and the board's default text and graphic styles where its design settings
++ * apply them to footprints.  For hosts that read the library themselves.
++ */
++void PrepareLibraryFootprint( BOARD* aBoard, FOOTPRINT* aFootprint );
++
+ /**
+  * Load the footprints for each #SCH_SYMBOL in \a aNetlist from the list of libraries.
+  *

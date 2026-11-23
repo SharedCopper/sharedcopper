@@ -5,8 +5,8 @@
  * libraries, fetched one library at a time into the core's virtual filesystem by the web app
  * (<root>/<Library>.pretty/<footprint>.kicad_mod, the layout of KiCad's global library table with
  * KICAD10_FOOTPRINT_DIR = <root>), loaded with KiCad's own s-expression reader. Placing a footprint
- * and updating one from its library are capturing commits (collaboration ops carry the footprint's
- * whole state, so collaborators need no library).
+ * and changing or updating footprints from libraries are capturing commits (collaboration ops carry
+ * the footprint's whole state, so collaborators need no library).
  */
 
 #ifndef KICADWEB_FOOTPRINTS_H
@@ -26,10 +26,27 @@ std::string FootprintPreview( const std::string& aLibDir, const std::string& aNa
 std::string EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,
                               double aY, const std::string& aOptsJson );
 
-/// Update a footprint from its library (pcbnew's "Update Footprint from Library", its defaults:
-/// keep positions, texts and fabrication attributes, reset clearance overrides and 3D models).
-/// Returns {"ok", "ops"}.
-std::string EditUpdateFootprint( int aBoard, const std::string& aKiid, const std::string& aLibDir );
+/// pcbnew's Change Footprints / Update Footprints (KiCad's footprint_exchange.h): every footprint
+/// the request names, in one commit (one op group, one undo step). @a aLibRoot holds the
+/// libraries as <root>/<nickname>.pretty. Request JSON:
+///   {"mode": "change" (default) | "update",
+///    "exchanges": [{"ref" | "kiid", "libId": "Lib:Name" (change)}]          an explicit list, or
+///    "match": {"by": "all" (update) | "selected" | "reference" | "value" | "libId",
+///              "spec": pattern or lib id, "current": kiid}, "libId": "Lib:Name" (change)
+///    "options": {matchPadPositions, removeExtraTexts, resetTextLayers, resetTextEffects,
+///                resetTextPositions, resetTextContent, resetFabricationAttrs,
+///                resetClearanceOverrides, reset3DModels, resetTransform}   (each optional; the
+///                default is the dialog's initial value for the mode)}
+/// All or nothing: an unknown or ambiguous footprint or a missing library footprint changes
+/// nothing. Returns {"ok", "ops", "mode", "options" (as used), "results": [{"ref", "kiid", "from",
+/// "to", "message" (the dialog's report line), "severity", "updated", "shifted", "padChanges",
+/// "before", "after" (FootprintInfo of the old and the new footprint)}]}.
+std::string EditExchangeFootprints( int aBoard, const std::string& aLibRoot, const std::string& aRequestJson );
+
+/// A board footprint (by KIID or reference) in detail, for checks: library id, placement, side,
+/// fields and texts (footprint-relative), pads with nets and zone connections, overrides; "null"
+/// if there is none.
+std::string FootprintInfo( int aBoard, const std::string& aKiidOrRef );
 
 /// The library a board footprint came from: {"lib", "name"} of its LIB_ID ("null" if absent).
 std::string FootprintLibId( int aBoard, const std::string& aKiid );

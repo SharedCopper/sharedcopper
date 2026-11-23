@@ -5,7 +5,7 @@
 // (collaborators, properties, DRC job) and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { ItemInfo } from "../protocol";
+import type { FootprintExchangeRequest, ItemInfo } from "../protocol";
 import type { BoardView, ViewCallbacks } from "../view";
 import { Overlay } from "./overlay";
 import { CollabSession } from "./session";
@@ -473,7 +473,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     await fplib.ensure(id.lib);
-    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid, lib: id.lib }));
+    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
     page.status(r.ok ? `Updated ${shown?.reference ?? ""} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
   });
 
@@ -687,6 +687,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setProps: (kiid: string, values: Record<string, string>) =>
       session.edit(() => page.client.request("kicadweb.edit.v1.SetProps", { kiid, values })),
     remove: (kiids: string[]) => session.edit(() => page.client.request("kicadweb.edit.v1.Delete", { kiids })),
+    /** pcbnew's Change Footprints (one commit); the libraries it names are fetched first. */
+    exchangeFootprints: async (request: FootprintExchangeRequest, libs: string[]) => {
+      for (const lib of libs) await fplib.ensure(lib);
+      return session.edit(() => page.client.request("kicadweb.edit.v1.ExchangeFootprints", request));
+    },
+    /** Update Footprint from Library, as the properties panel's button does (library fetched first). */
+    updateFootprint: async (kiid: string, lib: string) => {
+      await fplib.ensure(lib);
+      return session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
+    },
+    footprintInfo: (ref: string) => page.client.request("kicadweb.edit.v1.FootprintInfo", { ref }).then((r) => r.info),
     /** Where a world point is on the page (client coordinates), for real mouse input. */
     toClient(x: number, y: number) {
       const p = view.worldToCss(x, y);
