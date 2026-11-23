@@ -447,7 +447,7 @@ Steps:
        "is working better".
 6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
        ESP-XB2 thread told.
-8. [~] Change Footprints on the live ESP-XB2 head board (user, 2026-11-22): 31 passives to 0201 (C1 to
+8. [x] Change Footprints on the live ESP-XB2 head board (user, 2026-11-22): 31 passives to 0201 (C1 to
        0402) per `ESP-XB2/hardware/pcb/head/esp-xb2-head.bom.csv` at `1b632c9` (checked: agrees with the
        list in `scripts/exchange/esp-xb2-head-0201.json`), through the normal collaboration path.
        Worktree `.claude/worktrees/agent-a2a08a00e013bc6b0` (branch `worktree-agent-a2a08a00e013bc6b0`),
@@ -472,29 +472,31 @@ Steps:
              needed**; native harness == wasm (31/31 footprints apart from random UUIDs of unmatched
              library items; board text differs only in those UUIDs and the known rect-corner order of
              the protobuf path); compat 10.0 lossless before and after; KiCad 10.0.8 re-saves both
-       - [ ] **live apply waits on the user (question below):** pcbnew's default options contradict
-             "keep fields / reference" on this board
-       - Live board: seq **260**, not 3 (checked 2026-11-23 12:20 AM PST (08:20Z), nobody connected):
-         257 groups since seq 3: 48 footprints moved/rotated, 12 flipped (C10, C23, C26, C27, C3, C30,
-         C6, C7, C8, L1, R15, R16), 4 track segments; seq 260 moved C22.
-
-       **Question for the user:** with Change Footprints' defaults ("Update text layers / sizes / positions /
-       content" checked), pcbnew (and this op, same code) on the 31 parts moves each Reference from Fab to
-       Silkscreen (the generator's convention is Fab), clears the Description field ("Resistor",
-       "Unpolarized capacitor", "Inductor" -> "": the library footprints have none), and puts Reference
-       and Value at the library's offsets. DRC (KiCad 10.0.8, refilled): +18 silk_over_copper, +10
-       silk_overlap, +3 silk_edge_clearance, all from those references. Recommendation: apply with those four
-       "Update text ..." boxes unchecked (everything on the board kept; still pcbnew's code). Then DRC only
-       improves: clearance 3 -> 1 and solder_mask_bridge 2 -> 0 (R18 pad 2 vs U1 pads 13/15),
-       courtyards_overlap 10 -> 8 (C10|L3, R4|U2), silk_overlap 2 -> 0 (R5 ref vs R7); unconnected count
-       unchanged (two VBUS ratsnest pairs re-paired). Zone connections already follow the generator's rule
-       (`set_zone_connections` in ESP-XB2 `gen/pcb.py`: per footprint, small passives inherit = thermal):
-       every changed part is "inherited", C1 solid -> inherited. Command when answered:
-       `node scripts/exchange/exchange-footprints.ts --board https://sharedcopper.tomsawyerlabs.com/b/73fe6ae7a7
-       --core <build> --changes scripts/exchange/esp-xb2-head-0201.json --name "Claude (ESP-XB2 footprint swap)"
-       --expect-seq <seq> [--options '{"resetTextLayers":false,"resetTextEffects":false,"resetTextPositions":false,"resetTextContent":false}']`
-       (on sentinel in the Playwright image with `--network host`, as `scratch-check.sh` runs it; a
-       `--dry-run` against the live board at seq 260 gave the notes above and 0 problems).
+       - [x] **Applied live 2026-11-23 12:22 AM PST (08:22Z): seq 260 -> 261**, one op group (31 modifies) from
+             "Claude (ESP-XB2 footprint swap)", no rejection, no zone refill (Cameron refills himself).
+             Options (coordinator's choice for the requester's "keep reference, value, fields"): pcbnew's
+             Change Footprints defaults except the four "Update text layers / sizes / positions / content"
+             boxes unchecked, i.e. `{matchPadPositions, resetFabricationAttrs, resetClearanceOverrides,
+             reset3DModels, resetTransform: true; removeExtraTexts, resetText*: false}`. Seq re-read just
+             before (260), dry run at 260 clean (0 problems), applied with `--expect-seq 260`.
+             Verified: the CLI's checks (0 problems; server board == CLI copy == fresh download at 261);
+             an independent check of the re-download against seq 260: 31/31 parts keep placement, side,
+             lock, every field's text/layer/visibility, and pad nets, library ids as requested,
+             zone connection inherited (C1 solid -> inherited, per the generator's rule), no other
+             footprint changed; the re-download equals the scratch rehearsal's result line for line
+             (UUIDs masked), so the rehearsal's KiCad 10.0.8 results hold: compat 10.0 lossless, re-save OK,
+             DRC deltas (refilled and as filled) clearance 3 -> 1 and solder_mask_bridge 2 -> 0 (R18 pad 2
+             vs U1 pads 13/15), courtyards_overlap 10 -> 8 (C10|L3, R4|U2), silk_overlap 2 -> 0 (R5 ref vs
+             R7), no new violation types, unconnected count unchanged (two VBUS ratsnest pairs re-paired;
+             as filled, a GND pair C25|C9 -> C10|C25, stale fill).
+       - Live board before the apply: seq **260**, not 3 (nobody connected): 257 groups since seq 3: 48
+         footprints moved/rotated, 12 flipped (C10, C23, C26, C27, C3, C30, C6, C7, C8, L1, R15, R16), 4
+         track segments; seq 260 moved C22.
+       - Why not the dialog's defaults (found in the dry run): with "Update text ..." checked, pcbnew (same
+         code) moves the 31 References from Fab to Silkscreen (the generator keeps them on Fab), clears
+         Description ("Resistor", "Unpolarized capacitor", "Inductor" -> "": the library footprints have
+         none) and moves Reference/Value to the library offsets; KiCad 10.0.8 DRC then adds 18
+         silk_over_copper, 10 silk_overlap, 3 silk_edge_clearance warnings, all those references.
 
 Findings (M5):
 - `TOOL_MANAGER::GetTool<T>()` keys on `typeid(*tool)`: a subclass of `PCB_SELECTION_TOOL` is invisible
@@ -794,8 +796,8 @@ Errors hit and what fixed them (in order):
       (`2a080bd`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
 - [x] M5 selection on KiCad's PCB_SELECTION_TOOL (patches 0029–0030, core, app, tests, docs);
       branch pushed, merge and deploy pending
-- [~] M5 item 8 Change Footprints: patch 0031, core op, request API, Node CLI, tests, rehearsal in the
-      deployed image (`7252b8a`, `b12deb0`); live apply waits on the user's option choice
+- [x] M5 item 8 Change Footprints: patch 0031, core op, request API, Node CLI, tests, rehearsal in the
+      deployed image (`7252b8a`, `b12deb0`); applied live, ESP-XB2 head board seq 260 -> 261
 
 ## Open questions for the user
 
