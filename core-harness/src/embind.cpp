@@ -32,6 +32,7 @@
  *   viewerPixels(v) -> Uint8Array view of the RGBA frame in the wasm heap (copy it out before the
  *                      next call into the core: the view is invalidated by heap growth)
  *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
+ *   viewerPreviewLayer(v, layer | -1) (a hidden layer drawn faintly)
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
  *   viewerHighlightNet(v, net); viewerConfigure(v, json)
  *
@@ -352,6 +353,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerFrameStats", &KICADWEB::ViewerFrameStats );
     emscripten::function( "viewerLayers", &KICADWEB::ViewerLayers );
     emscripten::function( "viewerSetLayerVisible", &KICADWEB::ViewerSetLayerVisible );
+    emscripten::function( "viewerPreviewLayer", &KICADWEB::ViewerPreviewLayer );
     emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
     emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );

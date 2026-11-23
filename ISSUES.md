@@ -56,3 +56,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   join (its footprint deleted), the server and that client can order its tracks differently.
 - **Why it matters:** byte convergence of saves for late joiners (content is identical). A fix:
   rank pad-less nets by name in the reload order (and accept that order on fresh loads).
+
+## WebGPU: hiding and showing the Tracks toggle doesn't redraw the same pixels
+
+- **What:** on the GPU canvas, `SetLayerVisible(LAYER_TRACKS, false)` then `true` gives a frame that
+  differs from the one before by a few pixels (pic_programmer 19 px, vme-wren 190 px, StickHub 48 px
+  at fit, 1380x948). Cairo comes back identical, and so does F.Cu on WebGPU.
+- **Repro:** `RENDERER=webgpu bash scripts/app-test.sh pic_programmer vme-wren`: `plainToggle` in
+  `results.json` → `boards[].preview[]` for Tracks (`app/test/run.mjs` `hoverPreview`).
+- **Why it matters:** the view after toggling an object layer isn't the view before; the hover-preview
+  test has to compare against a toggled frame instead of the original.

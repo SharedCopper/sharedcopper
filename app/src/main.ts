@@ -101,7 +101,11 @@ function markSelectedLayers(names: Iterable<string>) {
   for (const [name, row] of layerRows) row.classList.toggle("selected", selectedLayers.has(name));
 }
 
+/** The hidden layer the pointer is over, drawn faintly (-1: none). */
+let previewedLayer = -1;
+
 function renderLayers(layers: LayerInfo[]) {
+  previewedLayer = -1;
   const groups: [string, LayerInfo["kind"][]][] = [
     ["Copper", ["copper"]],
     ["Technical", ["tech"]],
@@ -127,7 +131,24 @@ function renderLayers(layers: LayerInfo[]) {
       box.type = "checkbox";
       box.checked = l.visible;
       box.dataset.layer = String(l.id);
-      box.addEventListener("change", () => void view?.setLayerVisible(l.id, box.checked));
+      box.addEventListener("change", () => {
+        // Showing or hiding the layer ends its preview (the core's too)
+        if (previewedLayer === l.id) previewedLayer = -1;
+        void view?.setLayerVisible(l.id, box.checked);
+      });
+      if (l.preview) {
+        // Hovering a hidden layer draws it faintly until the pointer leaves the row
+        row.addEventListener("pointerenter", (e) => {
+          if (e.pointerType === "touch" || box.checked) return;
+          previewedLayer = l.id;
+          void view?.previewLayer(l.id);
+        });
+        row.addEventListener("pointerleave", () => {
+          if (previewedLayer !== l.id) return;
+          previewedLayer = -1;
+          void view?.previewLayer(-1);
+        });
+      }
       const swatch = document.createElement("span");
       swatch.className = "swatch";
       // Object toggles without a theme colour of their own come back black: no swatch fill

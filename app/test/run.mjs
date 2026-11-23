@@ -5,6 +5,8 @@
 //   - saves a screenshot of the page and the board rendered at kicad-cli's PNG mapping
 //   - compares single layers against kicad-cli `pcb export png` plots (coverage masks)
 //   - clicks a pad through the real input path and checks the net highlight
+//   - hovers hidden layers in the layer list (F.Cu, Tracks): each draws faintly while the pointer is
+//     over its row and stays hidden for selection; leaving the row, or showing the layer, ends it
 //   - with --timing, measures frame times for pan/zoom at fit and zoomed views
 //   - with --renderer webgpu, draws with KiCad's GPU canvas on WebGPU (Chromium's software adapter,
 //     SwiftShader, headless) instead of the Cairo canvas; it fails a board that fell back to Cairo
@@ -125,6 +127,73 @@ await page.waitForFunction(() => window.kicadweb);
 result.init = await page.evaluate(() => window.kicadweb.ready);
 result.initWallMs = Date.now() - t0;
 
+/**
+ * Layer list hover on one layer (canonical name, or an object toggle's name): hide it with its
+ * checkbox, hover its row, leave it, then show it again from a hover. Throws when the preview does not
+ * behave; returns the pixel counts.
+ */
+async function hoverPreview(layer, probe) {
+  const id = await page.evaluate((l) => window.kicadweb.layerId(l), layer);
+  const row = page.locator(`#layers label.layer:has(input[data-layer="${id}"])`);
+  const box = row.locator("input");
+  const away = () => page.mouse.move(0, 0);
+  const keep = (name) => page.evaluate((n) => window.kicadweb.keepFrame(n), name);
+  const diff = (a, b) => page.evaluate(([x, y]) => window.kicadweb.diffFrames(x, y), [a, b]);
+  const hit = () =>
+    probe ? page.evaluate((p) => window.kicadweb.client.request("kicadweb.viewer.v1.HitTest", p), probe) : null;
+  const visible = () =>
+    page.evaluate((i) => window.kicadweb.client.request("kicadweb.viewer.v1.Layers", {})
+      .then((r) => r.layers.find((l) => l.id === i).visible), id);
+
+  await away();
+  await keep("shown");
+  // Control: hide and show it without the layer list (no preview)
+  const setVisible = (v) =>
+    page.evaluate(([i, on]) => window.kicadweb.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer: i, visible: on }), [id, v]);
+  await setVisible(false);
+  await setVisible(true);
+  await keep("toggled");
+  const plainToggle = await diff("toggled", "shown");
+  await box.click(); // hides it; the pointer entered the row while it was shown: no preview
+  await away();
+  await keep("hidden");
+  const hitHidden = await hit();
+  const out = { layer, plainToggle, hidden: await diff("shown", "hidden") };
+  if (!out.hidden) {
+    await box.click();
+    return { ...out, skipped: "nothing drawn on it" };
+  }
+
+  await row.hover();
+  await keep("preview");
+  const hitPreview = await hit();
+  out.previewVsHidden = await diff("preview", "hidden");
+  out.previewVsShown = await diff("preview", "shown");
+  out.reportedVisible = await visible();
+  await page.screenshot({ path: join(outDir, `${currentStem}-preview-${layer.replace(/\W/g, "_")}.png`) });
+  await away();
+  await keep("left");
+  out.leftVsHidden = await diff("left", "hidden");
+
+  await box.click(); // the pointer enters (a preview), then the click shows the layer for real
+  await away();
+  await keep("restored");
+  // The GPU canvas does not redraw some object toggles identically after a hide and show (ISSUES.md):
+  // compare with the frame after a plain toggle
+  out.restoredVsToggled = await diff("restored", "toggled");
+
+  const fail = [];
+  if (!out.previewVsHidden) fail.push("the hover drew nothing");
+  if (!out.previewVsShown) fail.push("the hover drew the layer at full strength");
+  if (out.reportedVisible) fail.push("the layer list reports the previewed layer as shown");
+  if (out.leftVsHidden) fail.push(`leaving the row left ${out.leftVsHidden} px changed`);
+  if (out.restoredVsToggled) fail.push(`showing it from a hover differs from a plain toggle by ${out.restoredVsToggled} px`);
+  if (JSON.stringify(hitPreview) !== JSON.stringify(hitHidden)) fail.push("the preview changed what a click takes");
+  if (fail.length) throw new Error(`${layer} preview: ${fail.join("; ")} ${JSON.stringify(out)}`);
+  return out;
+}
+let currentStem = "";
+
 // The stage's pixel size, to restore the interactive view after plot-aligned renders.
 const stageBox = async () => page.evaluate(() => {
   const r = document.getElementById("stage").getBoundingClientRect();
@@ -176,6 +245,11 @@ for (const stem of boards) {
       await page.screenshot({ path: join(outDir, `${stem}-highlight.png`) });
       await page.keyboard.press("Escape");
     }
+
+    currentStem = stem;
+    r.preview = [];
+    for (const layer of ["F.Cu", "Tracks"])
+      r.preview.push(await hoverPreview(layer, target ? { x: target.x, y: target.y } : null));
 
     if (timing.has(stem)) {
       const cx = box.w / 2, cy = box.h / 2;

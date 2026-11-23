@@ -68,6 +68,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   pan with the middle or right button, or the wheel, Ctrl+C / Ctrl+V / Ctrl+D copy, paste and
   duplicate (KiCad's clipboard format), the grid
   select sets the snap grid, the track panel sets a track's width or a via's diameter and drill.
+  The layer list shows and hides layers; hovering a hidden layer (or the Tracks, Vias, Pads, Zones
+  or Ratsnest toggle) draws it faintly until the pointer leaves, without making it selectable.
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad

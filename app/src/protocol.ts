@@ -34,6 +34,8 @@ export interface LayerInfo {
   /** "#rrggbbaa" from the colour theme. */
   color: string;
   visible: boolean;
+  /** Whether hovering the hidden layer can draw it faintly (kicadweb.viewer.v1.PreviewLayer). */
+  preview: boolean;
 }
 
 /** An item a click would consider (KiCad's selection tool: core-harness/src/selection.h). */
@@ -408,6 +410,11 @@ export interface Requests {
   "kicadweb.viewer.v1.Resize": [{ width: number; height: number }, Record<string, never>];
   "kicadweb.viewer.v1.Layers": [Record<string, never>, { layers: LayerInfo[] }];
   "kicadweb.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean }, Record<string, never>];
+  /**
+   * Draw a hidden layer faintly (-1: none), for the layer list's hover. Only the drawing changes: the
+   * layer stays hidden for selection. Showing or hiding that layer ends the preview.
+   */
+  "kicadweb.viewer.v1.PreviewLayer": [{ layer: number }, Record<string, never>];
   "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
   "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
   "kicadweb.viewer.v1.Configure": [ViewerOptions, Record<string, never>];

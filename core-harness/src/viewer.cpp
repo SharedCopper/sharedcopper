@@ -343,6 +343,14 @@ struct VIEWER
 
     PCB_LAYER_ID                        activeLayer = F_Cu;
 
+    /// pcbnew's display options as this viewer applies them (the item opacities among them)
+    PCB_DISPLAY_OPTIONS                 displayOptions;
+
+    /// A hidden layer drawn faintly while the pointer is over it in the layer list, or -1
+    /// (ViewerPreviewLayer). The board's visibility, which the selection tool reads, stays as it is.
+    int                                 previewLayer = -1;
+    std::map<int, COLOR4D>              previewColours; ///< the colours the preview faded
+
     ~VIEWER()
     {
         // Commits on the board stop updating this view
@@ -549,10 +557,132 @@ void addBoard( VIEWER& aViewer )
 void loadColors( VIEWER& aViewer );
 
 
+/// How much of its colour's alpha a previewed layer keeps
+constexpr double PREVIEW_ALPHA = 0.3;
+
+
+/// What the layer list can show faintly: every board layer, and the object toggles whose items have
+/// an opacity of their own (pcbnew's appearance panel sliders) or a colour of their own (ratsnest).
+/// The other toggles' items take their board layer's colour, so fading them would fade the layer.
+bool previewable( int aLayer )
+{
+    if( aLayer >= 0 && aLayer < PCB_LAYER_ID_COUNT )
+        return true;
+
+    return aLayer == LAYER_TRACKS || aLayer == LAYER_VIAS || aLayer == LAYER_PADS || aLayer == LAYER_ZONES
+           || aLayer == LAYER_RATSNEST;
+}
+
+
+/// Show the preview layer faintly, or (@a aOn false) hide it again with its own colours: a board
+/// layer's colour (and its net names') at PREVIEW_ALPHA, which its zones and its pad and via copper
+/// follow (PCB_RENDER_SETTINGS::GetColor); for an object toggle, its items' opacity.
+void showPreview( VIEWER& aViewer, bool aOn )
+{
+    const int layer = aViewer.previewLayer;
+
+    if( layer < 0 )
+        return;
+
+    PCB_VIEW& view = *aViewer.view;
+    auto*     rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+
+    if( layer < PCB_LAYER_ID_COUNT || layer == LAYER_RATSNEST )
+    {
+        std::vector<int> colours = { layer };
+        std::vector<int> recolour = { layer };
+
+        if( layer < PCB_LAYER_ID_COUNT )
+        {
+            recolour = { layer, ZONE_LAYER_FOR( layer ), PAD_COPPER_LAYER_FOR( layer ), VIA_COPPER_LAYER_FOR( layer ),
+                         CLEARANCE_LAYER_FOR( layer ), BITMAP_LAYER_FOR( layer ) };
+
+            if( IsCopperLayer( layer ) )
+            {
+                colours.push_back( GetNetnameLayer( layer ) );
+                recolour.push_back( GetNetnameLayer( layer ) );
+            }
+        }
+
+        for( int c : colours )
+        {
+            if( aOn )
+            {
+                const COLOR4D colour = rs->GetLayerColor( c );
+                aViewer.previewColours[c] = colour;
+                rs->SetLayerColor( c, colour.WithAlpha( colour.a * PREVIEW_ALPHA ) );
+            }
+            else if( auto it = aViewer.previewColours.find( c ); it != aViewer.previewColours.end() )
+            {
+                rs->SetLayerColor( c, it->second );
+            }
+        }
+
+        if( !aOn )
+            aViewer.previewColours.clear();
+
+        view.SetLayerVisible( layer, aOn );
+
+        // A retained scene keeps each item's colour in its cached geometry; Cairo reads it each frame
+        for( int l : recolour )
+            view.UpdateLayerColor( l );
+    }
+    else
+    {
+        PCB_DISPLAY_OPTIONS shown = aViewer.displayOptions;
+        std::vector<KICAD_T> types;
+
+        switch( layer )
+        {
+        case LAYER_TRACKS:
+            shown.m_TrackOpacity *= PREVIEW_ALPHA;
+            types = { PCB_TRACE_T, PCB_ARC_T, PCB_SHAPE_T, PCB_ZONE_T }; // copper shapes, teardrops
+            break;
+        case LAYER_VIAS:
+            shown.m_ViaOpacity *= PREVIEW_ALPHA;
+            types = { PCB_VIA_T };
+            break;
+        case LAYER_PADS:
+            shown.m_PadOpacity *= PREVIEW_ALPHA;
+            types = { PCB_PAD_T };
+            break;
+        case LAYER_ZONES:
+            shown.m_ZoneOpacity *= PREVIEW_ALPHA;
+            types = { PCB_ZONE_T };
+            break;
+        default:
+            break;
+        }
+
+        rs->LoadDisplayOptions( aOn ? shown : aViewer.displayOptions );
+        view.SetLayerVisible( layer, aOn );
+
+        if( aViewer.retained() )
+        {
+            view.UpdateAllItemsConditionally( KIGFX::COLOR,
+                                              [&]( KIGFX::VIEW_ITEM* aItem )
+                                              {
+                                                  auto* item = dynamic_cast<BOARD_ITEM*>( aItem );
+                                                  return item
+                                                         && std::find( types.begin(), types.end(), item->Type() )
+                                                                    != types.end();
+                                              } );
+        }
+    }
+
+    view.MarkDirty();
+}
+
+
 void applyVisibility( VIEWER& aViewer )
 {
     PCB_VIEW& view = *aViewer.view;
     auto*     rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+
+    // The colours and visibility are loaded again below: the preview comes back on top of them
+    const int preview = aViewer.previewLayer;
+    showPreview( aViewer, false );
+    aViewer.previewLayer = -1;
 
     // Isolation is for comparing with kicad-cli's plots: print mode (no zone outlines or other
     // editor decorations, as pcbnew's printout), the layer and the drawing sheet in opaque white.
@@ -604,6 +734,12 @@ void applyVisibility( VIEWER& aViewer )
 
         if( !aViewer.showRatsnest )
             view.SetLayerVisible( LAYER_RATSNEST, false );
+
+        if( preview >= 0 && !view.IsLayerVisible( preview ) )
+        {
+            aViewer.previewLayer = preview;
+            showPreview( aViewer, true );
+        }
     }
 
     // A retained scene keeps what each item drew when it was cached, so a change of what items draw
@@ -704,9 +840,8 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 
     setCanvasFadedLayers( *v );
 
-    PCB_DISPLAY_OPTIONS displayOptions;
-    v->view->UpdateDisplayOptions( displayOptions );
-    static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( displayOptions );
+    v->view->UpdateDisplayOptions( v->displayOptions );
+    static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( v->displayOptions );
 
     loadColors( *v );
     addBoard( *v );
@@ -1002,7 +1137,8 @@ std::string KICADWEB::ViewerLayers( int aViewer )
         j["canonical"] = BOARD::GetStandardLayerName( layer ).ToStdString( wxConvUTF8 );
         j["kind"] = IsCopperLayer( layer ) ? "copper" : IsUserLayer( layer ) ? "user" : "tech";
         j["color"] = colorHex( v->colors->GetColor( layer ) );
-        j["visible"] = v->view->IsLayerVisible( layer );
+        j["visible"] = v->view->IsLayerVisible( layer ) && layer != v->previewLayer;
+        j["preview"] = previewable( layer );
         out.push_back( j );
     }
 
@@ -1013,7 +1149,8 @@ std::string KICADWEB::ViewerLayers( int aViewer )
         j["name"] = name;
         j["kind"] = "object";
         j["color"] = colorHex( v->colors->GetColor( layer ) );
-        j["visible"] = v->view->IsLayerVisible( layer );
+        j["visible"] = v->view->IsLayerVisible( layer ) && layer != v->previewLayer;
+        j["preview"] = previewable( layer );
         out.push_back( j );
     }
 
@@ -1027,6 +1164,13 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
 
     if( !v || aLayer < 0 || aLayer >= VIEW::VIEW_MAX_LAYERS )
         return;
+
+    // Toggling the previewed layer ends its preview: it is now shown or hidden for real
+    if( aLayer == v->previewLayer )
+    {
+        showPreview( *v, false );
+        v->previewLayer = -1;
+    }
 
     v->userVisibility[aLayer] = aVisible;
 
@@ -1054,6 +1198,28 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
         v->view->SetLayerVisible( aLayer, aVisible );
         v->view->MarkDirty();
     }
+}
+
+
+void KICADWEB::ViewerPreviewLayer( int aViewer, int aLayer )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v || aLayer == v->previewLayer )
+        return;
+
+    showPreview( *v, false );
+    v->previewLayer = -1;
+
+    // Only a hidden layer has anything to preview; an isolated layer shows alone
+    if( aLayer >= 0 && aLayer < VIEW::VIEW_MAX_LAYERS && previewable( aLayer ) && v->isolated < 0
+        && !v->view->IsLayerVisible( aLayer ) )
+    {
+        v->previewLayer = aLayer;
+        showPreview( *v, true );
+    }
+
+    v->view->MarkDirty();
 }
 
 

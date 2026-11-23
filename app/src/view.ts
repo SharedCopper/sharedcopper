@@ -211,6 +211,11 @@ export class BoardView {
     await this.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer, visible });
   }
 
+  /** Draw a hidden layer faintly, or none (-1): the layer list's hover. */
+  async previewLayer(layer: number) {
+    await this.client.request("kicadweb.viewer.v1.PreviewLayer", { layer });
+  }
+
   async highlightNet(net: number) {
     this.highlightedNet = net;
     await this.client.request("kicadweb.viewer.v1.HighlightNet", { net });

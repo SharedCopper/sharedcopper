@@ -71,11 +71,19 @@ int            ViewerHeight( int aViewer );
 std::string ViewerFrameStats( int aViewer );
 
 /// JSON array of the board's layers (stackup order) and the viewer's object toggles:
-/// [{"id","name","canonical","kind":"copper|tech|user|object","color":"#rrggbbaa","visible"}]
-/// ("name" is the board's name for the layer, "canonical" KiCad's, e.g. "F.Cu").
+/// [{"id","name","canonical","kind":"copper|tech|user|object","color":"#rrggbbaa","visible","preview"}]
+/// ("name" is the board's name for the layer, "canonical" KiCad's, e.g. "F.Cu"; "preview": whether
+/// ViewerPreviewLayer can show it while hidden).
 std::string ViewerLayers( int aViewer );
 
+/// Show or hide a layer, as pcbnew's appearance panel: the view and the board's visibility (which
+/// the selection tool reads). Ends a preview of that layer.
 void ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible );
+
+/// Draw a hidden layer faintly (the layer list's hover), or nothing with -1. Only the drawing
+/// changes: the layer stays hidden for selection, and a layer that is shown, isolated or not
+/// previewable (ViewerLayers' "preview") draws as before.
+void ViewerPreviewLayer( int aViewer, int aLayer );
 
 /// The item a click at the screen point would take first (KiCad's selection tool, selection.h:
 /// SelectionCandidates()), as JSON (or "null"): {"type","uuid","class","layer","layerName","text",

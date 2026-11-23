@@ -5,6 +5,7 @@
 //                   coverage masks
 //   snapshotPng()   the current view (or a plot-aligned view) as PNG
 //   measureFrames() drive camera ops through the real input path and time each frame
+//   keepFrame(), diffFrames()  render now, keep the frame by name; count the pixels two kept frames differ in
 // They use only the public Worker protocol, the same one the UI uses.
 
 import type { CoreClient } from "./client";
@@ -265,7 +266,38 @@ export function installTestHooks(h: Hooks) {
 
   const rendererInfo = () => h.getView()?.rendererInfo ?? null;
 
+  const kept = new Map<string, Uint8ClampedArray>();
+
+  /** Render the current view now and keep its pixels as @a name (after the requests already sent). */
+  async function keepFrame(name: string) {
+    const snap = await client.request("kicadweb.viewer.v1.Snapshot", {});
+    kept.set(name, new Uint8ClampedArray(snap.rgba));
+  }
+
+  /** How many pixels two kept frames differ in. */
+  function diffFrames(a: string, b: string) {
+    const x = kept.get(a);
+    const y = kept.get(b);
+    if (!x || !y) throw new Error(`no kept frame ${x ? b : a}`);
+    if (x.length !== y.length) throw new Error(`frames ${a} and ${b} differ in size`);
+    let n = 0;
+    for (let i = 0; i < x.length; i += 4)
+      if (x[i] !== y[i] || x[i + 1] !== y[i + 1] || x[i + 2] !== y[i + 2] || x[i + 3] !== y[i + 3]) n++;
+    return n;
+  }
+
   Object.assign(window, {
-    kicadweb: { ...h, compareLayer, snapshotPng, measureFrames, resize, layerId, setRenderer, rendererInfo },
+    kicadweb: {
+      ...h,
+      compareLayer,
+      snapshotPng,
+      measureFrames,
+      resize,
+      layerId,
+      setRenderer,
+      rendererInfo,
+      keepFrame,
+      diffFrames,
+    },
   });
 }

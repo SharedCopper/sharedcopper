@@ -61,6 +61,7 @@ interface KiCadCore {
   viewerFrameStats(viewer: number): string;
   viewerLayers(viewer: number): string;
   viewerSetLayerVisible(viewer: number, layer: number, visible: boolean): void;
+  viewerPreviewLayer(viewer: number, layer: number): void;
   viewerHitTest(viewer: number, x: number, y: number): string;
   viewerHighlightNet(viewer: number, net: number): void;
   viewerConfigure(viewer: number, json: string): void;
@@ -159,12 +160,14 @@ let rendererLostSent = false;
 /** What the UI set on the viewer, replayed when it attaches a new canvas for the same board. */
 const viewerState = {
   layers: new Map<number, boolean>(),
+  preview: -1,
   net: 0,
   options: {} as ViewerOptions,
 };
 
 function resetViewerState() {
   viewerState.layers.clear();
+  viewerState.preview = -1;
   viewerState.net = 0;
   viewerState.options = {};
 }
@@ -307,6 +310,7 @@ async function attachGpu(c: KiCadCore, b: number, width: number, height: number)
 function restoreViewer(c: KiCadCore, previous: Camera | null, width: number, height: number) {
   if (Object.keys(viewerState.options).length) c.viewerConfigure(viewer, JSON.stringify(viewerState.options));
   for (const [layer, visible] of viewerState.layers) c.viewerSetLayerVisible(viewer, layer, visible);
+  if (viewerState.preview >= 0) c.viewerPreviewLayer(viewer, viewerState.preview);
   if (viewerState.net > 0) c.viewerHighlightNet(viewer, viewerState.net);
   if (previous) {
     const nmpp = previous.nmPerPixel;
@@ -673,6 +677,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.viewer.v1.SetLayerVisible"({ layer, visible }) {
     need().viewerSetLayerVisible(needViewer(), layer, visible);
     viewerState.layers.set(layer, visible);
+    if (layer === viewerState.preview) viewerState.preview = -1;
+    scheduleFrame();
+    return {};
+  },
+
+  "kicadweb.viewer.v1.PreviewLayer"({ layer }) {
+    need().viewerPreviewLayer(needViewer(), layer);
+    viewerState.preview = layer;
     scheduleFrame();
     return {};
   },
