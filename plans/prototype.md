@@ -390,6 +390,20 @@ Findings (M4):
   on the canvas); a drag that starts off the canvas selects page text (`user-select: none` on the
   stage now); focus left in a panel `<select>` swallows shortcuts (the page ignores keys there).
 
+### M5: KiCad-parity selection  — started 2026-11-22 ~3:40 PM PST (23:40Z)
+Trigger: the user tried placing on the XB2 head board (https://sharedcopper.tomsawyerlabs.com/b/73fe6ae7a7)
+and said: "SharedCopper needs some fixes before we can use it. It's very clunkly. Selects don't work
+like they did in KiCad..." Placement in the ESP-XB2 thread
+([Fix XB2 Button Tube Interface Fit](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/214a9959-43ac-4ad0-9071-fe98d37edae9))
+is paused until this lands, and that thread wants a ping when it's ready.
+Approach (same as the router in M4): use KiCad's own selection logic in the core (`PCB_SELECTION_TOOL`
+heuristics, `GENERAL_COLLECTOR`, the selection filter) instead of the TS hit-test heuristics in
+`app/src/collab/tools.ts`.
+1. [ ] Click / Shift / Ctrl modifiers, box select (L→R inside, R→L crossing), selection filter,
+       cycling/disambiguation of overlapping items: matched to KiCad 10.0.8, tested on the XB2 board.
+2. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when he answers.
+3. [ ] Deploy (ops pin bump or Renovate), then tell the ESP-XB2 thread.
+
 ## Findings / gotchas
 
 - No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,
