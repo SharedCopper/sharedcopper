@@ -64,7 +64,6 @@ interface KiCadCore {
   viewerHitTest(viewer: number, x: number, y: number): string;
   viewerHighlightNet(viewer: number, net: number): void;
   viewerConfigure(viewer: number, json: string): void;
-  viewerSetSelection(viewer: number, kiidsJson: string): void;
   saveBoard(board: number): Uint8Array;
   collabSave(board: number): Uint8Array;
   listItems(board: number, cls: string, limit: number): string;
@@ -115,9 +114,23 @@ interface KiCadCore {
   footprintLibId(board: number, kiid: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
-  listInBox(board: number, x0: number, y0: number, x1: number, y1: number, crossing: boolean): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number): string;
+  selectionConfigure(board: number, json: string): string;
+  selectionClick(board: number, x: number, y: number, mods: number): string;
+  selectionDisambiguate(board: number, x: number, y: number, mods: number): string;
+  selectionChoose(board: number, json: string): string;
+  selectionBrighten(board: number, kiidsJson: string): string;
+  selectionDoubleClick(board: number, x: number, y: number, mods: number): string;
+  selectionDragStart(board: number, x: number, y: number, mods: number): string;
+  selectionAreaMove(board: number, x: number, y: number): string;
+  selectionAreaEnd(board: number, x: number, y: number): string;
+  selectionCancel(board: number): string;
+  selectionSet(board: number, kiidsJson: string): string;
+  selectionGet(board: number): string;
+  selectionForAction(board: number, action: string, x: number, y: number): string;
+  selectionEndAction(board: number): string;
+  selectionCandidates(board: number, x: number, y: number): string;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -147,14 +160,12 @@ let rendererLostSent = false;
 const viewerState = {
   layers: new Map<number, boolean>(),
   net: 0,
-  selection: [] as string[],
   options: {} as ViewerOptions,
 };
 
 function resetViewerState() {
   viewerState.layers.clear();
   viewerState.net = 0;
-  viewerState.selection = [];
   viewerState.options = {};
 }
 
@@ -297,7 +308,6 @@ function restoreViewer(c: KiCadCore, previous: Camera | null, width: number, hei
   if (Object.keys(viewerState.options).length) c.viewerConfigure(viewer, JSON.stringify(viewerState.options));
   for (const [layer, visible] of viewerState.layers) c.viewerSetLayerVisible(viewer, layer, visible);
   if (viewerState.net > 0) c.viewerHighlightNet(viewer, viewerState.net);
-  if (viewerState.selection.length) c.viewerSetSelection(viewer, JSON.stringify(viewerState.selection));
   if (previous) {
     const nmpp = previous.nmPerPixel;
     c.viewerSetViewport(viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
@@ -422,9 +432,6 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.edit.v1.Flip"({ kiids }) {
     return edit((c, b) => c.editFlip(b, JSON.stringify(kiids)));
-  },
-  "kicadweb.edit.v1.InBox"({ x0, y0, x1, y1, crossing }) {
-    return { kiids: JSON.parse(need().listInBox(needBoard(), x0, y0, x1, y1, crossing)) };
   },
   "kicadweb.edit.v1.Copy"({ kiids }) {
     return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
@@ -565,11 +572,51 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
   },
 
-  "kicadweb.viewer.v1.SetSelection"({ kiids }) {
-    need().viewerSetSelection(needViewer(), JSON.stringify(kiids));
-    viewerState.selection = [...kiids];
-    scheduleFrame();
-    return {};
+  // KiCad's selection tool in the core (selection.h); the core keeps the selection across canvases
+  "kicadweb.select.v1.Configure"(cfg) {
+    return edit((c, b) => c.selectionConfigure(b, JSON.stringify(cfg)));
+  },
+  "kicadweb.select.v1.Click"({ x, y, mods }) {
+    return edit((c, b) => c.selectionClick(b, x, y, mods));
+  },
+  "kicadweb.select.v1.Disambiguate"({ x, y, mods }) {
+    return edit((c, b) => c.selectionDisambiguate(b, x, y, mods));
+  },
+  "kicadweb.select.v1.Choose"(choice) {
+    return edit((c, b) => c.selectionChoose(b, JSON.stringify(choice)));
+  },
+  "kicadweb.select.v1.Brighten"({ kiids }) {
+    return edit((c, b) => c.selectionBrighten(b, JSON.stringify(kiids)));
+  },
+  "kicadweb.select.v1.DoubleClick"({ x, y, mods }) {
+    return edit((c, b) => c.selectionDoubleClick(b, x, y, mods));
+  },
+  "kicadweb.select.v1.DragStart"({ x, y, mods }) {
+    return edit((c, b) => c.selectionDragStart(b, x, y, mods));
+  },
+  "kicadweb.select.v1.AreaMove"({ x, y }) {
+    return edit((c, b) => c.selectionAreaMove(b, x, y));
+  },
+  "kicadweb.select.v1.AreaEnd"({ x, y }) {
+    return edit((c, b) => c.selectionAreaEnd(b, x, y));
+  },
+  "kicadweb.select.v1.Cancel"() {
+    return edit((c, b) => c.selectionCancel(b));
+  },
+  "kicadweb.select.v1.Set"({ kiids }) {
+    return edit((c, b) => c.selectionSet(b, JSON.stringify(kiids)));
+  },
+  "kicadweb.select.v1.Get"() {
+    return JSON.parse(need().selectionGet(needBoard()));
+  },
+  "kicadweb.select.v1.ForAction"({ action, x, y }) {
+    return edit((c, b) => c.selectionForAction(b, action, x, y));
+  },
+  "kicadweb.select.v1.EndAction"() {
+    return edit((c, b) => c.selectionEndAction(b));
+  },
+  "kicadweb.select.v1.Candidates"({ x, y }) {
+    return { items: JSON.parse(need().selectionCandidates(needBoard(), x, y)) };
   },
 
   async "kicadweb.viewer.v1.Attach"({ board: b, canvas: offscreen, width, height, renderer: wanted }) {

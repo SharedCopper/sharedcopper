@@ -36,9 +36,14 @@ export interface LayerInfo {
   visible: boolean;
 }
 
+/** An item a click would consider (KiCad's selection tool: core-harness/src/selection.h). */
 export interface HitItem {
   type: string;
   uuid: string;
+  /** KiCad class name ("PAD", "PCB_FIELD", "FOOTPRINT", ...). */
+  class: string;
+  /** KiCad's description of it (what pcbnew's clarification menu lists). */
+  text: string;
   /** The top-level item (a pad's or field's footprint, else the item itself) and its type. */
   top: string;
   topType: string;
@@ -121,6 +126,13 @@ export interface ItemInfo {
   value?: string;
   orientation?: number;
   net?: string;
+  /** A footprint's pad, field or text: the footprint and its reference. */
+  parent?: string;
+  parentRef?: string;
+  /** Pads. */
+  number?: string;
+  /** Fields and texts: the shown text. */
+  text?: string;
   /** Tracks and arcs. */
   width?: number;
   /** Vias. */
@@ -136,6 +148,74 @@ export interface ListedItem {
   y: number;
   bbox: [number, number, number, number];
   locked: boolean;
+}
+
+/** pcbnew's selection filter boxes (PCB_SELECTION_FILTER_OPTIONS, KiCad 10.0's panel). */
+export const FILTER_CATEGORIES = [
+  "lockedItems",
+  "footprints",
+  "text",
+  "tracks",
+  "vias",
+  "pads",
+  "graphics",
+  "zones",
+  "keepouts",
+  "dimensions",
+  "points",
+  "otherItems",
+] as const;
+export type FilterCategory = (typeof FILTER_CATEGORIES)[number];
+export type SelectionFilter = Record<FilterCategory, boolean>;
+
+/** pcbnew's left button drag preference (Preferences > Mouse and Touchpad). */
+export type DragAction = "select" | "dragSelected" | "dragAny";
+
+/** An entry of the selection clarification menu. */
+export interface SelectionCandidate {
+  kiid: string;
+  /** KiCad's description, e.g. "Pad 3 [GND] of U1 on F.Cu". */
+  text: string;
+  class: string;
+}
+
+/** The core's selection after a step of KiCad's selection tool. */
+export interface SelectionResult {
+  ok: boolean;
+  error?: string;
+  /** KIIDs, in selection order. */
+  selection: string[];
+  /** KiCad's description of a lone selected item. */
+  description?: string;
+  /** More than one candidate is left: show the clarification menu, answer with Choose. */
+  pending?: { candidates: SelectionCandidate[]; more: boolean };
+  /** The selection filter took everything at the point (pcbnew flashes these boxes). */
+  rejected?: FilterCategory[];
+}
+
+/** What an edit takes from the selection (EDIT_TOOL's RequestSelection filters). */
+export interface ActionItems {
+  items?: string[];
+  /** Taken from under the pointer because nothing was selected; cleared after the edit. */
+  hover?: boolean;
+  /** Locked items held the edit back (pcbnew: "Selection contains locked items"). */
+  lockedFiltered?: boolean;
+  /** Delete: pads became their footprints, nothing deleted this time. */
+  promoted?: boolean;
+}
+
+export type SelectionAction = "move" | "drag" | "rotate" | "flip" | "delete" | "duplicate" | "copy";
+
+/** The event a clarification menu answers (replayed with the choice). */
+export interface SelectionChoice {
+  x: number;
+  y: number;
+  mods: number;
+  kind: "click" | "disambiguate" | "double" | "drag" | "action";
+  action?: SelectionAction;
+  /** A candidate's KIID, "all", or "" (with more: list every candidate). */
+  choice: string;
+  more?: boolean;
 }
 
 /** Result of an edit or apply in the core: the captured ops, or why it was refused. */
@@ -336,7 +416,6 @@ export interface Requests {
     { x0: number; y0: number; nmPerPixel: number; width: number; height: number },
     { camera: Camera },
   ];
-  "kicadweb.viewer.v1.SetSelection": [{ kiids: string[] }, Record<string, never>];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
    *  order (what every copy of a shared document saves). */
@@ -358,9 +437,38 @@ export interface Requests {
   /** Editing basics (core-harness/src/basics.h). */
   "kicadweb.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];
-  "kicadweb.edit.v1.InBox": [{ x0: number; y0: number; x1: number; y1: number; crossing: boolean }, { kiids: string[] }];
   "kicadweb.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "kicadweb.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
+
+  /**
+   * Selection: KiCad's PCB_SELECTION_TOOL in the core, one UI event per request (selection.h). World
+   * nm; mods: 1 Shift, 2 Ctrl (Cmd on macOS), 4 Alt.
+   */
+  "kicadweb.select.v1.Configure": [
+    { platform?: "windows" | "mac" | "linux"; dragAction?: DragAction; filter?: Partial<SelectionFilter> },
+    SelectionResult & { platform: string; dragAction: DragAction; filter: SelectionFilter },
+  ];
+  "kicadweb.select.v1.Click": [{ x: number; y: number; mods: number }, SelectionResult];
+  "kicadweb.select.v1.Disambiguate": [{ x: number; y: number; mods: number }, SelectionResult & { skipped?: boolean }];
+  "kicadweb.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean }];
+  "kicadweb.select.v1.Brighten": [{ kiids: string[] }, SelectionResult];
+  "kicadweb.select.v1.DoubleClick": [{ x: number; y: number; mods: number }, SelectionResult & { properties?: boolean }];
+  "kicadweb.select.v1.DragStart": [
+    { x: number; y: number; mods: number },
+    SelectionResult & ActionItems & { action?: "area" | "move" | "drag45" | "dragFree" },
+  ];
+  "kicadweb.select.v1.AreaMove": [
+    { x: number; y: number },
+    SelectionResult & { mode: "inside" | "touching"; additive: boolean; subtractive: boolean },
+  ];
+  "kicadweb.select.v1.AreaEnd": [{ x: number; y: number }, SelectionResult];
+  "kicadweb.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
+  "kicadweb.select.v1.Set": [{ kiids: string[] }, SelectionResult];
+  "kicadweb.select.v1.Get": [Record<string, never>, SelectionResult];
+  "kicadweb.select.v1.ForAction": [{ action: SelectionAction; x: number; y: number }, SelectionResult & ActionItems];
+  "kicadweb.select.v1.EndAction": [Record<string, never>, SelectionResult];
+  /** What a click at the point would consider, best first (changes nothing). */
+  "kicadweb.select.v1.Candidates": [{ x: number; y: number }, { items: HitItem[] }];
 
   "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
   "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];

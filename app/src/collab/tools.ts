@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The editing tool for M2, in TypeScript on top of the core (report §3.3 option c): select (hit
-// test in the core), drag-move with a live preview (the core moves the items and redraws), delete,
-// and a properties panel for a footprint's reference and value. Every change is a commit in the
-// core, which is what makes it an op for the collaboration session.
+// The select tool. What a click, a drag, a long press or a box selects is KiCad's PCB_SELECTION_TOOL
+// in the core (core-harness/src/selection.h), asked once per UI event the way pcbnew's selection tool
+// handles each mouse event; this file turns pointer and keyboard input into those requests, shows the
+// clarification menu when KiCad would, and carries out what the selection is for: drag-move with a
+// live preview, the router's drag for tracks and vias, and rotate, flip, delete, copy and paste on
+// the items KiCad's edit tool would take from the selection (RequestSelection with its filters).
+// Every change is a commit in the core, which is what makes it an op for the collaboration session.
 
 import type { CoreClient } from "../client";
-import type { HitItem, ItemInfo } from "../protocol";
-import type { BoardView, ToolHandler } from "../view";
+import type {
+  ActionItems,
+  FilterCategory,
+  HitItem,
+  ItemInfo,
+  SelectionAction,
+  SelectionChoice,
+  SelectionResult,
+} from "../protocol";
+import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
+import { PopupMenu, type MenuItem } from "./menu";
 import { MoveQueue, routePresence } from "./route";
 import type { ZoneEditor } from "./zone";
 
@@ -24,53 +36,109 @@ export function setMoveGrid(nm: number) {
   if (nm > 0) GRID = nm;
 }
 
+/** pcbnew's long click (ADVANCED_CFG::m_DisambiguationMenuDelay, 500 ms by default). */
+export const DISAMBIGUATION_DELAY_MS = 500;
+
+/** The platform KiCad would run on here: Alt disambiguates except on Windows, Ctrl is Cmd on macOS. */
+export function platformName(): "windows" | "mac" | "linux" {
+  const p = `${(navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""} ${navigator.platform} ${navigator.userAgent}`;
+  if (/Mac|iPhone|iPad|iPod/i.test(p)) return "mac";
+  if (/Win/i.test(p)) return "windows";
+  return "linux";
+}
+
+const IS_MAC = platformName() === "mac";
+
+/** Modifier bits for the core (1 Shift, 2 Ctrl, 4 Alt); KiCad's Ctrl is the Cmd key on macOS. */
+export function modsOf(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean }) {
+  return (e.shiftKey ? 1 : 0) | ((IS_MAC ? e.metaKey : e.ctrlKey) ? 2 : 0) | (e.altKey ? 4 : 0);
+}
+
 export interface ToolCallbacks {
   onSelection?(kiids: string[], info: ItemInfo | null): void;
-  onPick?(item: HitItem | null, highlightedNet: number): void;
+  /** KiCad's description of what a click took (one item), for the status line. */
+  onDescribe?(text: string): void;
   onMessage?(text: string): void;
   /** The selection box changed (redraw the overlay). */
   onBox?(): void;
+  /** The selection filter took everything under a click: flash those boxes, as pcbnew does. */
+  onRejected?(categories: FilterCategory[]): void;
+  /** A double click asks for the selection's properties. */
+  onProperties?(): void;
 }
 
-/** Items a drag moves with the router (KiCad's drag 45°), keeping their connections. */
-const ROUTER_DRAGGED = new Set(["PCB_TRACK", "PCB_ARC", "PCB_VIA"]);
+/** The selection box as pcbnew's SELECTION_AREA draws it. */
+export interface SelectionBox {
+  from: Point;
+  to: Point;
+  mode: "inside" | "touching";
+  additive: boolean;
+  subtractive: boolean;
+}
+
+/** The pcbnew message for an edit held back by locked items. */
+const LOCKED = "Selection contains locked items: unlock them to change them";
 
 export class SelectMoveTool implements ToolHandler {
+  /** The core's selection (KIIDs, in selection order). */
   selection: string[] = [];
-  private hit: Promise<HitItem | null> = Promise.resolve(null);
-  private pressHit: HitItem | null = null;
-  private pressWorld: Point = { x: 0, y: 0 };
-  private rdrag: { began: Promise<boolean>; moves: MoveQueue } | null = null;
-  /** Drag tracks and vias with the router (true) or move them like any item (false). */
-  routerDrag = true;
   /** Corner handles of a selected zone (set by the page). */
   zoneEditor: ZoneEditor | null = null;
+  /** The selection box being dragged (world nm), for the overlay. */
+  box: SelectionBox | null = null;
+  /** Last pointer position (world), where Ctrl+V pastes and keyboard actions find a hover item. */
+  pointer: Point = { x: 0, y: 0 };
+  /** The clarification menu (tests read its labels). */
+  readonly menu: PopupMenu;
+
+  private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
+  private longPress: ReturnType<typeof setTimeout> | null = null;
+  /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
+  private heldMods = 0;
   private handleDrag: { index: number; insert: boolean } | null = null;
-  private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number } | null = null;
+  private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number; hover: boolean } | null = null;
+  private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
+  private areaMoves: MoveQueue | null = null;
   private lastPresence = 0;
+  /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
+  private published: Promise<void> = Promise.resolve();
+  /** Clipboard text (KiCad's format) of the last copy here, if the system clipboard is unavailable. */
+  private clipboard = "";
   private readonly core: CoreClient;
   private readonly view: BoardView;
   private readonly session: CollabSession;
   private readonly callbacks: ToolCallbacks;
 
-  constructor(core: CoreClient, view: BoardView, session: CollabSession, callbacks: ToolCallbacks = {}) {
+  constructor(core: CoreClient, view: BoardView, session: CollabSession, host: HTMLElement, callbacks: ToolCallbacks = {}) {
     this.core = core;
     this.view = view;
     this.session = session;
     this.callbacks = callbacks;
+    this.menu = new PopupMenu(host);
+    const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
+    window.addEventListener("keydown", track, true);
+    window.addEventListener("keyup", track, true);
   }
 
-  press(world: Point, css: Point): Promise<boolean> {
+  // ---- Pointer input (view.ts ToolHandler)
+
+  press(world: Point, css: Point, e: PointerEvent): Promise<boolean> {
+    this.heldMods = modsOf(e);
+    this.stopLongPress();
     this.handleDrag = this.zoneEditor?.handleAt(css) ?? null;
+    // The second press of a double click is not a click of its own (wx reports a double click)
+    this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
     if (this.handleDrag) return Promise.resolve(true);
-    this.pressWorld = world;
-    this.pressHit = null;
-    this.hit = this.view.hitTest(css.x, css.y).then((h) => (this.pressHit = h));
-    return this.hit.then((h) => !!h);
+    if (!this.pressAt.second) {
+      const at = this.pressAt;
+      this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
+    }
+    return Promise.resolve(false);
   }
 
   hover(world: Point, e: PointerEvent) {
     this.pointer = world;
+    this.heldMods = modsOf(e);
     if (!this.zoneEditor?.zone) return;
     const r = this.view.canvas.getBoundingClientRect();
     const h = this.zoneEditor.handleAt({ x: e.clientX - r.left, y: e.clientY - r.top });
@@ -81,57 +149,231 @@ export class SelectMoveTool implements ToolHandler {
     }
   }
 
-  /** The selection box being dragged (world nm), for the overlay. */
-  box: { from: Point; to: Point } | null = null;
-  /** Clipboard text (KiCad's format) of the last copy here, if the system clipboard is unavailable. */
-  private clipboard = "";
-  /** Last pointer position (world), where Ctrl+V pastes. */
-  pointer: Point = { x: 0, y: 0 };
-
-  boxMove(from: Point, to: Point) {
-    this.box = { from, to };
-    this.callbacks.onBox?.();
+  click(world: Point, css: Point, e: PointerEvent) {
+    this.stopLongPress();
+    const at = this.pressAt;
+    this.pressAt = null;
+    if (this.handleDrag) {
+      this.handleDrag = null;
+      return;
+    }
+    if (!at || at.consumed || at.second) return;
+    const mods = modsOf(e);
+    void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
+      this.core.request("kicadweb.select.v1.Click", { x: world.x, y: world.y, mods }),
+    );
   }
 
-  /** KiCad's rules: dragged left to right, what is inside; right to left, what it touches. */
-  async boxEnd(from: Point, to: Point, e: PointerEvent) {
+  pressEnded() {
+    this.stopLongPress();
+    this.pressAt = null;
+  }
+
+  doubleClick(world: Point, e: MouseEvent) {
+    this.stopLongPress();
+    const mods = modsOf(e);
+    const css = this.cssOf(world);
+    void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
+      this.core.request("kicadweb.select.v1.DoubleClick", { x: world.x, y: world.y, mods }),
+    ).then(async (r) => {
+      // The properties panel shows the item once the selection is published
+      await this.published;
+      if (r?.properties) this.callbacks.onProperties?.();
+    });
+  }
+
+  /** The left drag passed the threshold: KiCad's selection tool decides what it does. */
+  async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
+    this.stopLongPress();
+    const at = this.pressAt;
+    this.pressAt = null;
+    if (this.handleDrag) return "item";
+    if (!at || at.consumed) return "none";
+    const start = at.world;
+    const mods = modsOf(e);
+    const r = await this.step({ kind: "drag", x: start.x, y: start.y, mods }, at.css, () =>
+      this.core.request("kicadweb.select.v1.DragStart", { x: start.x, y: start.y, mods }),
+    );
+    // Several candidates under a drag-any start: the clarification menu is up, the gesture ends here
+    if (!r || !r.action || r.pending) return "none";
+    if (r.action === "area") {
+      this.box = { from: start, to: start, mode: "inside", additive: false, subtractive: false };
+      this.areaMoves = new MoveQueue(async (p) => {
+        const a = await this.core.request("kicadweb.select.v1.AreaMove", { x: p.x, y: p.y });
+        if (this.box) Object.assign(this.box, { mode: a.mode, additive: a.additive, subtractive: a.subtractive });
+        this.setSelection(a);
+        this.callbacks.onBox?.();
+      });
+      return "box";
+    }
+    if (r.lockedFiltered) this.callbacks.onMessage?.(LOCKED);
+    if (r.action === "move") {
+      const kiids = r.items ?? [];
+      if (!kiids.length) return "none";
+      this.startMove(start, kiids, !!r.hover);
+      return "item";
+    }
+    this.startRouterDrag(start, r.action === "dragFree", !!r.hover);
+    return "item";
+  }
+
+  dragMove(world: Point) {
+    if (this.handleDrag && this.zoneEditor) {
+      if (!this.zoneEditor.dragging) this.zoneEditor.begin(this.handleDrag);
+      this.zoneEditor.move(world);
+      return;
+    }
+    if (this.rdrag) {
+      this.rdrag.moves.push({ x: world.x, y: world.y });
+      return;
+    }
+    const d = this.drag;
+    if (!d) return;
+    d.dx = snap(world.x - d.start.x);
+    d.dy = snap(world.y - d.start.y);
+    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+    const now = performance.now();
+    if (now - this.lastPresence > 30) {
+      this.lastPresence = now;
+      this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx: d.dx, dy: d.dy } });
+    }
+  }
+
+  async dragEnd(world: Point) {
+    if (this.handleDrag && this.zoneEditor) {
+      this.handleDrag = null;
+      await this.zoneEditor.end(world);
+      await this.refresh();
+      return;
+    }
+    if (this.rdrag) {
+      const rd = this.rdrag;
+      this.rdrag = null;
+      rd.moves.clear();
+      await rd.moves.flush();
+      if (await rd.began) {
+        await this.session.endDrag(async () => {
+          const r = await this.core.request("kicadweb.router.v1.DragEnd", { x: world.x, y: world.y });
+          if (r.error) this.callbacks.onMessage?.(r.error);
+          return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
+        });
+        this.session.presence({ route: null });
+      }
+      await this.endAction(rd.hover);
+      return;
+    }
+    const d = this.drag;
+    if (!d) return;
+    this.dragMove(world);
+    this.drag = null;
+    this.session.presence({ drag: null });
+    if (await d.began) {
+      await this.session.endDrag(() => {
+        this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+        return this.core.request("kicadweb.edit.v1.DragEnd", {});
+      });
+    }
+    await this.endAction(d.hover);
+  }
+
+  boxMove(_from: Point, to: Point) {
+    if (!this.box || !this.areaMoves) return;
+    this.box.to = to;
+    this.callbacks.onBox?.();
+    this.areaMoves.push({ x: to.x, y: to.y });
+  }
+
+  async boxEnd(_from: Point, to: Point) {
+    const moves = this.areaMoves;
+    this.areaMoves = null;
+    if (moves) {
+      moves.clear();
+      await moves.flush();
+    }
     this.box = null;
     this.callbacks.onBox?.();
-    const crossing = to.x < from.x;
-    const { kiids } = await this.core.request("kicadweb.edit.v1.InBox", { x0: from.x, y0: from.y, x1: to.x, y1: to.y, crossing });
-    await this.select(e.shiftKey ? [...new Set([...this.selection, ...kiids])] : kiids);
+    this.setSelection(await this.core.request("kicadweb.select.v1.AreaEnd", { x: to.x, y: to.y }));
   }
 
-  /** R / Shift+R: rotate the selection 90° counter-clockwise / clockwise. */
+  // ---- Keyboard and panel actions
+
+  /** Esc: the selection, else the net highlight (pcbnew's default). */
+  async cancel() {
+    this.menu.cancel();
+    const r = await this.core.request("kicadweb.select.v1.Cancel", {});
+    if (r.cleared === "highlight" && this.view.highlightedNet) await this.view.highlightNet(0);
+    this.setSelection(r);
+  }
+
+  /** Replace the selection (a paste, a placed footprint, test hooks). */
+  async select(kiids: string[]) {
+    this.setSelection(await this.core.request("kicadweb.select.v1.Set", { kiids }));
+  }
+
+  /** ` (pcbnew's Highlight Net): the net of the item under the pointer, or clear. */
+  async highlightNetAtPointer() {
+    const { items } = await this.core.request("kicadweb.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
+    const hit = items.find((i: HitItem) => i.net > 0);
+    await this.view.highlightNet(hit && hit.net !== this.view.highlightedNet ? hit.net : 0);
+  }
+
+  /** What the core's EDIT_TOOL action takes (the selection, or the item under the pointer). */
+  async forAction(action: SelectionAction): Promise<(SelectionResult & ActionItems) | null> {
+    const at = this.pointer;
+    const r = await this.step({ kind: "action", action, x: at.x, y: at.y, mods: 0 }, this.cssOf(at), () =>
+      this.core.request("kicadweb.select.v1.ForAction", { action, x: at.x, y: at.y }),
+    );
+    if (!r || r.pending) return null;
+    if (r.lockedFiltered) this.callbacks.onMessage?.(LOCKED);
+    return r;
+  }
+
+  /** After an edit: a hover selection goes (the edit tools' selectionClear). */
+  async endAction(hover: boolean) {
+    if (hover) this.setSelection(await this.core.request("kicadweb.select.v1.EndAction", {}));
+    else await this.refresh();
+  }
+
+  /** R / Shift+R: rotate 90° counter-clockwise / clockwise. */
   async rotateSelection(degrees: number) {
-    if (!this.selection.length) return null;
-    const kiids = this.selection;
+    const a = await this.forAction("rotate");
+    if (!a?.items?.length) return null;
+    const kiids = a.items;
     const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Rotate", { kiids, degrees }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't rotate: ${r.error}`);
-    await this.refresh();
+    await this.endAction(!!a.hover);
     return r;
   }
 
-  /** F: flip the selection to the other side. */
+  /** F: flip to the other side. */
   async flipSelection() {
-    if (!this.selection.length) return null;
-    const kiids = this.selection;
+    const a = await this.forAction("flip");
+    if (!a?.items?.length) return null;
+    const kiids = a.items;
     const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Flip", { kiids }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't flip: ${r.error}`);
-    await this.refresh();
+    await this.endAction(!!a.hover);
     return r;
   }
 
-  /** Ctrl+C: the selection in KiCad's clipboard format (pastes into pcbnew too). */
-  async copySelection() {
-    if (!this.selection.length) return null;
-    const r = await this.core.request("kicadweb.edit.v1.Copy", { kiids: this.selection });
+  /** Ctrl+C: KiCad's clipboard format (pastes into pcbnew too). */
+  async copySelection(action: SelectionAction = "copy") {
+    const a = await this.forAction(action);
+    if (!a?.items?.length) return null;
+    const r = await this.core.request("kicadweb.edit.v1.Copy", { kiids: a.items });
+    if (a.hover) await this.endAction(true);
     if (!r.ok) return r;
     this.clipboard = r.text;
     // The system clipboard too (pastes into pcbnew), without waiting: it may need a permission
     void navigator.clipboard?.writeText(r.text).catch(() => undefined);
-    this.callbacks.onMessage?.(`Copied ${r.count} item${r.count === 1 ? "" : "s"}`);
+    if (action === "copy") this.callbacks.onMessage?.(`Copied ${r.count} item${r.count === 1 ? "" : "s"}`);
     return r;
+  }
+
+  /** Ctrl+D: duplicate at the pointer. */
+  async duplicateSelection() {
+    const r = await this.copySelection("duplicate");
+    return r?.ok ? this.paste(this.pointer, r.text) : null;
   }
 
   /** Ctrl+V: paste (the system clipboard if it holds KiCad items, else the last copy) at the pointer. */
@@ -153,7 +395,7 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  /** Delete: the zone corner under the pointer, else the selection. */
+  /** Delete: the zone corner under the pointer, else what EDIT_TOOL::Remove takes. */
   async deleteAtPointer() {
     if (this.zoneEditor?.zone && this.zoneEditor.hover >= 0) {
       const r = await this.zoneEditor.deleteCorner(this.zoneEditor.hover);
@@ -164,137 +406,20 @@ export class SelectMoveTool implements ToolHandler {
     return this.deleteSelection();
   }
 
-  async click(_world: Point, _css: Point, e: PointerEvent) {
-    if (this.handleDrag) {
-      this.handleDrag = null;
-      return;
-    }
-    const hit = await this.hit;
-    if (!hit) {
-      await this.select([]);
-    } else if (e.shiftKey) {
-      const s = new Set(this.selection);
-      if (s.has(hit.top)) s.delete(hit.top);
-      else s.add(hit.top);
-      await this.select([...s]);
-    } else {
-      await this.select([hit.top]);
-    }
-    // As the M1 viewer: a click on copper also highlights its net
-    const net = hit && hit.net > 0 && hit.net !== this.view.highlightedNet ? hit.net : 0;
-    await this.view.highlightNet(net);
-    this.callbacks.onPick?.(hit, net);
-  }
-
-  dragMove(world: Point) {
-    if (this.handleDrag && this.zoneEditor) {
-      if (!this.zoneEditor.dragging) this.zoneEditor.begin(this.handleDrag);
-      this.zoneEditor.move(world);
-      return;
-    }
-    if (this.rdrag || (!this.drag && this.routerDrag && this.pressHit && ROUTER_DRAGGED.has(this.pressHit.topClass))) {
-      this.routerDragMove(world);
-      return;
-    }
-    if (!this.drag) {
-      // Set up synchronously so later moves don't start a second drag; the core drag begins once
-      // the hit test is in. Offsets are totals from the press point, so early moves lose nothing.
-      const drag = { start: this.pressWorld, kiids: [] as string[], box: [0, 0, 0, 0] as Box, began: Promise.resolve(false), dx: 0, dy: 0 };
-      this.drag = drag;
-      drag.began = this.beginDrag(drag);
-    }
-    const d = this.drag;
-    d.dx = snap(world.x - d.start.x);
-    d.dy = snap(world.y - d.start.y);
-    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-    const now = performance.now();
-    if (d.kiids.length && now - this.lastPresence > 30) {
-      this.lastPresence = now;
-      this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx: d.dx, dy: d.dy } });
-    }
-  }
-
-  private async beginDrag(d: { kiids: string[]; box: Box; dx: number; dy: number }) {
-    const hit = await this.hit;
-    if (!hit) return false;
-    const kiids = this.selection.includes(hit.top) ? this.selection : [hit.top];
-    // Start the core drag as soon as possible (the preview follows the pointer from then on); the
-    // box for the presence preview is read before the items move
-    d.box = await this.boxOf(kiids);
-    const r = await this.session.beginDrag(() => this.core.request("kicadweb.edit.v1.DragBegin", { kiids }));
-    if (!r.ok) return false;
-    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-    d.kiids = kiids;
-    if (kiids !== this.selection) void this.select(kiids);
-    return true;
-  }
-
-  /** Drag a track or via with KiCad's router: its neighbours follow (drag 45°). */
-  private routerDragMove(world: Point) {
-    if (!this.rdrag) {
-      const start = this.pressWorld;
-      let began: Promise<boolean> = Promise.resolve(false);
-      const moves = new MoveQueue(async (p) => {
-        if (!(await began)) return;
-        const r = await this.core.request("kicadweb.router.v1.DragMove", p);
-        const now = performance.now();
-        if (now - this.lastPresence > 30) {
-          this.lastPresence = now;
-          this.session.presence({ route: routePresence(r.state) });
-        }
-      });
-      began = this.session
-        .beginDrag(async () => {
-          const r = await this.core.request("kicadweb.router.v1.DragBegin", { x: start.x, y: start.y });
-          if (!r.ok) this.callbacks.onMessage?.(`Can't drag: ${r.error}`);
-          return { ok: r.ok, error: r.error };
-        })
-        .then((r) => r.ok);
-      this.rdrag = { began, moves };
-    }
-    this.rdrag.moves.push({ x: world.x, y: world.y });
-  }
-
-  async dragEnd(world: Point) {
-    if (this.handleDrag && this.zoneEditor) {
-      this.handleDrag = null;
-      await this.zoneEditor.end(world);
-      await this.refresh();
-      return;
-    }
-    if (this.rdrag) {
-      const rd = this.rdrag;
-      this.rdrag = null;
-      rd.moves.clear();
-      await rd.moves.flush();
-      if (!(await rd.began)) return;
-      await this.session.endDrag(async () => {
-        const r = await this.core.request("kicadweb.router.v1.DragEnd", { x: world.x, y: world.y });
-        if (r.error) this.callbacks.onMessage?.(r.error);
-        return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
-      });
-      this.session.presence({ route: null });
-      await this.refresh();
-      return;
-    }
-    const d = this.drag;
-    if (!d) return;
-    this.dragMove(world);
-    this.drag = null;
-    this.session.presence({ drag: null });
-    if (!(await d.began)) return;
-    await this.session.endDrag(() => {
-      this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-      return this.core.request("kicadweb.edit.v1.DragEnd", {});
-    });
-    await this.refresh();
-  }
-
   async deleteSelection() {
-    if (!this.selection.length) return;
-    const kiids = this.selection;
-    await this.select([]);
-    await this.session.edit(() => this.core.request("kicadweb.edit.v1.Delete", { kiids }));
+    const a = await this.forAction("delete");
+    if (!a) return null;
+    if (a.promoted) {
+      // pcbnew: pads become their footprints and nothing is deleted; a second Delete deletes them
+      this.callbacks.onMessage?.("Pads selected their footprints: Delete again to delete the footprints");
+      return null;
+    }
+    if (!a.items?.length) return null;
+    const kiids = a.items;
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Delete", { kiids }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't delete: ${r.error}`);
+    await this.endAction(!!a.hover);
+    return r;
   }
 
   async setProps(kiid: string, values: Record<string, string>) {
@@ -303,27 +428,147 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  async select(kiids: string[]) {
-    this.selection = kiids;
-    await this.core.request("kicadweb.viewer.v1.SetSelection", { kiids });
-    await this.refresh();
-  }
-
   /** Re-read the selection after a change (an item may have moved, changed or gone). */
   async refresh() {
-    const infos = await Promise.all(
-      this.selection.map((kiid) => this.core.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info)),
-    );
-    const alive = infos.filter((i): i is ItemInfo => !!i);
-    if (alive.length !== this.selection.length) {
-      this.selection = alive.map((i) => i.kiid);
-      await this.core.request("kicadweb.viewer.v1.SetSelection", { kiids: this.selection });
+    this.setSelection(await this.core.request("kicadweb.select.v1.Get", {}));
+  }
+
+  // ---- Internals
+
+  /** One selection step; a clarification menu replays it with the user's choice. */
+  private async step<R extends SelectionResult>(
+    replay: Omit<SelectionChoice, "choice" | "more">,
+    css: Point | null,
+    request: () => Promise<R>,
+  ): Promise<R | null> {
+    const r = await request();
+    if (!r.ok) {
+      this.callbacks.onMessage?.(r.error ?? "selection failed");
+      return null;
     }
+    if (r.rejected?.length) this.callbacks.onRejected?.(r.rejected);
+    if (r.pending) {
+      this.showMenu(r.pending, replay, css ?? { x: 0, y: 0 }, false);
+      return r;
+    }
+    this.setSelection(r);
+    if (r.description) this.callbacks.onDescribe?.(r.description);
+    return r;
+  }
+
+  /** pcbnew's clarification menu: the candidates (1–9), Select All (A), Show More Choices (M). */
+  private showMenu(
+    pending: NonNullable<SelectionResult["pending"]>,
+    replay: Omit<SelectionChoice, "choice" | "more">,
+    at: Point,
+    more: boolean,
+  ) {
+    const items: MenuItem[] = pending.candidates.map((c, i) => ({
+      id: c.kiid,
+      label: c.text,
+      key: i < 9 ? String(i + 1) : undefined,
+    }));
+    items.push("separator", { id: "all", label: "Select All", key: "A" });
+    if (pending.more && !more) items.push({ id: "more", label: "Show More Choices…", key: "M" });
+    const all = pending.candidates.map((c) => c.kiid);
+    const brighten = (kiids: string[]) => void this.core.request("kicadweb.select.v1.Brighten", { kiids });
+    this.menu.open({
+      at,
+      label: "Clarify selection",
+      items,
+      onHover: (id) => brighten(id === "all" ? all : id && id !== "more" ? [id] : []),
+      onCancel: () => brighten([]),
+      onChoose: (id) => {
+        brighten([]);
+        const choice: SelectionChoice = { ...replay, choice: id === "more" ? "" : id, more: more || id === "more" };
+        void this.core.request("kicadweb.select.v1.Choose", choice).then((r) => {
+          if (r.pending) {
+            this.showMenu(r.pending, replay, at, true);
+            return;
+          }
+          this.setSelection(r);
+          if (r.description) this.callbacks.onDescribe?.(r.description);
+          if (replay.kind === "double" && r.properties) void this.published.then(() => this.callbacks.onProperties?.());
+          if (replay.kind === "action") this.callbacks.onMessage?.(`Selected: press the key again to ${replay.action} it`);
+        });
+      },
+    });
+  }
+
+  private async longClick(at: { world: Point; css: Point; consumed: boolean }) {
+    this.longPress = null;
+    if (this.pressAt !== at) return;
+    // pcbnew: once the timer has fired, the release is not a click
+    at.consumed = true;
+    const mods = this.heldMods;
+    await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
+      this.core.request("kicadweb.select.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
+    );
+  }
+
+  private stopLongPress() {
+    if (this.longPress) clearTimeout(this.longPress);
+    this.longPress = null;
+  }
+
+  private startMove(start: Point, kiids: string[], hover: boolean) {
+    // Set up synchronously so later moves don't start a second drag; the core drag begins once the
+    // box for the presence preview is read. Offsets are totals from the press point.
+    const d = { start, kiids, box: [0, 0, 0, 0] as Box, began: Promise.resolve(false), dx: 0, dy: 0, hover };
+    this.drag = d;
+    d.began = (async () => {
+      d.box = await this.boxOf(kiids);
+      const r = await this.session.beginDrag(() => this.core.request("kicadweb.edit.v1.DragBegin", { kiids }));
+      if (!r.ok) {
+        this.callbacks.onMessage?.(`Can't move: ${r.error}`);
+        return false;
+      }
+      this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+      return true;
+    })();
+  }
+
+  /** Drag tracks and vias with KiCad's router: their neighbours follow (drag 45° or free angle). */
+  private startRouterDrag(start: Point, freeAngle: boolean, hover: boolean) {
+    let began: Promise<boolean> = Promise.resolve(false);
+    const moves = new MoveQueue(async (p) => {
+      if (!(await began)) return;
+      const r = await this.core.request("kicadweb.router.v1.DragMove", p);
+      const now = performance.now();
+      if (now - this.lastPresence > 30) {
+        this.lastPresence = now;
+        this.session.presence({ route: routePresence(r.state) });
+      }
+    });
+    began = this.session
+      .beginDrag(async () => {
+        const r = await this.core.request("kicadweb.router.v1.DragBegin", { x: start.x, y: start.y, freeAngle });
+        if (!r.ok) this.callbacks.onMessage?.(`Can't drag: ${r.error}`);
+        return { ok: r.ok, error: r.error };
+      })
+      .then((r) => r.ok);
+    this.rdrag = { began, moves, hover };
+  }
+
+  /** Mirror the core's selection: presence (boxes for collaborators) and the page's panels. */
+  private setSelection(r: SelectionResult) {
+    this.selection = r.selection;
+    this.published = this.publish(r.selection);
+  }
+
+  private async publish(kiids: string[]) {
+    const infos = await Promise.all(kiids.map((kiid) => this.core.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((x) => x.info)));
+    if (kiids !== this.selection) return; // a newer selection is on its way
+    const alive = infos.filter((i): i is ItemInfo => !!i);
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
     if (this.zoneEditor && !this.zoneEditor.dragging) {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
     }
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null);
+  }
+
+  private cssOf(world: Point): Point {
+    return this.view.worldToCss(world.x, world.y) ?? { x: 0, y: 0 };
   }
 
   private async boxOf(kiids: string[]): Promise<Box> {

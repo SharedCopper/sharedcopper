@@ -5,11 +5,12 @@
 // (collaborators, properties, DRC job) and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { HitItem, ItemInfo } from "../protocol";
+import type { ItemInfo } from "../protocol";
 import type { BoardView, ViewCallbacks } from "../view";
 import { Overlay } from "./overlay";
 import { CollabSession } from "./session";
 import { SelectMoveTool, setMoveGrid } from "./tools";
+import { SelectionPanel } from "./selection-panel";
 import { RouteTool } from "./route";
 import { ZoneDrawTool, ZoneEditor } from "./zone";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
@@ -49,7 +50,6 @@ export interface CollabPage {
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
   status(text: string): void;
-  describe(item: HitItem | null, net: number): string;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -179,7 +179,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   setTrackProp(tw, "Width");
   setTrackProp(vd, "Diameter");
   setTrackProp(vh, "Hole");
-  const tool = new SelectMoveTool(page.client, view, session, {
+  // The selection filter and the left drag preference configure KiCad's selection tool in the core
+  const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), `sharedcopper.selectionFilter.${doc}`);
+  await selectionPanel.init();
+  const tool = new SelectMoveTool(page.client, view, session, page.stage, {
     onSelection(kiids, info) {
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       shown = info && info.class === "FOOTPRINT" ? info : null;
@@ -195,11 +198,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         if (document.activeElement !== valInput) valInput.value = shown.value ?? "";
       }
     },
-    onPick(item, net) {
-      $("pick").textContent = page.describe(item, net);
-    },
+    onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
     onBox: () => overlay.draw(),
+    onRejected: (categories) => selectionPanel.flash(categories),
+    onProperties: () => {
+      // pcbnew's double click opens the properties dialog: here, the panel's first field
+      const field = !propsBox.hidden ? refInput : !trackBox.hidden ? ($("prop-width-row").hidden ? vd : tw) : selectedZone ? zf<HTMLElement>("net") : null;
+      field?.focus();
+    },
   });
   view.tool = tool;
 
@@ -340,17 +347,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onCreated: (kiid) => page.status(`Zone ${kiid.slice(-8)} added and filled`),
   });
   overlay.painters.push((ctx) => zoneTool.paint(ctx), (ctx) => zoneEditor.paint(ctx), (ctx) => {
-    // The selection box: solid when dragged left to right (inside), dashed right to left (touching)
+    // The selection box in pcbnew's colours (KIGFX::PREVIEW::SELECTION_AREA, dark background): the
+    // fill says add (green), remove (red) or replace (blue), the 1 px outline inside (yellow, left to
+    // right) or touching (blue, right to left)
     const b = tool.box;
     if (!b) return;
     const p = view.worldToCss(b.from.x, b.from.y), q = view.worldToCss(b.to.x, b.to.y);
     if (!p || !q) return;
     ctx.save();
-    ctx.strokeStyle = session.color;
-    ctx.fillStyle = session.color + "22";
-    ctx.setLineDash(b.to.x < b.from.x ? [5, 4] : []);
-    ctx.fillRect(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(q.x - p.x), Math.abs(q.y - p.y));
-    ctx.strokeRect(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(q.x - p.x), Math.abs(q.y - p.y));
+    ctx.fillStyle = b.additive ? "rgba(77, 179, 77, 0.3)" : b.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
+    ctx.strokeStyle = b.mode === "inside" ? "rgb(255, 255, 102)" : "rgb(102, 102, 255)";
+    ctx.lineWidth = 1;
+    const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
+    const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillRect(x, y, w, h);
     ctx.restore();
   });
   const zoneSelected = async (kiid: string | null) => {
@@ -570,6 +581,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   );
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    // The clarification menu has the keyboard while it is open
+    if (tool.menu.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
@@ -604,7 +617,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void tool.paste();
     } else if (mod && e.key.toLowerCase() === "d" && toolName === "select") {
       e.preventDefault();
-      void tool.copySelection().then((r) => (r?.ok ? tool.paste(tool.pointer, r.text) : null));
+      void tool.duplicateSelection();
+    } else if (e.key === "`" && !mod && toolName === "select") {
+      // pcbnew's Highlight Net hotkey
+      e.preventDefault();
+      void tool.highlightNetAtPointer();
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       void tool.deleteAtPointer();
@@ -615,7 +632,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       e.preventDefault();
       void session.redo();
     } else if (e.key === "Escape") {
-      void tool.select([]);
+      void tool.cancel();
     }
   });
 
@@ -640,6 +657,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneInfo: (kiid: string) => page.client.request("kicadweb.zone.v1.Info", { kiid }).then((r) => r.info),
     selectZone: (kiid: string) => tool.select([kiid]),
     select: (kiids: string[]) => tool.select(kiids),
+    selectionPanel,
+    /** What a click at a world point would consider, best first (KiCad's selection tool). */
+    candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
       const { data } = await page.client.request("kicadweb.board.v1.Save", {});

@@ -8,6 +8,9 @@
 import type { CoreClient } from "./client";
 import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 
+/** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
+export type DragMode = "item" | "box" | "none";
+
 /** Uniform scale + translation in CSS pixels: p' = s*p + t. */
 interface Affine {
   s: number;
@@ -45,11 +48,20 @@ type Point = { x: number; y: number };
  */
 export interface ToolHandler {
   /** Left press at a world point; resolve true to take the drag that may follow. */
-  press(world: Point, css: Point): Promise<boolean>;
+  press(world: Point, css: Point, e: PointerEvent): Promise<boolean>;
+  /**
+   * The left drag passed the drag threshold: what it does. KiCad's selection tool decides only
+   * here (from the press point and the modifiers held now), so a tool with this method decides
+   * instead of press(): "item" moves (dragMove/dragEnd follow), "box" draws a selection area
+   * (boxMove/boxEnd), "none" ignores the rest of the gesture.
+   */
+  dragStart?(world: Point, e: PointerEvent): Promise<DragMode>;
   dragMove(world: Point): void;
   dragEnd(world: Point): void;
-  /** Left click without a drag (after press resolved). */
+  /** Left click without a drag, at the press point (as KiCad's tool dispatcher reports it). */
   click(world: Point, css: Point, e: PointerEvent): void;
+  /** The press ended without a click or a drag (cancelled, or moved before the tool decided). */
+  pressEnded?(): void;
   /** The pointer moved with no button down (or a button down but not dragging yet). */
   hover?(world: Point, e: PointerEvent): void;
   doubleClick?(world: Point, e: MouseEvent): void;
@@ -304,10 +316,15 @@ export class BoardView {
       sy: number;
       button: number;
       moved: boolean;
-      mode: "undecided" | "pan" | "item" | "box";
+      mode: "undecided" | "pan" | "item" | "box" | "none";
       toolTakes?: boolean;
+      /** dragStart() was asked and has not answered yet. */
+      starting?: boolean;
       startWorld: Point;
+      startCss: Point;
       last?: { clientX: number; clientY: number };
+      /** Released while the tool was still deciding: finish the drag once it has. */
+      released?: PointerEvent;
     };
     let drag: Drag | null = null;
     const local = (e: { clientX: number; clientY: number }) => {
@@ -318,8 +335,31 @@ export class BoardView {
       const p = local(e);
       return this.worldAt(p.x, p.y) ?? { x: 0, y: 0 };
     };
-    const decide = (d: Drag) => {
-      if (d.mode !== "undecided" || !d.moved || d.toolTakes === undefined) return;
+    const finish = (d: Drag, e: PointerEvent) => {
+      if (d.mode === "item") {
+        this.tool?.dragEnd(worldOf(e));
+      } else if (d.mode === "box") {
+        this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
+      } else if (d.mode === "none" || d.mode === "undecided") {
+        this.tool?.pressEnded?.();
+      }
+    };
+    const decide = (d: Drag, e?: PointerEvent) => {
+      if (d.mode !== "undecided" || !d.moved) return;
+      const tool = this.tool;
+      if (d.button === 0 && tool?.dragStart) {
+        if (d.starting || !e) return;
+        d.starting = true;
+        void tool.dragStart(d.startWorld, e).then((mode) => {
+          d.starting = false;
+          d.mode = mode;
+          if (mode === "item" && d.last) tool.dragMove(worldOf(d.last));
+          else if (mode === "box" && d.last) tool.boxMove?.(d.startWorld, worldOf(d.last));
+          if (d.released) finish(d, d.released);
+        });
+        return;
+      }
+      if (d.toolTakes === undefined) return;
       d.mode = d.toolTakes ? "item" : d.button === 0 && this.tool?.boxEnd ? "box" : "pan";
       if (d.mode === "pan" && d.last) {
         this.pan(d.last.clientX - d.x, d.last.clientY - d.y);
@@ -344,11 +384,12 @@ export class BoardView {
         moved: false,
         mode: "undecided",
         startWorld: worldOf(e),
+        startCss: local(e),
       };
       drag = d;
       if (e.button === 0 && this.tool) {
         const p = local(e);
-        void this.tool.press(worldOf(e), p).then((takes) => {
+        void this.tool.press(worldOf(e), p, e).then((takes) => {
           d.toolTakes = takes;
           decide(d);
         });
@@ -364,7 +405,7 @@ export class BoardView {
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
       if (!drag.moved) return;
       drag.last = { clientX: e.clientX, clientY: e.clientY };
-      decide(drag);
+      decide(drag, e);
       if (drag.mode === "pan") {
         this.pan(e.clientX - drag.x, e.clientY - drag.y);
         drag.x = e.clientX;
@@ -379,22 +420,25 @@ export class BoardView {
       if (!drag || drag.id !== e.pointerId) return;
       const d = drag;
       drag = null;
-      if (d.mode === "item") {
-        this.tool?.dragEnd(worldOf(e));
-      } else if (d.mode === "box") {
-        this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
+      if (d.starting) {
+        // The tool is still deciding what this drag does: it finishes once it has
+        d.released = e;
+      } else if (d.mode === "item" || d.mode === "box" || d.mode === "none") {
+        finish(d, e);
       } else if (!d.moved && d.button === 0) {
-        const p = local(e);
-        if (this.tool) this.tool.click(worldOf(e), p, e);
-        else void this.pick(p.x, p.y);
+        if (this.tool) this.tool.click(d.startWorld, d.startCss, e);
+        else void this.pick(d.startCss.x, d.startCss.y);
       } else if (d.mode === "undecided") {
         // Released moved but before the tool answered: drop it (decide() ignores a decided drag)
         d.mode = "pan";
+        if (d.button === 0) this.tool?.pressEnded?.();
       }
     };
     c.addEventListener("pointerup", end);
     c.addEventListener("pointercancel", (e) => {
-      if (drag?.id === e.pointerId) drag = null;
+      if (drag?.id !== e.pointerId) return;
+      if (drag.button === 0 && drag.mode !== "item" && drag.mode !== "box") this.tool?.pressEnded?.();
+      drag = null;
     });
     c.addEventListener("pointerleave", () => this.callbacks.onCursor?.(null));
     c.addEventListener("contextmenu", (e) => e.preventDefault());

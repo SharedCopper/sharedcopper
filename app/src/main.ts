@@ -201,10 +201,12 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => {
   input.value = "";
 });
 fitButton.addEventListener("click", () => view?.fit());
+/** A live session: its select tool owns Esc (the selection first, then the highlight, as pcbnew). */
+let collabMode = false;
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (e.key === "Home") view?.fit(); // KiCad's Zoom to Fit; F flips in the editor
-  if (e.key === "Escape" && view) {
+  if (e.key === "Escape" && view && !collabMode) {
     void view.highlightNet(0);
     $("pick").textContent = "";
   }
@@ -226,7 +228,8 @@ const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
 if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
 if (params.get("doc")) {
   // Live session with the document server (server/): the board comes from the server
-  void startCollab({ client, ready, stage, viewHooks, openBoard, status, describe }, params).catch((err) =>
+  collabMode = true;
+  void startCollab({ client, ready, stage, viewHooks, openBoard, status }, params).catch((err) =>
     status(`Collaboration failed: ${err}`),
   );
 } else if (boardParam) {

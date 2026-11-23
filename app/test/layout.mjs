@@ -322,6 +322,9 @@ try {
       }
       await zoomTo(B, cx, cy, 12);
       const before = await converged("before R6");
+      // pcbnew's default left drag ("drag selected"): click the track first, then drag it
+      await A.page.mouse.click(p.x, p.y);
+      await waitIn(A, (k) => window.kicadweb.collab.tool.selection.includes(k), t.kiid, 5000);
       await A.page.mouse.move(p.x, p.y);
       await A.page.mouse.down();
       const horizontal = t.bbox[2] > t.bbox[3];
@@ -538,6 +541,9 @@ try {
       }
       return null;
     }, placed);
+    // pcbnew's default left drag ("drag selected"): select by clicking, then drag (a pad drags its footprint)
+    await A.page.mouse.click(grab.x, grab.y);
+    await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0, null, 5000);
     await A.page.mouse.move(grab.x, grab.y);
     await A.page.mouse.down();
     for (let i = 1; i <= 10; i++) await A.page.mouse.move(grab.x + i * 7, grab.y + i * 5);

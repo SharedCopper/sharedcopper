@@ -159,6 +159,9 @@ try {
     const before = await info(B, F.kiid);
     const from = await grabPoint(A, F.kiid);
     if (!from) throw new Error(`cannot grab ${moveRef}`);
+    // pcbnew's default left drag ("drag selected"): click it first, then drag (a pad drags its footprint)
+    await A.page.mouse.click(from.x, from.y);
+    await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0);
     await A.page.mouse.move(from.x, from.y);
     await A.page.mouse.down();
     for (let i = 1; i <= 12; i++) await A.page.mouse.move(from.x + i * 5, from.y + i * 2);
