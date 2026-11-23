@@ -12,9 +12,9 @@ uses KiCad's own engines (compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch
 
 Prototype: two browsers can edit one real board live through the server (M2), deployable as one
 container ([running it](docs/deploy.md)): upload a board, share its link, edit it together, download
-it back as a KiCad 10.0 file. Boards draw with KiCad's software canvas (Cairo) by default, or
-with KiCad's own GPU canvas on WebGPU (M3, toolbar setting, [results](docs/build/m3-results.md)),
-which falls back to Cairo where the browser has no WebGPU. Layout tools (M4, in progress): routing
+it back as a KiCad 10.0 file. Boards draw with KiCad's own GPU canvas on WebGPU by default (M3,
+[results](docs/build/m3-results.md)), which falls back to KiCad's software canvas (Cairo) where the
+browser has no WebGPU; a toolbar setting picks either. Layout tools (M4, in progress): routing
 with KiCad's own push-and-shove router and zones (KiCad's filler, fills shared as data), everyone
 sees routes and outlines as they are drawn; footprints from KiCad's official libraries (pinned
 release, fetched one library at a time)

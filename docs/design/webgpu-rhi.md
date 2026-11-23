@@ -1,7 +1,7 @@
 # WebGPU device for KiCad's RHI (GAL_MODERN in the browser)
 
 Status: implemented (M3, 2026-11-21/22), placement A. The app draws with it when the renderer
-setting is "WebGPU" (default Cairo); results in [m3-results](../build/m3-results.md). Where the
+setting is "WebGPU" (the default since 2026-11-23); results in [m3-results](../build/m3-results.md). Where the
 build differs from the design below, see [As built](#as-built).
 
 ## Goal

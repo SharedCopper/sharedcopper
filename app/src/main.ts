@@ -81,7 +81,8 @@ function savedRenderer(): Renderer {
   } catch {
     // storage blocked: default
   }
-  return "cairo";
+  // WebGPU falls back to Cairo where the browser has none
+  return "webgpu";
 }
 
 let wantedRenderer = savedRenderer();

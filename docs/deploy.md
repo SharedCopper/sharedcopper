@@ -70,8 +70,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   select sets the snap grid, the track panel sets a track's width or a via's diameter and drill.
   The layer list shows and hides layers; hovering a hidden layer (or the Tracks, Vias, Pads, Zones
   or Ratsnest toggle) draws it faintly until the pointer leaves, without making it selectable.
-  The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
-  its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.
+  The toolbar's renderer select switches between KiCad's GPU canvas on WebGPU (the default) and
+  its software canvas (Cairo), per browser; WebGPU falls back to Cairo where the browser has none.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
   Version" (the editor first shows anything the export would approximate or drop and asks), or
   the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad

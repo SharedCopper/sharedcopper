@@ -28,7 +28,8 @@ overlays (cursors, DRC markers, drag previews) all work on it.
 ![vme-wren on WebGPU](img/m3-vme-wren-webgpu-ui.jpg)
 
 The renderer is a setting: a select in the toolbar (saved per browser, `?renderer=webgpu|cairo`
-overrides). **It defaults to Cairo** until WebGPU has been tried on real GPUs.
+overrides). It defaults to WebGPU (since 2026-11-23), which falls back to Cairo where the browser
+has none.
 
 ## Pixel comparison
 
