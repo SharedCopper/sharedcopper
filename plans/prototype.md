@@ -436,7 +436,8 @@ Steps:
 4. [x] Docs: `docs/build/m5-results.md`, deploy usage, build README, README, this plan
    - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
 5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
-6. [ ] Deploy (ops pin bump or Renovate), then tell the ESP-XB2 thread.
+6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
+       ESP-XB2 thread told.
 
 Findings (M5):
 - `TOOL_MANAGER::GetTool<T>()` keys on `typeid(*tool)`: a subclass of `PCB_SELECTION_TOOL` is invisible
