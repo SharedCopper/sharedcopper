@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Page wiring for a collaborative session (`/?doc=<id>&name=<you>`): connect, open the server's
-// snapshot of the board, then the select/move tool, the presence overlay, the session panel
-// (collaborators, properties, DRC job) and keyboard shortcuts. Test hooks on window.kicadweb.collab.
+// snapshot of the board, wire the tools (Select, Route, Zone, Place Footprint), the universal
+// Properties Inspector, the Right-Click Context Menu, the Change Footprint dialog, presence
+// overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FootprintExchangeRequest, ItemInfo } from "../protocol";
+import type { FootprintExchangeRequest, RouterState, ZoneSettings } from "../protocol";
 import type { BoardView, ViewCallbacks } from "../view";
+import { BoardContextMenu } from "./context-menu";
+import { ChangeFootprintDialog } from "./exchange-dialog";
+import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
+import { PropertiesInspector } from "./inspector";
 import { Overlay } from "./overlay";
+import { RouteTool } from "./route";
+import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
 import { SelectMoveTool, setMoveGrid } from "./tools";
-import { SelectionPanel } from "./selection-panel";
-import { RouteTool } from "./route";
 import { ZoneDrawTool, ZoneEditor } from "./zone";
-import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
-import type { RouterState, ZoneSettings } from "../protocol";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
 const GRIDS: [string, number][] = [
@@ -52,6 +55,12 @@ export interface CollabPage {
   status(text: string): void;
   /** Tint these layers (board layer names) in the layer list: where the selection is. */
   markSelectedLayers(names: Iterable<string>): void;
+  /** Highlight the active copper layer in the layer list. */
+  markActiveLayer(layerId: number): void;
+  /** Register callback when the user clicks a copper layer's activate indicator. */
+  setLayerActivator(fn: (layerId: number) => void): void;
+  /** Look up a layer's theme color by board layer name. */
+  layerColor(layerName: string): string | null;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -64,7 +73,6 @@ function storedName() {
   }
 }
 
-/** The name others see: ?name=, else the one this browser used before, else ask once. */
 async function resolveName(params: URLSearchParams): Promise<string> {
   const fromUrl = params.get("name");
   if (fromUrl) return fromUrl;
@@ -79,7 +87,7 @@ async function resolveName(params: URLSearchParams): Promise<string> {
   try {
     localStorage.setItem(NAME_KEY, name);
   } catch {
-    // private window: ask again next time
+    // private window
   }
   return name;
 }
@@ -93,8 +101,6 @@ interface ExportReport {
   error?: string;
 }
 
-/** Download the board as the server holds it now, in KiCad 10.0 format (after KiCad's own
- *  compatibility check, confirming anything the export would approximate or drop) or natively. */
 async function download(doc: string, format: string, status: (text: string) => void) {
   const api = `/api/boards/${encodeURIComponent(doc)}`;
   let force = false;
@@ -113,7 +119,7 @@ async function download(doc: string, format: string, status: (text: string) => v
       force = true;
     }
   }
-  status("Preparing the download…");
+  status("Preparing download…");
   const res = await fetch(`${api}/download?format=${format}${force ? "&force=1" : ""}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -128,8 +134,15 @@ async function download(doc: string, format: string, status: (text: string) => v
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"}, seq ${res.headers.get("X-SharedCopper-Seq")})`);
+  status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"})`);
 }
+
+const TOOL_HINTS: Record<"select" | "route" | "zone" | "place", string> = {
+  select: "R rotate · F flip · E properties · L lock · Right-click menu",
+  route: "V via · / posture · W width · +/- layer · End finish · Esc cancel",
+  zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
+  place: "Click to place · R rotate · F flip side · Esc cancel",
+};
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -138,82 +151,55 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
 
-  page.status(`Connecting to ${doc}…`);
+  page.status("Connecting…");
   const welcome = await session.connect(wsUrl);
   await page.ready;
   const pro = welcome.pro ? fromB64(welcome.pro).buffer : undefined;
   const { view } = await page.openBoard(`${welcome.name}.kicad_pcb`, fromB64(welcome.board).buffer, pro);
 
   const overlay = new Overlay(page.stage, view, session);
-  const propsBox = $("props");
-  const refInput = $<HTMLInputElement>("prop-reference");
-  const valInput = $<HTMLInputElement>("prop-value");
-  let shown: ItemInfo | null = null;
 
-  let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
-  // Track and via properties (width; diameter and drill), as KiCad's properties panel
-  const trackBox = $("track-props");
-  const tw = $<HTMLInputElement>("prop-width"), vd = $<HTMLInputElement>("prop-diameter"), vh = $<HTMLInputElement>("prop-drill");
-  let trackShown: ItemInfo | null = null;
-  const mmv = (v: number | undefined) => (v === undefined ? "" : String(+(v / 1e6).toFixed(4)));
-  const showTrackProps = (info: ItemInfo | null) => {
-    trackShown = info;
-    trackBox.hidden = !info;
-    if (!info) return;
-    $("track-props-type").textContent = `${info.type} on ${info.layer}${info.net ? ` · ${info.net}` : ""}`;
-    const via = info.class === "PCB_VIA";
-    $("prop-width-row").hidden = via;
-    $("prop-diameter-row").hidden = !via;
-    $("prop-drill-row").hidden = !via;
-    if (document.activeElement !== tw) tw.value = mmv(info.width);
-    if (document.activeElement !== vd) vd.value = mmv(info.diameter);
-    if (document.activeElement !== vh) vh.value = mmv(info.drill);
+  // Net name -> net code map (used for click-to-highlight net in Inspector and Context Menu)
+  const { nets } = await page.client.request("kicadweb.board.v1.Nets", {});
+  const netCodeByName = new Map<string, number>(nets.map((n) => [n.name, n.code]));
+  const highlightNetByName = async (netName: string) => {
+    const code = netCodeByName.get(netName);
+    if (!code) return;
+    const next = view.highlightedNet === code ? 0 : code;
+    await view.highlightNet(next);
+    page.status(next ? `Highlighted net ${netName}` : "Cleared net highlight");
   };
-  const setTrackProp = (input: HTMLInputElement, prop: string) =>
-    input.addEventListener("change", () => {
-      const kiid = trackShown?.kiid;
-      const v = Math.round(Number(input.value) * 1e6);
-      if (!kiid || !(v > 0)) return;
-      void tool.setProps(kiid, { [prop]: v } as unknown as Record<string, string>).then((r) => {
-        if (!r.ok) page.status(`${prop}: ${r.error}`);
-      });
-    });
-  setTrackProp(tw, "Width");
-  setTrackProp(vd, "Diameter");
-  setTrackProp(vh, "Hole");
-  // The selection filter and the left drag preference configure KiCad's selection tool in the core
-  const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), `sharedcopper.selectionFilter.${doc}`);
+
+  // Selection filter + left drag preference (right dock)
+  const selectionPanel = new SelectionPanel(
+    page.client,
+    $("selection-filter"),
+    $("drag-action"),
+    `sharedcopper.selectionFilter.${doc}`,
+  );
   await selectionPanel.init();
+
+  // Forward declarations for cross-wired modules
+  let inspector!: PropertiesInspector;
+  let contextMenu!: BoardContextMenu;
+  let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
+
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
-    onSelection(kiids, info, items) {
+    onSelection(kiids, _info, items) {
       page.markSelectedLayers(items.map((i) => i.layer));
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
-      shown = info && info.class === "FOOTPRINT" ? info : null;
-      showTrackProps(info && (info.class === "PCB_TRACK" || info.class === "PCB_ARC" || info.class === "PCB_VIA") ? info : null);
-      if (shown) void page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid: shown.kiid }).then(({ id }) => {
-        $("prop-libid").textContent = id ? `${id.lib}:${id.name}` : "";
-      });
-      void zoneSelectedHook(info && info.class === "ZONE" ? info.kiid : null);
-      propsBox.hidden = !shown;
-      if (shown) {
-        $("props-type").textContent = `${shown.type} on ${shown.layer}`;
-        if (document.activeElement !== refInput) refInput.value = shown.reference ?? "";
-        if (document.activeElement !== valInput) valInput.value = shown.value ?? "";
-      }
+      inspector.update(items);
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
     onBox: () => overlay.draw(),
     onRejected: (categories) => selectionPanel.flash(categories),
-    onProperties: () => {
-      // pcbnew's double click opens the properties dialog: here, the panel's first field
-      const field = !propsBox.hidden ? refInput : !trackBox.hidden ? ($("prop-width-row").hidden ? vd : tw) : selectedZone ? zf<HTMLElement>("net") : null;
-      field?.focus();
-    },
+    onProperties: () => inspector.focusPrimary(),
+    onContextMenu: (world, css) => void contextMenu.openSelect(world, css),
   });
   view.tool = tool;
 
-  // ---- Routing: KiCad's router in the core (route.ts), tool switching, router settings
+  // ---- Routing & Grid
   const routeStatus = $("route-status");
   const layerSelect = $<HTMLSelectElement>("route-layer");
   const widthSelect = $<HTMLSelectElement>("route-width");
@@ -221,24 +207,33 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const modeSelect = $<HTMLSelectElement>("route-mode");
   const gridSelect = $<HTMLSelectElement>("grid");
   const unroutedLine = $("unrouted");
+
   const describeRoute = (s: RouterState | null, message?: string) => {
     if (!s) return "";
-    const what = s.routing
-      ? `Routing ${s.net || "(no net)"} on ${s.layerName}${s.placingVia ? " · placing a via (click)" : ""}`
-      : s.dragging ? `Dragging ${s.net || "a track"}` : `Idle on ${s.layerName}`;
-    const size = `track ${mmText(s.width)}${s.widthSource ? ` (${s.widthSource})` : ""} · via ${mmText(s.via.diameter)}/${mmText(s.via.drill)}`;
-    return `${what} · ${size} · ${s.mode}${message ? ` · ${message}` : ""}`;
+    if (s.routing) {
+      return `Routing ${s.net || "track"} on ${s.layerName}${s.placingVia ? " · click to place via" : ""}${message ? ` · ${message}` : ""}`;
+    }
+    if (s.dragging) return `Dragging ${s.net || "track"}${message ? ` · ${message}` : ""}`;
+    return `${s.layerName} · ${mmText(s.width)}${message ? ` · ${message}` : ""}`;
   };
+
   const route = new RouteTool(page.client, session, {
     onState(s, message) {
       routeStatus.textContent = describeRoute(s, message);
-      if (s && document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
+      if (s) {
+        page.markActiveLayer(s.layer);
+        if (document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
+      }
     },
+    onContextMenu: (world, css) => contextMenu.openRoute(world, css),
   });
+  page.setLayerActivator((layerId) => void route.switchLayer(layerId));
+
   const updateUnrouted = async () => {
     const { edges } = await page.client.request("kicadweb.board.v1.Ratsnest", {});
-    unroutedLine.textContent = `${edges.length} unrouted connection${edges.length === 1 ? "" : "s"}`;
+    unroutedLine.textContent = `${edges.length} unrouted`;
   };
+
   const fillRouterChoices = async () => {
     const info = await route.refreshInfo();
     if (!info.ok) return;
@@ -246,10 +241,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       ...info.copperLayers.map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
     );
     layerSelect.value = String(info.activeLayer);
+    page.markActiveLayer(info.activeLayer);
     const widths = info.trackWidths.length ? info.trackWidths : [0];
     widthSelect.replaceChildren(
       ...widths.map((w, i) =>
-        Object.assign(document.createElement("option"), { value: String(i), textContent: i === 0 ? "Use net class width" : `Track: ${mmText(w)}` }),
+        Object.assign(document.createElement("option"), {
+          value: String(i),
+          textContent: i === 0 ? "Netclass width" : mmText(w),
+        }),
       ),
     );
     widthSelect.value = String(Math.max(0, info.trackWidthIndex));
@@ -258,24 +257,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       ...vias.map((v, i) =>
         Object.assign(document.createElement("option"), {
           value: String(i),
-          textContent: i === 0 ? "Use net class via" : `Via: ${mmText(v.diameter)} / ${mmText(v.drill)}`,
+          textContent: i === 0 ? "Netclass via" : `${mmText(v.diameter)} / ${mmText(v.drill)}`,
         }),
       ),
     );
     viaSelect.value = String(Math.max(0, info.viaSizeIndex));
     modeSelect.value = info.state?.mode ?? "walkaround";
   };
-  const setGrid = async (nm: number) => {
-    setMoveGrid(nm);
-    await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nm, nm], origin: [0, 0], snap: true, visible: false });
+
+  const setGrid = async (nmVal: number) => {
+    setMoveGrid(nmVal);
+    await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
     try {
-      localStorage.setItem(GRID_KEY, String(nm));
+      localStorage.setItem(GRID_KEY, String(nmVal));
     } catch {
-      // private window: not remembered
+      // private window
     }
   };
   gridSelect.replaceChildren(
-    ...GRIDS.map(([label, nm]) => Object.assign(document.createElement("option"), { value: String(nm), textContent: `Grid: ${label}` })),
+    ...GRIDS.map(([label, nmVal]) => Object.assign(document.createElement("option"), { value: String(nmVal), textContent: label })),
   );
   let gridNm = 100_000;
   try {
@@ -293,21 +293,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await fillRouterChoices();
   await updateUnrouted();
 
-  // ---- Zones: draw (zone tool), settings (zone panel), corners (select tool), fills
+  // ---- Zones
+  const zoneFormWrap = $<HTMLDetailsElement>("zone-form-wrap");
   const zoneForm = $<HTMLFormElement>("zone-form");
   const zoneTitle = $("zone-title");
   const zoneStatus = $("zone-status");
-  const zf = <T extends HTMLElement>(name: string) => zoneForm.elements.namedItem(name) as T;
-  const nm = (mm: string) => Math.round(Number(mm) * 1e6);
+  const zf = <T extends HTMLElement>(fieldName: string) => zoneForm.elements.namedItem(fieldName) as T;
+  const nm = (mmStr: string) => Math.round(Number(mmStr) * 1e6);
   const mmField = (nmv: number | undefined) => (nmv === undefined ? "" : String(+(nmv / 1e6).toFixed(4)));
   let selectedZone: string | null = null;
-  const { nets } = await page.client.request("kicadweb.board.v1.Nets", {});
+
   zf<HTMLSelectElement>("net").replaceChildren(
     ...nets.map((n) => Object.assign(document.createElement("option"), { value: n.name, textContent: n.name || "<no net>" })),
   );
   zf<HTMLSelectElement>("layer").replaceChildren(
     ...(route.info?.copperLayers ?? []).map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
   );
+
   const showZoneSettings = (s: ZoneSettings) => {
     zf<HTMLSelectElement>("net").value = s.net ?? "";
     zf<HTMLSelectElement>("layer").value = String(s.layers?.[0] ?? route.activeLayer);
@@ -333,6 +335,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     name: zf<HTMLInputElement>("name").value,
   });
   showZoneSettings((await page.client.request("kicadweb.zone.v1.Defaults", { layer: route.activeLayer })).settings);
+
   const snapToGrid = (p: { x: number; y: number }) => {
     const g = Number(gridSelect.value) || 100_000;
     return { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
@@ -342,65 +345,123 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const zoneTool = new ZoneDrawTool(page.client, view, session, {
     newZoneSettings: readZoneSettings,
     onState(s, message) {
-      zoneStatus.textContent =
-        (s?.drawing ? `Drawing a zone: ${s.points?.length ?? 0} corners · ${s.mode === "free" ? "free angle" : "45°"}` : `New zones: ${zoneTool.mode === "free" ? "free angle" : "45°"} (/ toggles)`) +
-        (message ? ` · ${message}` : "");
+      zoneStatus.textContent = s?.drawing
+        ? `Drawing zone: ${s.points?.length ?? 0} corners (${s.mode === "free" ? "free" : "45°"})${message ? ` · ${message}` : ""}`
+        : message ?? "";
       overlay.draw();
     },
     onCreated: (kiid) => page.status(`Zone ${kiid.slice(-8)} added and filled`),
+    onContextMenu: (world, css) => contextMenu.openZone(world, css),
   });
-  overlay.painters.push((ctx) => zoneTool.paint(ctx), (ctx) => zoneEditor.paint(ctx), (ctx) => {
-    // The selection box in pcbnew's colours (KIGFX::PREVIEW::SELECTION_AREA, dark background): the
-    // fill says add (green), remove (red) or replace (blue), the 1 px outline inside (yellow, left to
-    // right) or touching (blue, right to left)
-    const b = tool.box;
-    if (!b) return;
-    const p = view.worldToCss(b.from.x, b.from.y), q = view.worldToCss(b.to.x, b.to.y);
-    if (!p || !q) return;
-    ctx.save();
-    ctx.fillStyle = b.additive ? "rgba(77, 179, 77, 0.3)" : b.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
-    ctx.strokeStyle = b.mode === "inside" ? "rgb(255, 255, 102)" : "rgb(102, 102, 255)";
-    ctx.lineWidth = 1;
-    const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
-    const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
-    ctx.strokeRect(x, y, w, h);
-    ctx.fillRect(x, y, w, h);
-    ctx.restore();
-  });
+
+  overlay.painters.push(
+    (ctx) => zoneTool.paint(ctx),
+    (ctx) => zoneEditor.paint(ctx),
+    (ctx) => {
+      const b = tool.box;
+      if (!b) return;
+      const p = view.worldToCss(b.from.x, b.from.y), q = view.worldToCss(b.to.x, b.to.y);
+      if (!p || !q) return;
+      ctx.save();
+      ctx.fillStyle = b.additive ? "rgba(77, 179, 77, 0.3)" : b.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
+      ctx.strokeStyle = b.mode === "inside" ? "rgb(255, 255, 102)" : "rgb(102, 102, 255)";
+      ctx.lineWidth = 1;
+      const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
+      const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
+    },
+  );
+
   const zoneSelected = async (kiid: string | null) => {
     selectedZone = kiid;
-    zoneTitle.textContent = kiid ? "Selected zone" : "New zone";
+    zoneTitle.textContent = kiid ? "Selected zone settings" : "New zone settings";
     if (kiid) {
+      zoneFormWrap.open = true;
       const { info } = await page.client.request("kicadweb.zone.v1.Info", { kiid });
       if (info) showZoneSettings(info.settings);
     }
   };
+  zoneSelectedHook = zoneSelected;
+
   zoneForm.addEventListener("change", () => {
     if (!selectedZone) return;
     const kiid = selectedZone;
     void session
       .edit(() => page.client.request("kicadweb.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }))
-      .then((r) => page.status(r.ok ? "Zone settings changed (refilled)" : `Zone settings refused: ${r.error}`));
+      .then((r) => page.status(r.ok ? "Zone updated and refilled" : `Zone update refused: ${r.error}`));
   });
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
+
   const fillAll = async (unfill = false) => {
     page.status(unfill ? "Unfilling zones…" : "Filling zones…");
     const r = await session.edit(() => page.client.request("kicadweb.zone.v1.Fill", { kiids: [], unfill }));
-    page.status(r.ok ? `${unfill ? "Unfilled" : "Filled"} ${(r as { zones?: number }).zones ?? ""} zones locally (${((r as { ms?: number }).ms ?? 0).toFixed(0)} ms)` : `Fill failed: ${r.error}`);
+    page.status(
+      r.ok
+        ? `${unfill ? "Unfilled" : "Filled"} ${(r as { zones?: number }).zones ?? ""} zones locally (${((r as { ms?: number }).ms ?? 0).toFixed(0)} ms)`
+        : `Fill failed: ${r.error}`,
+    );
     return r;
   };
   $("zone-fill").addEventListener("click", () => void fillAll());
   $("zone-unfill").addEventListener("click", () => void fillAll(true));
   $("zone-fill-server").addEventListener("click", () => session.fillOnServer());
 
-  // ---- Footprints from KiCad's libraries: chooser (A), placement, update from library
+  // ---- Footprints: chooser (A), placement, update from library, Change Footprint dialog
   const fplib = new FootprintLibrary(page.client, new URL("/fplib/", location.href).href);
-  const placeTool = new PlaceTool(page.client, view, session, snapToGrid, (kiid, message) => {
-    page.status(message);
-    setTool("select");
-    if (kiid) void tool.select([kiid]);
-  }, () => overlay.draw());
+  const placeTool = new PlaceTool(
+    page.client,
+    view,
+    session,
+    snapToGrid,
+    (kiid, message) => {
+      page.status(message);
+      setTool("select");
+      if (kiid) void tool.select([kiid]);
+    },
+    () => overlay.draw(),
+    (world, css) => contextMenu.openPlace(world, css),
+  );
   overlay.painters.push((ctx) => placeTool.paint(ctx));
+
+  const exchangeDialog = new ChangeFootprintDialog({
+    client: page.client,
+    session,
+    fplib,
+    status: page.status,
+  });
+
+  const updateFootprintById = async (kiid: string) => {
+    const { id } = await page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid });
+    await fplib.load().catch(() => null);
+    if (!id || !fplib.has(id.lib)) {
+      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in KiCad's official libraries`);
+      return;
+    }
+    await fplib.ensure(id.lib);
+    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
+    const ref = inspector.shownFootprint?.reference ?? "";
+    page.status(r.ok ? `Updated ${ref} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
+  };
+
+  // Instantiate Properties Inspector
+  inspector = new PropertiesInspector({
+    client: page.client,
+    tool,
+    status: page.status,
+    layerColor: page.layerColor,
+    highlightNetByName,
+    openChangeFootprint: (target) => void exchangeDialog.open(target),
+    updateFootprint: (kiid) => void updateFootprintById(kiid),
+    onZoneSelected: (kiid) => zoneSelectedHook(kiid),
+    focusZoneField: () => {
+      zoneFormWrap.open = true;
+      zf<HTMLElement>("net").focus();
+    },
+  });
+
+  // Add Footprint chooser dialog
   const chooser = $<HTMLDialogElement>("fp-chooser");
   const fpSearch = $<HTMLInputElement>("fp-search");
   const fpResults = $<HTMLSelectElement>("fp-results");
@@ -420,10 +481,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     $("fp-count").textContent = `${found.length}${found.length === 200 ? "+" : ""} of ${fplib.index?.footprints.length ?? 0}`;
   };
   const showPreview = async () => {
-    const [lib, name] = fpResults.value.split(":");
-    if (!lib || !name) return;
+    const [lib, fpName] = fpResults.value.split(":");
+    if (!lib || !fpName) return;
     try {
-      previewed = await fplib.preview(lib, name);
+      previewed = await fplib.preview(lib, fpName);
       drawPreview(fpPreview, previewed);
       $("fp-info").textContent = previewed.ok ? `${previewed.descr} · ${previewed.pads} pads · ${previewed.tags}` : `${previewed.error}`;
     } catch (e) {
@@ -434,7 +495,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     try {
       const idx = await fplib.load();
       $("fp-license").innerHTML = "";
-      const a = Object.assign(document.createElement("a"), { href: idx.source, target: "_blank", rel: "noopener", textContent: `KiCad libraries ${idx.version}` });
+      const a = Object.assign(document.createElement("a"), {
+        href: idx.source,
+        target: "_blank",
+        rel: "noopener",
+        textContent: `KiCad libraries ${idx.version}`,
+      });
       $("fp-license").append(a, document.createTextNode(", CC-BY-SA 4.0 with the KiCad libraries exception"));
     } catch (e) {
       page.status(String(e));
@@ -463,46 +529,61 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (chooser.returnValue !== "place" || !previewed?.ok) return;
     placeTool.start(previewed.lib, previewed.name, previewed);
     setTool("place");
-    page.status(`Placing ${previewed.lib}:${previewed.name}: click to place (R rotate, F back side, Esc cancel)`);
+    page.status(`Placing ${previewed.lib}:${previewed.name}: click to place (R rotate, F flip, Esc cancel)`);
   });
   $("add-footprint").addEventListener("click", () => void openChooser());
-  $("prop-update").addEventListener("click", async () => {
-    if (!shown) return;
-    const kiid = shown.kiid;
-    const { id } = await page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid });
-    await fplib.load().catch(() => null);
-    if (!id || !fplib.has(id.lib)) {
-      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in KiCad's official libraries (the only ones the server has)`);
-      return;
-    }
-    await fplib.ensure(id.lib);
-    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
-    page.status(r.ok ? `Updated ${shown?.reference ?? ""} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
-  });
 
+  // ---- Tool switching
   type ToolName = "select" | "route" | "zone" | "place";
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
-  const setTool = (name: ToolName) => {
-    if (name === toolName) return;
+  const hintsEl = $("tool-hints");
+  const setTool = (next: ToolName) => {
+    if (next === toolName) return;
+    contextMenu.close();
     if (toolName === "route") void route.cancel();
     if (toolName === "zone") void zoneTool.cancel();
     const leavingPlacement = toolName === "place" && placeTool.pending;
-    toolName = name;
+    toolName = next;
     if (leavingPlacement) placeTool.cancel(false);
-    view.tool = name === "route" ? route : name === "zone" ? zoneTool : name === "place" ? placeTool : tool;
-    page.stage.classList.toggle("routing-tool", name !== "select");
-    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === name || (n === "select" && name === "place")));
+    view.tool = next === "route" ? route : next === "zone" ? zoneTool : next === "place" ? placeTool : tool;
+    page.stage.classList.toggle("routing-tool", next !== "select");
+    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
+    hintsEl.textContent = TOOL_HINTS[next];
     page.status(
-      name === "route" ? "Route: click a pad or track to start (V via, / posture, W width, +/- layer, Esc cancel)"
-      : name === "zone" ? "Zone: click the corners (/ 45° or free, Backspace removes a corner, double click closes, Esc cancels)"
-      : "Select",
+      next === "route"
+        ? "Route: click a pad or track to start"
+        : next === "zone"
+          ? "Zone: click corners to outline, double-click to close"
+          : "Select",
     );
-    if (name === "zone") void zoneSelected(null);
+    if (next === "zone") {
+      zoneFormWrap.open = true;
+      void zoneSelected(null);
+    }
   };
+  hintsEl.textContent = TOOL_HINTS.select;
   for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
-  zoneSelectedHook = zoneSelected;
 
+  // Instantiate Right-Click Context Menu
+  contextMenu = new BoardContextMenu({
+    client: page.client,
+    view,
+    stage: page.stage,
+    tool,
+    route,
+    zoneTool,
+    placeTool,
+    setTool,
+    focusProperties: () => inspector.focusPrimary(),
+    openAddFootprint: () => void openChooser(),
+    openChangeFootprint: (target) => void exchangeDialog.open(target),
+    updateFootprint: (kiid) => void updateFootprintById(kiid),
+    fillZones: (unfill) => void fillAll(unfill),
+    highlightNetByName,
+  });
+
+  // ---- Presence & Session rendering
   let lastCursor = 0;
   page.viewHooks.onViewChange = () => overlay.draw();
   page.viewHooks.onFrame = () => overlay.draw();
@@ -513,17 +594,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     session.presence({ cursor: p });
   };
 
-  // Panel and overlay follow the session; the selection is re-read after document changes
   let seenSeq = session.serverSeq;
   const render = () => {
     if (session.serverSeq !== seenSeq) void updateUnrouted();
     const pending = session.pendingCount;
     $("collab-status").textContent =
-      `${session.connected ? "connected" : "disconnected"} · ${doc} · seq ${session.serverSeq}` +
-      (pending ? ` · ${pending} pending` : "");
-    const peers = $("peers");
-    peers.replaceChildren(
-      ...[{ name: `${name} (you)`, color: session.color }, ...session.peers.values()].map((p) => {
+      `${session.connected ? "Connected" : "Reconnecting"} · ${doc} · rev ${session.serverSeq}` +
+      (pending ? ` · ${pending} syncing` : "");
+    const connDot = $("conn-dot");
+    connDot.classList.toggle("live", session.connected);
+    connDot.classList.toggle("offline", !session.connected);
+
+    const allPeers = [{ name: `${name} (you)`, color: session.color, short: name }, ...[...session.peers.values()].map((p) => ({ ...p, short: p.name }))];
+    $("peers").replaceChildren(
+      ...allPeers.map((p) => {
         const li = document.createElement("li");
         const dot = document.createElement("span");
         dot.className = "swatch";
@@ -532,24 +616,49 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         return li;
       }),
     );
+    $("peers-avatars").replaceChildren(
+      ...allPeers.slice(0, 5).map((p) => {
+        const av = document.createElement("span");
+        av.className = "peer-avatar";
+        av.style.background = p.color;
+        av.textContent = (p.short.trim()[0] || "?").toUpperCase();
+        av.title = p.name;
+        return av;
+      }),
+    );
+
     const fj = session.fillJob;
-    $("zone-job").textContent = !fj ? ""
-      : fj.status === "running" ? `Filling on the server (seq ${fj.seq})…`
-      : fj.status === "error" ? `Server fill failed: ${fj.error}`
-      : `Filled on the server at seq ${fj.fill?.seq}: ${fj.fill?.zones} zones, ${fj.fill?.changed} changed, ${fj.fill?.ms.toFixed(0)} ms`;
+    $("zone-job").textContent = !fj
+      ? ""
+      : fj.status === "running"
+        ? "Filling zones on server…"
+        : fj.status === "error"
+          ? `Server fill failed: ${fj.error}`
+          : `Filled ${fj.fill?.zones} zones (${fj.fill?.changed} changed, ${fj.fill?.ms.toFixed(0)} ms)`;
+
     const drc = session.drc;
     const job = session.job;
     const line = $("drc-summary");
+    const badge = $("drc-badge");
     if (job?.status === "running") {
-      line.textContent = `Running on the server (seq ${job.seq})…`;
+      line.textContent = "Running DRC…";
       line.classList.remove("stale");
+      badge.hidden = false;
+      badge.textContent = "…";
+      badge.className = "drc-badge";
     } else if (drc) {
       const stale = drc.seq < session.serverSeq;
       line.textContent =
-        `${drc.violations} violations, ${drc.unconnected} unconnected · at seq ${drc.seq}` +
-        ` · ${drc.ms.toFixed(0)} ms` + (stale ? ` · stale (doc at seq ${session.serverSeq})` : "");
+        `${drc.violations} violations, ${drc.unconnected} unconnected` +
+        (stale ? " · stale" : "");
       line.classList.toggle("stale", stale);
+      badge.hidden = false;
+      badge.textContent = String(drc.violations);
+      badge.className = `drc-badge ${stale ? "stale" : drc.violations === 0 ? "ok" : ""}`;
+    } else {
+      badge.hidden = true;
     }
+
     $<HTMLButtonElement>("undo").disabled = !session.canUndo;
     $<HTMLButtonElement>("redo").disabled = !session.canRedo;
     overlay.draw();
@@ -560,21 +669,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   session.onChange(render);
 
-  const commitField = (prop: "Reference" | "Value", input: HTMLInputElement) => {
-    input.addEventListener("change", () => {
-      if (shown && input.value !== (prop === "Reference" ? shown.reference : shown.value))
-        void tool.setProps(shown.kiid, { [prop]: input.value });
-    });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") input.blur();
-    });
-  };
-  commitField("Reference", refInput);
-  commitField("Value", valInput);
-
+  // Reveal collaborative UI regions
   $("collab-tools").hidden = false;
+  $("presence-pill").hidden = false;
   $("route-panel").hidden = false;
   $("collab-panel").hidden = false;
+  $("selection-panel").hidden = false;
+  for (const el of document.querySelectorAll<HTMLElement>(".collab-only")) el.hidden = false;
+
   $("undo").addEventListener("click", () => void session.undo());
   $("redo").addEventListener("click", () => void session.redo());
   $("delete").addEventListener("click", () => void tool.deleteSelection());
@@ -582,56 +684,64 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("download").addEventListener("click", () =>
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
+
+  // ---- Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-    // The clarification menu has the keyboard while it is open
-    if (tool.menu.isOpen) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (tool.menu.isOpen || contextMenu.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
     if (toolName === "place" && placeTool.key(e)) return;
-    if (e.key.toLowerCase() === "a" && !mod && !e.shiftKey && toolName === "select") {
+    const k = e.key.toLowerCase();
+    if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();
       return;
     }
-    if (e.key.toLowerCase() === "x" && !mod) {
+    if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
+      e.preventDefault();
+      inspector.focusPrimary();
+    } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
+      e.preventDefault();
+      void tool.toggleLock();
+    } else if (k === "x" && !mod) {
       setTool("route");
-    } else if (e.key.toLowerCase() === "z" && !mod && !e.shiftKey) {
+    } else if (k === "z" && !mod && !e.shiftKey) {
       setTool("zone");
-    } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+    } else if (k === "b" && !e.shiftKey) {
       e.preventDefault();
       void fillAll(mod);
     } else if (e.key === "Escape" && toolName !== "select") {
       setTool("select");
     } else if (toolName === "select" && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "PageUp" || e.key === "PageDown")) {
-      route.key(e); // layer switches work in any tool, as in pcbnew
-    } else if (toolName === "select" && e.key.toLowerCase() === "r" && !mod) {
+      route.key(e);
+    } else if (toolName === "select" && k === "r" && !mod) {
       e.preventDefault();
       void tool.rotateSelection(e.shiftKey ? -90 : 90);
-    } else if (toolName === "select" && e.key.toLowerCase() === "f" && !mod) {
+    } else if (toolName === "select" && k === "f" && !mod) {
       e.preventDefault();
       void tool.flipSelection();
-    } else if (mod && e.key.toLowerCase() === "c") {
+    } else if (mod && k === "c") {
       e.preventDefault();
       void tool.copySelection();
-    } else if (mod && e.key.toLowerCase() === "v" && toolName === "select") {
+    } else if (mod && k === "v" && toolName === "select") {
       e.preventDefault();
       void tool.paste();
-    } else if (mod && e.key.toLowerCase() === "d" && toolName === "select") {
+    } else if (mod && k === "d" && toolName === "select") {
       e.preventDefault();
       void tool.duplicateSelection();
     } else if (e.key === "`" && !mod && toolName === "select") {
-      // pcbnew's Highlight Net hotkey
       e.preventDefault();
       void tool.highlightNetAtPointer();
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       void tool.deleteAtPointer();
-    } else if (mod && e.key.toLowerCase() === "z") {
+    } else if (mod && k === "z") {
       e.preventDefault();
       void (e.shiftKey ? session.redo() : session.undo());
-    } else if (mod && e.key.toLowerCase() === "y") {
+    } else if (mod && k === "y") {
       e.preventDefault();
       void session.redo();
     } else if (e.key === "Escape") {
@@ -640,16 +750,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
 
   render();
-  page.status(`${welcome.name}: live with ${session.peers.size} other(s) · seq ${welcome.seq}`);
+  page.status(session.peers.size ? `Live with ${session.peers.size} collaborator${session.peers.size === 1 ? "" : "s"}` : "Live session ready");
   document.title = `${welcome.name} · SharedCopper`;
 
-  // Hooks for the two-browser test (app/test/collab.mjs)
+  // Hooks for Playwright tests (app/test/*.mjs)
   const api = {
     session,
     tool,
     route,
     view,
     setTool,
+    contextMenu,
+    inspector,
+    exchangeDialog,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     zoneTool,
     zoneEditor,
@@ -661,7 +774,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     selectZone: (kiid: string) => tool.select([kiid]),
     select: (kiids: string[]) => tool.select(kiids),
     selectionPanel,
-    /** What a click at a world point would consider, best first (KiCad's selection tool). */
     candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
@@ -678,7 +790,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     list: (cls: string, limit = 0) => page.client.request("kicadweb.board.v1.List", { class: cls, limit }).then((r) => r.items),
     info: (kiid: string) => page.client.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
-    /** Edits through the same core calls and session path as the tool, without the mouse. */
     moveBy: async (kiids: string[], dx: number, dy: number) => {
       const b = await session.beginDrag(() => page.client.request("kicadweb.edit.v1.DragBegin", { kiids }));
       if (!b.ok) return b;
@@ -687,21 +798,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         return page.client.request("kicadweb.edit.v1.DragEnd", {});
       });
     },
-    setProps: (kiid: string, values: Record<string, string>) =>
+    setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
       session.edit(() => page.client.request("kicadweb.edit.v1.SetProps", { kiid, values })),
     remove: (kiids: string[]) => session.edit(() => page.client.request("kicadweb.edit.v1.Delete", { kiids })),
-    /** pcbnew's Change Footprints (one commit); the libraries it names are fetched first. */
     exchangeFootprints: async (request: FootprintExchangeRequest, libs: string[]) => {
       for (const lib of libs) await fplib.ensure(lib);
       return session.edit(() => page.client.request("kicadweb.edit.v1.ExchangeFootprints", request));
     },
-    /** Update Footprint from Library, as the properties panel's button does (library fetched first). */
     updateFootprint: async (kiid: string, lib: string) => {
       await fplib.ensure(lib);
       return session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
     },
     footprintInfo: (ref: string) => page.client.request("kicadweb.edit.v1.FootprintInfo", { ref }).then((r) => r.info),
-    /** Where a world point is on the page (client coordinates), for real mouse input. */
     toClient(x: number, y: number) {
       const p = view.worldToCss(x, y);
       const r = page.stage.getBoundingClientRect();

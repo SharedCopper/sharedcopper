@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Right-click context menus for the board canvas: adapts to the active tool (Select, Route, Zone,
+// Place Footprint) and to what is under the cursor / currently selected. Uses PopupMenu so menus
+// stay inside the canvas bounds and work with keyboard navigation.
+
+import type { CoreClient } from "../client";
+import type { HitItem, ItemInfo } from "../protocol";
+import type { BoardView } from "../view";
+import type { PlaceTool } from "./footprints";
+import { PopupMenu, type MenuItem } from "./menu";
+import type { RouteTool } from "./route";
+import type { SelectMoveTool } from "./tools";
+import type { ZoneDrawTool } from "./zone";
+
+type Point = { x: number; y: number };
+
+const IC = {
+  props: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="var(--panel)"/><circle cx="10.5" cy="8" r="1.5" fill="var(--panel)"/><circle cx="6.5" cy="12" r="1.5" fill="var(--panel)"/></svg>`,
+  rotCCW: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 6.5A5 5 0 1 1 4.8 11.5"/><path d="M3.5 3v3.5H7"/></svg>`,
+  rotCW: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12.5 6.5A5 5 0 1 0 11.2 11.5"/><path d="M12.5 3v3.5H9"/></svg>`,
+  flip: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v12" stroke-dasharray="2 2"/><path d="M2.5 11.5 6 4.5v7z"/><path d="M13.5 11.5 10 4.5v7z" opacity="0.5"/></svg>`,
+  lock: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`,
+  unlock: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.6-1.3"/></svg>`,
+  swap: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>`,
+  refresh: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><path d="M13 2.8v2.7h-2.7"/></svg>`,
+  net: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="8" r="1.8"/><circle cx="12.5" cy="8" r="1.8"/><path d="M5.3 8h5.4"/></svg>`,
+  copy: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.2"/><path d="M10.5 5.5V3.7A1.2 1.2 0 0 0 9.3 2.5H3.7A1.2 1.2 0 0 0 2.5 3.7v6.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>`,
+  dup: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="7" height="7" rx="1.2"/><rect x="6.5" y="6.5" width="7" height="7" rx="1.2" fill="var(--panel)"/></svg>`,
+  paste: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="9" height="10.5" rx="1.4"/><path d="M6 3.5V2.5h4v1"/></svg>`,
+  del: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>`,
+  route: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="12.5" r="1.7"/><circle cx="12.5" cy="3.5" r="1.7"/><path d="M4.8 11.2 8 8h2.5l1-1"/></svg>`,
+  zone: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="3,4 12,3 13.5,12 4.5,13" fill="currentColor" fill-opacity="0.16"/></svg>`,
+  fp: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14"/></svg>`,
+  fit: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>`,
+  check: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8.5 6.5 12 13 4.5"/></svg>`,
+  cancel: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
+  via: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.8"/></svg>`,
+  layers: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 14 6 8 9.5 2 6z"/><path d="M2 9.5 8 13l6-3.5"/></svg>`,
+  clarify: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4.5" r="1"/><path d="M7 4.5h6"/><circle cx="4" cy="8" r="1"/><path d="M7 8h6"/><circle cx="4" cy="11.5" r="1"/><path d="M7 11.5h6"/></svg>`,
+  undo: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>`,
+};
+
+export interface ContextMenuDeps {
+  client: CoreClient;
+  view: BoardView;
+  stage: HTMLElement;
+  tool: SelectMoveTool;
+  route: RouteTool;
+  zoneTool: ZoneDrawTool;
+  placeTool: PlaceTool;
+  setTool(name: "select" | "route" | "zone" | "place"): void;
+  focusProperties(): void;
+  openAddFootprint(): void;
+  openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
+  updateFootprint(kiid: string): void;
+  fillZones(unfill?: boolean): void;
+  highlightNetByName(name: string): Promise<void>;
+}
+
+function titleOf(item: ItemInfo): string {
+  if (item.class === "FOOTPRINT") {
+    const val = item.value ? ` (${item.value})` : "";
+    return `Footprint ${item.reference || item.kiid.slice(-6)}${val}`;
+  }
+  if (item.class === "PAD") {
+    const parent = item.parentRef ? ` of ${item.parentRef}` : "";
+    const net = item.net ? ` · ${item.net}` : "";
+    return `Pad ${item.number ?? ""}${parent}${net}`.trim();
+  }
+  if (item.class === "PCB_TRACK" || item.class === "PCB_ARC") {
+    return `${item.type}${item.net ? ` · ${item.net}` : ""}`;
+  }
+  if (item.class === "PCB_VIA") {
+    return `Via${item.net ? ` · ${item.net}` : ""}`;
+  }
+  if (item.class === "ZONE") {
+    return `Zone${item.net ? ` · ${item.net}` : ""} · ${item.layer}`;
+  }
+  if (item.class === "PCB_FIELD" || item.class === "PCB_TEXT") {
+    const parent = item.parentRef ? ` (${item.parentRef})` : "";
+    return `${item.type}${parent}`;
+  }
+  return `${item.type} · ${item.layer}`;
+}
+
+export class BoardContextMenu {
+  readonly menu: PopupMenu;
+
+  constructor(private readonly deps: ContextMenuDeps) {
+    this.menu = new PopupMenu(deps.stage);
+  }
+
+  get isOpen() {
+    return this.menu.isOpen;
+  }
+
+  close() {
+    this.menu.close();
+  }
+
+  async openSelect(world: Point, css: Point) {
+    const { client, tool, view } = this.deps;
+    tool.menu.cancel();
+    const { items: candidates } = await client.request("kicadweb.select.v1.Candidates", { x: world.x, y: world.y });
+
+    // If right-clicking an unselected item, select the top candidate (like KiCad pcbnew)
+    const hitInSelection = candidates.some((c: HitItem) => tool.selection.includes(c.uuid) || tool.selection.includes(c.top));
+    if (candidates.length > 0 && !hitInSelection) {
+      await tool.select([candidates[0].uuid]);
+      await tool.settledSelection();
+    }
+
+    const selected = tool.selectedItems;
+    const onEmpty = candidates.length === 0;
+
+    if (onEmpty) {
+      this.openBoardMenu(world, css, selected.length > 0);
+      return;
+    }
+
+    if (selected.length > 1) {
+      this.openMultiMenu(world, css, selected, candidates.length > 1);
+      return;
+    }
+
+    const item = selected[0];
+    if (!item) {
+      this.openBoardMenu(world, css, false);
+      return;
+    }
+
+    const isFootprint = item.class === "FOOTPRINT";
+    const isZone = item.class === "ZONE";
+    const isTop = !item.parent;
+    const canEdit = item.class !== "PAD";
+    const items: MenuItem[] = [
+      { id: "props", label: "Properties…", key: "E", icon: IC.props },
+    ];
+
+    if (item.parent) {
+      items.push({
+        id: "select-parent",
+        label: `Select Footprint ${item.parentRef || ""}`.trim(),
+        icon: IC.fp,
+      });
+    }
+
+    if (canEdit) {
+      items.push(
+        "separator",
+        { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW, disabled: item.locked },
+        { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW, disabled: item.locked },
+        { id: "flip", label: "Flip / Change Side", key: "F", icon: IC.flip, disabled: item.locked },
+      );
+    }
+    if (isTop) {
+      items.push({
+        id: "lock",
+        label: item.locked ? "Unlock" : "Lock",
+        key: "L",
+        icon: item.locked ? IC.unlock : IC.lock,
+      });
+    }
+
+    if (isFootprint) {
+      items.push(
+        "separator",
+        { id: "change-fp", label: "Change Footprint…", icon: IC.swap, disabled: item.locked },
+        { id: "update-fp", label: "Update from Library", icon: IC.refresh, disabled: item.locked },
+      );
+    }
+
+    if (item.net) {
+      items.push("separator", {
+        id: "highlight-net",
+        label: `Highlight Net “${item.net}”`,
+        key: "`",
+        icon: IC.net,
+      });
+    } else if (view.highlightedNet) {
+      items.push("separator", { id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: IC.net });
+    }
+
+    if (isZone) {
+      items.push(
+        "separator",
+        { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
+        { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: IC.zone },
+      );
+    }
+
+    items.push(
+      "separator",
+      { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: IC.dup },
+      { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: IC.copy },
+      { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: IC.paste },
+      { id: "delete", label: "Delete", key: "Del", accel: "", danger: true, icon: IC.del, disabled: item.locked },
+    );
+
+    if (candidates.length > 1) {
+      items.push("separator", {
+        id: "clarify",
+        label: `Select Other (${candidates.length})…`,
+        icon: IC.clarify,
+      });
+    }
+
+    this.menu.open({
+      at: css,
+      label: "Item actions",
+      header: titleOf(item),
+      items,
+      onChoose: (id) => void this.runSelectAction(id, world, css, item),
+    });
+  }
+
+  private openMultiMenu(world: Point, css: Point, selected: ItemInfo[], hasMore: boolean) {
+    const fps = selected.filter((i) => i.class === "FOOTPRINT");
+    const top = selected.filter((i) => !i.parent);
+    const anyUnlocked = top.some((i) => !i.locked);
+    const items: MenuItem[] = [
+      { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW },
+      { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW },
+      { id: "flip", label: "Flip / Change Side", key: "F", icon: IC.flip },
+    ];
+    if (top.length) {
+      items.push({
+        id: "lock",
+        label: anyUnlocked ? "Lock Selection" : "Unlock Selection",
+        key: "L",
+        icon: anyUnlocked ? IC.lock : IC.unlock,
+      });
+    }
+    if (fps.length) {
+      items.push("separator", {
+        id: "change-fp-multi",
+        label: `Change ${fps.length} Footprint${fps.length === 1 ? "" : "s"}…`,
+        icon: IC.swap,
+      });
+    }
+    items.push(
+      "separator",
+      { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: IC.dup },
+      { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: IC.copy },
+      { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: IC.del },
+      "separator",
+      { id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: IC.cancel },
+    );
+    if (hasMore) {
+      items.push({ id: "clarify", label: "Select Other…", icon: IC.clarify });
+    }
+
+    this.menu.open({
+      at: css,
+      label: "Selection actions",
+      header: `${selected.length} items selected`,
+      items,
+      onChoose: (id) => void this.runSelectAction(id, world, css, selected),
+    });
+  }
+
+  private openBoardMenu(world: Point, css: Point, hasSelection: boolean) {
+    const items: MenuItem[] = [
+      { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: IC.paste },
+      "separator",
+      { id: "add-fp", label: "Add Footprint…", key: "A", icon: IC.fp },
+      { id: "tool-route", label: "Route Track", key: "X", icon: IC.route },
+      { id: "tool-zone", label: "Draw Filled Zone", key: "Z", icon: IC.zone },
+      "separator",
+      { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
+      { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: IC.zone },
+    ];
+    if (this.deps.view.highlightedNet) {
+      items.push({ id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: IC.net });
+    }
+    items.push("separator", { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: IC.fit });
+    if (hasSelection) {
+      items.push({ id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: IC.cancel });
+    }
+
+    this.menu.open({
+      at: css,
+      label: "Board actions",
+      header: "Board",
+      items,
+      onChoose: (id) => void this.runSelectAction(id, world, css, null),
+    });
+  }
+
+  openRoute(world: Point, css: Point) {
+    const { route, view } = this.deps;
+    const active = route.routing;
+    const items: MenuItem[] = active
+      ? [
+          { id: "finish", label: "Finish Route", key: "End", accel: "", icon: IC.check },
+          { id: "undo-seg", label: "Undo Last Segment", key: "Bksp", accel: "", icon: IC.undo },
+          "separator",
+          { id: "via", label: "Place Through Via", key: "V", icon: IC.via },
+          { id: "posture", label: "Flip Track Posture", key: "/", icon: IC.swap },
+          { id: "next-layer", label: "Switch Layer", key: "+", icon: IC.layers },
+          "separator",
+          { id: "cancel", label: "Cancel Route", key: "Esc", accel: "", danger: true, icon: IC.cancel },
+        ]
+      : [
+          { id: "start", label: "Start Track Here", icon: IC.route },
+          { id: "next-layer", label: "Switch Active Layer", key: "+", icon: IC.layers },
+          "separator",
+          { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: IC.cancel },
+          { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: IC.fit },
+        ];
+
+    this.menu.open({
+      at: css,
+      label: "Routing actions",
+      header: active ? `Routing ${route.state?.net || "track"}` : "Route Track",
+      items,
+      onChoose: (id) => {
+        if (id === "finish") void route.finish();
+        else if (id === "undo-seg") void route.undoSegment();
+        else if (id === "via") void route.placeVia(0);
+        else if (id === "posture") void route.flipPosture();
+        else if (id === "next-layer") void route.switchLayer(-2);
+        else if (id === "cancel") void route.cancel();
+        else if (id === "start") void route.clickAt({ x: world.x, y: world.y, mods: 0 });
+        else if (id === "select-tool") this.deps.setTool("select");
+        else if (id === "fit") view.fit();
+      },
+    });
+  }
+
+  openZone(_world: Point, css: Point) {
+    const { zoneTool, view } = this.deps;
+    const drawing = zoneTool.drawing;
+    const items: MenuItem[] = drawing
+      ? [
+          { id: "finish", label: "Close & Fill Zone", key: "End", accel: "", icon: IC.check },
+          { id: "undo-corner", label: "Undo Last Corner", key: "Bksp", accel: "", icon: IC.undo },
+          { id: "toggle-mode", label: `Switch to ${zoneTool.mode === "free" ? "45°" : "Free"} Angle`, key: "/", icon: IC.swap },
+          "separator",
+          { id: "cancel", label: "Cancel Zone", key: "Esc", accel: "", danger: true, icon: IC.cancel },
+        ]
+      : [
+          { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
+          { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: IC.zone },
+          "separator",
+          { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: IC.cancel },
+          { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: IC.fit },
+        ];
+
+    this.menu.open({
+      at: css,
+      label: "Zone actions",
+      header: drawing ? "Drawing Zone" : "Filled Zone Tool",
+      items,
+      onChoose: (id) => {
+        if (id === "finish") void zoneTool.finish();
+        else if (id === "undo-corner") void zoneTool.undoCorner();
+        else if (id === "toggle-mode") void zoneTool.toggleMode();
+        else if (id === "cancel") void zoneTool.cancel();
+        else if (id === "fill-zones") this.deps.fillZones(false);
+        else if (id === "unfill-zones") this.deps.fillZones(true);
+        else if (id === "select-tool") this.deps.setTool("select");
+        else if (id === "fit") view.fit();
+      },
+    });
+  }
+
+  openPlace(_world: Point, css: Point) {
+    const { placeTool } = this.deps;
+    const p = placeTool.pending;
+    if (!p) return;
+    this.menu.open({
+      at: css,
+      label: "Footprint placement",
+      header: `Place ${p.name}`,
+      items: [
+        { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW },
+        { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW },
+        { id: "flip", label: p.back ? "Move to Front (F.Cu)" : "Move to Back (B.Cu)", key: "F", icon: IC.flip },
+        "separator",
+        { id: "cancel", label: "Cancel Placement", key: "Esc", accel: "", danger: true, icon: IC.cancel },
+      ],
+      onChoose: (id) => {
+        if (!placeTool.pending) return;
+        if (id === "rot-ccw") placeTool.pending.rotation = (placeTool.pending.rotation + 90) % 360;
+        else if (id === "rot-cw") placeTool.pending.rotation = (placeTool.pending.rotation + 270) % 360;
+        else if (id === "flip") placeTool.pending.back = !placeTool.pending.back;
+        else if (id === "cancel") placeTool.cancel();
+      },
+    });
+  }
+
+  private async runSelectAction(id: string, world: Point, css: Point, target: ItemInfo | ItemInfo[] | null) {
+    const { tool, view } = this.deps;
+    switch (id) {
+      case "props":
+        this.deps.focusProperties();
+        return;
+      case "select-parent":
+        if (target && !Array.isArray(target) && target.parent) await tool.select([target.parent]);
+        return;
+      case "rot-ccw":
+        await tool.rotateSelection(90);
+        return;
+      case "rot-cw":
+        await tool.rotateSelection(-90);
+        return;
+      case "flip":
+        await tool.flipSelection();
+        return;
+      case "lock":
+        await tool.toggleLock();
+        return;
+      case "change-fp":
+        if (target && !Array.isArray(target)) this.deps.openChangeFootprint(target);
+        return;
+      case "change-fp-multi":
+        if (Array.isArray(target)) this.deps.openChangeFootprint(target.filter((i) => i.class === "FOOTPRINT"));
+        return;
+      case "update-fp":
+        if (target && !Array.isArray(target)) this.deps.updateFootprint(target.kiid);
+        return;
+      case "highlight-net":
+        if (target && !Array.isArray(target) && target.net) await this.deps.highlightNetByName(target.net);
+        return;
+      case "clear-highlight":
+        await view.highlightNet(0);
+        return;
+      case "fill-zones":
+        this.deps.fillZones(false);
+        return;
+      case "unfill-zones":
+        this.deps.fillZones(true);
+        return;
+      case "duplicate":
+        await tool.duplicateSelection();
+        return;
+      case "copy":
+        await tool.copySelection();
+        return;
+      case "paste":
+        await tool.paste(world);
+        return;
+      case "delete":
+        await tool.deleteSelection();
+        return;
+      case "clarify":
+        await tool.openClarificationAt(world, css);
+        return;
+      case "add-fp":
+        this.deps.openAddFootprint();
+        return;
+      case "tool-route":
+        this.deps.setTool("route");
+        return;
+      case "tool-zone":
+        this.deps.setTool("zone");
+        return;
+      case "fit":
+        view.fit();
+        return;
+      case "clear-sel":
+        await tool.cancel();
+        return;
+    }
+  }
+}

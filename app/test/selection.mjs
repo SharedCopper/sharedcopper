@@ -506,6 +506,88 @@ try {
       body, field, both, cleared, bodyLayer, refLayer });
   }
 
+  // ---- S15 right-click context menu (item & board)
+  {
+    await zoomF();
+    await A.page.keyboard.press("Escape");
+    await selectionIs(A, []);
+    const q = await toClient(A, F.body);
+    const o0 = (await info(B, F.fp.kiid)).orientation;
+    await A.page.mouse.click(q.x, q.y, { button: "right" });
+    await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen, null, 3000).catch(() => {});
+    const itemMenuOpen = await ev(A, () => window.kicadweb.collab.contextMenu.isOpen);
+    const itemLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+    await shot(A, "s15-context-menu");
+    await A.page.locator('.popup-menu [data-id="rot-ccw"]').click();
+    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation !== o), [F.fp.kiid, o0]);
+    const rotated = (await info(B, F.fp.kiid)).orientation;
+    const conv = await converged("S15 context-menu rotate");
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation === o), [F.fp.kiid, o0]);
+
+    // Right-click on empty canvas opens the Board menu
+    const emptyPt = await ev(A, async () => {
+      const st = document.getElementById("stage").getBoundingClientRect();
+      for (const [fx, fy] of [[0.03, 0.05], [0.97, 0.05], [0.03, 0.95], [0.97, 0.95]]) {
+        const p = { x: st.width * fx, y: st.height * fy };
+        if (!(await window.kicadweb.collab.view.hitTest(p.x, p.y))) return { x: st.left + p.x, y: st.top + p.y };
+      }
+      return null;
+    });
+    let boardMenuOk = false;
+    if (emptyPt) {
+      await A.page.mouse.click(emptyPt.x, emptyPt.y, { button: "right" });
+      await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen, null, 3000).catch(() => {});
+      const boardLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+      boardMenuOk = boardLabels.includes("Add Footprint…") && boardLabels.includes("Zoom to Fit");
+      await A.page.keyboard.press("Escape");
+    }
+    step({
+      name: "S15 right-click context menu: selects & rotates item, shows board menu on empty space",
+      ok: itemMenuOpen && itemLabels.includes("Properties…") && itemLabels.includes("Change Footprint…") &&
+        ((rotated - o0 + 360) % 360) === 90 && boardMenuOk,
+      itemMenuOpen, itemLabels: itemLabels.slice(0, 8), rotated, o0, boardMenuOk, ...conv,
+    });
+  }
+
+  // ---- S16 universal properties inspector: pad, parent link, footprint X/Y & lock, multi-selection
+  {
+    await zoomF();
+    await A.page.keyboard.press("Escape");
+    await clickAt(A, F.pad);
+    await selectionIs(A, [F.pad.kiid]);
+    await waitIn(A, () => !document.getElementById("item-props").hidden, null, 3000).catch(() => {});
+    const padShown = await ev(A, () => !document.getElementById("item-props").hidden && !document.getElementById("item-parent-row").hidden);
+    // Click Parent footprint link -> switches selection to footprint and shows #props
+    await A.page.click("#item-parent-btn");
+    const parentSelected = await selectionIs(A, [F.fp.kiid]);
+    await waitIn(A, () => !document.getElementById("props").hidden, null, 3000);
+    await shot(A, "s16-inspector");
+
+    // Lock via inspector button, unlock via L key
+    await A.page.click("#prop-lock");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.locked === true), F.fp.kiid);
+    const locked = (await info(B, F.fp.kiid)).locked;
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("l");
+    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.locked === false), F.fp.kiid);
+    const unlocked = !(await info(B, F.fp.kiid)).locked;
+
+    // Multi-selection shows #multi-props (select field first, then Shift+click body, as S14)
+    await clickAt(A, F.ref);
+    await selectionIs(A, [F.ref.kiid]);
+    await clickAt(A, F.body, ["Shift"]);
+    const twoSelected = await selectionIs(A, [F.fp.kiid, F.ref.kiid]);
+    await waitIn(A, () => !document.getElementById("multi-props").hidden, null, 3000).catch(() => {});
+    const multiShown = await ev(A, () => !document.getElementById("multi-props").hidden && document.getElementById("multi-props-title").textContent.includes("2 items"));
+    await A.page.keyboard.press("Escape");
+    step({
+      name: "S16 properties inspector: pad properties + parent link, lock/unlock, multi-selection summary",
+      ok: padShown && parentSelected && locked && unlocked && twoSelected && multiShown,
+      padShown, parentSelected, locked, unlocked, twoSelected, multiShown, ...(await converged("S16")),
+    });
+  }
+
   // ---- S13 phone width
   {
     await A.page.setViewportSize({ width: 390, height: 844 });

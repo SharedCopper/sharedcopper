@@ -26,6 +26,7 @@ export interface ZoneCallbacks {
   newZoneSettings(): ZoneSettings;
   onState?(state: ZoneDrawState | null, message?: string): void;
   onCreated?(kiid: string): void;
+  onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
 
 /** Draw a polyline of world points on the overlay. */
@@ -82,6 +83,10 @@ export class ZoneDrawTool implements ToolHandler {
 
   doubleClick() {
     void this.finish();
+  }
+
+  contextMenu(world: Point, css: Point, e: PointerEvent) {
+    this.callbacks.onContextMenu?.(world, css, e);
   }
 
   /** Start an outline here, add a corner, or close it on its first corner. */

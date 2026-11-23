@@ -1,23 +1,23 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 :root {
-  --bg: #f4f5f7;
+  --bg: #f1f3f6;
   --panel: #ffffff;
-  --text: #1c1e21;
-  --muted: #5f6670;
-  --border: #d8dbe0;
-  --accent: #2f6fde;
+  --text: #16191f;
+  --muted: #5d6675;
+  --border: #d8dee8;
+  --accent: #c96428;
   color-scheme: light dark;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #15171a;
-    --panel: #1d2024;
-    --text: #e4e6ea;
-    --muted: #9aa1ab;
-    --border: #2e3238;
-    --accent: #6a9cff;
+    --bg: #111318;
+    --panel: #181b21;
+    --text: #e6e9ef;
+    --muted: #8f98a8;
+    --border: #2c323e;
+    --accent: #e07b39;
   }
 }
 

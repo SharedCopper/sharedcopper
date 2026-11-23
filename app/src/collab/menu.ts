@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// An in-page popup menu (role="menu"), opened at a point of a host element: pcbnew's selection
-// clarification menu (SELECTION_TOOL::doSelectionMenu) and the selection filter's "Only …" menu.
-// Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key (pcbnew's: 1–9 for
-// the first nine items, A for Select All, M for Show More Choices). The entry under the pointer or
-// the focus is reported (the clarification menu brightens that item on the board). A press outside
-// (which does nothing else), Esc or Tab closes the menu.
+// An in-page popup menu (role="menu"), opened at a point of a host element: used for pcbnew's
+// selection clarification menu, the canvas right-click context menu, and the selection filter's
+// "Only …" menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key.
+// A press outside (which does nothing else), Esc or Tab closes the menu.
 
 export interface MenuEntry {
   id: string;
   label: string;
-  /** Accelerator key, shown at the right (case-insensitive). */
+  /** Accelerator key or shortcut hint shown at the right. */
   key?: string;
+  /** Single-character accelerator key (if different from `key`, e.g. display "Ctrl+C" with no single-key accel). */
+  accel?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  /** Optional small inline SVG markup shown before the label. */
+  icon?: string;
 }
 
 export type MenuItem = MenuEntry | "separator";
@@ -21,6 +25,8 @@ export interface MenuOptions {
   at: { x: number; y: number };
   /** Accessible name of the menu. */
   label: string;
+  /** Optional non-interactive header shown at the top of the menu. */
+  header?: string;
   items: MenuItem[];
   /** The entry under the pointer or the focus changed (null: none). */
   onHover?(id: string | null): void;
@@ -60,6 +66,13 @@ export class PopupMenu {
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", opts.label);
     menu.tabIndex = -1;
+    if (opts.header) {
+      const hdr = document.createElement("div");
+      hdr.className = "popup-menu-header";
+      hdr.textContent = opts.header;
+      menu.append(hdr);
+    }
+    const hasIcons = opts.items.some((item) => item !== "separator" && !!item.icon);
     for (const item of opts.items) {
       if (item === "separator") {
         const sep = document.createElement("div");
@@ -74,6 +87,18 @@ export class PopupMenu {
       b.tabIndex = -1;
       b.dataset.id = item.id;
       b.dataset.label = item.label;
+      if (item.disabled) {
+        b.disabled = true;
+        b.setAttribute("aria-disabled", "true");
+      }
+      if (item.danger) b.classList.add("danger");
+      if (hasIcons) {
+        const ic = document.createElement("span");
+        ic.className = "popup-menu-icon";
+        ic.setAttribute("aria-hidden", "true");
+        if (item.icon) ic.innerHTML = item.icon;
+        b.append(ic);
+      }
       const text = document.createElement("span");
       text.className = "popup-menu-label";
       text.textContent = item.label;
@@ -85,9 +110,11 @@ export class PopupMenu {
         b.append(key);
         b.setAttribute("aria-keyshortcuts", item.key);
       }
-      b.addEventListener("pointerenter", () => b.focus());
-      b.addEventListener("focus", () => this.hover(item.id));
-      b.addEventListener("click", () => this.choose(item.id));
+      if (!item.disabled) {
+        b.addEventListener("pointerenter", () => b.focus());
+        b.addEventListener("focus", () => this.hover(item.id));
+        b.addEventListener("click", () => this.choose(item.id));
+      }
       menu.append(b);
     }
     menu.addEventListener("keydown", (e) => this.key(e));
@@ -136,7 +163,7 @@ export class PopupMenu {
   }
 
   private buttons() {
-    return [...(this.el?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    return [...(this.el?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
   }
 
   /** Keep the menu inside the host: below and right of the point, flipped where it would not fit. */
@@ -144,7 +171,7 @@ export class PopupMenu {
     const menu = this.el!;
     const host = this.host.getBoundingClientRect();
     menu.style.maxHeight = `${Math.max(120, host.height - 16)}px`;
-    menu.style.maxWidth = `${Math.max(160, host.width - 16)}px`;
+    menu.style.maxWidth = `${Math.max(180, host.width - 16)}px`;
     const r = menu.getBoundingClientRect();
     let x = at.x + 2, y = at.y + 2;
     if (x + r.width > host.width - 8) x = Math.max(8, at.x - r.width - 2);
@@ -161,19 +188,19 @@ export class PopupMenu {
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        focus(i + 1);
+        if (items.length) focus(i + 1);
         return;
       case "ArrowUp":
         e.preventDefault();
-        focus(i < 0 ? items.length - 1 : i - 1);
+        if (items.length) focus(i < 0 ? items.length - 1 : i - 1);
         return;
       case "Home":
         e.preventDefault();
-        focus(0);
+        if (items.length) focus(0);
         return;
       case "End":
         e.preventDefault();
-        focus(items.length - 1);
+        if (items.length) focus(items.length - 1);
         return;
       case "Escape":
       case "Tab":
@@ -182,7 +209,11 @@ export class PopupMenu {
         return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const hit = (this.opts?.items ?? []).find((m): m is MenuEntry => m !== "separator" && !!m.key && m.key.toLowerCase() === e.key.toLowerCase());
+    const hit = (this.opts?.items ?? []).find((m): m is MenuEntry => {
+      if (m === "separator" || m.disabled) return false;
+      const accel = m.accel ?? (m.key && m.key.length === 1 ? m.key : undefined);
+      return !!accel && accel.toLowerCase() === e.key.toLowerCase();
+    });
     if (hit) {
       e.preventDefault();
       this.choose(hit.id);

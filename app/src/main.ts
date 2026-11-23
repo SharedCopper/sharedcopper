@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SharedCopper board page: page wiring (file input, layer list, status), the core runs in a Worker.
-// /b/<id> (or ?doc=<id>) is a live session with the document server; /view and ?board=<url> view a
-// board locally.
+// SharedCopper board page: page wiring (file input, layer list, settings popover, status),
+// the core runs in a Worker. /b/<id> (or ?doc=<id>) is a live session with the document server;
+// /view and ?board=<url> view a board locally.
 
 import { CoreClient } from "./client";
 import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { installTestHooks } from "./testing";
+import { PopupMenu, type MenuItem } from "./collab/menu";
 import { startCollab } from "./collab/ui";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -16,12 +17,14 @@ const layersEl = $("layers");
 const fitButton = $<HTMLButtonElement>("fit");
 
 const client = new CoreClient();
-// The core Worker's own messages (WebGPU errors, renderer fallbacks) go to the browser console
 client.on("kicadweb.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
 let view: BoardView | null = null;
 let board = 0;
 /** Extra view callbacks (the collaboration layer adds its own). */
 const viewHooks: ViewCallbacks = {};
+/** Active copper layer callback (wired by collaboration routing). */
+let onActivateLayer: ((layerId: number) => void) | null = null;
+let activeLayerId = 0;
 
 const base = new URL(import.meta.env.BASE_URL, location.href);
 const ready = client
@@ -29,11 +32,10 @@ const ready = client
     coreUrl: new URL("core/kicad-web-core.mjs", base).href,
     fontsUrl: new URL("fonts/", base).href,
     threads: Math.min(8, navigator.hardwareConcurrency || 4),
-    // Test hook (?loseGpuAt=<n>): simulate losing the GPU device at the n-th present
     loseGpuAt: Number(new URLSearchParams(location.search).get("loseGpuAt")) || undefined,
   })
   .then((info) => {
-    status(`Core ready (module ${info.moduleMs.toFixed(0)} ms, ${info.fonts} fonts)`);
+    status("Ready");
     return info;
   })
   .catch((e) => {
@@ -45,8 +47,27 @@ function status(text: string) {
   statusEl.textContent = text;
 }
 
-// Renderer: KiCad's software canvas (Cairo, the default) or its GPU canvas on WebGPU. ?renderer=
-// overrides the choice saved in this browser; WebGPU falls back to Cairo where it cannot draw.
+// ---- Settings popover
+const settingsBtn = $<HTMLButtonElement>("settings-btn");
+const settingsPopover = $("settings-popover");
+const setSettingsOpen = (open: boolean) => {
+  settingsPopover.hidden = !open;
+  settingsBtn.setAttribute("aria-expanded", String(open));
+};
+settingsBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setSettingsOpen(Boolean(settingsPopover.hidden));
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!settingsPopover.hidden && !settingsPopover.contains(e.target as Node) && !settingsBtn.contains(e.target as Node)) {
+    setSettingsOpen(false);
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !settingsPopover.hidden) setSettingsOpen(false);
+});
+
+// ---- Renderer preference
 const RENDERER_KEY = "sharedcopper.renderer";
 const rendererSelect = $<HTMLSelectElement>("renderer");
 const rendererEl = $("renderer-status");
@@ -58,7 +79,7 @@ function savedRenderer(): Renderer {
     const saved = localStorage.getItem(RENDERER_KEY);
     if (saved === "webgpu" || saved === "cairo") return saved;
   } catch {
-    // storage blocked: the default
+    // storage blocked: default
   }
   return "cairo";
 }
@@ -68,13 +89,13 @@ rendererSelect.value = wantedRenderer;
 
 function showRenderer(info: RendererInfo) {
   if (info.renderer === "webgpu") {
-    rendererEl.textContent = "WebGPU";
+    rendererEl.textContent = `Active: WebGPU (${info.gpu ?? "GPU"})`;
     rendererEl.title = `KiCad's GPU canvas on WebGPU (${info.gpu ?? "GPU"})`;
   } else if (info.fallback) {
-    rendererEl.textContent = "Cairo (WebGPU unavailable)";
-    rendererEl.title = `WebGPU was asked for but cannot draw here: ${info.fallback}. KiCad's software canvas draws instead.`;
+    rendererEl.textContent = `Active: Cairo (WebGPU unavailable: ${info.fallback})`;
+    rendererEl.title = `WebGPU unavailable: ${info.fallback}`;
   } else {
-    rendererEl.textContent = "Cairo";
+    rendererEl.textContent = "Active: Cairo (software canvas)";
     rendererEl.title = "KiCad's software canvas (Cairo)";
   }
 }
@@ -84,21 +105,35 @@ rendererSelect.addEventListener("change", () => {
   try {
     localStorage.setItem(RENDERER_KEY, wantedRenderer);
   } catch {
-    // storage blocked: this page only
+    // storage blocked
   }
   if (view) void view.setRenderer(wantedRenderer).catch((err) => status(`Renderer switch failed: ${err}`));
 });
 
 const mm = (nm: number) => (nm / 1e6).toFixed(3);
 
-/** The layer list's rows by the board's layer name (what ItemInfo's `layer` carries). */
+// ---- Layers list (right dock)
+/** The layer list's <label class="layer"> rows by board layer name (matches ItemInfo.layer). */
 const layerRows = new Map<string, HTMLElement>();
+/** Layer colors by board layer name (used by Inspector layer chips). */
+const layerColors = new Map<string, string>();
+/** Copper layer wrapper rows by layer id (for active-layer bar). */
+const copperWrappers = new Map<number, HTMLElement>();
 /** The layers the selected items are on: their rows are tinted. */
 let selectedLayers = new Set<string>();
 
 function markSelectedLayers(names: Iterable<string>) {
   selectedLayers = new Set(names);
   for (const [name, row] of layerRows) row.classList.toggle("selected", selectedLayers.has(name));
+}
+
+function markActiveLayer(id: number) {
+  activeLayerId = id;
+  for (const [lid, wrap] of copperWrappers) wrap.classList.toggle("active-copper", lid === id);
+}
+
+function getLayerColor(name: string): string | null {
+  return layerColors.get(name) ?? null;
 }
 
 /** The hidden layer the pointer is over, drawn faintly (-1: none). */
@@ -114,6 +149,8 @@ function renderLayers(layers: LayerInfo[]) {
   ];
   layersEl.replaceChildren();
   layerRows.clear();
+  layerColors.clear();
+  copperWrappers.clear();
   for (const [title, kinds] of groups) {
     const items = layers.filter((l) => kinds.includes(l.kind));
     if (!items.length) continue;
@@ -121,23 +158,36 @@ function renderLayers(layers: LayerInfo[]) {
     h.textContent = title;
     layersEl.append(h);
     for (const l of items) {
+      const wrap = document.createElement("div");
+      wrap.className = "layer-row";
       const row = document.createElement("label");
       row.className = "layer";
       if (l.kind !== "object") {
         layerRows.set(l.name, row);
+        layerColors.set(l.name, l.color.slice(0, 7));
         row.classList.toggle("selected", selectedLayers.has(l.name));
+      }
+      if (l.kind === "copper") {
+        copperWrappers.set(l.id, wrap);
+        wrap.classList.toggle("active-copper", l.id === activeLayerId);
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "layer-activate";
+        actBtn.textContent = "▸";
+        actBtn.title = `Set ${l.name} as active routing layer`;
+        actBtn.setAttribute("aria-label", `Set ${l.name} as active layer`);
+        actBtn.addEventListener("click", () => onActivateLayer?.(l.id));
+        wrap.append(actBtn);
       }
       const box = document.createElement("input");
       box.type = "checkbox";
       box.checked = l.visible;
       box.dataset.layer = String(l.id);
       box.addEventListener("change", () => {
-        // Showing or hiding the layer ends its preview (the core's too)
         if (previewedLayer === l.id) previewedLayer = -1;
         void view?.setLayerVisible(l.id, box.checked);
       });
       if (l.preview) {
-        // Hovering a hidden layer draws it faintly until the pointer leaves the row
         row.addEventListener("pointerenter", (e) => {
           if (e.pointerType === "touch" || box.checked) return;
           previewedLayer = l.id;
@@ -151,15 +201,33 @@ function renderLayers(layers: LayerInfo[]) {
       }
       const swatch = document.createElement("span");
       swatch.className = "swatch";
-      // Object toggles without a theme colour of their own come back black: no swatch fill
       if (!(l.kind === "object" && l.color.startsWith("#000000"))) swatch.style.background = l.color.slice(0, 7);
       const name = document.createElement("span");
       name.textContent = l.name;
       row.append(box, swatch, name);
-      layersEl.append(row);
+      wrap.append(row);
+      layersEl.append(wrap);
     }
   }
 }
+
+// Layer visibility presets (All / Front / Back)
+function applyLayerPreset(mode: "all" | "front" | "back") {
+  if (!view) return;
+  for (const l of view.layers) {
+    if (l.kind === "object") continue;
+    let vis = true;
+    const canon = l.canonical ?? l.name;
+    if (mode === "front") vis = !canon.startsWith("B.") && !canon.startsWith("In");
+    else if (mode === "back") vis = !canon.startsWith("F.") && !canon.startsWith("In");
+    const box = layersEl.querySelector<HTMLInputElement>(`input[data-layer="${l.id}"]`);
+    if (box) box.checked = vis;
+    if (l.visible !== vis) void view.setLayerVisible(l.id, vis);
+  }
+}
+$("layers-all").addEventListener("click", () => applyLayerPreset("all"));
+$("layers-front").addEventListener("click", () => applyLayerPreset("front"));
+$("layers-back").addEventListener("click", () => applyLayerPreset("back"));
 
 function describe(item: HitItem | null, net: number) {
   if (!item) return "";
@@ -168,7 +236,7 @@ function describe(item: HitItem | null, net: number) {
   return `${where}${item.type} on ${item.layerName}${netText}`;
 }
 
-// Frame times in the status bar; WebGPU's GPU time arrives after the frame (FrameGpu)
+// Frame timings in Settings popover
 let lastFrame: FrameEvent | null = null;
 let lastGpu: FrameGpuEvent | null = null;
 client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
@@ -179,11 +247,14 @@ client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
 function showFrame() {
   const f = lastFrame;
   if (!f) return;
-  const gpu = lastGpu && view?.rendererInfo.renderer === "webgpu" ?`, gpu ${lastGpu.gpuMs.toFixed(1)}` : "";
+  const gpu = lastGpu && view?.rendererInfo.renderer === "webgpu" ? `, gpu ${lastGpu.gpuMs.toFixed(1)}` : "";
   $("frame").textContent =
-    `frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, blit ${f.blitMs.toFixed(1)}${gpu}) · ` +
+    `Frame ${f.stats.total.toFixed(1)} ms (draw ${f.stats.draw.toFixed(1)}, blit ${f.blitMs.toFixed(1)}${gpu}) · ` +
     `${(1e6 / f.camera.nmPerPixel / (window.devicePixelRatio || 1)).toFixed(1)} px/mm`;
 }
+
+// Standalone viewer right-click context menu
+const viewerMenu = new PopupMenu(stage);
 
 async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   await ready;
@@ -195,7 +266,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   if (board) await client.request("kicadweb.board.v1.Close", { board });
   const opened = await client.request("kicadweb.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
-  $("board-name").textContent = name;
+  $("board-name").textContent = name.replace(/\.kicad_pcb$/, "");
   view = await BoardView.attach(
     client,
     stage,
@@ -208,7 +279,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
       },
       onRenderer: (info) => {
         showRenderer(info);
-        if (info.fallback) status(`WebGPU unavailable, drawing with Cairo: ${info.fallback}`);
+        if (info.fallback) status(`WebGPU unavailable, using software canvas`);
       },
       onPick: (item, net) => {
         $("pick").textContent = describe(item, net);
@@ -218,12 +289,44 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
         $("cursor").textContent = p ? `X ${mm(p.x)}  Y ${mm(p.y)} mm` : "";
       },
       onViewChange: () => viewHooks.onViewChange?.(),
+      onContextMenu: (_world, css) => {
+        if (!view || collabMode) return;
+        const v = view;
+        void v.hitTest(css.x, css.y).then((item) => {
+          const items: MenuItem[] = [];
+          if (item && item.net > 0) {
+            items.push({ id: "net", label: `Highlight Net “${item.netName || item.net}”` });
+          }
+          if (v.highlightedNet) {
+            items.push({ id: "clear", label: "Clear Net Highlight", key: "Esc", accel: "" });
+          }
+          if (items.length) items.push("separator");
+          items.push({ id: "fit", label: "Zoom to Fit", key: "Home", accel: "" });
+          viewerMenu.open({
+            at: css,
+            label: "Board view",
+            header: item ? `${item.ref ? `${item.ref} ` : ""}${item.type}` : "Board View",
+            items,
+            onChoose: (id) => {
+              if (id === "net" && item) {
+                void v.highlightNet(item.net);
+                $("pick").textContent = describe(item, item.net);
+              } else if (id === "clear") {
+                void v.highlightNet(0);
+                $("pick").textContent = "";
+              } else if (id === "fit") {
+                v.fit();
+              }
+            },
+          });
+        });
+      },
     },
     wantedRenderer,
   );
   renderLayers(view.layers);
   fitButton.disabled = false;
-  status(`${name}: loaded in ${opened.loadMs.toFixed(0)} ms`);
+  status(`Loaded ${name.replace(/\.kicad_pcb$/, "")}`);
   return { board, view };
 }
 
@@ -253,12 +356,14 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => {
   input.value = "";
 });
 fitButton.addEventListener("click", () => view?.fit());
+
 /** A live session: its select tool owns Esc (the selection first, then the highlight, as pcbnew). */
 let collabMode = false;
 window.addEventListener("keydown", (e) => {
-  if (e.target instanceof HTMLInputElement) return;
-  if (e.key === "Home") view?.fit(); // KiCad's Zoom to Fit; F flips in the editor
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key === "Home") view?.fit();
   if (e.key === "Escape" && view && !collabMode) {
+    viewerMenu.cancel();
     void view.highlightNet(0);
     $("pick").textContent = "";
   }
@@ -279,11 +384,23 @@ const boardParam = params.get("board");
 const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
 if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
 if (params.get("doc")) {
-  // Live session with the document server (server/): the board comes from the server
   collabMode = true;
-  void startCollab({ client, ready, stage, viewHooks, openBoard, status, markSelectedLayers }, params).catch((err) =>
-    status(`Collaboration failed: ${err}`),
-  );
+  document.body.classList.add("collab");
+  void startCollab(
+    {
+      client,
+      ready,
+      stage,
+      viewHooks,
+      openBoard,
+      status,
+      markSelectedLayers,
+      markActiveLayer,
+      setLayerActivator: (fn) => (onActivateLayer = fn),
+      layerColor: getLayerColor,
+    },
+    params,
+  ).catch((err) => status(`Collaboration failed: ${err}`));
 } else if (boardParam) {
   void openUrl(boardParam).catch((err) => status(String(err)));
 }

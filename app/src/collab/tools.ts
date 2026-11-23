@@ -65,6 +65,8 @@ export interface ToolCallbacks {
   onRejected?(categories: FilterCategory[]): void;
   /** A double click asks for the selection's properties. */
   onProperties?(): void;
+  /** Right click (without dragging) on the board canvas. */
+  onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
 
 /** The selection box as pcbnew's SELECTION_AREA draws it. */
@@ -82,6 +84,8 @@ const LOCKED = "Selection contains locked items: unlock them to change them";
 export class SelectMoveTool implements ToolHandler {
   /** The core's selection (KIIDs, in selection order). */
   selection: string[] = [];
+  /** Latest ItemInfo for every selected item. */
+  selectedItems: ItemInfo[] = [];
   /** Corner handles of a selected zone (set by the page). */
   zoneEditor: ZoneEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
@@ -181,6 +185,28 @@ export class SelectMoveTool implements ToolHandler {
       await this.published;
       if (r?.properties) this.callbacks.onProperties?.();
     });
+  }
+
+  contextMenu(world: Point, css: Point, e: PointerEvent) {
+    this.stopLongPress();
+    this.pointer = world;
+    this.callbacks.onContextMenu?.(world, css, e);
+  }
+
+  /** Wait for the current selection's ItemInfo to finish publishing to panels. */
+  settledSelection() {
+    return this.published;
+  }
+
+  get hasClipboard() {
+    return this.clipboard.length > 0;
+  }
+
+  /** Open KiCad's selection clarification menu at a point (e.g. "Select Other…" from context menu). */
+  async openClarificationAt(world: Point, css: Point) {
+    await this.step({ kind: "disambiguate", x: world.x, y: world.y, mods: 0 }, css, () =>
+      this.core.request("kicadweb.select.v1.Disambiguate", { x: world.x, y: world.y, mods: 0 }),
+    );
   }
 
   /** The left drag passed the threshold: KiCad's selection tool decides what it does. */
@@ -423,8 +449,49 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  async setProps(kiid: string, values: Record<string, string>) {
+  async setProps(kiid: string, values: Record<string, string | number | boolean>) {
     const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.SetProps", { kiid, values }));
+    await this.refresh();
+    return r;
+  }
+
+  /** L: toggle Locked on the selected top-level items (all unlocked -> lock; any locked -> unlock). */
+  async toggleLock(items: ItemInfo[] = this.selectedItems) {
+    const top = items.filter((i) => !i.parent);
+    if (!top.length) return null;
+    const nextLocked = top.some((i) => !i.locked);
+    let last = null;
+    for (const item of top) {
+      if (item.locked === nextLocked) continue;
+      last = await this.session.edit(() =>
+        this.core.request("kicadweb.edit.v1.SetProps", { kiid: item.kiid, values: { Locked: nextLocked } }),
+      );
+      if (!last.ok) {
+        this.callbacks.onMessage?.(`Can't ${nextLocked ? "lock" : "unlock"}: ${last.error}`);
+        break;
+      }
+    }
+    await this.refresh();
+    if (last?.ok) {
+      this.callbacks.onMessage?.(`${nextLocked ? "Locked" : "Unlocked"} ${top.length} item${top.length === 1 ? "" : "s"}`);
+    }
+    return last;
+  }
+
+  /** Rotate specific KIIDs directly by a given angle (degrees), e.g. from the inspector. */
+  async rotateItems(kiids: string[], degrees: number) {
+    if (!kiids.length || Math.abs(degrees) < 1e-6) return null;
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Rotate", { kiids, degrees }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't rotate: ${r.error}`);
+    await this.refresh();
+    return r;
+  }
+
+  /** Flip specific KIIDs directly, e.g. from the inspector. */
+  async flipItems(kiids: string[]) {
+    if (!kiids.length) return null;
+    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Flip", { kiids }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't flip: ${r.error}`);
     await this.refresh();
     return r;
   }
@@ -561,6 +628,7 @@ export class SelectMoveTool implements ToolHandler {
     const infos = await Promise.all(kiids.map((kiid) => this.core.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((x) => x.info)));
     if (kiids !== this.selection) return; // a newer selection is on its way
     const alive = infos.filter((i): i is ItemInfo => !!i);
+    this.selectedItems = alive;
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
     if (this.zoneEditor && !this.zoneEditor.dragging) {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);

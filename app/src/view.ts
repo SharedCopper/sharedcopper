@@ -41,6 +41,8 @@ export interface ViewCallbacks {
   onViewChange?(): void;
   /** The renderer changed: attached, switched, or fell back to Cairo (`fallback` says why). */
   onRenderer?(info: RendererInfo): void;
+  /** Right click (without dragging) on the canvas when no editing tool is active. */
+  onContextMenu?(world: { x: number; y: number }, css: { x: number; y: number }, e: PointerEvent): void;
 }
 
 export interface RendererInfo {
@@ -80,6 +82,8 @@ export interface ToolHandler {
   /** A left drag on empty space draws a selection box instead of panning (KiCad's selection tool). */
   boxMove?(from: Point, to: Point): void;
   boxEnd?(from: Point, to: Point, e: PointerEvent): void;
+  /** Right click without a drag (a right drag pans the view). */
+  contextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
 
 export class BoardView {
@@ -480,6 +484,9 @@ export class BoardView {
       } else if (!d.moved && d.button === 0) {
         if (this.tool) this.tool.click(d.startWorld, d.startCss, e);
         else void this.pick(d.startCss.x, d.startCss.y);
+      } else if (!d.moved && d.button === 2) {
+        if (this.tool?.contextMenu) this.tool.contextMenu(d.startWorld, d.startCss, e);
+        else this.callbacks.onContextMenu?.(d.startWorld, d.startCss, e);
       } else if (d.mode === "undecided") {
         // Released moved but before the tool answered: drop it (decide() ignores a decided drag)
         d.mode = "pan";

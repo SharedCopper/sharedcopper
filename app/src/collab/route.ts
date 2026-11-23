@@ -80,6 +80,7 @@ export function routePresence(state: RouterState | undefined) {
 
 export interface RouteCallbacks {
   onState?(state: RouterState | null, message?: string): void;
+  onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
 
 export class RouteTool implements ToolHandler {
@@ -140,6 +141,10 @@ export class RouteTool implements ToolHandler {
 
   doubleClick() {
     void this.finish();
+  }
+
+  contextMenu(world: Point, css: Point, e: PointerEvent) {
+    this.callbacks.onContextMenu?.(world, css, e);
   }
 
   // ---- Actions (also the test hooks)

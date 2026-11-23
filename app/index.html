@@ -8,138 +8,413 @@
   </head>
   <body>
     <header class="toolbar">
-      <a class="brand" href="/" title="All boards">SharedCopper</a>
-      <label class="button">
-        Open board…
-        <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
-      </label>
-      <button id="fit" type="button" disabled title="Zoom to fit (Home)">Fit</button>
-      <span id="collab-tools" class="collab-tools" hidden>
-        <span class="tool-group" role="group" aria-label="Tool">
-          <button id="tool-select" type="button" aria-pressed="true" title="Select and move (Esc)">Select</button>
-          <button id="tool-route" type="button" aria-pressed="false" title="Route tracks with KiCad's router (X)">Route</button>
-          <button id="tool-zone" type="button" aria-pressed="false" title="Draw a filled zone (Z)">Zone</button>
-          <button id="add-footprint" type="button" title="Add a footprint from KiCad's libraries (A)">Footprint…</button>
+      <div class="toolbar-left">
+        <a class="brand" href="/" title="All boards">
+          <svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="16" height="16" rx="4" stroke="currentColor" stroke-width="1.8" />
+            <circle cx="6.5" cy="13.5" r="2" fill="currentColor" />
+            <circle cx="13.5" cy="6.5" r="2" fill="currentColor" />
+            <path d="M8 12l2.5-2.5h1.5L13 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span>SharedCopper</span>
+        </a>
+        <span class="toolbar-sep viewer-only"></span>
+        <label class="button viewer-only" id="open-file-btn">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z"/></svg>
+          <span>Open board…</span>
+          <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
+        </label>
+        <span id="board-name" class="board-name"></span>
+        <span id="presence-pill" class="presence-pill" hidden title="Live session & collaborators">
+          <span id="conn-dot" class="conn-dot"></span>
+          <span id="peers-avatars" class="peers-avatars"></span>
         </span>
-        <button id="undo" type="button" disabled title="Undo your last edit (Ctrl+Z)">Undo</button>
-        <button id="redo" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
-        <button id="delete" type="button" disabled title="Delete the selection (Delete)">Delete</button>
-        <button id="drc" type="button" title="Run a full DRC as a job on the server; everyone sees the markers">Run DRC on server</button>
-        <span class="download">
-          <button id="download" type="button" title="Download the board as the server holds it now">Download</button>
-          <select id="download-format" aria-label="Download format" title="File format of the download">
-            <option value="kicad10" selected>KiCad 10.0</option>
-            <option value="native">KiCad nightly (native)</option>
+      </div>
+
+      <div id="collab-tools" class="collab-tools" hidden>
+        <div class="tool-group" role="group" aria-label="Tool">
+          <button id="tool-select" type="button" aria-pressed="true" title="Select and move (Esc)">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/></svg>
+            <span>Select</span>
+          </button>
+          <button id="tool-route" type="button" aria-pressed="false" title="Route tracks (X)">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3.5" cy="12.5" r="1.7"/><circle cx="12.5" cy="3.5" r="1.7"/><path d="M4.8 11.2 8 8h2.5l1-1"/></svg>
+            <span>Route</span>
+          </button>
+          <button id="tool-zone" type="button" aria-pressed="false" title="Draw a filled zone (Z)">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polygon points="3,4 12,3 13.5,12 4.5,13" fill="currentColor" fill-opacity="0.16"/></svg>
+            <span>Zone</span>
+          </button>
+          <button id="add-footprint" type="button" title="Add footprint from library (A)">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14"/></svg>
+            <span>Add part</span>
+          </button>
+        </div>
+
+        <span class="toolbar-sep"></span>
+
+        <div class="icon-actions" role="group" aria-label="Edit actions">
+          <button id="undo" type="button" class="icon-btn" disabled title="Undo (Ctrl+Z)" aria-label="Undo">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>
+          </button>
+          <button id="redo" type="button" class="icon-btn" disabled title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h3"/><path d="M9.5 4 12 6.5 9.5 9"/></svg>
+          </button>
+          <button id="delete" type="button" class="icon-btn danger-hover" disabled title="Delete selection (Delete)" aria-label="Delete">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <button id="fit" type="button" class="icon-btn" disabled title="Zoom to fit (Home)" aria-label="Zoom to fit">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+        </button>
+
+        <button id="drc" type="button" class="collab-only drc-btn" hidden title="Run Design Rule Check (DRC)">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 2 3 4.2v3.6c0 3.1 2.1 5.4 5 6.2 2.9-.8 5-3.1 5-6.2V4.2z"/><path d="M5.7 8.2 7.3 9.8l3.2-3.4"/></svg>
+          <span>DRC</span>
+          <span id="drc-badge" class="drc-badge" hidden></span>
+        </button>
+
+        <span class="download collab-only" hidden>
+          <button id="download" type="button" class="primary-btn" title="Download board file">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10"/></svg>
+            <span>Export</span>
+          </button>
+          <select id="download-format" aria-label="Download format" title="Export file format">
+            <option value="kicad10" selected>KiCad 10</option>
+            <option value="native">Nightly</option>
           </select>
         </span>
-      </span>
-      <select id="renderer" aria-label="Renderer" title="How the board is drawn: KiCad's software canvas (Cairo) or its GPU canvas (WebGPU, falls back to Cairo where the browser has none)">
-        <option value="cairo">Cairo (software)</option>
-        <option value="webgpu">WebGPU (GPU)</option>
-      </select>
-      <span id="board-name" class="board-name"></span>
-      <span id="status" class="status">Starting the KiCad core…</span>
-    </header>
-    <main class="layout">
-      <aside class="sidebar">
-        <section id="collab-panel" class="collab-panel" hidden>
-          <h2>Session</h2>
-          <div id="collab-status" class="collab-line"></div>
-          <h2>Collaborators</h2>
-          <ul id="peers" class="peers"></ul>
-          <div id="selection-panel" class="selection-panel">
-            <h2 id="selection-filter-title">Selection filter</h2>
-            <div id="selection-filter" class="chips" role="group" aria-labelledby="selection-filter-title"></div>
-            <h2 id="drag-action-title">Left drag</h2>
-            <div id="drag-action" class="segmented" role="radiogroup" aria-labelledby="drag-action-title"></div>
-          </div>
-          <div id="props" class="props" hidden>
-            <h2>Properties</h2>
-            <div id="props-type" class="collab-line"></div>
-            <label>Reference <input id="prop-reference" type="text" spellcheck="false" /></label>
-            <label>Value <input id="prop-value" type="text" spellcheck="false" /></label>
-            <div class="collab-line"><span id="prop-libid"></span>
-              <button id="prop-update" type="button" title="Replace it with its library version (pcbnew's Update Footprint from Library)">Update from library</button></div>
-          </div>
-          <div id="route-panel" class="route-panel" hidden>
-            <h2>Routing</h2>
-            <div id="route-status" class="collab-line"></div>
-            <div id="unrouted" class="collab-line"></div>
-            <label>Layer <select id="route-layer" title="Active layer: where new tracks start (+/- or PgUp/PgDn)"></select></label>
-            <label>Width <select id="route-width" title="Track width (W / Shift+W)"></select></label>
-            <label>Via <select id="route-via" title="Via size"></select></label>
-            <label>Mode
-              <select id="route-mode" title="How the router treats obstacles">
-                <option value="walkaround">Walk around</option>
-                <option value="shove">Shove</option>
-                <option value="highlight">Highlight collisions</option>
-              </select>
-            </label>
-            <label>Grid <select id="grid" title="Grid the router snaps to"></select></label>
-          </div>
-          <div id="zone-panel" class="route-panel">
-            <h2>Zones</h2>
-            <div id="zone-status" class="collab-line"></div>
-            <div class="zone-buttons">
-              <button id="zone-fill" type="button" title="Fill all zones here; everyone gets the fills (B)">Fill all</button>
-              <button id="zone-unfill" type="button" title="Unfill all zones (Ctrl+B)">Unfill</button>
-              <button id="zone-fill-server" type="button" title="Fill all zones as a job on the server">Fill on server</button>
+
+        <div class="settings-wrap">
+          <button id="settings-btn" type="button" class="icon-btn" aria-expanded="false" aria-controls="settings-popover" title="Display, session &amp; diagnostics" aria-label="Settings">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"/></svg>
+          </button>
+          <div id="settings-popover" class="settings-popover" hidden>
+            <div class="popover-section">
+              <div class="popover-title">Display</div>
+              <label class="popover-row">
+                <span>Renderer</span>
+                <select id="renderer" aria-label="Renderer" title="Software canvas (Cairo) or GPU canvas (WebGPU)">
+                  <option value="cairo">Cairo (software)</option>
+                  <option value="webgpu">WebGPU (GPU)</option>
+                </select>
+              </label>
+              <div class="popover-meta">
+                <span id="renderer-status"></span>
+              </div>
+              <div class="popover-meta mono" id="frame"></div>
             </div>
-            <div id="zone-job" class="collab-line"></div>
-            <h3 id="zone-title">New zone</h3>
-            <form id="zone-form" class="zone-form">
-              <label>Net <select name="net"></select></label>
-              <label>Layer <select name="layer"></select></label>
-              <label>Priority <input name="priority" type="number" min="0" step="1" /></label>
-              <label>Clearance <input name="clearance" type="number" min="0" step="0.01" title="mm" /></label>
-              <label>Min width <input name="minWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
-              <label>Pads
-                <select name="padConnection">
-                  <option value="thermal">Thermal reliefs</option>
-                  <option value="solid">Solid</option>
-                  <option value="pth">Thermal reliefs for PTH</option>
-                  <option value="none">None</option>
-                  <option value="inherited">Inherited</option>
+            <div class="popover-section collab-only" hidden>
+              <div class="popover-title">Session</div>
+              <div id="collab-status" class="popover-meta mono"></div>
+              <ul id="peers" class="peers"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="inspector" id="inspector" aria-label="Inspector">
+        <section id="collab-panel" class="collab-panel" hidden>
+          <!-- Properties Inspector (always at top) -->
+          <div class="panel-card" id="inspector-card">
+            <div class="card-head">
+              <h2>Inspector</h2>
+              <span class="hint-key" title="Press E to focus properties">E</span>
+            </div>
+
+            <div id="inspector-empty" class="inspector-empty">
+              <p class="empty-note">Select an item on the board to view or edit its properties. Right-click anywhere for quick actions.</p>
+              <div class="board-health">
+                <div class="health-row">
+                  <span class="health-label">Ratsnest</span>
+                  <span id="unrouted" class="health-val">—</span>
+                </div>
+                <div class="health-row">
+                  <span class="health-label">DRC</span>
+                  <span id="drc-summary" class="health-val">Not run yet</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Footprint Properties -->
+            <div id="props" class="props" hidden>
+              <div class="prop-header">
+                <div class="prop-header-left">
+                  <span id="props-type" class="prop-type">Footprint</span>
+                  <span id="prop-layer-chip" class="layer-chip"></span>
+                </div>
+                <button id="prop-lock" type="button" class="lock-btn" aria-pressed="false">Unlocked</button>
+              </div>
+              <div class="prop-grid-2">
+                <label class="field">
+                  <span>Reference</span>
+                  <input id="prop-reference" type="text" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Value</span>
+                  <input id="prop-value" type="text" spellcheck="false" />
+                </label>
+              </div>
+              <div class="prop-grid-2">
+                <label class="field">
+                  <span>X (mm)</span>
+                  <input id="prop-x" type="number" step="0.05" />
+                </label>
+                <label class="field">
+                  <span>Y (mm)</span>
+                  <input id="prop-y" type="number" step="0.05" />
+                </label>
+              </div>
+              <div class="prop-row-inline">
+                <label class="field field-grow">
+                  <span>Rotation (°)</span>
+                  <input id="prop-angle" type="number" step="15" />
+                </label>
+                <div class="btn-pair">
+                  <button id="prop-rot-ccw" type="button" title="Rotate 90° CCW (R)">+90°</button>
+                  <button id="prop-rot-cw" type="button" title="Rotate 90° CW (Shift+R)">−90°</button>
+                </div>
+              </div>
+              <div class="field-row">
+                <span class="field-label">Side</span>
+                <div class="segmented compact" role="radiogroup" aria-label="Board side">
+                  <button id="prop-side-front" type="button" role="radio" aria-checked="true">Front</button>
+                  <button id="prop-side-back" type="button" role="radio" aria-checked="false">Back</button>
+                </div>
+              </div>
+              <div class="lib-box">
+                <span class="field-label">Library Footprint</span>
+                <div id="prop-libid" class="lib-id mono"></div>
+                <div class="lib-actions">
+                  <button id="prop-change" type="button">Change…</button>
+                  <button id="prop-update" type="button" title="Replace with latest version from library">Update</button>
+                </div>
+              </div>
+              <div id="prop-fp-details" class="fp-details"></div>
+            </div>
+
+            <!-- Track / Arc / Via Properties -->
+            <div id="track-props" class="props" hidden>
+              <div class="prop-header">
+                <div class="prop-header-left">
+                  <span id="track-props-type" class="prop-type">Track</span>
+                  <span id="track-layer-chip" class="layer-chip"></span>
+                </div>
+                <button id="track-lock" type="button" class="lock-btn" aria-pressed="false">Unlocked</button>
+              </div>
+              <div class="net-row">
+                <span class="field-label">Net</span>
+                <button id="track-net-btn" type="button" class="net-pill" hidden></button>
+              </div>
+              <div class="prop-grid-2">
+                <label id="prop-width-row" class="field">
+                  <span>Width (mm)</span>
+                  <input id="prop-width" type="number" min="0.01" step="0.01" title="mm" />
+                </label>
+                <label id="prop-diameter-row" class="field" hidden>
+                  <span>Diameter (mm)</span>
+                  <input id="prop-diameter" type="number" min="0.01" step="0.01" title="mm" />
+                </label>
+                <label id="prop-drill-row" class="field" hidden>
+                  <span>Drill (mm)</span>
+                  <input id="prop-drill" type="number" min="0.01" step="0.01" title="mm" />
+                </label>
+              </div>
+              <div id="track-pos-row" class="prop-grid-2" hidden>
+                <label class="field">
+                  <span>X (mm)</span>
+                  <input id="track-x" type="number" step="0.05" />
+                </label>
+                <label class="field">
+                  <span>Y (mm)</span>
+                  <input id="track-y" type="number" step="0.05" />
+                </label>
+              </div>
+              <div id="track-meta" class="prop-meta mono"></div>
+            </div>
+
+            <!-- Selected Zone Banner (pairs with #zone-form below) -->
+            <div id="zone-props-banner" class="props" hidden>
+              <div class="prop-header">
+                <div class="prop-header-left">
+                  <span id="zone-props-type" class="prop-type">Filled Zone</span>
+                  <span id="zone-layer-chip" class="layer-chip"></span>
+                </div>
+                <button id="zone-lock" type="button" class="lock-btn" aria-pressed="false">Unlocked</button>
+              </div>
+              <p class="empty-note">Drag corners on the board to reshape, or adjust zone settings below.</p>
+            </div>
+
+            <!-- Universal Item Properties (Pad, Field, Text, Graphic, Dimension, etc.) -->
+            <div id="item-props" class="props" hidden>
+              <div class="prop-header">
+                <div class="prop-header-left">
+                  <span id="item-props-type" class="prop-type">Item</span>
+                  <span id="item-layer-chip" class="layer-chip"></span>
+                </div>
+                <button id="item-lock" type="button" class="lock-btn" aria-pressed="false">Unlocked</button>
+              </div>
+              <div id="item-parent-row" class="net-row" hidden>
+                <span class="field-label">Parent</span>
+                <button id="item-parent-btn" type="button" class="link-pill"></button>
+              </div>
+              <div id="item-net-row" class="net-row" hidden>
+                <span class="field-label">Net</span>
+                <button id="item-net-btn" type="button" class="net-pill"></button>
+              </div>
+              <label id="item-text-row" class="field" hidden>
+                <span>Text</span>
+                <input id="item-text" type="text" spellcheck="false" />
+              </label>
+              <div class="prop-grid-2">
+                <label class="field">
+                  <span>X (mm)</span>
+                  <input id="item-x" type="number" step="0.05" />
+                </label>
+                <label class="field">
+                  <span>Y (mm)</span>
+                  <input id="item-y" type="number" step="0.05" />
+                </label>
+              </div>
+              <div class="prop-meta">Size: <span id="item-size" class="mono"></span></div>
+              <div class="quick-actions">
+                <button id="item-rot-ccw" type="button" title="Rotate 90° (R)">Rotate</button>
+                <button id="item-flip" type="button" title="Flip side (F)">Flip</button>
+                <button id="item-delete" type="button" class="danger-hover" title="Delete (Del)">Delete</button>
+              </div>
+            </div>
+
+            <!-- Multi-selection Summary & Batch Actions -->
+            <div id="multi-props" class="props" hidden>
+              <div class="prop-header">
+                <span id="multi-props-title" class="prop-type">Selection</span>
+              </div>
+              <div id="multi-props-breakdown" class="meta-row"></div>
+              <div class="quick-actions">
+                <button id="multi-rot-ccw" type="button" title="Rotate 90° CCW (R)">Rot +90°</button>
+                <button id="multi-rot-cw" type="button" title="Rotate 90° CW (Shift+R)">Rot −90°</button>
+                <button id="multi-flip" type="button" title="Flip side (F)">Flip</button>
+                <button id="multi-duplicate" type="button" title="Duplicate (Ctrl+D)">Duplicate</button>
+                <button id="multi-delete" type="button" class="danger-hover" title="Delete (Del)">Delete</button>
+              </div>
+              <button id="multi-change-fp" type="button" class="full-btn" hidden>Change footprints…</button>
+            </div>
+          </div>
+
+          <!-- Routing & Grid Card -->
+          <div id="route-panel" class="panel-card route-panel" hidden>
+            <div class="card-head">
+              <h2>Routing &amp; Grid</h2>
+            </div>
+            <div class="compact-form">
+              <label>Grid <select id="grid" title="Snap grid"></select></label>
+              <label>Layer <select id="route-layer" title="Active copper layer (+/- or PgUp/PgDn)"></select></label>
+              <label>Width <select id="route-width" title="Track width (W / Shift+W)"></select></label>
+              <label>Via <select id="route-via" title="Via size"></select></label>
+              <label>Mode
+                <select id="route-mode" title="How the router treats obstacles">
+                  <option value="walkaround">Walk around</option>
+                  <option value="shove">Shove</option>
+                  <option value="highlight">Highlight collisions</option>
                 </select>
               </label>
-              <label>Relief gap <input name="thermalGap" type="number" min="0" step="0.01" title="mm" /></label>
-              <label>Spoke width <input name="thermalSpokeWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
-              <label>Fill
-                <select name="fillMode">
-                  <option value="solid">Solid</option>
-                  <option value="hatch">Hatched</option>
-                </select>
-              </label>
-              <label>Name <input name="name" type="text" spellcheck="false" /></label>
-            </form>
+            </div>
+            <div id="route-status" class="card-note"></div>
           </div>
-          <div id="track-props" class="props" hidden>
-            <h2>Track / via</h2>
-            <div id="track-props-type" class="collab-line"></div>
-            <label id="prop-width-row">Width <input id="prop-width" type="number" min="0.01" step="0.01" title="mm" /></label>
-            <label id="prop-diameter-row">Diameter <input id="prop-diameter" type="number" min="0.01" step="0.01" title="mm" /></label>
-            <label id="prop-drill-row">Drill <input id="prop-drill" type="number" min="0.01" step="0.01" title="mm" /></label>
+
+          <!-- Zones Card -->
+          <div id="zone-panel" class="panel-card route-panel">
+            <div class="card-head">
+              <h2>Copper Zones</h2>
+            </div>
+            <div class="zone-buttons">
+              <button id="zone-fill" type="button" title="Fill all zones (B)">Fill all</button>
+              <button id="zone-unfill" type="button" title="Unfill all zones (Ctrl+B)">Unfill</button>
+              <button id="zone-fill-server" type="button" title="Fill all zones on the server">Server fill</button>
+            </div>
+            <div id="zone-job" class="card-note"></div>
+            <div id="zone-status" class="card-note"></div>
+            <details id="zone-form-wrap" class="zone-details">
+              <summary id="zone-title">Zone settings</summary>
+              <form id="zone-form" class="zone-form compact-form">
+                <label>Net <select name="net"></select></label>
+                <label>Layer <select name="layer"></select></label>
+                <label>Priority <input name="priority" type="number" min="0" step="1" /></label>
+                <label>Clearance <input name="clearance" type="number" min="0" step="0.01" title="mm" /></label>
+                <label>Min width <input name="minWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
+                <label>Pads
+                  <select name="padConnection">
+                    <option value="thermal">Thermal reliefs</option>
+                    <option value="solid">Solid</option>
+                    <option value="pth">Thermal for PTH</option>
+                    <option value="none">None</option>
+                    <option value="inherited">Inherited</option>
+                  </select>
+                </label>
+                <label>Relief gap <input name="thermalGap" type="number" min="0" step="0.01" title="mm" /></label>
+                <label>Spoke width <input name="thermalSpokeWidth" type="number" min="0.001" step="0.01" title="mm" /></label>
+                <label>Fill
+                  <select name="fillMode">
+                    <option value="solid">Solid</option>
+                    <option value="hatch">Hatched</option>
+                  </select>
+                </label>
+                <label>Name <input name="name" type="text" spellcheck="false" /></label>
+              </form>
+            </details>
           </div>
-          <h2>DRC (server job)</h2>
-          <div id="drc-summary" class="collab-line">Not run yet</div>
         </section>
-        <div id="layers" aria-label="Layers"></div>
       </aside>
+
       <section class="stage" id="stage">
         <div class="placeholder" id="placeholder">Open or drop a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) to view it.</div>
       </section>
+
+      <aside class="right-dock" id="right-dock" aria-label="Layers and Selection">
+        <div class="dock-section layers-section">
+          <div class="dock-head">
+            <h2>Layers</h2>
+            <div class="layer-presets" role="group" aria-label="Layer visibility presets">
+              <button id="layers-all" type="button" title="Show all layers">All</button>
+              <button id="layers-front" type="button" title="Focus Front layers">Front</button>
+              <button id="layers-back" type="button" title="Focus Back layers">Back</button>
+            </div>
+          </div>
+          <div id="layers" class="layers-list" aria-label="Layers"></div>
+        </div>
+
+        <div id="selection-panel" class="dock-section selection-panel" hidden>
+          <div class="dock-head">
+            <h2 id="selection-filter-title">Selection Filter</h2>
+          </div>
+          <div id="selection-filter" class="chips" role="group" aria-labelledby="selection-filter-title"></div>
+          <div class="dock-subhead" id="drag-action-title">Left drag</div>
+          <div id="drag-action" class="segmented" role="radiogroup" aria-labelledby="drag-action-title"></div>
+        </div>
+      </aside>
     </main>
+
     <footer class="statusbar">
-      <span id="cursor"></span>
-      <span id="pick"></span>
-      <span id="renderer-status"></span>
-      <span id="frame"></span>
+      <span id="cursor" class="cursor-readout mono"></span>
+      <span id="pick" class="pick-readout"></span>
+      <span id="status" class="status">Starting KiCad…</span>
+      <span id="tool-hints" class="tool-hints"></span>
     </footer>
+
+    <!-- Add Footprint Dialog -->
     <dialog id="fp-chooser" class="fp-chooser">
       <form method="dialog">
-        <div class="fp-head">
-          <input id="fp-search" type="search" placeholder="Search footprints: name, description, keywords (e.g. 0603 resistor)" spellcheck="false" autocomplete="off" />
+        <div class="dialog-head">
+          <h3>Add Footprint</h3>
           <span id="fp-count" class="fp-count"></span>
+        </div>
+        <div class="fp-head">
+          <input id="fp-search" type="search" placeholder="Search footprints: name, description, keywords (e.g. 0402 resistor)" spellcheck="false" autocomplete="off" />
         </div>
         <div class="fp-body">
           <select id="fp-results" size="16" aria-label="Footprints"></select>
@@ -151,16 +426,53 @@
         <div class="fp-foot">
           <span id="fp-license" class="fp-license"></span>
           <button value="cancel" type="submit">Cancel</button>
-          <button id="fp-place" value="place" type="submit">Place</button>
+          <button id="fp-place" class="primary-btn" value="place" type="submit">Place</button>
         </div>
       </form>
     </dialog>
+
+    <!-- Change Footprint Dialog -->
+    <dialog id="fp-exchange-dialog" class="fp-chooser">
+      <form method="dialog">
+        <div class="dialog-head">
+          <h3 id="fpx-title">Change Footprint</h3>
+          <span id="fpx-count" class="fp-count"></span>
+        </div>
+        <div class="fpx-controls">
+          <label class="fpx-scope-label">
+            <span>Apply to</span>
+            <select id="fpx-scope"></select>
+          </label>
+          <input id="fpx-search" type="search" placeholder="Search replacement footprint (e.g. 0201 resistor, SOIC-8)" spellcheck="false" autocomplete="off" />
+        </div>
+        <div class="fp-body">
+          <select id="fpx-results" size="14" aria-label="Replacement footprints"></select>
+          <div class="fp-side">
+            <canvas id="fpx-preview" width="320" height="240"></canvas>
+            <div id="fpx-info" class="fp-info"></div>
+          </div>
+        </div>
+        <div class="fpx-options">
+          <label><input id="fpx-keep-text" type="checkbox" checked /> Keep existing Reference/Value text layers, sizes &amp; positions</label>
+          <label><input id="fpx-match-pads" type="checkbox" checked /> Match pad positions when origin shifts</label>
+        </div>
+        <div class="fp-foot">
+          <span class="fp-license">Applied as one undoable step for all collaborators</span>
+          <button value="cancel" type="submit">Cancel</button>
+          <button id="fpx-apply" class="primary-btn" value="apply" type="submit" disabled>Change Footprint</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="name-dialog" class="name-dialog">
       <form method="dialog">
-        <label>Your name, shown to the others on this board
-          <input id="name-input" type="text" required maxlength="40" autocomplete="nickname" spellcheck="false" />
+        <h3>Join Board Session</h3>
+        <label>Your name (visible to collaborators)
+          <input id="name-input" type="text" required maxlength="40" autocomplete="nickname" spellcheck="false" placeholder="e.g. Cameron" />
         </label>
-        <button type="submit">Join</button>
+        <div class="dialog-actions">
+          <button class="primary-btn" type="submit">Join Session</button>
+        </div>
       </form>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

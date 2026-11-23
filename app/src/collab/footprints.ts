@@ -116,6 +116,7 @@ export class PlaceTool implements ToolHandler {
     private readonly snap: (p: Point) => Point,
     private readonly done: (kiid: string | null, message: string) => void,
     private readonly redraw: () => void,
+    private readonly onContextMenu?: (world: Point, css: Point, e: PointerEvent) => void,
   ) {}
 
   start(lib: string, name: string, preview: FootprintPreview) {
@@ -141,6 +142,10 @@ export class PlaceTool implements ToolHandler {
 
   click(world: Point, _css: Point, e: PointerEvent) {
     void this.placeAt(this.snap(world), modsOf(e));
+  }
+
+  contextMenu(world: Point, css: Point, e: PointerEvent) {
+    this.onContextMenu?.(world, css, e);
   }
 
   async placeAt(p: Point, _mods = 0) {
