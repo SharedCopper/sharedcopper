@@ -42,18 +42,31 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 - `/`: the board list. Upload a `.kicad_pcb` (with its `.kicad_pro`, for the design rules).
   The server loads it in the core first and refuses files KiCad can't read.
 - `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
-  once. Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server; route
+  once. Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
+  takes what pcbnew would take (a pad, a footprint's text, or the footprint; empty space clears),
+  Shift+click adds, Ctrl+Shift+click removes, Ctrl+click toggles (Cmd for Ctrl on a Mac); where
+  items overlap so that KiCad can't tell, or on a long press (½ s), or Alt+click (not on Windows,
+  as in KiCad), a menu lists them (pointer or 1–9, A selects all, M shows more, Esc cancels). A
+  left drag from empty space draws a box: left to right takes what is inside, right to left what it
+  touches (Shift adds, Ctrl+Shift removes). With the left drag set to "Drag selected" (pcbnew's
+  default; the Selection panel offers Select / Drag selected / Drag any), drag what is selected to
+  move it; a drag elsewhere draws a box. The Selection filter chips are pcbnew's (right click a chip
+  for "Only …"; a click the filter took everything from flashes the chips that took it). Esc clears
+  the selection, then the net highlight (` highlights the net under the pointer); a double click
+  shows the properties. R, F, Delete, Ctrl+C and Ctrl+D act on what pcbnew's edit tools take (a
+  pad's footprint; with nothing selected, the item under the pointer); locked items don't move.
+  Tools: select, drag-move, delete, Reference/Value, per-user undo, DRC on the server; route
   (X) with KiCad's router: walk around / shove / highlight collisions, V via, / posture, W width,
   +/- or PgUp/PgDn layer, Backspace last segment, Esc cancel, double click or End to finish; dragging
-  a track or via in the select tool drags it with the router (45°). The routing panel sets the
+  selected tracks or a via in the select tool drags them with the router (45°). The routing panel sets the
   active layer, width, via size, mode and grid, and shows the unrouted count. Zone (Z): click the
   corners (/ 45° or free, Backspace, double click or the first corner closes); the zone panel holds
   the settings (applied at once to a selected zone, whose corners drag in the select tool); Fill all
   (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone). Footprint… (A): search
   KiCad's official libraries, preview, Place (R rotates, F back side, click places); a selected
   footprint's "Update from library" in the properties panel. Basics: R / Shift+R rotate, F flip,
-  a left drag from empty space selects with a box (pan with the middle or right button, or the
-  wheel), Ctrl+C / Ctrl+V / Ctrl+D copy, paste and duplicate (KiCad's clipboard format), the grid
+  pan with the middle or right button, or the wheel, Ctrl+C / Ctrl+V / Ctrl+D copy, paste and
+  duplicate (KiCad's clipboard format), the grid
   select sets the snap grid, the track panel sets a track's width or a via's diameter and drill.
   The toolbar's renderer select switches between KiCad's software canvas (Cairo, the default) and
   its GPU canvas on WebGPU, per browser; WebGPU falls back to Cairo where the browser has none.

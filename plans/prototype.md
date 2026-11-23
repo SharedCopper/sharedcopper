@@ -390,7 +390,7 @@ Findings (M4):
   on the canvas); a drag that starts off the canvas selects page text (`user-select: none` on the
   stage now); focus left in a panel `<select>` swallows shortcuts (the page ignores keys there).
 
-### M5: KiCad-parity selection  — started 2026-11-22 ~3:40 PM PST (23:40Z)
+### M5: KiCad-parity selection  — built and tested 2026-11-22 ~8:50 PM PST (04:50Z); merge and deploy pending
 Trigger: the user tried placing on the XB2 head board (https://sharedcopper.tomsawyerlabs.com/b/73fe6ae7a7)
 and said: "SharedCopper needs some fixes before we can use it. It's very clunkly. Selects don't work
 like they did in KiCad..." Placement in the ESP-XB2 thread
@@ -399,10 +399,70 @@ is paused until this lands, and that thread wants a ping when it's ready.
 Approach (same as the router in M4): use KiCad's own selection logic in the core (`PCB_SELECTION_TOOL`
 heuristics, `GENERAL_COLLECTOR`, the selection filter) instead of the TS hit-test heuristics in
 `app/src/collab/tools.ts`.
-1. [ ] Click / Shift / Ctrl modifiers, box select (L→R inside, R→L crossing), selection filter,
-       cycling/disambiguation of overlapping items: matched to KiCad 10.0.8, tested on the XB2 board.
-2. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
-3. [ ] Deploy (ops pin bump or Renovate), then tell the ESP-XB2 thread.
+Worktree: `.claude/worktrees/agent-a8fa372e97f928bb1` (branch `worktree-agent-a8fa372e97f928bb1`),
+sentinel checkout `~/build/KiCadWeb-4988b3cc` (seeded with `.cache/` and the oracle install from the
+M4 checkout `…-89b3d45e`, then built cold: deps ~4 min, KiCad ~4 min, native harness ~10 min).
+
+**Decisions (2026-11-22, Claude, from the source at the pinned commit and the 10.0.8 tag):**
+- KiCad's own `PCB_SELECTION_TOOL` is registered (not a subclass: `TOOL_MANAGER::GetTool<T>()` keys on
+  `typeid`, and `BOARD_COMMIT::Push` must find it to drop removed items from the selection) and driven
+  one UI event at a time, as the router is: `core-harness/src/selection.cpp` ports `Main()`'s branches
+  (click, drag start, box, Esc, double click, long press) call by call. KiCad patch 0029 makes the tool
+  run without an edit frame and exposes the pieces `Main()` uses (modifier latch, point select, the
+  clarification menu as a hook, the selection-filter flash as a hook).
+- Selection is held in the core tool (pcbnew's look: selected items hidden in the board and drawn in
+  the selection overlay group), mirrored to TypeScript as KIIDs. The hand-written `ViewerHitTest`,
+  `ListInBox` and `ViewerSetSelection` go.
+- Defaults are pcbnew's on a project without a `.kicad_prl`: all filter boxes on, locked items
+  selectable (`PCB_SELECTION_FILTER_OPTIONS()`, which `LoadProjectSettings` copies over the tool's own
+  constructor values); Ctrl-click toggles (`m_CtrlClickHighlight` false); left drag
+  `DRAG_SELECTED` (`input.mouse_left`); track drag 45°; no free pads; long press 500 ms; Alt skips the
+  heuristics except on Windows (`#ifndef __WINDOWS__`); Ctrl is Cmd on macOS.
+- Pinned master vs 10.0.8 (`git diff 10.0.8 4cf93977`): modifier handling, defaults and the filter
+  semantics are the same; master adds grid items, drill charts/maps, constraint badges and generator
+  children, none on the target boards. The filter panel lists 10.0.8's boxes (no "Grid Items").
+
+Steps:
+1. [x] Patches 0029 (frameless `PCB_SELECTION_TOOL`, `Main()`'s steps split out) and 0030 (links into
+       the headless core), core `selection.{h,cpp}` + `selection_script.{h,cpp}` (`core-harness select`),
+       Embind, worker, protocol; edits accept footprint fields/texts (drag, rotate, flip, delete)
+2. [x] App: select tool on the core tool (click, modifiers, long press, box, drag decision, Esc,
+       double click, actions through `RequestSelection` filters), clarification menu, filter panel
+3. [x] Tests (2026-11-22 ~8:50 PM PST (04:50Z)): `scripts/selection/smoke.sh` (75 scripted events on
+       XB2 head: native == wasm, expectations hold; 3201-step click grid on vme-wren: native == wasm),
+       `scripts/selection-test.sh` (S1–S13 green on XB2 head and vme-wren); M0 tables identical to M4's,
+       M1 app test 10/10, M2 test green (same final hash `643ddc747e0702e8`), layout test green + KiCad
+       10.0.8 round trip, router/zones/basics/collab smokes green. `deploy-test.sh` (image) not rerun.
+4. [x] Docs: `docs/build/m5-results.md`, deploy usage, build README, README, this plan
+   - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
+5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
+6. [ ] Deploy (ops pin bump or Renovate), then tell the ESP-XB2 thread.
+
+Findings (M5):
+- `TOOL_MANAGER::GetTool<T>()` keys on `typeid(*tool)`: a subclass of `PCB_SELECTION_TOOL` is invisible
+  to `BOARD_COMMIT::Push()` (which drops removed items from the selection) and the other tools, so the
+  core registers KiCad's class itself and drives it through public calls (patch 0029).
+- Linking `pcb_selection_tool.o` into the core failed: `undefined symbol: typeinfo for
+  PCB_BASE_EDIT_FRAME`, `PCB_BASE_EDIT_FRAME::HighlightSelectionFilter(...)`,
+  `DIALOG_FILTER_SELECTION::DIALOG_FILTER_SELECTION(PCB_BASE_FRAME*, ...)`, and through `Main()`
+  `constraint_edit_tool.o` (`typeinfo for PCB_EDIT_FRAME`, `PANEL_CONSTRAINTS::RefreshList`) and
+  `board_inspection_tool.o` (`PCB_EDIT_FRAME::SendCrossProbeNetName`): patch 0030 leaves those calls out
+  under `KICAD_WEB_CORE` (as `project_pcb.cpp` and `zone_filler.cpp` already do).
+- Nothing in the core may reach `TOOL_MANAGER::RunAction()` with a handler: handlers run in coroutines,
+  which the Emscripten libcontext refuses (patch 0008). The tool is registered without
+  `InitTools()`/`ResetTools()` (no transitions), and `RequestSelection()`'s hover pick calls
+  `selectCursor()` directly when there is no frame.
+- `SELECTION` keeps items in pointer order, so native and wasm listed multi-selections in different
+  orders (5 of 65 script steps differed, all ordering); the core reports KIIDs sorted.
+- `for( auto& [k, v] : filterJson( f ).items() )` iterates a destroyed temporary: natively
+  `[json.exception.type_error.302] type must be boolean, but is null`, in wasm silently an empty list
+  (the native replay caught it).
+- pcbnew facts that look like bugs but are KiCad's: the default left drag is `DRAG_SELECTED`
+  (`common_settings.cpp` `input.mouse_left`), so dragging an unselected footprint draws a box (the
+  M2/M4/deploy tests now click first); with "drag any", the move's `RequestSelection()` finds a
+  selection, so it is not a hover selection and stays selected after the move; on the XB2 head board
+  the Fab value fields of C3/C4/D4 overlap U2, so a click on U2's pad with pads filtered out offers them
+  in the clarification menu.
 
 ## Findings / gotchas
 
@@ -664,6 +724,8 @@ Errors hit and what fixed them (in order):
       kicad-cli re-save identical, peer latency median 6–8 ms / max ~100 ms
 - [x] M4 increment 1 routing (`ee29050`), 2 zones (`4a481be`), 3 footprints from libraries
       (`2a080bd`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
+- [x] M5 selection on KiCad's PCB_SELECTION_TOOL (patches 0029–0030, core, app, tests, docs);
+      branch pushed, merge and deploy pending
 
 ## Open questions for the user
 
@@ -698,5 +760,8 @@ Errors hit and what fixed them (in order):
 - Don't bundle KiCad's libraries into the wasm or the app: the server serves them per library.
 - Don't read WebGPU frames back after the task that drew them: the canvas texture is replaced.
 - Don't make WebGPU the default before it has been measured on hardware GPUs and other browsers.
+- Don't subclass a KiCad tool that other KiCad code looks up with `GetTool<T>()` (it keys on the exact
+  type): register KiCad's class and patch in public entry points (M5).
+- Don't put selection heuristics in TypeScript: ask the core's `PCB_SELECTION_TOOL` (selection.h).
 - Don't submit any patch upstream without the user writing the commit message and MR text
   (KiCad AGENTS.md policy; posting also needs the user's per-post approval).

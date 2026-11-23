@@ -18,7 +18,9 @@ which falls back to Cairo where the browser has no WebGPU. Layout tools (M4, in 
 with KiCad's own push-and-shove router and zones (KiCad's filler, fills shared as data), everyone
 sees routes and outlines as they are drawn; footprints from KiCad's official libraries (pinned
 release, fetched one library at a time)
-([results](docs/build/m4-results.md)). See:
+([results](docs/build/m4-results.md)). Selection is KiCad's own selection tool running in the
+browser's core: what a click, a box or a drag takes, the modifiers, the clarification menu and the
+selection filter behave as in pcbnew (M5, [results](docs/build/m5-results.md)). See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.

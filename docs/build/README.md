@@ -86,6 +86,16 @@ bash scripts/layout-test.sh            # server + two headless Chromium clients:
 bash scripts/router/fiber-spike.sh     # approach (a) measured: Emscripten fibers + Asyncify on the core
 ```
 
+Selection (M5, results: [m5-results.md](m5-results.md)):
+
+```bash
+bash scripts/selection/smoke.sh        # core-level: KiCad's selection tool, scripted events replayed by the
+                                       # native and the wasm harness (`core-harness select`): identical
+                                       # answers, pcbnew's expected ones; a click grid over vme-wren
+bash scripts/selection-test.sh         # server + two headless Chromium clients: clicks, modifiers, box,
+                                       # long press menu, filter chips, drag preference, phone width
+```
+
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked
 with a real KiCad 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
 
