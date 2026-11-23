@@ -138,6 +138,16 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
 9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
        track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
 
+### D2: local copy on noook  — running 2026-11-23
+User: "get this deployed to sentinel and locally" (UI overhaul `91804a4` + WebGPU default `ac4e963`).
+noook has no Docker, so `scripts/local/run.mjs` (`0e65429`) unpacks the published image's `/app` into
+`%LOCALAPPDATA%\SharedCopper` and runs the server on local Node: `http://localhost:9083/`, boards in
+`%LOCALAPPDATA%\SharedCopper\data`, logs `server.log`/`server.err.log` there. Started hidden at
+2026-11-23 3:54 PM PST (23:54Z) on `965066c`; doesn't survive logoff/reboot (no start-at-login task,
+not asked). Gotcha: Git Bash's GNU `tar` reads `C:\…` as a remote host (`gzip: stdin: unexpected end
+of file`), so the script uses Windows' `System32\tar.exe`. Sentinel moved to `965066c` the same minute
+(ops `f1d31158`, hand pin bump).
+
 ### D1: LAN deployment on sentinel  — live 2026-11-22
 Live at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's choice).
 `/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `3eac5a4`. The ops push
