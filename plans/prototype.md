@@ -447,6 +447,54 @@ Steps:
        "is working better".
 6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
        ESP-XB2 thread told.
+8. [~] Change Footprints on the live ESP-XB2 head board (user, 2026-11-22): 31 passives to 0201 (C1 to
+       0402) per `ESP-XB2/hardware/pcb/head/esp-xb2-head.bom.csv` at `1b632c9` (checked: agrees with the
+       list in `scripts/exchange/esp-xb2-head-0201.json`), through the normal collaboration path.
+       Worktree `.claude/worktrees/agent-a2a08a00e013bc6b0` (branch `worktree-agent-a2a08a00e013bc6b0`),
+       sentinel checkout `~/build/KiCadWeb-2b22dacf` (caches seeded from `…-4988b3cc`).
+       - [x] KiCad patch 0031: the Change/Update Footprints dialog's per-footprint step, match modes and
+             defaults split into `pcbnew/footprint_exchange.{h,cpp}` (loader passed in); the dialog calls
+             them; `PrepareLibraryFootprint()` split out of `LoadFootprintFromProject()`
+       - [x] core `EditExchangeFootprints` (explicit list or the dialog's match modes, options default to
+             pcbnew's, one commit, all or nothing), `FootprintInfo`; "Update from library" now runs the
+             same code; `core-harness exchange` (native/wasm); request API `edit.v1.ExchangeFootprints`,
+             `edit.v1.FootprintInfo`
+       - [x] Node CLI `scripts/exchange/exchange-footprints.ts` (the app's CollabSession and core Worker
+             hosted in Node by `node-core.ts`), checks, prints the new seq (`b12deb0`; core `7252b8a`)
+       - [x] tests (2026-11-23 ~12:20 AM PST (08:20Z)): `scripts/exchange-test.sh` green on the head test
+             copy and on a copy of the live board (X1 CLI = one op group of 31 modifies, Alice/Bob/server
+             byte-identical; X2 a change from a page undone in one step; X3 Update Footprint = no
+             change; KiCad 10.0.8 re-save of the download). Regressions: layout test R1–B5 green (F2 now
+             on the shared code) + KiCad 10.0.8 round trip, M2 collab test green (same hash
+             `643ddc747e0702e8`)
+       - [x] rehearsal on scratch copies of the live board (seq 260) in the **deployed image** `1cc3e85`
+             (`scripts/exchange/scratch-check.sh`): the server accepts the group as is, **no deploy
+             needed**; native harness == wasm (31/31 footprints apart from random UUIDs of unmatched
+             library items; board text differs only in those UUIDs and the known rect-corner order of
+             the protobuf path); compat 10.0 lossless before and after; KiCad 10.0.8 re-saves both
+       - [ ] **live apply waits on the user (question below):** pcbnew's default options contradict
+             "keep fields / reference" on this board
+       - Live board: seq **260**, not 3 (checked 2026-11-23 12:20 AM PST (08:20Z), nobody connected):
+         257 groups since seq 3: 48 footprints moved/rotated, 12 flipped (C10, C23, C26, C27, C3, C30,
+         C6, C7, C8, L1, R15, R16), 4 track segments; seq 260 moved C22.
+
+       **Question for the user:** with Change Footprints' defaults ("Update text layers / sizes / positions /
+       content" checked), pcbnew (and this op, same code) on the 31 parts moves each Reference from Fab to
+       Silkscreen (the generator's convention is Fab), clears the Description field ("Resistor",
+       "Unpolarized capacitor", "Inductor" -> "": the library footprints have none), and puts Reference
+       and Value at the library's offsets. DRC (KiCad 10.0.8, refilled): +18 silk_over_copper, +10
+       silk_overlap, +3 silk_edge_clearance, all from those references. Recommendation: apply with those four
+       "Update text ..." boxes unchecked (everything on the board kept; still pcbnew's code). Then DRC only
+       improves: clearance 3 -> 1 and solder_mask_bridge 2 -> 0 (R18 pad 2 vs U1 pads 13/15),
+       courtyards_overlap 10 -> 8 (C10|L3, R4|U2), silk_overlap 2 -> 0 (R5 ref vs R7); unconnected count
+       unchanged (two VBUS ratsnest pairs re-paired). Zone connections already follow the generator's rule
+       (`set_zone_connections` in ESP-XB2 `gen/pcb.py`: per footprint, small passives inherit = thermal):
+       every changed part is "inherited", C1 solid -> inherited. Command when answered:
+       `node scripts/exchange/exchange-footprints.ts --board https://sharedcopper.tomsawyerlabs.com/b/73fe6ae7a7
+       --core <build> --changes scripts/exchange/esp-xb2-head-0201.json --name "Claude (ESP-XB2 footprint swap)"
+       --expect-seq <seq> [--options '{"resetTextLayers":false,"resetTextEffects":false,"resetTextPositions":false,"resetTextContent":false}']`
+       (on sentinel in the Playwright image with `--network host`, as `scratch-check.sh` runs it; a
+       `--dry-run` against the live board at seq 260 gave the notes above and 0 problems).
 
 Findings (M5):
 - `TOOL_MANAGER::GetTool<T>()` keys on `typeid(*tool)`: a subclass of `PCB_SELECTION_TOOL` is invisible
@@ -473,6 +521,16 @@ Findings (M5):
   selection, so it is not a hover selection and stays selected after the move; on the XB2 head board
   the Fab value fields of C3/C4/D4 overlap U2, so a click on U2's pad with pads filtered out offers them
   in the clarification menu.
+- Change Footprints (item 8): `SELECTED` is a KiCad flag macro (`eda_item_flags.h`), so an enum value of
+  that name fails to compile (`footprint_exchange.h:69:5: error: expected identifier`): the match enum
+  uses `SELECTION`/`FPID`. pcbnew's `LoadFootprint` also runs `ApplyDefaultSettings` with the board's
+  footprint style flags (patch 0031 exposes it as `PrepareLibraryFootprint`); the old core update path
+  skipped it. Description and Datasheet are mandatory fields matched by id, so "Update text content"
+  replaces them with the library's (empty) values. Pads, fields and graphics KiCad cannot match get
+  random UUIDs, so native and wasm results compare only with those masked. A byte-for-byte board check
+  after an op on a never-edited rotated footprint fails on the known rect-corner order (ISSUES.md), so
+  the exchange test's undo/update steps prefer footprints at 0°. The app's modules run under Node's
+  type stripping except for extensionless imports (`./gpu`): `node-core.ts` adds a resolve hook.
 
 ## Findings / gotchas
 
@@ -736,6 +794,8 @@ Errors hit and what fixed them (in order):
       (`2a080bd`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
 - [x] M5 selection on KiCad's PCB_SELECTION_TOOL (patches 0029–0030, core, app, tests, docs);
       branch pushed, merge and deploy pending
+- [~] M5 item 8 Change Footprints: patch 0031, core op, request API, Node CLI, tests, rehearsal in the
+      deployed image (`7252b8a`, `b12deb0`); live apply waits on the user's option choice
 
 ## Open questions for the user
 
