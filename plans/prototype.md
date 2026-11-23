@@ -436,15 +436,40 @@ Steps:
 4. [x] Docs: `docs/build/m5-results.md`, deploy usage, build README, README, this plan
    - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
 5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
-7. [ ] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
-       stutters where it jumps large and small for a few frames". Cause (from the code): the worker
-       presents into the transferred canvas (Cairo `putImageData`, WebGPU present) on its own schedule,
-       while the UI drops the pending CSS zoom transform when the separate `Frame` message arrives. So
-       for a frame the new image shows with the old transform (double zoom), or the transform drops
-       before the image (old image unzoomed). Fix: present atomically on the UI thread (worker renders
-       into its own OffscreenCanvas, posts `transferToImageBitmap()` with the Frame event; the UI swaps
-       bitmap + transform in one task via `ImageBitmapRenderingContext`). User confirmed selection
-       "is working better".
+7. [x] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
+       stutters where it jumps large and small for a few frames". User confirmed selection "is working
+       better". Fixed 2026-11-22 11:13 PM PST (07:13Z), suites green by 2026-11-23 ~1 AM PST, on branch `worktree-agent-a6ae18f0d0620c305`
+       (`670fcf0` test, `a9f45a5` fix), sentinel checkout `~/build/KiCadWeb-623d4898` (seeded with
+       `build/` and `.cache/` from the M5 checkout; TS-only change, the core is M5's build).
+       - Cause, confirmed by the new test: the worker presented into the transferred canvas (Cairo
+         `putImageData`, WebGPU present) on its own schedule, the UI dropped the pending CSS transform
+         when the separate `Frame` message landed (WebGPU: only after `onSubmittedWorkDone`). Recorded
+         frames show both errors: a step too far in (new image, old transform) and a step back
+         (transform gone, old image).
+       - Second cause checked: several wheel events per frame are coalesced in the worker (one frame
+         per tick with the newest seq); frames never went backwards in seq in any run (the test checks
+         it). One real ordering hole existed only across a renderer switch (a delayed WebGPU frame
+         event after a Cairo one); gone, since no frame waits on the GPU now.
+       - Fix: worker draws into its own `OffscreenCanvas` (both renderers), `present()` posts
+         `transferToImageBitmap()` in the Frame event with seq + camera; UI shows it with
+         `ImageBitmapRenderingContext.transferFromImageBitmap` in the same task as the transform drop.
+         GPU time + error check moved to a `FrameGpu` event (not blocking the image). Also: camera ops
+         during Attach are held and applied to the new viewer; seq is page-wide; renderer switch keeps
+         the canvas; `setViewport()` resolves once its frame shows; HitTest uses css×dpr (the core's
+         camera already includes pending ops); canvas sized to the frame (1 image px per device px).
+       - Test `scripts/zoom-test.sh` (`app/test/zoom.mjs`): CDP screencast of composited frames, a 6-bit
+         marker carrying the requested zoom (DOM, same update as the transform), board bbox per frame vs
+         the marker's zoom, tolerance 4% (a step is 20%), settled calibration first. Bad frames before
+         → after: XB2 head Cairo 81/279 → 0/188, vme-wren Cairo 12/171 → 0/144, XB2 head WebGPU
+         48/82 → 0/98, vme-wren WebGPU 15/22 → 0/25 (max error 0.42–0.45 → ≤ 0.006). Outputs
+         `build/zoom/`, `build/zoom-before/` on sentinel.
+       - Frame times (vme-wren, `measureFrames`, same job, median): Cairo wall unchanged (fit pan 268 vs
+         268 ms, zoomed 17 vs 17); worker blit 0.5 → 2.5 ms (`transferToImageBitmap` of a 1380×948 2D
+         canvas, headless SwiftShader GL). WebGPU: frame reaches the UI without the GPU wait (fit pan
+         3 ms vs 17), GPU-done wall the same (17 vs 17, zoom 56 vs 58, fit 2051 vs 2021);
+         `transferToImageBitmap` 0.05 ms.
+       - Regression: all suites green, see Findings (M5) "zoom-stutter regression run".
+       - Left: merge and deploy (the user's); real-GPU frame times (M3 item 11).
 6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
        ESP-XB2 thread told.
 
@@ -473,6 +498,29 @@ Findings (M5):
   selection, so it is not a hover selection and stays selected after the move; on the XB2 head board
   the Fab value fields of C3/C4/D4 overlap U2, so a click on U2's pad with pads filtered out offers them
   in the clarification menu.
+- **Zoom-stutter regression run** (item 7, 2026-11-22/23, `~/build/KiCadWeb-623d4898`, outputs in
+  `build/suites/`): M1 viewer test 10/10 boards, layer comparisons identical before/after for Cairo
+  (median F.Cu 0.06%, B.Cu 0.04%, F.SilkS 0.58%, Edge.Cuts 3.47%) and WebGPU (0.00/0.01/0.36/3.71%,
+  vs Cairo 0.17/0.25/0.16/0.12%), so the Snapshot readback still reads the frame it drew; device loss
+  (`LOSE_GPU_AT=3`) falls back to Cairo and draws; M2 test green on Cairo and WebGPU (final hash
+  `643ddc747e0702e8`, kicad-cli re-save identical); layout test 22/22 + KiCad 10.0.8 round trip;
+  selection e2e green on both boards; selection smoke native == wasm (75 + 3201 steps); router, zones,
+  basics, collab smokes green; M0 corpus: verdicts as M5's, tinytapeout board outputs byte-identical
+  to M5's on all three sides.
+- Seeding a sentinel checkout by copying another one's `build/`: the native binaries' RUNPATH
+  (`build/native/...`) and `build/fonts/fonts.conf` keep the source checkout's absolute paths, which
+  the containers don't mount (only `$ROOT`). Symptoms: native harness `rc=127` (`libkigal.so.10.99.0:
+  cannot open shared object file`), and the oracle without the pinned fonts (tinytapeout `oracle=677/1`
+  instead of 669/1, `DIFF:shape8`). Workaround: `DOCKER_EXTRA_ARGS="-v <src>/build/native:...:ro -v
+  <src>/build/fonts:...:ro"`. A rebuild in the new checkout would be the clean fix.
+- `scripts/compare/summarize.py` takes ~15 min after the corpus runs (difflib on vme-wren); not hung.
+- `LOSE_GPU_AT` is read by `run.mjs` inside the container: pass it with `DOCKER_EXTRA_ARGS="-e
+  LOSE_GPU_AT=3"`; a plain env var never reaches it (the run then silently tests no loss). After a loss
+  WebGPU is not retried, so every later board in the same page reports the fallback (expected).
+- Old app, WebGPU: in the zoom calibration a settled single step could stay a step too far in (new
+  image under the old transform with no later composited frame), so the old stutter could also stick.
+- Headless timing: Cairo's `transferToImageBitmap` costs ~2 ms per 1380×948 frame on SwiftShader GL
+  (vs 0.5 ms `putImageData` alone); WebGPU's 0.05 ms. Real-GPU numbers still to be measured (M3 item 11).
 
 ## Findings / gotchas
 
