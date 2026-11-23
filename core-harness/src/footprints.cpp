@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * KiCadWeb footprints from libraries (see footprints.h). Placement follows pcbnew's
- * BOARD_EDITOR_CONTROL::PlaceFootprint, updates DIALOG_EXCHANGE_FOOTPRINTS in update mode
- * (BOARD::ExchangeFootprint with the dialog's defaults). Derived from KiCad sources (Copyright The
+ * BOARD_EDITOR_CONTROL::PlaceFootprint; changes and updates run the code of pcbnew's Change
+ * Footprints / Update Footprints dialogs (footprint_exchange.h, KiCad patch 0031) with the library
+ * loaded as PCB_BASE_FRAME::LoadFootprint loads it. Derived from KiCad sources (Copyright The
  * KiCad Developers, GPL-3.0-or-later).
  */
 
@@ -15,8 +16,13 @@
 #include <board.h>
 #include <board_commit.h>
 #include <footprint.h>
+#include <footprint_exchange.h>
 #include <lib_id.h>
+#include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
+#include <pcb_field.h>
+#include <pcb_text.h>
+#include <zones.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcbnew_settings.h>
 #include <geometry/shape_poly_set.h>
@@ -26,7 +32,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <map>
 #include <memory>
+#include <ranges>
 
 using json = nlohmann::json;
 
@@ -235,55 +243,425 @@ std::string KICADWEB::EditAddFootprint( int aBoard, const std::string& aLibDir, 
 }
 
 
-std::string KICADWEB::EditUpdateFootprint( int aBoard, const std::string& aKiid, const std::string& aLibDir )
+namespace
 {
-    BOARD*      board = GetBoard( aBoard );
-    BOARD_ITEM* item = board ? board->ResolveItem( KIID( wxString::FromUTF8( aKiid ) ), true ) : nullptr;
 
-    if( !item || item->Type() != PCB_FOOTPRINT_T )
-        return errorJson( "no footprint " + aKiid ).dump();
+const char* zoneConnectionName( ZONE_CONNECTION aConnection )
+{
+    switch( aConnection )
+    {
+    case ZONE_CONNECTION::INHERITED:   return "inherited";
+    case ZONE_CONNECTION::NONE:        return "none";
+    case ZONE_CONNECTION::THERMAL:     return "thermal";
+    case ZONE_CONNECTION::FULL:        return "solid";
+    case ZONE_CONNECTION::THT_THERMAL: return "thermal_pth";
+    }
 
-    FOOTPRINT*  existing = static_cast<FOOTPRINT*>( item );
-    std::string err;
+    return "?";
+}
 
-    std::unique_ptr<FOOTPRINT> fresh =
-            loadFootprint( aLibDir, utf8( existing->GetFPID().GetLibItemName() ), &err );
 
-    if( !fresh )
-        return errorJson( err ).dump();
+const char* severityName( SEVERITY aSeverity )
+{
+    switch( aSeverity )
+    {
+    case RPT_SEVERITY_ERROR:   return "error";
+    case RPT_SEVERITY_WARNING: return "warning";
+    case RPT_SEVERITY_INFO:    return "info";
+    case RPT_SEVERITY_ACTION:  return "action";
+    default:                   return "other";
+    }
+}
 
-    fresh->SetFPID( existing->GetFPID() );
-    fresh->SetParent( board );
+
+json optionalJson( const std::optional<int>& aValue )
+{
+    return aValue ? json( *aValue ) : json( nullptr );
+}
+
+
+json optionalJson( const std::optional<double>& aValue )
+{
+    return aValue ? json( *aValue ) : json( nullptr );
+}
+
+
+json textJson( const BOARD& aBoard, const PCB_TEXT& aText )
+{
+    VECTOR2I rel = aText.GetFPRelativePosition();
+    json     j;
+    j["text"] = utf8( aText.GetText() );
+    j["layer"] = utf8( aBoard.GetLayerName( aText.GetLayer() ) );
+    j["visible"] = aText.IsVisible();
+    j["x"] = rel.x;
+    j["y"] = rel.y;
+    j["angle"] = aText.GetTextAngle().AsDegrees();
+    j["size"] = { aText.GetTextSize().x, aText.GetTextSize().y };
+    j["thickness"] = aText.GetTextThickness();
+    j["mirrored"] = aText.IsMirrored();
+    j["keepUpright"] = aText.IsKeepUpright();
+    j["uuid"] = utf8( aText.m_Uuid.AsString() );
+    return j;
+}
+
+
+json footprintJson( const BOARD& aBoard, const FOOTPRINT& aFp )
+{
+    json j;
+    j["kiid"] = utf8( aFp.m_Uuid.AsString() );
+    j["libId"] = utf8( aFp.GetFPID().Format().wx_str() );
+    j["ref"] = utf8( aFp.GetReference() );
+    j["value"] = utf8( aFp.GetValue() );
+    j["x"] = aFp.GetPosition().x;
+    j["y"] = aFp.GetPosition().y;
+    j["orientation"] = aFp.GetOrientation().AsDegrees();
+    j["layer"] = utf8( aBoard.GetLayerName( aFp.GetLayer() ) );
+    j["locked"] = aFp.IsLocked();
+    j["attributes"] = aFp.GetAttributes();
+    j["zoneConnection"] = zoneConnectionName( aFp.GetLocalZoneConnection() );
+    j["clearance"] = optionalJson( aFp.GetLocalClearance() );
+    j["solderMaskMargin"] = optionalJson( aFp.GetLocalSolderMaskMargin() );
+    j["solderPasteMargin"] = optionalJson( aFp.GetLocalSolderPasteMargin() );
+    j["solderPasteRatio"] = optionalJson( aFp.GetLocalSolderPasteMarginRatio() );
+    j["path"] = utf8( aFp.GetPath().AsString() );
+    j["models"] = json::array();
+
+    for( const FP_3DMODEL& model : aFp.Models() )
+        j["models"].push_back( utf8( model.m_Filename ) );
+
+    j["pads"] = json::array();
+
+    for( const PAD* pad : aFp.Pads() )
+    {
+        json p;
+        p["number"] = utf8( pad->GetNumber() );
+        p["uuid"] = utf8( pad->m_Uuid.AsString() );
+        p["net"] = utf8( pad->GetNetname() );
+        p["x"] = pad->GetPosition().x;
+        p["y"] = pad->GetPosition().y;
+        p["copper"] = pad->IsOnCopperLayer();
+        p["zoneConnection"] = zoneConnectionName( pad->GetLocalZoneConnection() );
+        p["clearance"] = optionalJson( pad->GetLocalClearance() );
+        j["pads"].push_back( p );
+    }
+
+    j["fields"] = json::array();
+
+    for( const PCB_FIELD* field : aFp.GetFields() )
+    {
+        json f = textJson( aBoard, *field );
+        f["name"] = utf8( field->GetName() );
+        j["fields"].push_back( f );
+    }
+
+    j["texts"] = json::array();
+
+    for( const BOARD_ITEM* item : aFp.GraphicalItems() )
+    {
+        if( item->Type() == PCB_TEXT_T )
+            j["texts"].push_back( textJson( aBoard, *static_cast<const PCB_TEXT*>( item ) ) );
+    }
+
+    return j;
+}
+
+
+/// The request's options over KiCad's dialog defaults for the mode.
+FOOTPRINT_EXCHANGE_OPTIONS exchangeOptions( bool aUpdateMode, const json& aOverrides )
+{
+    FOOTPRINT_EXCHANGE_OPTIONS opts = FOOTPRINT_EXCHANGE_OPTIONS::Defaults( aUpdateMode );
+
+    if( !aOverrides.is_object() )
+        return opts;
+
+    auto take = [&]( const char* aName, bool& aField )
+    {
+        if( aOverrides.contains( aName ) && aOverrides[aName].is_boolean() )
+            aField = aOverrides[aName].get<bool>();
+    };
+
+    take( "matchPadPositions", opts.matchPadPositions );
+    take( "removeExtraTexts", opts.removeExtraTexts );
+    take( "resetTextLayers", opts.resetTextLayers );
+    take( "resetTextEffects", opts.resetTextEffects );
+    take( "resetTextPositions", opts.resetTextPositions );
+    take( "resetTextContent", opts.resetTextContent );
+    take( "resetFabricationAttrs", opts.resetFabricationAttrs );
+    take( "resetClearanceOverrides", opts.resetClearanceOverrides );
+    take( "reset3DModels", opts.reset3DModels );
+    take( "resetTransform", opts.resetTransform );
+    return opts;
+}
+
+
+json optionsJson( const FOOTPRINT_EXCHANGE_OPTIONS& aOpts )
+{
+    return { { "matchPadPositions", aOpts.matchPadPositions },
+             { "removeExtraTexts", aOpts.removeExtraTexts },
+             { "resetTextLayers", aOpts.resetTextLayers },
+             { "resetTextEffects", aOpts.resetTextEffects },
+             { "resetTextPositions", aOpts.resetTextPositions },
+             { "resetTextContent", aOpts.resetTextContent },
+             { "resetFabricationAttrs", aOpts.resetFabricationAttrs },
+             { "resetClearanceOverrides", aOpts.resetClearanceOverrides },
+             { "reset3DModels", aOpts.reset3DModels },
+             { "resetTransform", aOpts.resetTransform } };
+}
+
+
+std::optional<FOOTPRINT_EXCHANGE_MATCH> matchModeFrom( const std::string& aBy )
+{
+    if( aBy == "all" )
+        return FOOTPRINT_EXCHANGE_MATCH::ALL;
+    if( aBy == "selected" )
+        return FOOTPRINT_EXCHANGE_MATCH::SELECTION;
+    if( aBy == "reference" )
+        return FOOTPRINT_EXCHANGE_MATCH::REFERENCE;
+    if( aBy == "value" )
+        return FOOTPRINT_EXCHANGE_MATCH::VALUE;
+    if( aBy == "libId" )
+        return FOOTPRINT_EXCHANGE_MATCH::FPID;
+    return std::nullopt;
+}
+
+} // namespace
+
+
+std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLibRoot, const std::string& aRequestJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    json req = json::parse( aRequestJson, nullptr, false );
+
+    if( !req.is_object() )
+        return errorJson( "the request is not a JSON object" ).dump();
+
+    std::string mode = req.value( "mode", "change" );
+
+    if( mode != "change" && mode != "update" )
+        return errorJson( "mode must be change or update" ).dump();
+
+    bool                       updateMode = mode == "update";
+    FOOTPRINT_EXCHANGE_OPTIONS opts = exchangeOptions( updateMode, req.value( "options", json::object() ) );
+
+    // Which footprint goes to which library footprint: an explicit list ({ref | kiid, libId}),
+    // or one of the dialog's match modes with one library id
+    std::map<FOOTPRINT*, LIB_ID> targets;
+
+    auto parseId = [&]( const std::string& aText, LIB_ID* aId ) -> bool
+    {
+        return aId->Parse( wxString::FromUTF8( aText ) ) < 0 && aId->IsValid();
+    };
+
+    if( req.contains( "exchanges" ) )
+    {
+        if( !req["exchanges"].is_array() || req["exchanges"].empty() )
+            return errorJson( "exchanges must be a non-empty array" ).dump();
+
+        for( const json& e : req["exchanges"] )
+        {
+            FOOTPRINT*  fp = nullptr;
+            std::string who;
+
+            if( e.contains( "kiid" ) && e["kiid"].is_string() )
+            {
+                who = e["kiid"].get<std::string>();
+                BOARD_ITEM* item = board->ResolveItem( KIID( wxString::FromUTF8( who ) ), true );
+                fp = item && item->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( item ) : nullptr;
+            }
+            else if( e.contains( "ref" ) && e["ref"].is_string() )
+            {
+                who = e["ref"].get<std::string>();
+                int count = 0;
+
+                for( FOOTPRINT* candidate : board->Footprints() )
+                {
+                    if( utf8( candidate->GetReference() ) == who )
+                    {
+                        fp = candidate;
+                        count++;
+                    }
+                }
+
+                if( count > 1 )
+                    return errorJson( "more than one footprint is " + who ).dump();
+            }
+            else
+            {
+                return errorJson( "each exchange needs a ref or a kiid" ).dump();
+            }
+
+            if( !fp )
+                return errorJson( "no footprint " + who ).dump();
+
+            if( targets.count( fp ) )
+                return errorJson( who + " is listed twice" ).dump();
+
+            LIB_ID id = fp->GetFPID();
+
+            if( !updateMode && ( !e.contains( "libId" ) || !e["libId"].is_string()
+                                 || !parseId( e["libId"].get<std::string>(), &id ) ) )
+            {
+                return errorJson( "exchange of " + who + " needs a valid libId" ).dump();
+            }
+
+            targets[fp] = id;
+        }
+    }
+    else if( req.contains( "match" ) && req["match"].is_object() )
+    {
+        const json& m = req["match"];
+        std::optional<FOOTPRINT_EXCHANGE_MATCH> by = matchModeFrom( m.value( "by", "" ) );
+
+        if( !by )
+            return errorJson( "match.by must be all, selected, reference, value or libId" ).dump();
+
+        // "All footprints" is a mode of the update dialog only
+        if( !updateMode && *by == FOOTPRINT_EXCHANGE_MATCH::ALL )
+            return errorJson( "the change dialog has no match-all mode" ).dump();
+
+        LIB_ID newId;
+
+        if( !updateMode && !parseId( req.value( "libId", "" ), &newId ) )
+            return errorJson( "change needs a valid libId" ).dump();
+
+        FOOTPRINT*  current = nullptr;
+        std::string currentKiid = m.value( "current", "" );
+
+        if( !currentKiid.empty() )
+        {
+            BOARD_ITEM* item = board->ResolveItem( KIID( wxString::FromUTF8( currentKiid ) ), true );
+            current = item && item->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( item ) : nullptr;
+        }
+
+        wxString spec = wxString::FromUTF8( m.value( "spec", "" ) );
+
+        for( FOOTPRINT* fp : board->Footprints() )
+        {
+            if( FootprintExchangeMatches( fp, *by, spec, current ) )
+                targets[fp] = updateMode ? fp->GetFPID() : newId;
+        }
+    }
+    else
+    {
+        return errorJson( "the request needs exchanges or match" ).dump();
+    }
+
+    // As PCB_BASE_FRAME::LoadFootprint: the library footprint as the library adapter loads it
+    // (new UUIDs, the library's nickname, no nets), made ready for this board
+    std::string loadError;
+
+    auto loader = [&]( const LIB_ID& aId ) -> FOOTPRINT*
+    {
+        std::string dir = aLibRoot + "/" + utf8( aId.GetLibNickname() ) + ".pretty";
+        std::unique_ptr<FOOTPRINT> fp = loadFootprint( dir, utf8( aId.GetLibItemName() ), &loadError );
+
+        if( !fp )
+            return nullptr;
+
+        LIB_ID id = fp->GetFPID();
+        id.SetLibNickname( aId.GetLibNickname() );
+        fp->SetFPID( id );
+        fp->SetParent( nullptr );
+        fp->SetParentGroup( nullptr );
+        fp->ClearAllNets();
+        PrepareLibraryFootprint( board, fp.get() );
+        return fp.release();
+    };
+
+    // Every library footprint must exist before anything changes (the dialog would skip a missing
+    // one and change the rest; a request is all or nothing)
+    for( const auto& [fp, id] : targets )
+    {
+        std::unique_ptr<FOOTPRINT> probe( loader( id ) );
+
+        if( !probe )
+        {
+            return errorJson( "library footprint " + utf8( id.Format().wx_str() ) + " not found for "
+                              + utf8( fp->GetReference() ) + ( loadError.empty() ? "" : ": " + loadError ) )
+                    .dump();
+        }
+    }
 
     FLIP_DIRECTION dir = FLIP_DIRECTION::LEFT_RIGHT;
 
     if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( GetToolManager( aBoard )->GetSettings() ) )
         dir = cfg->m_FlipDirection;
 
-    bool updated = false, shifted = false;
+    json results = json::array();
+    std::vector<FOOTPRINT*> exchanged;
+
     json r = pushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
-                // DIALOG_EXCHANGE_FOOTPRINTS's defaults in update mode
-                board->ExchangeFootprint( existing, fresh.release(), c, dir,
-                                          true,  // match pad positions
-                                          false, // delete extra texts
-                                          false, // reset text layers
-                                          false, // reset text effects
-                                          false, // reset text positions
-                                          false, // reset text content
-                                          false, // reset fabrication attributes
-                                          true,  // reset clearance overrides
-                                          true,  // reset 3D models
-                                          false, // reset transform
-                                          &updated, &shifted );
-            },
-            wxS( "Update Footprint" ) );
+                // The dialog's order: from the last footprint on the board to the first
+                for( FOOTPRINT* fp : std::ranges::reverse_view( board->Footprints() ) )
+                {
+                    auto it = targets.find( fp );
 
-    r["updated"] = updated;
-    r["shifted"] = shifted;
+                    if( it == targets.end() )
+                        continue;
+
+                    json                      before = footprintJson( *board, *fp );
+                    FOOTPRINT_EXCHANGE_RESULT res = ExchangeFootprintFromLibrary(
+                            board, fp, it->second, updateMode, opts, dir, loader, c );
+
+                    json j;
+                    j["ref"] = before["ref"];
+                    j["kiid"] = before["kiid"];
+                    j["from"] = before["libId"];
+                    j["to"] = utf8( it->second.Format().wx_str() );
+                    j["message"] = utf8( res.message );
+                    j["severity"] = severityName( res.severity );
+                    j["updated"] = res.updated;
+                    j["shifted"] = res.shifted;
+                    j["padChanges"] = { { "moved", res.padChanges.moved },
+                                        { "added", res.padChanges.added },
+                                        { "removed", res.padChanges.removed } };
+                    j["before"] = before;
+                    results.push_back( j );
+                    exchanged.push_back( res.newFootprint );
+                }
+            },
+            updateMode ? wxS( "Update Footprint" ) : wxS( "Change Footprint" ) );
+
+    // The footprints as they are on the board now
+    for( size_t i = 0; i < exchanged.size(); i++ )
+    {
+        if( exchanged[i] )
+            results[i]["after"] = footprintJson( *board, *exchanged[i] );
+    }
+
+    r["mode"] = mode;
+    r["options"] = optionsJson( opts );
+    r["results"] = results;
     return r.dump();
+}
+
+
+std::string KICADWEB::FootprintInfo( int aBoard, const std::string& aKiidOrRef )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return "null";
+
+    BOARD_ITEM* item = board->ResolveItem( KIID( wxString::FromUTF8( aKiidOrRef ) ), true );
+
+    if( item && item->Type() == PCB_FOOTPRINT_T )
+        return footprintJson( *board, *static_cast<FOOTPRINT*>( item ) ).dump();
+
+    for( FOOTPRINT* fp : board->Footprints() )
+    {
+        if( utf8( fp->GetReference() ) == aKiidOrRef )
+            return footprintJson( *board, *fp ).dump();
+    }
+
+    return "null";
 }
 
 

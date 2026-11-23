@@ -5,14 +5,21 @@ import type { Envelope, Events, Notifications, RequestOf, RequestType, ResponseO
 
 type Listener<T extends keyof Events> = (payload: Events[T]) => void;
 
+/** What the client needs of the core's Worker: the browser's Worker, or a host that runs core.worker.ts elsewhere. */
+export interface CorePort {
+  postMessage(message: Envelope, transfer?: Transferable[]): void;
+  onmessage: ((event: MessageEvent<Envelope>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+}
+
 export class CoreClient {
-  private readonly worker: Worker;
+  private readonly worker: CorePort;
   private nextId = 1;
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private readonly listeners = new Map<string, Set<(p: unknown) => void>>();
 
-  constructor() {
-    this.worker = new Worker(new URL("./core.worker.ts", import.meta.url), { type: "module", name: "kicad-core" });
+  constructor(port?: CorePort) {
+    this.worker = port ?? new Worker(new URL("./core.worker.ts", import.meta.url), { type: "module", name: "kicad-core" });
     this.worker.onmessage = (event: MessageEvent<Envelope>) => this.receive(event.data);
     this.worker.onerror = (event) => {
       const err = new Error(`core worker error: ${event.message}`);

@@ -20,7 +20,9 @@ sees routes and outlines as they are drawn; footprints from KiCad's official lib
 release, fetched one library at a time)
 ([results](docs/build/m4-results.md)). Selection is KiCad's own selection tool running in the
 browser's core: what a click, a box or a drag takes, the modifiers, the clarification menu and the
-selection filter behave as in pcbnew (M5, [results](docs/build/m5-results.md)). See:
+selection filter behave as in pcbnew (M5, [results](docs/build/m5-results.md)). Change Footprints
+runs KiCad's own exchange code in the core (request API and a Node CLI that applies a list of
+changes to a live board as a collaborator, `scripts/exchange/`; no UI yet). See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.

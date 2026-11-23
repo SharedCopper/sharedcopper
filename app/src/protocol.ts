@@ -394,6 +394,113 @@ export interface FootprintPreview {
   layers: Record<string, number[][]>;
 }
 
+/**
+ * The "update/reset" options of pcbnew's Change Footprints / Update Footprints dialogs (KiCad's
+ * FOOTPRINT_EXCHANGE_OPTIONS). Each one left out takes the dialog's initial value for the mode.
+ */
+export interface FootprintExchangeOptions {
+  matchPadPositions: boolean;
+  removeExtraTexts: boolean;
+  resetTextLayers: boolean;
+  resetTextEffects: boolean;
+  resetTextPositions: boolean;
+  resetTextContent: boolean;
+  resetFabricationAttrs: boolean;
+  resetClearanceOverrides: boolean;
+  reset3DModels: boolean;
+  resetTransform: boolean;
+}
+
+/**
+ * Which footprints to change or update (core-harness/src/footprints.h EditExchangeFootprints): an
+ * explicit list, or one of the dialog's match modes ("all" in update mode only).
+ */
+export type FootprintExchangeRequest = {
+  mode?: "change" | "update";
+  options?: Partial<FootprintExchangeOptions>;
+} & (
+  | {
+      /** Each footprint by reference or KIID, and (change mode) its library footprint "Library:Name". */
+      exchanges: (({ ref: string } | { kiid: string }) & { libId?: string })[];
+    }
+  | {
+      match: { by: "all" | "selected" | "reference" | "value" | "libId"; spec?: string; current?: string };
+      /** The library footprint, "Library:Name" (change mode). */
+      libId?: string;
+    }
+);
+
+/** A footprint's text or field, positions relative to the footprint (nm, degrees). */
+export interface FootprintText {
+  name?: string;
+  text: string;
+  layer: string;
+  visible: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  size: [number, number];
+  thickness: number;
+  mirrored: boolean;
+  keepUpright: boolean;
+  uuid: string;
+}
+
+/** A board footprint in detail (footprints.h FootprintInfo). */
+export interface FootprintDetails {
+  kiid: string;
+  libId: string;
+  ref: string;
+  value: string;
+  x: number;
+  y: number;
+  orientation: number;
+  layer: string;
+  locked: boolean;
+  attributes: number;
+  zoneConnection: "inherited" | "none" | "thermal" | "solid" | "thermal_pth";
+  clearance: number | null;
+  solderMaskMargin: number | null;
+  solderPasteMargin: number | null;
+  solderPasteRatio: number | null;
+  path: string;
+  models: string[];
+  pads: {
+    number: string;
+    uuid: string;
+    net: string;
+    x: number;
+    y: number;
+    copper: boolean;
+    zoneConnection: FootprintDetails["zoneConnection"];
+    clearance: number | null;
+  }[];
+  fields: (FootprintText & { name: string })[];
+  texts: FootprintText[];
+}
+
+/** One footprint changed or updated, with the dialog's report line. */
+export interface FootprintExchanged {
+  ref: string;
+  kiid: string;
+  from: string;
+  to: string;
+  message: string;
+  severity: "error" | "warning" | "info" | "action" | "other";
+  updated: boolean;
+  shifted: boolean;
+  padChanges: { moved: number; added: number; removed: number };
+  before: FootprintDetails;
+  after?: FootprintDetails;
+}
+
+export interface FootprintExchangeResult extends EditResult {
+  mode?: "change" | "update";
+  /** The options as applied (the dialog's defaults plus the request's). */
+  options?: FootprintExchangeOptions;
+  results?: FootprintExchanged[];
+}
+
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
   "kicadweb.core.v1.Init": [
@@ -537,7 +644,15 @@ export interface Requests {
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },
     EditResult & { kiid?: string },
   ];
-  "kicadweb.edit.v1.UpdateFootprint": [{ kiid: string; lib: string }, EditResult];
+  /** pcbnew's Update Footprint from Library on one footprint (its library must be ensured). */
+  "kicadweb.edit.v1.UpdateFootprint": [{ kiid: string }, FootprintExchangeResult];
+  /**
+   * pcbnew's Change Footprints / Update Footprints: every footprint the request names in one commit
+   * (one op group, one undo step). The libraries it uses must be ensured first (fplib.v1.Ensure).
+   */
+  "kicadweb.edit.v1.ExchangeFootprints": [FootprintExchangeRequest, FootprintExchangeResult];
+  /** A footprint in detail, by KIID or reference. */
+  "kicadweb.edit.v1.FootprintInfo": [{ kiid: string } | { ref: string }, { info: FootprintDetails | null }];
   "kicadweb.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
