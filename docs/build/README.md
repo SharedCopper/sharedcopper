@@ -96,6 +96,21 @@ bash scripts/selection-test.sh         # server + two headless Chromium clients:
                                        # long press menu, filter chips, drag preference, phone width
 ```
 
+Change Footprints (pcbnew's Edit > Change Footprints on KiCad's own exchange code, patch 0031;
+`kicadweb.edit.v1.ExchangeFootprints`), and the Node CLI that applies it to a live board as a
+collaborator (the app's session and core Worker code hosted in Node):
+
+```bash
+bash scripts/exchange-test.sh          # server + two headless Chromium clients + the CLI: one op group,
+                                       # convergence, one-step undo, Update Footprint, KiCad 10.0.8 round trip
+bash scripts/exchange/scratch-check.sh <image> <board> <changes.json>
+                                       # rehearsal on a scratch board in a given server image: the CLI,
+                                       # the native harness on the same board, KiCad 10.0.8 re-save + DRC
+node scripts/exchange/exchange-footprints.ts --board https://host/b/<id> --core <dir> --changes c.json \
+  [--expect-seq N] [--dry-run] [--options '{"resetTextLayers": false}'] [--out <dir>]
+                                       # Node 22.15+; prints the new seq; exit 0 only if every check holds
+```
+
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked
 with a real KiCad 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
 

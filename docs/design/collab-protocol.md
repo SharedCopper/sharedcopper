@@ -130,6 +130,13 @@ graphics, fields, its `LIB_ID`), so collaborators never need the library; "updat
 a `modify` (or remove + add) of the footprint like any edit. A footprint being placed shows to the
 others as a drag box (presence) until the click.
 
+Change Footprints (pcbnew's exchange code, `edit.v1.ExchangeFootprints`) and Update Footprint run
+the same way: KiCad keeps the footprint's KIID (and those of the pads, fields and graphics it
+matches), so each exchanged footprint is one `modify` of the footprint with its whole new state, and
+a change of many footprints is one commit, one op group, one undo step. The server needs nothing
+special for it: it validates and applies the group like any edit. Zone fills are not redone (as in
+pcbnew); a fill (B, or the server job) follows when wanted.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
