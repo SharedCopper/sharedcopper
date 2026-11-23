@@ -436,6 +436,15 @@ Steps:
 4. [x] Docs: `docs/build/m5-results.md`, deploy usage, build README, README, this plan
    - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
 5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
+7. [ ] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
+       stutters where it jumps large and small for a few frames". Cause (from the code): the worker
+       presents into the transferred canvas (Cairo `putImageData`, WebGPU present) on its own schedule,
+       while the UI drops the pending CSS zoom transform when the separate `Frame` message arrives. So
+       for a frame the new image shows with the old transform (double zoom), or the transform drops
+       before the image (old image unzoomed). Fix: present atomically on the UI thread (worker renders
+       into its own OffscreenCanvas, posts `transferToImageBitmap()` with the Frame event; the UI swaps
+       bitmap + transform in one task via `ImageBitmapRenderingContext`). User confirmed selection
+       "is working better".
 6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
        ESP-XB2 thread told.
 
