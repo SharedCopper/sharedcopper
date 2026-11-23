@@ -53,6 +53,16 @@ docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
 Behind a TLS reverse proxy that passes WebSockets. Settings, storage and health check:
 [docs/deploy.md](docs/deploy.md). Building from source: [docs/build/README.md](docs/build/README.md).
 
+Without Docker (Windows, macOS or Linux, Node 22.18+), on `http://localhost:9083/` for this machine:
+
+```bash
+node scripts/local/run.mjs            # or a tag/digest; --port, --host, --data <dir>
+```
+
+It unpacks the published image's app (server, web app, WebAssembly core, fonts, footprint
+libraries) once per revision into `%LOCALAPPDATA%\SharedCopper` (`~/.local/share/sharedcopper`
+elsewhere) and runs the server on the local Node; boards live in its `data` folder.
+
 ## Licensing
 
 New code in this repository is licensed under the [GNU AGPL-3.0-or-later](LICENSE). KiCad
