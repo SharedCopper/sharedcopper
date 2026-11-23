@@ -436,6 +436,10 @@ Steps:
 4. [x] Docs: `docs/build/m5-results.md`, deploy usage, build README, README, this plan
    - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
 5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
+9. [x] Items 7 and 8 plus the layer hover preview (`plans/layer-hover-preview.md`) merged as master
+       `fe5b06d` after a combined sentinel run (build, app, zoom, exchange, layout, collab tests green);
+       deployed by ops `ef0b3241` (hand pin bump, user: "push and deploy to sentinel when you're done").
+       `/healthz` reported `fe5b06d` at 2026-11-23 12:54 AM PST (08:54Z); XB2 board still at seq 261.
 7. [x] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
        stutters where it jumps large and small for a few frames". User confirmed selection "is working
        better". Fixed 2026-11-22 11:13 PM PST (07:13Z), suites green by 2026-11-23 ~1 AM PST, on branch `worktree-agent-a6ae18f0d0620c305`
