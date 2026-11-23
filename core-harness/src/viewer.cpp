@@ -13,9 +13,9 @@
 #include "viewer.h"
 #include "gpu_canvas.h"
 #include "harness.h"
+#include "selection.h"
 
 #include <board.h>
-#include <board_connected_item.h>
 #include <connectivity/connectivity_data.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <footprint.h>
@@ -24,7 +24,6 @@
 #include <gal/gal_display_options.h>
 #include <layer_ids.h>
 #include <lset.h>
-#include <pad.h>
 #include <pcb_board_outline.h>
 #include <pcb_display_options.h>
 #include <pcb_draw_panel_gal.h>
@@ -35,7 +34,6 @@
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
-#include <zone.h>
 #include <zoom_defines.h>
 
 #include <nlohmann/json.hpp>
@@ -45,7 +43,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <map>
 #include <memory>
 #include <vector>
@@ -344,7 +341,6 @@ struct VIEWER
     /// The isolation the retained scene's items were last drawn for (applyVisibility)
     int  cachedIsolated = -1;
 
-    std::vector<KIID>                   selection;
     PCB_LAYER_ID                        activeLayer = F_Cu;
 
     ~VIEWER()
@@ -547,57 +543,6 @@ void addBoard( VIEWER& aViewer )
     sheet->SetFileName( TO_UTF8( board->GetFileName() ) );
     aViewer.sheet.reset( sheet );
     aViewer.view->Add( sheet );
-}
-
-
-/// The board layer a view layer belongs to (zone fill, pad/via copper, ...), or the layer itself.
-int baseLayer( int aLayer )
-{
-    struct RANGE
-    {
-        int start, end;
-    };
-
-    for( RANGE r : { RANGE{ LAYER_ZONE_START, LAYER_ZONE_END },
-                     RANGE{ LAYER_PAD_COPPER_START, LAYER_PAD_COPPER_END },
-                     RANGE{ LAYER_VIA_COPPER_START, LAYER_VIA_COPPER_END },
-                     RANGE{ LAYER_CLEARANCE_START, LAYER_CLEARANCE_END },
-                     RANGE{ LAYER_POINT_START, LAYER_POINT_END },
-                     RANGE{ LAYER_BITMAP_START, LAYER_BITMAP_END },
-                     RANGE{ LAYER_DRILL_SYMBOL_START, LAYER_DRILL_SYMBOL_END } } )
-    {
-        if( aLayer >= r.start && aLayer < r.end )
-            return aLayer - r.start;
-    }
-
-    return aLayer;
-}
-
-
-/// Visible as drawn: the layer and the layers it requires (ApplyPcbGalLayerDeps).
-bool layerShown( const VIEW& aView, int aLayer )
-{
-    if( !aView.IsLayerVisible( aLayer ) )
-        return false;
-
-    int base = baseLayer( aLayer );
-
-    if( base != aLayer && !aView.IsLayerVisible( base ) )
-        return false;
-
-    switch( aLayer )
-    {
-    case LAYER_VIA_HOLES:
-    case LAYER_VIA_HOLEWALLS:
-    case LAYER_VIA_MICROVIA:
-    case LAYER_VIA_BLIND:
-    case LAYER_VIA_BURIED:
-    case LAYER_VIA_THROUGH: return aView.IsLayerVisible( LAYER_VIAS );
-    case LAYER_PAD_PLATEDHOLES:
-    case LAYER_PAD_HOLEWALLS:
-    case LAYER_NON_PLATEDHOLES: return aView.IsLayerVisible( LAYER_PADS );
-    default: return true;
-    }
 }
 
 
@@ -1085,6 +1030,20 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
 
     v->userVisibility[aLayer] = aVisible;
 
+    // As pcbnew's appearance panel: the board's visibility too, which the selection tool reads
+    // (Selectable(), the collectors guide). It lives in the project's local settings, not the file.
+    if( aLayer < PCB_LAYER_ID_COUNT )
+    {
+        LSET visible = v->board->GetVisibleLayers();
+        visible.set( aLayer, aVisible );
+        v->board->SetVisibleLayers( visible );
+    }
+    else if( aLayer >= GAL_LAYER_ID_START && aLayer < GAL_LAYER_ID_END && aLayer != LAYER_RATSNEST
+             && aLayer != LAYER_DRAWINGSHEET )
+    {
+        v->board->SetElementVisibility( static_cast<GAL_LAYER_ID>( aLayer ), aVisible );
+    }
+
     if( aLayer == LAYER_DRAWINGSHEET )
         v->showSheet = aVisible;
     else if( aLayer == LAYER_RATSNEST )
@@ -1105,113 +1064,11 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
     if( !v )
         return "null";
 
-    PCB_VIEW& view = *v->view;
-    VECTOR2I  pt = VECTOR2I( view.ToWorld( VECTOR2D( aSx, aSy ) ) );
-    int       accuracy = KiROUND( 3.0 * nmPerPixel( *v ) ); // 3 px slop, like the selection tool's
+    // What a click there would take first: KiCad's selection tool (selection.h)
+    VECTOR2D       world = v->view->ToWorld( VECTOR2D( aSx, aSy ) );
+    nlohmann::json items = nlohmann::json::parse( SelectionCandidates( v->boardHandle, world.x, world.y ) );
 
-    BOX2I box( pt - VECTOR2I( accuracy, accuracy ), VECTOR2I( 2 * accuracy, 2 * accuracy ) );
-    std::vector<VIEW::LAYER_ITEM_PAIR> found;
-    view.Query( box, found );
-
-    // pcbnew's layer order puts the topmost layer first (lowest order)
-    BOARD_ITEM* best = nullptr;
-    int         bestLayer = -1;
-    int         bestOrder = std::numeric_limits<int>::max();
-    double      bestArea = 0;
-
-    for( const auto& [viewItem, layer] : found )
-    {
-        BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( viewItem );
-
-        if( !item || !layerShown( view, layer ) || !view.IsVisible( item ) )
-            continue;
-
-        // Decorations (shadows, anchors, net names) are not what the user points at
-        if( IsNetnameLayer( layer ) || layer == LAYER_CONFLICTS_SHADOW || layer == LAYER_LOCKED_ITEM_SHADOW
-            || layer == LAYER_CONSTRAINT_SHADOW || layer == LAYER_MARKER_SHADOWS || layer == LAYER_ANCHOR
-            || layer == LAYER_BOARD_OUTLINE_AREA
-            || ( layer >= LAYER_DRILL_SYMBOL_START && layer < LAYER_DRILL_SYMBOL_END ) )
-        {
-            continue;
-        }
-
-        if( !view.IsShownAtScale( item->ViewGetLOD( layer, &view ) ) )
-            continue;
-
-        bool hit = false;
-
-        if( item->Type() == PCB_ZONE_T )
-        {
-            const ZONE* zone = static_cast<const ZONE*>( item );
-            int         base = baseLayer( layer );
-
-            hit = ( base < PCB_LAYER_ID_COUNT
-                    && zone->HitTestFilledArea( ToLAYER_ID( base ), pt, accuracy ) )
-                  || zone->HitTest( pt, accuracy );
-        }
-        else
-        {
-            hit = item->HitTest( pt, accuracy );
-        }
-
-        if( !hit )
-            continue;
-
-        // Footprints only when nothing of their own is under the point; zones lose to anything else on
-        // the copper (as pcbnew's selection heuristics: a click on a track in a pour picks the track)
-        int    order = item->Type() == PCB_FOOTPRINT_T ? std::numeric_limits<int>::max() - 1
-                       : item->Type() == PCB_ZONE_T    ? std::numeric_limits<int>::max() - 2
-                                                       : view.GetLayerOrder( layer );
-        double area = (double) item->GetBoundingBox().GetWidth() * item->GetBoundingBox().GetHeight();
-
-        if( !best || order < bestOrder || ( order == bestOrder && area < bestArea ) )
-        {
-            best = item;
-            bestLayer = layer;
-            bestOrder = order;
-            bestArea = area;
-        }
-    }
-
-    if( !best )
-        return "null";
-
-    nlohmann::json j;
-    j["type"] = best->GetFriendlyName().ToStdString( wxConvUTF8 );
-    j["uuid"] = best->m_Uuid.AsString().ToStdString();
-    j["layer"] = bestLayer;
-
-    int base = baseLayer( bestLayer );
-    j["layerName"] = base < PCB_LAYER_ID_COUNT
-                             ? v->board->GetLayerName( ToLAYER_ID( base ) ).ToStdString( wxConvUTF8 )
-                             : LayerName( bestLayer ).ToStdString( wxConvUTF8 );
-
-    if( BOARD_CONNECTED_ITEM* conn = dynamic_cast<BOARD_CONNECTED_ITEM*>( best ) )
-    {
-        j["net"] = conn->GetNetCode();
-        j["netName"] = conn->GetNetname().ToStdString( wxConvUTF8 );
-    }
-    else
-    {
-        j["net"] = 0;
-    }
-
-    if( FOOTPRINT* fp = best->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( best )
-                                                        : best->GetParentFootprint() )
-    {
-        j["ref"] = fp->GetReference().ToStdString( wxConvUTF8 );
-    }
-
-    // The top-level board item (what a select/move/delete tool acts on): a footprint for its pads,
-    // fields and graphics, the item itself otherwise
-    BOARD_ITEM* top = best->GetParentFootprint() ? best->GetParentFootprint() : best;
-    j["top"] = top->m_Uuid.AsString().ToStdString();
-    j["topType"] = top->GetFriendlyName().ToStdString( wxConvUTF8 );
-    j["topClass"] = top->GetClass().ToStdString( wxConvUTF8 );
-
-    BOX2I bb = best->GetBoundingBox();
-    j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
-    return j.dump();
+    return items.empty() ? "null" : items[0].dump();
 }
 
 
@@ -1293,69 +1150,11 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
         if( v->localRatsnest )
             v->view->Update( v->localRatsnest.get() );
 
-        // Items replaced by a commit (a footprint is replaced as a whole) lose their flags
-        for( const KIID& id : v->selection )
-        {
-            if( BOARD_ITEM* item = v->board->ResolveItem( id, true ); item && !item->IsSelected() )
-            {
-                item->SetSelected();
-                item->RunOnChildren( []( BOARD_ITEM* c ) { c->SetSelected(); }, RECURSE_MODE::RECURSE );
-                v->view->Update( item );
-            }
-        }
-
         v->view->MarkDirty();
     }
-}
 
-
-void KICADWEB::ViewerSetSelection( int aViewer, const std::string& aKiidsJson )
-{
-    VIEWER* v = viewer( aViewer );
-
-    if( !v )
-        return;
-
-    auto mark = [&]( const KIID& aId, bool aOn )
-    {
-        BOARD_ITEM* item = v->board->ResolveItem( aId, true );
-
-        if( !item )
-            return;
-
-        auto set = [aOn]( BOARD_ITEM* i )
-        {
-            if( aOn )
-                i->SetSelected();
-            else
-                i->ClearSelected();
-        };
-
-        // As PCB_SELECTION_TOOL::highlight: the item and everything in it
-        set( item );
-        item->RunOnChildren( set, RECURSE_MODE::RECURSE );
-        v->view->Update( item );
-    };
-
-    for( const KIID& id : v->selection )
-        mark( id, false );
-
-    v->selection.clear();
-    nlohmann::json j = nlohmann::json::parse( aKiidsJson, nullptr, false );
-
-    if( j.is_array() )
-    {
-        for( const auto& id : j )
-        {
-            if( id.is_string() )
-                v->selection.emplace_back( wxString::FromUTF8( id.get<std::string>() ) );
-        }
-    }
-
-    for( const KIID& id : v->selection )
-        mark( id, true );
-
-    v->view->MarkDirty();
+    // Items replaced by a commit (a footprint is replaced as a whole) are selected again
+    SelectionAfterCommit( aBoardHandle );
 }
 
 

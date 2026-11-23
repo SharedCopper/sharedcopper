@@ -12,17 +12,14 @@
 
 namespace KICADWEB
 {
-/// Rotate top-level items (JSON array of KIIDs) by @a aDegrees (counter-clockwise, KiCad's sense)
-/// about a lone footprint's or via's anchor, else the selection's centre (on the grid).
+/// Rotate items (JSON array of KIIDs: top-level items, footprint fields and texts) by @a aDegrees
+/// (counter-clockwise, KiCad's sense) about a lone item's position, else the selection's centre (on
+/// the grid).
 std::string EditRotate( int aBoard, const std::string& aKiidsJson, double aDegrees );
 
 /// Flip items to the other side (footprints change side), about the same point, in the flip
 /// direction of the editor settings.
 std::string EditFlip( int aBoard, const std::string& aKiidsJson );
-
-/// KIIDs of the top-level items a selection box takes: inside it (window), or touching it
-/// (@a aCrossing). JSON array.
-std::string ListInBox( int aBoard, double aX0, double aY0, double aX1, double aY1, bool aCrossing );
 
 /// The items in KiCad's clipboard format (what pcbnew puts on the clipboard), relative to the centre
 /// of the selection: {"ok", "text", "count"}.

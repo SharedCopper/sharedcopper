@@ -9,16 +9,25 @@
  *   core-harness drc <in.kicad_pcb> <report.json> [--refill-zones] [--save-board <out.kicad_pcb>]
  *       = kicad-cli pcb drc --format json --units mm --severity-all [--refill-zones --save-board]
  *   core-harness stats <in.kicad_pcb>
+ *   core-harness select <in.kicad_pcb> <script.json> <out.json>
+ *       KiCad's selection tool on a viewer of the board (selection_script.h); the script's
+ *       "viewer": {"width", "height", "x0", "y0", "nmPerPixel"} sets the view
  *
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
 
 #include "harness.h"
 #include "headless_app.h"
+#include "selection_script.h"
+#include "viewer.h"
+
+#include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include <wx/string.h>
@@ -27,7 +36,8 @@
 static int usage()
 {
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
-                     "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN\n" );
+                     "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
+                     "select IN SCRIPT.json OUT.json\n" );
     return 2;
 }
 
@@ -111,6 +121,39 @@ int main( int argc, char** argv )
         }
 
         result = KICADWEB::Stats( h );
+    }
+    else if( cmd == "select" && argc == 5 )
+    {
+        int h = load( argv[2] );
+
+        if( !h )
+            return 1;
+
+        std::ifstream     in( argv[3], std::ios::binary );
+        std::stringstream ss;
+        ss << in.rdbuf();
+
+        nlohmann::json script = nlohmann::json::parse( ss.str(), nullptr, false );
+        nlohmann::json vp = script.is_object() ? script.value( "viewer", nlohmann::json::object() )
+                                               : nlohmann::json::object();
+        int v = KICADWEB::ViewerCreate( h, vp.value( "width", 1400 ), vp.value( "height", 900 ) );
+
+        if( !v )
+        {
+            fprintf( stderr, "viewer failed\n" );
+            return 1;
+        }
+
+        if( vp.contains( "nmPerPixel" ) )
+        {
+            KICADWEB::ViewerSetViewport( v, vp.value( "x0", 0.0 ), vp.value( "y0", 0.0 ),
+                                         vp.value( "nmPerPixel", 1.0 ) );
+        }
+
+        std::string   out = KICADWEB::SelectionRunScript( h, v, ss.str() );
+        std::ofstream file( argv[4], std::ios::binary );
+        file << out;
+        result = nlohmann::json( { { "steps", nlohmann::json::parse( out )["steps"].size() } } ).dump();
     }
     else if( cmd == "stats" && argc == 3 )
     {

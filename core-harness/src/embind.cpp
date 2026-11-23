@@ -32,8 +32,8 @@
  *   viewerPixels(v) -> Uint8Array view of the RGBA frame in the wasm heap (copy it out before the
  *                      next call into the core: the view is invalidated by heap growth)
  *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
- *   viewerHitTest(v, sx, sy) -> JSON | "null"; viewerHighlightNet(v, net); viewerConfigure(v, json)
- *   viewerSetSelection(v, kiidsJson)
+ *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
+ *   viewerHighlightNet(v, net); viewerConfigure(v, json)
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -64,7 +64,15 @@
  *   editUpdateFootprint(h, kiid, libDir) -> ops, footprintLibId(h, kiid)
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
- *   listInBox(h, x0, y0, x1, y1, crossing), editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
+ *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
+ *
+ * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
+ * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
+ *   selectionConfigure(h, json), selectionClick(h, x, y, mods), selectionDisambiguate(h, x, y, mods),
+ *   selectionChoose(h, json), selectionBrighten(h, kiidsJson), selectionDoubleClick(h, x, y, mods),
+ *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
+ *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h),
+ *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
  */
 
 #include "basics.h"
@@ -73,6 +81,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
+#include "selection.h"
 #include "viewer.h"
 #include "zones.h"
 
@@ -346,7 +355,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
     emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );
-    emscripten::function( "viewerSetSelection", &KICADWEB::ViewerSetSelection );
 
     emscripten::function( "collabApply", &KICADWEB::CollabApply );
     emscripten::function( "collabStateOf", &KICADWEB::CollabStateOf );
@@ -403,7 +411,22 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "editRotate", &KICADWEB::EditRotate );
     emscripten::function( "editFlip", &KICADWEB::EditFlip );
-    emscripten::function( "listInBox", &KICADWEB::ListInBox );
     emscripten::function( "editCopy", &KICADWEB::EditCopy );
     emscripten::function( "editPaste", &KICADWEB::EditPaste );
+
+    emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
+    emscripten::function( "selectionClick", &KICADWEB::SelectionClick );
+    emscripten::function( "selectionDisambiguate", &KICADWEB::SelectionDisambiguate );
+    emscripten::function( "selectionChoose", &KICADWEB::SelectionChoose );
+    emscripten::function( "selectionBrighten", &KICADWEB::SelectionBrighten );
+    emscripten::function( "selectionDoubleClick", &KICADWEB::SelectionDoubleClick );
+    emscripten::function( "selectionDragStart", &KICADWEB::SelectionDragStart );
+    emscripten::function( "selectionAreaMove", &KICADWEB::SelectionAreaMove );
+    emscripten::function( "selectionAreaEnd", &KICADWEB::SelectionAreaEnd );
+    emscripten::function( "selectionCancel", &KICADWEB::SelectionCancel );
+    emscripten::function( "selectionSet", &KICADWEB::SelectionSet );
+    emscripten::function( "selectionGet", &KICADWEB::SelectionGet );
+    emscripten::function( "selectionForAction", &KICADWEB::SelectionForAction );
+    emscripten::function( "selectionEndAction", &KICADWEB::SelectionEndAction );
+    emscripten::function( "selectionCandidates", &KICADWEB::SelectionCandidates );
 }

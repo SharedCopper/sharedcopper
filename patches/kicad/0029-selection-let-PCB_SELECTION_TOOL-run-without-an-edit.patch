@@ -1,0 +1,790 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 22 Nov 2026 18:50:37 -0800
+Subject: [PATCH] selection: let PCB_SELECTION_TOOL run without an edit frame
+ or event loop
+
+A host with no PCB edit frame and no coroutine event loop (a headless core
+whose UI runs elsewhere) could not use the selection tool: Reset(),
+point collection, Selectable(), the candidate heuristics and the locked
+and free-pad filters read the frame, and the steps Main() takes for a
+mouse event were only reachable through Main().
+
+Take the active layer, display options and editor settings from the view
+and the tool manager when there is no frame, filter locked items as the
+board editor does, and select under the cursor directly in
+RequestSelection() when no event loop runs the action.
+
+Split the click, long click, double click, drag start and selection area
+steps out of Main(), disambiguateCursor() and DragSelectionArea() into
+public calls that those use, so a host drives the same code one event at
+a time. The clarification menu and the selection filter highlight can be
+replaced by handlers, and SELECTION_AREA reports the modifiers it was set
+up with, so a host can draw the area itself.
+
+Assisted-by: Claude Code
+---
+ include/preview_items/selection_area.h |   4 +
+ pcbnew/tools/pcb_selection_tool.cpp    | 434 +++++++++++++++----------
+ pcbnew/tools/pcb_selection_tool.h      |  84 +++++
+ 3 files changed, 356 insertions(+), 166 deletions(-)
+
+diff --git a/include/preview_items/selection_area.h b/include/preview_items/selection_area.h
+index b09eedc9c6c3b71b76fcbd04aa8b08ae75a71341..0aac59f0992a35b4a0d689ad9b66ac1655475235 100644
+--- a/include/preview_items/selection_area.h
++++ b/include/preview_items/selection_area.h
+@@ -79,6 +79,10 @@ public:
+     void SetSubtractive( bool aSubtractive ) { m_subtractive = aSubtractive; }
+     void SetExclusiveOr( bool aExclusiveOr ) { m_exclusiveOr = aExclusiveOr; }
+ 
++    bool IsAdditive() const { return m_additive; }
++    bool IsSubtractive() const { return m_subtractive; }
++    bool IsExclusiveOr() const { return m_exclusiveOr; }
++
+     void              SetMode( SELECTION_MODE aMode )    { m_mode = aMode; }
+     SELECTION_MODE    GetMode() const                    { return m_mode; }
+ 
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index 13717cd5020a0370f1beb0be60d99ffcbb838b5a..c7fe57ccb5380b9aa791745431c686d0ed083765 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -253,8 +253,12 @@ PCB_SELECTION_TOOL::PCB_SELECTION_TOOL() :
+ 
+ PCB_SELECTION_TOOL::~PCB_SELECTION_TOOL()
+ {
+-    getView()->Remove( &m_selection );
+-    getView()->Remove( &m_enteredGroupOverlay );
++    // A host without a frame may have let go of its view first
++    if( KIGFX::VIEW* view = getView() )
++    {
++        view->Remove( &m_selection );
++        view->Remove( &m_enteredGroupOverlay );
++    }
+ 
+     Disconnect( wxEVT_TIMER, wxTimerEventHandler( PCB_SELECTION_TOOL::onDisambiguationExpire ), nullptr, this );
+ }
+@@ -374,7 +378,7 @@ bool PCB_SELECTION_TOOL::Init()
+ void PCB_SELECTION_TOOL::Reset( RESET_REASON aReason )
+ {
+     m_frame = getEditFrame<PCB_BASE_FRAME>();
+-    m_isFootprintEditor = m_frame->IsType( FRAME_FOOTPRINT_EDITOR );
++    m_isFootprintEditor = m_frame && m_frame->IsType( FRAME_FOOTPRINT_EDITOR );
+ 
+     if( aReason != TOOL_BASE::REDRAW )
+     {
+@@ -488,17 +492,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                 else
+                 {
+                     m_frame->ClearFocus();
+-
+-                    // Mirrors eeschema's SCH_TABLE shift+click range select.
+-                    if( !extendTableCellSelectionTo( evt->Position() ) )
+-                    {
+-                        selectPoint( evt->Position() );
+-
+-                        // Anchor for a subsequent shift+click or shift+drag whose IsClick
+-                        // jitter could otherwise promote into IsDrag, collapsing the range
+-                        // rectangle to (DragOrigin, Position) at the press point.
+-                        m_previousFirstCell = singleSelectedCell();
+-                    }
++                    ClickAt( evt->Position() );
+                 }
+             }
+ 
+@@ -589,15 +583,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+             // Double click? Display the properties window
+             m_frame->ClearFocus();
+ 
+-            if( m_selection.Empty() )
+-                selectPoint( evt->Position() );
+-
+-            if( m_selection.GetSize() == 1 && m_selection[0]->Type() == PCB_GROUP_T )
+-            {
+-                EnterGroup();
+-                selectPoint( evt->Position() );
+-            }
+-            else if( !selectGeneratedTableRow( evt->Position() ) )
++            if( DoubleClickAt( evt->Position() ) )
+                 m_toolMgr->RunAction( PCB_ACTIONS::properties );
+         }
+         else if( evt->IsDblClick( BUT_MIDDLE ) )
+@@ -656,124 +642,31 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                     m_toolMgr->RunAction( PCB_ACTIONS::move );
+                 }
+             }
+-            else if( ( hasModifier() || dragAction == MOUSE_DRAG_ACTION::SELECT )
+-                     || ( m_selection.Empty() && dragAction != MOUSE_DRAG_ACTION::DRAG_ANY ) )
+-            {
+-                if( m_selectionMode == SELECTION_MODE::INSIDE_RECTANGLE
+-                        || m_selectionMode == SELECTION_MODE::TOUCHING_RECTANGLE )
+-                {
+-                    SelectRectArea( aEvent );
+-                }
+-                else if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
+-                            || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
+-                {
+-                    SelectPolyArea( aEvent );
+-                }
+-                else
+-                {
+-                    wxASSERT_MSG( false, wxT( "Unknown selection mode" ) );
+-                    SelectRectArea( aEvent );
+-                }
+-            }
+             else
+             {
+-                // Don't allow starting a drag from a zone filled area that isn't already selected
+-                auto zoneFilledAreaFilter =
+-                        []( const VECTOR2I& aWhere, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
+-                        {
+-                            int accuracy = aCollector.GetGuide()->Accuracy();
+-                            std::set<EDA_ITEM*> remove;
+-
+-                            for( EDA_ITEM* item : aCollector )
+-                            {
+-                                if( item->Type() == PCB_ZONE_T )
+-                                {
+-                                    ZONE* zone = static_cast<ZONE*>( item );
+-
+-                                    if( !zone->HitTestForCorner( aWhere, accuracy * 2 )
+-                                            && !zone->HitTestForEdge( aWhere, accuracy ) )
+-                                    {
+-                                        remove.insert( zone );
+-                                    }
+-                                }
+-                            }
+-
+-                            for( EDA_ITEM* item : remove )
+-                                aCollector.Remove( item );
+-                        };
+-
+-                // See if we can drag before falling back to SelectRectArea()
+-                bool doDrag = false;
+-
+-                if( evt->HasPosition() )
+-                {
+-                    if( m_selection.Empty()
+-                        && selectPoint( evt->DragOrigin(), false, nullptr, zoneFilledAreaFilter ) )
+-                    {
+-                        m_selection.SetIsHover( true );
+-                        doDrag = true;
+-                    }
+-                    // Check if dragging has started within any of selected items bounding box.
+-                    else if( evt->HasPosition() && SelectionContains( evt->DragOrigin() ) )
+-                    {
+-                        doDrag = true;
+-                    }
+-                }
+-
+-                if( doDrag )
++                switch( DragStartAction( evt->DragOrigin(), dragAction, trackDragAction ) )
+                 {
+-                    size_t segs = m_selection.CountType( PCB_TRACE_T );
+-                    size_t arcs = m_selection.CountType( PCB_ARC_T );
+-                    size_t vias = m_selection.CountType( PCB_VIA_T );
+-                    // Note: multi-track dragging is currently supported, but not multi-via
+-                    bool   routable = ( segs >= 1 || arcs >= 1 || vias == 1 )
+-                                        && ( segs + arcs + vias == m_selection.GetSize() );
+-
+-                    // Vias that belong to a generator with individually-selectable children
+-                    // (e.g. via stitching) should use the plain move flow so the parent
+-                    // generator can react to the new child position.  The PNS router would
+-                    // hijack the drag and skip that hook.
+-                    if( routable )
++                case DRAG_START::MOVE:            m_toolMgr->RunAction( PCB_ACTIONS::move );          break;
++                case DRAG_START::DRAG_45:         m_toolMgr->RunAction( PCB_ACTIONS::drag45Degree );  break;
++                case DRAG_START::DRAG_FREE_ANGLE: m_toolMgr->RunAction( PCB_ACTIONS::dragFreeAngle ); break;
++                case DRAG_START::AREA:
++                    if( m_selectionMode == SELECTION_MODE::INSIDE_RECTANGLE
++                            || m_selectionMode == SELECTION_MODE::TOUCHING_RECTANGLE )
+                     {
+-                        for( EDA_ITEM* item : m_selection )
+-                        {
+-                            if( !item->IsBOARD_ITEM() )
+-                                continue;
+-
+-                            EDA_GROUP* parent = static_cast<BOARD_ITEM*>( item )->GetParentGroup();
+-
+-                            if( !parent || parent->AsEdaItem()->Type() != PCB_GENERATOR_T )
+-                                continue;
+-
+-                            PCB_GENERATOR* gen = static_cast<PCB_GENERATOR*>( parent->AsEdaItem() );
+-
+-                            if( gen->ChildrenAreIndividuallySelectable() )
+-                            {
+-                                routable = false;
+-                                break;
+-                            }
+-                        }
++                        SelectRectArea( aEvent );
+                     }
+-
+-                    if( routable && trackDragAction == TRACK_DRAG_ACTION::DRAG )
+-                        m_toolMgr->RunAction( PCB_ACTIONS::drag45Degree );
+-                    else if( routable && trackDragAction == TRACK_DRAG_ACTION::DRAG_FREE_ANGLE )
+-                        m_toolMgr->RunAction( PCB_ACTIONS::dragFreeAngle );
+-                    else
+-                        m_toolMgr->RunAction( PCB_ACTIONS::move );
+-                }
+-                else
+-                {
+-                    // Otherwise drag a selection box
+-                    if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
+-                        || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
++                    else if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
++                                || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
+                     {
+                         SelectPolyArea( aEvent );
+                     }
+                     else
+                     {
++                        wxASSERT_MSG( false, wxT( "Unknown selection mode" ) );
+                         SelectRectArea( aEvent );
+                     }
++
++                    break;
+                 }
+             }
+         }
+@@ -829,6 +722,149 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++void PCB_SELECTION_TOOL::SetModifierState( bool aShift, bool aCtrl, bool aAlt, bool aAltSkipsHeuristics )
++{
++    setModifiersState( aShift, aCtrl, aAlt );
++
++    if( !aAltSkipsHeuristics )
++        m_skip_heuristics = false;
++}
++
++
++void PCB_SELECTION_TOOL::ClickAt( const VECTOR2I& aWhere )
++{
++    // Mirrors eeschema's SCH_TABLE shift+click range select.
++    if( !extendTableCellSelectionTo( aWhere ) )
++    {
++        selectPoint( aWhere );
++
++        // Anchor for a subsequent shift+click or shift+drag whose IsClick
++        // jitter could otherwise promote into IsDrag, collapsing the range
++        // rectangle to (DragOrigin, Position) at the press point.
++        m_previousFirstCell = singleSelectedCell();
++    }
++}
++
++
++void PCB_SELECTION_TOOL::DisambiguateAt( const VECTOR2I& aWhere )
++{
++    m_skip_heuristics = true;
++    selectPoint( aWhere, false, &m_canceledMenu );
++    m_skip_heuristics = false;
++}
++
++
++bool PCB_SELECTION_TOOL::DoubleClickAt( const VECTOR2I& aWhere )
++{
++    if( m_selection.Empty() )
++        selectPoint( aWhere );
++
++    if( m_selection.GetSize() == 1 && m_selection[0]->Type() == PCB_GROUP_T )
++    {
++        EnterGroup();
++        selectPoint( aWhere );
++        return false;
++    }
++
++    return !selectGeneratedTableRow( aWhere );
++}
++
++
++PCB_SELECTION_TOOL::DRAG_START PCB_SELECTION_TOOL::DragStartAction( const VECTOR2I& aOrigin,
++                                                                    MOUSE_DRAG_ACTION aDragAction,
++                                                                    TRACK_DRAG_ACTION aTrackDragAction )
++{
++    if( ( hasModifier() || aDragAction == MOUSE_DRAG_ACTION::SELECT )
++        || ( m_selection.Empty() && aDragAction != MOUSE_DRAG_ACTION::DRAG_ANY ) )
++    {
++        return DRAG_START::AREA;
++    }
++
++    // Don't allow starting a drag from a zone filled area that isn't already selected
++    auto zoneFilledAreaFilter =
++            []( const VECTOR2I& aWhere, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++            {
++                int accuracy = aCollector.GetGuide()->Accuracy();
++                std::set<EDA_ITEM*> remove;
++
++                for( EDA_ITEM* item : aCollector )
++                {
++                    if( item->Type() == PCB_ZONE_T )
++                    {
++                        ZONE* zone = static_cast<ZONE*>( item );
++
++                        if( !zone->HitTestForCorner( aWhere, accuracy * 2 )
++                                && !zone->HitTestForEdge( aWhere, accuracy ) )
++                        {
++                            remove.insert( zone );
++                        }
++                    }
++                }
++
++                for( EDA_ITEM* item : remove )
++                    aCollector.Remove( item );
++            };
++
++    // See if we can drag before falling back to SelectRectArea()
++    bool doDrag = false;
++
++    if( m_selection.Empty() && selectPoint( aOrigin, false, nullptr, zoneFilledAreaFilter ) )
++    {
++        m_selection.SetIsHover( true );
++        doDrag = true;
++    }
++    // Check if dragging has started within any of selected items bounding box.
++    else if( SelectionContains( aOrigin ) )
++    {
++        doDrag = true;
++    }
++
++    // Otherwise drag a selection box
++    if( !doDrag )
++        return DRAG_START::AREA;
++
++    size_t segs = m_selection.CountType( PCB_TRACE_T );
++    size_t arcs = m_selection.CountType( PCB_ARC_T );
++    size_t vias = m_selection.CountType( PCB_VIA_T );
++    // Note: multi-track dragging is currently supported, but not multi-via
++    bool   routable = ( segs >= 1 || arcs >= 1 || vias == 1 )
++                        && ( segs + arcs + vias == m_selection.GetSize() );
++
++    // Vias that belong to a generator with individually-selectable children
++    // (e.g. via stitching) should use the plain move flow so the parent
++    // generator can react to the new child position.  The PNS router would
++    // hijack the drag and skip that hook.
++    if( routable )
++    {
++        for( EDA_ITEM* item : m_selection )
++        {
++            if( !item->IsBOARD_ITEM() )
++                continue;
++
++            EDA_GROUP* parent = static_cast<BOARD_ITEM*>( item )->GetParentGroup();
++
++            if( !parent || parent->AsEdaItem()->Type() != PCB_GENERATOR_T )
++                continue;
++
++            PCB_GENERATOR* gen = static_cast<PCB_GENERATOR*>( parent->AsEdaItem() );
++
++            if( gen->ChildrenAreIndividuallySelectable() )
++            {
++                routable = false;
++                break;
++            }
++        }
++    }
++
++    if( routable && aTrackDragAction == TRACK_DRAG_ACTION::DRAG )
++        return DRAG_START::DRAG_45;
++    else if( routable && aTrackDragAction == TRACK_DRAG_ACTION::DRAG_FREE_ANGLE )
++        return DRAG_START::DRAG_FREE_ANGLE;
++
++    return DRAG_START::MOVE;
++}
++
++
+ void PCB_SELECTION_TOOL::EnterGroup()
+ {
+     wxCHECK_RET( m_selection.GetSize() == 1 && m_selection[0]->Type() == PCB_GROUP_T,
+@@ -915,7 +951,12 @@ PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelection( CLIENT_SELECTION_FILTER aCl
+ 
+     if( selectionEmpty )
+     {
+-        m_toolMgr->RunAction( ACTIONS::selectionCursor, aClientFilter );
++        // Without a frame nothing runs the action's handler (no event loop): select directly
++        if( m_frame )
++            m_toolMgr->RunAction( ACTIONS::selectionCursor, aClientFilter );
++        else
++            selectCursor( false, aClientFilter );
++
+         m_selection.ClearReferencePoint();
+     }
+ 
+@@ -941,7 +982,9 @@ PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelection( CLIENT_SELECTION_FILTER aCl
+         // empty one so the action does nothing. The banner then prompts to enable the override.
+         if( m_lockedItemsFiltered )
+         {
+-            m_frame->GetCanvas()->ForceRefresh();
++            if( m_frame )
++                m_frame->GetCanvas()->ForceRefresh();
++
+             m_blockedSelection.Clear();
+             return m_blockedSelection;
+         }
+@@ -979,13 +1022,40 @@ PCB_SELECTION& PCB_SELECTION_TOOL::RequestSelection( CLIENT_SELECTION_FILTER aCl
+                 highlight( item, SELECTED, &m_selection );
+         }
+ 
+-        m_frame->GetCanvas()->ForceRefresh();
++        if( m_frame )
++            m_frame->GetCanvas()->ForceRefresh();
+     }
+ 
+     return m_selection;
+ }
+ 
+ 
++PCB_LAYER_ID PCB_SELECTION_TOOL::activeLayer() const
++{
++    if( m_frame )
++        return m_frame->GetActiveLayer();
++
++    return getView()->GetPainter()->GetSettings()->GetActiveLayer();
++}
++
++
++const PCB_DISPLAY_OPTIONS& PCB_SELECTION_TOOL::displayOptions() const
++{
++    static const PCB_DISPLAY_OPTIONS defaults;
++
++    return m_frame ? m_frame->GetDisplayOptions() : defaults;
++}
++
++
++PCBNEW_SETTINGS* PCB_SELECTION_TOOL::pcbnewSettings() const
++{
++    if( m_frame )
++        return m_frame->GetPcbNewSettings();
++
++    return static_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() );
++}
++
++
+ const GENERAL_COLLECTORS_GUIDE PCB_SELECTION_TOOL::getCollectorsGuide() const
+ {
+     GENERAL_COLLECTORS_GUIDE guide( board()->GetVisibleLayers(), (PCB_LAYER_ID) view()->GetTopLayer(),
+@@ -1042,7 +1112,9 @@ bool PCB_SELECTION_TOOL::selectPoint( const VECTOR2I& aWhere, bool aOnDrag, bool
+     // empty collector alone, so this reads the same here as it did before them.
+     if( collector.GetCount() == 0 && options.m_PreFilterCount > 0 )
+     {
+-        if( PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame ) )
++        if( m_rejectedHandler )
++            m_rejectedHandler( rejected );
++        else if( PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame ) )
+             editFrame->HighlightSelectionFilter( rejected );
+ 
+         if( !m_additive && !m_subtractive && !m_exclusive_or && m_selection.GetSize() > 0 )
+@@ -1057,9 +1129,19 @@ bool PCB_SELECTION_TOOL::selectPoint( const VECTOR2I& aWhere, bool aOnDrag, bool
+     // If still more than one item we're going to have to ask the user.
+     if( collector.GetCount() > 1 )
+     {
+-        bool shutdown = aOnDrag && !Wait( TOOL_EVENT( TC_ANY, TA_MOUSE_UP, BUT_LEFT ) );
++        bool chosen = false;
+ 
+-        if( shutdown || !doSelectionMenu( &collector ) )
++        if( m_clarifyHandler )
++        {
++            chosen = m_clarifyHandler( collector );
++        }
++        else
++        {
++            bool shutdown = aOnDrag && !Wait( TOOL_EVENT( TC_ANY, TA_MOUSE_UP, BUT_LEFT ) );
++            chosen = !shutdown && doSelectionMenu( &collector );
++        }
++
++        if( !chosen )
+         {
+             if( aSelectionCancelledFlag )
+                 *aSelectionCancelledFlag = true;
+@@ -1493,22 +1575,8 @@ bool PCB_SELECTION_TOOL::DragSelectionArea( TOOL_INTERACTIVE& aTool, AREA_PREVIE
+ 
+         if( evt->IsDrag( BUT_LEFT ) )
+         {
+-            if( !m_drag_additive && !m_drag_subtractive )
+-            {
+-                if( m_selection.GetSize() > 0 )
+-                {
+-                    ClearSelection( true /*quiet mode*/ );
+-                    m_toolMgr->ProcessEvent( EVENTS::UnselectedEvent );
+-                }
+-            }
+-
+             // Start drawing a selection box
+-            area.SetOrigin( evt->DragOrigin() );
+-            area.SetEnd( evt->Position() );
+-            area.SetAdditive( m_drag_additive );
+-            area.SetSubtractive( m_drag_subtractive );
+-            area.SetExclusiveOr( false );
+-            area.SetMode( greedySelection ? SELECTION_MODE::TOUCHING_RECTANGLE : SELECTION_MODE::INSIDE_RECTANGLE );
++            UpdateSelectionArea( area, evt->DragOrigin(), evt->Position() );
+ 
+             view->SetVisible( &area, true );
+             view->Update( &area );
+@@ -1525,7 +1593,7 @@ bool PCB_SELECTION_TOOL::DragSelectionArea( TOOL_INTERACTIVE& aTool, AREA_PREVIE
+             // End drawing the selection box
+             view->SetVisible( &area, false );
+ 
+-            SelectMultiple( area, m_subtractive, m_exclusive_or );
++            FinishSelectionArea( area );
+ 
+             break; // Stop waiting for events
+         }
+@@ -1549,6 +1617,43 @@ bool PCB_SELECTION_TOOL::DragSelectionArea( TOOL_INTERACTIVE& aTool, AREA_PREVIE
+ }
+ 
+ 
++void PCB_SELECTION_TOOL::UpdateSelectionArea( KIGFX::PREVIEW::SELECTION_AREA& aArea, const VECTOR2I& aOrigin,
++                                              const VECTOR2I& aEnd )
++{
++    /* Selection mode depends on direction of drag-selection:
++    * Left > Right : Select objects that are fully enclosed by selection
++    * Right > Left : Select objects that are crossed by selection
++    * The direction is the area's as the previous drag event left it.
++    */
++    bool greedySelection = aArea.GetEnd().x < aArea.GetOrigin().x;
++
++    if( getView()->IsMirroredX() )
++        greedySelection = !greedySelection;
++
++    if( !m_drag_additive && !m_drag_subtractive )
++    {
++        if( m_selection.GetSize() > 0 )
++        {
++            ClearSelection( true /*quiet mode*/ );
++            m_toolMgr->ProcessEvent( EVENTS::UnselectedEvent );
++        }
++    }
++
++    aArea.SetOrigin( aOrigin );
++    aArea.SetEnd( aEnd );
++    aArea.SetAdditive( m_drag_additive );
++    aArea.SetSubtractive( m_drag_subtractive );
++    aArea.SetExclusiveOr( false );
++    aArea.SetMode( greedySelection ? SELECTION_MODE::TOUCHING_RECTANGLE : SELECTION_MODE::INSIDE_RECTANGLE );
++}
++
++
++void PCB_SELECTION_TOOL::FinishSelectionArea( KIGFX::PREVIEW::SELECTION_AREA& aArea )
++{
++    SelectMultiple( aArea, m_subtractive, m_exclusive_or );
++}
++
++
+ int PCB_SELECTION_TOOL::SetSelectPoly( const TOOL_EVENT& aEvent )
+ {
+     m_selectionMode = SELECTION_MODE::INSIDE_LASSO;
+@@ -1679,7 +1784,7 @@ bool PCB_SELECTION_TOOL::collectAtPoint( const VECTOR2I& aWhere, GENERAL_COLLECT
+                                         POINT_COLLECT& aOptions, CLIENT_SELECTION_FILTER aClientFilter )
+ {
+     GENERAL_COLLECTORS_GUIDE   guide = getCollectorsGuide();
+-    const PCB_DISPLAY_OPTIONS& displayOpts = m_frame->GetDisplayOptions();
++    const PCB_DISPLAY_OPTIONS& displayOpts = displayOptions();
+ 
+     // Without this a zone's fill answers for every point inside it, and nothing on top of a
+     // zone can ever be picked.
+@@ -1903,9 +2008,7 @@ int PCB_SELECTION_TOOL::disambiguateCursor( const TOOL_EVENT& aEvent )
+ 
+     setModifiersState( keyboardState.ShiftDown(), keyboardState.ControlDown(), keyboardState.AltDown() );
+ 
+-    m_skip_heuristics = true;
+-    selectPoint( m_originalCursor, false, &m_canceledMenu );
+-    m_skip_heuristics = false;
++    DisambiguateAt( m_originalCursor );
+ 
+     return 0;
+ }
+@@ -3869,7 +3972,7 @@ bool PCB_SELECTION_TOOL::itemPassesFilter( BOARD_ITEM* aItem, bool aMultiSelect,
+         // m_SolderMaskBridges zone is a special zone, only used to showsolder mask briges
+         // after running DRC. it is not really a board item.
+         // Never select it or delete by a Commit.
+-        if( zone == m_frame->GetBoard()->m_SolderMaskBridges )
++        if( zone == board()->m_SolderMaskBridges )
+             return false;
+ 
+         break;
+@@ -4156,7 +4259,7 @@ bool PCB_SELECTION_TOOL::isOnVisibleFootprintSide( const BOARD_ITEM& aItem, bool
+ bool PCB_SELECTION_TOOL::Selectable( const BOARD_ITEM* aItem, bool checkVisibilityOnly ) const
+ {
+     const RENDER_SETTINGS* settings = getView()->GetPainter()->GetSettings();
+-    const PCB_DISPLAY_OPTIONS& options = frame()->GetDisplayOptions();
++    const PCB_DISPLAY_OPTIONS& options = displayOptions();
+ 
+     auto visibleLayers =
+             [&]() -> LSET
+@@ -4787,8 +4890,6 @@ int PCB_SELECTION_TOOL::hitTestDistance( const VECTOR2I& aWhere, BOARD_ITEM* aIt
+ 
+ void PCB_SELECTION_TOOL::pruneObscuredSelectionCandidates( GENERAL_COLLECTOR& aCollector ) const
+ {
+-    wxCHECK( m_frame, /* void */ );
+-
+     if( aCollector.GetCount() < 2 )
+         return;
+ 
+@@ -4796,10 +4897,9 @@ void PCB_SELECTION_TOOL::pruneObscuredSelectionCandidates( GENERAL_COLLECTOR& aC
+ 
+     wxCHECK( settings, /* void */ );
+ 
+-    PCB_LAYER_ID activeLayer = m_frame->GetActiveLayer();
+-    LSET visibleLayers = m_frame->GetBoard()->GetVisibleLayers();
+-    LSET enabledLayers = m_frame->GetBoard()->GetEnabledLayers();
+-    LSEQ enabledLayerStack = enabledLayers.SeqStackupTop2Bottom( activeLayer );
++    LSET visibleLayers = board()->GetVisibleLayers();
++    LSET enabledLayers = board()->GetEnabledLayers();
++    LSEQ enabledLayerStack = enabledLayers.SeqStackupTop2Bottom( activeLayer() );
+ 
+     wxCHECK( !enabledLayerStack.empty(), /* void */ );
+ 
+@@ -4966,7 +5066,7 @@ void PCB_SELECTION_TOOL::GuessSelectionCandidates( GENERAL_COLLECTOR& aCollector
+     std::set<BOARD_ITEM*>  rejected;
+     VECTOR2I               where( aWhere.x, aWhere.y );
+     const RENDER_SETTINGS* settings = getView()->GetPainter()->GetSettings();
+-    PCB_LAYER_ID           activeLayer = m_frame->GetActiveLayer();
++    PCB_LAYER_ID           activeLayer = this->activeLayer();
+ 
+     // A map's marks sit on the holes they mark, so a plain click falls through to the via or
+     // pad under them. Holding the click skips these heuristics and reaches the map
+@@ -5227,7 +5327,9 @@ void PCB_SELECTION_TOOL::FilterCollectorForLockedItems( GENERAL_COLLECTOR& aColl
+ {
+     m_lockedItemsFiltered = false;
+ 
+-    if( m_frame && m_frame->IsType( FRAME_PCB_EDITOR ) && !m_frame->GetOverrideLocks() )
++    bool boardEditor = m_frame ? m_frame->IsType( FRAME_PCB_EDITOR ) : !m_isFootprintEditor;
++
++    if( boardEditor && !( m_frame && m_frame->GetOverrideLocks() ) )
+     {
+         // Iterate from the back so we don't have to worry about removals.
+         for( int i = (int) aCollector.GetCount() - 1; i >= 0; --i )
+@@ -5391,7 +5493,7 @@ void PCB_SELECTION_TOOL::FilterCollectorForFreePads( GENERAL_COLLECTOR& aCollect
+         BOARD_ITEM* item = aCollector[i];
+ 
+         if( !m_isFootprintEditor && item->Type() == PCB_PAD_T
+-            && ( !frame()->GetPcbNewSettings()->m_AllowFreePads || aForcePromotion ) )
++            && ( !pcbnewSettings()->m_AllowFreePads || aForcePromotion ) )
+         {
+             if( !aCollector.HasItem( item->GetParent() ) )
+                 to_add.insert( item->GetParent() );
+diff --git a/pcbnew/tools/pcb_selection_tool.h b/pcbnew/tools/pcb_selection_tool.h
+index 214f34c89e1eb0fc77ae7a1fe02663569225ad72..884a70bb92ce7777f153ed69df82f1c0410358dd 100644
+--- a/pcbnew/tools/pcb_selection_tool.h
++++ b/pcbnew/tools/pcb_selection_tool.h
+@@ -29,6 +29,7 @@
+ 
+ #include <tool/actions.h>
+ #include <math/vector2d.h>
++#include <mouse_drag_action.h>
+ #include <project/board_project_settings.h>
+ #include <preview_items/selection_area.h>
+ #include <tool/action_menu.h>
+@@ -42,8 +43,11 @@ class PCB_BASE_FRAME;
+ class BOARD_ITEM;
+ class GENERAL_COLLECTOR;
+ class PAD;
++class PCB_DISPLAY_OPTIONS;
+ class PCB_TABLE;
+ class PCB_TABLECELL;
++class PCBNEW_SETTINGS;
++enum class TRACK_DRAG_ACTION;
+ 
+ namespace KIGFX
+ {
+@@ -385,6 +389,76 @@ public:
+ 
+     SELECTION_MODE GetSelectionMode() const { return m_selectionMode; }
+ 
++    /*
++     * One input event at a time.  Main() handles each mouse event with these; a host without an
++     * edit frame or Main()'s event loop (a headless core whose UI runs elsewhere) calls them
++     * directly, after SetModifierState() for the event.
++     */
++
++    /**
++     * Latch the modifier keys of the event being handled, as Main() does for every event.
++     *
++     * @param aAltSkipsHeuristics is false where Alt cannot be used for disambiguation (as
++     *                            SELECTION_TOOL decides for MSW at build time).
++     */
++    void SetModifierState( bool aShift, bool aCtrl, bool aAlt, bool aAltSkipsHeuristics = true );
++
++    /// The latched modifiers add to, remove from or toggle the selection.
++    bool HasSelectionModifier() { return hasModifier(); }
++
++    /// A plain left click at @a aWhere (Main()'s IsClick( BUT_LEFT ) without a highlight modifier).
++    void ClickAt( const VECTOR2I& aWhere );
++
++    /// The long click at @a aWhere: every candidate goes to the clarification step.
++    void DisambiguateAt( const VECTOR2I& aWhere );
++
++    /**
++     * A left double click at @a aWhere: select what is there if nothing is, enter a group.
++     *
++     * @return true if the properties of the selection should be shown.
++     */
++    bool DoubleClickAt( const VECTOR2I& aWhere );
++
++    /// What a left drag does, decided when it starts (Main()'s IsDrag( BUT_LEFT )).
++    enum class DRAG_START
++    {
++        AREA,           ///< draw a selection area
++        MOVE,           ///< move the selection
++        DRAG_45,        ///< drag the selected tracks or via with the router, 45 degree mode
++        DRAG_FREE_ANGLE ///< the same, free angle
++    };
++
++    /**
++     * Decide what a left drag from @a aOrigin does.  With nothing selected and @a aDragAction
++     * DRAG_ANY, the item under @a aOrigin is selected (as a hover selection) and moved.
++     */
++    DRAG_START DragStartAction( const VECTOR2I& aOrigin, MOUSE_DRAG_ACTION aDragAction,
++                                TRACK_DRAG_ACTION aTrackDragAction );
++
++    /**
++     * Set up @a aArea for a drag from @a aOrigin to @a aEnd with the latched modifiers, clearing
++     * the selection unless they add to or remove from it (DragSelectionArea() at each drag event).
++     */
++    void UpdateSelectionArea( KIGFX::PREVIEW::SELECTION_AREA& aArea, const VECTOR2I& aOrigin,
++                              const VECTOR2I& aEnd );
++
++    /// Select what @a aArea takes, with the latched modifiers (DragSelectionArea() at mouse up).
++    void FinishSelectionArea( KIGFX::PREVIEW::SELECTION_AREA& aArea );
++
++    /**
++     * Called instead of the selection clarification menu when more than one candidate is left.
++     * Return true with the collector narrowed to the items to select (all of them for "select
++     * all"), or false to cancel.
++     */
++    using CLARIFY_HANDLER = std::function<bool( GENERAL_COLLECTOR& aCollector )>;
++
++    void SetClarifyHandler( CLARIFY_HANDLER aHandler ) { m_clarifyHandler = std::move( aHandler ); }
++
++    /// Called instead of the edit frame's selection filter highlight with what the filter took.
++    using REJECTED_HANDLER = std::function<void( const PCB_SELECTION_FILTER_OPTIONS& aRejected )>;
++
++    void SetRejectedHandler( REJECTED_HANDLER aHandler ) { m_rejectedHandler = std::move( aHandler ); }
++
+ protected:
+     KIGFX::PCB_VIEW* view() const
+     {
+@@ -653,6 +727,13 @@ private:
+ 
+     const GENERAL_COLLECTORS_GUIDE getCollectorsGuide() const;
+ 
++    /// The frame's active layer and display options, or the view's and the defaults without one.
++    PCB_LAYER_ID               activeLayer() const;
++    const PCB_DISPLAY_OPTIONS& displayOptions() const;
++
++    /// The frame's PCB editor settings, or the tool manager's without a frame.
++    PCBNEW_SETTINGS* pcbnewSettings() const;
++
+ private:
+     void highlightInternal( EDA_ITEM* aItem, int aHighlightMode, bool aUsingOverlay );
+ 
+@@ -678,6 +759,9 @@ private:
+ 
+     PCB_TABLECELL*           m_previousFirstCell;    ///< Anchor cell for shift+click range selection in a PCB_TABLE.
+ 
++    CLARIFY_HANDLER          m_clarifyHandler;       ///< Replaces the clarification menu if set.
++    REJECTED_HANDLER         m_rejectedHandler;      ///< Replaces the filter highlight if set.
++
+     class PRIV;                                      ///< Private state (opaque pointer/compilation firewall)
+     std::unique_ptr<PRIV>    m_priv;
+ };

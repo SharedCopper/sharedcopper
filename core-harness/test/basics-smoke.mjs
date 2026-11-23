@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Core-level test of the editing basics (core-harness/src/basics.cpp) under Node: rotate, flip, box
-// selection, copy and paste in KiCad's clipboard format, each shared through a server copy; the
-// three copies must converge after every step.
+// selection (KiCad's selection tool, selection.h), copy and paste in KiCad's clipboard format, each
+// shared through a server copy; the three copies must converge after every step.
 //
 //   node basics-smoke.mjs <kicad-web-core.mjs> <board.kicad_pcb>
 
@@ -67,9 +67,17 @@ share("flip", J(core.editFlip(A, JSON.stringify([F]))));
 check("flip: on B.Cu", J(core.itemInfo(A, F)).layer === "B.Cu");
 
 const [x, y, w, h] = fps[1].bbox;
-const inside = J(core.listInBox(A, x - 1e5, y - 1e5, x + w + 1e5, y + h + 1e5, false));
+/** A selection box dragged from (x0, y0) to (x1, y1) with KiCad's selection tool. */
+const box = (x0, y0, x1, y1) => {
+  core.selectionCancel(A);
+  core.selectionDragStart(A, x0, y0, 0);
+  core.selectionAreaMove(A, x1, y1);
+  core.selectionAreaMove(A, x1 + Math.sign(x1 - x0), y1);
+  return J(core.selectionAreaEnd(A, x1 + Math.sign(x1 - x0), y1)).selection;
+};
+const inside = box(x - 1e5, y - 1e5, x + w + 1e5, y + h + 1e5);
 check("box (window) takes the footprint inside", inside.includes(fps[1].kiid), inside);
-const touching = J(core.listInBox(A, x + w / 2, y + h / 2, x + w / 2 + 1e4, y + h / 2 + 1e4, true));
+const touching = box(x + w + 1e5, y - 1e5, x + w / 2, y + h / 2);
 check("box (crossing) takes what it touches", touching.includes(fps[1].kiid), touching);
 
 const c = J(core.editCopy(A, JSON.stringify([fps[1].kiid])));
@@ -82,8 +90,8 @@ if (p.kiids?.length) {
   const i = J(core.itemInfo(A, p.kiids[0]));
   check("paste: new UUID, same reference", p.kiids[0] !== fps[1].kiid && i.reference === fps[1].ref, i);
 }
-// Many items at once: everything in the board's box (footprints, tracks, drawings, zones)
-const all = J(core.listInBox(A, -1e9, -1e9, 1e9, 1e9, false));
+// Many items at once: everything a box around the whole board takes (footprints, tracks, drawings, zones)
+const all = box(-1e9, -1e9, 1e9, 1e9);
 const c2 = J(core.editCopy(A, JSON.stringify(all)));
 check(`copy ${all.length} items`, c2.ok, { ok: c2.ok, error: c2.error, len: c2.text?.length });
 const t0 = performance.now();

@@ -35,10 +35,13 @@
 #include <connectivity/connectivity_data.h>
 #include <diff_merge/property_diff.h>
 #include <footprint.h>
+#include <pad.h>
 #include <pcb_dimension.h>
+#include <pcb_field.h>
 #include <pcb_group.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_marker.h>
+#include <pcb_text.h>
 #include <pcb_track.h>
 #include <properties/property_mgr.h>
 #include <tool/tool_manager.h>
@@ -224,6 +227,19 @@ bool isSyncable( const BOARD_ITEM* aItem )
 BOARD_ITEM* resolveTop( BOARD* aBoard, const std::string& aKiid )
 {
     BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
+    return isSyncable( item ) ? item : nullptr;
+}
+
+
+/// A top-level item, or a footprint's field or text: what pcbnew's selection tool selects inside a
+/// footprint in the board editor (PCB_SELECTION_TOOL::Selectable()), and so what an edit acts on.
+BOARD_ITEM* resolveEditable( BOARD* aBoard, const std::string& aKiid )
+{
+    BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
+
+    if( item && item->GetParentFootprint() )
+        return item->Type() == PCB_FIELD_T || item->Type() == PCB_TEXT_T ? item : nullptr;
+
     return isSyncable( item ) ? item : nullptr;
 }
 
@@ -954,10 +970,10 @@ std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
     {
         for( const json& id : ids )
         {
-            BOARD_ITEM* item = id.is_string() ? resolveTop( board, id.get<std::string>() ) : nullptr;
+            BOARD_ITEM* item = id.is_string() ? resolveEditable( board, id.get<std::string>() ) : nullptr;
 
             if( !item )
-                return errorJson( "drag: no top-level item " + id.dump() );
+                return errorJson( "drag: no editable item " + id.dump() );
 
             if( item->IsLocked() )
                 return errorJson( "drag: " + id.get<std::string>() + " is locked" );
@@ -969,9 +985,17 @@ std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
     if( drag.items.empty() )
         return errorJson( "drag: nothing to move" );
 
-    // As the move tool: stage first (the copy is the before-state), then edit the live items
+    // As the move tool: stage first (the copy is the before-state), then edit the live items. A
+    // footprint's field moves within its footprint, which is what the ops carry.
+    std::set<BOARD_ITEM*> staged;
+
     for( BOARD_ITEM* item : drag.items )
-        drag.commit->Modify( item );
+    {
+        BOARD_ITEM* target = item->GetParentFootprint() ? item->GetParentFootprint() : item;
+
+        if( staged.insert( target ).second )
+            drag.commit->Modify( target );
+    }
 
     g_drags[aBoard] = std::move( drag );
     return "{\"ok\":true}";
@@ -1054,10 +1078,27 @@ std::string KICADWEB::EditDelete( int aBoard, const std::string& aKiidsJson )
     {
         for( const json& id : ids )
         {
-            BOARD_ITEM* item = id.is_string() ? resolveTop( board, id.get<std::string>() ) : nullptr;
+            BOARD_ITEM* item = id.is_string() ? resolveEditable( board, id.get<std::string>() ) : nullptr;
 
             if( !item )
-                return errorJson( "delete: no top-level item " + id.dump() );
+                return errorJson( "delete: no editable item " + id.dump() );
+
+            // EDIT_TOOL::DeleteItems(): a footprint's field is hidden, its text removed, both as an
+            // edit of the footprint
+            if( FOOTPRINT* parent = item->GetParentFootprint() )
+            {
+                commit.Modify( parent );
+
+                if( item->Type() == PCB_FIELD_T )
+                {
+                    static_cast<PCB_FIELD*>( item )->SetVisible( false );
+
+                    if( tools->GetView() )
+                        tools->GetView()->Update( parent );
+
+                    continue;
+                }
+            }
 
             commit.Remove( item );
         }
@@ -1129,15 +1170,27 @@ std::string KICADWEB::EditSetProps( int aBoard, const std::string& aKiid, const 
 std::string KICADWEB::ItemInfo( int aBoard, const std::string& aKiid )
 {
     BOARD*      board = GetBoard( aBoard );
-    BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
+    BOARD_ITEM* item = board ? board->ResolveItem( kiidFrom( aKiid ), true ) : nullptr;
 
-    if( !item )
+    if( !item || item->Type() == PCB_MARKER_T || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T )
         return "null";
 
     json j;
     j["kiid"] = aKiid;
     j["type"] = utf8( item->GetFriendlyName() );
     j["class"] = utf8( item->GetClass() );
+
+    // A footprint's pad, field or text (selected on its own, as pcbnew selects them)
+    if( FOOTPRINT* parent = item->GetParentFootprint() )
+    {
+        j["parent"] = kiidStr( parent->m_Uuid );
+        j["parentRef"] = utf8( parent->GetReference() );
+    }
+
+    if( PAD* pad = dynamic_cast<PAD*>( item ) )
+        j["number"] = utf8( pad->GetNumber() );
+    else if( PCB_TEXT* text = dynamic_cast<PCB_TEXT*>( item ) )
+        j["text"] = utf8( text->GetShownText( FOR_GUI ) );
     j["x"] = item->GetPosition().x;
     j["y"] = item->GetPosition().y;
     j["layer"] = utf8( board->GetLayerName( item->GetLayer() ) );

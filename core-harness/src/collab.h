@@ -33,21 +33,24 @@ std::string CollabStateOf( int aBoard, const std::string& aKiid );
 /// Fingerprint (hash of KiCad's s-expression for the item) of a live item, "" if absent.
 std::string CollabFingerprint( int aBoard, const std::string& aKiid );
 
-/// Interactive move: begin on top-level items (JSON array of KIIDs), move by a total offset from
-/// the start (nm; the items and the view follow live), then end (commit; returns the ops) or cancel.
+/// Interactive move: begin on top-level items or footprint fields and texts (JSON array of KIIDs;
+/// what pcbnew's selection tool selects), move by a total offset from the start (nm; the items and
+/// the view follow live), then end (commit; returns the ops) or cancel.
 std::string EditDragBegin( int aBoard, const std::string& aKiidsJson );
 void        EditDragMove( int aBoard, double aDx, double aDy );
 std::string EditDragEnd( int aBoard );
 void        EditDragCancel( int aBoard );
 
-/// Delete top-level items (JSON array of KIIDs); returns the ops.
+/// Delete items (JSON array of KIIDs) as EDIT_TOOL::DeleteItems() does: a footprint's field is
+/// hidden, its text removed; returns the ops.
 std::string EditDelete( int aBoard, const std::string& aKiidsJson );
 
 /// Set properties by KiCad property name, e.g. {"Reference":"R7","Value":"10k"}; returns the ops.
 std::string EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson );
 
 /// The item's type, reference/value (footprints), position, bounding box and its editable
-/// string properties, for the UI's properties panel. "null" if absent.
+/// string properties, for the UI's properties panel; for a footprint's pad, field or text also its
+/// "parent" and "parentRef", a pad's "number", a text's "text". "null" if absent.
 std::string ItemInfo( int aBoard, const std::string& aKiid );
 
 /// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC", "ZONE"; "" for

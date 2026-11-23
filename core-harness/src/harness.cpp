@@ -8,6 +8,7 @@
 
 #include "harness.h"
 #include "router.h"
+#include "selection.h"
 #include "view_controls.h"
 
 #include <board.h>
@@ -555,14 +556,19 @@ void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         if( s->view == aView )
             return;
 
-        // The router draws its previews into the view: it lets go of the old one first
+        // The router draws its previews into the view and the selection tool its overlays: they
+        // let go of the old one first
         RouterViewChanged( aHandle );
+        SelectionViewDetach( aHandle );
 
         s->view = aView;
         s->controls.reset( aView ? new WEB_VIEW_CONTROLS( aView ) : nullptr );
 
         if( s->tools )
             toolManager( *s );
+
+        if( aView )
+            SelectionViewAttach( aHandle );
     }
 }
 
@@ -576,6 +582,7 @@ KICADWEB::WEB_VIEW_CONTROLS* KICADWEB::GetSessionControls( int aHandle )
 
 void KICADWEB::FreeBoard( int aHandle )
 {
+    SelectionForget( aHandle );
     g_sessions.erase( aHandle );
 }
 

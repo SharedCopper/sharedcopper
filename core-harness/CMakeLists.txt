@@ -35,6 +35,8 @@ add_library( core_harness_common STATIC
     src/harness.cpp
     src/headless_app.cpp
     src/router.cpp
+    src/selection.cpp
+    src/selection_script.cpp
     src/viewer.cpp
     src/zones.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp

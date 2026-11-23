@@ -1,0 +1,1008 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb selection (see selection.h): PCB_SELECTION_TOOL::Main()'s event dispatch, one UI event
+ * per call; everything it decides is KiCad's PCB_SELECTION_TOOL (KiCad patch 0029). The client
+ * filters of SelectionForAction() are EDIT_TOOL's (pcbnew/tools/edit_tool.cpp,
+ * edit_tool_move_fct.cpp) and the clarification menu's item texts SELECTION_TOOL::doSelectionMenu()'s
+ * (common/tool/selection_tool.cpp). Derived from KiCad sources (Copyright CERN and The KiCad
+ * Developers, GPL-3.0-or-later).
+ */
+
+#include "selection.h"
+#include "harness.h"
+#include "view_controls.h"
+
+#include <base_units.h>
+#include <board.h>
+#include <board_connected_item.h>
+#include <collectors.h>
+#include <footprint.h>
+#include <layer_ids.h>
+#include <pcb_track.h>
+#include <pcbnew_settings.h>
+#include <preview_items/selection_area.h>
+#include <tool/selection.h>
+#include <tool/tool_manager.h>
+#include <tools/pcb_selection_tool.h>
+#include <units_provider.h>
+#include <view/view.h>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <map>
+#include <optional>
+#include <vector>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+std::string utf8( const wxString& aStr )
+{
+    return std::string( aStr.utf8_str() );
+}
+
+
+std::string kiidStr( const KIID& aId )
+{
+    return utf8( aId.AsString() );
+}
+
+
+/// What the next clarification step answers when an event is replayed with the user's choice.
+struct CHOICE
+{
+    std::string kiid; ///< the item picked, or "all"
+    bool        more = false;
+};
+
+
+/// The clarification menu's entries, as doSelectionMenu() lists them.
+struct PENDING
+{
+    json candidates = json::array();
+    bool more = false;
+};
+
+
+struct STATE
+{
+    PCB_SELECTION_TOOL*            tool = nullptr;
+    KIGFX::VIEW*                   view = nullptr;   ///< the view the tool's overlays are in
+    std::vector<KIID>              kiids;            ///< the selection, kept across replaced items
+    bool                           altSkipsHeuristics = true;
+    std::string                    platform = "linux";
+    MOUSE_DRAG_ACTION              dragAction = MOUSE_DRAG_ACTION::DRAG_SELECTED;
+    std::optional<CHOICE>          choice;
+    std::optional<PENDING>         pending;
+    std::optional<PCB_SELECTION_FILTER_OPTIONS> rejected;
+    KIGFX::PREVIEW::SELECTION_AREA area;
+    VECTOR2I                       areaOrigin;       ///< where the drag started
+    bool                           areaActive = false;
+    SELECTION                      brightened;       ///< the menu's highlight group
+    std::vector<KIID>              brightenedIds;
+};
+
+std::map<int, std::unique_ptr<STATE>> g_states;
+
+
+UNITS_PROVIDER& unitsProvider()
+{
+    static UNITS_PROVIDER units( pcbIUScale, EDA_UNITS::MM );
+    return units;
+}
+
+
+/// SELECTION_TOOL::doSelectionMenu()'s entries: the item's description, disambiguated for
+/// footprints that describe the same.
+PENDING menuOf( GENERAL_COLLECTOR& aCollector )
+{
+    PENDING p;
+    int     limit = std::min( 100, aCollector.GetCount() );
+
+    auto describe = [&]( EDA_ITEM* aItem, int aIndex )
+    {
+        wxString desc = aItem->GetItemDescription( &unitsProvider(), false );
+
+        if( aItem->Type() == PCB_FOOTPRINT_T )
+        {
+            for( int i = 0; i < limit; ++i )
+            {
+                if( i != aIndex && aCollector[i]->GetItemDescription( &unitsProvider(), false ) == desc )
+                    return aItem->DisambiguateItemDescription( &unitsProvider(), false );
+            }
+        }
+
+        return desc;
+    };
+
+    for( int i = 0; i < limit; ++i )
+    {
+        BOARD_ITEM* item = aCollector[i];
+        p.candidates.push_back( { { "kiid", kiidStr( item->m_Uuid ) },
+                                  { "text", utf8( describe( item, i ) ) },
+                                  { "class", utf8( item->GetClass() ) } } );
+    }
+
+    p.more = aCollector.HasAdditionalItems();
+    return p;
+}
+
+
+json filterJson( const PCB_SELECTION_FILTER_OPTIONS& f )
+{
+    return { { "lockedItems", f.lockedItems }, { "footprints", f.footprints }, { "text", f.text },
+             { "tracks", f.tracks },           { "vias", f.vias },             { "pads", f.pads },
+             { "graphics", f.graphics },       { "zones", f.zones },           { "keepouts", f.keepouts },
+             { "dimensions", f.dimensions },   { "points", f.points },         { "otherItems", f.otherItems } };
+}
+
+
+json rejectedJson( const PCB_SELECTION_FILTER_OPTIONS& f )
+{
+    json out = json::array();
+    json all = filterJson( f ); // items() refers into it: it must outlive the loop
+
+    for( const auto& [name, on] : all.items() )
+    {
+        if( on.get<bool>() )
+            out.push_back( name );
+    }
+
+    return out;
+}
+
+
+const char* dragActionName( MOUSE_DRAG_ACTION a )
+{
+    switch( a )
+    {
+    case MOUSE_DRAG_ACTION::SELECT: return "select";
+    case MOUSE_DRAG_ACTION::DRAG_ANY: return "dragAny";
+    default: return "dragSelected";
+    }
+}
+
+
+void detachOverlays( STATE& s )
+{
+    if( s.view )
+    {
+        s.brightened.Clear();
+        s.view->Remove( &s.brightened );
+    }
+
+    s.brightenedIds.clear();
+}
+
+
+/// The board's selection tool, registered on first use; nullptr without a viewer.
+STATE* stateOf( int aBoard )
+{
+    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+
+    if( !tools || !tools->GetView() || !KICADWEB::GetSessionControls( aBoard ) )
+        return nullptr;
+
+    std::unique_ptr<STATE>& s = g_states[aBoard];
+
+    if( !s )
+        s = std::make_unique<STATE>();
+
+    if( !s->tool )
+    {
+        s->tool = tools->GetTool<PCB_SELECTION_TOOL>();
+
+        if( !s->tool )
+        {
+            s->tool = new PCB_SELECTION_TOOL;
+            tools->RegisterTool( s->tool );
+
+            // pcbnew loads the project's selection filter over the tool's own defaults; a project
+            // without a .kicad_prl gets PCB_SELECTION_FILTER_OPTIONS() (everything, locked too)
+            s->tool->GetFilter() = PCB_SELECTION_FILTER_OPTIONS();
+        }
+
+        STATE* raw = s.get();
+
+        s->tool->SetClarifyHandler(
+                [raw]( GENERAL_COLLECTOR& aCollector ) -> bool
+                {
+                    if( !raw->choice )
+                    {
+                        raw->pending = menuOf( aCollector );
+                        return false;
+                    }
+
+                    CHOICE choice = *raw->choice;
+
+                    if( choice.more )
+                        aCollector.Combine();
+
+                    if( choice.kiid.empty() )
+                    {
+                        raw->pending = menuOf( aCollector );
+                        return false;
+                    }
+
+                    if( choice.kiid == "all" )
+                        return true;
+
+                    for( int i = 0; i < aCollector.GetCount(); ++i )
+                    {
+                        if( kiidStr( aCollector[i]->m_Uuid ) == choice.kiid )
+                        {
+                            EDA_ITEM* current = aCollector[i];
+                            aCollector.Empty();
+                            aCollector.Append( current );
+                            return true;
+                        }
+                    }
+
+                    return false; // the item went meanwhile
+                } );
+
+        s->tool->SetRejectedHandler(
+                [raw]( const PCB_SELECTION_FILTER_OPTIONS& aRejected )
+                {
+                    raw->rejected = aRejected;
+                } );
+    }
+
+    // The tool's overlays live in the board's current view (pcbnew: TOOL_BASE::REDRAW after a
+    // canvas switch keeps the selection)
+    if( s->view != tools->GetView() )
+    {
+        s->view = tools->GetView();
+        s->tool->Reset( TOOL_BASE::REDRAW );
+
+        BOARD* board = KICADWEB::GetBoard( aBoard );
+
+        for( const KIID& id : s->kiids )
+        {
+            if( BOARD_ITEM* item = board->ResolveItem( id, true ) )
+                s->tool->AddItemToSel( item, true );
+        }
+
+        s->brightened.SetLayer( LAYER_SELECT_OVERLAY );
+    }
+
+    return s.get();
+}
+
+
+void syncKiids( STATE& s )
+{
+    s.kiids.clear();
+
+    for( EDA_ITEM* item : s.tool->GetSelection() )
+        s.kiids.push_back( item->m_Uuid );
+
+    // SELECTION keeps its items in pointer order; KIID order is the same in every build
+    std::sort( s.kiids.begin(), s.kiids.end(), []( const KIID& a, const KIID& b ) { return a.AsString() < b.AsString(); } );
+}
+
+
+/// The common reply: the selection, and what the step left for the UI.
+json reply( STATE& s )
+{
+    syncKiids( s );
+
+    json j;
+    j["ok"] = true;
+    j["selection"] = json::array();
+
+    for( const KIID& id : s.kiids )
+        j["selection"].push_back( kiidStr( id ) );
+
+    // What pcbnew's message panel names for a lone item
+    if( s.tool->GetSelection().GetSize() == 1 )
+        j["description"] = utf8( s.tool->GetSelection().Front()->GetItemDescription( &unitsProvider(), true ) );
+
+    if( s.pending )
+        j["pending"] = { { "candidates", s.pending->candidates }, { "more", s.pending->more } };
+
+    if( s.rejected )
+        j["rejected"] = rejectedJson( *s.rejected );
+
+    s.pending.reset();
+    s.rejected.reset();
+    s.choice.reset();
+    return j;
+}
+
+
+std::string noViewer()
+{
+    return R"({"ok":false,"error":"selection needs a viewer on the board","selection":[]})";
+}
+
+
+/// Latch the event's modifiers and put the pointer there, as the tool dispatcher does.
+void startEvent( int aBoard, STATE& s, double aX, double aY, int aMods )
+{
+    s.pending.reset();
+    s.rejected.reset();
+    s.tool->SetModifierState( aMods & 1, aMods & 2, aMods & 4, s.altSkipsHeuristics );
+    KICADWEB::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+}
+
+
+VECTOR2I pt( double aX, double aY )
+{
+    return VECTOR2I( KiROUND( aX ), KiROUND( aY ) );
+}
+
+
+/// EDIT_TOOL's client filters for RequestSelection() (pcbnew defaults: not the footprint editor, no
+/// free pads).
+CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
+{
+    if( aAction == "move" ) // EDIT_TOOL::doMoveSelection
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForMarkers( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForFreePads( aCollector );
+            sTool->FilterCollectorForTableCells( aCollector );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
+    if( aAction == "rotate" || aAction == "flip" ) // EDIT_TOOL::Rotate (second request), Flip
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForMarkers( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForFreePads( aCollector );
+            sTool->FilterCollectorForTableCells( aCollector );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
+    if( aAction == "duplicate" ) // EDIT_TOOL::Duplicate
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForMarkers( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForFreePads( aCollector, true );
+            sTool->FilterCollectorForTableCells( aCollector );
+        };
+    }
+
+    if( aAction == "copy" ) // EDIT_TOOL::copyToClipboard (not a cut)
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForMarkers( aCollector );
+        };
+    }
+
+    if( aAction == "drag" ) // EDIT_TOOL::Drag (the router's drag), for a hover selection
+    {
+        return []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForFreePads( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
+    return nullptr;
+}
+
+
+/// RequestSelection() for one EDIT_TOOL action; fills "items", "hover", "lockedFiltered" (and for
+/// delete "promoted", EDIT_TOOL::Remove's two requests).
+json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, double aY )
+{
+    PCB_SELECTION_TOOL& tool = *s.tool;
+    KICADWEB::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+
+    json j;
+    bool promoted = false;
+    bool lockedFiltered = false;
+    PCB_SELECTION* sel = nullptr;
+
+    if( aAction == "delete" )
+    {
+        bool hadInitialSelection = !tool.GetSelection().Empty();
+
+        sel = &tool.RequestSelection(
+                []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+                {
+                    sTool->FilterCollectorForHierarchy( aCollector, true );
+                    sTool->FilterCollectorForLockedItems( aCollector );
+                } );
+
+        lockedFiltered = tool.ReportFilteredLockedItems();
+
+        if( !( hadInitialSelection && sel->Empty() ) )
+        {
+            size_t beforeFPCount = sel->CountType( PCB_FOOTPRINT_T );
+
+            sel = &tool.RequestSelection(
+                    []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+                    {
+                        sTool->FilterCollectorForHierarchy( aCollector, true );
+                        sTool->FilterCollectorForFreePads( aCollector );
+                        sTool->FilterCollectorForLockedItems( aCollector );
+                    } );
+
+            // Pads became their footprints: that is all this delete does (a second one deletes)
+            if( !sel->IsHover() && tool.GetSelection().CountType( PCB_FOOTPRINT_T ) > beforeFPCount )
+                promoted = true;
+        }
+    }
+    else
+    {
+        CLIENT_SELECTION_FILTER filter = actionFilter( aAction );
+
+        if( !filter )
+            return { { "ok", false }, { "error", "unknown action " + aAction } };
+
+        sel = &tool.RequestSelection( filter );
+        lockedFiltered = tool.ReportFilteredLockedItems();
+    }
+
+    j["items"] = json::array();
+
+    if( !promoted )
+    {
+        for( EDA_ITEM* item : *sel )
+            j["items"].push_back( kiidStr( item->m_Uuid ) );
+    }
+
+    j["hover"] = sel->IsHover();
+    j["lockedFiltered"] = lockedFiltered;
+
+    if( aAction == "delete" )
+        j["promoted"] = promoted;
+
+    return j;
+}
+
+
+json itemJson( BOARD* aBoard, BOARD_ITEM* aItem )
+{
+    json j;
+    j["type"] = utf8( aItem->GetFriendlyName() );
+    j["uuid"] = kiidStr( aItem->m_Uuid );
+    j["class"] = utf8( aItem->GetClass() );
+    j["layer"] = (int) aItem->GetLayer();
+    j["layerName"] = aItem->GetLayer() >= 0 && aItem->GetLayer() < PCB_LAYER_ID_COUNT
+                             ? utf8( aBoard->GetLayerName( aItem->GetLayer() ) )
+                             : std::string();
+    j["text"] = utf8( aItem->GetItemDescription( &unitsProvider(), false ) );
+
+    if( BOARD_CONNECTED_ITEM* conn = dynamic_cast<BOARD_CONNECTED_ITEM*>( aItem ) )
+    {
+        j["net"] = conn->GetNetCode();
+        j["netName"] = utf8( conn->GetNetname() );
+    }
+    else
+    {
+        j["net"] = 0;
+    }
+
+    FOOTPRINT* fp = aItem->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( aItem ) : aItem->GetParentFootprint();
+
+    if( fp )
+        j["ref"] = utf8( fp->GetReference() );
+
+    // The top-level board item: a footprint for its pads and fields, the item itself otherwise
+    BOARD_ITEM* top = aItem->GetParentFootprint() ? aItem->GetParentFootprint() : aItem;
+    j["top"] = kiidStr( top->m_Uuid );
+    j["topType"] = utf8( top->GetFriendlyName() );
+    j["topClass"] = utf8( top->GetClass() );
+
+    BOX2I bb = aItem->GetBoundingBox();
+    j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
+    return j;
+}
+
+
+MOUSE_DRAG_ACTION dragActionFrom( const std::string& aName, MOUSE_DRAG_ACTION aDefault )
+{
+    if( aName == "select" )
+        return MOUSE_DRAG_ACTION::SELECT;
+
+    if( aName == "dragSelected" )
+        return MOUSE_DRAG_ACTION::DRAG_SELECTED;
+
+    if( aName == "dragAny" )
+        return MOUSE_DRAG_ACTION::DRAG_ANY;
+
+    return aDefault;
+}
+
+
+TRACK_DRAG_ACTION trackDragAction( int aBoard )
+{
+    if( auto* cfg = dynamic_cast<PCBNEW_SETTINGS*>( KICADWEB::GetToolManager( aBoard )->GetSettings() ) )
+        return cfg->m_TrackDragAction;
+
+    return TRACK_DRAG_ACTION::DRAG;
+}
+
+
+/// One step of the selection tool, with a choice preset for its clarification step (a replay).
+template <typename FN>
+std::string run( int aBoard, double aX, double aY, int aMods, std::optional<CHOICE> aChoice, FN&& aStep )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    startEvent( aBoard, *s, aX, aY, aMods );
+    s->choice = aChoice;
+
+    json extra = aStep( *s, pt( aX, aY ) );
+    json j = reply( *s );
+
+    if( extra.is_object() )
+        j.update( extra );
+
+    return j.dump();
+}
+
+} // namespace
+
+
+std::string KICADWEB::SelectionConfigure( int aBoard, const std::string& aJson )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    json in = json::parse( aJson, nullptr, false );
+
+    if( in.is_object() )
+    {
+        if( in.contains( "platform" ) && in["platform"].is_string() )
+        {
+            s->platform = in["platform"].get<std::string>();
+
+            // SELECTION_TOOL::setModifiersState(): "ALT key cannot be used on MSW because of a
+            // conflict with the system menu" (#ifndef __WINDOWS__)
+            s->altSkipsHeuristics = s->platform != "windows";
+        }
+
+        if( in.contains( "dragAction" ) && in["dragAction"].is_string() )
+            s->dragAction = dragActionFrom( in["dragAction"].get<std::string>(), s->dragAction );
+
+        if( in.contains( "filter" ) && in["filter"].is_object() )
+        {
+            PCB_SELECTION_FILTER_OPTIONS& f = s->tool->GetFilter();
+            const json&                   v = in["filter"];
+
+            auto take = [&]( const char* aName, bool& aFlag )
+            {
+                if( v.contains( aName ) && v[aName].is_boolean() )
+                    aFlag = v[aName].get<bool>();
+            };
+
+            take( "lockedItems", f.lockedItems );
+            take( "footprints", f.footprints );
+            take( "text", f.text );
+            take( "tracks", f.tracks );
+            take( "vias", f.vias );
+            take( "pads", f.pads );
+            take( "graphics", f.graphics );
+            take( "zones", f.zones );
+            take( "keepouts", f.keepouts );
+            take( "dimensions", f.dimensions );
+            take( "points", f.points );
+            take( "otherItems", f.otherItems );
+        }
+    }
+
+    json j = reply( *s );
+    j["platform"] = s->platform;
+    j["dragAction"] = dragActionName( s->dragAction );
+    j["filter"] = filterJson( s->tool->GetFilter() );
+    return j.dump();
+}
+
+
+std::string KICADWEB::SelectionClick( int aBoard, double aX, double aY, int aMods )
+{
+    return run( aBoard, aX, aY, aMods, std::nullopt,
+                []( STATE& s, const VECTOR2I& aWhere )
+                {
+                    s.tool->ClickAt( aWhere );
+                    return json();
+                } );
+}
+
+
+std::string KICADWEB::SelectionDisambiguate( int aBoard, double aX, double aY, int aMods )
+{
+    return run( aBoard, aX, aY, aMods, std::nullopt,
+                []( STATE& s, const VECTOR2I& aWhere )
+                {
+                    // SELECTION_TOOL::onDisambiguationExpire(): a multiple selection without a
+                    // modifier is more likely a paused drag than a long click
+                    if( s.tool->GetSelection().GetSize() >= 2 && !s.tool->HasSelectionModifier() )
+                        return json( { { "skipped", true } } );
+
+                    s.tool->DisambiguateAt( aWhere );
+                    return json();
+                } );
+}
+
+
+std::string KICADWEB::SelectionChoose( int aBoard, const std::string& aJson )
+{
+    json in = json::parse( aJson, nullptr, false );
+
+    if( !in.is_object() )
+        return R"({"ok":false,"error":"bad choice","selection":[]})";
+
+    double      x = in.value( "x", 0.0 );
+    double      y = in.value( "y", 0.0 );
+    int         mods = in.value( "mods", 0 );
+    std::string kind = in.value( "kind", std::string( "click" ) );
+    std::string action = in.value( "action", std::string() );
+    CHOICE      choice{ in.value( "choice", std::string() ), in.value( "more", false ) };
+
+    return run( aBoard, x, y, mods, choice,
+                [&]( STATE& s, const VECTOR2I& aWhere ) -> json
+                {
+                    if( kind == "disambiguate" )
+                    {
+                        s.tool->DisambiguateAt( aWhere );
+                    }
+                    else if( kind == "double" )
+                    {
+                        return { { "properties", s.tool->DoubleClickAt( aWhere ) } };
+                    }
+                    else if( kind == "action" )
+                    {
+                        return forAction( aBoard, s, action, x, y );
+                    }
+                    else
+                    {
+                        // A click, or a drag that started on several candidates: the choice is
+                        // taken as a click takes it (the drag itself is over by now)
+                        s.tool->ClickAt( aWhere );
+                    }
+
+                    return json();
+                } );
+}
+
+
+std::string KICADWEB::SelectionBrighten( int aBoard, const std::string& aKiidsJson )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    // SELECTION_TOOL::doSelectionMenu(): the entry under the pointer is brightened in an overlay group
+    BOARD* board = GetBoard( aBoard );
+
+    for( const KIID& id : s->brightenedIds )
+    {
+        if( BOARD_ITEM* item = board->ResolveItem( id, true ) )
+            s->tool->UnbrightenItem( item );
+    }
+
+    s->brightened.Clear();
+    s->view->Remove( &s->brightened );
+    s->brightenedIds.clear();
+
+    json ids = json::parse( aKiidsJson, nullptr, false );
+
+    if( ids.is_array() && !ids.empty() )
+    {
+        s->view->Add( &s->brightened );
+
+        for( const json& id : ids )
+        {
+            if( !id.is_string() )
+                continue;
+
+            KIID kiid( wxString::FromUTF8( id.get<std::string>() ) );
+
+            if( BOARD_ITEM* item = board->ResolveItem( kiid, true ) )
+            {
+                s->brightened.Add( item );
+                s->tool->BrightenItem( item );
+                s->brightenedIds.push_back( kiid );
+            }
+        }
+
+        s->view->Update( &s->brightened );
+    }
+
+    s->view->UpdateItems();
+    s->view->MarkDirty();
+    return reply( *s ).dump();
+}
+
+
+std::string KICADWEB::SelectionDoubleClick( int aBoard, double aX, double aY, int aMods )
+{
+    return run( aBoard, aX, aY, aMods, std::nullopt,
+                []( STATE& s, const VECTOR2I& aWhere ) -> json
+                {
+                    return { { "properties", s.tool->DoubleClickAt( aWhere ) } };
+                } );
+}
+
+
+std::string KICADWEB::SelectionDragStart( int aBoard, double aX, double aY, int aMods )
+{
+    return run( aBoard, aX, aY, aMods, std::nullopt,
+                [&]( STATE& s, const VECTOR2I& aWhere ) -> json
+                {
+                    s.areaActive = false;
+
+                    switch( s.tool->DragStartAction( aWhere, s.dragAction, trackDragAction( aBoard ) ) )
+                    {
+                    case PCB_SELECTION_TOOL::DRAG_START::AREA:
+                        s.area = KIGFX::PREVIEW::SELECTION_AREA();
+                        s.areaOrigin = aWhere;
+                        s.areaActive = true;
+                        return { { "action", "area" } };
+
+                    case PCB_SELECTION_TOOL::DRAG_START::DRAG_45:
+                        return { { "action", "drag45" }, { "hover", s.tool->GetSelection().IsHover() } };
+
+                    case PCB_SELECTION_TOOL::DRAG_START::DRAG_FREE_ANGLE:
+                        return { { "action", "dragFree" }, { "hover", s.tool->GetSelection().IsHover() } };
+
+                    case PCB_SELECTION_TOOL::DRAG_START::MOVE:
+                    default:
+                    {
+                        json j = forAction( aBoard, s, "move", aWhere.x, aWhere.y );
+                        j["action"] = "move";
+                        return j;
+                    }
+                    }
+                } );
+}
+
+
+std::string KICADWEB::SelectionAreaMove( int aBoard, double aX, double aY )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    if( !s->areaActive )
+        return R"({"ok":false,"error":"no selection area","selection":[]})";
+
+    VECTOR2I origin = s->areaOrigin;
+
+    GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+    s->tool->UpdateSelectionArea( s->area, origin, pt( aX, aY ) );
+
+    json j = reply( *s );
+    bool inside = s->area.GetMode() == SELECTION_MODE::INSIDE_RECTANGLE;
+    j["mode"] = inside ? "inside" : "touching";
+    j["additive"] = s->area.IsAdditive();
+    j["subtractive"] = s->area.IsSubtractive();
+    j["origin"] = { origin.x, origin.y };
+    return j.dump();
+}
+
+
+std::string KICADWEB::SelectionAreaEnd( int aBoard, double aX, double aY )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    if( !s->areaActive )
+        return R"({"ok":false,"error":"no selection area","selection":[]})";
+
+    // The release normally lands where the last drag event was; if not, that event comes first
+    if( s->area.GetEnd() != pt( aX, aY ) )
+        SelectionAreaMove( aBoard, aX, aY );
+
+    s->areaActive = false;
+    s->tool->FinishSelectionArea( s->area );
+    return reply( *s ).dump();
+}
+
+
+std::string KICADWEB::SelectionCancel( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    // Main(), IsCancel(): the selection first, then an entered group, then the net highlight
+    // (PCBNEW_SETTINGS::m_ESCClearsNetHighlight, on by default)
+    std::string cleared;
+
+    if( !s->tool->GetSelection().Empty() )
+    {
+        s->tool->ClearSelection();
+        cleared = "selection";
+    }
+    else if( s->tool->GetEnteredGroup() )
+    {
+        s->tool->ExitGroup();
+        cleared = "group";
+    }
+    else if( auto* cfg = dynamic_cast<PCBNEW_SETTINGS*>( GetToolManager( aBoard )->GetSettings() );
+             cfg && cfg->m_ESCClearsNetHighlight )
+    {
+        cleared = "highlight";
+    }
+
+    json j = reply( *s );
+    j["cleared"] = cleared;
+    return j.dump();
+}
+
+
+std::string KICADWEB::SelectionSet( int aBoard, const std::string& aKiidsJson )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    BOARD* board = GetBoard( aBoard );
+    s->tool->ClearSelection( true );
+
+    json ids = json::parse( aKiidsJson, nullptr, false );
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            if( !id.is_string() )
+                continue;
+
+            if( BOARD_ITEM* item = board->ResolveItem( KIID( wxString::FromUTF8( id.get<std::string>() ) ), true ) )
+                s->tool->AddItemToSel( item, true );
+        }
+    }
+
+    return reply( *s ).dump();
+}
+
+
+std::string KICADWEB::SelectionGet( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+    return s ? reply( *s ).dump() : noViewer();
+}
+
+
+std::string KICADWEB::SelectionForAction( int aBoard, const std::string& aAction, double aX, double aY )
+{
+    return run( aBoard, aX, aY, 0, std::nullopt,
+                [&]( STATE& s, const VECTOR2I& ) -> json
+                {
+                    return forAction( aBoard, s, aAction, aX, aY );
+                } );
+}
+
+
+std::string KICADWEB::SelectionEndAction( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    if( s->tool->GetSelection().IsHover() )
+        s->tool->ClearSelection();
+
+    return reply( *s ).dump();
+}
+
+
+std::string KICADWEB::SelectionCandidates( int aBoard, double aX, double aY )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return "[]";
+
+    GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+
+    BOARD* board = GetBoard( aBoard );
+    json   out = json::array();
+
+    for( BOARD_ITEM* item : s->tool->CollectPoint( pt( aX, aY ) ) )
+        out.push_back( itemJson( board, item ) );
+
+    return out.dump();
+}
+
+
+void KICADWEB::SelectionAfterCommit( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second->tool || !it->second->view )
+        return;
+
+    STATE& s = *it->second;
+    BOARD* board = GetBoard( aBoard );
+
+    // BOARD_COMMIT::Push() already dropped removed items from the selection; a replaced item (a
+    // remote footprint edit is a remove and an add) comes back by its KIID
+    for( const KIID& id : s.kiids )
+    {
+        BOARD_ITEM* item = board->ResolveItem( id, true );
+
+        if( item && !item->IsSelected() )
+            s.tool->AddItemToSel( item, true );
+    }
+
+    syncKiids( s );
+
+    // The menu's highlight may hold items the commit replaced
+    if( !s.brightenedIds.empty() )
+    {
+        s.brightened.Clear();
+
+        for( const KIID& id : s.brightenedIds )
+        {
+            if( BOARD_ITEM* item = board->ResolveItem( id, true ) )
+            {
+                s.brightened.Add( item );
+
+                if( !item->IsBrightened() )
+                    s.tool->BrightenItem( item );
+            }
+        }
+
+        s.view->Update( &s.brightened );
+    }
+
+    s.view->Update( &s.tool->GetSelection() );
+}
+
+
+void KICADWEB::SelectionViewDetach( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second->tool || !it->second->view )
+        return;
+
+    STATE& s = *it->second;
+
+    // Keep the KIIDs; the items are selected again in the next view (stateOf())
+    syncKiids( s );
+    std::vector<KIID> keep = s.kiids;
+    detachOverlays( s );
+    s.tool->ClearSelection( true );
+    s.kiids = keep;
+    s.view = nullptr;
+}
+
+
+void KICADWEB::SelectionViewAttach( int aBoard )
+{
+    if( g_states.count( aBoard ) )
+        stateOf( aBoard );
+}
+
+
+void KICADWEB::SelectionForget( int aBoard )
+{
+    g_states.erase( aBoard );
+}

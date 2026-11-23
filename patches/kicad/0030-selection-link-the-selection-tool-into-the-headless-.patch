@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 22 Nov 2026 19:08:04 -0800
+Subject: [PATCH] selection: link the selection tool into the headless core
+
+Under KICAD_WEB_CORE the selection tool object referenced editor-only
+code the headless source set leaves out: the selection filter dialog, the
+edit frame's selection filter highlight (and so the edit frame's type
+information), and the constraint badge and board inspection tools, which
+pull in the PCB edit frame and the constraints panel.
+
+Leave those references out of the headless core. Main(), where the badge
+and inspection calls live, never runs there; the filter highlight has a
+handler (the previous change), and the filter dialog action keeps the
+options as they are.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_selection_tool.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index c7fe57ccb5380b9aa791745431c686d0ed083765..29a8ff3a61a0c327bc31ab72d6889555f6e4cb52 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -468,6 +468,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+             {
+                 m_disambiguateTimer.Stop();
+ 
++#ifndef KICAD_WEB_CORE
+                 // A click on a geometric-constraint badge selects that constraint instead of a
+                 // board item (the badges have no selectable geometry of their own); a click that
+                 // misses every badge clears any badge selection.
+@@ -482,6 +483,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+ 
+                     constraintTool->ClearConstraintSelection();
+                 }
++#endif
+ 
+                 // Single click? Select single object
+                 if( m_highlight_modifier && brd_editor )
+@@ -573,12 +575,14 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                 continue;
+             }
+ 
++#ifndef KICAD_WEB_CORE
+             // A double-click on a constraint badge edits that relation's value.
+             if( CONSTRAINT_EDIT_TOOL* constraintTool = m_toolMgr->GetTool<CONSTRAINT_EDIT_TOOL>();
+                 constraintTool && constraintTool->EditConstraintAt( evt->Position() ) )
+             {
+                 continue;
+             }
++#endif
+ 
+             // Double click? Display the properties window
+             m_frame->ClearFocus();
+@@ -675,11 +679,13 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+             m_disambiguateTimer.Stop();
+             m_frame->ClearFocus();
+ 
++#ifndef KICAD_WEB_CORE
+             if( CONSTRAINT_EDIT_TOOL* constraintTool = m_toolMgr->GetTool<CONSTRAINT_EDIT_TOOL>();
+                 constraintTool && constraintTool->ClearConstraintSelection() )
+             {
+                 continue;
+             }
++#endif
+ 
+             if( !GetSelection().Empty() )
+             {
+@@ -691,6 +697,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                 {
+                     ExitGroup();
+                 }
++#ifndef KICAD_WEB_CORE
+                 else
+                 {
+                     BOARD_INSPECTION_TOOL* controller = m_toolMgr->GetTool<BOARD_INSPECTION_TOOL>();
+@@ -705,6 +712,7 @@ int PCB_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                         wxCHECK_MSG( false, 0, e.what() );
+                     }
+                 }
++#endif
+             }
+         }
+         else
+@@ -1114,8 +1122,10 @@ bool PCB_SELECTION_TOOL::selectPoint( const VECTOR2I& aWhere, bool aOnDrag, bool
+     {
+         if( m_rejectedHandler )
+             m_rejectedHandler( rejected );
++#ifndef KICAD_WEB_CORE
+         else if( PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame ) )
+             editFrame->HighlightSelectionFilter( rejected );
++#endif
+ 
+         if( !m_additive && !m_subtractive && !m_exclusive_or && m_selection.GetSize() > 0 )
+         {
+@@ -3805,12 +3815,17 @@ int PCB_SELECTION_TOOL::filterSelection( const TOOL_EVENT& aEvent )
+ {
+     const BOARD&                      board = *getModel<BOARD>();
+     DIALOG_FILTER_SELECTION::OPTIONS& opts = m_priv->m_filterOpts;
++
++#ifdef KICAD_WEB_CORE
++    // The headless core has no dialogs: the options stay as they are
++#else
+     DIALOG_FILTER_SELECTION           dlg( m_frame, opts );
+ 
+     const int cmd = dlg.ShowModal();
+ 
+     if( cmd != wxID_OK )
+         return 0;
++#endif
+ 
+     // copy current selection
+     std::deque<EDA_ITEM*> selection = m_selection.GetItems();

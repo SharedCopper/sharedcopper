@@ -2,8 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * KiCadWeb editing basics (plans/prototype.md, M4 increment 4): rotate and flip (pcbnew's EDIT_TOOL),
- * box selection (the selection tool's window/crossing rules), copy and paste in KiCad's own clipboard
- * format (CLIPBOARD_IO, the s-expression pcbnew puts on the system clipboard, so a selection copied
+ * copy and paste in KiCad's own clipboard format (CLIPBOARD_IO, the s-expression pcbnew puts on the system clipboard, so a selection copied
  * in KiCad pastes here and back). Each edit is a capturing commit (collaboration ops). Derived from
  * KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
@@ -48,10 +47,19 @@ json errorJson( const std::string& aWhy )
 }
 
 
-bool isTopLevel( const BOARD_ITEM* aItem )
+/// What an edit can take: a top-level item, or a footprint's field or text (what pcbnew's selection
+/// tool selects inside a footprint in the board editor; PCB_SELECTION_TOOL::Selectable()), and for a
+/// copy its pads too.
+bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads )
 {
-    if( !aItem || aItem->GetParentFootprint() )
+    if( !aItem )
         return false;
+
+    if( aItem->GetParentFootprint() )
+    {
+        return aItem->Type() == PCB_FIELD_T || aItem->Type() == PCB_TEXT_T
+               || ( aAllowPads && aItem->Type() == PCB_PAD_T );
+    }
 
     switch( aItem->Type() )
     {
@@ -65,9 +73,17 @@ bool isTopLevel( const BOARD_ITEM* aItem )
 }
 
 
-/// Top-level items named by a JSON array of KIIDs; "" when all exist and are unlocked, else why not.
+/// What a commit stages for an item: a footprint's child is edited as part of its footprint (the
+/// footprint is what the collaboration ops carry).
+BOARD_ITEM* stagedFor( BOARD_ITEM* aItem )
+{
+    return aItem->GetParentFootprint() ? aItem->GetParentFootprint() : aItem;
+}
+
+
+/// Editable items named by a JSON array of KIIDs; "" when all exist and are unlocked, else why not.
 std::string resolveAll( BOARD* aBoard, const std::string& aKiidsJson, std::vector<BOARD_ITEM*>& aOut,
-                        bool aAllowLocked )
+                        bool aAllowLocked, bool aAllowPads = false )
 {
     json ids = json::parse( aKiidsJson, nullptr, false );
 
@@ -79,8 +95,8 @@ std::string resolveAll( BOARD* aBoard, const std::string& aKiidsJson, std::vecto
         BOARD_ITEM* item = id.is_string() ? aBoard->ResolveItem( KIID( wxString::FromUTF8( id.get<std::string>() ) ), true )
                                           : nullptr;
 
-        if( !isTopLevel( item ) )
-            return "no top-level item " + id.dump();
+        if( !isEditable( item, aAllowPads ) )
+            return "no editable item " + id.dump();
 
         if( item->IsLocked() && !aAllowLocked )
             return "locked: " + id.get<std::string>();
@@ -92,14 +108,12 @@ std::string resolveAll( BOARD* aBoard, const std::string& aKiidsJson, std::vecto
 }
 
 
-/// The point a selection turns or flips about (pcbnew: a lone footprint's anchor, else the centre
-/// of the selection's bounding box, snapped to the grid when the view snaps).
+/// The point a selection turns or flips about (EDIT_TOOL::updateModificationPoint(): a lone item's
+/// position, else the centre of the selection's bounding box, snapped to the grid when the view
+/// snaps).
 VECTOR2I pivotOf( int aBoard, const std::vector<BOARD_ITEM*>& aItems )
 {
-    if( aItems.size() == 1 && aItems[0]->Type() == PCB_FOOTPRINT_T )
-        return aItems[0]->GetPosition();
-
-    if( aItems.size() == 1 && aItems[0]->Type() == PCB_VIA_T )
+    if( aItems.size() == 1 )
         return aItems[0]->GetPosition();
 
     BOX2I bb;
@@ -173,7 +187,7 @@ std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, dou
                    {
                        for( BOARD_ITEM* item : items )
                        {
-                           c.Modify( item );
+                           c.Modify( stagedFor( item ) );
                            item->Rotate( pivot, angle );
                        }
                    },
@@ -203,50 +217,12 @@ std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
                    {
                        for( BOARD_ITEM* item : items )
                        {
-                           c.Modify( item );
+                           c.Modify( stagedFor( item ) );
                            item->Flip( pivot, dir );
                        }
                    },
                    wxS( "Change Side / Flip" ) )
             .dump();
-}
-
-
-std::string KICADWEB::ListInBox( int aBoard, double aX0, double aY0, double aX1, double aY1, bool aCrossing )
-{
-    BOARD* board = GetBoard( aBoard );
-    json   out = json::array();
-
-    if( !board )
-        return out.dump();
-
-    BOX2I box = BOX2I::ByCorners( VECTOR2I( KiROUND( aX0 ), KiROUND( aY0 ) ), VECTOR2I( KiROUND( aX1 ), KiROUND( aY1 ) ) );
-    box.Normalize();
-
-    auto test = [&]( BOARD_ITEM* aItem )
-    {
-        if( !isTopLevel( aItem ) )
-            return;
-
-        // pcbnew: a window (left to right) takes what is entirely inside, a crossing box (right to
-        // left) what it touches
-        if( aItem->HitTest( box, !aCrossing, 0 ) )
-            out.push_back( utf8( aItem->m_Uuid.AsString() ) );
-    };
-
-    for( FOOTPRINT* fp : board->Footprints() )
-        test( fp );
-
-    for( PCB_TRACK* t : board->Tracks() )
-        test( t );
-
-    for( BOARD_ITEM* d : board->Drawings() )
-        test( d );
-
-    for( ZONE* z : board->Zones() )
-        test( z );
-
-    return out.dump();
 }
 
 
@@ -259,7 +235,7 @@ std::string KICADWEB::EditCopy( int aBoard, const std::string& aKiidsJson )
 
     std::vector<BOARD_ITEM*> items;
 
-    if( std::string err = resolveAll( board, aKiidsJson, items, true ); !err.empty() )
+    if( std::string err = resolveAll( board, aKiidsJson, items, true, true ); !err.empty() )
         return errorJson( "copy: " + err ).dump();
 
     PCB_SELECTION selection;
