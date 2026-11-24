@@ -192,7 +192,9 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
 - [x] M7 step 1–2: eeschema in the core, harness + Embind (`f146365`); `fetch-kicad.sh` fix (`fef3d24`)
 - [x] M7 step 3: schematic suite, ordering patches 0042–0044, results doc (`5f3f21f` + docs commit)
 - [x] M7 step 4: image builds, `deploy-test.sh` passes; M0 verdicts unchanged
-- [ ] M7: README status line (Gemini review), merge to master, push, CI image, deploy check
+- [x] M7: README status line (Gemini 4 Neon review: took its compact rewrite, said "unit and pin
+      ordering" since vme-wren's difference is pin order too)
+- [ ] M7: merge to master, push, CI image, deploy check (current)
 
 ## Open questions
 
