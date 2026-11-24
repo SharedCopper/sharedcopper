@@ -2,7 +2,8 @@
 //
 // The display options of pcbnew's Appearance panel that a project's .kicad_prl keeps: inactive layers
 // (normal, dimmed or hidden: pcbnew's high contrast mode), the ratsnest on all or only visible
-// layers, and the object opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
+// layers, the nets left out of the ratsnest (Hide Net in Ratsnest, from an item's right-click menu;
+// listed here to show them again), and the object opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
 // the core's viewer (kicadweb.viewer.v1.Configure) and are the user's own: remembered per board in
 // the view state, never sent to collaborators.
 
@@ -26,6 +27,8 @@ export interface DisplaySettings {
   opacity: ObjectOpacity;
   highContrast: HighContrastMode;
   ratsnestMode: RatsnestMode;
+  /** Nets left out of the ratsnest, by name, sorted. */
+  hiddenNets: string[];
 }
 
 export class DisplayPanel {
@@ -33,6 +36,7 @@ export class DisplayPanel {
   private readonly contrast: Segmented<HighContrastMode>;
   private readonly ratsnest: Segmented<RatsnestMode>;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
+  private readonly hidden = document.createElement("div");
 
   constructor(
     private readonly core: CoreClient,
@@ -44,6 +48,7 @@ export class DisplayPanel {
       opacity: { ...DEFAULT_OPACITY, ...initial.opacity },
       highContrast: initial.highContrast ?? "normal",
       ratsnestMode: initial.ratsnestMode ?? "all",
+      hiddenNets: [...(initial.hiddenNets ?? [])].sort(),
     };
     const sub = (text: string) => {
       const d = document.createElement("div");
@@ -80,11 +85,52 @@ export class DisplayPanel {
       this.sliders.set(k, s);
       sliders.append(s.el);
     }
-    root.replaceChildren(sub("Inactive layers"), this.contrast.el, sub("Ratsnest"), this.ratsnest.el, sub("Opacity"), sliders);
+    this.hidden.className = "chips hidden-nets";
+    this.renderHidden();
+    root.replaceChildren(
+      sub("Inactive layers"),
+      this.contrast.el,
+      sub("Ratsnest"),
+      this.ratsnest.el,
+      this.hidden,
+      sub("Opacity"),
+      sliders,
+    );
+  }
+
+  isNetHidden(net: string) {
+    return this.settings.hiddenNets.includes(net);
+  }
+
+  /** pcbnew's Hide / Show Net in Ratsnest. */
+  async setNetHidden(net: string, hidden: boolean) {
+    const others = this.settings.hiddenNets.filter((n) => n !== net);
+    await this.set({ hiddenNets: hidden ? [...others, net].sort() : others });
+  }
+
+  /** The hidden nets, each a chip that shows it again. */
+  private renderHidden() {
+    const nets = this.settings.hiddenNets;
+    this.hidden.hidden = nets.length === 0;
+    const label = document.createElement("span");
+    label.className = "hidden-nets-label";
+    label.textContent = "Hidden:";
+    this.hidden.replaceChildren(
+      label,
+      ...nets.map((net) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip";
+        b.textContent = `${net} ✕`;
+        b.setAttribute("aria-label", `Show net ${net} in the ratsnest`);
+        b.addEventListener("click", () => void this.setNetHidden(net, false));
+        return b;
+      }),
+    );
   }
 
   get current(): DisplaySettings {
-    return { ...this.settings, opacity: { ...this.settings.opacity } };
+    return { ...this.settings, opacity: { ...this.settings.opacity }, hiddenNets: [...this.settings.hiddenNets] };
   }
 
   /** Draw with the settings (at start, from the view state). */
@@ -97,6 +143,7 @@ export class DisplayPanel {
     if (change.highContrast) this.contrast.set(change.highContrast);
     if (change.ratsnestMode) this.ratsnest.set(change.ratsnestMode);
     if (change.opacity) for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
+    if (change.hiddenNets) this.renderHidden();
     await this.apply(change, true);
   }
 

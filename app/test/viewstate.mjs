@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // M6 item 3: each user's view of a board is remembered per board, and is theirs alone. Server + headless
 // Chromium (Playwright image), each browser context a separate browser profile:
-//   V1  Alice changes her view by mouse and keyboard: hides a layer, dims inactive layers, sets an
-//       opacity and the ratsnest display, turns a selection filter box off, makes B.Cu active, collapses a
+//   V1  Alice changes her view by mouse and keyboard: hides a net in the ratsnest (a pad's right-click
+//       menu), hides a layer, dims inactive layers, sets an opacity and the ratsnest display, turns a selection filter box off, makes B.Cu active, collapses a
 //       panel, picks a grid, turns polar coordinates on, zooms and pans, picks the Cairo renderer.
 //       None of it is an op (the journal stays empty).
 //   V2  Alice reloads: all of it is back, in the page and in the core (layer visibility, filter,
@@ -106,6 +106,7 @@ async function snapshot(page) {
       silkVisible: silk?.visible,
       silkBox: document.querySelector(`#layers input[data-layer="${silk?.id}"]`)?.checked,
       display: c.display.current,
+      ratsnestHidden: (await c.moveFeedback()).highlight.hidden,
       filterTracks: sel.filter.tracks,
       filterChip: document.querySelector('#selection-filter [data-category="tracks"]')?.getAttribute("aria-checked"),
       activeLayer: active?.canonical,
@@ -134,6 +135,25 @@ try {
   // V1: Alice changes her view, by mouse and keyboard
   {
     const p = A.page;
+    // pcbnew's Hide Net in Ratsnest, from a pad's right-click menu
+    const pad = await p.evaluate(async () => {
+      const c = window.kicadweb.collab;
+      const e = (await c.ratsnest()).find((x) => x.aType === "PAD" && x.net > 0 && x.netName);
+      if (!e) return null;
+      const st = document.getElementById("stage").getBoundingClientRect();
+      const nmPerPx = 4e6 / st.width;
+      await c.view.setViewport(e.a[0] - (st.width / 2) * nmPerPx, e.a[1] - (st.height / 2) * nmPerPx, nmPerPx);
+      await new Promise((r) => setTimeout(r, 200));
+      const q = c.toClient(e.a[0], e.a[1]);
+      return { net: e.netName, code: e.net, x: q.x, y: q.y };
+    });
+    if (pad) {
+      await p.mouse.click(pad.x, pad.y, { button: "right" });
+      await p.waitForFunction(() => window.kicadweb.collab.contextMenu.isOpen, null, { timeout: 3000 });
+      await p.locator('.popup-menu [data-id="hide-net"]').click();
+      await p.keyboard.press("Escape");
+    }
+    result.hiddenNet = pad;
     const ids = await p.evaluate(async () => {
       const { layers } = await window.kicadweb.collab.client.request("kicadweb.viewer.v1.Layers", {});
       return { silk: layers.find((l) => /^F.Silk/.test(l.canonical)).id, bcu: layers.find((l) => l.canonical === "B.Cu") };
@@ -166,10 +186,11 @@ try {
     await p.screenshot({ path: join(out, "v1-changed-Alice.png") });
     const groups = await journal();
     step({
-      name: "V1 Alice changes her view (layer, display, filter, active layer, panel, grid, polar, viewport, renderer): no ops",
+      name: "V1 Alice changes her view (hidden net, layer, display, filter, active layer, panel, grid, polar, viewport, renderer): no ops",
       ok: changed.silkVisible === false && changed.display.highContrast === "dimmed" && changed.display.ratsnestMode === "visible" &&
         Math.abs(changed.display.opacity.zones - 0.6) < 1e-9 && changed.filterTracks === false && changed.activeLayer === "B.Cu" &&
-        changed.routeCollapsed && changed.grid === "500000" && changed.polar === "true" && changed.renderer === "cairo" && groups.length === 0,
+        changed.routeCollapsed && changed.grid === "500000" && changed.polar === "true" && changed.renderer === "cairo" && groups.length === 0 &&
+        !!pad && JSON.stringify(changed.display.hiddenNets) === JSON.stringify([pad.net]) && JSON.stringify(changed.ratsnestHidden) === JSON.stringify([pad.code]),
       changed, groups: groups.length,
     });
     result.changed = changed;
@@ -183,7 +204,7 @@ try {
     const back = await snapshot(A.page);
     const c = result.changed;
     const same = (k) => JSON.stringify(back[k]) === JSON.stringify(c[k]);
-    const keys = ["silkVisible", "silkBox", "display", "filterTracks", "filterChip", "activeLayer", "routeCollapsed", "routeToggle", "displayCollapsed", "grid", "polar", "renderer", "rendererChoice"];
+    const keys = ["silkVisible", "silkBox", "display", "ratsnestHidden", "filterTracks", "filterChip", "activeLayer", "routeCollapsed", "routeToggle", "displayCollapsed", "grid", "polar", "renderer", "rendererChoice"];
     const viewOk = back.centre && Math.abs(back.centre.x - c.centre.x) <= 2 * c.nmPerCss && Math.abs(back.centre.y - c.centre.y) <= 2 * c.nmPerCss &&
       Math.abs(back.nmPerCss / c.nmPerCss - 1) < 0.01;
     await A.page.screenshot({ path: join(out, "v2-reloaded-Alice.png") });

@@ -144,6 +144,8 @@ export interface ViewerOptions {
   opacity?: Partial<ObjectOpacity>;
   highContrast?: HighContrastMode;
   ratsnestMode?: RatsnestMode;
+  /** Nets left out of the ratsnest, by name (pcbnew's Hide Net in Ratsnest). */
+  hiddenNets?: string[];
 }
 
 /** A top-level item as the properties panel and the tests see it (core ItemInfo). */
@@ -718,10 +720,10 @@ export interface Requests {
   "kicadweb.select.v1.Candidates": [{ x: number; y: number }, { items: HitItem[] }];
 
   "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
-  /** What a drag shows: the moving ratsnest and the net highlight (tests). */
+  /** What a drag shows: the moving ratsnest and the net highlight; and the nets the ratsnest hides (tests). */
   "kicadweb.board.v1.MoveFeedback": [
     Record<string, never>,
-    { lines: LocalRatsnestLine[]; highlight: { enabled: boolean; nets: number[] } },
+    { lines: LocalRatsnestLine[]; highlight: { enabled: boolean; nets: number[]; hidden: number[] } },
   ];
   "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
   "kicadweb.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];

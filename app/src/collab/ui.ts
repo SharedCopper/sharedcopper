@@ -714,6 +714,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     fillZones: (unfill) => void fillAll(unfill),
     highlightNetByName,
+    isNetHidden: (net) => display.isNetHidden(net),
+    setNetHidden: async (net, hidden) => {
+      await display.setNetHidden(net, hidden);
+      page.status(`Net ${net} ${hidden ? "hidden in" : "shown in"} the ratsnest`);
+    },
   });
 
   // ---- Presence & Session rendering

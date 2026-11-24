@@ -16,6 +16,7 @@
 #include "selection.h"
 
 #include <board.h>
+#include <netinfo.h>
 #include <connectivity/connectivity_data.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <footprint.h>
@@ -362,6 +363,10 @@ struct VIEWER
 
     std::optional<HIGHLIGHT>            moveHighlight;
 
+    /// Nets left out of the ratsnest, by name (pcbnew's Hide Net in Ratsnest; the project's
+    /// .kicad_prl keeps them by name too). Codes are looked up again after every commit.
+    std::set<wxString>                  hiddenNets;
+
     ~VIEWER()
     {
         // Commits on the board stop updating this view
@@ -566,6 +571,21 @@ void addBoard( VIEWER& aViewer )
 
 
 void loadColors( VIEWER& aViewer );
+
+
+/// The hidden nets as the ratsnest reads them (BOARD_INSPECTION_TOOL::doHideRatsnestNet): net codes
+/// in the render settings. Nets that no longer exist are skipped.
+void applyHiddenNets( VIEWER& aViewer )
+{
+    std::set<int>& codes = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() )->GetHiddenNets();
+    codes.clear();
+
+    for( const wxString& name : aViewer.hiddenNets )
+    {
+        if( NETINFO_ITEM* net = aViewer.board->FindNet( name ) )
+            codes.insert( net->GetNetCode() );
+    }
+}
 
 
 /// How much of its colour's alpha a previewed layer keeps
@@ -1280,6 +1300,11 @@ std::string KICADWEB::ViewerHighlight( int aViewer )
     for( int net : rs->GetHighlightNetCodes() )
         j["nets"].push_back( net );
 
+    j["hidden"] = nlohmann::json::array();
+
+    for( int net : static_cast<PCB_RENDER_SETTINGS*>( rs )->GetHiddenNets() )
+        j["hidden"].push_back( net );
+
     return j.dump();
 }
 
@@ -1358,6 +1383,27 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
         recolour = true;
     }
 
+    if( j.contains( "hiddenNets" ) && j["hiddenNets"].is_array() )
+    {
+        v->hiddenNets.clear();
+
+        for( const nlohmann::json& name : j["hiddenNets"] )
+        {
+            if( name.is_string() )
+                v->hiddenNets.insert( wxString::FromUTF8( name.get<std::string>() ) );
+        }
+
+        applyHiddenNets( *v );
+
+        if( v->ratsnest )
+            v->view->Update( v->ratsnest.get() );
+
+        if( v->localRatsnest )
+            v->view->Update( v->localRatsnest.get() );
+
+        v->view->MarkDirty();
+    }
+
     if( j.contains( "ratsnestMode" ) && j["ratsnestMode"].is_string() )
     {
         // RATSNEST_VIEW_ITEM reads it from the app settings, as in pcbnew
@@ -1400,6 +1446,10 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
     {
         if( v->boardHandle != aBoardHandle )
             continue;
+
+        // A commit can add or remove nets
+        if( !v->hiddenNets.empty() )
+            applyHiddenNets( *v );
 
         // pcbnew's frame does this after a commit (PCB_DRAW_PANEL_GAL::RedrawRatsnest)
         if( v->ratsnest )

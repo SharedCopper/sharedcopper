@@ -95,7 +95,8 @@ std::string ViewerHitTest( int aViewer, double aSx, double aSy );
 /// Highlight one net (net code > 0) or clear the highlight (<= 0), as pcbnew's highlight tool does.
 void ViewerHighlightNet( int aViewer, int aNetCode );
 
-/// The net highlight as drawn: {"enabled": bool, "nets": [net codes]}.
+/// The net highlight as drawn, and the nets left out of the ratsnest: {"enabled": bool,
+/// "nets": [net codes], "hidden": [net codes]}.
 std::string ViewerHighlight( int aViewer );
 
 /// Options as JSON, every key optional:
@@ -107,6 +108,7 @@ std::string ViewerHighlight( int aViewer );
 ///   "opacity": {"tracks", "vias", "pads", "zones", "images", "shapes": 0..1}   pcbnew's object opacities
 ///   "highContrast": "normal" | "dimmed" | "hidden"   inactive layers (pcbnew's high contrast mode)
 ///   "ratsnestMode": "all" | "visible"                ratsnest on all layers or the visible ones only
+///   "hiddenNets": [net names]                        nets left out of the ratsnest (Hide Net in Ratsnest)
 void ViewerConfigure( int aViewer, const std::string& aJson );
 
 /// After a commit on the board: refresh the ratsnest item on every viewer of the board and select

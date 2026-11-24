@@ -58,6 +58,9 @@ export interface ContextMenuDeps {
   updateFootprint(kiid: string): void;
   fillZones(unfill?: boolean): void;
   highlightNetByName(name: string): Promise<void>;
+  /** Whether a net is left out of the ratsnest (the Display panel's hidden nets). */
+  isNetHidden(name: string): boolean;
+  setNetHidden(name: string, hidden: boolean): Promise<void>;
 }
 
 function titleOf(item: ItemInfo): string {
@@ -180,12 +183,17 @@ export class BoardContextMenu {
     }
 
     if (item.net) {
-      items.push("separator", {
-        id: "highlight-net",
-        label: `Highlight Net “${item.net}”`,
-        key: "`",
-        icon: IC.net,
-      });
+      const hidden = this.deps.isNetHidden(item.net);
+      items.push(
+        "separator",
+        {
+          id: "highlight-net",
+          label: `Highlight Net “${item.net}”`,
+          key: "`",
+          icon: IC.net,
+        },
+        { id: hidden ? "show-net" : "hide-net", label: `${hidden ? "Show" : "Hide"} Net in Ratsnest`, icon: IC.net },
+      );
     } else if (view.highlightedNet) {
       items.push("separator", { id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: IC.net });
     }
@@ -442,6 +450,10 @@ export class BoardContextMenu {
         return;
       case "clear-highlight":
         await view.highlightNet(0);
+        return;
+      case "hide-net":
+      case "show-net":
+        if (target && !Array.isArray(target) && target.net) await this.deps.setNetHidden(target.net, id === "hide-net");
         return;
       case "fill-zones":
         this.deps.fillZones(false);

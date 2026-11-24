@@ -2,7 +2,7 @@
 //
 // Per-user, per-board view state: what pcbnew keeps in a project's .kicad_prl (visible layers and
 // objects, object opacities, inactive layer display, active layer, selection filter, ratsnest
-// display) and what the page adds (renderer, collapsed panels, grid, the last viewport, the polar
+// display and hidden nets) and what the page adds (renderer, collapsed panels, grid, the last viewport, the polar
 // coordinates display). It is the viewer's own: it never goes over /collab and never changes what
 // another user sees.
 //
@@ -21,6 +21,8 @@ export interface ViewState {
   opacity?: ObjectOpacity;
   highContrast?: HighContrastMode;
   ratsnestMode?: RatsnestMode;
+  /** Nets left out of the ratsnest, by name (.kicad_prl's hidden_nets). */
+  hiddenNets?: string[];
   /** The active (routing) layer, by canonical name. */
   activeLayer?: string;
   selectionFilter?: SelectionFilter;

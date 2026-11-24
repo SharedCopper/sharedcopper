@@ -64,7 +64,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   the settings (applied at once to a selected zone, whose corners drag in the select tool); Fill all
   (B), Unfill (Ctrl+B), or Fill on server (a job; the fills reach everyone). Footprint… (A): search
   KiCad's official libraries, preview, Place (R rotates, F back side, click places); a selected
-  footprint's "Update from library" in the properties panel. Basics: R / Shift+R rotate, F flip,
+  footprint's "Update from library" in the properties panel. Dragging a part redraws its ratsnest
+  as it moves (pcbnew's move tool) and highlights its nets until it drops. Basics: R / Shift+R rotate, F flip,
   pan with the middle or right button, or the wheel, Ctrl+C / Ctrl+V / Ctrl+D copy, paste and
   duplicate (KiCad's clipboard format), the grid
   select sets the snap grid, the track panel sets a track's width or a via's diameter and drill.
@@ -95,7 +96,9 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   - **Space** puts the local origin at the cursor (on the grid); the status bar shows X/Y, and
     dx/dy/dist from the local origin; its **r·θ** button adds polar coordinates (θ counter-clockwise).
 - **Your view is yours**: what you show and hide, the Display panel (inactive layers normal / dim /
-  hide, ratsnest on all or visible layers, object opacities), the active layer, the selection
+  hide, ratsnest on all or visible layers, nets hidden from the ratsnest with a pad's, track's or
+  zone's right-click **Hide Net in Ratsnest** (listed there; a click shows one again), object
+  opacities), the active layer, the selection
   filter, the renderer, collapsed panels (click a panel's title), the grid, the polar display and
   where you were looking come back when you open the board again. They are kept in this browser
   for your name and this board (a re-uploaded board starts fresh), never sent to the others; with
