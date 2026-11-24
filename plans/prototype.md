@@ -596,6 +596,21 @@ Findings (M5):
   the exchange test's undo/update steps prefer footprints at 0°. The app's modules run under Node's
   type stripping except for extensionless imports (`./gpu`): `node-core.ts` adds a resolve hook.
 
+### M6: placement tools and per-user view state  — started 2026-11-23 ~4:10 PM PST (00:10Z)
+User (2026-11-23): "where are the "align" features? what about polar options?" and "App should also
+remember view preferences per user. I shouldn't have to hide a layer every time i open the document,
+and that's independent from others' views". Live at `965066c` before this (UI overhaul, WebGPU default).
+1. [ ] Align/Distribute as pcbnew's `ALIGN_DISTRIBUTE_TOOL` (top/bottom/left/right/center/middle,
+       distribute horizontally/vertically), on KiCad's own code in the core, one commit per action.
+2. [ ] Polar options as pcbnew has them: polar coordinates display toggle + local origin (Space) in the
+       status bar, Move Exactly (Cartesian/polar, rotation), Position Relative To (polar), and Create
+       Array (grid + circular), on KiCad's own code where it is UI-free.
+3. [ ] Per-user, per-board view state, independent of other users: what pcbnew keeps in `.kicad_prl`
+       (visible layers/objects, opacities, high contrast, active layer, selection filter, ratsnest),
+       plus renderer and the last viewport. Behind a store interface; backend: browser storage keyed by
+       board id (no accounts yet), replaced by a server-side per-user store once auth exists.
+4. [ ] Tests, deploy to sentinel, tell the user.
+
 ## Findings / gotchas
 
 - No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,
