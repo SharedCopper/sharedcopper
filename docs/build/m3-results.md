@@ -1,6 +1,7 @@
 # M3 results: KiCad's GPU canvas on WebGPU
 
-Last updated 2026-11-21 11:20 PM PST (2026-11-22 07:20Z), on `sentinel` (headless Chromium 156 in
+Last updated 2026-11-24 8:30 AM PST (16:30Z): [hardware-GPU frame times](#frame-times-on-a-hardware-gpu-noook-intel-uhd-graphics)
+on `noook`. Everything else 2026-11-21 11:20 PM PST (2026-11-22 07:20Z), on `sentinel` (headless Chromium 156 in
 the Playwright 1.64.1 image, 24 threads, **no GPU**: WebGPU runs on SwiftShader, Chromium's CPU
 implementation of Vulkan). KiCad master `4cf93977` with `patches/kicad/0001–0027`. Design and
 how it was built: [webgpu-rhi.md](../design/webgpu-rhi.md).
@@ -90,11 +91,83 @@ What this says:
   pans at fit (1.9 and 2.0 s) render the static target with its margin once.
 - **Anything that redraws the scene is GPU work**, and SwiftShader does it on the CPU: ~2 s for
   vme-wren's full scene, against Cairo's 0.28 s. Zoom steps that cross levels of detail and
-  zoom-to-fit pay it. On a hardware GPU that pass is expected to take milliseconds; this needs a
-  machine with one (next step).
+  zoom-to-fit pay it. On a hardware GPU that pass takes 28 ms (Intel UHD, next section).
 - The CPU cost of a frame on the core Worker is 10–1000× lower than Cairo's in every case
   (0.1–22 ms vs 4–280 ms), and fit frames of the other boards take 0.1–1.1 ms of core time
   (Cairo 8–107 ms).
+
+## Frame times on a hardware GPU (noook, Intel UHD Graphics)
+
+Measured 2026-11-24 8:03–8:06 AM PST (16:03–16:06Z) on `noook`, a laptop-class Windows 11 machine:
+Intel Core i7-10710U (6 cores), its integrated **Intel UHD Graphics** (Comet Lake GT2, 2019),
+driver 31.0.101.2145, 60 Hz display. Headless Chromium **159.0.8154.6** (Playwright 1.65.1, new
+headless mode), WebGPU on D3D12. The run checks the adapter and fails if it is SwiftShader:
+`{"vendor":"intel","architecture":"gen-9","device":"0x9bca","description":"Intel(R) UHD Graphics","isFallbackAdapter":false}`.
+App, core and fonts from the published image for `b0d054f` (the renderer has not changed since).
+
+**Load:** machine idle otherwise (compute budget 0 of 4 slots in use, CPU 9–18% before the run);
+12–42% during it (mean 18–21%), the test's own browser included.
+
+Same method as the SwiftShader table above (`measureFrames`, `app/test/run.mjs --timing`), both
+renderers in the same browser build, two full runs (Cairo then WebGPU, twice). Pans pool both runs
+(24 frames); zoom steps are the mean of the two runs. Since the zoom-stutter work (2026-11-22) a
+WebGPU frame reaches the screen without waiting for the GPU, so **WebGPU wall here is op sent →
+GPU done** (`gpuWallMs`), the same quantity as the SwiftShader table's wall; the frame event itself
+arrives sooner (pans 9–11 ms median). The canvas is now 1364 × 928 (the UI changed since M3).
+
+vme-wren (69 MB):
+
+| View | Cairo wall ms (median / max) | Cairo core ms | WebGPU wall ms (median / max) | WebGPU core ms | WebGPU GPU ms |
+|---|---|---|---|---|---|
+| Whole board (fit), pan 20 px ×12 | 441 / 470 | 427 | **17** / 30 | **0.4** | 5.9 |
+| Zoom ×2 steps from fit: 2×, 4×, 8×, 16×, 32× | 314, 94, 25, 40, 26 | 306, 83, 16, 23, 16 | 107, 37, 18, 24, 47 | 54, 20, 10, 11, 16 | 42, 17, 7.4, 6.2, 15 |
+| Zoomed 32×, pan 20 px ×12 | 33 / 38 | 16 | 16 / 27 (display-bound) | 0.4 | 7.3 |
+| Zoom to fit | 470 | 458 | **90** | 55 | 28 |
+| Board open, first frame | 3516–3728 (open) / 450–597 (frame) | 450–597 | 4009–4354 (open) | 0.6–0.7 | |
+
+ESP-XB2 head (the M4 test copy, 368 kB):
+
+| View | Cairo wall ms (median / max) | Cairo core ms | WebGPU wall ms (median / max) | WebGPU core ms | WebGPU GPU ms |
+|---|---|---|---|---|---|
+| Whole board (fit), pan 20 px ×12 | 85 / 161 | 79 | **17** / 26 | **0.4** | 7.6 |
+| Zoom ×2 steps from fit: 2×, 4×, 8×, 16×, 32× | 98, 75, 53, 41, 50 | 97, 66, 43, 34, 34 | 20, 20, 30, 18, 18 | 1.5, 1.8, 1.7, 1.7, 2.0 | 12, 15, 12, 13, 14 |
+| Zoomed 32×, pan 20 px ×12 | 50 / 52 | 33 | 17 / 41 (display-bound) | 0.4 | 7.1 |
+| Zoom to fit | 90 | 78 | **18** | 1.5 | 11 |
+| Board open, first frame | 783–819 (open) / 81 (frame) | 81 | 591–602 (open) | 0.5 | |
+
+What this says:
+
+- **The full-scene redraw SwiftShader took ~2 s for takes 28 ms of GPU time** on a 2019 integrated
+  GPU. Zoom to fit on vme-wren is 90 ms op → GPU done against Cairo's 470 ms; the worst zoom step
+  107 ms against 314 ms. On the smaller ESP-XB2 every view is one or two display frames (16–30 ms).
+- **Pans are display-bound at one frame (16–17 ms) on both boards at any zoom**, against Cairo's
+  441 ms (vme-wren) and 85 ms (ESP-XB2) at fit and 33–50 ms zoomed in. The GPU's part of a pan is
+  6–8 ms; the core's 0.4 ms.
+- Zoom steps deep in (8×–32× on vme-wren) are on par with Cairo, 18–47 ms against 25–40 ms: the
+  core still rebuilds the view's items for the new level of detail (10–16 ms core) and Cairo has
+  little left to draw there.
+- **Opening vme-wren is ~0.5 s slower** with WebGPU (4.0–4.4 s against 3.5–3.7 s): building the
+  retained scene. ESP-XB2 opens faster (0.6 s against 0.8 s).
+- No WebGPU errors, device losses or fallbacks in either run; screenshots, net highlight and the
+  layer-list hover checks pass on both renderers.
+- This CPU is slower than sentinel's (Cairo fit pan 441 ms here, 270 ms there), so Cairo's numbers
+  are worse here, and the gap to WebGPU wider.
+
+Reproduce on a Windows machine with a GPU (no Docker needed; the app, core and fonts are `/app/web`,
+`/app/core` and `/app/fonts` of the service image; boards laid out as `<boards>/<stem>/oracle/drc/<stem>.kicad_pcb`):
+
+```bash
+for r in cairo webgpu; do
+  WEBGPU_ADAPTER=hardware PLAYWRIGHT_DIR=<dir with playwright installed>/ node app/test/run.mjs \
+    --dist <app>/web --core <app>/core --fonts <app>/fonts --boards <boards> --refs <empty dir> \
+    --out out/$r --renderer $r --timing vme-wren,esp-xb2-head vme-wren esp-xb2-head
+done
+```
+
+`WEBGPU_ADAPTER=hardware` (`app/test/webgpu-flags.mjs`) drops the SwiftShader flags, runs Chromium's
+new headless mode, and fails the run unless the adapter is a hardware GPU. Chromium's old headless
+shell finds the Intel adapter but cannot make a device on Windows (`DynamicLib.Open: dxcompiler.dll
+Windows Error: 87`).
 
 ## Fallback
 
@@ -134,7 +207,7 @@ the WGSL text of the shaders.
 
 ## Not done
 
-- Frame times on a hardware GPU (sentinel has none).
+- Frame times on a discrete GPU or Apple silicon (only Intel UHD measured, above).
 - Safari, and Firefox with WebGPU enabled.
 - High-quality antialiasing (supersampled targets) is wired (`antialias: "good"`) but untested.
 - The canvas is sized in device pixels with `dpiScale` 1; GAL_MODERN's DPI-aware line widths are

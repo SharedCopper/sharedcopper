@@ -223,7 +223,7 @@ Findings (D1):
   for this (public) package; an anonymous pull works (`DOCKER_CONFIG=$(mktemp -d) docker pull`).
   Not changed. The ops deploy logs in with its own token, but worth knowing if a pull fails.
 
-### M3: WebGPU renderer  — done 2026-11-21 11:58 PM PST (07:58Z), except hardware-GPU timing (item 11)
+### M3: WebGPU renderer  — done 2026-11-21 11:58 PM PST (07:58Z); hardware timing 2026-11-24 (item 11); other browsers open (item 12)
 `RHI_BACKEND::WEBGPU` per `docs/design/webgpu-rhi.md` (placement A), frame-time comparison vs Cairo.
 Results: `docs/build/m3-results.md`. Worktree branch `worktree-agent-aef372114e0533744`, KiCad clone
 `upstream/kicad` inside that worktree (the shared one in the main checkout is another thread's).
@@ -268,9 +268,19 @@ Decisions (this milestone):
         19 min (11:57 PM–12:16 AM PST (07:57–08:16Z)), image
         `ghcr.io/cinderblock/sharedcopper@sha256:060b17a2927e76d770bd7014bc5ba4e2f6ec4e8b934018d39f046f0c378386a1`.
         WebGPU is off by default there, so a deploy of it changes nothing until a user picks it.
-11. [ ] Next: frame times on a hardware GPU (sentinel has none); Safari / Firefox WebGPU; then
-        decide whether WebGPU becomes the default. Hardware run on noook (Intel UHD) scheduled as a
-        T3 task for 2026-11-24 8:00 AM PST (16:00Z), user-approved.
+11. [x] Frame times on a hardware GPU: noook's Intel UHD Graphics (Comet Lake, D3D12), headless
+        Chromium 159, 2026-11-24 8:03–8:06 AM PST (16:03–16:06Z), machine otherwise idle (CPU 9–18%
+        before, 12–42% during incl. the test). Results: `docs/build/m3-results.md` (hardware section).
+        vme-wren: pan at fit 17 ms op → GPU done / 0.4 ms core / 5.9 ms GPU (Cairo 441 / 427);
+        zoom to fit 90 ms / 28 ms GPU (Cairo 470; SwiftShader ~2 s); worst zoom step 107 ms (Cairo
+        314); zoomed pan 16 ms (Cairo 33). ESP-XB2 head: every view 16–30 ms (Cairo 41–98 ms).
+        Open is ~0.5 s slower on vme-wren (4.0–4.4 s vs 3.5–3.7 s), faster on ESP-XB2. No GPU
+        errors, losses or fallbacks. **Recommendation: keep WebGPU the default** (it has been since
+        `ac4e963`, 2026-11-23): on a low-end integrated GPU it is 26× faster than Cairo panning the
+        whole big board, 5× on zoom to fit, 2.5–3× on the first zoom steps, display-bound on every
+        pan; only deep zoom steps are on par (32× step 47 ms vs Cairo's 26). Browsers without
+        WebGPU fall back to Cairo (tested). Test hook: `WEBGPU_ADAPTER=hardware` (`app/test/webgpu-flags.mjs`).
+12. [ ] Safari / Firefox WebGPU (no such browser on the build host); a discrete or Apple GPU.
 
 Findings (M3):
 - **Headless Chromium cannot present WebGPU canvases with `--enable-unsafe-webgpu` alone**: the
@@ -290,6 +300,15 @@ Findings (M3):
   values: numeric constants in `gpu.ts`.
 - Sentinel has no GPU (`drmGetDevices2() has not found any devices`): every WebGPU number here is
   SwiftShader.
+- Hardware WebGPU headless on Windows (item 11) needs Chromium's new headless mode (Playwright
+  `channel: "chromium"`): the old headless shell gets the Intel adapter but `requestDevice` fails with
+  `DynamicLib.Open: dxcompiler.dll Windows Error: 87`. New headless presents with only
+  `--enable-unsafe-webgpu` (no SwiftShader flags).
+- The app tests' static servers used `path.normalize` on URL paths, which gives `\` on Windows: every
+  request 404'd (`page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE`). Now `posix.normalize`
+  (`run.mjs`, `gpu.mjs`, `zoom.mjs`).
+- Every run logs KiCad asserts from the core on both renderers (ISSUES.md: "Core asserts in the
+  browser console").
 
 ### M4: real PCB layout tools  — 4 increments done 2026-11-22 (M4 follow-ups below)
 Goal: the user does actual layout on his boards (first: ESP-XB2 head, KiCad 10.0, test copy in
@@ -586,7 +605,7 @@ Findings (M5):
 - Old app, WebGPU: in the zoom calibration a settled single step could stay a step too far in (new
   image under the old transform with no later composited frame), so the old stutter could also stick.
 - Headless timing: Cairo's `transferToImageBitmap` costs ~2 ms per 1380×948 frame on SwiftShader GL
-  (vs 0.5 ms `putImageData` alone); WebGPU's 0.05 ms. Real-GPU numbers still to be measured (M3 item 11).
+  (vs 0.5 ms `putImageData` alone); WebGPU's 0.05 ms. Real-GPU numbers: M3 item 11 (Intel UHD).
 - Change Footprints (item 8): `SELECTED` is a KiCad flag macro (`eda_item_flags.h`), so an enum value of
   that name fails to compile (`footprint_exchange.h:69:5: error: expected identifier`): the match enum
   uses `SELECTION`/`FPID`. pcbnew's `LoadFootprint` also runs `ApplyDefaultSettings` with the board's
@@ -1020,7 +1039,8 @@ Errors hit and what fixed them (in order):
   the same bytes.
 - Don't bundle KiCad's libraries into the wasm or the app: the server serves them per library.
 - Don't read WebGPU frames back after the task that drew them: the canvas texture is replaced.
-- Don't make WebGPU the default before it has been measured on hardware GPUs and other browsers.
+- Don't drop the Cairo fallback: Safari's and Firefox's WebGPU are untested (M3 item 12). (WebGPU is the
+  default since `ac4e963`, user's call; hardware GPU measured 2026-11-24, M3 item 11.)
 - Don't subclass a KiCad tool that other KiCad code looks up with `GetTool<T>()` (it keys on the exact
   type): register KiCad's class and patch in public entry points (M5).
 - Don't put selection heuristics in TypeScript: ask the core's `PCB_SELECTION_TOOL` (selection.h).

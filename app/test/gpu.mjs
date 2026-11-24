@@ -14,7 +14,7 @@
 import { createServer } from "node:http";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, dirname, extname, join, normalize } from "node:path";
+import { basename, dirname, extname, join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
@@ -44,7 +44,8 @@ const fontFiles = fontsDir && existsSync(fontsDir) ? (await readdir(fontsDir)).f
 
 // /core/* the wasm build, /fonts/* the pinned fonts, /boards/<i>/<file> next to the i-th board, else the app
 async function route(path) {
-  const parts = normalize(decodeURIComponent(path)).split("/").filter(Boolean);
+  // URL paths are POSIX on every OS (path.normalize would turn them into \ on Windows)
+  const parts = posix.normalize(decodeURIComponent(path)).split("/").filter(Boolean);
   const [top, ...rest] = parts;
   if (top === "core") return join(coreDir, rest.join("/"));
   if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
