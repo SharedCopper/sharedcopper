@@ -23,6 +23,12 @@
  *       = kicad-cli sch erc --format json --units mm --severity-all
  *   core-harness sch netlist <in.kicad_sch> <out.net>     = kicad-cli sch export netlist (KiCad s-expr)
  *   core-harness sch nets <in.kicad_sch> <out.json>       the connection graph's nets and their pins
+ *   core-harness sch fidelity <in.kicad_sch> <out.json>   item state round trips (sch_collab.h) on
+ *       the hierarchy as a document starts (duplicate KIIDs replaced, saved and loaded again in a
+ *       copy of the project, <dir>-resaved), whether that save is a fixed point, the apply path
+ *   core-harness sch edit <script.json> <out.json> <a.kicad_sch> <s.kicad_sch> <b.kicad_sch>
+ *       scripted collaborative edits on three copies of a project (sch_edit_script.h); writes
+ *       <out.json> and each copy's sheet files (<out.json>.copyN.json)
  *
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
@@ -30,6 +36,8 @@
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "sch_collab.h"
+#include "sch_edit_script.h"
 #include "schematic.h"
 #include "selection_script.h"
 #include "viewer.h"
@@ -38,6 +46,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -52,7 +61,8 @@ static int usage()
                      "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
                      "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
                      "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
-                     "sch netlist IN OUT.net | sch nets IN OUT.json\n" );
+                     "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
+                     "sch edit SCRIPT OUT A S B\n" );
     return 2;
 }
 
@@ -200,6 +210,40 @@ int main( int argc, char** argv )
 
         result = nlohmann::json( { { "exchanged", j["results"].size() }, { "ops", j["ops"].size() } } ).dump();
     }
+    else if( cmd == "sch" && argc == 8 && !strcmp( argv[2], "edit" ) )
+    {
+        // Three copies of one project (as two clients and the server): seeded KIIDs, so the native
+        // and the wasm run make the same new items
+        KICADWEB::SeedKiids( 20261124 );
+        int copies[3];
+
+        for( int i = 0; i < 3; ++i )
+        {
+            copies[i] = KICADWEB::SchLoad( wxString::FromUTF8( argv[5 + i] ), false, &err );
+
+            if( !copies[i] )
+            {
+                fprintf( stderr, "load failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+        }
+
+        std::ifstream      in( argv[3], std::ios::binary );
+        std::ostringstream script;
+        script << in.rdbuf();
+        std::string out = KICADWEB::RunSchEditScript( copies[0], copies[1], copies[2], script.str() );
+        std::ofstream( argv[4], std::ios::binary ) << out;
+
+        nlohmann::json j = nlohmann::json::parse( out );
+        rc = j.value( "ok", false ) ? 0 : 1;
+        result = nlohmann::json{ { "ok", j.value( "ok", false ) }, { "steps", j["steps"].size() } }.dump();
+
+        for( int i = 0; i < 3; ++i )
+        {
+            std::ofstream( std::string( argv[4] ) + ".copy" + std::to_string( i ) + ".json", std::ios::binary )
+                    << KICADWEB::SchCollabSave( copies[i] );
+        }
+    }
     else if( cmd == "sch" && argc >= 4 )
     {
         std::string sub = argv[2];
@@ -248,6 +292,63 @@ int main( int argc, char** argv )
             std::ofstream file( argv[4], std::ios::binary );
             file << KICADWEB::SchNets( h );
             result = KICADWEB::SchStats( h );
+        }
+        else if( sub == "fidelity" && argc == 5 )
+        {
+            // As a document is made (server/src/projects.ts): duplicate KIIDs replaced, saved, and
+            // that save loaded again (in a copy of the project next to it); the checks run on it
+            namespace fs = std::filesystem;
+            int            dups = KICADWEB::SchReplaceDuplicateKiids( h );
+            nlohmann::json first = nlohmann::json::parse( KICADWEB::SchCollabSave( h ) );
+            fs::path       in( argv[3] );
+            fs::path       dir = fs::absolute( in ).parent_path();
+            fs::path       copy = dir.string() + "-resaved";
+            fs::remove_all( copy );
+            fs::copy( dir, copy, fs::copy_options::recursive );
+
+            for( const auto& [rel, text] : first.items() )
+                std::ofstream( copy / rel, std::ios::binary ) << text.get<std::string>();
+
+            int h2 = KICADWEB::SchLoad( wxString::FromUTF8( ( copy / in.filename() ).string() ), false, &err );
+
+            if( !h2 )
+            {
+                fprintf( stderr, "reload failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+
+            nlohmann::json second = nlohmann::json::parse( KICADWEB::SchCollabSave( h2 ) );
+            nlohmann::json j = nlohmann::json::parse( KICADWEB::SchFidelityReport( h2, 40 ) );
+            j["duplicates"] = dups;
+            j["fixedPoint"] = first == second;
+
+            for( const auto& [rel, text] : first.items() )
+            {
+                std::string a = text.get<std::string>();
+                std::string b = second.value( rel, std::string() );
+
+                if( a == b )
+                    continue;
+
+                size_t at = 0;
+
+                while( at < a.size() && at < b.size() && a[at] == b[at] )
+                    at++;
+
+                size_t from = at > 100 ? at - 100 : 0;
+                j["fixedPointDiff"] = { { "file", rel }, { "save", a.substr( from, 220 ) }, { "resave", b.substr( from, 220 ) } };
+                break;
+            }
+
+            j["apply"] = nlohmann::json::parse( KICADWEB::SchApplyRoundTrip( h2 ) );
+            std::ofstream( argv[4], std::ios::binary ) << j.dump();
+            result = nlohmann::json{ { "protobuf", j["protobuf"].value( "same", 0 ) },
+                                     { "sexpr", j["sexpr"].value( "same", 0 ) },
+                                     { "total", j["sexpr"].value( "total", 0 ) },
+                                     { "fixedPoint", j["fixedPoint"] },
+                                     { "duplicates", dups },
+                                     { "applyModify", j["apply"]["modify"].value( "same", false ) },
+                                     { "applyReadd", j["apply"]["readd"].value( "same", false ) } }.dump();
         }
         else
         {

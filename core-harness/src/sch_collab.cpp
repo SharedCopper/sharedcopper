@@ -1,0 +1,1717 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb collaboration layer for schematics (see sch_collab.h and docs/design/collab-protocol.md).
+ * The apply path follows KiCad's IPC API schematic handlers (eeschema/api/api_handler_sch.cpp:
+ * handleCreateUpdateItemsInternal, deleteItemsInternal); the s-expression states use eeschema's own
+ * clipboard code paths (SCH_IO_KICAD_SEXPR::Format of a selection, LoadContent into a scratch sheet
+ * as SCH_EDITOR_CONTROL::Paste does).
+ * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
+ *
+ * Compiled against eeschema's headers only (as schematic.cpp).
+ *
+ * Op JSON
+ *   in  (SchCollabApply):  {"kind":"add",    "kiid","parent","state"}
+ *                          {"kind":"modify", "kiid","state"}           whole-item replace
+ *                          {"kind":"props",  "kiid","state","props":[names]}
+ *                          {"kind":"remove", "kiid"}
+ *   out (captured):        {"kind":"add|modify|remove","kiid","type","parent",
+ *                           "before"?, "after"?, "props"?, "complete"?}   (as the board's)
+ */
+
+#include "sch_collab.h"
+#include "sch_viewer.h"
+#include "schematic.h"
+
+#include <api/api_sch_utils.h>
+#include <downgrade/sch_downgrade_job.h>
+#include <downgrade_target.h>
+#include <jobs/job_sch_downgrade.h>
+#include <reporter.h>
+#include <api/api_utils.h>
+#include <diff_merge/property_diff.h>
+#include <lib_symbol.h>
+#include <properties/property_mgr.h>
+#include <richio.h>
+#include <sch_commit.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
+#include <sch_item.h>
+#include <sch_screen.h>
+#include <sch_selection.h>
+#include <sch_sheet.h>
+#include <sch_sheet_path.h>
+#include <sch_symbol.h>
+#include <schematic.h>
+#include <tool/tool_manager.h>
+
+#include <google/protobuf/any.pb.h>
+#include <nlohmann/json.hpp>
+
+#include <wx/dir.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+// ---------------------------------------------------------------------------------------------
+// Encoding helpers (as collab.cpp)
+
+const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+
+std::string b64encode( const std::string& aIn )
+{
+    std::string out;
+    out.reserve( ( aIn.size() + 2 ) / 3 * 4 );
+    size_t i = 0;
+
+    for( ; i + 2 < aIn.size(); i += 3 )
+    {
+        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 ) | uint8_t( aIn[i + 2] );
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += B64[( n >> 6 ) & 63];
+        out += B64[n & 63];
+    }
+
+    if( i + 1 == aIn.size() )
+    {
+        uint32_t n = uint8_t( aIn[i] ) << 16;
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += "==";
+    }
+    else if( i + 2 == aIn.size() )
+    {
+        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 );
+        out += B64[( n >> 18 ) & 63];
+        out += B64[( n >> 12 ) & 63];
+        out += B64[( n >> 6 ) & 63];
+        out += '=';
+    }
+
+    return out;
+}
+
+
+std::string b64decode( const std::string& aIn )
+{
+    static int8_t rev[256];
+    static bool   init = false;
+
+    if( !init )
+    {
+        std::fill( std::begin( rev ), std::end( rev ), -1 );
+
+        for( int i = 0; i < 64; ++i )
+            rev[uint8_t( B64[i] )] = i;
+
+        init = true;
+    }
+
+    std::string out;
+    out.reserve( aIn.size() / 4 * 3 );
+    uint32_t buf = 0;
+    int      bits = 0;
+
+    for( char c : aIn )
+    {
+        int8_t v = rev[uint8_t( c )];
+
+        if( v < 0 )
+            continue;
+
+        buf = ( buf << 6 ) | v;
+        bits += 6;
+
+        if( bits >= 8 )
+        {
+            bits -= 8;
+            out += char( ( buf >> bits ) & 0xff );
+        }
+    }
+
+    return out;
+}
+
+
+std::string utf8( const wxString& aStr )
+{
+    return std::string( aStr.ToUTF8() );
+}
+
+
+std::string kiidStr( const KIID& aId )
+{
+    return utf8( aId.AsString() );
+}
+
+
+std::string fingerprint( const std::string& aText )
+{
+    uint64_t h = 1469598103934665603ULL;
+
+    for( unsigned char c : aText )
+    {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+
+    char buf[17];
+    std::snprintf( buf, sizeof( buf ), "%016llx", (unsigned long long) h );
+    return buf;
+}
+
+
+std::string errorJson( const std::string& aError, int aIndex = -1 )
+{
+    json j;
+    j["ok"] = false;
+    j["error"] = aError;
+
+    if( aIndex >= 0 )
+        j["index"] = aIndex;
+
+    return j.dump();
+}
+
+
+std::string opsJson( const json& aOps )
+{
+    return json{ { "ok", true }, { "ops", aOps } }.dump();
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The hierarchy: sheet files, their items, and where they are
+
+/// The sheet files of the hierarchy, in KiCad's order (the virtual root's screen, which holds
+/// only the top-level sheets and has no file, is not one).
+std::vector<SCH_SCREEN*> sheetFiles( SCHEMATIC& aSch )
+{
+    std::vector<SCH_SCREEN*> out;
+    SCH_SCREENS              screens( aSch.Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        if( !screen->GetFileName().IsEmpty() )
+            out.push_back( screen );
+    }
+
+    return out;
+}
+
+
+wxString projectDir( SCHEMATIC& aSch )
+{
+    return wxFileName( aSch.RootScreen()->GetFileName() ).GetPath();
+}
+
+
+/// A sheet file's path relative to the project directory, with '/' separators.
+std::string relPath( SCHEMATIC& aSch, SCH_SCREEN* aScreen )
+{
+    wxFileName fn( aScreen->GetFileName() );
+    fn.MakeRelativeTo( projectDir( aSch ) );
+    return utf8( fn.GetFullPath( wxPATH_UNIX ) );
+}
+
+
+SCH_SCREEN* screenByRel( SCHEMATIC& aSch, const std::string& aRel )
+{
+    for( SCH_SCREEN* screen : sheetFiles( aSch ) )
+    {
+        if( relPath( aSch, screen ) == aRel )
+            return screen;
+    }
+
+    return nullptr;
+}
+
+
+/// The first sheet path that shows @a aScreen (what an item's s-expression is written for).
+std::optional<SCH_SHEET_PATH> pathOf( SCHEMATIC& aSch, SCH_SCREEN* aScreen )
+{
+    for( const SCH_SHEET_PATH& path : aSch.Hierarchy() )
+    {
+        if( path.LastScreen() == aScreen )
+            return path;
+    }
+
+    return std::nullopt;
+}
+
+
+/// Items an op can name: what a sheet file holds at its top level, not derived data (ERC markers).
+bool isSyncable( const SCH_ITEM* aItem )
+{
+    if( !aItem || !dynamic_cast<SCH_SCREEN*>( aItem->GetParent() ) )
+        return false;
+
+    return aItem->Type() != SCH_MARKER_T;
+}
+
+
+/// The top-level item an edit of @a aItem changes: a symbol's field or pin is its symbol's, a
+/// sheet pin or field its sheet's, a label's field its label's (as KiCad's undo, SCH_COMMIT).
+SCH_ITEM* topOf( SCH_ITEM* aItem )
+{
+    while( aItem && aItem->GetParent() && !dynamic_cast<SCH_SCREEN*>( aItem->GetParent() ) )
+    {
+        SCH_ITEM* parent = dynamic_cast<SCH_ITEM*>( aItem->GetParent() );
+
+        if( !parent )
+            return nullptr;
+
+        aItem = parent;
+    }
+
+    return aItem;
+}
+
+
+struct LOCATED
+{
+    SCH_ITEM*   item = nullptr;
+    SCH_SCREEN* screen = nullptr;
+};
+
+
+LOCATED locate( SCHEMATIC& aSch, const KIID& aId )
+{
+    for( SCH_SCREEN* screen : sheetFiles( aSch ) )
+    {
+        for( SCH_ITEM* item : screen->Items() )
+        {
+            if( item->m_Uuid == aId && isSyncable( item ) )
+                return { item, screen };
+        }
+    }
+
+    return {};
+}
+
+
+/// A top-level item, or a child of one (a symbol's field, a sheet's pin) resolved to its top.
+LOCATED locateEditable( SCHEMATIC& aSch, const std::string& aKiid )
+{
+    KIID id( wxString::FromUTF8( aKiid ) );
+
+    if( LOCATED top = locate( aSch, id ); top.item )
+        return top;
+
+    SCH_SHEET_PATH path;
+    SCH_ITEM*      child = aSch.Hierarchy().ResolveItem( id, &path, true );
+    SCH_ITEM*      top = topOf( child );
+
+    if( !top || !isSyncable( top ) )
+        return {};
+
+    return { top, static_cast<SCH_SCREEN*>( top->GetParent() ) };
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Item states
+
+/// Types whose state is KiCad's s-expression item format rather than the protobuf (sch_collab.h).
+bool useSexpr( KICAD_T aType )
+{
+    switch( aType )
+    {
+    case SCH_SYMBOL_T:
+    case SCH_SHEET_T:
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+
+/// KiCad's s-expression of one item as eeschema writes it to its clipboard and files (a symbol with
+/// its library definition and every placement).
+std::string formatSexpr( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
+{
+    std::optional<SCH_SHEET_PATH> path = pathOf( aSch, aScreen );
+
+    if( !path )
+        return "<no sheet path shows this file>";
+
+    try
+    {
+        SCH_SELECTION selection( aScreen );
+        selection.Add( aItem );
+
+        STRING_FORMATTER   formatter;
+        SCH_IO_KICAD_SEXPR io;
+        io.Format( &selection, &*path, aSch, &formatter, false );
+        selection.Clear();
+        return formatter.GetString();
+    }
+    catch( const IO_ERROR& e )
+    {
+        return "<format error: " + utf8( e.What() ) + ">";
+    }
+}
+
+
+std::string serializeProto( const SCH_ITEM* aItem )
+{
+    google::protobuf::Any any;
+    aItem->Serialize( any );
+    std::string bytes;
+    any.SerializeToString( &bytes );
+    return bytes;
+}
+
+
+std::string encodeState( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
+{
+    return b64encode( useSexpr( aItem->Type() ) ? formatSexpr( aSch, aScreen, aItem ) : serializeProto( aItem ) );
+}
+
+
+/// An item parsed from its s-expression into a scratch sheet, as eeschema's paste reads its
+/// clipboard; a symbol gets its library definition from the text.
+std::unique_ptr<SCH_ITEM> parseSexpr( SCHEMATIC& aSch, const std::string& aText, std::string* aError )
+{
+    SCH_SHEET   tempSheet;
+    SCH_SCREEN* tempScreen = new SCH_SCREEN( &aSch );
+    tempSheet.SetScreen( tempScreen );
+
+    try
+    {
+        STRING_LINE_READER reader( aText, wxS( "state" ) );
+        SCH_IO_KICAD_SEXPR io;
+        io.LoadContent( reader, &tempSheet );
+    }
+    catch( const IO_ERROR& e )
+    {
+        *aError = "could not parse the item: " + utf8( e.What() );
+        return nullptr;
+    }
+
+    std::vector<SCH_ITEM*> items;
+
+    for( SCH_ITEM* item : tempScreen->Items() )
+        items.push_back( item );
+
+    if( items.size() != 1 )
+    {
+        *aError = "a state must hold one item, it holds " + std::to_string( items.size() );
+        return nullptr;
+    }
+
+    SCH_ITEM* item = items.front();
+
+    if( item->Type() == SCH_SYMBOL_T )
+    {
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+        auto        it = tempScreen->GetLibSymbols().find( symbol->GetSchSymbolLibraryName() );
+
+        if( it != tempScreen->GetLibSymbols().end() && it->second )
+            symbol->SetLibSymbol( new LIB_SYMBOL( *it->second ) );
+    }
+
+    // The scratch screen gives the item up instead of freeing it
+    tempScreen->Clear( false );
+    item->SetParent( nullptr );
+    return std::unique_ptr<SCH_ITEM>( item );
+}
+
+
+std::unique_ptr<SCH_ITEM> parseProto( SCH_SCREEN* aContainer, const std::string& aBytes, std::string* aError )
+{
+    google::protobuf::Any any;
+
+    if( !any.ParseFromString( aBytes ) )
+    {
+        *aError = "state is neither an s-expression nor a serialized protobuf Any";
+        return nullptr;
+    }
+
+    std::optional<KICAD_T> type = kiapi::common::TypeNameFromAny( any );
+
+    if( !type )
+    {
+        *aError = "unknown item type " + any.type_url();
+        return nullptr;
+    }
+
+    std::unique_ptr<EDA_ITEM> created = CreateItemForType( *type, aContainer );
+    SCH_ITEM*                 item = dynamic_cast<SCH_ITEM*>( created.get() );
+
+    if( !item )
+    {
+        *aError = "cannot create an item of type " + any.type_url();
+        return nullptr;
+    }
+
+    created.release();
+    std::unique_ptr<SCH_ITEM> owned( item );
+
+    if( !owned->Deserialize( any ) )
+    {
+        *aError = "could not deserialize " + utf8( owned->GetClass() );
+        return nullptr;
+    }
+
+    owned->SetParent( nullptr );
+    return owned;
+}
+
+
+/// A detached item from a state of either encoding: not in @a aContainer's items, but its parent.
+std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, const std::string& aState,
+                                       std::string* aError )
+{
+    std::string bytes = b64decode( aState );
+
+    if( bytes.empty() )
+    {
+        *aError = "empty state";
+        return nullptr;
+    }
+
+    std::unique_ptr<SCH_ITEM> item = bytes[0] == '(' ? parseSexpr( aSch, bytes, aError )
+                                                     : parseProto( aContainer, bytes, aError );
+
+    if( item && item->Type() == SCH_GROUP_T )
+    {
+        *aError = "groups are not supported by the schematic ops yet";
+        return nullptr;
+    }
+
+    // A symbol takes its library definition from its sheet file's cache when the file has it, as
+    // loading the file links it (SCH_SCREEN::UpdateSymbolLinks). The definition parsed from the
+    // state can differ from the cached one in what KiCad does not compare as the same (an empty
+    // field), which would make SCH_SCREEN::Append file it under a new name ("<name>_1").
+    if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item.get() ); symbol && aContainer )
+    {
+        auto it = aContainer->GetLibSymbols().find( symbol->GetSchSymbolLibraryName() );
+
+        if( it != aContainer->GetLibSymbols().end() && it->second )
+            symbol->SetLibSymbol( new LIB_SYMBOL( *it->second ) );
+    }
+
+    // Not in the sheet file, but reaching the schematic through it: KiCad's property getters
+    // (the merge applier reads them) resolve the current sheet through the parent (a detached
+    // symbol's Value getter dereferenced a null schematic natively; wasm read address 0 silently)
+    if( item )
+        item->SetParent( aContainer );
+
+    return item;
+}
+
+
+std::vector<wxString> propNames( const json& aProps )
+{
+    std::vector<wxString> names;
+
+    if( aProps.is_array() )
+    {
+        for( const json& n : aProps )
+        {
+            if( n.is_string() )
+                names.push_back( wxString::FromUTF8( n.get<std::string>() ) );
+        }
+    }
+
+    return names;
+}
+
+
+/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
+size_t applyProps( SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector<wxString>& aNames )
+{
+    std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+
+    for( const wxString& name : aNames )
+    {
+        KICAD_DIFF::PROPERTY_RESOLUTION r;
+        r.name = name;
+        r.kind = KICAD_DIFF::PROP_RES::THEIRS;
+        resolutions.push_back( r );
+    }
+
+    return KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr ).failed;
+}
+
+
+/// Which properties changed from @a aBefore to @a aAfter, and whether setting them on a copy of
+/// @a aBefore gives @a aAfter exactly (KiCad's s-expression of both).
+void diffProps( SCHEMATIC& aSch, SCH_SCREEN* aScreen, const SCH_ITEM* aBefore, SCH_ITEM* aAfter, json& aOp )
+{
+    json names = json::array();
+
+    for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( aBefore, aAfter ) )
+        names.push_back( utf8( d.name ) );
+
+    std::unique_ptr<SCH_ITEM> probe( static_cast<SCH_ITEM*>( aBefore->Clone() ) );
+    size_t                    failed = applyProps( probe.get(), aAfter, propNames( names ) );
+
+    aOp["props"] = names;
+    aOp["complete"] = failed == 0 && !names.empty()
+                      && formatSexpr( aSch, aScreen, probe.get() ) == formatSexpr( aSch, aScreen, aAfter );
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Capture
+
+/**
+ * An SCH_COMMIT that records what it pushed, as ops on top-level items. Before-states come from the
+ * commit's own copies (made at Stage time, freed during Push), after-states are read once Push is
+ * done. Entries staged during Push (eeschema's connection clean-up: merged or broken wires, added
+ * or removed junctions) are recorded too.
+ *
+ * Ownership after a frameless push with SKIP_UNDO: items removed by the edit itself stay alive and
+ * are ours to free (m_orphans); items the clean-up removes are freed by SCH_COMMIT. Removed items
+ * leave the schematic's viewer when they are staged, before anything can free them.
+ */
+class SCH_CAPTURE_COMMIT : public SCH_COMMIT
+{
+public:
+    SCH_CAPTURE_COMMIT( int aSch, TOOL_MANAGER* aMgr ) :
+            SCH_COMMIT( aMgr ),
+            m_sch( aSch )
+    {
+    }
+
+    struct REC
+    {
+        int                       type;     ///< CHT_ADD / CHT_REMOVE / CHT_MODIFY
+        SCH_ITEM*                 item;     ///< not to be dereferenced after the push for removes
+        SCH_SCREEN*               screen;
+        KIID                      id;
+        std::string               cls;
+        std::string               beforeState;
+        std::unique_ptr<SCH_ITEM> before;   ///< our own clone of the pre-edit item (modify)
+        bool                      duringPush = false;
+    };
+
+    /// Push and return the ops (JSON array). @a aRemote: ops from elsewhere (no clean-up: the
+    /// sender's clean-up travels in its ops; connectivity is recalculated without it).
+    json PushAndCapture( const wxString& aMessage, bool aRemote )
+    {
+        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+        m_recs.clear();
+
+        for( const COMMIT_LINE& entry : m_entries )
+            record( entry.m_item, entry.m_type, entry.m_copy, entry.m_screen, false );
+
+        m_inPush = true;
+        SCH_COMMIT::Push( aMessage, SKIP_UNDO | ( aRemote ? SKIP_CONNECTIVITY : 0 ) );
+        m_inPush = false;
+
+        if( aRemote && sch )
+            sch->RecalculateConnections( nullptr, NO_CLEANUP, KICADWEB::SchToolManager( m_sch ), nullptr, nullptr,
+                                         nullptr, nullptr, true );
+
+        return collect();
+    }
+
+    /// Items removed by the edit (not by the clean-up), unowned after the push: free after capture.
+    std::vector<SCH_ITEM*> m_orphans;
+
+    /// Sheet files the commit touched (viewers showing them redraw).
+    std::set<SCH_SCREEN*> m_touched;
+
+protected:
+    void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen ) override
+    {
+        SCH_COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
+
+        if( ( aType & CHT_TYPE ) == CHT_REMOVE )
+        {
+            if( SCH_ITEM* item = dynamic_cast<SCH_ITEM*>( aItem ) )
+                KICADWEB::SchViewerForgetItem( m_sch, item );
+        }
+
+        if( m_inPush )
+            record( aItem, aType, aCopy, aScreen, true );
+    }
+
+private:
+    void record( EDA_ITEM* aItem, int aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen, bool aDuringPush )
+    {
+        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+        SCH_ITEM*  item = dynamic_cast<SCH_ITEM*>( aItem );
+        SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aScreen );
+
+        if( !sch || !item || !screen || item->Type() == SCH_MARKER_T )
+            return;
+
+        int type = aType & CHT_TYPE;
+        REC rec;
+        rec.screen = screen;
+        rec.duringPush = aDuringPush;
+        m_touched.insert( screen );
+
+        if( SCH_ITEM* top = topOf( item ); top && top != item )
+        {
+            // A child edit is an edit of its parent (its pre-edit state is not available here)
+            rec.type = CHT_MODIFY;
+            rec.item = top;
+            rec.id = top->m_Uuid;
+            rec.cls = utf8( top->GetClass() );
+            m_recs.push_back( std::move( rec ) );
+            return;
+        }
+
+        if( type == CHT_REMOVE )
+            KICADWEB::SchViewerForgetItem( m_sch, item );
+
+        rec.type = type;
+        rec.item = item;
+        rec.id = item->m_Uuid;
+        rec.cls = utf8( item->GetClass() );
+
+        if( type == CHT_MODIFY && aCopy && dynamic_cast<SCH_ITEM*>( aCopy ) )
+        {
+            rec.before.reset( static_cast<SCH_ITEM*>( aCopy->Clone() ) );
+            rec.beforeState = encodeState( *sch, screen, rec.before.get() );
+        }
+        else if( type == CHT_REMOVE )
+        {
+            rec.beforeState = encodeState( *sch, screen, item );
+        }
+
+        m_recs.push_back( std::move( rec ) );
+    }
+
+    json collect()
+    {
+        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+
+        struct NET_CHANGE
+        {
+            int                       type = 0;
+            SCH_ITEM*                 item = nullptr;
+            SCH_SCREEN*               screen = nullptr;
+            std::string               cls;
+            std::string               beforeState;
+            std::unique_ptr<SCH_ITEM> before;
+        };
+
+        std::vector<KIID>          order;
+        std::map<KIID, NET_CHANGE> changes;
+
+        // Removed by the edit itself (before the push): ours to free once captured, unless the same
+        // object is back in a sheet file. The clean-up's removals are freed by the push.
+        std::set<SCH_ITEM*> orphans;
+
+        for( REC& rec : m_recs )
+        {
+            if( rec.type == CHT_REMOVE && !rec.duringPush )
+                orphans.insert( rec.item );
+        }
+
+        for( SCH_ITEM* item : orphans )
+        {
+            if( locate( *sch, item->m_Uuid ).item != item )
+                m_orphans.push_back( item );
+        }
+
+        for( REC& rec : m_recs )
+        {
+            auto [it, inserted] = changes.try_emplace( rec.id );
+            NET_CHANGE& c = it->second;
+
+            if( inserted )
+            {
+                order.push_back( rec.id );
+                c.type = rec.type;
+                c.item = rec.item;
+                c.screen = rec.screen;
+                c.cls = rec.cls;
+                c.beforeState = std::move( rec.beforeState );
+                c.before = std::move( rec.before );
+                continue;
+            }
+
+            if( c.type == CHT_ADD && rec.type == CHT_REMOVE )
+                c.type = 0;                                     // added and removed: nothing
+            else if( c.type == CHT_REMOVE && rec.type == CHT_ADD )
+                c.type = CHT_MODIFY;                            // replaced
+            else if( c.type == CHT_MODIFY && rec.type == CHT_REMOVE )
+                c.type = CHT_REMOVE;
+            else if( c.type == 0 && rec.type == CHT_ADD )
+                c.type = CHT_ADD;
+
+            if( c.beforeState.empty() && !rec.beforeState.empty() )
+            {
+                c.beforeState = std::move( rec.beforeState );
+                c.before = std::move( rec.before );
+            }
+
+            if( rec.type != CHT_REMOVE )
+            {
+                c.item = rec.item;
+                c.screen = rec.screen;
+            }
+        }
+
+        json ops = json::array();
+
+        for( const KIID& id : order )
+        {
+            NET_CHANGE& c = changes[id];
+
+            if( c.type == 0 )
+                continue;
+
+            // What is in the sheet files now decides add/modify vs remove
+            LOCATED live = locate( *sch, id );
+
+            json op;
+            op["kiid"] = kiidStr( id );
+
+            if( c.type == CHT_REMOVE || !live.item )
+            {
+                if( c.type == CHT_ADD || c.beforeState.empty() )
+                    continue;
+
+                op["kind"] = "remove";
+                op["type"] = c.cls;
+                op["parent"] = relPath( *sch, c.screen );
+                op["before"] = c.beforeState;
+            }
+            else
+            {
+                op["type"] = utf8( live.item->GetClass() );
+                op["parent"] = relPath( *sch, live.screen );
+                op["after"] = encodeState( *sch, live.screen, live.item );
+
+                if( c.type == CHT_ADD )
+                {
+                    op["kind"] = "add";
+                }
+                else
+                {
+                    // Staged but left as it was: not an op (it would replace the whole item over a
+                    // collaborator's concurrent edit of it)
+                    if( !c.beforeState.empty() && op["after"] == c.beforeState )
+                        continue;
+
+                    op["kind"] = "modify";
+
+                    if( !c.beforeState.empty() )
+                        op["before"] = c.beforeState;
+
+                    if( !c.before && !c.beforeState.empty() )
+                    {
+                        std::string err;
+                        c.before = decodeState( *sch, live.screen, c.beforeState, &err );
+                    }
+
+                    if( c.before )
+                        diffProps( *sch, live.screen, c.before.get(), live.item, op );
+                }
+            }
+
+            ops.push_back( op );
+        }
+
+        // In KIID order: the order things were staged in follows R-tree walks (the clean-up's),
+        // which differ between standard libraries and with the tree's history
+        std::sort( ops.begin(), ops.end(),
+                   []( const json& a, const json& b )
+                   {
+                       return a["kiid"].get<std::string>() < b["kiid"].get<std::string>();
+                   } );
+
+        m_recs.clear();
+        return ops;
+    }
+
+    int              m_sch;
+    std::vector<REC> m_recs;
+    bool             m_inPush = false;
+};
+
+
+/// Push a capturing commit, free what it removed, redraw the viewers; returns the ops.
+json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessage, bool aRemote )
+{
+    json ops = aCommit.PushAndCapture( aMessage, aRemote );
+
+    for( SCH_ITEM* orphan : aCommit.m_orphans )
+        delete orphan;
+
+    aCommit.m_orphans.clear();
+    KICADWEB::SchViewerAfterEdit( aSch, aCommit.m_touched );
+    aCommit.m_touched.clear();
+    return ops;
+}
+
+
+struct DRAG
+{
+    std::unique_ptr<SCH_CAPTURE_COMMIT> commit;
+    std::vector<SCH_ITEM*>              items;
+    VECTOR2I                            applied;   ///< schematic IU
+};
+
+std::map<int, DRAG> g_drags;
+
+/// nm (the API's unit) to schematic IU (100 nm)
+int toIU( double aNm )
+{
+    return KiROUND( aNm / 100.0 );
+}
+
+} // namespace
+
+
+std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
+{
+    SCHEMATIC*    sch = GetSchematic( aSch );
+    TOOL_MANAGER* tools = SchToolManager( aSch );
+
+    if( !sch || !tools )
+        return errorJson( "bad schematic handle" );
+
+    json ops = json::parse( aOpsJson, nullptr, false );
+
+    if( !ops.is_array() )
+        return errorJson( "ops must be a JSON array" );
+
+    struct PREPARED
+    {
+        std::string               kind;
+        SCH_ITEM*                 target = nullptr;
+        SCH_SCREEN*               screen = nullptr;
+        std::unique_ptr<SCH_ITEM> item;
+        std::vector<wxString>     props;
+    };
+
+    std::vector<PREPARED> prepared;
+    std::set<std::string> seenAdds;
+
+    for( size_t i = 0; i < ops.size(); ++i )
+    {
+        const json& op = ops[i];
+        PREPARED    p;
+        p.kind = op.value( "kind", "" );
+        std::string kiid = op.value( "kiid", "" );
+        std::string err;
+
+        if( kiid.empty() )
+            return errorJson( "op without kiid", i );
+
+        LOCATED existing = locate( *sch, KIID( wxString::FromUTF8( kiid ) ) );
+
+        if( p.kind == "add" )
+        {
+            if( existing.item || seenAdds.count( kiid ) )
+                return errorJson( "add: an item with KIID " + kiid + " already exists", i );
+
+            p.screen = screenByRel( *sch, op.value( "parent", "" ) );
+
+            if( !p.screen )
+                return errorJson( "add: no sheet file '" + op.value( "parent", "" ) + "'", i );
+
+            p.item = decodeState( *sch, p.screen, op.value( "state", "" ), &err );
+
+            if( !p.item )
+                return errorJson( "add: " + err, i );
+
+            if( kiidStr( p.item->m_Uuid ) != kiid )
+                return errorJson( "add: state KIID does not match the op's", i );
+
+            seenAdds.insert( kiid );
+        }
+        else if( p.kind == "modify" || p.kind == "props" || p.kind == "remove" )
+        {
+            if( !existing.item )
+                return errorJson( p.kind + ": no item with KIID " + kiid + " (deleted?)", i );
+
+            p.target = existing.item;
+            p.screen = existing.screen;
+
+            if( p.kind != "remove" )
+            {
+                p.item = decodeState( *sch, p.screen, op.value( "state", "" ), &err );
+
+                if( !p.item )
+                    return errorJson( p.kind + ": " + err, i );
+
+                if( p.item->Type() != existing.item->Type() || p.item->m_Uuid != existing.item->m_Uuid )
+                    return errorJson( p.kind + ": state is of another item or type", i );
+            }
+
+            if( p.kind == "props" )
+            {
+                p.props = propNames( op.value( "props", json::array() ) );
+
+                if( p.props.empty() )
+                    return errorJson( "props: no property names", i );
+            }
+        }
+        else
+        {
+            return errorJson( "unknown op kind '" + p.kind + "'", i );
+        }
+
+        prepared.push_back( std::move( p ) );
+    }
+
+    SCH_CAPTURE_COMMIT commit( aSch, tools );
+
+    for( PREPARED& p : prepared )
+    {
+        if( p.kind == "add" )
+        {
+            SCH_ITEM* item = p.item.release();
+            item->SetParent( p.screen );
+
+            // A sheet symbol shows its file: the one already in the hierarchy, else a new empty one
+            // (as the API's create handler and eeschema's paste find or make it)
+            if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ); sheet && !sheet->GetScreen() )
+            {
+                wxFileName fn( sheet->GetFileName() );
+
+                if( fn.IsRelative() )
+                    fn.MakeAbsolute( wxFileName( p.screen->GetFileName() ).GetPath() );
+
+                SCH_SCREEN* existing = nullptr;
+
+                if( sch->Root().SearchHierarchy( fn.GetFullPath(), &existing ) && existing )
+                {
+                    sheet->SetScreen( existing );
+                }
+                else
+                {
+                    SCH_SCREEN* screen = new SCH_SCREEN( sch );
+                    screen->SetFileName( fn.GetFullPath() );
+                    sheet->SetScreen( screen );
+                }
+            }
+
+            commit.Add( item, p.screen );
+        }
+        else if( p.kind == "remove" )
+        {
+            commit.Remove( p.target, p.screen );
+        }
+        else if( p.kind == "modify" )
+        {
+            // As the API's update handler: the live item takes the new data (the temporary leaves
+            // with the old). A sheet keeps its own sheet file.
+            commit.Modify( p.target, p.screen );
+            p.target->SwapItemData( p.item.get() );
+
+            if( p.target->IsConnectable() )
+                p.target->SetConnectivityDirty();
+        }
+        else // props
+        {
+            commit.Modify( p.target, p.screen );
+            applyProps( p.target, p.item.get(), p.props );
+
+            if( p.target->IsConnectable() )
+                p.target->SetConnectivityDirty();
+        }
+    }
+
+    json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
+    return opsJson( aCapture ? captured : json::array() );
+}
+
+
+std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return "null";
+
+    LOCATED l = locate( *sch, KIID( wxString::FromUTF8( aKiid ) ) );
+
+    if( !l.item )
+        return "null";
+
+    json j;
+    j["kiid"] = aKiid;
+    j["type"] = utf8( l.item->GetClass() );
+    j["parent"] = relPath( *sch, l.screen );
+    j["state"] = encodeState( *sch, l.screen, l.item );
+    j["fp"] = fingerprint( formatSexpr( *sch, l.screen, l.item ) );
+    return j.dump();
+}
+
+
+namespace
+{
+/// Every sheet file as KiCad saves it (SCH_API_SAVE's saveScreens, into the core's file system
+/// copy of the project): {relative path: text}.
+json saveAll( SCHEMATIC& aSch )
+{
+    json        out = json::object();
+    SCH_SCREENS screens( aSch.Root() );
+    screens.BuildClientSheetPathList();
+
+    for( size_t i = 0; i < screens.GetCount(); i++ )
+    {
+        SCH_SCREEN* screen = screens.GetScreen( i );
+
+        if( !screen || screen->GetFileName().IsEmpty() )
+            continue;
+
+        screen->SetVirtualPageNumber( screen->GetClientSheetPaths().size() == 1 ? 1 : 0 );
+
+        try
+        {
+            STRING_FORMATTER   formatter;
+            SCH_IO_KICAD_SEXPR io;
+            io.FormatSchematicToFormatter( &formatter, screens.GetSheet( i ), &aSch );
+            out[relPath( aSch, screen )] = formatter.GetString();
+        }
+        catch( const IO_ERROR& e )
+        {
+            out[relPath( aSch, screen )] = "<save error: " + utf8( e.What() ) + ">";
+        }
+    }
+
+    return out;
+}
+} // namespace
+
+
+std::string KICADWEB::SchCollabSave( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    return sch ? saveAll( *sch ).dump() : "{}";
+}
+
+
+std::string KICADWEB::SchCollabFingerprints( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return "{}";
+
+    // (items() of a temporary would iterate a destroyed object: keep the save)
+    json saved = saveAll( *sch );
+    json out = json::object();
+
+    for( const auto& [path, text] : saved.items() )
+        out[path] = fingerprint( text.get<std::string>() );
+
+    return out.dump();
+}
+
+
+std::string KICADWEB::SchFidelityReport( int aSch, int aMaxExamples )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorJson( "bad schematic handle" );
+
+    struct COUNT
+    {
+        int total = 0, same = 0, differ = 0, failed = 0;
+    };
+
+    std::map<std::string, std::map<std::string, COUNT>> counts;   // encoding -> class -> counts
+    std::map<std::string, int>                          sigs;
+    json                                                examples = json::array();
+
+    auto where = []( const std::string& a, size_t at )
+    {
+        // The s-expression tokens enclosing the first difference, e.g. "symbol/property/effects"
+        std::string sig;
+        int         depth = 0;
+
+        for( size_t i = std::min( at, a.size() ); i-- > 0 && sig.size() < 60; )
+        {
+            if( a[i] == ')' )
+            {
+                depth++;
+            }
+            else if( a[i] == '(' )
+            {
+                if( depth > 0 )
+                {
+                    depth--;
+                    continue;
+                }
+
+                size_t      e = a.find_first_of( " ()\"\n\t", i + 1 );
+                std::string tok = a.substr( i + 1, e - i - 1 );
+                sig = sig.empty() ? tok : tok + "/" + sig;
+
+                if( std::count( sig.begin(), sig.end(), '/' ) >= 2 )
+                    break;
+            }
+        }
+
+        return sig;
+    };
+
+    for( SCH_SCREEN* screen : sheetFiles( *sch ) )
+    {
+        for( SCH_ITEM* item : screen->Items() )
+        {
+            if( !isSyncable( item ) )
+                continue;
+
+            std::string cls = utf8( item->GetClass() );
+            std::string original = formatSexpr( *sch, screen, item );
+
+            for( const char* enc : { "protobuf", "sexpr" } )
+            {
+                COUNT&      c = counts[enc][cls];
+                std::string err;
+                c.total++;
+
+                std::unique_ptr<SCH_ITEM> copy =
+                        std::string( enc ) == "protobuf" ? parseProto( screen, serializeProto( item ), &err )
+                                                         : parseSexpr( *sch, original, &err );
+
+                if( !copy )
+                {
+                    c.failed++;
+
+                    if( (int) examples.size() < aMaxExamples )
+                        examples.push_back( { { "encoding", enc }, { "class", cls }, { "kiid", kiidStr( item->m_Uuid ) },
+                                              { "error", err } } );
+
+                    continue;
+                }
+
+                copy->SetParent( screen );
+                std::string again = formatSexpr( *sch, screen, copy.get() );
+                copy->SetParent( nullptr );
+
+                if( again == original )
+                {
+                    c.same++;
+                    continue;
+                }
+
+                c.differ++;
+
+                size_t at = 0;
+
+                while( at < original.size() && at < again.size() && original[at] == again[at] )
+                    at++;
+
+                std::string sig = where( original, at );
+                sigs[std::string( enc ) + ":" + cls + ":" + sig]++;
+
+                if( (int) examples.size() < aMaxExamples )
+                {
+                    size_t from = at > 80 ? at - 80 : 0;
+                    examples.push_back( { { "encoding", enc },
+                                          { "class", cls },
+                                          { "kiid", kiidStr( item->m_Uuid ) },
+                                          { "file", relPath( *sch, screen ) },
+                                          { "where", sig },
+                                          { "original", original.substr( from, 200 ) },
+                                          { "roundTrip", again.substr( from, 200 ) } } );
+                }
+            }
+        }
+    }
+
+    json out;
+    out["ok"] = true;
+
+    for( const auto& [enc, byClass] : counts )
+    {
+        int total = 0, same = 0;
+
+        for( const auto& [cls, c] : byClass )
+        {
+            out[enc]["byClass"][cls] = { { "total", c.total }, { "same", c.same }, { "differ", c.differ },
+                                         { "failed", c.failed } };
+            total += c.total;
+            same += c.same;
+        }
+
+        out[enc]["total"] = total;
+        out[enc]["same"] = same;
+    }
+
+    out["differences"] = sigs;
+    out["examples"] = examples;
+    return out.dump();
+}
+
+
+namespace
+{
+bool writeFile( const wxString& aPath, const std::string& aData )
+{
+    wxFileName::Mkdir( wxFileName( aPath ).GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    wxFFile f( aPath, wxS( "wb" ) );
+    return f.IsOpened() && f.Write( aData.data(), aData.size() ) == aData.size();
+}
+
+
+std::optional<std::string> readFile( const wxString& aPath )
+{
+    wxFFile f( aPath, wxS( "rb" ) );
+
+    if( !f.IsOpened() )
+        return std::nullopt;
+
+    std::string data( f.Length(), '\0' );
+
+    if( f.Read( data.data(), data.size() ) != data.size() )
+        return std::nullopt;
+
+    return data;
+}
+
+int g_exportRun = 0;
+} // namespace
+
+
+std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorJson( "bad schematic handle" );
+
+    const DOWNGRADE_TARGET* target = aTarget.empty() ? &GetDowngradeTargets().front()
+                                                     : FindDowngradeTarget( wxString::FromUTF8( aTarget ) );
+
+    if( !target )
+        return errorJson( "unknown target '" + aTarget + "'; valid: " + utf8( DowngradeTargetNames() ) );
+
+    // kicad-cli `sch downgrade` on the project as it is now: its files with the sheets as this copy
+    // saves them, in a scratch folder (the export loads its own private copy from there)
+    wxString   dir = projectDir( *sch );
+    wxString   base = dir + wxS( "-export-" ) + wxString::Format( wxS( "%d" ), ++g_exportRun );
+    wxString   src = base + wxS( "/src" );
+    wxString   out = base + wxS( "/out" );
+    wxArrayString files;
+    wxDir::GetAllFiles( dir, &files );
+
+    for( const wxString& file : files )
+    {
+        wxFileName rel( file );
+        rel.MakeRelativeTo( dir );
+
+        if( std::optional<std::string> data = readFile( file ) )
+            writeFile( src + wxS( "/" ) + rel.GetFullPath( wxPATH_UNIX ), *data );
+    }
+
+    json sheets = saveAll( *sch );
+
+    for( const auto& [path, text] : sheets.items() )
+        writeFile( src + wxS( "/" ) + wxString::FromUTF8( path ), text.get<std::string>() );
+
+    wxFileName root( sch->RootScreen()->GetFileName() );
+    root.MakeRelativeTo( dir );
+
+    JOB_SCH_DOWNGRADE job;
+    job.m_filename = src + wxS( "/" ) + root.GetFullPath( wxPATH_UNIX );
+    job.m_outputDir = aDryRun ? wxString() : out;
+    job.m_target = target->m_id;
+    job.m_dryRun = aDryRun;
+    job.m_force = aForce;
+
+    WX_STRING_REPORTER reporter;
+    int                rc = RunSchDowngradeJob( &job, &reporter );
+
+    auto bucketName = []( DOWNGRADE_BUCKET aBucket )
+    {
+        switch( aBucket )
+        {
+        case DOWNGRADE_BUCKET::KEEP:  return "keep";
+        case DOWNGRADE_BUCKET::LOWER: return "lower";
+        case DOWNGRADE_BUCKET::DROP:  return "drop";
+        case DOWNGRADE_BUCKET::BLOCK: return "block";
+        }
+
+        return "unknown";
+    };
+
+    json result;
+    result["ok"] = rc == 0;
+    result["target"] = utf8( target->m_id );
+    result["targetName"] = utf8( target->m_name );
+    result["schVersion"] = target->m_schVersion;
+    result["lossy"] = job.m_report.IsLossy();
+    result["blocked"] = job.m_report.IsBlocked();
+    result["entries"] = json::array();
+
+    for( const COMPAT_ENTRY& e : job.m_report.Entries() )
+    {
+        result["entries"].push_back( { { "bucket", bucketName( e.m_bucket ) },
+                                       { "feature", utf8( e.m_feature ) },
+                                       { "detail", utf8( e.m_detail ) },
+                                       { "count", e.m_count } } );
+    }
+
+    if( rc != 0 )
+        result["error"] = utf8( reporter.GetMessages() );
+
+    // The exported sheet files and project file, by their paths in the project
+    result["files"] = json::object();
+
+    if( rc == 0 && !aDryRun )
+    {
+        wxArrayString written;
+        wxDir::GetAllFiles( out, &written );
+
+        for( const wxString& file : written )
+        {
+            wxFileName rel( file );
+            rel.MakeRelativeTo( out );
+
+            if( std::optional<std::string> data = readFile( file ) )
+                result["files"][utf8( rel.GetFullPath( wxPATH_UNIX ) )] = *data;
+        }
+    }
+
+    wxFileName::Rmdir( base, wxPATH_RMDIR_RECURSIVE );
+    return result.dump();
+}
+
+
+std::string KICADWEB::SchApplyRoundTrip( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorJson( "bad schematic handle" );
+
+    auto compare = [&]( const json& aBefore, const json& aAfter )
+    {
+        json files = json::object();
+        bool same = true;
+
+        for( const auto& [path, text] : aBefore.items() )
+        {
+            std::string a = text.get<std::string>();
+            std::string b = aAfter.value( path, std::string() );
+            json        f = { { "same", a == b } };
+
+            if( a != b )
+            {
+                same = false;
+                size_t at = 0;
+
+                while( at < a.size() && at < b.size() && a[at] == b[at] )
+                    at++;
+
+                size_t from = at > 120 ? at - 120 : 0;
+                f["before"] = a.substr( from, 240 );
+                f["after"] = b.substr( from, 240 );
+            }
+
+            files[path] = f;
+        }
+
+        return json{ { "same", same }, { "files", files } };
+    };
+
+    json original = saveAll( *sch );
+    json out = { { "ok", true } };
+
+    // 1. Every top-level item set to its own state (the modify path)
+    json modify = json::array();
+    json readd = json::array();
+    json removeAll = json::array();
+
+    for( SCH_SCREEN* screen : sheetFiles( *sch ) )
+    {
+        for( SCH_ITEM* item : screen->Items() )
+        {
+            if( !isSyncable( item ) || item->Type() == SCH_GROUP_T )
+                continue;
+
+            std::string state = encodeState( *sch, screen, item );
+            modify.push_back( { { "kind", "modify" }, { "kiid", kiidStr( item->m_Uuid ) }, { "state", state } } );
+
+            // Sheets stay (removing one drops its whole sub-hierarchy from the schematic), and so
+            // do the members of groups (groups are not ops yet: removing its members drops one)
+            if( item->Type() != SCH_SHEET_T && !item->GetParentGroup() )
+            {
+                removeAll.push_back( { { "kind", "remove" }, { "kiid", kiidStr( item->m_Uuid ) } } );
+                readd.push_back( { { "kind", "add" }, { "kiid", kiidStr( item->m_Uuid ) },
+                                   { "parent", relPath( *sch, screen ) }, { "state", state } } );
+            }
+        }
+    }
+
+    json r1 = json::parse( SchCollabApply( aSch, modify.dump(), false ) );
+    out["modify"] = r1.value( "ok", false ) ? compare( original, saveAll( *sch ) )
+                                             : json{ { "error", r1.value( "error", "" ) } };
+    out["items"] = modify.size();
+
+    // 2. Every item but the sheets removed, then added back from its state (the add path)
+    json r2 = json::parse( SchCollabApply( aSch, removeAll.dump(), false ) );
+    json r3 = r2.value( "ok", false ) ? json::parse( SchCollabApply( aSch, readd.dump(), false ) ) : r2;
+    out["readd"] = r3.value( "ok", false ) ? compare( original, saveAll( *sch ) )
+                                            : json{ { "error", r3.value( "error", "" ) } };
+    return out.dump();
+}
+
+
+std::string KICADWEB::SchEditDragBegin( int aSch, const std::string& aKiidsJson )
+{
+    SCHEMATIC*    sch = GetSchematic( aSch );
+    TOOL_MANAGER* tools = SchToolManager( aSch );
+
+    if( !sch || !tools )
+        return errorJson( "bad schematic handle" );
+
+    SchEditDragCancel( aSch );
+
+    json ids = json::parse( aKiidsJson, nullptr, false );
+    DRAG drag;
+    drag.commit = std::make_unique<SCH_CAPTURE_COMMIT>( aSch, tools );
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            LOCATED l = id.is_string() ? locateEditable( *sch, id.get<std::string>() ) : LOCATED();
+
+            if( !l.item )
+                return errorJson( "drag: no item " + id.dump() );
+
+            if( l.item->IsLocked() )
+                return errorJson( "drag: " + id.get<std::string>() + " is locked" );
+
+            if( std::find( drag.items.begin(), drag.items.end(), l.item ) == drag.items.end() )
+            {
+                drag.commit->Modify( l.item, l.screen );
+                drag.items.push_back( l.item );
+            }
+        }
+    }
+
+    if( drag.items.empty() )
+        return errorJson( "drag: nothing to move" );
+
+    g_drags[aSch] = std::move( drag );
+    return "{\"ok\":true}";
+}
+
+
+void KICADWEB::SchEditDragMove( int aSch, double aDx, double aDy )
+{
+    auto it = g_drags.find( aSch );
+
+    if( it == g_drags.end() )
+        return;
+
+    DRAG&    drag = it->second;
+    VECTOR2I target( toIU( aDx ), toIU( aDy ) );
+    VECTOR2I delta = target - drag.applied;
+
+    if( delta == VECTOR2I( 0, 0 ) )
+        return;
+
+    for( SCH_ITEM* item : drag.items )
+    {
+        item->Move( delta );
+        SchViewerItemChanged( aSch, item );
+    }
+
+    drag.applied = target;
+}
+
+
+std::string KICADWEB::SchEditDragEnd( int aSch )
+{
+    auto it = g_drags.find( aSch );
+
+    if( it == g_drags.end() )
+        return errorJson( "no drag in progress" );
+
+    DRAG drag = std::move( it->second );
+    g_drags.erase( it );
+
+    if( drag.applied == VECTOR2I( 0, 0 ) )
+    {
+        drag.commit->Revert();
+        SchViewerAfterEdit( aSch, {} );
+        return opsJson( json::array() );
+    }
+
+    return opsJson( pushCaptured( aSch, *drag.commit, wxS( "Move" ), false ) );
+}
+
+
+void KICADWEB::SchEditDragCancel( int aSch )
+{
+    auto it = g_drags.find( aSch );
+
+    if( it == g_drags.end() )
+        return;
+
+    it->second.commit->Revert();
+
+    for( SCH_ITEM* item : it->second.items )
+        SchViewerItemChanged( aSch, item );
+
+    g_drags.erase( it );
+}
+
+
+std::string KICADWEB::SchEditDelete( int aSch, const std::string& aKiidsJson )
+{
+    SCHEMATIC*    sch = GetSchematic( aSch );
+    TOOL_MANAGER* tools = SchToolManager( aSch );
+
+    if( !sch || !tools )
+        return errorJson( "bad schematic handle" );
+
+    json               ids = json::parse( aKiidsJson, nullptr, false );
+    SCH_CAPTURE_COMMIT commit( aSch, tools );
+    std::set<SCH_ITEM*> staged;
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            LOCATED l = id.is_string() ? locate( *sch, KIID( wxString::FromUTF8( id.get<std::string>() ) ) ) : LOCATED();
+
+            if( !l.item )
+                return errorJson( "delete: no top-level item " + id.dump() );
+
+            if( staged.insert( l.item ).second )
+                commit.Remove( l.item, l.screen );
+        }
+    }
+
+    if( commit.Empty() )
+        return opsJson( json::array() );
+
+    return opsJson( pushCaptured( aSch, commit, wxS( "Delete" ), false ) );
+}
+
+
+std::string KICADWEB::SchEditSetProps( int aSch, const std::string& aKiid, const std::string& aValuesJson )
+{
+    SCHEMATIC*    sch = GetSchematic( aSch );
+    TOOL_MANAGER* tools = SchToolManager( aSch );
+
+    if( !sch || !tools )
+        return errorJson( "bad schematic handle" );
+
+    LOCATED l = locate( *sch, KIID( wxString::FromUTF8( aKiid ) ) );
+
+    if( !l.item )
+        return errorJson( "set: no top-level item " + aKiid );
+
+    json values = json::parse( aValuesJson, nullptr, false );
+
+    if( !values.is_object() )
+        return errorJson( "set: values must be an object" );
+
+    PROPERTY_MANAGER&  pm = PROPERTY_MANAGER::Instance();
+    SCH_CAPTURE_COMMIT commit( aSch, tools );
+    commit.Modify( l.item, l.screen );
+
+    for( const auto& [name, value] : values.items() )
+    {
+        PROPERTY_BASE* prop = pm.GetProperty( l.item, wxString::FromUTF8( name ) );
+
+        if( !prop || !prop->Writeable( l.item ) )
+        {
+            commit.Revert();
+            return errorJson( "set: no writeable property '" + name + "'" );
+        }
+
+        wxAny any;
+
+        if( value.is_string() )
+            any = wxString::FromUTF8( value.get<std::string>() );
+        else if( value.is_boolean() )
+            any = value.get<bool>();
+        else if( value.is_number_integer() )
+            any = value.get<int>();
+        else if( value.is_number() )
+            any = value.get<double>();
+
+        if( any.IsNull() || !l.item->Set( prop, any ) )
+        {
+            commit.Revert();
+            return errorJson( "set: property '" + name + "' rejected the value" );
+        }
+    }
+
+    return opsJson( pushCaptured( aSch, commit, wxS( "Edit properties" ), false ) );
+}
+
+
+int KICADWEB::SchReplaceDuplicateKiids( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return 0;
+
+    SCH_SCREENS screens( sch->Root() );
+    return screens.ReplaceDuplicateTimeStamps();
+}
+
+
+std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLimit )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       out = json::array();
+
+    if( !sch )
+        return out.dump();
+
+    for( SCH_SCREEN* screen : sheetFiles( *sch ) )
+    {
+        std::string rel = relPath( *sch, screen );
+
+        if( !aFile.empty() && rel != aFile )
+            continue;
+
+        // In KIID order, not the R-tree's (which depends on its history and the standard library)
+        std::vector<SCH_ITEM*> items;
+
+        for( SCH_ITEM* item : screen->Items() )
+        {
+            if( isSyncable( item ) )
+                items.push_back( item );
+        }
+
+        std::sort( items.begin(), items.end(),
+                   []( const SCH_ITEM* a, const SCH_ITEM* b ) { return a->m_Uuid < b->m_Uuid; } );
+
+        for( SCH_ITEM* item : items )
+        {
+            if( aLimit > 0 && (int) out.size() >= aLimit )
+                return out.dump();
+
+            BOX2I bb = item->GetBoundingBox();
+            out.push_back( { { "kiid", kiidStr( item->m_Uuid ) },
+                             { "class", utf8( item->GetClass() ) },
+                             { "parent", rel },
+                             { "x", (double) item->GetPosition().x * 100 },
+                             { "y", (double) item->GetPosition().y * 100 },
+                             { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100,
+                                         (double) bb.GetWidth() * 100, (double) bb.GetHeight() * 100 } } } );
+        }
+    }
+
+    return out.dump();
+}

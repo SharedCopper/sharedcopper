@@ -10,20 +10,30 @@
 //     files/<path>       the project's files as uploaded (never modified), paths relative to the
 //                        .kicad_pro's directory
 //
+//     sch/               the schematic as a collaborative document (M9), as a board's directory:
+//       base.json        every sheet file as KiCad saved it when the document was made (seq 0)
+//       journal.jsonl    one line per accepted op group
+//       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
+//
 // The board is a document of the board store (store.ts: boards/<id>/, its own op journal), so every
 // board tool works on it unchanged and a board uploaded alone is the same thing without a project.
-// Schematics are read-only here (M8). Schematic editing (M9) makes the whole hierarchy one more
-// collaborative document of the project (projects/<id>/ gets base files, a journal and snapshots
-// like a board): one sequence of ops for all sheets, because KiCad's schematic edits span sheets
-// (annotation, a hierarchical label and its sheet pin, shared sheets) and the connection graph and
-// ERC are the whole hierarchy's. See plans/parity.md, M8 decisions.
+// The schematic is one more document, "sch:<id>": the whole hierarchy with one sequence of ops for
+// all its sheets, because KiCad's schematic edits span sheets (annotation, a hierarchical label and
+// its sheet pin, shared sheets) and the connection graph and ERC are the whole hierarchy's. See
+// plans/parity.md, M8 and M9 decisions.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import type { KiCadCore } from "./core.ts";
+import type { JobRunner } from "./jobs.ts";
+import { decodeSheets, encodeSheets, SchematicModel } from "./model.ts";
+import { DocSession } from "./session.ts";
 import type { BoardStore } from "./store.ts";
+
+/** A project's schematic document id: "sch:<project id>". */
+export const SCH_DOC_PREFIX = "sch:";
 
 /** A sheet as the core lists it (core-harness/src/sch_viewer.h SchSheets). */
 export interface SheetInfo {
@@ -162,14 +172,34 @@ export class ProjectStore {
   private readonly dir: string;
   private readonly core: KiCadCore;
   private readonly boards: BoardStore;
+  private readonly jobs: JobRunner;
   private readonly log: (msg: string) => void;
+  /** Open schematic documents by project id, and when each was last snapshotted. */
+  private readonly open = new Map<string, DocSession>();
+  private readonly snapshotAt = new Map<string, number>();
+  private readonly snapshotEvery: number;
+  private readonly snapshotIntervalMs: number;
+  private timer: NodeJS.Timeout | null = null;
 
-  constructor(dataDir: string, core: KiCadCore, boards: BoardStore, log: (msg: string) => void = console.log) {
-    this.core = core;
-    this.boards = boards;
-    this.log = log;
-    this.dir = join(dataDir, "projects");
+  constructor(opts: {
+    dataDir: string;
+    core: KiCadCore;
+    boards: BoardStore;
+    jobs: JobRunner;
+    snapshotEvery: number;
+    snapshotIntervalMs: number;
+    log?: (msg: string) => void;
+  }) {
+    this.core = opts.core;
+    this.boards = opts.boards;
+    this.jobs = opts.jobs;
+    this.log = opts.log ?? console.log;
+    this.snapshotEvery = opts.snapshotEvery;
+    this.snapshotIntervalMs = opts.snapshotIntervalMs;
+    this.dir = join(opts.dataDir, "projects");
     mkdirSync(this.dir, { recursive: true });
+    this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
+    this.timer.unref();
   }
 
   private projectDir(id: string) {
@@ -275,16 +305,138 @@ export class ProjectStore {
   }
 
   /**
-   * The project as a zip: `<name>/` with every file as uploaded, the board replaced by @a board (the
-   * live document's save) when given.
+   * The project's schematic files for a download: the sheet files as the schematic document holds
+   * them now ("native"), or exported for KiCad 10 / 9 (with the project file the export writes).
    */
-  zip(id: string, board: Uint8Array | null): Uint8Array {
+  schematicFiles(id: string, format: string, force: boolean):
+    | { ok: true; files: Record<string, string>; format?: string }
+    | { ok: false; status: number; body: object } {
+    const doc = this.schSession(id)!;
+    if (format === "native") return { ok: true, files: decodeSheets(doc.save().data) };
+    if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
+    const r = doc.exportSchematic(format === "kicad10" ? "10.0" : "9.0", false, force);
+    if (!r.ok) return { ok: false, status: 409, body: { error: r.error ?? "export refused", report: r } };
+    return { ok: true, files: r.files, format: `${r.targetName} (${r.schVersion})` };
+  }
+
+  /**
+   * The project as a zip: `<name>/` with every file as uploaded, the board replaced by @a board (the
+   * live document's save) when given, and the schematic files (schematicFiles()) in place of the
+   * uploaded ones.
+   */
+  zip(id: string, board: Uint8Array | null, sch: Record<string, string>): Uint8Array {
     const meta = this.meta(id);
     const entries: Zippable = {};
+    const enc = new TextEncoder();
     for (const f of meta.files) {
-      const data = f.kind === "board" && board ? board : readFileSync(join(this.projectDir(id), "files", ...f.path.split("/")));
+      if (f.kind === "schematic" && !(f.path in sch)) continue; // a sheet file no sheet shows any more
+      const data =
+        f.kind === "board" && board ? board
+        : f.path in sch ? enc.encode(sch[f.path])
+        : readFileSync(join(this.projectDir(id), "files", ...f.path.split("/")));
       entries[`${meta.name}/${f.path}`] = [data, { mtime: new Date() }];
     }
+    for (const [path, text] of Object.entries(sch))
+      if (!meta.files.some((f) => f.path === path)) entries[`${meta.name}/${path}`] = [enc.encode(text), { mtime: new Date() }];
     return zipSync(entries, { level: 6 });
+  }
+
+  /** The project's files KiCad reads for its schematic (everything but the board), as uploaded. */
+  private schematicInputs(id: string) {
+    const meta = this.meta(id);
+    const files: Record<string, Uint8Array> = {};
+    for (const f of meta.files)
+      if (f.kind !== "board") files[f.path] = readFileSync(join(this.projectDir(id), "files", ...f.path.split("/")));
+    return { meta, files };
+  }
+
+  /**
+   * The project's schematic as a collaborative document, opening it (base or snapshot + journal
+   * replay) on first use. Projects made before M9 get their seq-0 base (the sheets as uploaded,
+   * saved by KiCad) the first time.
+   */
+  schSession(id: string): DocSession | null {
+    const open = this.open.get(id);
+    if (open) return open;
+    if (!this.has(id)) return null;
+    const t0 = performance.now();
+    const { meta, files } = this.schematicInputs(id);
+    const model = new SchematicModel(this.core, files, meta.root);
+    const d = join(this.projectDir(id), "sch");
+    mkdirSync(d, { recursive: true });
+    if (!existsSync(join(d, "base.json"))) {
+      // The sheets as uploaded, every item with its own KIID (ops name items by KIID), saved; then
+      // that save loaded and saved again, so the base is what loading a save gives (KiCad's save of
+      // a file it loaded is not always a fixed point: it can add fields the next load drops)
+      const roundTrip = (data: Uint8Array, fix: boolean) => {
+        const h = model.load(data);
+        try {
+          if (fix) {
+            const n = this.core.schReplaceDuplicateKiids(h);
+            if (n) this.log(`project ${id}: ${n} item(s) had a KIID another item already had; they got new ones`);
+          }
+          return model.save(h);
+        } finally {
+          model.free(h);
+        }
+      };
+      const first = roundTrip(encodeSheets({}), true);
+      writeAtomic(join(d, "base.json"), roundTrip(first, false));
+    }
+    const journalPath = join(d, "journal.jsonl");
+    const entries = DocSession.readJournal(journalPath);
+    let snapshot: { seq: number; data: Uint8Array } | undefined;
+    if (existsSync(join(d, "snapshot.json"))) {
+      const { seq, file } = JSON.parse(readFileSync(join(d, "snapshot.json"), "utf8")) as { seq: number; file: string };
+      if (existsSync(join(d, file))) snapshot = { seq, data: readFileSync(join(d, file)) };
+    }
+    const session = new DocSession({
+      core: this.core,
+      model,
+      id: `${SCH_DOC_PREFIX}${id}`,
+      name: meta.name,
+      pro: null,
+      jobs: this.jobs,
+      base: readFileSync(join(d, "base.json")),
+      entries,
+      snapshot,
+      journalPath,
+    });
+    this.open.set(id, session);
+    this.snapshotAt.set(id, Date.now());
+    this.log(`schematic of project ${id} (${meta.name}) opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
+    return session;
+  }
+
+  private writeSnapshot(id: string, s: DocSession) {
+    const snap = s.takeSnapshot();
+    if (!snap) return;
+    const d = join(this.projectDir(id), "sch");
+    const file = `snapshot-${snap.seq}.json`;
+    writeAtomic(join(d, file), snap.data);
+    writeAtomic(join(d, "snapshot.json"), JSON.stringify({ seq: snap.seq, file, at: Date.now() }));
+    for (const f of readdirSync(d)) if (/^snapshot-\d+\.json$/.test(f) && f !== file) unlinkSync(join(d, f));
+    this.snapshotAt.set(id, Date.now());
+  }
+
+  /** Snapshot the schematic documents that are due (or, with @a all, every changed one). */
+  snapshotDue(all: boolean) {
+    const now = Date.now();
+    for (const [id, s] of this.open) {
+      const n = s.groupsSinceSnapshot;
+      if (!n) continue;
+      if (all || n >= this.snapshotEvery || now - (this.snapshotAt.get(id) ?? 0) >= this.snapshotIntervalMs) {
+        try {
+          this.writeSnapshot(id, s);
+        } catch (e) {
+          this.log(`schematic of project ${id}: snapshot failed: ${e}`);
+        }
+      }
+    }
+  }
+
+  close() {
+    if (this.timer) clearInterval(this.timer);
+    this.snapshotDue(true);
   }
 }

@@ -15,7 +15,11 @@
 #define KICADWEB_SCH_VIEWER_H
 
 #include <cstdint>
+#include <set>
 #include <string>
+
+class SCH_ITEM;
+class SCH_SCREEN;
 
 namespace KICADWEB
 {
@@ -41,6 +45,13 @@ void SchViewerFree( int aViewer );
 
 /// Free every viewer of a schematic (before the schematic itself goes).
 void SchViewerFreeAllOf( int aSchHandle );
+
+/// Edits (sch_collab.h): an item is about to leave its sheet file (and may be freed): out of the
+/// schematic's viewer now. An item changed in place (a drag step): redraw it. A commit is done:
+/// viewers showing a touched sheet file show it again (dangling ends, junctions, references).
+void SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem );
+void SchViewerItemChanged( int aSchHandle, SCH_ITEM* aItem );
+void SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched );
 
 void        SchViewerResize( int aViewer, int aWidth, int aHeight );
 void        SchViewerZoomFit( int aViewer );

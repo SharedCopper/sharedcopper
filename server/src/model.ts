@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What a collaborative document is made of, for the session (session.ts): how the core loads it from
+// a canonical save, saves it, applies op groups and frees it. One interface, two KiCad models: a
+// board (one .kicad_pcb; core-harness/src/collab.h) and a project's schematic (the whole sheet
+// hierarchy; core-harness/src/sch_collab.h). The session's rules (seq, validation, journal, merge,
+// broadcast, presence) are the same for both (docs/design/collab-protocol.md).
+
+import type { KiCadCore } from "./core.ts";
+
+export type DocKind = "board" | "schematic";
+
+export interface DocModel {
+  readonly kind: DocKind;
+  /** Load a canonical save (or the file as uploaded) into the core; returns a handle. */
+  load(data: Uint8Array, name: string): number;
+  /** The document as every copy saves it (the canonical save). */
+  save(h: number): Uint8Array;
+  /** Apply ops atomically (core JSON in and out: {ok, ops} | {ok: false, error}). */
+  apply(h: number, opsJson: string, capture: boolean): string;
+  free(h: number): void;
+}
+
+/** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
+export class BoardModel implements DocModel {
+  readonly kind = "board" as const;
+  private readonly core: KiCadCore;
+  private readonly pro: Uint8Array | null;
+
+  constructor(core: KiCadCore, pro: Uint8Array | null) {
+    this.core = core;
+    this.pro = pro;
+  }
+
+  load(data: Uint8Array, name: string) {
+    return this.core.loadBoardNamed(data, this.pro, name);
+  }
+
+  save(h: number) {
+    return this.core.collabSave(h);
+  }
+
+  apply(h: number, opsJson: string, capture: boolean) {
+    return this.core.collabApply(h, opsJson, capture);
+  }
+
+  free(h: number) {
+    this.core.freeBoard(h);
+  }
+}
+
+const utf8 = new TextEncoder();
+const fromUtf8 = new TextDecoder();
+
+/** A schematic save: every sheet file of the hierarchy, {"<path in the project>": text}. */
+export type SheetFiles = Record<string, string>;
+
+export const encodeSheets = (files: SheetFiles) => utf8.encode(JSON.stringify(files));
+export const decodeSheets = (data: Uint8Array) => JSON.parse(fromUtf8.decode(data)) as SheetFiles;
+
+/**
+ * A project's schematic: its sheet files (the document) loaded with the rest of the project KiCad
+ * reads for it (the .kicad_pro, library tables, project libraries, settings), which do not change.
+ * A save's sheet files replace the uploaded ones of the same path.
+ */
+export class SchematicModel implements DocModel {
+  readonly kind = "schematic" as const;
+  private readonly core: KiCadCore;
+  /** The project's files as uploaded, by path (not its board). */
+  private readonly projectFiles: Record<string, Uint8Array>;
+  /** The root sheet's path. */
+  private readonly root: string;
+
+  constructor(core: KiCadCore, projectFiles: Record<string, Uint8Array>, root: string) {
+    this.core = core;
+    this.projectFiles = projectFiles;
+    this.root = root;
+  }
+
+  /** Load a save (encodeSheets); an empty one ({}) loads the sheets as uploaded. */
+  load(data: Uint8Array) {
+    const files: Record<string, Uint8Array> = { ...this.projectFiles };
+    for (const [path, text] of Object.entries(decodeSheets(data))) files[path] = utf8.encode(text);
+    return this.core.schLoad(files, this.root);
+  }
+
+  save(h: number) {
+    return utf8.encode(this.core.schCollabSave(h));
+  }
+
+  apply(h: number, opsJson: string, capture: boolean) {
+    return this.core.schCollabApply(h, opsJson, capture);
+  }
+
+  free(h: number) {
+    this.core.schFree(h);
+  }
+}

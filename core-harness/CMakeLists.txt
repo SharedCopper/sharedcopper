@@ -62,6 +62,8 @@ endif()
 # same names (dialogs/..., widgets/...), so one include path cannot serve both.
 add_library( core_harness_sch STATIC
     src/schematic.cpp
+    src/sch_collab.cpp
+    src/sch_edit_script.cpp
     src/sch_viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     )
@@ -80,6 +82,7 @@ target_include_directories( core_harness_sch PRIVATE
 target_link_libraries( core_harness_sch PUBLIC
     core_harness_view
     eeschema_core
+    kiapi
     common
     kicommon
     core

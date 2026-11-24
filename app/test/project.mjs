@@ -19,7 +19,7 @@
 //   P10 this user's view: Schematic only, another sheet, a zoom; after a reload all of it is back,
 //       and none of it is in the board's journal
 //   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap
-//   P12 download the project as a zip: every schematic file as uploaded, the board as the server holds it
+//   P12 download the project as a zip: every schematic file and the board as the server holds them
 //   P13 a board uploaded alone opens as before, with no schematic
 // Run once per renderer (--renderer cairo | webgpu).
 //
@@ -426,7 +426,9 @@ try {
     const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
     const names = Object.keys(zip);
     const sch = names.filter((n) => n.endsWith(".kicad_sch"));
-    const same = sch.every((n) => Buffer.from(zip[n]).equals(zipFiles[n.replace(/^complex_hierarchy\//, "")]));
+    // The sheets as the schematic document holds them (M9: KiCad's save of the upload, no edits here)
+    const live = (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json()).files;
+    const same = sch.every((n) => Buffer.from(zip[n]).toString("utf8") === live[n.replace(/^complex_hierarchy\//, "")]);
     const meta = await (await fetch(`${base}/api/projects/${projectId}`)).json();
     const save = Buffer.from(await (await fetch(`${base}/api/boards/${meta.board}/download?format=native`)).arrayBuffer());
     const board = zip["complex_hierarchy/complex_hierarchy.kicad_pcb"];

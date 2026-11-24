@@ -170,6 +170,16 @@ interface KiCadCore {
   schViewerSheet(viewer: number): string;
   schViewerHighlightNet(viewer: number, net: string): void;
   schViewerSelect(viewer: number, uuidsJson: string): void;
+  schCollabApply(sch: number, opsJson: string, capture: boolean): string;
+  schCollabStateOf(sch: number, kiid: string): string;
+  schCollabSave(sch: number): string;
+  schListItems(sch: number, file: string, limit: number): string;
+  schEditDragBegin(sch: number, kiidsJson: string): string;
+  schEditDragMove(sch: number, dx: number, dy: number): void;
+  schEditDragEnd(sch: number): string;
+  schEditDragCancel(sch: number): void;
+  schEditDelete(sch: number, kiidsJson: string): string;
+  schEditSetProps(sch: number, kiid: string, valuesJson: string): string;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -284,6 +294,13 @@ function needSch(): number {
 function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
   const r = JSON.parse(fn(need(), needBoard())) as T;
   scheduleFrame(surfaces.board);
+  return r;
+}
+
+/** A schematic edit: the core shows the sheet again after a commit, the canvas draws it. */
+function schEdit<T>(fn: (c: KiCadCore, s: number) => string): T {
+  const r = JSON.parse(fn(need(), needSch())) as T;
+  if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
   return r;
 }
 
@@ -508,6 +525,45 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.collab.v1.StateOf"({ kiid }) {
     const r = JSON.parse(need().collabStateOf(needBoard(), kiid)) as { state: string } | null;
     return { state: r ? r.state : null };
+  },
+
+  "kicadweb.schcollab.v1.Apply"({ ops, capture }) {
+    return schEdit((c, s) => c.schCollabApply(s, JSON.stringify(ops), capture));
+  },
+
+  "kicadweb.schcollab.v1.StateOf"({ kiid }) {
+    const r = JSON.parse(need().schCollabStateOf(needSch(), kiid)) as { state: string; parent: string } | null;
+    return r ? { state: r.state, parent: r.parent } : { state: null };
+  },
+
+  "kicadweb.schcollab.v1.Save"() {
+    return { files: JSON.parse(need().schCollabSave(needSch())) as Record<string, string> };
+  },
+
+  "kicadweb.schcollab.v1.List"({ file, limit }) {
+    return { items: JSON.parse(need().schListItems(needSch(), file ?? "", limit ?? 0)) };
+  },
+
+  "kicadweb.schedit.v1.DragBegin"({ kiids }) {
+    return schEdit((c, s) => c.schEditDragBegin(s, JSON.stringify(kiids)));
+  },
+
+  "kicadweb.schedit.v1.DragEnd"() {
+    return schEdit((c, s) => c.schEditDragEnd(s));
+  },
+
+  "kicadweb.schedit.v1.DragCancel"() {
+    need().schEditDragCancel(needSch());
+    if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
+    return {};
+  },
+
+  "kicadweb.schedit.v1.Delete"({ kiids }) {
+    return schEdit((c, s) => c.schEditDelete(s, JSON.stringify(kiids)));
+  },
+
+  "kicadweb.schedit.v1.SetProps"({ kiid, values }) {
+    return schEdit((c, s) => c.schEditSetProps(s, kiid, JSON.stringify(values)));
   },
 
   "kicadweb.collab.v1.Fingerprint"({ kiid }) {
@@ -1016,10 +1072,15 @@ function applyCamera(op: CameraOp) {
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
   if (type === "kicadweb.edit.v1.DragMove") {
-    const { dx, dy } = payload as { dx: number; dy: number };
+    const { dx, dy, surface } = payload as { dx: number; dy: number; surface?: Surface };
     try {
-      need().editDragMove(needBoard(), dx, dy);
-      scheduleFrame(surfaces.board);
+      if (surface === "sch") {
+        need().schEditDragMove(needSch(), dx, dy);
+        scheduleFrame(surfaces.sch);
+      } else {
+        need().editDragMove(needBoard(), dx, dy);
+        scheduleFrame(surfaces.board);
+      }
     } catch (e) {
       emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
     }

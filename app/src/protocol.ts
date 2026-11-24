@@ -116,6 +116,17 @@ export interface SchHit {
   sheet?: { path: string; name: string; file: string };
 }
 
+/** A top-level schematic item (core-harness/src/sch_collab.h SchListItems); nm. */
+export interface SchListedItem {
+  kiid: string;
+  class: string;
+  /** Its sheet file. */
+  parent: string;
+  x: number;
+  y: number;
+  bbox: [number, number, number, number];
+}
+
 /** Where a symbol is placed (core-harness/src/sch_viewer.h SchFindSymbols). */
 export interface SymbolPlace {
   ref: string;
@@ -793,7 +804,21 @@ export interface Requests {
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
   "kicadweb.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
-  "kicadweb.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null }];
+  "kicadweb.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+
+  /** The same for the open schematic (core-harness/src/sch_collab.h): one document, all its sheets. */
+  "kicadweb.schcollab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "kicadweb.schcollab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  /** Every sheet file of the open schematic as KiCad saves it now ({"<path>": text}). */
+  "kicadweb.schcollab.v1.Save": [Record<string, never>, { files: Record<string, string> }];
+  /** The schematic's items (top level), sorted by sheet file and KIID; "" for every file. */
+  "kicadweb.schcollab.v1.List": [{ file?: string; limit?: number }, { items: SchListedItem[] }];
+  /** Schematic edits (sch_collab.h); a drag's moves are the DragMove notification with surface "sch". */
+  "kicadweb.schedit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
+  "kicadweb.schedit.v1.DragEnd": [Record<string, never>, EditResult];
+  "kicadweb.schedit.v1.DragCancel": [Record<string, never>, Record<string, never>];
+  "kicadweb.schedit.v1.Delete": [{ kiids: string[] }, EditResult];
+  "kicadweb.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
@@ -933,8 +958,9 @@ export interface Requests {
 /** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
 export interface Notifications {
   "kicadweb.viewer.v1.Camera": CameraOp;
-  /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
-  "kicadweb.edit.v1.DragMove": { dx: number; dy: number };
+  /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame.
+   *  surface "sch": the schematic's drag (kicadweb.schedit.v1.DragBegin). */
+  "kicadweb.edit.v1.DragMove": { dx: number; dy: number } & OnSurface;
 }
 
 /** Unsolicited messages from the Worker. */

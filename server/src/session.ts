@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// One open document: the canonical board in the server's own copy of the core, the sequence
-// number, the op journal, connected clients and their presence. Rules (docs/design/collab-protocol.md):
+// One open document: the canonical board, or a project's schematic (model.ts), in the server's own
+// copy of the core, the sequence number, the op journal, connected clients and their presence. Rules (docs/design/collab-protocol.md):
 //
 //  - every accepted op group gets the next seq; groups are all-or-nothing
 //  - validation (in the core, CollabApply): an add needs an unused KIID (children included), a
@@ -27,6 +27,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
+import { BoardModel, type DocModel } from "./model.ts";
 
 interface Client {
   ws: WebSocket;
@@ -45,12 +46,19 @@ export interface JournalEntry {
 
 const b64 = (u8: Uint8Array) => Buffer.from(u8).toString("base64");
 
+/** What the server broadcasts of a group it applied: each item as it holds it now. */
+const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
+  ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after, ...(o.parent ? { parent: o.parent } : {}) }));
+
 export class DocSession {
   readonly id: string;
   readonly name: string;
   seq = 0;
   private readonly core: KiCadCore;
-  private readonly board: number;
+  /** How the core loads, saves and edits this kind of document. */
+  readonly model: DocModel;
+  /** The document's handle in the core. */
+  private readonly h: number;
   readonly pro: Uint8Array | null;
   private readonly clients = new Set<Client>();
   /** Per KIID: which client changed it at which seq (for the concurrency test). */
@@ -71,6 +79,8 @@ export class DocSession {
 
   constructor(opts: {
     core: KiCadCore;
+    /** A board (the default) or a project's schematic. */
+    model?: DocModel;
     id: string;
     /** File stem: the board's name in the core and in downloads. */
     name: string;
@@ -86,6 +96,7 @@ export class DocSession {
     journalPath?: string | null;
   }) {
     this.core = opts.core;
+    this.model = opts.model ?? new BoardModel(opts.core, opts.pro);
     this.id = opts.id;
     this.name = opts.name;
     this.jobs = opts.jobs;
@@ -95,10 +106,10 @@ export class DocSession {
 
     const entries = opts.entries ?? [];
     const snap = opts.snapshot && entries.some((e) => e.seq === opts.snapshot!.seq) ? opts.snapshot : undefined;
-    this.board = this.core.loadBoardNamed(snap ? snap.data : this.base, this.pro, this.name);
+    this.h = this.model.load(snap ? snap.data : this.base, this.name);
     for (const e of entries) {
       if (!snap || e.seq > snap.seq) {
-        const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+        const r = JSON.parse(this.model.apply(this.h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
         if (!r.ok) throw new Error(`${this.id}: journal replay failed at seq ${e.seq}: ${r.error}`);
       }
       this.seq = e.seq;
@@ -141,7 +152,7 @@ export class DocSession {
   /** The board as KiCad's formatter writes it now, if it changed since the last snapshot. */
   takeSnapshot(): { seq: number; data: Uint8Array } | null {
     if (this.seq === this.snapshotSeq) return null;
-    const snap = { seq: this.seq, data: this.core.collabSave(this.board) };
+    const snap = { seq: this.seq, data: this.model.save(this.h) };
     this.snapshotSeq = snap.seq;
     return snap;
   }
@@ -156,15 +167,35 @@ export class DocSession {
 
   /** "KiCad 10.0" compatibility of the board now (dry run of the export; does not modify it). */
   compatibility(target: string) {
-    const r = this.core.exportOlder(this.board, JSON.stringify({ target, dryRun: true }));
+    if (this.model.kind !== "board") throw new Error("only a board has a compatibility report");
+    const r = this.core.exportOlder(this.h, JSON.stringify({ target, dryRun: true }));
     return JSON.parse(r.report) as ExportReport;
+  }
+
+  /**
+   * A schematic document for an older KiCad (core sch_collab.h SchExportOlder: kicad-cli's `sch
+   * downgrade` on the sheets as they are now): the report, and the sheet files and project file.
+   */
+  exportSchematic(target: string, dryRun: boolean, force: boolean) {
+    if (this.model.kind !== "schematic") throw new Error("not a schematic");
+    return JSON.parse(this.core.schExportOlder(this.h, target, dryRun, force)) as {
+      ok: boolean;
+      target: string;
+      targetName: string;
+      schVersion: number;
+      lossy: boolean;
+      blocked: boolean;
+      entries: { bucket: string; feature: string; detail: string; count: number }[];
+      error?: string;
+      files: Record<string, string>;
+    };
   }
 
   /** Close: free the board (the session must not be used afterwards). */
   close() {
     for (const c of this.clients) c.ws.close(1001, "document closed");
     this.clients.clear();
-    this.core.freeBoard(this.board);
+    this.model.free(this.h);
   }
 
   private noteHistory(kiid: string, seq: number, clientId: string) {
@@ -190,7 +221,8 @@ export class DocSession {
       t: "welcome",
       doc: this.id,
       seq: this.seq,
-      board: b64(this.core.collabSave(this.board)),
+      kind: this.model.kind,
+      board: b64(this.model.save(this.h)),
       pro: this.pro ? b64(this.pro) : undefined,
       name: this.name,
       you: peer,
@@ -218,6 +250,7 @@ export class DocSession {
         return this.broadcast({ t: "presence", clientId: c.peer.clientId, ...state }, c);
       }
       case "job":
+        if (this.model.kind !== "board") return this.send(c, { t: "error", error: `no ${msg.kind} job for a ${this.model.kind}` });
         return void (msg.kind === "fill" ? this.runFillJob(c, msg.jid) : this.runJob(c, msg.jid));
       case "save": {
         const { seq, data } = this.save(msg.seq ?? this.seq);
@@ -236,7 +269,7 @@ export class DocSession {
     const apply: ApplyOp[] = ops.map((op): ApplyOp => {
       if (op.kind === "remove") return { kind: "remove", kiid: op.kiid };
       if (!op.after) throw new Error(`${op.kind} ${op.kiid} without an after-state`);
-      if (op.kind === "add") return { kind: "add", kiid: op.kiid, state: op.after };
+      if (op.kind === "add") return { kind: "add", kiid: op.kiid, state: op.after, ...(op.parent ? { parent: op.parent } : {}) };
       const concurrent = (this.history.get(op.kiid) ?? []).some((h) => h.seq > baseSeq && h.clientId !== clientId);
       if (concurrent && op.complete && op.props?.length) {
         merged.push(op.kiid);
@@ -256,7 +289,7 @@ export class DocSession {
       this.stats.rejected++;
       return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: String(e) });
     }
-    const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(planned.apply), true)) as {
+    const r = JSON.parse(this.model.apply(this.h, JSON.stringify(planned.apply), true)) as {
       ok: boolean;
       error?: string;
       ops?: CapturedOp[];
@@ -266,7 +299,7 @@ export class DocSession {
       return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: r.error ?? "rejected" });
     }
     const seq = ++this.seq;
-    const canonical: CanonicalOp[] = (r.ops ?? []).map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
+    const canonical = canonicalOps(r.ops ?? []);
     for (const o of canonical) this.noteHistory(o.kiid, seq, c.peer.clientId);
     const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
     this.entries.push(entry);
@@ -294,7 +327,7 @@ export class DocSession {
     const by = c.peer.clientId;
     this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
     try {
-      const result = await this.jobs.drc({ pcb: this.core.collabSave(this.board), pro: this.pro, stem: this.name, seq });
+      const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
       if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
       this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
     } catch (e) {
@@ -315,7 +348,7 @@ export class DocSession {
       const seq = this.seq;
       this.broadcast({ t: "job", jid, kind: "fill", status: "running", by, seq });
       try {
-        const r = await this.jobs.fill({ pcb: this.core.collabSave(this.board), pro: this.pro, stem: this.name, seq });
+        const r = await this.jobs.fill({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
         if (this.seq !== seq) continue; // someone edited the board meanwhile: fill the newer one
         const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
         const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops) : { ok: true as const, seq };
@@ -333,10 +366,10 @@ export class DocSession {
   /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group. */
   private applyServerGroup(gid: string, ops: ApplyOp[]): { ok: true; seq: number } | { ok: false; error: string } {
     const t0 = performance.now();
-    const r = JSON.parse(this.core.collabApply(this.board, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+    const r = JSON.parse(this.model.apply(this.h, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
     if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
     const seq = ++this.seq;
-    const canonical: CanonicalOp[] = (r.ops ?? []).map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
+    const canonical = canonicalOps(r.ops ?? []);
     for (const o of canonical) this.noteHistory(o.kiid, seq, "server");
     const entry: JournalEntry = { seq, gid, clientId: "server", baseSeq: seq - 1, at: Date.now(), ops };
     this.entries.push(entry);
@@ -348,19 +381,19 @@ export class DocSession {
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */
   save(seq = this.seq): { seq: number; data: Uint8Array } {
-    if (seq === this.seq) return { seq, data: this.core.collabSave(this.board) };
+    if (seq === this.seq) return { seq, data: this.model.save(this.h) };
     if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
     // Rebuild: the seq-0 save plus the groups up to seq, on a scratch copy
-    const h = this.core.loadBoardNamed(this.base, this.pro, `${this.name}-at-${seq}`);
+    const h = this.model.load(this.base, `${this.name}-at-${seq}`);
     try {
       for (const e of this.entries) {
         if (e.seq > seq) break;
-        const r = JSON.parse(this.core.collabApply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+        const r = JSON.parse(this.model.apply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
         if (!r.ok) throw new Error(`replay failed at seq ${e.seq}: ${r.error}`);
       }
-      return { seq, data: this.core.collabSave(h) };
+      return { seq, data: this.model.save(h) };
     } finally {
-      this.core.freeBoard(h);
+      this.model.free(h);
     }
   }
 

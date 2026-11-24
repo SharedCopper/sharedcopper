@@ -13,6 +13,7 @@
 
 class KIFACE;
 class SCHEMATIC;
+class TOOL_MANAGER;
 
 namespace KICADWEB
 {
@@ -50,6 +51,9 @@ std::string SchNets( int aHandle );
 std::string SchSelfCheck();
 
 SCHEMATIC* GetSchematic( int aHandle );
+
+/// The schematic's tool manager (model: the schematic; no frame): what its commits run in.
+TOOL_MANAGER* SchToolManager( int aHandle );
 
 void SchFree( int aHandle );
 } // namespace KICADWEB

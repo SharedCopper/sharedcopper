@@ -36,6 +36,15 @@ export interface KiCadCore {
   /** The sheets in hierarchy order (projects.ts SheetInfo[] as JSON). */
   schSheets(sch: number): string;
   schFree(sch: number): void;
+  /** Schematic collaboration (core-harness/src/sch_collab.h), as collabApply for a board. */
+  schCollabApply(sch: number, opsJson: string, capture: boolean): string;
+  schCollabStateOf(sch: number, kiid: string): string;
+  /** Every sheet file as KiCad saves it now: JSON {"<path in the project>": text}. */
+  schCollabSave(sch: number): string;
+  /** New KIIDs for items whose KIID another item already has; how many. */
+  schReplaceDuplicateKiids(sch: number): number;
+  /** KiCad's Export for Older KiCad Version of the schematic now: report + {files}. */
+  schExportOlder(sch: number, target: string, dryRun: boolean, force: boolean): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

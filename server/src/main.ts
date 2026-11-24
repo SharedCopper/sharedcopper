@@ -45,7 +45,8 @@ import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
 import { DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
-import { ProjectStore } from "./projects.ts";
+import { decodeSheets } from "./model.ts";
+import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
 import { BoardStore } from "./store.ts";
 
 const { values } = parseArgs({
@@ -100,7 +101,9 @@ jobs.warm();
 const store = cfg.dataDir
   ? new BoardStore({ dataDir: resolve(cfg.dataDir), core, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
   : null;
-const projects = store ? new ProjectStore(resolve(cfg.dataDir!), core, store) : null;
+const projects = store
+  ? new ProjectStore({ dataDir: resolve(cfg.dataDir!), core, boards: store, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+  : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -123,7 +126,9 @@ for (const spec of values.doc) {
   fileDocs.set(id, new DocSession({ core, id, name, pro, jobs, base, entries, journalPath }));
 }
 
-const session = (id: string) => fileDocs.get(id) ?? store?.session(id) ?? null;
+/** A document by id: a board, or a project's schematic ("sch:<project id>"). */
+const session = (id: string) =>
+  fileDocs.get(id) ?? (id.startsWith(SCH_DOC_PREFIX) ? projects?.schSession(id.slice(SCH_DOC_PREFIX.length)) : store?.session(id)) ?? null;
 console.log(
   `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
     (store ? `data ${resolve(cfg.dataDir!)}` : "no data dir") +
@@ -369,7 +374,16 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   if (what === "") {
     const doc = meta.board ? session(meta.board) : null;
-    return json(res, 200, { ...meta, seq: doc?.seq ?? null, clients: doc?.info().clients ?? [] });
+    const sch = projects.schSession(id);
+    return json(res, 200, { ...meta, seq: doc?.seq ?? null, clients: doc?.info().clients ?? [], schSeq: sch?.seq ?? null });
+  }
+
+  if (what === "schematic") {
+    // The schematic document's sheet files now, or rebuilt at an earlier ?seq= (as a board's save)
+    const doc = projects.schSession(id)!;
+    const at = query.get("seq");
+    const { seq, data } = doc.save(at === null ? doc.seq : Number(at));
+    return json(res, 200, { seq, files: decodeSheets(data) });
   }
 
   if (what === "files") {
@@ -395,7 +409,10 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       board = r.data;
       Object.assign(headers, r.headers);
     }
-    return attachment(res, `${meta.name}.zip`, projects.zip(id, board), headers);
+    const sch = projects.schematicFiles(id, query.get("format") ?? "kicad10", query.get("force") === "1");
+    if (!sch.ok) return json(res, sch.status, sch.body);
+    if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
+    return attachment(res, `${meta.name}.zip`, projects.zip(id, board, sch.files), headers);
   }
   return json(res, 404, { error: "unknown endpoint" });
 }
@@ -526,6 +543,7 @@ const stop = async (signal: string) => {
   stopping = true;
   console.log(`${signal}: writing snapshots and stopping`);
   store?.close();
+  projects?.close();
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();

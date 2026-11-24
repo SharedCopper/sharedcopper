@@ -751,6 +751,49 @@ void KICADWEB::SchViewerFreeAllOf( int aSchHandle )
 }
 
 
+void KICADWEB::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->schHandle == aSchHandle && v->view )
+        {
+            v->view->Remove( aItem );
+            v->selected.erase( aItem->m_Uuid );
+        }
+    }
+}
+
+
+void KICADWEB::SchViewerItemChanged( int aSchHandle, SCH_ITEM* aItem )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->schHandle == aSchHandle && v->view && v->sheet.LastScreen() == aItem->GetParent() )
+        {
+            v->view->Update( aItem );
+            v->view->MarkDirty();
+        }
+    }
+}
+
+
+void KICADWEB::SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched )
+{
+    // An edit of one sheet file can change what another shows (a sheet's pins and its hierarchical
+    // labels, references, net names): the sheet shown is shown again, as after eeschema's commits.
+    (void) aTouched;
+
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->schHandle != aSchHandle || !v->view )
+            continue;
+
+        std::optional<SCH_SHEET_PATH> still = findSheet( *v->sch, utf8( v->sheet.Path().AsString() ) );
+        displaySheet( *v, still ? *still : v->sch->BuildSheetListSortedByPageNumbers()[0] );
+    }
+}
+
+
 void KICADWEB::SchViewerResize( int aViewer, int aWidth, int aHeight )
 {
     SCH_VIEWER* v = viewer( aViewer );

@@ -4,18 +4,23 @@
 // one WebSocket per client. Shared by both sides (the server imports it as types only).
 // Design and rules: docs/design/collab-protocol.md.
 
-/** An item state: base64 of the google.protobuf.Any KiCad's BOARD_ITEM::Serialize() writes. */
+/**
+ * An item state, base64: a board item's google.protobuf.Any (BOARD_ITEM::Serialize()); a schematic
+ * item's protobuf Any, or KiCad's s-expression of it for symbols and sheets (sch_collab.h).
+ */
 export type ItemState = string;
 
 /**
- * One change to one top-level board item, as the core captures it from a local commit
- * (core-harness/src/collab.cpp).
+ * One change to one top-level item, as the core captures it from a local commit
+ * (core-harness/src/collab.cpp for a board, sch_collab.cpp for a schematic).
  */
 export interface CapturedOp {
   kind: "add" | "modify" | "remove";
   kiid: string;
-  /** KiCad class name, e.g. "FOOTPRINT", "PCB_TRACK". */
+  /** KiCad class name, e.g. "FOOTPRINT", "PCB_TRACK", "SCH_SYMBOL". */
   type: string;
+  /** Schematic: the sheet file the item is in (path in the project), where an add goes. */
+  parent?: string;
   before?: ItemState;
   after?: ItemState;
   /** modify: KiCad property names that changed (merge-engine property differ). */
@@ -26,7 +31,7 @@ export interface CapturedOp {
 
 /** An op as the server (or a client) applies it to a board (CollabApply). */
 export type ApplyOp =
-  | { kind: "add"; kiid: string; state: ItemState }
+  | { kind: "add"; kiid: string; state: ItemState; parent?: string }
   | { kind: "modify"; kiid: string; state: ItemState }
   | { kind: "props"; kiid: string; state: ItemState; props: string[] }
   | { kind: "remove"; kiid: string };
@@ -37,6 +42,8 @@ export interface CanonicalOp {
   kiid: string;
   /** add/modify: the item as the server holds it now. */
   state?: ItemState;
+  /** Schematic: the item's sheet file. */
+  parent?: string;
 }
 
 export interface Peer {
@@ -102,8 +109,11 @@ export type ServerMessage =
   | {
       t: "welcome";
       doc: string;
+      /** What the document is: a board, or a project's schematic (doc "sch:<project>"). */
+      kind?: "board" | "schematic";
       seq: number;
-      /** The board as the server holds it at `seq` (KiCad's formatter), base64. */
+      /** The document as the server holds it at `seq` (KiCad's formatter), base64: the .kicad_pcb, or
+       *  a schematic's sheet files as JSON {"<path>": text}. */
       board: string;
       pro?: string;
       name: string;

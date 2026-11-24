@@ -1,0 +1,22 @@
+{
+  "seed": 20261124,
+  "steps": [
+    { "by": "a", "do": "drag", "pick": { "class": "SCH_SYMBOL", "index": 0 }, "dx": 2540000, "dy": 0 },
+    { "by": "b", "do": "drag", "pick": { "class": "SCH_LINE", "index": 0 }, "dx": 0, "dy": 2540000 },
+    { "by": "a", "do": "delete", "pick": { "class": "SCH_JUNCTION", "index": 0 } },
+    { "by": "b", "do": "set", "pick": { "class": "SCH_LABEL", "index": 0 }, "values": { "Text": "M9_NET" } },
+    { "by": "a", "do": "set", "pick": { "class": "SCH_SYMBOL", "index": 1 }, "values": { "Value": "M9" } },
+    { "by": "a", "do": "undo" },
+    { "by": "a", "do": "undo" },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "redo" },
+    { "by": "b", "do": "drag", "pick": { "class": "SCH_NO_CONNECT", "index": 0 }, "dx": 1270000, "dy": 1270000 },
+    { "by": "a", "do": "delete", "pick": { "class": "SCH_LINE", "index": 1 } },
+    { "by": "b", "do": "drag", "pick": { "class": "SCH_SYMBOL", "index": 2 }, "dx": -5080000, "dy": 2540000 },
+    { "by": "a", "do": "drag", "pick": { "class": "SCH_GLOBALLABEL", "index": 0 }, "dx": 0, "dy": -2540000 },
+    { "by": "b", "do": "drag", "pick": { "class": "SCH_SHEET", "index": 0 }, "dx": 2540000, "dy": 2540000 },
+    { "by": "a", "do": "delete", "pick": { "class": "SCH_SYMBOL", "index": 3 } },
+    { "by": "a", "do": "undo" },
+    { "by": "b", "do": "undo" }
+  ]
+}

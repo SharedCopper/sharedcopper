@@ -56,6 +56,15 @@
  *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name); schViewerSelect(v, uuidsJson);
  *   schFindSymbols(sch, refsJson) -> JSON; schNetSheets(sch, net) -> JSON
  *
+ * Schematic collaboration (sch_collab.h; one document = the whole sheet hierarchy):
+ *   schCollabApply(sch, opsJson, capture) -> {"ok","ops"|"error"}; schCollabStateOf(sch, kiid) -> JSON|"null"
+ *   schCollabSave(sch) -> {"<sheet file>": text}; schCollabFingerprints(sch) -> {"<sheet file>": hash}
+ *   schFidelity(sch, maxExamples) -> JSON; schListItems(sch, file, limit) -> JSON
+ *   schExportOlder(sch, target, dryRun, force) -> JSON (report + the sheet files for that KiCad)
+ *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
+ *   schEditDragBegin(sch, kiidsJson) / schEditDragMove(sch, dx, dy) / schEditDragEnd(sch) -> ops /
+ *   schEditDragCancel(sch); schEditDelete(sch, kiidsJson) -> ops; schEditSetProps(sch, kiid, json) -> ops
+ *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
@@ -116,6 +125,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
+#include "sch_collab.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 #include "selection.h"
@@ -413,6 +423,7 @@ std::string schNetlist( int aHandle )
 
 void schFree( int aHandle )
 {
+    KICADWEB::SchEditDragCancel( aHandle );
     KICADWEB::SchFree( aHandle );
     g_schDirs.erase( aHandle );
     g_schRoots.erase( aHandle );
@@ -586,6 +597,21 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schSheets", &KICADWEB::SchSheets );
     emscripten::function( "schFindSymbols", &KICADWEB::SchFindSymbols );
     emscripten::function( "schNetSheets", &KICADWEB::SchNetSheets );
+
+    emscripten::function( "schCollabApply", &KICADWEB::SchCollabApply );
+    emscripten::function( "schCollabStateOf", &KICADWEB::SchCollabStateOf );
+    emscripten::function( "schCollabSave", &KICADWEB::SchCollabSave );
+    emscripten::function( "schCollabFingerprints", &KICADWEB::SchCollabFingerprints );
+    emscripten::function( "schFidelity", &KICADWEB::SchFidelityReport );
+    emscripten::function( "schListItems", &KICADWEB::SchListItems );
+    emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
+    emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
+    emscripten::function( "schEditDragBegin", &KICADWEB::SchEditDragBegin );
+    emscripten::function( "schEditDragMove", &KICADWEB::SchEditDragMove );
+    emscripten::function( "schEditDragEnd", &KICADWEB::SchEditDragEnd );
+    emscripten::function( "schEditDragCancel", &KICADWEB::SchEditDragCancel );
+    emscripten::function( "schEditDelete", &KICADWEB::SchEditDelete );
+    emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );

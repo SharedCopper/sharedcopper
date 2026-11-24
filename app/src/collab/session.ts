@@ -13,6 +13,10 @@
 //
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
+//
+// One session per document: a board (the core's board, kicadweb.collab.v1.*) or a project's
+// schematic (the core's schematic, kicadweb.schcollab.v1.*: every sheet of the project in one
+// document, each op naming its sheet file as "parent"). The rules are the same.
 
 import type { CoreClient } from "../client";
 import type { EditResult } from "../protocol";
@@ -64,13 +68,22 @@ type Listener = () => void;
 
 const uid = () => crypto.randomUUID();
 
+/** An op's sheet file, for an add (schematic documents; boards have none). */
+const parentOf = (op: { parent?: string }) => (op.parent ? { parent: op.parent } : {});
+
+/** The core requests of a document kind. */
+const API = {
+  board: { apply: "kicadweb.collab.v1.Apply", stateOf: "kicadweb.collab.v1.StateOf" },
+  schematic: { apply: "kicadweb.schcollab.v1.Apply", stateOf: "kicadweb.schcollab.v1.StateOf" },
+} as const;
+
 /** Inverse of an op, against whatever the item is now (see "Undo" in the design doc). */
 function inverse(op: CapturedOp, exists: boolean): ApplyOp | null {
   switch (op.kind) {
     case "add":
       return exists ? { kind: "remove", kiid: op.kiid } : null;
     case "remove":
-      return !exists && op.before ? { kind: "add", kiid: op.kiid, state: op.before } : null;
+      return !exists && op.before ? { kind: "add", kiid: op.kiid, state: op.before, ...parentOf(op) } : null;
     case "modify":
       if (!exists || !op.before) return null;
       // Only the properties this op changed go back, so other users' later edits of other
@@ -84,6 +97,9 @@ function inverse(op: CapturedOp, exists: boolean): ApplyOp | null {
 export class CollabSession {
   readonly clientId = uid();
   readonly doc: string;
+  /** Which of the core's documents this session edits. */
+  readonly kind: "board" | "schematic";
+  private readonly api: (typeof API)["board" | "schematic"];
   readonly name: string;
   readonly color: string;
   serverSeq = 0;
@@ -101,8 +117,9 @@ export class CollabSession {
   private readonly core: CoreClient;
   private queue: Promise<unknown> = Promise.resolve();
   private pending: PendingGroup[] = [];
-  /** Server-confirmed state of each item a pending group touches (null: absent). */
+  /** Server-confirmed state of each item a pending group touches (null: absent), and its sheet file. */
   private readonly confirmed = new Map<string, string | null>();
+  private readonly parents = new Map<string, string>();
   private readonly undoStack: CapturedOp[][] = [];
   private readonly redoStack: CapturedOp[][] = [];
   private readonly listeners = new Set<Listener>();
@@ -114,9 +131,11 @@ export class CollabSession {
   private welcomeResolve: ((w: Extract<ServerMessage, { t: "welcome" }>) => void) | null = null;
   private readonly waiters = new Map<string, (m: ServerMessage) => void>();
 
-  constructor(core: CoreClient, opts: { doc: string; name: string; color: string }) {
+  constructor(core: CoreClient, opts: { doc: string; name: string; color: string; kind?: "board" | "schematic" }) {
     this.core = core;
     this.doc = opts.doc;
+    this.kind = opts.kind ?? "board";
+    this.api = API[this.kind];
     this.name = opts.name;
     this.color = opts.color;
   }
@@ -170,6 +189,12 @@ export class CollabSession {
     return p;
   }
 
+  /** Run core work in this session's queue: nothing the server sends is applied before it is done
+   *  (e.g. loading the document the welcome carried). */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    return this.run(fn);
+  }
+
   get pendingCount() {
     return this.pending.length;
   }
@@ -193,6 +218,7 @@ export class CollabSession {
     if (!ops.length) return;
     for (const op of ops) {
       if (!this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, op.kind === "add" ? null : (op.before ?? null));
+      if (op.parent) this.parents.set(op.kiid, op.parent);
     }
     const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin };
     this.pending.push(group);
@@ -250,13 +276,13 @@ export class CollabSession {
     if (!ops) return false;
     const apply: ApplyOp[] = [];
     for (const op of [...ops].reverse()) {
-      const { state } = await this.core.request("kicadweb.collab.v1.StateOf", { kiid: op.kiid });
+      const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
       const inv = inverse(op, state !== null);
       if (inv) apply.push(inv);
       else this.note(`${origin}: nothing to do for ${op.kind} ${op.kiid} (changed by someone else)`);
     }
     if (!apply.length) return false;
-    const r = await this.core.request("kicadweb.collab.v1.Apply", { ops: apply, capture: true });
+    const r = await this.core.request(this.api.apply, { ops: apply, capture: true });
     if (!r.ok) {
       this.note(`${origin} failed: ${r.error}`);
       return false;
@@ -376,31 +402,31 @@ export class CollabSession {
   }
 
   /** Set an item to a given state (null: absent), whatever it is locally now. */
-  private async setTo(kiid: string, state: string | null) {
-    const { state: local } = await this.core.request("kicadweb.collab.v1.StateOf", { kiid });
+  private async setTo(kiid: string, state: string | null, parent?: string) {
+    const { state: local } = await this.core.request(this.api.stateOf, { kiid });
     if (local === state) return;
     const op: ApplyOp | null =
       state === null
         ? local === null ? null : { kind: "remove", kiid }
-        : local === null ? { kind: "add", kiid, state } : { kind: "modify", kiid, state };
+        : local === null ? { kind: "add", kiid, state, ...parentOf({ parent }) } : { kind: "modify", kiid, state };
     if (!op) return;
-    const r = await this.core.request("kicadweb.collab.v1.Apply", { ops: [op], capture: false });
+    const r = await this.core.request(this.api.apply, { ops: [op], capture: false });
     if (!r.ok) this.note(`setTo ${kiid} failed: ${r.error}`);
   }
 
   /** Re-apply this client's pending edits of @a kiid on top of what the item is now. */
   private async reapplyPending(kiid: string) {
     for (const op of this.pendingOn(kiid)) {
-      const { state: local } = await this.core.request("kicadweb.collab.v1.StateOf", { kiid });
+      const { state: local } = await this.core.request(this.api.stateOf, { kiid });
       let apply: ApplyOp | null = null;
       if (op.kind === "remove") apply = local !== null ? { kind: "remove", kiid } : null;
-      else if (op.kind === "add") apply = local === null && op.after ? { kind: "add", kiid, state: op.after } : null;
+      else if (op.kind === "add") apply = local === null && op.after ? { kind: "add", kiid, state: op.after, ...parentOf(op) } : null;
       else if (local !== null && op.after)
         apply = op.complete && op.props?.length
           ? { kind: "props", kiid, state: op.after, props: op.props }
           : { kind: "modify", kiid, state: op.after };
       if (apply) {
-        const r = await this.core.request("kicadweb.collab.v1.Apply", { ops: [apply], capture: false });
+        const r = await this.core.request(this.api.apply, { ops: [apply], capture: false });
         if (!r.ok) this.note(`rebase of ${op.kind} ${kiid} failed: ${r.error}`);
       }
     }
@@ -422,21 +448,23 @@ export class CollabSession {
       if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
       if (this.pendingOn(op.kiid).length || own) rebase.push(op);
       else if (op.kind === "remove") direct.push({ kind: "remove", kiid: op.kiid });
-      else if (op.state) direct.push({ kind: op.kind, kiid: op.kiid, state: op.state });
+      else if (op.state && op.kind === "add") direct.push({ kind: "add", kiid: op.kiid, state: op.state, ...parentOf(op) });
+      else if (op.state) direct.push({ kind: "modify", kiid: op.kiid, state: op.state });
     }
 
     // Untouched items: apply the server's result as is, in one commit
     if (direct.length) {
-      const r = await this.core.request("kicadweb.collab.v1.Apply", { ops: direct, capture: false });
+      const r = await this.core.request(this.api.apply, { ops: direct, capture: false });
       if (!r.ok) {
         this.note(`server ops did not apply (${r.error}); applying one by one`);
-        for (const op of msg.ops) if (!this.pendingOn(op.kiid).length) await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null));
+        for (const op of msg.ops)
+          if (!this.pendingOn(op.kiid).length) await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent);
       }
     }
 
     // Our own echo, or items we have pending edits on: server state, then our pending edits
     for (const op of rebase) {
-      await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null));
+      await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent);
       await this.reapplyPending(op.kiid);
     }
 
@@ -465,7 +493,7 @@ export class CollabSession {
     const at = stack.lastIndexOf(group.ops);
     if (at >= 0) stack.splice(at, 1);
     for (const kiid of new Set(group.ops.map((o) => o.kiid))) {
-      if (this.confirmed.has(kiid)) await this.setTo(kiid, this.confirmed.get(kiid) ?? null);
+      if (this.confirmed.has(kiid)) await this.setTo(kiid, this.confirmed.get(kiid) ?? null, this.parents.get(kiid));
       await this.reapplyPending(kiid);
     }
     this.forgetSettled();
@@ -473,6 +501,10 @@ export class CollabSession {
 
   /** Drop confirmed states nothing pending refers to any more. */
   private forgetSettled() {
-    for (const kiid of [...this.confirmed.keys()]) if (!this.pendingOn(kiid).length) this.confirmed.delete(kiid);
+    for (const kiid of [...this.confirmed.keys()])
+      if (!this.pendingOn(kiid).length) {
+        this.confirmed.delete(kiid);
+        this.parents.delete(kiid);
+      }
   }
 }

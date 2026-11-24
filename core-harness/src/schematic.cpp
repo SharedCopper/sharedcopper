@@ -46,6 +46,7 @@
 #include <settings/settings_manager.h>
 #include <string_utils.h>
 #include <symbol_editor/symbol_editor_settings.h>
+#include <tool/tool_manager.h>
 
 #include <wx/filename.h>
 
@@ -145,6 +146,10 @@ struct SCH_SESSION
     std::unique_ptr<SCHEMATIC>    schematic;
     wxString                      path;
     std::map<std::string, double> timings;
+
+    /// The tool environment eeschema's commits run in (no frame, no view: the headless API's,
+    /// eeschema/api/headless_sch_context.cpp). Declared last, so it goes before the schematic.
+    std::unique_ptr<TOOL_MANAGER> tools;
 
     ~SCH_SESSION()
     {
@@ -312,6 +317,8 @@ int KICADWEB::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* aErro
     auto s = std::make_unique<SCH_SESSION>();
     s->schematic.reset( sch );
     s->path = fn.GetFullPath();
+    s->tools = std::make_unique<TOOL_MANAGER>();
+    s->tools->SetEnvironment( sch, nullptr, nullptr, g_schKiface.KifaceSettings(), nullptr );
     s->timings["load"] = msSince( start );
 
     int handle = g_nextHandle++;
@@ -516,6 +523,13 @@ SCHEMATIC* KICADWEB::GetSchematic( int aHandle )
 {
     SCH_SESSION* s = session( aHandle );
     return s ? s->schematic.get() : nullptr;
+}
+
+
+TOOL_MANAGER* KICADWEB::SchToolManager( int aHandle )
+{
+    SCH_SESSION* s = session( aHandle );
+    return s ? s->tools.get() : nullptr;
 }
 
 

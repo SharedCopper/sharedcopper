@@ -39,7 +39,8 @@ const mmText = (nm: number) => `${+(nm / 1e6).toFixed(4)} mm`;
 
 const PALETTE = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599", "#d6336c"];
 
-function colorFor(name: string) {
+/** A user's colour (presence, previews), the same on every page. */
+export function colorFor(name: string) {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];

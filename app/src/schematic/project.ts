@@ -6,9 +6,12 @@
 // selection, centre and zoom on the items, highlight nets), and this user's view of the schematic
 // (viewstate.ts: the view shown, the sheet, each sheet's viewport).
 //
-// Schematics are read-only in M8; editing (M9) makes the hierarchy a collaborative document.
+// The schematic is a collaborative document of the project (M9, "sch:<project id>" on the server):
+// the page loads the sheets as the server holds them and applies everyone's edits as they come.
 
 import type { CoreClient } from "../client";
+import { CollabSession } from "../collab/session";
+import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
@@ -56,6 +59,8 @@ export async function openProject(opts: {
   project: ProjectInfo;
   /** The view state's user (the name the page goes by). */
   user: string;
+  /** The user's colour for presence (default: from the name, as the board's). */
+  color?: string;
   board: BoardSide | null;
   renderer: Renderer;
   status(text: string): void;
@@ -65,9 +70,10 @@ export async function openProject(opts: {
   const { client, project, board } = opts;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  // ---- The schematic into the core: every file KiCad reads for it (not the board)
+  // ---- The schematic into the core: every file KiCad reads for it (not the board), the sheets as
+  // the schematic document holds them now (the welcome), the rest as uploaded
   opts.status(`Loading schematic for ${project.name}…`);
-  const wanted = project.files.filter((f) => f.kind !== "board");
+  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic");
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(
     wanted.map(async (f) => {
@@ -76,7 +82,20 @@ export async function openProject(opts: {
       files[f.path] = await res.arrayBuffer();
     }),
   );
-  const opened = await client.request("kicadweb.sch.v1.Open", { files, root: project.root }, Object.values(files));
+  const session = new CollabSession(client, {
+    doc: `sch:${project.id}`,
+    name: opts.user,
+    color: opts.color ?? colorFor(opts.user),
+    kind: "schematic",
+  });
+  const welcome = await session.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
+  // Loaded inside the session's queue: the edits that follow the welcome apply after it
+  const opened = await session.exclusive(async () => {
+    const enc = new TextEncoder();
+    const sheets = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(welcome.board), (c) => c.charCodeAt(0)))) as Record<string, string>;
+    for (const [path, text] of Object.entries(sheets)) files[path] = enc.encode(text).buffer as ArrayBuffer;
+    return client.request("kicadweb.sch.v1.Open", { files, root: project.root }, Object.values(files));
+  });
 
   // ---- The page around it
   document.body.classList.add("project");
@@ -273,6 +292,25 @@ export async function openProject(opts: {
   const api = {
     pane,
     project,
+    /** The schematic's collaboration session (sch:<project id>). */
+    session,
+    /** Every sheet file as this page's core saves it now. */
+    save: () => client.request("kicadweb.schcollab.v1.Save", {}).then((r) => r.files),
+    /** An item's state and sheet file in this page's core ({state: null} when absent). */
+    stateOf: (kiid: string) => client.request("kicadweb.schcollab.v1.StateOf", { kiid }),
+    /** The schematic's items, sorted by sheet file and KIID. */
+    items: (file?: string) => client.request("kicadweb.schcollab.v1.List", { file }).then((r) => r.items),
+    /** Edits through the session (test hooks until the schematic's tools land). */
+    move: async (kiids: string[], dx: number, dy: number) => {
+      await session.beginDrag(() => client.request("kicadweb.schedit.v1.DragBegin", { kiids }));
+      client.notify("kicadweb.edit.v1.DragMove", { dx, dy, surface: "sch" });
+      return session.endDrag(() => client.request("kicadweb.schedit.v1.DragEnd", {}));
+    },
+    remove: (kiids: string[]) => session.edit(() => client.request("kicadweb.schedit.v1.Delete", { kiids })),
+    setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
+      session.edit(() => client.request("kicadweb.schedit.v1.SetProps", { kiid, values })),
+    undo: () => session.undo(),
+    redo: () => session.redo(),
     viewState,
     setMode,
     mode: () => mode,
