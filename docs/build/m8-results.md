@@ -119,6 +119,25 @@ with WebGPU**:
 | P12 | the project zip: every `.kicad_sch` byte for byte as uploaded, the board equal to the live document's save |
 | P13 | a board uploaded alone opens as before, with no schematic |
 
+## Existing suites
+
+`scripts/compare/m8-all.sh` on the branch (2026-11-24 8:16–9:46 AM PST (16:16–17:46Z)), every step exit 0:
+
+| Suite | Result |
+|---|---|
+| `compare/sch-suite.sh` (M7) | as M7: 79/79 sheet saves native == wasm == kicad-cli, ERC 21/21, netlists 16/21 equal to stock kicad-cli (the 5 others differ only in the order patches 0042–0044 fix), connection graph native == wasm 21/21 |
+| `compare/m0-suite.sh` (M0) | identity and DRC tables identical to M7's (only wall times differ) |
+| `app-test.sh`, Cairo and WebGPU (M1, M3) | 10/10 boards |
+| `collab/smoke.sh`, `router/smoke.sh`, `zones/smoke.sh`, `basics/smoke.sh`, `selection/smoke.sh`, `placement/smoke.sh` | green |
+| `collab-test.sh`, Cairo and WebGPU (M2) | green, `kicad-cli` re-save identical (`dd5bd7735b4d43b4`, as M6) |
+| `layout-test.sh`, `selection-test.sh`, `placement-test.sh`, `viewstate-test.sh`, `zoom-test.sh`, `gpu-test.sh`, `decoupling-test.sh`, `exchange-test.sh` | green |
+| `docker build` + `deploy-test.sh sharedcopper:m8` | image builds, deploy test passed (KiCad 10.0.8 round trip as before) |
+
+After merging master (`c74fc1f`: test tooling) and the reviewed UI copy, the final tree ran again
+(9:50–10:07 AM PST (17:50–18:07Z)): `project-test.sh` 13/13 on both renderers, `sch-view-test.sh` (same
+numbers), `app-test.sh` 10/10, and the image built from it (`sharedcopper:m8-final`) passed
+`deploy-test.sh`.
+
 ## Size and timing
 
 - `kicad-web-core.wasm`: 45.83 → 46.01 MiB raw (+0.18 MiB), 9.25 → 9.29 MiB brotli (+0.04 MiB):

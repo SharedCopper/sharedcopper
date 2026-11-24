@@ -143,13 +143,17 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
        explained in [m8-results.md](../docs/build/m8-results.md)
 3. [x] Server projects (upload zip/folder, list, files, download zip)
 4. [x] App: worker surfaces, schematic pane, project page, list page, cross-probing, view state
-5. [ ] Tests: `scripts/project-test.sh` P1–P13 green on Cairo and WebGPU [x]; existing suites, image
-       and `deploy-test.sh` through `scripts/compare/m8-all.sh` (running, started 2026-11-24 ~8:15 AM PST
-       (16:15Z)) [ ]
+5. [x] Tests: `scripts/project-test.sh` P1–P13 green on Cairo and WebGPU; every existing suite, the
+       image and `deploy-test.sh` green through `scripts/compare/m8-all.sh` (2026-11-24 8:16–9:46 AM PST
+       (16:16–17:46Z); M0 and M7 tables as before, collab hash `dd5bd7735b4d43b4` as M6); the final tree
+       (master merged, reviewed copy) again: project, schematic comparison, app test, image + deploy test
+       (9:50–10:07 AM PST (17:50–18:07Z))
 6. [x] Docs: `docs/build/m8-results.md`, build README, deploy usage; README status and the new UI copy
        after a Gemini 4 Neon review (took its tighter README wording, Title Case buttons, "Zip (KiCad 10)" /
        "Zip (Nightly)", the Oxford comma, singular/plural counts, "Failed to load project"; kept "Show on
        Board" and the rest it called fine)
+
+7. [x] Merged into master (see Progress)
 
 ### M9: collaborative schematic editing
 Selection on `EE_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/
@@ -283,7 +287,10 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   a name (P13 `page.waitForFunction: Timeout 180000ms exceeded`): fill the list page's name first. A click
   "to focus the schematic" at a fixed point in Split hit the board, selected a footprint and cross-probed
   the schematic to another sheet (P5 went to page 3): click an empty corner of the schematic canvas.
-- Seen in the browser console during `schLoad`, harmless and not new: wx asserts `"!empty()" failed in
+- The final tree's `docker build` failed once at the very end, unpacking the finished image:
+  `failed to prepare extraction snapshot ... parent snapshot sha256:379ee1ca... does not exist: not found`
+  (containerd on sentinel); the same build again succeeded from cache and passed the deploy test.
+- Seen in the browser console during `schLoad`, harmless and not new (ISSUES.md, KiCad asserts): wx asserts `"!empty()" failed in
   Last(): wxString: index out of bounds`, `Tried to GetAppSettings before registering: kicad`
   (`maintainPcmLibraries`), `schema file '.../api.v1.schema.json' not found`, `Fork failed`.
 
@@ -297,6 +304,9 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
 - [x] M7: master fast-forwarded to `af83630`; CI "Build image" run 45411572339 succeeded
       (2026-11-24 ~6:50 AM PST). Production still runs `b0d054f` (its `/healthz`): the new image
       reaches it through the ops repo's Renovate bump, not from this thread.
+- [x] M8: schematic viewer and projects (patch 0045, core viewer, server projects, project page,
+      cross-probing, view state, tests, docs); merged into master, pushed (CI builds the image; the
+      deploy is the ops repo's Renovate bump, not this thread's)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
