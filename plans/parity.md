@@ -194,7 +194,11 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
 - [x] M7 step 4: image builds, `deploy-test.sh` passes; M0 verdicts unchanged
 - [x] M7: README status line (Gemini 4 Neon review: took its compact rewrite, said "unit and pin
       ordering" since vme-wren's difference is pin order too)
-- [ ] M7: merge to master, push, CI image, deploy check (current)
+- [x] M7: master fast-forwarded to `af83630`; CI "Build image" run 45411572339 succeeded
+      (2026-11-24 ~6:50 AM PST). Production still runs `b0d054f` (its `/healthz`): the new image
+      reaches it through the ops repo's Renovate bump, not from this thread.
+- Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
+  `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
 ## Open questions
 
