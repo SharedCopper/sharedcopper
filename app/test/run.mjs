@@ -9,7 +9,8 @@
 //     over its row and stays hidden for selection; leaving the row, or showing the layer, ends it
 //   - with --timing, measures frame times for pan/zoom at fit and zoomed views
 //   - with --renderer webgpu, draws with KiCad's GPU canvas on WebGPU (Chromium's software adapter,
-//     SwiftShader, headless) instead of the Cairo canvas; it fails a board that fell back to Cairo
+//     SwiftShader, headless; WEBGPU_ADAPTER=hardware: the machine's GPU) instead of the Cairo canvas;
+//     it fails a board that fell back to Cairo
 //   - with --vs <dir of another run>, also compares each layer with that run's render of it
 //     (Cairo against WebGPU)
 // Writes PNGs and results.json to --out.
@@ -20,9 +21,9 @@
 import { createServer } from "node:http";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
+import { extname, join, posix } from "node:path";
 import { createRequire } from "node:module";
-import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
+import { WEBGPU_FLAGS, WEBGPU_CHANNEL, LOG_FLAGS, pageAdapter, checkAdapter } from "./webgpu-flags.mjs";
 
 const { chromium, firefox } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -74,7 +75,8 @@ async function refFile(stem, layer) {
 // /core/* the wasm build, /fonts/* the pinned fonts (+ manifest.json), /boards/<b>/* the board as
 // given to kicad-cli, /ref/<b>/<layer>.png kicad-cli's plot of that layer, anything else the app.
 async function route(path) {
-  const parts = normalize(decodeURIComponent(path)).split("/").filter(Boolean);
+  // URL paths are POSIX on every OS (path.normalize would turn them into \ on Windows)
+  const parts = posix.normalize(decodeURIComponent(path)).split("/").filter(Boolean);
   const [top, ...rest] = parts;
   if (top === "core") return join(coreDir, rest.join("/"));
   if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
@@ -111,9 +113,11 @@ await mkdir(outDir, { recursive: true });
 const save = (name, b64) => writeFile(join(outDir, name), Buffer.from(b64, "base64"));
 
 const engine = { chromium, firefox }[browserName];
-// WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
+// WebGPU in headless Chromium: SwiftShader, or the machine's GPU with WEBGPU_ADAPTER=hardware
+// (webgpu-flags.mjs; Cairo runs in the same browser build then, for comparable numbers)
 const launchArgs = [...(renderer === "webgpu" && browserName === "chromium" && gpuFlags ? WEBGPU_FLAGS : []), ...LOG_FLAGS];
-const browser = await engine.launch({ headless: true, args: launchArgs });
+const channel = browserName === "chromium" ? WEBGPU_CHANNEL : undefined;
+const browser = await engine.launch({ headless: true, args: launchArgs, ...(channel ? { channel } : {}) });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
 const logs = [];
@@ -125,6 +129,10 @@ const t0 = Date.now();
 await page.goto(`${base}/?renderer=${renderer}${loseGpuAt ? `&loseGpuAt=${loseGpuAt}` : ""}`);
 await page.waitForFunction(() => window.kicadweb);
 result.init = await page.evaluate(() => window.kicadweb.ready);
+if (renderer === "webgpu") {
+  result.adapter = await page.evaluate(pageAdapter);
+  checkAdapter(result.adapter);
+}
 result.initWallMs = Date.now() - t0;
 
 /**
