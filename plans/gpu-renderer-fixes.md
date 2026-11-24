@@ -27,7 +27,7 @@
 - [x] 4. Patch 0033
 - [x] Rebuild on sentinel, rerun `scripts/gpu-test.sh`: switch mismatch 0 (was 0.97), ESP-XB2 F.Cu 0 and B.Cu 1e-5 (were 0.18)
 - [x] Commit: 67cb17d (patches 0032-0033, probe), ac4e963 (default)
-- [ ] Push and redeploy the LAN instance: not asked; waiting on the user
+- [x] Pushed (965066c, CI run 45287744154 green). Deployed by ops `f1d31158` (pin bump landed by another thread, Server Deploys 45292609573 green); `https://sharedcopper.tomsawyerlabs.com/healthz` reported revision 965066c at 2026-11-23 4:09 PM PST (2026-11-24 00:09Z)
 
 ## Things not to do
 
