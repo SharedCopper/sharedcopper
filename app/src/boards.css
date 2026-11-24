@@ -135,8 +135,85 @@ button:disabled {
   border-color: var(--accent);
 }
 
-.drop input {
-  max-width: 110px;
+.drop {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.pick-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pick-buttons button {
+  background: transparent;
+  color: var(--accent);
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.projects {
+  display: grid;
+  gap: 10px;
+}
+
+.project {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  min-width: 0;
+}
+
+.project-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.project-title {
+  font-size: 15px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-peers:empty {
+  display: none;
+}
+
+.sheets summary {
+  cursor: pointer;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 4px;
+}
+
+.sheet-list li {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+.page-no {
+  display: inline-block;
+  min-width: 2em;
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .title {

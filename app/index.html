@@ -25,6 +25,12 @@
           <input id="file" type="file" accept=".kicad_pcb,.kicad_pro" multiple hidden />
         </label>
         <span id="board-name" class="board-name"></span>
+        <span id="project-name" class="project-name"></span>
+        <div id="view-switch" class="segmented view-switch" role="radiogroup" aria-label="Show" hidden>
+          <button type="button" role="radio" data-mode="board" aria-checked="false" tabindex="-1">Board</button>
+          <button type="button" role="radio" data-mode="sch" aria-checked="true" tabindex="0">Schematic</button>
+          <button type="button" role="radio" data-mode="split" class="split-mode" aria-checked="false" tabindex="-1">Split</button>
+        </div>
         <span id="presence-pill" class="presence-pill" hidden title="Live session & collaborators">
           <span id="conn-dot" class="conn-dot"></span>
           <span id="peers-avatars" class="peers-avatars"></span>
@@ -380,11 +386,30 @@
         </section>
       </aside>
 
-      <section class="stage" id="stage">
-        <div class="placeholder" id="placeholder">Open or drop a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) to view it.</div>
-      </section>
+      <div class="stages" id="stages" data-mode="board">
+        <section class="stage" id="stage" aria-label="Board">
+          <div class="placeholder" id="placeholder">Open or drop a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) to view it.</div>
+        </section>
+        <section class="stage sch-stage" id="sch-stage" aria-label="Schematic" hidden>
+          <nav class="sch-bar" aria-label="Sheet">
+            <button id="sch-up" type="button" class="icon-btn sch-up" aria-label="Leave sheet (Alt+Backspace)" disabled>
+              <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="sch-crumbs" class="sch-crumbs"></div>
+          </nav>
+          <div id="sch-canvas" class="sch-canvas"></div>
+        </section>
+      </div>
 
       <aside class="right-dock" id="right-dock" aria-label="Layers and Selection">
+        <div id="sheets-panel" class="dock-section sheets-panel" hidden>
+          <div class="dock-head">
+            <h2 id="sheets-title">Sheets</h2>
+          </div>
+          <div id="sheet-tree" class="sheet-tree" role="tree" aria-labelledby="sheets-title"></div>
+          <div id="sch-info" class="sch-info" aria-live="polite"></div>
+        </div>
+
         <div id="layers-panel" class="dock-section layers-section">
           <div class="dock-head">
             <h2>Layers</h2>

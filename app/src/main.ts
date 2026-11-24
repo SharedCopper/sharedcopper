@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SharedCopper board page: page wiring (file input, layer list, settings popover, status),
 // the core runs in a Worker. /b/<id> (or ?doc=<id>) is a live session with the document server;
-// /view and ?board=<url> view a board locally.
+// /p/<id> is a project: its schematic (schematic/project.ts) next to its board's live session, and a
+// board that came with a project shows its schematic at /b/<id> too; /view and ?board=<url> view a
+// board locally.
 
 import { CoreClient } from "./client";
 import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
@@ -9,7 +11,8 @@ import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
-import { startCollab } from "./collab/ui";
+import { resolveName, startCollab, type CollabPage } from "./collab/ui";
+import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -112,6 +115,8 @@ function useRenderer(r: Renderer) {
   wantedRenderer = r;
   rendererSelect.value = r;
   if (view && view.rendererInfo.renderer !== r) void view.setRenderer(r).catch((err) => status(`Renderer switch failed: ${err}`));
+  const sch = project?.pane.view;
+  if (sch && sch.rendererInfo.renderer !== r) void sch.setRenderer(r).catch((err) => status(`Renderer switch failed: ${err}`));
 }
 
 rendererSelect.addEventListener("change", () => {
@@ -327,6 +332,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
         coords.show(p);
       },
       onViewChange: () => viewHooks.onViewChange?.(),
+      onHighlight: (net) => viewHooks.onHighlight?.(net),
       onContextMenu: (_world, css) => {
         if (!view || collabMode) return;
         const v = view;
@@ -393,7 +399,10 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => {
   if (input.files?.length) void openFiles(input.files).catch((err) => status(String(err)));
   input.value = "";
 });
-fitButton.addEventListener("click", () => view?.fit());
+fitButton.addEventListener("click", () => {
+  if (project && project.mode() !== "board") project.pane.fit();
+  else view?.fit();
+});
 
 /** A live session: its select tool owns Esc (the selection first, then the highlight, as pcbnew). */
 let collabMode = false;
@@ -422,34 +431,102 @@ stage.addEventListener("drop", (e) => {
   if (e.dataTransfer?.files.length) void openFiles(e.dataTransfer.files).catch((err) => status(String(err)));
 });
 
+// ---- A project: its schematic next to the board (or alone, for a project without a board)
+let project: Awaited<ReturnType<typeof openProject>> | null = null;
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const body = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `${url}: HTTP ${res.status}`);
+  return body;
+}
+
+async function showProject(info: ProjectInfo, user: string, board: BoardSide | null) {
+  await ready;
+  if (!board) {
+    // No board: the schematic is the page
+    fitButton.disabled = false;
+    $("board-name").textContent = info.title || info.name;
+    document.title = `${info.name} · SharedCopper`;
+  }
+  project = await openProject({
+    client,
+    project: info,
+    user,
+    board,
+    renderer: wantedRenderer,
+    status,
+    describe: (text) => ($("pick").textContent = text),
+    onRenderer: (r) => {
+      if (r.fallback) status("WebGPU unavailable, using software canvas");
+    },
+  });
+}
+
 const params = new URLSearchParams(location.search);
 const boardParam = params.get("board");
 const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
+const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
 if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
-if (params.get("doc")) {
+
+const collabPage: CollabPage = {
+  client,
+  ready,
+  stage,
+  viewHooks,
+  openBoard,
+  status,
+  markSelectedLayers,
+  markActiveLayer,
+  setLayerActivator: (fn) => (onActivateLayer = fn),
+  layerColor: getLayerColor,
+  coords,
+  layerVisibility,
+  applyLayerVisibility,
+  setLayersListener: (fn) => (onLayersChanged = fn),
+  useRenderer,
+  setRendererListener: (fn) => (onRendererChosen = fn),
+};
+
+/** The live board session, and the schematic too when the board belongs to a project. */
+async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
   document.body.classList.add("collab");
-  void startCollab(
-    {
-      client,
-      ready,
-      stage,
-      viewHooks,
-      openBoard,
-      status,
-      markSelectedLayers,
-      markActiveLayer,
-      setLayerActivator: (fn) => (onActivateLayer = fn),
-      layerColor: getLayerColor,
-      coords,
-      layerVisibility,
-      applyLayerVisibility,
-      setLayersListener: (fn) => (onLayersChanged = fn),
-      useRenderer,
-      setRendererListener: (fn) => (onRendererChosen = fn),
+  const api = await startCollab(collabPage, params);
+  const info = projectInfo ?? (await boardProject(params.get("doc")!));
+  if (!info) return;
+  const board: BoardSide = {
+    view: api.view,
+    select: (kiids) => api.select(kiids),
+    info: (kiid) => api.info(kiid),
+    footprintKiid: async (ref) => (await api.footprintInfo(ref))?.kiid ?? null,
+    nets: async () => new Map((await client.request("kicadweb.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
+    listen(onSelection, onHighlight) {
+      collabPage.onBoardSelection = onSelection;
+      viewHooks.onHighlight = onHighlight;
     },
-    params,
-  ).catch((err) => status(`Collaboration failed: ${err}`));
+  };
+  await showProject(info, await resolveName(params), board);
+}
+
+/** The project a board document came with, if any. */
+async function boardProject(doc: string): Promise<ProjectInfo | null> {
+  const meta = await fetchJson<{ project?: string }>(`/api/boards/${encodeURIComponent(doc)}`).catch(() => null);
+  return meta?.project ? fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
+}
+
+if (projectPath) {
+  void (async () => {
+    const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(decodeURIComponent(projectPath[1]))}`);
+    if (info.board) {
+      params.set("doc", info.board);
+      await startBoard(info);
+    } else {
+      await showProject(info, await resolveName(params), null);
+    }
+  })().catch((err) => status(`Project failed: ${err}`));
+} else if (params.get("doc")) {
+  void startBoard(null).catch((err) => status(`Collaboration failed: ${err}`));
 } else if (boardParam) {
   void openUrl(boardParam).catch((err) => status(String(err)));
 }

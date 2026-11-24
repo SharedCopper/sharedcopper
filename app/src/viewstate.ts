@@ -34,9 +34,21 @@ export interface ViewState {
   /** The view's centre (nm) and zoom (nm per CSS pixel). */
   viewport?: { cx: number; cy: number; nmPerCssPixel: number };
   polar?: boolean;
+  /** A project's schematic (kept under the project's key, "project:<id>"). */
+  schematic?: SchematicView;
 }
 
-/** Whose view of which board. */
+/** This user's view of a project's schematic. */
+export interface SchematicView {
+  /** What the page shows: the board, the schematic, or both side by side. */
+  mode?: "board" | "sch" | "split";
+  /** The sheet shown (its KIID path). */
+  sheet?: string;
+  /** Each sheet's last viewport: its centre (nm) and zoom (nm per CSS pixel). */
+  viewports?: Record<string, { cx: number; cy: number; nmPerCssPixel: number }>;
+}
+
+/** Whose view of which board (or project: "project:<id>"). */
 export interface ViewStateKey {
   user: string;
   board: string;

@@ -6,10 +6,12 @@
 //   snapshotPng()   the current view (or a plot-aligned view) as PNG
 //   measureFrames() drive camera ops through the real input path and time each frame
 //   keepFrame(), diffFrames()  render now, keep the frame by name; count the pixels two kept frames differ in
+//   schOpen(), compareSheet()  load a schematic into the Worker, draw one sheet where kicad-cli's
+//                   `sch export png` puts it and compare the two by the default theme's colours
 // They use only the public Worker protocol, the same one the UI uses.
 
 import type { CoreClient } from "./client";
-import type { FrameEvent, Renderer, ViewerOptions } from "./protocol";
+import type { FrameEvent, Renderer, SheetInfo, ViewerOptions } from "./protocol";
 import type { BoardView } from "./view";
 
 interface Hooks {
@@ -63,7 +65,7 @@ export function installTestHooks(h: Hooks) {
   const nextFrame = (minSeq: number) =>
     new Promise<FrameEvent>((resolve) => {
       const off = client.on("kicadweb.viewer.v1.Frame", (f) => {
-        if (f.seq >= minSeq) {
+        if (f.surface === "board" && f.seq >= minSeq) {
           off();
           resolve(f);
         }
@@ -303,9 +305,160 @@ export function installTestHooks(h: Hooks) {
     return n;
   }
 
+  // ---- Schematics: eeschema's canvas against kicad-cli's PNG plot of each sheet
+
+  /**
+   * Load a schematic (files fetched from @a base + path) into the Worker and attach the schematic
+   * canvas with @a renderer, without the project page around it. Returns the sheets and the renderer
+   * that draws.
+   */
+  async function schOpen(base: string, files: string[], root: string, renderer: Renderer) {
+    const bytes: Record<string, ArrayBuffer> = {};
+    await Promise.all(
+      files.map(async (f) => {
+        const res = await fetch(`${base}/${f.split("/").map(encodeURIComponent).join("/")}`);
+        if (!res.ok) throw new Error(`${f}: HTTP ${res.status}`);
+        bytes[f] = await res.arrayBuffer();
+      }),
+    );
+    const t = performance.now();
+    const opened = await client.request("kicadweb.sch.v1.Open", { files: bytes, root }, Object.values(bytes));
+    const loadMs = performance.now() - t;
+    const attached = await client.request("kicadweb.viewer.v1.Attach", { board: 0, width: 64, height: 64, renderer, surface: "sch" });
+    return { sheets: opened.sheets, loadMs, renderer: attached.renderer, fallback: attached.fallback };
+  }
+
+  /**
+   * The default theme's schematic colours (common/settings/builtin_color_themes.h), grouped where
+   * eeschema gives several layers one colour. A pixel belongs to the class it is nearest to, if it is
+   * nearer to it than to the background and within reach (anti-aliased edges belong to nothing).
+   */
+  const SCH_CLASSES: [string, [number, number, number][]][] = [
+    ["wires, junctions", [[0, 150, 0]]],
+    ["buses, no-connects", [[0, 0, 132]]],
+    ["symbols, pins, sheets, global labels", [[132, 0, 0], [169, 0, 0]]],
+    ["symbol body fill", [[255, 255, 194]]],
+    ["references, values, pin names, sheet names", [[0, 100, 100]]],
+    ["fields", [[132, 0, 132]]],
+    ["hierarchical labels, sheet files", [[114, 86, 0]]],
+    ["local labels", [[15, 15, 15]]],
+    ["notes", [[0, 0, 194]]],
+    ["net class flags", [[72, 72, 72]]],
+  ];
+  const SCH_BACKGROUND: [number, number, number] = [245, 244, 239];
+
+  function classify(px: Uint8ClampedArray, n: number) {
+    const out = new Int8Array(n).fill(-1);
+    const d2 = (o: number, c: [number, number, number]) =>
+      (px[o] - c[0]) ** 2 + (px[o + 1] - c[1]) ** 2 + (px[o + 2] - c[2]) ** 2;
+    for (let i = 0; i < n; i++) {
+      const o = i * 4;
+      const bg = d2(o, SCH_BACKGROUND);
+      if (bg < 40 * 40) continue;
+      let best = -1, bestD = 70 * 70;
+      SCH_CLASSES.forEach(([, colours], k) => {
+        for (const c of colours) {
+          const d = d2(o, c);
+          if (d < bestD && d < bg) {
+            bestD = d;
+            best = k;
+          }
+        }
+      });
+      out[i] = best;
+    }
+    return out;
+  }
+
+  /**
+   * Draw a sheet as kicad-cli plots it (print mode, the page at @a dpi from its top left) at the
+   * reference's size, and compare per colour class: pixels of a class on one side only, with no
+   * pixel of that class on the other side within @a tolerancePx, over the class's pixels on either.
+   */
+  async function compareSheet(path: string, refUrl: string, dpi: number, opts: { drawingSheet: boolean; tolerancePx?: number; keepPng?: boolean }) {
+    const tol = opts.tolerancePx ?? 1;
+    const ref = await decodePng(refUrl);
+    const { width: w, height: hgt } = ref;
+    const { sheet } = await client.request("kicadweb.sch.v1.ShowSheet", { path });
+    await client.request("kicadweb.viewer.v1.Configure", { surface: "sch", print: true, drawingSheet: opts.drawingSheet, antialias: "fast" });
+    await client.request("kicadweb.viewer.v1.SetViewport", { surface: "sch", x0: 0, y0: 0, nmPerPixel: NM_PER_INCH / dpi, width: w, height: hgt });
+    const snap = await client.request("kicadweb.viewer.v1.Snapshot", { surface: "sch" });
+    const ours = new Uint8ClampedArray(snap.rgba);
+    if (snap.width !== w || snap.height !== hgt) throw new Error(`drew ${snap.width}x${snap.height}, reference ${w}x${hgt}`);
+    const n = w * hgt;
+    const refClass = classify(ref.data, n);
+    const ourClass = classify(ours, n);
+
+    const classes = [];
+    let allUnion = 0, allFar = 0, allRef = 0, allOurs = 0;
+    const diff = new Uint8ClampedArray(n * 4);
+    for (let i = 0; i < n; i++) diff.set([255, 255, 255, 255], i * 4);
+    for (let k = 0; k < SCH_CLASSES.length; k++) {
+      const refOn = new Uint8Array(n);
+      const ourOn = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        refOn[i] = refClass[i] === k ? 1 : 0;
+        ourOn[i] = ourClass[i] === k ? 1 : 0;
+      }
+      const refNear = dilate(refOn, w, hgt, tol);
+      const ourNear = dilate(ourOn, w, hgt, tol);
+      let both = 0, oursOnlyFar = 0, refOnlyFar = 0, refPixels = 0, ourPixels = 0;
+      for (let i = 0; i < n; i++) {
+        if (refOn[i]) refPixels++;
+        if (ourOn[i]) ourPixels++;
+        if (refOn[i] && ourOn[i]) {
+          both++;
+          diff.set([170, 170, 170, 255], i * 4);
+        } else if (ourOn[i] && !refNear[i]) {
+          oursOnlyFar++;
+          diff.set([230, 30, 30, 255], i * 4);
+        } else if (refOn[i] && !ourNear[i]) {
+          refOnlyFar++;
+          diff.set([30, 90, 230, 255], i * 4);
+        } else if (refOn[i] || ourOn[i]) {
+          diff.set([210, 210, 210, 255], i * 4);
+        }
+      }
+      const union = refPixels + ourPixels - both;
+      allUnion += union;
+      allFar += oursOnlyFar + refOnlyFar;
+      allRef += refPixels;
+      allOurs += ourPixels;
+      classes.push({
+        name: SCH_CLASSES[k][0],
+        refPixels,
+        ourPixels,
+        oursOnlyFar,
+        refOnlyFar,
+        mismatchBeyondTolerance: union ? (oursOnlyFar + refOnlyFar) / union : 0,
+      });
+    }
+    return {
+      path,
+      page: (sheet as SheetInfo).page,
+      width: w,
+      height: hgt,
+      refPixels: allRef,
+      ourPixels: allOurs,
+      mismatchBeyondTolerance: allUnion ? allFar / allUnion : 0,
+      classes,
+      renderMs: snap.stats.total,
+      wallMs: snap.wallMs,
+      backend: snap.stats.backend,
+      diffPng: await toPngBase64(w, hgt, diff),
+      oursPng: opts.keepPng ? await toPngBase64(w, hgt, ours) : undefined,
+    };
+  }
+
+  /** Free the schematic loaded by schOpen. */
+  const schClose = () => client.request("kicadweb.sch.v1.Close", {});
+
   Object.assign(window, {
     kicadweb: {
       ...h,
+      schOpen,
+      compareSheet,
+      schClose,
       compareLayer,
       snapshotPng,
       measureFrames,

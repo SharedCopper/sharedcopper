@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The board list page (/): upload a board, open one (/b/<id>), download one.
+// The board and project list page (/): upload a board or a whole KiCad project (a folder, or its
+// zip), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project.
 
 interface BoardRow {
   id: string;
@@ -9,6 +10,34 @@ interface BoardRow {
   uploadedBy?: string;
   fileVersion?: number | null;
   generatorVersion?: string | null;
+  seq: number | null;
+  clients: { name: string; color: string }[];
+  lastChange: number | null;
+  /** The project the board came with (listed there instead). */
+  project?: string;
+}
+
+interface SheetRow {
+  path: string;
+  name: string;
+  file: string;
+  page: string;
+  depth: number;
+  symbols: number;
+}
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  title?: string;
+  createdAt: number;
+  uploadedBy?: string;
+  fileVersion: number | null;
+  generatorVersion: string | null;
+  sheets: SheetRow[];
+  files: { path: string; kind: string }[];
+  skipped: string[];
+  board: string | null;
   seq: number | null;
   clients: { name: string; color: string }[];
   lastChange: number | null;
@@ -43,7 +72,7 @@ function when(ms: number | null | undefined) {
   return { text, title: d.toISOString().replace(/\.\d+Z$/, "Z") };
 }
 
-function format(b: BoardRow) {
+function format(b: { fileVersion?: number | null; generatorVersion?: string | null }) {
   if (!b.fileVersion) return "";
   const release = b.generatorVersion ? `KiCad ${b.generatorVersion}` : "KiCad";
   return `${release} (${b.fileVersion})`;
@@ -65,28 +94,108 @@ function link(text: string, href: string, title: string, download = false) {
   return a;
 }
 
+/** A link without a tooltip (the page's newer parts carry their meaning in the text). */
+function plainLink(text: string, href: string, download = false) {
+  const a = Object.assign(document.createElement("a"), { textContent: text, href });
+  if (download) a.setAttribute("download", "");
+  return a;
+}
+
+function peers(clients: { name: string; color: string }[]) {
+  const now = document.createElement("td");
+  for (const c of clients ?? []) {
+    const dot = Object.assign(document.createElement("span"), { className: "peer", textContent: c.name });
+    dot.style.borderColor = c.color;
+    now.append(dot);
+  }
+  return now;
+}
+
+function renderProjects(projects: ProjectRow[]) {
+  const host = $("projects");
+  // The list refreshes every few seconds: keep the sheet lists the user opened open
+  const open = new Set([...host.querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.project));
+  if (!projects.length) {
+    host.innerHTML = `<p class="muted">No projects yet. Drop a project folder or its zip above.</p>`;
+    return;
+  }
+  host.replaceChildren(
+    ...projects.map((p) => {
+      const card = Object.assign(document.createElement("article"), { className: "project" });
+      card.setAttribute("aria-label", p.title || p.name);
+      const head = Object.assign(document.createElement("div"), { className: "project-head" });
+      const title = Object.assign(document.createElement("h2"), { className: "project-title" });
+      title.append(plainLink(p.title || p.name, `/p/${p.id}`));
+      const added = when(p.createdAt);
+      const changed = when(p.lastChange);
+      const meta = Object.assign(document.createElement("div"), {
+        className: "muted small",
+        textContent: [
+          `${p.name}.kicad_pro`,
+          format(p),
+          `added ${added.text}${p.uploadedBy ? ` by ${p.uploadedBy}` : ""}`,
+          p.board ? (p.seq === null && !p.lastChange ? "board: no edits" : `board changed ${changed.text}`) : "no board",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+      const actions = Object.assign(document.createElement("div"), { className: "actions" });
+      const api = `/api/projects/${p.id}/download`;
+      actions.append(plainLink("Open", `/p/${p.id}`));
+      if (p.board) actions.append(plainLink("Board only", `/b/${p.board}`));
+      actions.append(
+        plainLink("Zip for KiCad 10", `${api}?format=kicad10`, true),
+        plainLink("Zip, nightly format", `${api}?format=native`, true),
+      );
+      head.append(title, actions);
+      const now = peers(p.clients);
+      now.className = "project-peers";
+
+      // The sheet hierarchy, each sheet a link into the project
+      const sheets = Object.assign(document.createElement("details"), { className: "sheets", open: open.has(p.id) });
+      sheets.dataset.project = p.id;
+      const summary = Object.assign(document.createElement("summary"), {
+        textContent: `${p.sheets.length} sheet${p.sheets.length === 1 ? "" : "s"}, ${p.sheets.reduce((n, s) => n + s.symbols, 0)} symbols`,
+      });
+      const list = Object.assign(document.createElement("ul"), { className: "sheet-list" });
+      for (const s of p.sheets) {
+        const li = document.createElement("li");
+        li.style.paddingLeft = `${s.depth * 16}px`;
+        const name = s.depth === 0 ? `${p.name} (root)` : s.name;
+        li.append(
+          Object.assign(document.createElement("span"), { className: "page-no", textContent: s.page }),
+          plainLink(name, `/p/${p.id}?sheet=${encodeURIComponent(s.path)}`),
+          Object.assign(document.createElement("span"), { className: "muted small", textContent: ` ${s.file} · ${s.symbols} symbols` }),
+        );
+        list.append(li);
+      }
+      sheets.append(summary, list);
+      card.append(head, meta, now, sheets);
+      return card;
+    }),
+  );
+}
+
 async function refresh() {
-  const res = await fetch("/api/boards");
-  const boards = (await res.json()) as BoardRow[];
+  const [boards, projects] = await Promise.all([
+    fetch("/api/boards").then((r) => r.json() as Promise<BoardRow[]>),
+    fetch("/api/projects").then((r) => (r.ok ? (r.json() as Promise<ProjectRow[]>) : [])),
+  ]);
+  renderProjects(projects);
   const body = $("boards");
-  if (!boards.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">No boards yet. Add one above.</td></tr>`;
+  const alone = boards.filter((b) => !b.project);
+  if (!alone.length) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">No boards on their own. Add one above.</td></tr>`;
     return;
   }
   body.replaceChildren(
-    ...boards.map((b) => {
+    ...alone.map((b) => {
       const tr = document.createElement("tr");
       const nameTd = document.createElement("td");
       nameTd.append(link(b.title || b.name, `/b/${b.id}`, `Open ${b.name}.kicad_pcb`));
       if (b.title) nameTd.append(Object.assign(document.createElement("div"), { className: "muted small", textContent: `${b.name}.kicad_pcb` }));
       const added = when(b.createdAt);
       const changed = when(b.lastChange);
-      const now = document.createElement("td");
-      for (const c of b.clients ?? []) {
-        const dot = Object.assign(document.createElement("span"), { className: "peer", textContent: c.name });
-        dot.style.borderColor = c.color;
-        now.append(dot);
-      }
       const actions = document.createElement("td");
       actions.className = "actions";
       const api = `/api/boards/${b.id}/download`;
@@ -100,7 +209,7 @@ async function refresh() {
         cell(`${added.text}${b.uploadedBy ? ` · ${b.uploadedBy}` : ""}`, added.title),
         cell(b.seq === null && !b.lastChange ? "no edits" : changed.text, changed.title),
         cell(format(b)),
-        now,
+        peers(b.clients),
         actions,
       );
       return tr;
@@ -108,21 +217,71 @@ async function refresh() {
   );
 }
 
-// ---- upload
+// ---- upload: a board (.kicad_pcb + .kicad_pro), or a project (a folder's files, or its zip)
 
-const files = $<HTMLInputElement>("files");
+interface Chosen {
+  file: File;
+  /** Its path inside a dropped or chosen folder ("" for a file chosen alone). */
+  path: string;
+}
+
+const filesInput = $<HTMLInputElement>("files");
+const folderInput = $<HTMLInputElement>("folder");
 const submit = $<HTMLButtonElement>("submit");
 const uploadStatus = $("upload-status");
-let chosen: File[] = [];
+let chosen: Chosen[] = [];
 
-function choose(list: FileList | File[]) {
-  chosen = [...list];
-  const pcb = chosen.find((f) => f.name.toLowerCase().endsWith(".kicad_pcb"));
-  const pro = chosen.find((f) => f.name.toLowerCase().endsWith(".kicad_pro"));
-  submit.disabled = !pcb;
-  $("drop-text").textContent = pcb ? `${pcb.name}${pro ? ` + ${pro.name}` : " (no project file: default design rules)"}` : "Pick a .kicad_pcb file";
+const lower = (c: Chosen) => c.file.name.toLowerCase();
+
+/** What the chosen files are: a project (zip or folder), a board, or nothing usable. */
+function kindOfChoice(list: Chosen[]) {
+  const zip = list.find((c) => lower(c).endsWith(".zip"));
+  if (zip) return { kind: "zip" as const, zip: zip.file };
+  const pro = list.find((c) => lower(c).endsWith(".kicad_pro"));
+  const sch = list.some((c) => lower(c).endsWith(".kicad_sch"));
+  const pcb = list.find((c) => lower(c).endsWith(".kicad_pcb"));
+  if (pro && sch) return { kind: "project" as const, pro: pro.file };
+  if (pcb) return { kind: "board" as const, pcb: pcb.file, pro: pro?.file };
+  return { kind: "none" as const };
 }
-files.addEventListener("change", () => files.files && choose(files.files));
+
+function choose(list: Chosen[]) {
+  chosen = list;
+  const k = kindOfChoice(list);
+  submit.disabled = k.kind === "none";
+  $("drop-text").textContent =
+    k.kind === "zip"
+      ? `Project zip: ${k.zip.name}`
+      : k.kind === "project"
+        ? `Project ${k.pro.name.replace(/\.kicad_pro$/i, "")}: ${list.length} files`
+        : k.kind === "board"
+          ? `${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no project file: default design rules)"}`
+          : "Pick a project folder, its .zip, or a .kicad_pcb";
+}
+
+$("pick-files").addEventListener("click", () => filesInput.click());
+$("pick-folder").addEventListener("click", () => folderInput.click());
+filesInput.addEventListener("change", () => filesInput.files && choose([...filesInput.files].map((file) => ({ file, path: "" }))));
+folderInput.addEventListener("change", () => {
+  if (folderInput.files) choose([...folderInput.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
+});
+
+/** Every file under a dropped folder, with its path. */
+async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
+  if (entry.isFile) {
+    const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
+    out.push({ file, path: entry.fullPath.replace(/^\//, "") });
+  } else if (entry.isDirectory) {
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    // readEntries returns the entries in batches until an empty one
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      for (const e of batch) await readEntry(e, out);
+    }
+  }
+}
+
 const drop = $("drop");
 drop.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -132,23 +291,40 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => {
   e.preventDefault();
   drop.classList.remove("over");
-  if (e.dataTransfer?.files.length) choose(e.dataTransfer.files);
+  const items = [...(e.dataTransfer?.items ?? [])];
+  const entries = items.map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
+  if (entries.some((x) => x.isDirectory)) {
+    const out: Chosen[] = [];
+    void Promise.all(entries.map((x) => readEntry(x, out)))
+      .then(() => choose(out))
+      .catch((err) => (uploadStatus.textContent = `Could not read the folder: ${err}`));
+  } else if (e.dataTransfer?.files.length) {
+    choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
+  }
 });
 
 $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const pcb = chosen.find((f) => f.name.toLowerCase().endsWith(".kicad_pcb"));
-  if (!pcb) return;
-  const pro = chosen.find((f) => f.name.toLowerCase().endsWith(".kicad_pro"));
+  const k = kindOfChoice(chosen);
+  if (k.kind === "none") return;
   const form = new FormData();
-  form.append("pcb", pcb, pcb.name);
-  if (pro) form.append("pro", pro, pro.name);
+  let url = "/api/projects";
+  if (k.kind === "zip") {
+    form.append("zip", k.zip, k.zip.name);
+  } else if (k.kind === "project") {
+    for (const c of chosen) form.append("files", c.file, c.file.name);
+    form.append("paths", JSON.stringify(chosen.map((c) => c.path || c.file.name)));
+  } else {
+    url = "/api/boards";
+    form.append("pcb", k.pcb, k.pcb.name);
+    if (k.pro) form.append("pro", k.pro, k.pro.name);
+  }
   form.append("title", $<HTMLInputElement>("title").value);
   form.append("by", nameInput.value.trim());
   submit.disabled = true;
-  uploadStatus.textContent = "Uploading and checking the board…";
+  uploadStatus.textContent = k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…";
   try {
-    const res = await fetch("/api/boards", { method: "POST", body: form });
+    const res = await fetch(url, { method: "POST", body: form });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
     location.href = body.url;

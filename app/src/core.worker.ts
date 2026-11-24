@@ -30,11 +30,16 @@ import type {
   Events,
   FrameStats,
   LayerInfo,
+  OnSurface,
   Renderer,
   RequestOf,
   Requests,
   RequestType,
   ResponseOf,
+  SchHit,
+  SheetInfo,
+  Surface,
+  SymbolPlace,
   ViewerOptions,
 } from "./protocol";
 
@@ -153,6 +158,18 @@ interface KiCadCore {
   selectionForAction(board: number, action: string, x: number, y: number): string;
   selectionEndAction(board: number): string;
   selectionCandidates(board: number, x: number, y: number): string;
+  schLoad(files: Record<string, Uint8Array>, root: string): number;
+  schFree(sch: number): void;
+  schSheets(sch: number): string;
+  schFindSymbols(sch: number, refsJson: string): string;
+  schNetSheets(sch: number, net: string): string;
+  schViewerCreate(sch: number, width: number, height: number): number;
+  schViewerCreateGpu(sch: number, width: number, height: number, canvasKey: number): number;
+  schViewerGpuError(): string;
+  schViewerShowSheet(viewer: number, path: string): boolean;
+  schViewerSheet(viewer: number): string;
+  schViewerHighlightNet(viewer: number, net: string): void;
+  schViewerSelect(viewer: number, uuidsJson: string): void;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -162,41 +179,76 @@ const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
 let board = 0;
-let viewer = 0;
-/** What the viewer draws into; never on screen: each frame leaves as an ImageBitmap. */
-let canvas: OffscreenCanvas | null = null;
-let ctx: OffscreenCanvasRenderingContext2D | null = null;
-let image: ImageData | null = null;
-/** Newest camera op applied (the UI numbers them; only ever grows). */
-let lastSeq = 0;
+/** The open schematic (a project's sheet hierarchy), drawn on the "sch" surface. */
+let sch = 0;
 let frameCount = 0;
 let frameScheduled = false;
-let forceFrame = false;
-/** Camera ops that arrived while a viewer was being attached: applied to the new one. */
-let heldOps: CameraOp[] = [];
 
-let renderer: Renderer = "cairo";
 /** The WebGPU device (made on first use) and, once WebGPU failed, why: it is not tried again. */
 let gpu: GpuState | null = null;
 let gpuUnavailable: string | null = null;
-/** Key of the canvas the GPU viewer draws into, in gpu.canvases. */
-let canvasKey = 0;
 let nextCanvasKey = 1;
-let rendererLostSent = false;
 
-/** What the UI set on the viewer, replayed when it attaches a new canvas for the same board. */
-const viewerState = {
-  layers: new Map<number, boolean>(),
-  preview: -1,
-  net: 0,
-  options: {} as ViewerOptions,
-};
+/**
+ * One canvas: the board's or the schematic's (protocol.ts Surface). Each has its own viewer in the
+ * core, its own canvas, camera ops and frames; one animation tick draws every surface that changed.
+ */
+interface SurfaceState {
+  id: Surface;
+  viewer: number;
+  /** What the viewer draws into; never on screen: each frame leaves as an ImageBitmap. */
+  canvas: OffscreenCanvas | null;
+  ctx: OffscreenCanvasRenderingContext2D | null;
+  image: ImageData | null;
+  /** Newest camera op applied (the UI numbers them page-wide; only ever grows). */
+  lastSeq: number;
+  /** A frame is due at the next tick (forced: even if the core thinks nothing changed). */
+  due: boolean;
+  force: boolean;
+  /** Camera ops that arrived while a viewer was being attached: applied to the new one. */
+  heldOps: CameraOp[];
+  renderer: Renderer;
+  /** Key of the canvas the GPU viewer draws into, in gpu.canvases. */
+  canvasKey: number;
+  rendererLostSent: boolean;
+  /** What the UI set on the viewer, replayed when it attaches a new canvas for the same document. */
+  state: {
+    layers: Map<number, boolean>;
+    preview: number;
+    net: number;
+    options: ViewerOptions;
+    /** Schematic: the sheet shown, the highlighted net and the selected symbols. */
+    sheet?: string;
+    schNet?: string;
+    selected?: string[];
+  };
+}
 
-function resetViewerState() {
-  viewerState.layers.clear();
-  viewerState.preview = -1;
-  viewerState.net = 0;
-  viewerState.options = {};
+function newSurface(id: Surface): SurfaceState {
+  return {
+    id,
+    viewer: 0,
+    canvas: null,
+    ctx: null,
+    image: null,
+    lastSeq: 0,
+    due: false,
+    force: false,
+    heldOps: [],
+    renderer: "cairo",
+    canvasKey: 0,
+    rendererLostSent: false,
+    state: { layers: new Map(), preview: -1, net: 0, options: {} },
+  };
+}
+
+const surfaces: Record<Surface, SurfaceState> = { board: newSurface("board"), sch: newSurface("sch") };
+const surfaceOf = (p: OnSurface | undefined) => surfaces[p?.surface === "sch" ? "sch" : "board"];
+
+/** The surface's viewer is gone (its document closed): forget its canvas and what was set on it. */
+function resetSurface(s: SurfaceState) {
+  if (gpu && s.canvasKey) delete gpu.canvases[s.canvasKey];
+  surfaces[s.id] = newSurface(s.id);
 }
 
 const raf: (cb: () => void) => void =
@@ -209,9 +261,9 @@ function need(): KiCadCore {
   return core;
 }
 
-function needViewer(): number {
-  if (!viewer) throw new Error("no viewer attached");
-  return viewer;
+function needViewer(s: SurfaceState = surfaces.board): number {
+  if (!s.viewer) throw new Error(`no ${s.id === "sch" ? "schematic" : "board"} viewer attached`);
+  return s.viewer;
 }
 
 function emit<T extends keyof Events>(type: T, payload: Events[T], transfer: Transferable[] = []) {
@@ -223,48 +275,55 @@ function needBoard(): number {
   return board;
 }
 
+function needSch(): number {
+  if (!sch) throw new Error("no schematic open");
+  return sch;
+}
+
 /** Run an edit in the core and redraw: edits move items in the view through the commit. */
 function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
   const r = JSON.parse(fn(need(), needBoard())) as T;
-  scheduleFrame();
+  scheduleFrame(surfaces.board);
   return r;
 }
 
-function camera(): Camera {
-  return JSON.parse(need().viewerCamera(needViewer())) as Camera;
+function camera(s: SurfaceState = surfaces.board): Camera {
+  return JSON.parse(need().viewerCamera(needViewer(s))) as Camera;
 }
 
-function layers(): LayerInfo[] {
-  return JSON.parse(need().viewerLayers(needViewer())) as LayerInfo[];
+function layers(s: SurfaceState = surfaces.board): LayerInfo[] {
+  return JSON.parse(need().viewerLayers(needViewer(s))) as LayerInfo[];
 }
 
 /** The GPU canvas cannot go on: the UI attaches a new canvas, which falls back to Cairo. */
 function gpuFailed(reason: string) {
   gpuUnavailable ??= reason;
-  if (renderer !== "webgpu" || rendererLostSent) return;
-  rendererLostSent = true;
-  emit("kicadweb.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped: ${reason}; falling back to Cairo` });
-  emit("kicadweb.viewer.v1.RendererLost", { reason });
+  for (const s of Object.values(surfaces)) {
+    if (s.renderer !== "webgpu" || s.rendererLostSent || !s.viewer) continue;
+    s.rendererLostSent = true;
+    emit("kicadweb.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped (${s.id}): ${reason}; falling back to Cairo` });
+    emit("kicadweb.viewer.v1.RendererLost", { reason, surface: s.id });
+  }
 }
 
 /**
  * Draw if dirty: Cairo blits its pixels into the canvas, WebGPU has rendered into it already.
  * Returns the core stats when a frame was drawn; present() it in the same task.
  */
-function drawFrame(force: boolean): { stats: FrameStats; blitMs: number } | null {
+function drawFrame(s: SurfaceState, force: boolean): { stats: FrameStats; blitMs: number } | null {
   const c = need();
-  if (renderer === "webgpu" && (gpu?.lost || rendererLostSent)) return null;
-  if (!c.viewerRender(viewer, force)) {
+  if (s.renderer === "webgpu" && (gpu?.lost || s.rendererLostSent)) return null;
+  if (!c.viewerRender(s.viewer, force)) {
     // The render loop lost its device (a present reported it), which the GPUDevice may not show
-    if (renderer === "webgpu" && c.viewerBackend(viewer) === "webgpu-lost") gpuFailed("the GPU canvas lost its device");
+    if (s.renderer === "webgpu" && c.viewerBackend(s.viewer) === "webgpu-lost") gpuFailed("the GPU canvas lost its device");
     return null;
   }
   const t = performance.now();
-  if (renderer === "cairo" && ctx && image) {
-    image.data.set(c.viewerPixels(viewer));
-    ctx.putImageData(image, 0, 0);
+  if (s.renderer === "cairo" && s.ctx && s.image) {
+    s.image.data.set(c.viewerPixels(s.viewer));
+    s.ctx.putImageData(s.image, 0, 0);
   }
-  return { stats: JSON.parse(c.viewerFrameStats(viewer)) as FrameStats, blitMs: performance.now() - t };
+  return { stats: JSON.parse(c.viewerFrameStats(s.viewer)) as FrameStats, blitMs: performance.now() - t };
 }
 
 /**
@@ -272,17 +331,17 @@ function drawFrame(force: boolean): { stats: FrameStats; blitMs: number } | null
  * drawn with and the newest camera op it includes. In the task that drew it (a WebGPU canvas's
  * texture is taken here; the next frame gets a fresh one).
  */
-function present(f: { stats: FrameStats; blitMs: number }) {
-  if (!canvas) return;
+function present(s: SurfaceState, f: { stats: FrameStats; blitMs: number }) {
+  if (!s.canvas) return;
   const t = performance.now();
-  const bitmap = canvas.transferToImageBitmap();
+  const bitmap = s.canvas.transferToImageBitmap();
   const frame = ++frameCount;
   emit(
     "kicadweb.viewer.v1.Frame",
-    { seq: lastSeq, frame, stats: f.stats, blitMs: f.blitMs + performance.now() - t, camera: camera(), bitmap },
+    { surface: s.id, seq: s.lastSeq, frame, stats: f.stats, blitMs: f.blitMs + performance.now() - t, camera: camera(s), bitmap },
     [bitmap],
   );
-  if (renderer === "webgpu" && gpu) {
+  if (s.renderer === "webgpu" && gpu) {
     // The GPU's time and errors arrive when it is done; the frame above did not wait for them
     const done = performance.now();
     const errorsBefore = gpu.errors;
@@ -294,32 +353,40 @@ function present(f: { stats: FrameStats; blitMs: number }) {
   }
 }
 
-function scheduleFrame(force = false) {
-  forceFrame ||= force;
+function scheduleFrame(s: SurfaceState, force = false) {
+  s.due = true;
+  s.force ||= force;
   if (frameScheduled) return;
   frameScheduled = true;
   raf(() => {
     frameScheduled = false;
-    if (!core || !viewer) return;
-    const f = drawFrame(forceFrame);
-    forceFrame = false;
-    if (f) present(f);
+    if (!core) return;
+    for (const surface of Object.values(surfaces)) {
+      if (!surface.due) continue;
+      const f = surface.viewer ? drawFrame(surface, surface.force) : null;
+      surface.due = false;
+      surface.force = false;
+      if (f) present(surface, f);
+    }
   });
 }
 
-function resizeCanvas(width: number, height: number) {
+function resizeCanvas(s: SurfaceState, width: number, height: number) {
   // The GPU canvas sizes its canvas itself when it renders
-  if (!canvas || renderer !== "cairo") return;
-  canvas.width = width;
-  canvas.height = height;
-  ctx = canvas.getContext("2d", { alpha: false });
-  image = new ImageData(width, height);
+  if (!s.canvas || s.renderer !== "cairo") return;
+  s.canvas.width = width;
+  s.canvas.height = height;
+  s.ctx = s.canvas.getContext("2d", { alpha: false });
+  s.image = new ImageData(width, height);
 }
 
-/** A GPU viewer drawing into the current canvas, or why there cannot be one. */
-async function attachGpu(c: KiCadCore, b: number, width: number, height: number): Promise<number | string> {
+/**
+ * A GPU viewer drawing into the surface's canvas (made by @a create with the canvas's key), or why
+ * there cannot be one.
+ */
+async function attachGpu(c: KiCadCore, s: SurfaceState, create: (key: number) => number, error: () => string): Promise<number | string> {
   if (gpuUnavailable) return gpuUnavailable;
-  if (!canvas) return "no canvas";
+  if (!s.canvas) return "no canvas";
   if (!gpu || gpu.lost) {
     const g = await createGpu(
       (level, text) => emit("kicadweb.core.v1.Log", { level, text }),
@@ -333,28 +400,29 @@ async function attachGpu(c: KiCadCore, b: number, width: number, height: number)
     (c as KiCadCore & { kicadWebGpu?: GpuState }).kicadWebGpu = g;
   }
   const key = nextCanvasKey++;
-  gpu.canvases[key] = canvas;
+  gpu.canvases[key] = s.canvas;
   // The GPU canvas makes its pipelines here, whose errors WebGPU reports only asynchronously
-  const { result: v, error } = await withGpuErrors(gpu, () => c.viewerCreateGpu(b, width, height, key));
-  if (!v || error) {
+  const { result: v, error: gpuError } = await withGpuErrors(gpu, () => create(key));
+  if (!v || gpuError) {
     if (v) c.viewerFree(v);
     delete gpu.canvases[key];
-    gpuUnavailable = `the GPU canvas failed: ${error ?? c.viewerGpuError()}`;
+    gpuUnavailable = `the GPU canvas failed: ${gpuError ?? error()}`;
     return gpuUnavailable;
   }
-  canvasKey = key;
+  s.canvasKey = key;
   return v;
 }
 
-/** Re-apply what the UI set on the previous viewer of the board, and its camera. */
-function restoreViewer(c: KiCadCore, previous: Camera | null, width: number, height: number) {
-  if (Object.keys(viewerState.options).length) c.viewerConfigure(viewer, JSON.stringify(viewerState.options));
-  for (const [layer, visible] of viewerState.layers) c.viewerSetLayerVisible(viewer, layer, visible);
-  if (viewerState.preview >= 0) c.viewerPreviewLayer(viewer, viewerState.preview);
-  if (viewerState.net > 0) c.viewerHighlightNet(viewer, viewerState.net);
+/** Re-apply what the UI set on the surface's previous viewer, and its camera. */
+function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, width: number, height: number) {
+  const st = s.state;
+  if (Object.keys(st.options).length) c.viewerConfigure(s.viewer, JSON.stringify(st.options));
+  for (const [layer, visible] of st.layers) c.viewerSetLayerVisible(s.viewer, layer, visible);
+  if (st.preview >= 0) c.viewerPreviewLayer(s.viewer, st.preview);
+  if (s.id === "board" && st.net > 0) c.viewerHighlightNet(s.viewer, st.net);
   if (previous) {
     const nmpp = previous.nmPerPixel;
-    c.viewerSetViewport(viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
+    c.viewerSetViewport(s.viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
   }
 }
 
@@ -419,12 +487,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     c.routerCancel(b);
     c.routerDragCancel(b);
     c.freeBoard(b); // frees its viewers too
-    viewer = 0;
-    heldOps = [];
-    if (gpu && canvasKey) delete gpu.canvases[canvasKey];
-    canvasKey = 0;
-    canvas = null;
-    resetViewerState();
+    resetSurface(surfaces.board);
     if (b === board) board = 0;
     return {};
   },
@@ -461,7 +524,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.edit.v1.DragCancel"() {
     need().editDragCancel(needBoard());
-    scheduleFrame();
+    scheduleFrame(surfaces.board);
     return {};
   },
 
@@ -540,13 +603,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.viewer.v1.SetGrid"({ size, origin, snap, visible }) {
     need().viewerSetGrid(needViewer(), size[0], size[1], origin[0], origin[1], snap, visible);
-    scheduleFrame(true);
+    scheduleFrame(surfaces.board, true);
     return {};
   },
 
   "kicadweb.viewer.v1.SetActiveLayer"({ layer }) {
     need().viewerSetActiveLayer(needViewer(), layer);
-    scheduleFrame(true);
+    scheduleFrame(surfaces.board, true);
     return {};
   },
 
@@ -715,73 +778,89 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { items: JSON.parse(need().selectionCandidates(needBoard(), x, y)) };
   },
 
-  async "kicadweb.viewer.v1.Attach"({ board: b, width, height, renderer: wanted }) {
+  async "kicadweb.viewer.v1.Attach"(p) {
+    const { board: b, width, height, renderer: wanted } = p;
     const c = need();
-    // A new viewer for the board already shown keeps the view as the UI left it
-    const previous = viewer ? camera() : null;
-    if (viewer) c.viewerFree(viewer);
+    const s = surfaceOf(p);
+    const doc = s.id === "sch" ? needSch() : b;
+    // A new viewer for the document already shown keeps the view as the UI left it
+    const previous = s.viewer ? camera(s) : null;
+    if (s.viewer) c.viewerFree(s.viewer);
     // Camera ops are held from here until the new viewer is up (WebGPU's setup awaits)
-    viewer = 0;
-    if (gpu && canvasKey) delete gpu.canvases[canvasKey];
-    canvasKey = 0;
-    canvas = new OffscreenCanvas(width, height);
-    ctx = null;
-    image = null;
-    rendererLostSent = false;
+    s.viewer = 0;
+    if (gpu && s.canvasKey) delete gpu.canvases[s.canvasKey];
+    s.canvasKey = 0;
+    s.canvas = new OffscreenCanvas(width, height);
+    s.ctx = null;
+    s.image = null;
+    s.rendererLostSent = false;
 
     let fallback: string | undefined;
-    renderer = "cairo";
+    s.renderer = "cairo";
     if (wanted === "webgpu") {
-      const v = await attachGpu(c, b, width, height);
+      const v =
+        s.id === "sch"
+          ? await attachGpu(c, s, (key) => c.schViewerCreateGpu(doc, width, height, key), () => c.schViewerGpuError())
+          : await attachGpu(c, s, (key) => c.viewerCreateGpu(doc, width, height, key), () => c.viewerGpuError());
       if (typeof v === "number") {
-        viewer = v;
-        renderer = "webgpu";
+        s.viewer = v;
+        s.renderer = "webgpu";
       } else {
         fallback = v;
       }
     }
-    if (!viewer) {
-      resizeCanvas(width, height);
-      viewer = c.viewerCreate(b, width, height);
+    if (!s.viewer) {
+      resizeCanvas(s, width, height);
+      s.viewer = s.id === "sch" ? c.schViewerCreate(doc, width, height) : c.viewerCreate(doc, width, height);
     }
-    restoreViewer(c, previous, width, height);
-    const held = heldOps;
-    heldOps = [];
+    if (s.id === "sch") {
+      // The schematic viewer starts on the root sheet: back to the sheet, highlight and selection shown
+      const st = s.state;
+      if (st.sheet) c.schViewerShowSheet(s.viewer, st.sheet);
+      if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
+      if (st.selected?.length) c.schViewerSelect(s.viewer, JSON.stringify(st.selected));
+    }
+    restoreViewer(c, s, previous, width, height);
+    const held = s.heldOps;
+    s.heldOps = [];
     for (const op of held) applyCamera(op);
-    scheduleFrame(true);
+    scheduleFrame(s, true);
     return {
-      viewer,
-      layers: layers(),
-      camera: camera(),
-      renderer,
-      gpu: renderer === "webgpu" ? gpu?.name : undefined,
+      viewer: s.viewer,
+      layers: layers(s),
+      camera: camera(s),
+      renderer: s.renderer,
+      gpu: s.renderer === "webgpu" ? gpu?.name : undefined,
       fallback,
     };
   },
 
-  "kicadweb.viewer.v1.Resize"({ width, height }) {
-    resizeCanvas(width, height);
-    need().viewerResize(needViewer(), width, height);
-    scheduleFrame(true);
+  "kicadweb.viewer.v1.Resize"(p) {
+    const s = surfaceOf(p);
+    resizeCanvas(s, p.width, p.height);
+    need().viewerResize(needViewer(s), p.width, p.height);
+    scheduleFrame(s, true);
     return {};
   },
 
-  "kicadweb.viewer.v1.Layers"() {
-    return { layers: layers() };
+  "kicadweb.viewer.v1.Layers"(p) {
+    return { layers: layers(surfaceOf(p)) };
   },
 
-  "kicadweb.viewer.v1.SetLayerVisible"({ layer, visible }) {
-    need().viewerSetLayerVisible(needViewer(), layer, visible);
-    viewerState.layers.set(layer, visible);
-    if (layer === viewerState.preview) viewerState.preview = -1;
-    scheduleFrame();
+  "kicadweb.viewer.v1.SetLayerVisible"(p) {
+    const s = surfaceOf(p);
+    need().viewerSetLayerVisible(needViewer(s), p.layer, p.visible);
+    s.state.layers.set(p.layer, p.visible);
+    if (p.layer === s.state.preview) s.state.preview = -1;
+    scheduleFrame(s);
     return {};
   },
 
-  "kicadweb.viewer.v1.PreviewLayer"({ layer }) {
-    need().viewerPreviewLayer(needViewer(), layer);
-    viewerState.preview = layer;
-    scheduleFrame();
+  "kicadweb.viewer.v1.PreviewLayer"(p) {
+    const s = surfaceOf(p);
+    need().viewerPreviewLayer(needViewer(s), p.layer);
+    s.state.preview = p.layer;
+    scheduleFrame(s);
     return {};
   },
 
@@ -792,39 +871,43 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.viewer.v1.HighlightNet"({ net }) {
     need().viewerHighlightNet(needViewer(), net);
-    viewerState.net = net;
-    scheduleFrame();
+    surfaces.board.state.net = net;
+    scheduleFrame(surfaces.board);
     return {};
   },
 
-  "kicadweb.viewer.v1.Configure"(options) {
-    need().viewerConfigure(needViewer(), JSON.stringify(options));
-    viewerState.options = { ...viewerState.options, ...options };
-    scheduleFrame(true);
+  "kicadweb.viewer.v1.Configure"(p) {
+    const s = surfaceOf(p);
+    const { surface: _surface, ...options } = p;
+    need().viewerConfigure(needViewer(s), JSON.stringify(options));
+    s.state.options = { ...s.state.options, ...options };
+    scheduleFrame(s, true);
     return {};
   },
 
-  "kicadweb.viewer.v1.SetViewport"({ x0, y0, nmPerPixel, width, height }) {
+  "kicadweb.viewer.v1.SetViewport"(p) {
     const c = need();
-    resizeCanvas(width, height);
-    c.viewerResize(needViewer(), width, height);
-    c.viewerSetViewport(viewer, x0, y0, nmPerPixel);
-    scheduleFrame(true);
-    return { camera: camera() };
+    const s = surfaceOf(p);
+    resizeCanvas(s, p.width, p.height);
+    c.viewerResize(needViewer(s), p.width, p.height);
+    c.viewerSetViewport(s.viewer, p.x0, p.y0, p.nmPerPixel);
+    scheduleFrame(s, true);
+    return { camera: camera(s) };
   },
 
-  async "kicadweb.viewer.v1.Snapshot"() {
+  async "kicadweb.viewer.v1.Snapshot"(p) {
     const c = need();
-    const v = needViewer();
+    const s = surfaceOf(p);
+    const v = needViewer(s);
     const t = performance.now();
-    if (renderer === "webgpu" && gpu && canvas) {
-      const f = drawFrame(true);
+    if (s.renderer === "webgpu" && gpu && s.canvas) {
+      const f = drawFrame(s, true);
       if (!f) throw new Error(`the GPU canvas did not draw (${gpuUnavailable ?? "no frame"})`);
       // The readback's copy is submitted before readCanvas first awaits, in the task that drew the
       // frame, and so before present() takes the canvas's texture; the wall time includes the GPU's
       // work and the readback
-      const reading = readCanvas(gpu, canvas);
-      present(f);
+      const reading = readCanvas(gpu, s.canvas);
+      present(s, f);
       const frame = await reading;
       const wallMs = performance.now() - t;
       return {
@@ -835,22 +918,86 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
         wallMs,
       };
     }
-    const f = drawFrame(true);
+    const f = drawFrame(s, true);
     const wallMs = performance.now() - t;
-    const cam = camera();
-    if (f) present(f);
+    const cam = camera(s);
+    if (f) present(s, f);
     const rgba = c.viewerPixels(v).slice().buffer;
     return { width: cam.width, height: cam.height, rgba, stats: JSON.parse(c.viewerFrameStats(v)), wallMs };
+  },
+
+  // ---- Schematics (a project's sheets, eeschema's engine; drawn on the "sch" surface)
+  "kicadweb.sch.v1.Open"({ files, root }) {
+    const c = need();
+    if (sch) {
+      c.schFree(sch); // frees its viewers too
+      resetSurface(surfaces.sch);
+      sch = 0;
+    }
+    const t = performance.now();
+    const bytes: Record<string, Uint8Array> = {};
+    for (const [path, data] of Object.entries(files)) bytes[path] = new Uint8Array(data);
+    sch = c.schLoad(bytes, root);
+    return { sch, sheets: JSON.parse(c.schSheets(sch)) as SheetInfo[], loadMs: performance.now() - t };
+  },
+
+  "kicadweb.sch.v1.Close"() {
+    if (sch) {
+      need().schFree(sch);
+      resetSurface(surfaces.sch);
+      sch = 0;
+    }
+    return {};
+  },
+
+  "kicadweb.sch.v1.ShowSheet"({ path }) {
+    const c = need();
+    const s = surfaces.sch;
+    if (!c.schViewerShowSheet(needViewer(s), path)) throw new Error(`no sheet ${path}`);
+    s.state.sheet = path;
+    s.state.selected = [];
+    // The highlight carries over to the new sheet (the core reapplies it), as in eeschema
+    scheduleFrame(s, true);
+    return { sheet: JSON.parse(c.schViewerSheet(s.viewer)) as SheetInfo, camera: camera(s) };
+  },
+
+  "kicadweb.sch.v1.HitTest"({ x, y }) {
+    return { item: JSON.parse(need().viewerHitTest(needViewer(surfaces.sch), x, y)) as SchHit | null };
+  },
+
+  "kicadweb.sch.v1.HighlightNet"({ net }) {
+    const s = surfaces.sch;
+    need().schViewerHighlightNet(needViewer(s), net);
+    s.state.schNet = net;
+    scheduleFrame(s);
+    return {};
+  },
+
+  "kicadweb.sch.v1.Select"({ uuids }) {
+    const s = surfaces.sch;
+    need().schViewerSelect(needViewer(s), JSON.stringify(uuids));
+    s.state.selected = uuids;
+    scheduleFrame(s);
+    return {};
+  },
+
+  "kicadweb.sch.v1.FindSymbols"({ refs }) {
+    return { symbols: JSON.parse(need().schFindSymbols(needSch(), JSON.stringify(refs))) as SymbolPlace[] };
+  },
+
+  "kicadweb.sch.v1.NetSheets"({ net }) {
+    return { sheets: (JSON.parse(need().schNetSheets(needSch(), net)) as { sheets: string[] }).sheets };
   },
 };
 
 function applyCamera(op: CameraOp) {
   const c = need();
-  if (!viewer) {
-    heldOps.push(op);
+  const s = surfaceOf(op);
+  if (!s.viewer) {
+    s.heldOps.push(op);
     return;
   }
-  const v = viewer;
+  const v = s.viewer;
   switch (op.op) {
     case "pan":
       c.viewerPan(v, op.dx, op.dy);
@@ -862,8 +1009,8 @@ function applyCamera(op: CameraOp) {
       c.viewerZoomFit(v);
       break;
   }
-  lastSeq = Math.max(lastSeq, op.seq);
-  scheduleFrame();
+  s.lastSeq = Math.max(s.lastSeq, op.seq);
+  scheduleFrame(s);
 }
 
 self.onmessage = async (event: MessageEvent<Envelope>) => {
@@ -872,7 +1019,7 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     const { dx, dy } = payload as { dx: number; dy: number };
     try {
       need().editDragMove(needBoard(), dx, dy);
-      scheduleFrame();
+      scheduleFrame(surfaces.board);
     } catch (e) {
       emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
     }

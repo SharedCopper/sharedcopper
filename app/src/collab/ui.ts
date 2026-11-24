@@ -6,7 +6,7 @@
 // overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FieldChange, FootprintExchangeRequest, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
+import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { BoardContextMenu } from "./context-menu";
@@ -79,6 +79,8 @@ export interface CollabPage {
   useRenderer(r: Renderer): void;
   /** Called when the user picks a renderer in the settings. */
   setRendererListener(fn: (r: Renderer) => void): void;
+  /** The board's selection changed (a project page cross-probes it to the schematic). */
+  onBoardSelection?: (items: ItemInfo[]) => void;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -91,7 +93,8 @@ function storedName() {
   }
 }
 
-async function resolveName(params: URLSearchParams): Promise<string> {
+/** The name this page goes by: ?name=, the one stored in this browser, or asked for once. */
+export async function resolveName(params: URLSearchParams): Promise<string> {
   const fromUrl = params.get("name");
   if (fromUrl) return fromUrl;
   const stored = storedName();
@@ -211,6 +214,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       page.markSelectedLayers(items.map((i) => i.layer));
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       inspector.update(items);
+      page.onBoardSelection?.(items);
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),

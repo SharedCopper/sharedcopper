@@ -14,20 +14,31 @@
     </header>
     <main class="page">
       <section class="card">
-        <h1>Add a board</h1>
+        <h1>Add a project or a board</h1>
         <form id="upload" class="upload">
-          <label class="drop" id="drop">
-            <input id="files" type="file" accept=".kicad_pcb,.kicad_pro" multiple />
-            <span id="drop-text">Choose or drop a <code>.kicad_pcb</code> (and its <code>.kicad_pro</code>, for its design rules)</span>
-          </label>
+          <div class="drop" id="drop">
+            <span id="drop-text">Drop a KiCad project folder, its <code>.zip</code>, or a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) here</span>
+            <span class="pick-buttons">
+              <button id="pick-files" type="button">Choose files…</button>
+              <button id="pick-folder" type="button">Choose folder…</button>
+            </span>
+            <input id="files" type="file" accept=".kicad_pcb,.kicad_pro,.kicad_sch,.zip" multiple hidden />
+            <input id="folder" type="file" webkitdirectory multiple hidden />
+          </div>
           <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
           <button id="submit" type="submit" disabled>Upload and open</button>
-          <span id="upload-status" class="muted"></span>
+          <span id="upload-status" class="muted" role="status"></span>
         </form>
         <p class="muted small">
-          KiCad 10.0 and newer board files. Everyone who opens a board's link edits the same copy;
-          download it back as a KiCad 10.0 file (or in KiCad nightly's format) any time.
+          KiCad 10.0 and newer files. A project brings its schematic (every sheet, read-only for now) next
+          to its board, with cross-probing between them. Everyone who opens a board's link edits the same
+          copy; download it back as a KiCad 10.0 file (or in KiCad nightly's format) any time, or a whole
+          project as a zip.
         </p>
+      </section>
+      <section class="card">
+        <h1>Projects</h1>
+        <div id="projects" class="projects"><p class="muted">Loading…</p></div>
       </section>
       <section class="card">
         <h1>Boards</h1>

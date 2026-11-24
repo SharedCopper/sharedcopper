@@ -60,6 +60,72 @@ export interface HitItem {
   bbox: [number, number, number, number];
 }
 
+/**
+ * Which canvas a viewer request is for: the board's, or the schematic's (a project's sheets). Each has
+ * its own viewer in the core, its own camera and frames; requests without one are the board's.
+ */
+export type Surface = "board" | "sch";
+
+/** A viewer request's target canvas (default "board"). */
+export interface OnSurface {
+  surface?: Surface;
+}
+
+/** A schematic sheet (core-harness/src/sch_viewer.h SchSheets). */
+export interface SheetInfo {
+  /** KIID path of the sheet instance: what identifies it in requests. */
+  path: string;
+  /** The sheet's name ("" for the root). */
+  name: string;
+  /** Its .kicad_sch file. */
+  file: string;
+  page: string;
+  depth: number;
+  /** The parent sheet's path ("" for the root). */
+  parent: string;
+  /** Symbols on it, power symbols left out. */
+  symbols: number;
+  pageMils: [number, number];
+}
+
+/** What is under a point of the schematic (core-harness/src/sch_viewer.h SchViewerHitTest). */
+export interface SchHit {
+  /** KiCad's friendly name of the item ("Symbol", "Pin", "Wire", "Label", ...), "" for none. */
+  type: string;
+  uuid?: string;
+  /** [x, y, w, h] in nm. */
+  bbox?: [number, number, number, number];
+  /** The net eeschema's highlight takes there, or "". */
+  net: string;
+  /** The symbol of a symbol, its field or its pin. */
+  symbol?: {
+    /** Reference with the unit letter, as drawn (U3A); `reference` without it (U3). */
+    ref: string;
+    reference: string;
+    value: string;
+    libId: string;
+    footprint: string;
+    uuid: string;
+    unit: number;
+    power: boolean;
+  };
+  pin?: { number: string; name: string; type: string };
+  field?: { name: string; text: string };
+  text?: string;
+  /** A sheet symbol: the sheet entering it shows. */
+  sheet?: { path: string; name: string; file: string };
+}
+
+/** Where a symbol is placed (core-harness/src/sch_viewer.h SchFindSymbols). */
+export interface SymbolPlace {
+  ref: string;
+  uuid: string;
+  /** The sheet's path. */
+  path: string;
+  unit: number;
+  bbox: [number, number, number, number];
+}
+
 export interface Camera {
   centerX: number;
   centerY: number;
@@ -95,6 +161,8 @@ export type Renderer = "cairo" | "webgpu";
  * image and changes its CSS transform in the same rendering update.
  */
 export interface FrameEvent {
+  /** The canvas it was drawn for. */
+  surface: Surface;
   /** Highest camera op sequence number this frame includes. */
   seq: number;
   /** The Worker's frame counter (FrameGpu refers to it). */
@@ -114,10 +182,12 @@ export interface FrameGpuEvent {
   gpuMs: number;
 }
 
-export type CameraOp =
+export type CameraOp = (
   | { op: "pan"; seq: number; dx: number; dy: number }
   | { op: "zoom"; seq: number; factor: number; x: number; y: number }
-  | { op: "fit"; seq: number };
+  | { op: "fit"; seq: number }
+) &
+  OnSurface;
 
 /** pcbnew's object opacities (Appearance panel, kept in the project's .kicad_prl), 0..1. */
 export interface ObjectOpacity {
@@ -136,6 +206,8 @@ export type HighContrastMode = "normal" | "dimmed" | "hidden";
 export type RatsnestMode = "all" | "visible";
 
 export interface ViewerOptions {
+  /** Schematic: draw as kicad-cli plots (eeschema's printing mode), for the plot comparison. */
+  print?: boolean;
   isolateLayer?: number;
   background?: string;
   drawingSheet?: boolean;
@@ -671,25 +743,48 @@ export interface Requests {
    * sent while it attaches apply to the new viewer.
    */
   "kicadweb.viewer.v1.Attach": [
-    { board: number; width: number; height: number; renderer?: Renderer },
+    { board: number; width: number; height: number; renderer?: Renderer } & OnSurface,
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
-  "kicadweb.viewer.v1.Resize": [{ width: number; height: number }, Record<string, never>];
-  "kicadweb.viewer.v1.Layers": [Record<string, never>, { layers: LayerInfo[] }];
-  "kicadweb.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean }, Record<string, never>];
+  "kicadweb.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];
+  "kicadweb.viewer.v1.Layers": [OnSurface, { layers: LayerInfo[] }];
+  "kicadweb.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean } & OnSurface, Record<string, never>];
   /**
    * Draw a hidden layer faintly (-1: none), for the layer list's hover. Only the drawing changes: the
    * layer stays hidden for selection. Showing or hiding that layer ends the preview.
    */
-  "kicadweb.viewer.v1.PreviewLayer": [{ layer: number }, Record<string, never>];
+  "kicadweb.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
   "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
   "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
-  "kicadweb.viewer.v1.Configure": [ViewerOptions, Record<string, never>];
+  "kicadweb.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
   /** Put world (x0, y0) nm at the top-left corner at nmPerPixel, at width x height pixels. */
   "kicadweb.viewer.v1.SetViewport": [
-    { x0: number; y0: number; nmPerPixel: number; width: number; height: number },
+    { x0: number; y0: number; nmPerPixel: number; width: number; height: number } & OnSurface,
     { camera: Camera },
   ];
+
+  /**
+   * Load a project's schematic hierarchy (eeschema's engine) from its files: relative path -> bytes
+   * (the .kicad_sch sheets, the .kicad_pro, project libraries and settings); root is the root sheet's
+   * path. Replaces the schematic loaded before. Attach the "sch" surface to draw it.
+   */
+  "kicadweb.sch.v1.Open": [
+    { files: Record<string, ArrayBuffer>; root: string },
+    { sch: number; sheets: SheetInfo[]; loadMs: number },
+  ];
+  "kicadweb.sch.v1.Close": [Record<string, never>, Record<string, never>];
+  /** Show another sheet on the schematic canvas, zoomed to fit (eeschema's Enter/Leave Sheet). */
+  "kicadweb.sch.v1.ShowSheet": [{ path: string }, { sheet: SheetInfo; camera: Camera }];
+  /** What is under a canvas point (device pixels) of the schematic canvas. */
+  "kicadweb.sch.v1.HitTest": [{ x: number; y: number }, { item: SchHit | null }];
+  /** Highlight a net by name on the schematic ("" clears), as eeschema's net highlight. */
+  "kicadweb.sch.v1.HighlightNet": [{ net: string }, Record<string, never>];
+  /** Draw these symbols (UUIDs on the sheet shown) as selected: the cross-probe target. */
+  "kicadweb.sch.v1.Select": [{ uuids: string[] }, Record<string, never>];
+  /** Where symbols with these references are placed, one entry per unit, in hierarchy order. */
+  "kicadweb.sch.v1.FindSymbols": [{ refs: string[] }, { symbols: SymbolPlace[] }];
+  /** The sheets a net is drawn on, in hierarchy order. */
+  "kicadweb.sch.v1.NetSheets": [{ net: string }, { sheets: string[] }];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
    *  order (what every copy of a shared document saves). */
@@ -830,7 +925,7 @@ export interface Requests {
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
   "kicadweb.viewer.v1.Snapshot": [
-    Record<string, never>,
+    OnSurface,
     { width: number; height: number; rgba: ArrayBuffer; stats: FrameStats; wallMs: number },
   ];
 }
@@ -847,7 +942,7 @@ export interface Events {
   "kicadweb.viewer.v1.Frame": FrameEvent;
   "kicadweb.viewer.v1.FrameGpu": FrameGpuEvent;
   /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
-  "kicadweb.viewer.v1.RendererLost": { reason: string };
+  "kicadweb.viewer.v1.RendererLost": { reason: string; surface: Surface };
   "kicadweb.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
 }
 

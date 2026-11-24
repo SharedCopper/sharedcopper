@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The schematic canvas of a project page: eeschema's SCH_VIEW + SCH_PAINTER drawing one sheet at a
+// time in the core Worker (the "sch" surface, core-harness/src/sch_viewer.h), with eeschema's sheet
+// navigation around it: the hierarchy tree (the Sheets panel), breadcrumbs, Enter Sheet (double
+// click a sheet symbol), Leave Sheet (Alt+Backspace), Previous/Next Sheet (Page Up/Down), Back and
+// Forward (Alt+Left/Right). A click shows what is there and selects it (symbols are drawn selected;
+// a net item highlights its net), as eeschema's selection tool and net highlight do; the page wires
+// those to the board for cross-probing (project.ts).
+
+import type { CoreClient } from "../client";
+import type { Renderer, SchHit, SheetInfo, SymbolPlace } from "../protocol";
+import { BoardView, type RendererInfo, type ToolHandler } from "../view";
+
+type Point = { x: number; y: number };
+
+export interface Viewport {
+  cx: number;
+  cy: number;
+  nmPerCssPixel: number;
+}
+
+export interface SchematicPaneEvents {
+  /** The user picked a symbol (by its reference, unit letter left out), or nothing ([]). */
+  onSymbols?(refs: string[]): void;
+  /** The net highlight changed on the schematic ("" cleared). */
+  onNet?(net: string): void;
+  /** Another sheet is shown. */
+  onSheet?(sheet: SheetInfo): void;
+  /** The view moved (a frame landed): the page saves the sheet's viewport. */
+  onViewChange?(): void;
+  onRenderer?(info: RendererInfo): void;
+  status?(text: string): void;
+  /** What is under the pointer, for the status bar ("" when nothing). */
+  describe?(text: string): void;
+}
+
+/** One line about a hit, for the status bar. */
+export function describeHit(hit: SchHit | null) {
+  if (!hit) return "";
+  const parts: string[] = [];
+  if (hit.symbol && !hit.symbol.power) parts.push(`${hit.symbol.ref} ${hit.symbol.value}`.trim());
+  if (hit.pin) parts.push(`pin ${hit.pin.number}${hit.pin.name && hit.pin.name !== "~" ? ` (${hit.pin.name})` : ""}`);
+  else if (hit.sheet) parts.push(`sheet ${hit.sheet.name}`);
+  else if (hit.text && !hit.symbol) parts.push(`${hit.type} ${hit.text}`);
+  else if (!hit.symbol && hit.type) parts.push(hit.type);
+  if (hit.net) parts.push(`net ${hit.net}`);
+  return parts.join(" · ");
+}
+
+export class SchematicPane {
+  view!: BoardView;
+  sheets: SheetInfo[] = [];
+  current: SheetInfo | null = null;
+  /** The highlighted net ("" none). */
+  net = "";
+  /** The symbols drawn selected (UUIDs on the sheet shown) and the last thing clicked. */
+  selected: string[] = [];
+  picked: SchHit | null = null;
+  private history: string[] = [];
+  private future: string[] = [];
+  private hoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private hoverAt: Point | null = null;
+  private readonly crumbs: HTMLElement;
+  private readonly tree: HTMLElement;
+  private readonly info: HTMLElement;
+  private readonly upButton: HTMLButtonElement;
+
+  constructor(
+    private readonly client: CoreClient,
+    private readonly canvasHost: HTMLElement,
+    els: { crumbs: HTMLElement; tree: HTMLElement; info: HTMLElement; up: HTMLButtonElement },
+    private readonly events: SchematicPaneEvents,
+    /** Whether the board can take a cross-probe ("Show on board" in the item card). */
+    private readonly hasBoard: boolean,
+  ) {
+    this.crumbs = els.crumbs;
+    this.tree = els.tree;
+    this.info = els.info;
+    this.upButton = els.up;
+    this.upButton.addEventListener("click", () => void this.leaveSheet());
+    this.tree.addEventListener("keydown", (e) => this.treeKey(e));
+  }
+
+  /** Draw the Worker's open schematic (kicadweb.sch.v1.Open) on this pane's canvas. */
+  async attach(sheets: SheetInfo[], renderer: Renderer) {
+    this.sheets = sheets;
+    this.view = await BoardView.attach(
+      this.client,
+      this.canvasHost,
+      0,
+      {
+        onViewChange: () => this.events.onViewChange?.(),
+        onRenderer: (info) => this.events.onRenderer?.(info),
+        onCursor: (p) => {
+          if (!p) this.events.describe?.("");
+        },
+      },
+      renderer,
+      "sch",
+    );
+    this.view.tool = this.tool();
+    this.current = sheets[0] ?? null;
+    this.renderTree();
+    this.renderCrumbs();
+    this.renderInfo();
+  }
+
+  setRenderer(r: Renderer) {
+    return this.view.setRenderer(r);
+  }
+
+  sheet(path: string) {
+    return this.sheets.find((s) => s.path === path) ?? null;
+  }
+
+  /** The sheet's path from the root: the root first. */
+  lineage(path: string) {
+    const out: SheetInfo[] = [];
+    for (let s = this.sheet(path); s; s = s.parent ? this.sheet(s.parent) : null) out.unshift(s);
+    return out;
+  }
+
+  sheetLabel(s: SheetInfo) {
+    return s.depth === 0 ? "Root" : s.name || s.file;
+  }
+
+  /**
+   * Show a sheet (zoomed to fit, or at @a viewport): eeschema's Enter/Leave Sheet and the hierarchy
+   * navigator. @a remember: Back (Alt+Left) returns to the sheet shown before.
+   */
+  async showSheet(path: string, opts: { viewport?: Viewport; remember?: boolean } = {}) {
+    if (!this.sheet(path)) throw new Error(`no sheet ${path}`);
+    const from = this.current?.path;
+    if (path !== from) {
+      const { sheet } = await this.client.request("kicadweb.sch.v1.ShowSheet", { path });
+      if (from && opts.remember !== false) {
+        this.history.push(from);
+        this.future = [];
+      }
+      this.current = sheet;
+      this.selected = [];
+      this.picked = null;
+      this.renderTree();
+      this.renderCrumbs();
+      this.renderInfo();
+      this.events.onSheet?.(sheet);
+    }
+    if (opts.viewport) await this.setViewport(opts.viewport);
+  }
+
+  async setViewport(vp: Viewport) {
+    const r = this.canvasHost.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    await this.view.setViewport(vp.cx - (r.width / 2) * vp.nmPerCssPixel, vp.cy - (r.height / 2) * vp.nmPerCssPixel, vp.nmPerCssPixel);
+  }
+
+  /** The view's centre (nm) and zoom, as the view state keeps it. */
+  viewport(): Viewport | null {
+    const r = this.canvasHost.getBoundingClientRect();
+    const c = this.view?.worldAt(r.width / 2, r.height / 2);
+    const k = this.view?.cssPerNm();
+    if (!c || !k) return null;
+    return { cx: Math.round(c.x), cy: Math.round(c.y), nmPerCssPixel: 1 / k };
+  }
+
+  async leaveSheet() {
+    const parent = this.current?.parent;
+    if (parent) await this.showSheet(parent);
+  }
+
+  /** Page Up / Page Down: the previous or next sheet in page order (eeschema's navigate actions). */
+  async stepSheet(delta: number) {
+    const i = this.sheets.findIndex((s) => s.path === this.current?.path);
+    const next = this.sheets[i + delta];
+    if (next) await this.showSheet(next.path);
+  }
+
+  async back() {
+    const path = this.history.pop();
+    if (!path || !this.current) return;
+    this.future.push(this.current.path);
+    await this.showSheet(path, { remember: false });
+  }
+
+  async forward() {
+    const path = this.future.pop();
+    if (!path || !this.current) return;
+    this.history.push(this.current.path);
+    await this.showSheet(path, { remember: false });
+  }
+
+  /** Highlight a net by name ("" clears), as eeschema's highlight; @a quiet: no onNet (a cross-probe). */
+  async highlightNet(net: string, quiet = false) {
+    this.net = net;
+    await this.client.request("kicadweb.sch.v1.HighlightNet", { net });
+    this.renderInfo();
+    if (!quiet) this.events.onNet?.(net);
+  }
+
+  /** Draw these symbols (UUIDs on the sheet shown) as selected. */
+  async select(uuids: string[]) {
+    this.selected = uuids;
+    await this.client.request("kicadweb.sch.v1.Select", { uuids });
+  }
+
+  /**
+   * Cross-probe from the board: show the symbols with these references, as eeschema does for a
+   * footprint selected in pcbnew (the first sheet that has one, its units there selected, centred and
+   * zoomed to them). Returns what was found.
+   */
+  async probe(refs: string[], focus: boolean): Promise<SymbolPlace[]> {
+    if (!refs.length) {
+      await this.select([]);
+      return [];
+    }
+    const { symbols } = await this.client.request("kicadweb.sch.v1.FindSymbols", { refs });
+    if (!symbols.length) return symbols;
+    const onCurrent = symbols.filter((s) => s.path === this.current?.path);
+    const here = onCurrent.length ? onCurrent : symbols.filter((s) => s.path === symbols[0].path);
+    await this.showSheet(here[0].path);
+    await this.select(here.map((s) => s.uuid));
+    this.picked = null;
+    this.renderInfo(here);
+    if (focus) await this.focus(here.map((s) => s.bbox));
+    return symbols;
+  }
+
+  /** Centre and zoom on boxes (nm), as eeschema's cross-probe zoom: they fill about a third of the view. */
+  async focus(boxes: [number, number, number, number][]) {
+    if (!boxes.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y, w, h] of boxes) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w);
+      y1 = Math.max(y1, y + h);
+    }
+    const r = this.canvasHost.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const page = this.current?.pageMils ?? [11000, 8500];
+    const fit = Math.max((page[0] * 25400) / r.width, (page[1] * 25400) / r.height);
+    const want = Math.max((x1 - x0) / r.width, (y1 - y0) / r.height) * 3;
+    const nmPerCssPixel = Math.min(fit, Math.max(want, 2000));
+    await this.setViewport({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, nmPerCssPixel });
+  }
+
+  fit() {
+    this.view.fit();
+  }
+
+  private tool(): ToolHandler {
+    return {
+      // A left drag pans, as the board's viewer does without a tool
+      press: async () => false,
+      dragMove: () => {},
+      dragEnd: () => {},
+      click: (_world, css) => void this.click(css),
+      doubleClick: (_world, e) => {
+        const r = this.canvasHost.getBoundingClientRect();
+        void this.doubleClick({ x: e.clientX - r.left, y: e.clientY - r.top });
+      },
+      hover: (_world, e) => {
+        const r = this.canvasHost.getBoundingClientRect();
+        this.hoverAt = { x: e.clientX - r.left, y: e.clientY - r.top };
+        if (this.hoverTimer) return;
+        this.hoverTimer = setTimeout(() => {
+          this.hoverTimer = null;
+          const at = this.hoverAt;
+          if (at) void this.hitTest(at).then((hit) => this.events.describe?.(describeHit(hit)));
+        }, 120);
+      },
+    };
+  }
+
+  async hitTest(css: Point) {
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { item } = await this.client.request("kicadweb.sch.v1.HitTest", { x: css.x * dpr, y: css.y * dpr });
+    return item && (item.type || item.net) ? item : null;
+  }
+
+  /**
+   * A click: what is there is selected and shown (a symbol, its pin or field select the symbol);
+   * an item on a net highlights the net, a click on nothing clears both (eeschema's selection tool
+   * and highlight, with cross-probing on).
+   */
+  async click(css: Point) {
+    this.hoverAt = css;
+    const hit = await this.hitTest(css);
+    this.picked = hit;
+    const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
+    await this.select(symbol ? [symbol.uuid] : []);
+    const net = hit?.net ?? "";
+    if (net !== this.net) await this.highlightNet(net);
+    this.renderInfo();
+    this.events.describe?.(describeHit(hit));
+    this.events.onSymbols?.(symbol ? [symbol.reference] : []);
+  }
+
+  private async doubleClick(css: Point) {
+    const hit = await this.hitTest(css);
+    if (hit?.sheet && this.sheet(hit.sheet.path)) await this.showSheet(hit.sheet.path);
+  }
+
+  /** Keys while the schematic is the active canvas; true if taken. */
+  key(e: KeyboardEvent): boolean {
+    if (e.key === "Backspace" && e.altKey) void this.leaveSheet();
+    else if (e.key === "PageUp" && !e.ctrlKey) void this.stepSheet(-1);
+    else if (e.key === "PageDown" && !e.ctrlKey) void this.stepSheet(1);
+    else if (e.key === "ArrowLeft" && e.altKey) void this.back();
+    else if (e.key === "ArrowRight" && e.altKey) void this.forward();
+    else if (e.key === "Home") this.fit();
+    else if (e.key === "Escape" && (this.net || this.selected.length)) {
+      void this.select([]);
+      void this.highlightNet("");
+      this.picked = null;
+      this.renderInfo();
+      this.events.onSymbols?.([]);
+    } else return false;
+    return true;
+  }
+
+  // ---- The Sheets panel (eeschema's hierarchy navigator), breadcrumbs, the item card
+
+  private renderTree() {
+    const items = this.sheets.map((s) => {
+      const row = document.createElement("div");
+      row.className = "sheet-item";
+      row.setAttribute("role", "treeitem");
+      row.setAttribute("aria-level", String(s.depth + 1));
+      row.setAttribute("aria-selected", String(s.path === this.current?.path));
+      row.dataset.path = s.path;
+      row.tabIndex = s.path === this.current?.path ? 0 : -1;
+      row.style.paddingLeft = `${6 + s.depth * 14}px`;
+      const name = Object.assign(document.createElement("span"), { className: "sheet-name", textContent: this.sheetLabel(s) });
+      const page = Object.assign(document.createElement("span"), { className: "sheet-page", textContent: s.page });
+      page.setAttribute("aria-label", `page ${s.page}`);
+      row.append(page, name);
+      row.addEventListener("click", () => void this.showSheet(s.path));
+      return row;
+    });
+    this.tree.replaceChildren(...items);
+  }
+
+  private treeKey(e: KeyboardEvent) {
+    const rows = [...this.tree.querySelectorAll<HTMLElement>("[role=treeitem]")];
+    const i = rows.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (e.key === "ArrowDown") next = Math.min(rows.length - 1, i + 1);
+    else if (e.key === "ArrowUp") next = Math.max(0, i - 1);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = rows.length - 1;
+    else if ((e.key === "Enter" || e.key === " ") && i >= 0) {
+      e.preventDefault();
+      void this.showSheet(rows[i].dataset.path!);
+      return;
+    } else if (e.key === "ArrowLeft" && i >= 0) {
+      // To the parent, as a tree's left arrow does
+      const parent = this.sheet(rows[i].dataset.path!)?.parent;
+      next = parent ? rows.findIndex((r) => r.dataset.path === parent) : -1;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (next < 0) return;
+    for (const r of rows) r.tabIndex = -1;
+    rows[next].tabIndex = 0;
+    rows[next].focus();
+  }
+
+  private renderCrumbs() {
+    const path = this.current ? this.lineage(this.current.path) : [];
+    const parts: HTMLElement[] = [];
+    path.forEach((s, i) => {
+      if (i) parts.push(Object.assign(document.createElement("span"), { className: "crumb-sep", textContent: "›", ariaHidden: "true" }));
+      if (i === path.length - 1) {
+        const cur = Object.assign(document.createElement("span"), { className: "crumb current", textContent: this.sheetLabel(s) });
+        cur.setAttribute("aria-current", "page");
+        parts.push(cur);
+      } else {
+        const b = Object.assign(document.createElement("button"), { type: "button", className: "crumb", textContent: this.sheetLabel(s) });
+        b.addEventListener("click", () => void this.showSheet(s.path));
+        parts.push(b);
+      }
+    });
+    this.crumbs.replaceChildren(...parts);
+    this.upButton.disabled = !this.current?.parent;
+  }
+
+  /** The item card under the Sheets panel: what was picked or probed, with its actions. */
+  renderInfo(probed?: SymbolPlace[]) {
+    const card: HTMLElement[] = [];
+    const row = (label: string, value: string, mono = false) => {
+      const r = Object.assign(document.createElement("div"), { className: "sch-info-row" });
+      r.append(
+        Object.assign(document.createElement("span"), { className: "sch-info-label", textContent: label }),
+        Object.assign(document.createElement("span"), { className: `sch-info-value${mono ? " mono" : ""}`, textContent: value || "—" }),
+      );
+      card.push(r);
+    };
+    const action = (label: string, fn: () => void) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "sch-info-action", textContent: label });
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const hit = this.picked;
+    if (hit?.symbol && !hit.symbol.power) {
+      const s = hit.symbol;
+      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: `${s.ref} · ${hit.pin ? "Pin" : "Symbol"}` }));
+      row("Value", s.value);
+      row("Symbol", s.libId, true);
+      row("Footprint", s.footprint, true);
+      if (hit.pin) row("Pin", `${hit.pin.number}${hit.pin.name && hit.pin.name !== "~" ? ` ${hit.pin.name}` : ""} (${hit.pin.type})`);
+    } else if (hit?.sheet) {
+      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: `Sheet ${hit.sheet.name}` }));
+      row("File", hit.sheet.file, true);
+    } else if (hit?.type) {
+      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: hit.type }));
+      if (hit.text) row("Text", hit.text);
+    } else if (probed?.length) {
+      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: [...new Set(probed.map((p) => p.ref))].join(", ") }));
+      row("From the board", `${probed.length} unit${probed.length === 1 ? "" : "s"} on this sheet`);
+    }
+    if (this.net) row("Net", this.net, true);
+    const actions = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
+    if (hit?.sheet && this.sheet(hit.sheet.path)) actions.append(action("Enter Sheet", () => void this.showSheet(hit.sheet!.path)));
+    if (this.hasBoard && hit?.symbol && !hit.symbol.power)
+      actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
+    if (this.net) actions.append(action("Clear Highlight", () => void this.highlightNet("")));
+    if (actions.childElementCount) card.push(actions);
+    if (!card.length)
+      card.push(
+        Object.assign(document.createElement("p"), {
+          className: "empty-note",
+          textContent: "Click a symbol, pin or wire to see it here. Double-click a sheet to enter it.",
+        }),
+      );
+    this.info.replaceChildren(...card);
+  }
+}

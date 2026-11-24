@@ -12,7 +12,7 @@
 // the ops not drawn yet, never one of them twice or neither.
 
 import type { CoreClient } from "./client";
-import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer } from "./protocol";
+import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
 
 /** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
 export type DragMode = "item" | "box" | "none";
@@ -43,6 +43,8 @@ export interface ViewCallbacks {
   onRenderer?(info: RendererInfo): void;
   /** Right click (without dragging) on the canvas when no editing tool is active. */
   onContextMenu?(world: { x: number; y: number }, css: { x: number; y: number }, e: PointerEvent): void;
+  /** The net highlight changed (a net code; 0: none), whoever asked for it. */
+  onHighlight?(net: number): void;
 }
 
 export interface RendererInfo {
@@ -112,6 +114,8 @@ export class BoardView {
     private readonly client: CoreClient,
     private readonly host: HTMLElement,
     private readonly callbacks: ViewCallbacks,
+    /** Which of the Worker's canvases this shows: the board's or the schematic's. */
+    readonly surface: Surface,
   ) {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "board-canvas";
@@ -120,9 +124,10 @@ export class BoardView {
     this.bitmaps = bitmaps;
     this.bindInput(this.canvas);
     host.replaceChildren(this.canvas);
-    const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => this.frameDrawn(f));
+    const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => f.surface === this.surface && this.frameDrawn(f));
     // The GPU canvas stopped: the software renderer takes over
-    const offLost = client.on("kicadweb.viewer.v1.RendererLost", ({ reason }) => {
+    const offLost = client.on("kicadweb.viewer.v1.RendererLost", ({ reason, surface: lost }) => {
+      if (lost !== this.surface) return;
       void this.setRenderer("cairo").then((info) => {
         this.rendererInfo = { ...info, fallback: reason };
         this.callbacks.onRenderer?.(this.rendererInfo);
@@ -137,7 +142,8 @@ export class BoardView {
 
   /**
    * Show a loaded board in @a host (replacing whatever canvas was there), drawn by @a renderer
-   * (WebGPU falls back to Cairo where it cannot draw; see rendererInfo).
+   * (WebGPU falls back to Cairo where it cannot draw; see rendererInfo). With @a surface "sch", the
+   * Worker's open schematic instead (the same camera and frame path; @a board is ignored).
    */
   static async attach(
     client: CoreClient,
@@ -145,8 +151,9 @@ export class BoardView {
     board: number,
     callbacks: ViewCallbacks = {},
     renderer: Renderer = "cairo",
+    surface: Surface = "board",
   ) {
-    const view = new BoardView(client, host, callbacks);
+    const view = new BoardView(client, host, callbacks, surface);
     view.board = board;
     await view.attachViewer(renderer);
     view.observer.observe(host);
@@ -171,7 +178,13 @@ export class BoardView {
   private async attachViewer(renderer: Renderer) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };
-    const res = await this.client.request("kicadweb.viewer.v1.Attach", { board: this.board, width: w, height: h, renderer });
+    const res = await this.client.request("kicadweb.viewer.v1.Attach", {
+      board: this.board,
+      width: w,
+      height: h,
+      renderer,
+      surface: this.surface,
+    });
     this.layers = res.layers;
     // Until the first frame lands, input maps through the viewer's camera
     if (this.shownSeq < 0) this.camera = res.camera;
@@ -210,7 +223,7 @@ export class BoardView {
     let answered = false;
     let off = () => {};
     const drawn = new Promise<void>((resolve) => {
-      off = this.client.on("kicadweb.viewer.v1.Frame", () => answered && resolve());
+      off = this.client.on("kicadweb.viewer.v1.Frame", (f) => answered && f.surface === this.surface && resolve());
     });
     try {
       await this.client.request("kicadweb.viewer.v1.SetViewport", {
@@ -219,6 +232,7 @@ export class BoardView {
         nmPerPixel: nmPerCssPixel / this.dpr,
         width: w,
         height: h,
+        surface: this.surface,
       });
       answered = true;
       await drawn;
@@ -230,17 +244,19 @@ export class BoardView {
   async setLayerVisible(layer: number, visible: boolean) {
     const l = this.layers.find((x) => x.id === layer);
     if (l) l.visible = visible;
-    await this.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer, visible });
+    await this.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer, visible, surface: this.surface });
   }
 
   /** Draw a hidden layer faintly, or none (-1): the layer list's hover. */
   async previewLayer(layer: number) {
-    await this.client.request("kicadweb.viewer.v1.PreviewLayer", { layer });
+    await this.client.request("kicadweb.viewer.v1.PreviewLayer", { layer, surface: this.surface });
   }
 
   async highlightNet(net: number) {
+    const changed = net !== this.highlightedNet;
     this.highlightedNet = net;
     await this.client.request("kicadweb.viewer.v1.HighlightNet", { net });
+    if (changed) this.callbacks.onHighlight?.(net);
   }
 
   /** Hit test at a CSS-pixel point; highlights the item's net (or clears the highlight). */
@@ -255,6 +271,7 @@ export class BoardView {
 
   private cameraOp(op: CameraOp, t: Affine): number {
     op.seq = ++cameraSeq;
+    op.surface = this.surface;
     this.client.notify("kicadweb.viewer.v1.Camera", op);
     if (op.op !== "fit") {
       this.pending.push({ seq: op.seq, t });
@@ -357,7 +374,7 @@ export class BoardView {
       const { w, h } = this.pixelSize();
       if (w === this.size.w && h === this.size.h) return;
       this.size = { w, h };
-      await this.client.request("kicadweb.viewer.v1.Resize", { width: w, height: h });
+      await this.client.request("kicadweb.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
     });
   }
 
