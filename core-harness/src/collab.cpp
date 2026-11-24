@@ -563,6 +563,12 @@ private:
                 }
                 else
                 {
+                    // Staged but left as it was (e.g. the target of an align, which KiCad stages
+                    // and moves by zero): not an op. Sent anyway, it would carry no property list
+                    // and so replace the whole item over a collaborator's concurrent edit of it.
+                    if( !c.beforeState.empty() && op["after"] == c.beforeState )
+                        continue;
+
                     op["kind"] = "modify";
 
                     if( !c.beforeState.empty() )
