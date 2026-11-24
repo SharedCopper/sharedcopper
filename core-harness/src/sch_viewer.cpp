@@ -61,6 +61,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_set>
 #include <vector>
@@ -119,6 +120,8 @@ struct SCH_VIEWER
     std::set<KIID> selected;       ///< symbols drawn as selected (cross-probing)
 
     bool    printing = false;
+    /// eeschema's "mark simulation exclusions" (an editor-only overlay), as it was before print mode
+    std::optional<bool> markSimExclusions;
     bool    showSheet = true;
     COLOR4D background;
     bool    customBackground = false;
@@ -132,6 +135,9 @@ struct SCH_VIEWER
 
     ~SCH_VIEWER()
     {
+        if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ); cfg && markSimExclusions )
+            cfg->m_Appearance.mark_sim_exclusions = *markSimExclusions;
+
         // The view's text-variable listener and items belong to the schematic, which outlives us
         if( view )
         {
@@ -205,9 +211,23 @@ void applyRenderSettings( SCH_VIEWER& aViewer )
         rs->m_ShowHiddenPins = false;
         rs->m_ShowHiddenFields = false;
         rs->m_ShowPinAltIcons = false;
+
+        // The painter greys symbols excluded from simulation, by an app setting (not a render
+        // setting) that plots never follow
+        if( cfg && !aViewer.markSimExclusions )
+        {
+            aViewer.markSimExclusions = cfg->m_Appearance.mark_sim_exclusions;
+            cfg->m_Appearance.mark_sim_exclusions = false;
+        }
     }
     else
     {
+        if( cfg && aViewer.markSimExclusions )
+        {
+            cfg->m_Appearance.mark_sim_exclusions = *aViewer.markSimExclusions;
+            aViewer.markSimExclusions.reset();
+        }
+
         rs->m_SymbolLineWidth = settings.m_DefaultLineWidth;
         rs->m_ShowPinAltIcons = cfg && cfg->m_Appearance.show_pin_alt_icons;
         rs->m_ShowRemappedPinNumbers = cfg && cfg->m_Appearance.show_remapped_pin_numbers;

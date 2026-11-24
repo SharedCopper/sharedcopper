@@ -330,8 +330,8 @@ export function installTestHooks(h: Hooks) {
 
   /**
    * The default theme's schematic colours (common/settings/builtin_color_themes.h), grouped where
-   * eeschema gives several layers one colour. A pixel belongs to the class it is nearest to, if it is
-   * nearer to it than to the background and within reach (anti-aliased edges belong to nothing).
+   * eeschema gives several layers one colour, or colours on one line from the background (local
+   * labels' near-black and net class flags' grey are the same ink at different coverage).
    */
   const SCH_CLASSES: [string, [number, number, number][]][] = [
     ["wires, junctions", [[0, 150, 0]]],
@@ -341,30 +341,52 @@ export function installTestHooks(h: Hooks) {
     ["references, values, pin names, sheet names", [[0, 100, 100]]],
     ["fields", [[132, 0, 132]]],
     ["hierarchical labels, sheet files", [[114, 86, 0]]],
-    ["local labels", [[15, 15, 15]]],
+    ["local labels, net class flags", [[15, 15, 15]]],
     ["notes", [[0, 0, 194]]],
-    ["net class flags", [[72, 72, 72]]],
   ];
   const SCH_BACKGROUND: [number, number, number] = [245, 244, 239];
+  /** Coverage a pixel needs to count as its class's (both sides anti-alias: thin lines are faint). */
+  const MIN_COVERAGE = 0.25;
 
+  /** Symbol body fill: the other colour lines are drawn over (outlines, pins, text inside symbols). */
+  const SCH_FILL: [number, number, number] = [255, 255, 194];
+  const FILL_CLASS = SCH_CLASSES.findIndex(([name]) => name === "symbol body fill");
+
+  /**
+   * Each pixel's class, or -1: the pixel is read as a class colour laid at some coverage a over the
+   * background or over a symbol's body fill (pixel = base + a·(colour − base), as anti-aliasing
+   * blends), and takes the class that explains it best with a ≥ MIN_COVERAGE, if it explains it well
+   * enough. (A thin red outline over the yellow fill blends to an orange that a background-only model
+   * reads as another class.)
+   */
   function classify(px: Uint8ClampedArray, n: number) {
     const out = new Int8Array(n).fill(-1);
-    const d2 = (o: number, c: [number, number, number]) =>
-      (px[o] - c[0]) ** 2 + (px[o + 1] - c[1]) ** 2 + (px[o + 2] - c[2]) ** 2;
+    const models = [SCH_BACKGROUND, SCH_FILL].flatMap((base, b) =>
+      SCH_CLASSES.flatMap(([, colours], k) =>
+        b === 1 && k === FILL_CLASS
+          ? []
+          : colours.map((c) => {
+              const d = [c[0] - base[0], c[1] - base[1], c[2] - base[2]];
+              return { k, base, d, len2: d[0] ** 2 + d[1] ** 2 + d[2] ** 2 };
+            }),
+      ),
+    );
     for (let i = 0; i < n; i++) {
       const o = i * 4;
-      const bg = d2(o, SCH_BACKGROUND);
-      if (bg < 40 * 40) continue;
-      let best = -1, bestD = 70 * 70;
-      SCH_CLASSES.forEach(([, colours], k) => {
-        for (const c of colours) {
-          const d = d2(o, c);
-          if (d < bestD && d < bg) {
-            bestD = d;
-            best = k;
-          }
+      const nearBg = (px[o] - SCH_BACKGROUND[0]) ** 2 + (px[o + 1] - SCH_BACKGROUND[1]) ** 2 + (px[o + 2] - SCH_BACKGROUND[2]) ** 2;
+      if (nearBg < 12 * 12) continue;
+      let best = -1, bestResidual = 30 * 30;
+      for (const { k, base, d, len2 } of models) {
+        const p0 = px[o] - base[0], p1 = px[o + 1] - base[1], p2 = px[o + 2] - base[2];
+        const a = Math.min(1, (p0 * d[0] + p1 * d[1] + p2 * d[2]) / len2);
+        // Over the fill, the fill itself (a ≈ 0) is the fill class, not a faint line
+        if (a < MIN_COVERAGE) continue;
+        const r = (p0 - a * d[0]) ** 2 + (p1 - a * d[1]) ** 2 + (p2 - a * d[2]) ** 2;
+        if (r < bestResidual) {
+          bestResidual = r;
+          best = k;
         }
-      });
+      }
       out[i] = best;
     }
     return out;

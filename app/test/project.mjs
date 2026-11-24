@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// M8 projects end to end: the document server with a data dir + headless Chromium (Playwright image),
+// everything through the real pages, mouse and keyboard:
+//   P1  upload a project as a zip from the list page (complex_hierarchy: 3 sheets, one file used by two
+//       of them, and a board); the page goes to /p/<id>
+//   P2  upload another project as a folder (pic_programmer) through "Choose folder…"
+//   P3  the list page shows both projects with their sheet hierarchy; a board alone is still listed
+//       on its own (P13)
+//   P4  /p/<id>: the schematic's root sheet is drawn next to the live board (Split), the Sheets panel
+//       lists the hierarchy, the breadcrumbs say Root
+//   P5  sheet navigation: a click in the Sheets panel, Alt+Backspace (leave), a double click on a sheet
+//       symbol (enter), Page Down / Page Up (next / previous), Alt+Left (back); the shared sheet's two
+//       instances show their own references
+//   P6  a click on a symbol: the item card and status bar describe it, and its footprint is selected on
+//       the board (cross-probe)
+//   P7  a click on a wire: its net is highlighted on the schematic and on the board
+//   P8  a footprint selected on the board: the schematic goes to its sheet and selects the symbol
+//   P9  a net highlighted on the board: highlighted on the schematic
+//   P10 this user's view: Schematic only, another sheet, a zoom; after a reload all of it is back,
+//       and none of it is in the board's journal
+//   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap
+//   P12 download the project as a zip: every schematic file as uploaded, the board as the server holds it
+//   P13 a board uploaded alone opens as before, with no schematic
+// Run once per renderer (--renderer cairo | webgpu).
+//
+//   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
+//                    --out <dir> [--renderer cairo|webgpu] [--port 8772]
+import { spawn } from "node:child_process";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { createRequire } from "node:module";
+import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const demos = opt("demos");
+const renderer = opt("renderer", "cairo");
+const port = Number(opt("port", "8772"));
+const serverPath = opt("server");
+const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+const dataDir = join(out, "data");
+
+// The projects as a user would hand them over: complex_hierarchy zipped, pic_programmer as a folder
+async function walk(dir) {
+  const files = {};
+  async function go(d) {
+    for (const name of await readdir(d)) {
+      const p = join(d, name);
+      if ((await stat(p)).isDirectory()) await go(p);
+      else files[relative(dir, p).split("\\").join("/")] = await readFile(p);
+    }
+  }
+  await go(dir);
+  return files;
+}
+const zipFiles = await walk(join(demos, "complex_hierarchy"));
+const zipPath = join(out, "complex_hierarchy.zip");
+await writeFile(zipPath, zipSync(Object.fromEntries(Object.entries(zipFiles).map(([p, d]) => [`complex_hierarchy/${p}`, d]))));
+const folderPath = join(out, "pic_programmer");
+await cp(join(demos, "pic_programmer"), folderPath, { recursive: true });
+
+const server = spawn(
+  process.execPath,
+  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const t = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(t);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { renderer, steps: [] };
+const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
+result.browser = `chromium ${browser.version()}`;
+const step = (s) => {
+  const ok = s.ok !== false;
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1500)}`);
+};
+const logs = [];
+const shot = (page, name) => page.screenshot({ path: join(out, `${renderer}-${name}.png`) });
+
+async function newPage(viewport = { width: 1500, height: 950 }) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${m.type()}: ${m.text()}`));
+  return { ctx, page };
+}
+
+/** The project page is up: schematic loaded and drawn. */
+async function projectReady(page) {
+  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera, null, { timeout: 180000 });
+  await page.waitForTimeout(500);
+}
+
+const state = (page) =>
+  page.evaluate(() => {
+    const p = window.kicadweb.project;
+    const crumbs = [...document.querySelectorAll("#sch-crumbs .crumb")].map((c) => c.textContent);
+    return {
+      mode: p.mode(),
+      sheet: p.current()?.path,
+      page: p.current()?.page,
+      name: p.current()?.name,
+      crumbs,
+      tree: [...document.querySelectorAll("#sheet-tree [role=treeitem]")].map((r) => ({
+        label: r.textContent,
+        selected: r.getAttribute("aria-selected"),
+      })),
+      net: p.pane.net,
+      selected: p.pane.selected,
+      info: document.getElementById("sch-info").textContent,
+      pick: document.getElementById("pick").textContent,
+      renderer: p.pane.view.rendererInfo.renderer,
+    };
+  });
+
+/** Scan the schematic canvas for a hit matching @a want (a predicate source); its CSS point. */
+async function findOnCanvas(page, want) {
+  return page.evaluate(async (src) => {
+    const pred = new Function("hit", `return (${src})(hit)`);
+    const p = window.kicadweb.project;
+    const r = document.getElementById("sch-canvas").getBoundingClientRect();
+    for (let y = 0.08; y < 0.95; y += 0.025)
+      for (let x = 0.05; x < 0.95; x += 0.02) {
+        const hit = await p.hitTest(x * r.width, y * r.height);
+        if (hit && pred(hit)) return { x: r.left + x * r.width, y: r.top + y * r.height, hit };
+      }
+    return null;
+  }, want.toString());
+}
+
+let projectId = "";
+try {
+  // ---- P1 zip upload through the list page
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/`);
+    await page.fill("#name", "Alice");
+    await page.setInputFiles("#files", zipPath);
+    await page.fill("#title", "Complex hierarchy demo");
+    const dropText = await page.textContent("#drop-text");
+    await Promise.all([page.waitForURL(/\/p\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
+    projectId = /\/p\/([a-z0-9]+)/.exec(page.url())[1];
+    const meta = await (await fetch(`${base}/api/projects/${projectId}`)).json();
+    step({
+      name: "P1 zip upload",
+      ok: /Project zip/.test(dropText) && meta.sheets.length === 3 && !!meta.board && meta.root === "complex_hierarchy.kicad_sch",
+      dropText,
+      sheets: meta.sheets.map((s) => `${s.page} ${s.name || "(root)"} ${s.file}`),
+      board: meta.board,
+      skipped: meta.skipped.length,
+    });
+    await page.close();
+  }
+
+  // ---- P2 folder upload
+  let folderId = "";
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/`);
+    await page.setInputFiles("#folder", folderPath);
+    const dropText = await page.textContent("#drop-text");
+    await Promise.all([page.waitForURL(/\/p\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
+    folderId = /\/p\/([a-z0-9]+)/.exec(page.url())[1];
+    const meta = await (await fetch(`${base}/api/projects/${folderId}`)).json();
+    step({ name: "P2 folder upload", ok: /Project pic_programmer/.test(dropText) && meta.sheets.length === 2 && !!meta.board, dropText, sheets: meta.sheets.length });
+    await page.close();
+  }
+
+  // ---- P13 (early, for the list) a board alone
+  let boardAloneId = "";
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/`);
+    // The editor goes by the name given on the list page (else it asks)
+    await page.fill("#name", "Bob");
+    await page.setInputFiles("#files", [join(demos, "video", "video.kicad_pcb"), join(demos, "video", "video.kicad_pro")]);
+    await Promise.all([page.waitForURL(/\/b\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
+    boardAloneId = /\/b\/([a-z0-9]+)/.exec(page.url())[1];
+    await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    await page.waitForTimeout(1500);
+    const s = await page.evaluate(() => ({
+      project: !!window.kicadweb.project,
+      sheetsHidden: document.getElementById("sheets-panel").hidden,
+      schHidden: document.getElementById("sch-stage").hidden,
+      layers: document.querySelectorAll("#layers .layer").length,
+    }));
+    step({ name: "P13 board alone opens without a schematic", ok: !s.project && s.sheetsHidden && s.schHidden && s.layers > 5, ...s });
+    await page.close();
+  }
+
+  // ---- P3 the list
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/`);
+    await page.waitForSelector(".project", { timeout: 30000 });
+    await page.click(`details[data-project="${projectId}"] summary`);
+    const s = await page.evaluate((id) => ({
+      projects: document.querySelectorAll(".project").length,
+      summary: document.querySelector(`details[data-project="${id}"] summary`)?.textContent,
+      sheets: [...document.querySelectorAll(`details[data-project="${id}"] li`)].map((li) => li.textContent),
+      sheetLinks: [...document.querySelectorAll(`details[data-project="${id}"] li a`)].map((a) => a.getAttribute("href")),
+      boards: [...document.querySelectorAll("#boards tr a")].map((a) => a.getAttribute("href")),
+    }), projectId);
+    // The list refreshes every 10 s: the opened sheet list must stay open
+    await page.waitForTimeout(10500);
+    const stillOpen = await page.evaluate((id) => document.querySelector(`details[data-project="${id}"]`)?.open, projectId);
+    step({
+      name: "P3 list: projects with their sheets, boards alone",
+      ok: s.projects === 2 && s.sheets.length === 3 && s.sheetLinks.every((h) => h.startsWith(`/p/${projectId}?sheet=`)) &&
+        s.boards.includes(`/b/${boardAloneId}`) && stillOpen,
+      ...s,
+      stillOpen,
+    });
+    await shot(page, "list");
+    await page.close();
+  }
+
+  // ---- P4 .. P10 the project page
+  const url = `${base}/p/${projectId}?name=Alice&renderer=${renderer}`;
+  let { ctx, page } = await newPage();
+  await page.goto(url);
+  await projectReady(page);
+  let s = await state(page);
+  const sheets = await page.evaluate(() => window.kicadweb.project.sheets());
+  step({
+    ...s,
+    name: "P4 project page: root sheet next to the board",
+    ok: s.mode === "split" && s.sheet === sheets[0].path && s.tree.length === 3 && s.tree[0].selected === "true" &&
+      s.crumbs.join(" ") === "Root" && s.renderer === renderer &&
+      (await page.evaluate(() => !!window.kicadweb.collab?.view)),
+  });
+  await shot(page, "project");
+
+  // P5 navigation
+  {
+    const r = [];
+    await page.click(`#sheet-tree [role=treeitem]:nth-child(2)`);
+    await page.waitForTimeout(400);
+    let a = await state(page);
+    r.push({ how: "tree click", page: a.page, crumbs: a.crumbs });
+    const refsOnSecond = await page.evaluate(() => window.kicadweb.project.findSymbols(["R202", "R302"]));
+    // Keys go to the canvas last pressed in: an empty corner of the schematic
+    const canvas = await page.locator("#sch-canvas").boundingBox();
+    await page.mouse.click(canvas.x + 6, canvas.y + 6);
+    await page.keyboard.press("Alt+Backspace");
+    await page.waitForTimeout(400);
+    const left = await state(page);
+    r.push({ how: "Alt+Backspace", page: left.page, crumbs: left.crumbs });
+    // a sheet symbol on the root: double click it
+    await page.evaluate(() => window.kicadweb.project.pane.fit());
+    await page.waitForTimeout(400);
+    const sheetHit = await findOnCanvas(page, (hit) => !!hit.sheet);
+    if (sheetHit) {
+      await page.mouse.dblclick(sheetHit.x, sheetHit.y);
+      await page.waitForTimeout(600);
+    }
+    const entered = await state(page);
+    r.push({ how: "double click sheet", target: sheetHit?.hit.sheet, page: entered.page });
+    await page.keyboard.press("PageDown");
+    await page.waitForTimeout(400);
+    const next = await state(page);
+    r.push({ how: "PageDown", page: next.page });
+    await page.keyboard.press("PageUp");
+    await page.waitForTimeout(400);
+    const prev = await state(page);
+    r.push({ how: "PageUp", page: prev.page });
+    await page.keyboard.press("Alt+ArrowLeft");
+    await page.waitForTimeout(400);
+    const back = await state(page);
+    r.push({ how: "Alt+Left", page: back.page });
+    step({
+      name: "P5 sheet navigation",
+      ok: a.page === sheets[1].page && a.crumbs.length === 2 && left.page === sheets[0].page && !!sheetHit &&
+        entered.sheet === sheetHit.hit.sheet.path && next.page !== entered.page && prev.page === entered.page &&
+        back.page === next.page &&
+        // the shared sheet's instances: R202 on one, R302 on the other, both from ampli_ht.kicad_sch
+        new Set(refsOnSecond.map((x) => x.path)).size === 2,
+      moves: r,
+      refsOnSecond,
+    });
+  }
+
+  // P6 symbol click -> info + board selection
+  {
+    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[1].path);
+    await page.waitForTimeout(400);
+    const [sym] = await page.evaluate(() => window.kicadweb.project.findSymbols(["R202"]));
+    const at = await page.evaluate(([x, y]) => window.kicadweb.project.toClient(x, y), [sym.bbox[0] + sym.bbox[2] / 2, sym.bbox[1] + sym.bbox[3] / 2]);
+    await page.mouse.click(at.x, at.y);
+    await page.waitForTimeout(800);
+    const a = await state(page);
+    const boardSel = await page.evaluate(async () => {
+      const sel = await window.kicadweb.collab.client.request("kicadweb.select.v1.Get", {});
+      const infos = await Promise.all((sel.selection ?? []).map((k) => window.kicadweb.collab.info(k)));
+      return infos.map((i) => i?.reference);
+    });
+    step({
+      name: "P6 symbol click: item card, status, footprint selected on the board",
+      ok: a.selected.includes(sym.uuid) && /R202/.test(a.info) && /R202/.test(a.pick) && boardSel.includes("R202"),
+      info: a.info,
+      pick: a.pick,
+      boardSel,
+    });
+    await shot(page, "symbol");
+  }
+
+  // P7 wire click -> net highlight on both
+  {
+    const wire = await findOnCanvas(page, (hit) => hit.type === "Wire" && !!hit.net);
+    if (wire) await page.mouse.click(wire.x, wire.y);
+    await page.waitForTimeout(800);
+    const a = await state(page);
+    const board = await page.evaluate(async (net) => {
+      const { nets } = await window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {});
+      const code = nets.find((n) => n.name === net)?.code ?? -1;
+      return { code, highlighted: window.kicadweb.collab.view.highlightedNet };
+    }, wire?.hit.net);
+    step({
+      name: "P7 wire click: net highlighted on schematic and board",
+      ok: !!wire && a.net === wire.hit.net && board.code > 0 && board.highlighted === board.code,
+      net: wire?.hit.net,
+      schNet: a.net,
+      board,
+    });
+    await shot(page, "net");
+    await page.keyboard.press("Escape");
+  }
+
+  // P8 board selection -> schematic
+  {
+    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[0].path);
+    const kiid = await page.evaluate(async () => (await window.kicadweb.collab.footprintInfo("R302"))?.kiid);
+    await page.evaluate((k) => window.kicadweb.collab.select([k]), kiid);
+    await page.waitForTimeout(1000);
+    const a = await state(page);
+    const [sym] = await page.evaluate(() => window.kicadweb.project.findSymbols(["R302"]));
+    step({ name: "P8 footprint selected on the board: schematic goes to its sheet", ok: a.sheet === sym.path && a.selected.includes(sym.uuid), sheet: a.sheet, want: sym.path });
+    await page.evaluate(() => window.kicadweb.collab.select([]));
+  }
+
+  // P9 board net highlight -> schematic
+  {
+    const net = await page.evaluate(async () => {
+      const { nets } = await window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {});
+      const n = nets.find((x) => x.name.startsWith("/") && x.code > 0) ?? nets.find((x) => x.code > 0);
+      await window.kicadweb.collab.view.highlightNet(n.code);
+      return n.name;
+    });
+    await page.waitForTimeout(800);
+    const a = await state(page);
+    step({ name: "P9 net highlighted on the board: highlighted on the schematic", ok: a.net === net, net, schNet: a.net });
+    await page.evaluate(() => window.kicadweb.collab.view.highlightNet(0));
+  }
+
+  // P10 view state across a reload
+  {
+    await page.click('#view-switch [data-mode="sch"]');
+    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[2].path);
+    await page.waitForTimeout(300);
+    const box = await page.locator("#sch-canvas").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120);
+    await page.waitForTimeout(1200);
+    const before = { ...(await state(page)), vp: await page.evaluate(() => window.kicadweb.project.pane.viewport()) };
+    await page.waitForTimeout(500);
+    await page.reload();
+    await projectReady(page);
+    const after = { ...(await state(page)), vp: await page.evaluate(() => window.kicadweb.project.pane.viewport()) };
+    const journal = await (await fetch(`${base}/api/boards/${(await (await fetch(`${base}/api/projects/${projectId}`)).json()).board}`)).json();
+    const close = (a, b) => Math.abs(a - b) <= Math.max(2, Math.abs(b) * 0.01);
+    step({
+      name: "P10 view state back after a reload, never an op",
+      ok: after.mode === "sch" && after.sheet === sheets[2].path && !!before.vp && !!after.vp &&
+        close(after.vp.nmPerCssPixel, before.vp.nmPerCssPixel) && close(after.vp.cx, before.vp.cx) && journal.seq === 0,
+      before: { mode: before.mode, sheet: before.sheet, vp: before.vp },
+      after: { mode: after.mode, sheet: after.sheet, vp: after.vp },
+      seq: journal.seq,
+    });
+    await shot(page, "reloaded");
+  }
+  await ctx.close();
+
+  // P11 phone width
+  {
+    ({ ctx, page } = await newPage({ width: 390, height: 844 }));
+    await page.goto(`${base}/p/${folderId}?name=Phone&renderer=${renderer}`);
+    await projectReady(page);
+    const split = await page.locator('#view-switch [data-mode="split"]').isVisible();
+    await page.click('#view-switch [data-mode="sch"]');
+    const tree = page.locator("#sheet-tree [role=treeitem]").nth(1);
+    await tree.scrollIntoViewIfNeeded();
+    await tree.click();
+    await page.waitForTimeout(600);
+    const a = await state(page);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    await shot(page, "phone");
+    step({ name: "P11 phone width", ok: !split && a.mode === "sch" && a.tree.length === 2 && a.tree[1].selected === "true" && !overflow, split, overflow, mode: a.mode });
+    await ctx.close();
+  }
+
+  // P12 download
+  {
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=native`);
+    const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    const names = Object.keys(zip);
+    const sch = names.filter((n) => n.endsWith(".kicad_sch"));
+    const same = sch.every((n) => Buffer.from(zip[n]).equals(zipFiles[n.replace(/^complex_hierarchy\//, "")]));
+    const meta = await (await fetch(`${base}/api/projects/${projectId}`)).json();
+    const save = Buffer.from(await (await fetch(`${base}/api/boards/${meta.board}/download?format=native`)).arrayBuffer());
+    const board = zip["complex_hierarchy/complex_hierarchy.kicad_pcb"];
+    step({
+      name: "P12 project zip download",
+      ok: res.ok && sch.length === 2 && same && !!board && Buffer.from(board).equals(save) && names.includes("complex_hierarchy/complex_hierarchy.kicad_pro"),
+      files: names.length,
+      schematics: sch,
+      same,
+    });
+  }
+} catch (e) {
+  step({ name: "exception", ok: false, error: String(e?.stack || e) });
+}
+
+result.logs = logs.slice(0, 200);
+result.serverLog = serverLog.join("").split("\n").slice(-60);
+await writeFile(join(out, `results-${renderer}.json`), JSON.stringify(result, null, 2));
+await browser.close();
+server.kill("SIGTERM");
+const failed = result.steps.filter((s) => !s.ok);
+console.error(`${result.steps.length - failed.length}/${result.steps.length} steps passed (${renderer})`);
+process.exit(failed.length ? 1 : 0);
