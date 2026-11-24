@@ -35,6 +35,16 @@ stamp=$SRC/.git/kicadweb-series
 
 g() { git -C "$SRC" -c user.name=KiCadWeb -c user.email=build@kicadweb.invalid "$@"; }
 
+# KiCad's build writes some generated headers into the source tree (markdown help as C strings,
+# eeschema's *_help_md.h). They are not a local edit: keep them from marking the tree dirty, which
+# would reset and clean it (and rebuild everything) on the next run.
+exclude_generated() {
+  [ -d "$SRC/.git" ] || return 0
+  mkdir -p "$SRC/.git/info"
+  grep -qxF '*_md.h' "$SRC/.git/info/exclude" 2>/dev/null || echo '*_md.h' >>"$SRC/.git/info/exclude"
+}
+exclude_generated
+
 if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] &&
    [ -z "$(g status --porcelain --untracked-files=normal)" ]; then
   log "KiCad source up to date ($SRC, series $want)"
@@ -43,6 +53,7 @@ fi
 
 mkdir -p "$SRC"
 [ -d "$SRC/.git" ] || git init -q "$SRC"
+exclude_generated
 if g remote get-url origin >/dev/null 2>&1; then
   g remote set-url origin "$KICAD_REPO"
 else
