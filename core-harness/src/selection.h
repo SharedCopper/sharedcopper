@@ -79,8 +79,9 @@ std::string SelectionGet( int aBoard );
 
 /// The items an edit acts on, as the EDIT_TOOL action takes them with RequestSelection() and its
 /// client filter: aAction "move", "drag", "rotate", "flip", "delete", "duplicate", "copy", and the
-/// placement tools' "align", "distribute" (placement.h); "distribute" takes nothing when locked
-/// items were filtered out (the tool stops there, as pcbnew's does). With an
+/// placement tools' "align", "distribute", "moveExact", "positionRelative", "createArray"
+/// (placement.h); "distribute" and "positionRelative" take nothing when locked items were filtered
+/// out (those tools stop there, as pcbnew's do). With an
 /// empty selection, the item under (aX, aY) is taken (pcbnew's hover selection; "hover": true, and
 /// it is cleared after the edit, as the edit tools do). {"items", "hover", "lockedFiltered",
 /// "promoted" (delete: pads became their footprints and nothing is deleted this time)}.

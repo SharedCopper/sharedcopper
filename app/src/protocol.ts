@@ -227,9 +227,54 @@ export type SelectionAction =
   | "delete"
   | "duplicate"
   | "copy"
-  /** ALIGN_DISTRIBUTE_TOOL's requests (core-harness/src/placement.h). */
+  /** The placement tools' requests (core-harness/src/placement.h). */
   | "align"
-  | "distribute";
+  | "distribute"
+  | "moveExact"
+  | "positionRelative"
+  | "createArray";
+
+/** A dialog's offset entry: Cartesian, or polar (KiCad's FromPolar; board coordinates, Y down). nm, degrees. */
+export type OffsetEntry = { dx: number; dy: number; polar?: false } | { polar: true; r: number; angle: number };
+
+/** pcbnew's Move Exactly rotation anchors (ROTATION_ANCHOR). */
+export type RotationAnchor = "item" | "selection" | "localOrigin" | "auxOrigin";
+
+export type MoveExactRequest = OffsetEntry & {
+  kiids: string[];
+  /** Degrees, counter-clockwise. */
+  rotation: number;
+  anchor?: RotationAnchor;
+  localOrigin?: [number, number];
+};
+
+/** A Position Relative To reference (DIALOG_POSITION_RELATIVE's anchor types). */
+export type RelativeReference =
+  | { kind: "item"; kiid: string }
+  | { kind: "point"; x: number; y: number }
+  | { kind: "localOrigin"; x: number; y: number }
+  | { kind: "gridOrigin" };
+
+export interface PositionRelativeInfo {
+  ok: boolean;
+  error?: string;
+  anchor: [number, number];
+  reference: [number, number];
+  referenceText: string;
+  offset: [number, number];
+  polar: { r: number; angle: number };
+}
+
+/** pcbnew's Create Array dialog, board editor (DIALOG_CREATE_ARRAY), nm and degrees. */
+export interface ArrayRequest {
+  kiids: string[];
+  type: "grid" | "circular";
+  grid?: { nx: number; ny: number; dx: number; dy: number; offsetX: number; offsetY: number; stagger: number; staggerRows: boolean; centred: boolean };
+  circular?: { centerX: number; centerY: number; angle: number; fullCircle: boolean; offsetAngle: number; clockwise: boolean; count: number; rotateItems: boolean };
+  arrange: boolean;
+  reannotate: boolean;
+  confirmStacked?: boolean;
+}
 
 /** An item as the placement tools see it (core-harness/src/placement.h PlacementBoxes), nm, degrees. */
 export interface PlacementBox {
@@ -239,6 +284,8 @@ export interface PlacementBox {
   pos: [number, number];
   angle: number;
   locked: boolean;
+  /** A footprint's reference. */
+  ref: string | null;
 }
 
 /** pcbnew's Align actions (ALIGN_DISTRIBUTE_TOOL): the edge or centre items line up on. */
@@ -602,6 +649,17 @@ export interface Requests {
   "kicadweb.edit.v1.Distribute": [{ kiids: string[]; mode: DistributeMode }, EditResult];
   /** The boxes the placement tools measure (a footprint's without its texts), for tests. */
   "kicadweb.edit.v1.PlacementBoxes": [{ kiids: string[] }, { items: (PlacementBox | null)[] }];
+  /** pcbnew's Move Exactly, Position Relative To and Create Array on KiCad's code (placement.h). */
+  "kicadweb.edit.v1.MoveExact": [MoveExactRequest, EditResult];
+  "kicadweb.edit.v1.PositionRelative": [OffsetEntry & { kiids: string[]; reference: RelativeReference }, EditResult];
+  "kicadweb.edit.v1.PositionRelativeInfo": [{ kiids: string[]; reference: RelativeReference }, PositionRelativeInfo];
+  /** Refused with `stacked` (the number of positions) when copies would stack, unless confirmStacked. */
+  "kicadweb.edit.v1.CreateArray": [ArrayRequest, EditResult & { select?: string[]; stacked?: number }];
+  /** KiCad's polar conversions (degrees). */
+  "kicadweb.edit.v1.Polar": [
+    { toPolar: [number, number] } | { fromPolar: [number, number] },
+    { r?: number; angle?: number; x?: number; y?: number; ok?: boolean; error?: string },
+  ];
 
   /**
    * Selection: KiCad's PCB_SELECTION_TOOL in the core, one UI event per request (selection.h). World

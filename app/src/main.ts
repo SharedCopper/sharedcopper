@@ -6,6 +6,7 @@
 import { CoreClient } from "./client";
 import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
+import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { startCollab } from "./collab/ui";
@@ -15,6 +16,8 @@ const statusEl = $("status");
 const stage = $("stage");
 const layersEl = $("layers");
 const fitButton = $<HTMLButtonElement>("fit");
+/** The status bar's coordinates: X/Y, dx/dy/dist from the local origin, r/θ when polar is on. */
+const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 
 const client = new CoreClient();
 client.on("kicadweb.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
@@ -110,8 +113,6 @@ rendererSelect.addEventListener("change", () => {
   }
   if (view) void view.setRenderer(wantedRenderer).catch((err) => status(`Renderer switch failed: ${err}`));
 });
-
-const mm = (nm: number) => (nm / 1e6).toFixed(3);
 
 // ---- Layers list (right dock)
 /** The layer list's <label class="layer"> rows by board layer name (matches ItemInfo.layer). */
@@ -287,7 +288,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
       },
       onCursor: (p) => {
         viewHooks.onCursor?.(p);
-        $("cursor").textContent = p ? `X ${mm(p.x)}  Y ${mm(p.y)} mm` : "";
+        coords.show(p);
       },
       onViewChange: () => viewHooks.onViewChange?.(),
       onContextMenu: (_world, css) => {
@@ -363,6 +364,11 @@ let collabMode = false;
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   if (e.key === "Home") view?.fit();
+  // Space: the local coordinates origin goes to the cursor (the live session handles its own, on the grid)
+  if (e.key === " " && !collabMode && view && coords.last) {
+    e.preventDefault();
+    coords.setLocalOrigin(coords.last);
+  }
   if (e.key === "Escape" && view && !collabMode) {
     viewerMenu.cancel();
     void view.highlightNet(0);
@@ -399,6 +405,7 @@ if (params.get("doc")) {
       markActiveLayer,
       setLayerActivator: (fn) => (onActivateLayer = fn),
       layerColor: getLayerColor,
+      coords,
     },
     params,
   ).catch((err) => status(`Collaboration failed: ${err}`));

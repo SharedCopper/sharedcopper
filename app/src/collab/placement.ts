@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// pcbnew's placement actions on the selection: Align/Distribute (ALIGN_DISTRIBUTE_TOOL). What each
-// action takes from the selection is KiCad's RequestSelection() with the tool's own client filter
-// (select.v1.ForAction "align" / "distribute"), and the moves are KiCad's code in the core
-// (core-harness/src/placement.h, KiCad patch 0034). Each action is one commit, so one op group for
-// the collaboration session and one undo step.
+// pcbnew's placement actions on the selection: Align/Distribute (ALIGN_DISTRIBUTE_TOOL), and the menu
+// entries of the placement dialogs (placement-dialogs.ts: Move Exactly, Position Relative To, Create
+// Array). What each action takes from the selection is KiCad's RequestSelection() with the tool's own
+// client filter (select.v1.ForAction), and the work is KiCad's code in the core
+// (core-harness/src/placement.h, KiCad patches 0034 and 0035). Each action is one commit, so one op
+// group for the collaboration session and one undo step.
 
 import type { CoreClient } from "../client";
 import type { AlignMode, DistributeMode } from "../protocol";
@@ -29,6 +30,10 @@ export const PLACEMENT_ICONS = {
   horizontalCenters: svg(`<path d="M3 2v12M8 2v12M13 2v12" stroke-dasharray="1.4 1.4"/><rect x="1.8" y="6" width="2.4" height="4" rx="0.6"/><rect x="6.5" y="5" width="3" height="6" rx="0.6"/><rect x="11.8" y="6.5" width="2.4" height="3" rx="0.6"/>`),
   horizontalGaps: svg(`<rect x="1.5" y="5" width="3" height="6" rx="0.6"/><rect x="6.5" y="5" width="3" height="6" rx="0.6"/><rect x="11.5" y="5" width="3" height="6" rx="0.6"/><path d="M4.8 13h1.4M9.8 13h1.4"/>`),
   verticalCenters: svg(`<path d="M2 3h12M2 8h12M2 13h12" stroke-dasharray="1.4 1.4"/><rect x="6" y="1.8" width="4" height="2.4" rx="0.6"/><rect x="5" y="6.5" width="6" height="3" rx="0.6"/><rect x="6.5" y="11.8" width="3" height="2.4" rx="0.6"/>`),
+  position: svg(`<path d="M8 1.5v13M1.5 8h13"/><path d="M8 1.5 6.5 3M8 1.5 9.5 3M14.5 8 13 6.5M14.5 8 13 9.5"/><circle cx="8" cy="8" r="2"/>`),
+  array: svg(`<rect x="2" y="2" width="3.5" height="3.5" rx="0.6"/><rect x="10.5" y="2" width="3.5" height="3.5" rx="0.6"/><rect x="2" y="10.5" width="3.5" height="3.5" rx="0.6"/><rect x="10.5" y="10.5" width="3.5" height="3.5" rx="0.6"/>`),
+  moveExact: svg(`<path d="M2.5 13.5 12 4"/><path d="M8 3.5h4.5V8"/><path d="M2.5 9v4.5H7" stroke-dasharray="1.4 1.4"/>`),
+  relative: svg(`<circle cx="3.5" cy="12.5" r="1.6"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8"/><path d="M5 11 9.5 6.5" stroke-dasharray="1.4 1.4"/>`),
   verticalGaps: svg(`<rect x="5" y="1.5" width="6" height="3" rx="0.6"/><rect x="5" y="6.5" width="6" height="3" rx="0.6"/><rect x="5" y="11.5" width="6" height="3" rx="0.6"/><path d="M13 4.8v1.4M13 9.8v1.4"/>`),
 };
 
@@ -67,6 +72,21 @@ export function alignMenuItems(selected: number): MenuItem[] {
   return items;
 }
 
+/** pcbnew's Position submenu (EDIT_TOOL's makePositioningToolsMenu), the entries implemented here. */
+export function positionMenuItems(): MenuItem[] {
+  return [
+    { id: "move-exact", label: "Move Exactly…", key: "Shift+M", accel: "", icon: PLACEMENT_ICONS.moveExact },
+    { id: "position-relative", label: "Position Relative To…", key: "Shift+P", accel: "", icon: PLACEMENT_ICONS.relative },
+  ];
+}
+
+/** The placement dialogs (placement-dialogs.ts), set by the page. */
+export interface PlacementDialogs {
+  moveExact: { open(): Promise<void> };
+  positionRelative: { open(): Promise<void> };
+  createArray: { open(): Promise<void> };
+}
+
 export interface PlacementDeps {
   client: CoreClient;
   session: CollabSession;
@@ -75,10 +95,22 @@ export interface PlacementDeps {
 }
 
 export class PlacementActions {
+  dialogs: PlacementDialogs | null = null;
+
   constructor(private readonly deps: PlacementDeps) {}
 
-  /** A menu entry id from alignMenuItems(): run it. Returns false for ids that are not ours. */
+  /**
+   * A menu entry id from alignMenuItems(), positionMenuItems() or "create-array": run it. Returns
+   * false for ids that are not ours.
+   */
   async run(id: string, at?: Point): Promise<boolean> {
+    if (at) this.deps.tool.pointer = at;
+    if (id === "move-exact" || id === "position-relative" || id === "create-array") {
+      const d = this.dialogs;
+      if (!d) return false;
+      await (id === "move-exact" ? d.moveExact : id === "position-relative" ? d.positionRelative : d.createArray).open();
+      return true;
+    }
     const align = /^align-(\w+)$/.exec(id);
     if (align && ALIGN_ACTIONS.some(([m]) => m === align[1])) {
       await this.align(align[1] as AlignMode, at);

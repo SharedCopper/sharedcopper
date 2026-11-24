@@ -128,6 +128,11 @@ interface KiCadCore {
   editAlign(board: number, kiidsJson: string, mode: string, x: number, y: number): string;
   editDistribute(board: number, kiidsJson: string, mode: string): string;
   placementBoxes(board: number, kiidsJson: string): string;
+  editMoveExact(board: number, kiidsJson: string, optsJson: string): string;
+  editPositionRelative(board: number, kiidsJson: string, optsJson: string): string;
+  positionRelativeInfo(board: number, kiidsJson: string, refJson: string): string;
+  editCreateArray(board: number, kiidsJson: string, optsJson: string): string;
+  polarConvert(json: string): string;
   selectionConfigure(board: number, json: string): string;
   selectionClick(board: number, x: number, y: number, mods: number): string;
   selectionDisambiguate(board: number, x: number, y: number, mods: number): string;
@@ -483,6 +488,21 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.edit.v1.PlacementBoxes"({ kiids }) {
     return { items: JSON.parse(need().placementBoxes(needBoard(), JSON.stringify(kiids))) };
+  },
+  "kicadweb.edit.v1.MoveExact"({ kiids, ...opts }) {
+    return edit((c, b) => c.editMoveExact(b, JSON.stringify(kiids), JSON.stringify(opts)));
+  },
+  "kicadweb.edit.v1.PositionRelative"({ kiids, ...opts }) {
+    return edit((c, b) => c.editPositionRelative(b, JSON.stringify(kiids), JSON.stringify(opts)));
+  },
+  "kicadweb.edit.v1.PositionRelativeInfo"({ kiids, reference }) {
+    return JSON.parse(need().positionRelativeInfo(needBoard(), JSON.stringify(kiids), JSON.stringify(reference)));
+  },
+  "kicadweb.edit.v1.CreateArray"({ kiids, ...opts }) {
+    return edit((c, b) => c.editCreateArray(b, JSON.stringify(kiids), JSON.stringify(opts)));
+  },
+  "kicadweb.edit.v1.Polar"(req) {
+    return JSON.parse(need().polarConvert(JSON.stringify(req)));
   },
 
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {

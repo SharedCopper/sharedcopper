@@ -1,0 +1,1971 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 23 Nov 2026 17:17:13 -0800
+Subject: [PATCH] placement: let Move Exactly, Position Relative To and Create
+ Array run without their dialogs
+
+A host with no PCB edit frame (a headless core whose UI runs elsewhere)
+could not move items exactly, position them relative to a reference or
+create arrays the way pcbnew does: the work was done in the tools'
+dialog callbacks, behind the frame, its screen (the local coordinates
+origin) and the board reannotation tool.
+
+Move it to frameless functions the tools and dialogs now call, so their
+behavior is unchanged:
+- move_exact_ops.{h,cpp}: the rotation anchors, the polar conversions
+  both dialogs use, EDIT_TOOL::MoveExact()'s selection filter, default
+  anchor and the move itself (origins passed in);
+- position_relative_ops.{h,cpp}: the selection filter, the selection's
+  anchor (top-left footprint, else pad, else item) and the move;
+- array_ops.{h,cpp}: the selection filter, the array origin, the
+  stacked-positions check and the array creation or arrangement, with
+  the items to select afterwards;
+- board_reannotate_ops.{h,cpp}: ReannotateDuplicates() on a board.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                       |   4 +
+ pcbnew/dialogs/dialog_create_array.cpp      |  39 +-
+ pcbnew/dialogs/dialog_move_exact.cpp        |  12 +-
+ pcbnew/dialogs/dialog_move_exact.h          |  10 +-
+ pcbnew/dialogs/dialog_position_relative.cpp |  13 +-
+ pcbnew/tools/array_ops.cpp                  | 371 ++++++++++++++++++++
+ pcbnew/tools/array_ops.h                    |  79 +++++
+ pcbnew/tools/array_tool.cpp                 | 320 +----------------
+ pcbnew/tools/board_reannotate_ops.cpp       | 145 ++++++++
+ pcbnew/tools/board_reannotate_ops.h         |  35 ++
+ pcbnew/tools/board_reannotate_tool.cpp      | 112 +-----
+ pcbnew/tools/edit_tool.cpp                  |  52 +--
+ pcbnew/tools/move_exact_ops.cpp             | 100 ++++++
+ pcbnew/tools/move_exact_ops.h               |  74 ++++
+ pcbnew/tools/position_relative_ops.cpp      |  96 +++++
+ pcbnew/tools/position_relative_ops.h        |  55 +++
+ pcbnew/tools/position_relative_tool.cpp     |  82 +----
+ 17 files changed, 1007 insertions(+), 592 deletions(-)
+ create mode 100644 pcbnew/tools/array_ops.cpp
+ create mode 100644 pcbnew/tools/array_ops.h
+ create mode 100644 pcbnew/tools/board_reannotate_ops.cpp
+ create mode 100644 pcbnew/tools/board_reannotate_ops.h
+ create mode 100644 pcbnew/tools/move_exact_ops.cpp
+ create mode 100644 pcbnew/tools/move_exact_ops.h
+ create mode 100644 pcbnew/tools/position_relative_ops.cpp
+ create mode 100644 pcbnew/tools/position_relative_ops.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index b8ca362ec9bbcdd4f8916e49fa491a53882408be..7d7e8170fba78911fd50d47af2ef786d17c6c478 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -515,6 +515,7 @@ set( PCBNEW_CLASS_SRCS
+     api/headless_footprint_context.cpp
+     api/pcb_context.cpp
+ 
++    tools/array_ops.cpp
+     tools/array_tool.cpp
+     tools/block_drag_capability.cpp
+     tools/block_drag_dependents.cpp
+@@ -523,6 +524,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/block_drag_validation.cpp
+     tools/board_editor_control.cpp
+     tools/board_inspection_tool.cpp
++    tools/board_reannotate_ops.cpp
+     tools/board_reannotate_tool.cpp
+     tools/convert_tool.cpp
+     tools/diff_phase_skew_tool.cpp
+@@ -531,6 +533,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/drc_tool.cpp
+     tools/edit_tool.cpp
+     tools/edit_tool_move_fct.cpp
++    tools/move_exact_ops.cpp
+     tools/graphic_edit.cpp
+     tools/graphic_edit_tool.cpp
+     tools/graphic_extend.cpp
+@@ -557,6 +560,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/align_distribute_tool.cpp
+     tools/pcb_point_editor.cpp
+     tools/pcb_tool_utils.cpp
++    tools/position_relative_ops.cpp
+     tools/position_relative_tool.cpp
+     tools/tool_event_utils.cpp
+     tools/zone_create_helper.cpp
+diff --git a/pcbnew/dialogs/dialog_create_array.cpp b/pcbnew/dialogs/dialog_create_array.cpp
+index 1cbc7ef772ea588f912ae65ee89b2daa2fff183f..57626ec1a16c451bc9fd64fe6a666d1c266b0e15 100644
+--- a/pcbnew/dialogs/dialog_create_array.cpp
++++ b/pcbnew/dialogs/dialog_create_array.cpp
+@@ -26,6 +26,7 @@
+ #include <base_units.h>
+ #include <footprint.h>
+ #include <pcb_edit_frame.h>
++#include <tools/array_ops.h>
+ #include <tools/pcb_actions.h>
+ #include <tools/pcb_picker_tool.h>
+ #include <tool/tool_manager.h>
+@@ -410,42 +411,6 @@ static bool validateAxisOptions( const wxTextCtrl& offsetEntry, const wxChoice&
+ }
+ 
+ 
+-/**
+- * Detect whether the array configuration would produce two or more items at the same
+- * position and rotation, i.e. visually stacked on top of one another. Uses the same
+- * transform path that array creation will use so partial-row/column overlaps and
+- * circular full-circle layouts are all classified correctly.
+- */
+-static bool arrayHasStackedPositions( const ARRAY_OPTIONS& aOptions, const VECTOR2I& aPos )
+-{
+-    struct sort_placements
+-    {
+-        bool operator()( const std::pair<VECTOR2I, EDA_ANGLE>& lhs, const std::pair<VECTOR2I, EDA_ANGLE>& rhs ) const
+-        {
+-            if( lhs.first.x != rhs.first.x )
+-                return lhs.first.x < rhs.first.x;
+-
+-            if( lhs.first.y != rhs.first.y )
+-                return lhs.first.y < rhs.first.y;
+-
+-            return lhs.second < rhs.second;
+-        }
+-    };
+-
+-    std::set<std::pair<VECTOR2I, EDA_ANGLE>, sort_placements> placements;
+-
+-    for( int ii = 0; ii < aOptions.GetArraySize(); ++ii )
+-    {
+-        const ARRAY_OPTIONS::TRANSFORM xf = aOptions.GetTransform( ii, aPos );
+-
+-        if( !placements.emplace( xf.m_offset, xf.m_rotation ).second )
+-            return true;
+-    }
+-
+-    return false;
+-}
+-
+-
+ bool DIALOG_CREATE_ARRAY::TransferDataFromWindow()
+ {
+     std::unique_ptr<ARRAY_OPTIONS> newSettings;
+@@ -562,7 +527,7 @@ bool DIALOG_CREATE_ARRAY::TransferDataFromWindow()
+     // objects (see issue 22669). Confirm the user wants to do this.
+     if( newSettings
+         && newSettings->GetArraySize() > 1
+-        && arrayHasStackedPositions( *newSettings, m_originalItemPosition ) )
++        && ArrayHasStackedPositions( *newSettings, m_originalItemPosition ) )
+     {
+         wxString msg = wxString::Format( _( "The array configuration would place %d "
+                                             "items at the same position and rotation, "
+diff --git a/pcbnew/dialogs/dialog_move_exact.cpp b/pcbnew/dialogs/dialog_move_exact.cpp
+index 1716b2a9243727f80b3a0ddedc38b1505b663735..e86e2060ed42ef468340711efb2fd7ea951415b7 100644
+--- a/pcbnew/dialogs/dialog_move_exact.cpp
++++ b/pcbnew/dialogs/dialog_move_exact.cpp
+@@ -106,10 +106,7 @@ void DIALOG_MOVE_EXACT::buildRotationAnchorMenu()
+ 
+ void DIALOG_MOVE_EXACT::ToPolarDeg( double x, double y, double& r, EDA_ANGLE& q )
+ {
+-    // convert to polar coordinates
+-    r = hypot( x, y );
+-
+-    q = ( r != 0) ? EDA_ANGLE( VECTOR2D( x, y ) ) : ANGLE_0;
++    ::ToPolarDeg( x, y, r, q );
+ }
+ 
+ 
+@@ -117,11 +114,10 @@ bool DIALOG_MOVE_EXACT::GetTranslationInIU( wxRealPoint& val, bool polar )
+ {
+     if( polar )
+     {
+-        const double    r = m_moveX.GetDoubleValue();
+-        const EDA_ANGLE q = m_moveY.GetAngleValue();
++        const VECTOR2D v = FromPolar( m_moveX.GetDoubleValue(), m_moveY.GetAngleValue() );
+ 
+-        val.x = r * q.Cos();
+-        val.y = r * q.Sin();
++        val.x = v.x;
++        val.y = v.y;
+     }
+     else
+     {
+diff --git a/pcbnew/dialogs/dialog_move_exact.h b/pcbnew/dialogs/dialog_move_exact.h
+index 258f8514bb48feb4125662881e525c9356a7964f..3077f9f86cdbf788926ee82e62ab6de27b4e59d8 100644
+--- a/pcbnew/dialogs/dialog_move_exact.h
++++ b/pcbnew/dialogs/dialog_move_exact.h
+@@ -26,20 +26,12 @@
+ #include <widgets/unit_binder.h>
+ 
+ #include <dialogs/dialog_move_exact_base.h>
++#include <tools/move_exact_ops.h>
+ 
+ 
+ class PCB_BASE_FRAME;
+ 
+ 
+-enum ROTATION_ANCHOR
+-{
+-    ROTATE_AROUND_ITEM_ANCHOR,
+-    ROTATE_AROUND_SEL_CENTER,
+-    ROTATE_AROUND_USER_ORIGIN,
+-    ROTATE_AROUND_AUX_ORIGIN
+-};
+-
+-
+ class DIALOG_MOVE_EXACT : public DIALOG_MOVE_EXACT_BASE
+ {
+ public:
+diff --git a/pcbnew/dialogs/dialog_position_relative.cpp b/pcbnew/dialogs/dialog_position_relative.cpp
+index af5e3e34b04a7e6f11fc9544fbc795c5ed476799..debe51edd0d45dc104a1873b533d047bb4d60e85 100644
+--- a/pcbnew/dialogs/dialog_position_relative.cpp
++++ b/pcbnew/dialogs/dialog_position_relative.cpp
+@@ -24,6 +24,7 @@
+ #include <pcb_edit_frame.h>
+ #include <board_design_settings.h>
+ #include <tools/pcb_picker_tool.h>
++#include <tools/move_exact_ops.h>
+ #include <tools/position_relative_tool.h>
+ #include <trigo.h>
+ 
+@@ -70,10 +71,7 @@ bool DIALOG_POSITION_RELATIVE::TransferDataToWindow()
+ 
+ void DIALOG_POSITION_RELATIVE::ToPolarDeg( double x, double y, double& r, EDA_ANGLE& q )
+ {
+-    // convert to polar coordinates
+-    r = hypot( x, y );
+-
+-    q = ( r != 0) ? EDA_ANGLE( VECTOR2D( x, y ) ) : ANGLE_0;
++    ::ToPolarDeg( x, y, r, q );
+ }
+ 
+ 
+@@ -81,11 +79,10 @@ bool DIALOG_POSITION_RELATIVE::getTranslationInIU( VECTOR2I& val, bool polar )
+ {
+     if( polar )
+     {
+-        const double    r = m_xOffset.GetDoubleValue();
+-        const EDA_ANGLE q = m_yOffset.GetAngleValue();
++        const VECTOR2D v = FromPolar( m_xOffset.GetDoubleValue(), m_yOffset.GetAngleValue() );
+ 
+-        val.x = KiROUND( r * q.Cos() );
+-        val.y = KiROUND( r * q.Sin() );
++        val.x = KiROUND( v.x );
++        val.y = KiROUND( v.y );
+     }
+     else
+     {
+diff --git a/pcbnew/tools/array_ops.cpp b/pcbnew/tools/array_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e77563a838e36d21eed7ea7563b0aaba26850b29
+--- /dev/null
++++ b/pcbnew/tools/array_ops.cpp
+@@ -0,0 +1,371 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "array_ops.h"
++
++#include <array_options.h>
++#include <array_pad_number_provider.h>
++#include <board.h>
++#include <board_commit.h>
++#include <collectors.h>
++#include <footprint.h>
++#include <pad.h>
++#include <pcb_generator.h>
++#include <pcb_group.h>
++#include <tools/board_reannotate_ops.h>
++#include <tools/pcb_selection.h>
++#include <tools/pcb_selection_tool.h>
++
++#include <set>
++
++#include <wx/intl.h>
++
++
++/**
++ * Transform a #BOARD_ITEM from the given #ARRAY_OPTIONS and an index into the array.
++ *
++ * @param aArrOpts The array options that describe the array
++ * @param aIndex   The index in the array of this item
++ * @param aItem    The item to transform
++ */
++static void TransformItem( const ARRAY_OPTIONS& aArrOpts, int aIndex, BOARD_ITEM& aItem )
++{
++    const ARRAY_OPTIONS::TRANSFORM transform = aArrOpts.GetTransform( aIndex, aItem.GetPosition() );
++
++    aItem.Move( transform.m_offset );
++    aItem.Rotate( aItem.GetPosition(), transform.m_rotation );
++}
++
++
++void ArraySelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++{
++    aTool->FilterCollectorForMarkers( aCollector );
++    aTool->FilterCollectorForHierarchy( aCollector, true );
++}
++
++
++VECTOR2I ArrayOrigin( const PCB_SELECTION& aSelection )
++{
++    if( aSelection.Size() == 1 )
++        return aSelection.Items()[0]->GetPosition();
++    else
++        return aSelection.GetCenter();
++}
++
++
++bool ArrayHasStackedPositions( const ARRAY_OPTIONS& aOptions, const VECTOR2I& aPos )
++{
++    struct sort_placements
++    {
++        bool operator()( const std::pair<VECTOR2I, EDA_ANGLE>& lhs, const std::pair<VECTOR2I, EDA_ANGLE>& rhs ) const
++        {
++            if( lhs.first.x != rhs.first.x )
++                return lhs.first.x < rhs.first.x;
++
++            if( lhs.first.y != rhs.first.y )
++                return lhs.first.y < rhs.first.y;
++
++            return lhs.second < rhs.second;
++        }
++    };
++
++    std::set<std::pair<VECTOR2I, EDA_ANGLE>, sort_placements> placements;
++
++    for( int ii = 0; ii < aOptions.GetArraySize(); ++ii )
++    {
++        const ARRAY_OPTIONS::TRANSFORM xf = aOptions.GetTransform( ii, aPos );
++
++        if( !placements.emplace( xf.m_offset, xf.m_rotation ).second )
++            return true;
++    }
++
++    return false;
++}
++
++
++CREATE_ARRAY_RESULT CreateArray( const PCB_SELECTION& aSelection, const ARRAY_OPTIONS& aOptions,
++                                 bool aIsFootprintEditor, BOARD* aBoard, BOARD_COMMIT& aCommit )
++{
++    CREATE_ARRAY_RESULT result;
++    const int           arraySize = aOptions.GetArraySize();
++
++    if( aOptions.ShouldArrangeSelection() )
++    {
++        std::set<FOOTPRINT*> fpDeDupe;
++
++        EDA_ITEMS sortedSelection = aSelection.GetItemsSortedBySelectionOrder();
++        int       selectionIndex = 0;
++
++        BOARD_ITEM* firstItem = nullptr;
++
++        for( int arrayIndex = 0; arrayIndex < arraySize; ++arrayIndex )
++        {
++            BOARD_ITEM* item = nullptr;
++
++            // Get the next valid item to arrange
++            for( ; selectionIndex < (int) sortedSelection.size(); selectionIndex++ )
++            {
++                item = nullptr;
++
++                if( !sortedSelection[selectionIndex]->IsBOARD_ITEM() )
++                    continue;
++
++                item = static_cast<BOARD_ITEM*>( sortedSelection[selectionIndex] );
++
++                FOOTPRINT* parentFootprint = item->GetParentFootprint();
++
++                // If it is not the footprint editor, then move the parent footprint instead.
++                if( !aIsFootprintEditor && parentFootprint )
++                {
++                    // It is possible to select multiple footprint child objects in the board editor.
++                    // Do not create multiple copies of the same footprint when this occurs.
++                    if( fpDeDupe.count( parentFootprint ) == 0 )
++                    {
++                        fpDeDupe.emplace( parentFootprint );
++                        item = parentFootprint;
++                    }
++                    else
++                    {
++                        item = nullptr;
++                        continue;
++                    }
++                }
++
++                // Found a valid item
++                selectionIndex++;
++                break;
++            }
++
++            // Must be out of items to arrange, we're done
++            if( item == nullptr )
++                break;
++
++            aCommit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
++
++            // Transform is a relative move, so when arranging the transform needs to start from
++            // the same point for each item, e.g. the first item's position
++            if( firstItem == nullptr )
++                firstItem = item;
++            else
++                item->SetPosition( firstItem->GetPosition() );
++
++            TransformItem( aOptions, arrayIndex, *item );
++        }
++
++        // Make sure we did something...
++        result.changed = firstItem != nullptr;
++        result.message = _( "Arrange selection" );
++        return result;
++    }
++
++    FOOTPRINT* const fp = aIsFootprintEditor ? aBoard->GetFirstFootprint() : nullptr;
++
++    // Collect a list of pad numbers that will _not_ be counted as "used"
++    // when finding the next pad numbers.
++    // Things that are selected are fair game, as they'll give up their numbers.
++    // Keeps numbers used by both selected and unselected pads as "reserved".
++    std::set<wxString> unchangingPadNumbers;
++    if( fp )
++    {
++        for( PAD* pad : fp->Pads() )
++        {
++            if( !pad->IsSelected() )
++                unchangingPadNumbers.insert( pad->GetNumber() );
++        }
++    }
++
++    ARRAY_PAD_NUMBER_PROVIDER pad_number_provider( unchangingPadNumbers, aOptions );
++
++    const bool will_reannotate = !aIsFootprintEditor && aOptions.ShouldReannotateFootprints();
++    EDA_ITEMS  all_added_items;
++
++    // Iterate in reverse so the original items go last, and we can
++    // use them for the positions of the clones.
++    for( int ptN = arraySize - 1; ptN >= 0; --ptN )
++    {
++        PCB_SELECTION        items_for_this_block;
++        std::set<FOOTPRINT*> fpDeDupe;
++
++        for( EDA_ITEM* eda_item : aSelection )
++
++        {
++            if( !eda_item->IsBOARD_ITEM() )
++                continue;
++
++            BOARD_ITEM* item = static_cast<BOARD_ITEM*>( eda_item );
++
++            FOOTPRINT* parentFootprint = item->GetParentFootprint();
++
++            // If it is not the footprint editor, then duplicate the parent footprint instead.
++            // This check assumes that the footprint child objects are correctly parented, if
++            // they are not, this will segfault.
++            if( !aIsFootprintEditor && parentFootprint )
++            {
++                // It is possible to select multiple footprint child objects in the board editor.
++                // Do not create multiple copies of the same footprint when this occurs.
++                if( fpDeDupe.count( parentFootprint ) == 0 )
++                {
++                    fpDeDupe.emplace( parentFootprint );
++                    item = parentFootprint;
++                }
++                else
++                {
++                    continue;
++                }
++            }
++
++            BOARD_ITEM* this_item = nullptr;
++
++            if( ptN == 0 )
++            {
++                // the first point: we don't own this or add it, but
++                // we might still modify it (position or label)
++                this_item = item;
++
++                aCommit.Modify( this_item, nullptr, RECURSE_MODE::RECURSE );
++
++                TransformItem( aOptions, arraySize - 1, *this_item );
++            }
++            else
++            {
++                if( aIsFootprintEditor )
++                {
++                    // Fields cannot be duplicated, especially mandatory fields.
++                    // A given field is unique for the footprint
++                    if( item->Type() == PCB_FIELD_T )
++                        continue;
++
++                    // Don't bother incrementing pads: the footprint won't update until commit,
++                    // so we can only do this once
++                    this_item = fp->DuplicateItem( true, &aCommit, item );
++                }
++                else
++                {
++                    switch( item->Type() )
++                    {
++                    case PCB_FOOTPRINT_T:
++                    case PCB_SHAPE_T:
++                    case PCB_BARCODE_T:
++                    case PCB_REFERENCE_IMAGE_T:
++                    case PCB_TEXT_T:
++                    case PCB_TEXTBOX_T:
++                    case PCB_TABLE_T:
++                    case PCB_DRILL_CHART_T:
++                    case PCB_STACKUP_TABLE_T:
++                    case PCB_TRACE_T:
++                    case PCB_ARC_T:
++                    case PCB_VIA_T:
++                    case PCB_DIM_ALIGNED_T:
++                    case PCB_DIM_CENTER_T:
++                    case PCB_DIM_RADIAL_T:
++                    case PCB_DIM_ORTHOGONAL_T:
++                    case PCB_DIM_LEADER_T:
++                    case PCB_POINT_T:
++                    case PCB_TARGET_T:
++                    case PCB_ZONE_T:
++                        this_item = item->Duplicate( true, &aCommit );
++                        break;
++
++                    case PCB_GENERATOR_T:
++                    case PCB_GROUP_T:
++                        // Not DeepClone(): array copies must get fresh UUIDs, not the originals'.
++                        this_item = static_cast<PCB_GROUP*>( item )->DeepDuplicate( true, &aCommit );
++                        break;
++
++                    default:
++                        // Silently drop other items (such as footprint texts) from duplication
++                        break;
++                    }
++                }
++
++                if( this_item )
++                {
++                    // Because aItem is/can be created from a selected item, and inherits from
++                    // it this state, reset the selected stated of aItem:
++                    this_item->ClearSelected();
++
++                    this_item->RunOnChildren(
++                            []( BOARD_ITEM* aItem )
++                            {
++                                aItem->ClearSelected();
++                            },
++                            RECURSE_MODE::RECURSE );
++
++                    // We're iterating backwards, so the first item is the last in the array
++                    TransformItem( aOptions, arraySize - ptN - 1, *this_item );
++
++                    // If a group is duplicated, add also created members to the board
++                    if( this_item->Type() == PCB_GROUP_T  ||
++                        this_item->Type() == PCB_GENERATOR_T )
++                    {
++                        this_item->RunOnChildren(
++                                [&]( BOARD_ITEM* aItem )
++                                {
++                                    aCommit.Add( aItem );
++                                },
++                                RECURSE_MODE::RECURSE );
++                    }
++
++                    aCommit.Add( this_item );
++                }
++            }
++
++            // Add new items to selection (footprints in the selection will be reannotated)
++            if( this_item )
++                items_for_this_block.Add( this_item );
++
++            // attempt to renumber items if the array parameters define
++            // a complete numbering scheme to number by (as opposed to
++            // implicit numbering by incrementing the items during creation
++            if( this_item && aOptions.ShouldNumberItems() )
++            {
++                // Renumber non-aperture pads.
++                if( this_item->Type() == PCB_PAD_T )
++                {
++                    PAD& pad = static_cast<PAD&>( *this_item );
++
++                    if( pad.CanHaveNumber() )
++                    {
++                        wxString newNumber = pad_number_provider.GetNextPadNumber();
++                        pad.SetNumber( newNumber );
++                    }
++                }
++            }
++        }
++
++        // Do not reannotate the first item, or it will skip its own numbering and
++        // the array annotations will shift by one cell.
++        if( will_reannotate && ptN != arraySize - 1 )
++            ReannotateDuplicateFootprints( aBoard, items_for_this_block, all_added_items );
++
++        for( EDA_ITEM* item : items_for_this_block )
++            all_added_items.push_back( item );
++    }
++
++    // Make sure original items are selected (e.g. interactive point select may clear it)
++    for( EDA_ITEM* eda_item : aSelection )
++    {
++        all_added_items.push_back( eda_item );
++    }
++
++    result.changed = true;
++    result.message = _( "Create Array" );
++    result.select = std::move( all_added_items );
++    return result;
++}
+diff --git a/pcbnew/tools/array_ops.h b/pcbnew/tools/array_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab1e300bf9c633e03f124de29436914604384dce
+--- /dev/null
++++ b/pcbnew/tools/array_ops.h
+@@ -0,0 +1,79 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <eda_item.h>
++#include <math/vector2d.h>
++
++#include <optional>
++
++#include <wx/string.h>
++
++class ARRAY_OPTIONS;
++class BOARD;
++class BOARD_COMMIT;
++class GENERAL_COLLECTOR;
++class PCB_SELECTION;
++class PCB_SELECTION_TOOL;
++
++
++/**
++ * The client filter Create Array requests its selection with (markers and children of selected
++ * parents dropped).
++ */
++void ArraySelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool );
++
++/**
++ * The position the Create Array dialog measures the array from: a lone item's position, else the
++ * center of the selection.
++ */
++VECTOR2I ArrayOrigin( const PCB_SELECTION& aSelection );
++
++/**
++ * Whether the array would put two or more items at the same position and rotation (stacked on top
++ * of one another), for an item at @a aPos. The dialog asks before creating such an array.
++ */
++bool ArrayHasStackedPositions( const ARRAY_OPTIONS& aOptions, const VECTOR2I& aPos );
++
++
++struct CREATE_ARRAY_RESULT
++{
++    /// Whether anything was staged in the commit (push it with @a message).
++    bool      changed = false;
++    wxString  message;
++
++    /// What to select afterwards: the new items and the originals (not set when the selection was
++    /// only arranged).
++    std::optional<EDA_ITEMS> select;
++};
++
++
++/**
++ * Create an array of copies of the selection, or arrange the selected items on the array's
++ * positions (ARRAY_OPTIONS::ShouldArrangeSelection()), staging the changes in @a aCommit for the
++ * caller to push.
++ *
++ * In the board editor a footprint's child duplicates or moves its footprint, and the copies of
++ * footprints are given unique references when the options say so. In the footprint editor
++ * (@a aIsFootprintEditor) the footprint's items are duplicated and its pads numbered by the
++ * options.
++ */
++CREATE_ARRAY_RESULT CreateArray( const PCB_SELECTION& aSelection, const ARRAY_OPTIONS& aOptions,
++                                 bool aIsFootprintEditor, BOARD* aBoard, BOARD_COMMIT& aCommit );
+diff --git a/pcbnew/tools/array_tool.cpp b/pcbnew/tools/array_tool.cpp
+index 7138f48e92ea2d1a495ad11fe33b5d0636326657..89b84dd779d3c007629bc0eb5bd568fa93697968 100644
+--- a/pcbnew/tools/array_tool.cpp
++++ b/pcbnew/tools/array_tool.cpp
+@@ -18,34 +18,17 @@
+  */
+ 
+ #include "tools/array_tool.h"
++#include "tools/array_ops.h"
+ 
+ #include <array_options.h>
+-#include <array_pad_number_provider.h>
+ #include <dialogs/dialog_create_array.h>
++#include <board_commit.h>
+ #include <footprint.h>
+-#include <pad.h>
+-#include <pcb_generator.h>
+-#include <pcb_group.h>
+-#include <tools/board_reannotate_tool.h>
++#include <tool/tool_manager.h>
++#include <tools/pcb_actions.h>
+ #include <tools/pcb_selection_tool.h>
+ 
+ 
+-/**
+- * Transform a #BOARD_ITEM from the given #ARRAY_OPTIONS and an index into the array.
+- *
+- * @param aArrOpts The array options that describe the array
+- * @param aIndex   The index in the array of this item
+- * @param aItem    The item to transform
+- */
+-static void TransformItem( const ARRAY_OPTIONS& aArrOpts, int aIndex, BOARD_ITEM& aItem )
+-{
+-    const ARRAY_OPTIONS::TRANSFORM transform = aArrOpts.GetTransform( aIndex, aItem.GetPosition() );
+-
+-    aItem.Move( transform.m_offset );
+-    aItem.Rotate( aItem.GetPosition(), transform.m_rotation );
+-}
+-
+-
+ ARRAY_TOOL::ARRAY_TOOL() : PCB_TOOL_BASE( "pcbnew.Array" ),
+     m_dialog( nullptr )
+ {
+@@ -85,12 +68,7 @@ int ARRAY_TOOL::CreateArray( const TOOL_EVENT& aEvent )
+     PCB_SELECTION_TOOL* selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+ 
+     // Be sure that there is at least one item that we can modify
+-    const PCB_SELECTION& selection = selectionTool->RequestSelection(
+-            []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                sTool->FilterCollectorForMarkers( aCollector );
+-                sTool->FilterCollectorForHierarchy( aCollector, true );
+-            } );
++    const PCB_SELECTION& selection = selectionTool->RequestSelection( ArraySelectionFilter );
+ 
+     if( selection.Empty() )
+         return 0;
+@@ -101,12 +79,7 @@ int ARRAY_TOOL::CreateArray( const TOOL_EVENT& aEvent )
+     PCB_BASE_FRAME* editFrame = getEditFrame<PCB_BASE_FRAME>();
+ 
+     const bool enableArrayNumbering = m_isFootprintEditor;
+-    VECTOR2I   origin;
+-
+-    if( m_selection->Size() == 1 )
+-        origin = m_selection->Items()[0]->GetPosition();
+-    else
+-        origin = m_selection->GetCenter();
++    VECTOR2I   origin = ArrayOrigin( *m_selection );
+ 
+     m_array_opts.reset();
+     m_dialog = new DIALOG_CREATE_ARRAY( editFrame, m_array_opts, enableArrayNumbering, origin );
+@@ -135,280 +108,21 @@ void ARRAY_TOOL::onDialogClosed( wxCloseEvent& aEvent )
+ 
+     wxCHECK( m_selection, /* void */ );
+ 
+-    PCB_SELECTION&  selection = *m_selection;
+-    PCB_BASE_FRAME* editFrame = getEditFrame<PCB_BASE_FRAME>();
+-    BOARD_COMMIT    commit( editFrame );
+-
+-    const int arraySize = m_array_opts->GetArraySize();
++    PCB_SELECTION&      selection = *m_selection;
++    PCB_BASE_FRAME*     editFrame = getEditFrame<PCB_BASE_FRAME>();
++    BOARD_COMMIT        commit( editFrame );
++    CREATE_ARRAY_RESULT result = ::CreateArray( selection, *m_array_opts, m_isFootprintEditor,
++                                                editFrame->GetBoard(), commit );
+ 
+-    if( m_array_opts->ShouldArrangeSelection() )
++    if( result.select )
+     {
+-        std::set<FOOTPRINT*> fpDeDupe;
+-
+-        EDA_ITEMS sortedSelection = selection.GetItemsSortedBySelectionOrder();
+-        int       selectionIndex = 0;
+-
+-        BOARD_ITEM* firstItem = nullptr;
+-
+-        for( int arrayIndex = 0; arrayIndex < arraySize; ++arrayIndex )
+-        {
+-            BOARD_ITEM* item = nullptr;
+-
+-            // Get the next valid item to arrange
+-            for( ; selectionIndex < (int) sortedSelection.size(); selectionIndex++ )
+-            {
+-                item = nullptr;
+-
+-                if( !sortedSelection[selectionIndex]->IsBOARD_ITEM() )
+-                    continue;
+-
+-                item = static_cast<BOARD_ITEM*>( sortedSelection[selectionIndex] );
+-
+-                FOOTPRINT* parentFootprint = item->GetParentFootprint();
+-
+-                // If it is not the footprint editor, then move the parent footprint instead.
+-                if( !m_isFootprintEditor && parentFootprint )
+-                {
+-                    // It is possible to select multiple footprint child objects in the board editor.
+-                    // Do not create multiple copies of the same footprint when this occurs.
+-                    if( fpDeDupe.count( parentFootprint ) == 0 )
+-                    {
+-                        fpDeDupe.emplace( parentFootprint );
+-                        item = parentFootprint;
+-                    }
+-                    else
+-                    {
+-                        item = nullptr;
+-                        continue;
+-                    }
+-                }
+-
+-                // Found a valid item
+-                selectionIndex++;
+-                break;
+-            }
+-
+-            // Must be out of items to arrange, we're done
+-            if( item == nullptr )
+-                break;
+-
+-            commit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
+-
+-            // Transform is a relative move, so when arranging the transform needs to start from
+-            // the same point for each item, e.g. the first item's position
+-            if( firstItem == nullptr )
+-                firstItem = item;
+-            else
+-                item->SetPosition( firstItem->GetPosition() );
+-
+-            TransformItem( *m_array_opts, arrayIndex, *item );
+-        }
+-
+-        // Make sure we did something...
+-        if( firstItem != nullptr )
+-            commit.Push( _( "Arrange selection" ) );
+-
+-        return;
+-    }
+-
+-    FOOTPRINT* const fp = m_isFootprintEditor ? editFrame->GetBoard()->GetFirstFootprint()
+-                                              : nullptr;
+-
+-    // Collect a list of pad numbers that will _not_ be counted as "used"
+-    // when finding the next pad numbers.
+-    // Things that are selected are fair game, as they'll give up their numbers.
+-    // Keeps numbers used by both selected and unselected pads as "reserved".
+-    std::set<wxString> unchangingPadNumbers;
+-    if( fp )
+-    {
+-        for( PAD* pad : fp->Pads() )
+-        {
+-            if( !pad->IsSelected() )
+-                unchangingPadNumbers.insert( pad->GetNumber() );
+-        }
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &*result.select );
+     }
+ 
+-    ARRAY_PAD_NUMBER_PROVIDER pad_number_provider( unchangingPadNumbers, *m_array_opts );
+-
+-    const bool will_reannotate = !m_isFootprintEditor && m_array_opts->ShouldReannotateFootprints();
+-    EDA_ITEMS  all_added_items;
+-
+-    // Iterate in reverse so the original items go last, and we can
+-    // use them for the positions of the clones.
+-    for( int ptN = arraySize - 1; ptN >= 0; --ptN )
+-    {
+-        PCB_SELECTION        items_for_this_block;
+-        std::set<FOOTPRINT*> fpDeDupe;
+-
+-        for( EDA_ITEM* eda_item : selection )
+-
+-        {
+-            if( !eda_item->IsBOARD_ITEM() )
+-                continue;
+-
+-            BOARD_ITEM* item = static_cast<BOARD_ITEM*>( eda_item );
+-
+-            FOOTPRINT* parentFootprint = item->GetParentFootprint();
+-
+-            // If it is not the footprint editor, then duplicate the parent footprint instead.
+-            // This check assumes that the footprint child objects are correctly parented, if
+-            // they are not, this will segfault.
+-            if( !m_isFootprintEditor && parentFootprint )
+-            {
+-                // It is possible to select multiple footprint child objects in the board editor.
+-                // Do not create multiple copies of the same footprint when this occurs.
+-                if( fpDeDupe.count( parentFootprint ) == 0 )
+-                {
+-                    fpDeDupe.emplace( parentFootprint );
+-                    item = parentFootprint;
+-                }
+-                else
+-                {
+-                    continue;
+-                }
+-            }
+-
+-            BOARD_ITEM* this_item = nullptr;
+-
+-            if( ptN == 0 )
+-            {
+-                // the first point: we don't own this or add it, but
+-                // we might still modify it (position or label)
+-                this_item = item;
+-
+-                commit.Modify( this_item, nullptr, RECURSE_MODE::RECURSE );
+-
+-                TransformItem( *m_array_opts, arraySize - 1, *this_item );
+-            }
+-            else
+-            {
+-                if( m_isFootprintEditor )
+-                {
+-                    // Fields cannot be duplicated, especially mandatory fields.
+-                    // A given field is unique for the footprint
+-                    if( item->Type() == PCB_FIELD_T )
+-                        continue;
+-
+-                    // Don't bother incrementing pads: the footprint won't update until commit,
+-                    // so we can only do this once
+-                    this_item = fp->DuplicateItem( true, &commit, item );
+-                }
+-                else
+-                {
+-                    switch( item->Type() )
+-                    {
+-                    case PCB_FOOTPRINT_T:
+-                    case PCB_SHAPE_T:
+-                    case PCB_BARCODE_T:
+-                    case PCB_REFERENCE_IMAGE_T:
+-                    case PCB_TEXT_T:
+-                    case PCB_TEXTBOX_T:
+-                    case PCB_TABLE_T:
+-                    case PCB_DRILL_CHART_T:
+-                    case PCB_STACKUP_TABLE_T:
+-                    case PCB_TRACE_T:
+-                    case PCB_ARC_T:
+-                    case PCB_VIA_T:
+-                    case PCB_DIM_ALIGNED_T:
+-                    case PCB_DIM_CENTER_T:
+-                    case PCB_DIM_RADIAL_T:
+-                    case PCB_DIM_ORTHOGONAL_T:
+-                    case PCB_DIM_LEADER_T:
+-                    case PCB_POINT_T:
+-                    case PCB_TARGET_T:
+-                    case PCB_ZONE_T:
+-                        this_item = item->Duplicate( true, &commit );
+-                        break;
+-
+-                    case PCB_GENERATOR_T:
+-                    case PCB_GROUP_T:
+-                        // Not DeepClone(): array copies must get fresh UUIDs, not the originals'.
+-                        this_item = static_cast<PCB_GROUP*>( item )->DeepDuplicate( true, &commit );
+-                        break;
+-
+-                    default:
+-                        // Silently drop other items (such as footprint texts) from duplication
+-                        break;
+-                    }
+-                }
+-
+-                if( this_item )
+-                {
+-                    // Because aItem is/can be created from a selected item, and inherits from
+-                    // it this state, reset the selected stated of aItem:
+-                    this_item->ClearSelected();
+-
+-                    this_item->RunOnChildren(
+-                            []( BOARD_ITEM* aItem )
+-                            {
+-                                aItem->ClearSelected();
+-                            },
+-                            RECURSE_MODE::RECURSE );
+-
+-                    // We're iterating backwards, so the first item is the last in the array
+-                    TransformItem( *m_array_opts, arraySize - ptN - 1, *this_item );
+-
+-                    // If a group is duplicated, add also created members to the board
+-                    if( this_item->Type() == PCB_GROUP_T  ||
+-                        this_item->Type() == PCB_GENERATOR_T )
+-                    {
+-                        this_item->RunOnChildren(
+-                                [&]( BOARD_ITEM* aItem )
+-                                {
+-                                    commit.Add( aItem );
+-                                },
+-                                RECURSE_MODE::RECURSE );
+-                    }
+-
+-                    commit.Add( this_item );
+-                }
+-            }
+-
+-            // Add new items to selection (footprints in the selection will be reannotated)
+-            if( this_item )
+-                items_for_this_block.Add( this_item );
+-
+-            // attempt to renumber items if the array parameters define
+-            // a complete numbering scheme to number by (as opposed to
+-            // implicit numbering by incrementing the items during creation
+-            if( this_item && m_array_opts->ShouldNumberItems() )
+-            {
+-                // Renumber non-aperture pads.
+-                if( this_item->Type() == PCB_PAD_T )
+-                {
+-                    PAD& pad = static_cast<PAD&>( *this_item );
+-
+-                    if( pad.CanHaveNumber() )
+-                    {
+-                        wxString newNumber = pad_number_provider.GetNextPadNumber();
+-                        pad.SetNumber( newNumber );
+-                    }
+-                }
+-            }
+-        }
+-
+-        // Do not reannotate the first item, or it will skip its own numbering and
+-        // the array annotations will shift by one cell.
+-        if( will_reannotate && ptN != arraySize - 1 )
+-        {
+-            m_toolMgr->GetTool<BOARD_REANNOTATE_TOOL>()->ReannotateDuplicates( items_for_this_block,
+-                                                                               all_added_items );
+-        }
+-
+-        for( EDA_ITEM* item : items_for_this_block )
+-            all_added_items.push_back( item );
+-    }
+-
+-    // Make sure original items are selected (e.g. interactive point select may clear it)
+-    for( EDA_ITEM* eda_item : selection )
+-    {
+-        all_added_items.push_back( eda_item );
+-    }
+-
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
+-    m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &all_added_items );
+-
+-    commit.Push( _( "Create Array" ) );
++    // Make sure we did something...
++    if( result.changed )
++        commit.Push( result.message );
+ 
+     m_selection.reset();
+ }
+diff --git a/pcbnew/tools/board_reannotate_ops.cpp b/pcbnew/tools/board_reannotate_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0575efc56f16aab718f1eb539905c9538a747d0b
+--- /dev/null
++++ b/pcbnew/tools/board_reannotate_ops.cpp
+@@ -0,0 +1,145 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "board_reannotate_ops.h"
++
++#include <board.h>
++#include <footprint.h>
++#include <pcb_group.h>
++#include <refdes_utils.h>
++#include <string_utils.h>
++#include <tools/pcb_selection.h>
++
++#include <algorithm>
++#include <map>
++
++
++void ReannotateDuplicateFootprints( const BOARD* aBoard, const PCB_SELECTION& aSelectionToReannotate,
++                                    const std::vector<EDA_ITEM*>& aAdditionalFootprints )
++{
++    if( aSelectionToReannotate.Empty() )
++        return;
++
++    // 1. Build list of designators on the board & the additional footprints
++    FOOTPRINTS                    fpOnBoard = aBoard->Footprints();
++    std::multimap<wxString, KIID> usedDesignatorsMap;
++
++    for( EDA_ITEM* item : aAdditionalFootprints )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++            fpOnBoard.push_back( static_cast<FOOTPRINT*>( item ) );
++
++        if( item->Type() == PCB_GROUP_T )
++        {
++            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
++
++            group->RunOnChildren(
++                    [&]( BOARD_ITEM* aGroupItem )
++                    {
++                        if( aGroupItem->Type() == PCB_FOOTPRINT_T )
++                            fpOnBoard.push_back( static_cast<FOOTPRINT*>( aGroupItem ) );
++                    },
++                    RECURSE_MODE::RECURSE );
++        }
++    }
++
++    for( FOOTPRINT* fp : fpOnBoard )
++        usedDesignatorsMap.insert( { fp->GetReference(), fp->m_Uuid } );
++
++    // 2. Get a sorted list of footprints from the selection
++    FOOTPRINTS fpInSelection;
++
++    for( EDA_ITEM* item : aSelectionToReannotate )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++            fpInSelection.push_back( static_cast<FOOTPRINT*>( item ) );
++
++        if( item->Type() == PCB_GROUP_T )
++        {
++            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
++
++            group->RunOnChildren(
++                    [&]( BOARD_ITEM* aGroupItem )
++                    {
++                        if( aGroupItem->Type() == PCB_FOOTPRINT_T )
++                            fpInSelection.push_back( static_cast<FOOTPRINT*>( aGroupItem ) );
++                    },
++                    RECURSE_MODE::RECURSE );
++        }
++    }
++
++    std::sort( fpInSelection.begin(), fpInSelection.end(),
++               []( const FOOTPRINT* aA, const FOOTPRINT* aB ) -> bool
++               {
++                   int ii = StrNumCmp( aA->GetReference(), aB->GetReference(), CMP_T::IGNORE_CASE );
++
++                   if( ii == 0 )
++                   {
++                       // Sort by position: x, then y
++                       if( aA->GetPosition().y == aB->GetPosition().y )
++                       {
++                           if( aA->GetPosition().x == aB->GetPosition().x )
++                               return aA->m_Uuid < aB->m_Uuid; // ensure a deterministic sort
++                           else
++                               return aA->GetPosition().x < aB->GetPosition().x;
++                       }
++                       else
++                       {
++                           return aA->GetPosition().y > aB->GetPosition().y;
++                       }
++                   }
++
++                   return ii < 0;
++               } );
++
++    // 3. Iterate through the sorted list of footprints
++    for( FOOTPRINT* fp : fpInSelection )
++    {
++        wxString stem = UTIL::GetRefDesPrefix( fp->GetReference() );
++        int      value = UTIL::GetRefDesNumber( fp->GetReference() );
++        bool     duplicate = false;
++
++        while( usedDesignatorsMap.find( fp->GetReference() ) != usedDesignatorsMap.end() )
++        {
++            auto result = usedDesignatorsMap.equal_range( fp->GetReference() );
++
++            for( auto& it = result.first; it != result.second; it++ )
++            {
++                if( it->second != fp->m_Uuid )
++                {
++                    duplicate = true;
++                    break;
++                }
++            }
++
++            if( !duplicate )
++                break; // The only designator in the board with this reference is the selected one
++
++            if( value < 0 )
++                value = 1;
++            else
++                ++value;
++
++            fp->SetReference( stem + std::to_string( value ) );
++        }
++
++        if( duplicate )
++            usedDesignatorsMap.insert( { fp->GetReference(), fp->m_Uuid } );
++    }
++}
+diff --git a/pcbnew/tools/board_reannotate_ops.h b/pcbnew/tools/board_reannotate_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1725e614aef3c1993c862d06c7a37b61ff1c4c35
+--- /dev/null
++++ b/pcbnew/tools/board_reannotate_ops.h
+@@ -0,0 +1,35 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <vector>
++
++class BOARD;
++class EDA_ITEM;
++class PCB_SELECTION;
++
++
++/**
++ * Give the footprints in @a aSelectionToReannotate (and in its groups) references that no other
++ * footprint on @a aBoard or in @a aAdditionalFootprints uses, by incrementing the number of each
++ * duplicate reference (R1 -> R2 -> ...), in reference then position order.
++ */
++void ReannotateDuplicateFootprints( const BOARD* aBoard, const PCB_SELECTION& aSelectionToReannotate,
++                                    const std::vector<EDA_ITEM*>& aAdditionalFootprints );
+diff --git a/pcbnew/tools/board_reannotate_tool.cpp b/pcbnew/tools/board_reannotate_tool.cpp
+index bb4c320adce43c8a9f5adb22bdb8827a784fd732..9b269daad88ff6f4346c526fdce0ff9c5afdc309 100644
+--- a/pcbnew/tools/board_reannotate_tool.cpp
++++ b/pcbnew/tools/board_reannotate_tool.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "tools/board_reannotate_tool.h"
++#include "tools/board_reannotate_ops.h"
+ 
+ #include <wx/filedlg.h>
+ 
+@@ -74,116 +75,7 @@ int BOARD_REANNOTATE_TOOL::ReannotateDuplicatesInSelection()
+ int BOARD_REANNOTATE_TOOL::ReannotateDuplicates( const PCB_SELECTION& aSelectionToReannotate,
+                                                  const std::vector<EDA_ITEM*>& aAdditionalFootprints )
+ {
+-    if( aSelectionToReannotate.Empty() )
+-        return 0;
+-
+-    // 1. Build list of designators on the board & the additional footprints
+-    FOOTPRINTS                    fpOnBoard = m_frame->GetBoard()->Footprints();
+-    std::multimap<wxString, KIID> usedDesignatorsMap;
+-
+-    for( EDA_ITEM* item : aAdditionalFootprints )
+-    {
+-        if( item->Type() == PCB_FOOTPRINT_T )
+-            fpOnBoard.push_back( static_cast<FOOTPRINT*>( item ) );
+-
+-        if( item->Type() == PCB_GROUP_T )
+-        {
+-            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
+-
+-            group->RunOnChildren(
+-                    [&]( BOARD_ITEM* aGroupItem )
+-                    {
+-                        if( aGroupItem->Type() == PCB_FOOTPRINT_T )
+-                            fpOnBoard.push_back( static_cast<FOOTPRINT*>( aGroupItem ) );
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-        }
+-    }
+-
+-    for( FOOTPRINT* fp : fpOnBoard )
+-        usedDesignatorsMap.insert( { fp->GetReference(), fp->m_Uuid } );
+-
+-    // 2. Get a sorted list of footprints from the selection
+-    FOOTPRINTS fpInSelection;
+-
+-    for( EDA_ITEM* item : aSelectionToReannotate )
+-    {
+-        if( item->Type() == PCB_FOOTPRINT_T )
+-            fpInSelection.push_back( static_cast<FOOTPRINT*>( item ) );
+-
+-        if( item->Type() == PCB_GROUP_T )
+-        {
+-            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
+-
+-            group->RunOnChildren(
+-                    [&]( BOARD_ITEM* aGroupItem )
+-                    {
+-                        if( aGroupItem->Type() == PCB_FOOTPRINT_T )
+-                            fpInSelection.push_back( static_cast<FOOTPRINT*>( aGroupItem ) );
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-        }
+-    }
+-
+-    std::sort( fpInSelection.begin(), fpInSelection.end(),
+-               []( const FOOTPRINT* aA, const FOOTPRINT* aB ) -> bool
+-               {
+-                   int ii = StrNumCmp( aA->GetReference(), aB->GetReference(), CMP_T::IGNORE_CASE );
+-
+-                   if( ii == 0 )
+-                   {
+-                       // Sort by position: x, then y
+-                       if( aA->GetPosition().y == aB->GetPosition().y )
+-                       {
+-                           if( aA->GetPosition().x == aB->GetPosition().x )
+-                               return aA->m_Uuid < aB->m_Uuid; // ensure a deterministic sort
+-                           else
+-                               return aA->GetPosition().x < aB->GetPosition().x;
+-                       }
+-                       else
+-                       {
+-                           return aA->GetPosition().y > aB->GetPosition().y;
+-                       }
+-                   }
+-
+-                   return ii < 0;
+-               } );
+-
+-    // 3. Iterate through the sorted list of footprints
+-    for( FOOTPRINT* fp : fpInSelection )
+-    {
+-        wxString stem = UTIL::GetRefDesPrefix( fp->GetReference() );
+-        int      value = UTIL::GetRefDesNumber( fp->GetReference() );
+-        bool     duplicate = false;
+-
+-        while( usedDesignatorsMap.find( fp->GetReference() ) != usedDesignatorsMap.end() )
+-        {
+-            auto result = usedDesignatorsMap.equal_range( fp->GetReference() );
+-
+-            for( auto& it = result.first; it != result.second; it++ )
+-            {
+-                if( it->second != fp->m_Uuid )
+-                {
+-                    duplicate = true;
+-                    break;
+-                }
+-            }
+-
+-            if( !duplicate )
+-                break; // The only designator in the board with this reference is the selected one
+-
+-            if( value < 0 )
+-                value = 1;
+-            else
+-                ++value;
+-
+-            fp->SetReference( stem + std::to_string( value ) );
+-        }
+-
+-        if( duplicate )
+-            usedDesignatorsMap.insert( { fp->GetReference(), fp->m_Uuid } );
+-    }
+-
++    ReannotateDuplicateFootprints( m_frame->GetBoard(), aSelectionToReannotate, aAdditionalFootprints );
+     return 0;
+ }
+ 
+diff --git a/pcbnew/tools/edit_tool.cpp b/pcbnew/tools/edit_tool.cpp
+index bf2927f6275dd9532d281f6db3cc274b66951209..bf4584ab5be7a48b5c0e26fb6193bb1dfa176ac6 100644
+--- a/pcbnew/tools/edit_tool.cpp
++++ b/pcbnew/tools/edit_tool.cpp
+@@ -84,6 +84,7 @@ using namespace std::placeholders;
+ #include <widgets/wx_infobar.h>
+ #include <dialog_get_footprint_by_name.h>
+ #include <dialogs/dialog_move_exact.h>
++#include <tools/move_exact_ops.h>
+ #include <dialogs/dialog_track_via_properties.h>
+ #include <dialogs/dialog_tablecell_properties.h>
+ #include <dialogs/dialog_multi_unit_entry.h>
+@@ -3580,15 +3581,7 @@ int EDIT_TOOL::MoveExact( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+-            []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                sTool->FilterCollectorForMarkers( aCollector );
+-                sTool->FilterCollectorForHierarchy( aCollector, true );
+-                sTool->FilterCollectorForFreePads( aCollector, false );
+-                sTool->FilterCollectorForTableCells( aCollector );
+-                sTool->FilterCollectorForLockedItems( aCollector );
+-            } );
++    const PCB_SELECTION& selection = m_selectionTool->RequestSelection( MoveExactSelectionFilter );
+ 
+     m_selectionTool->ReportFilteredLockedItems();
+ 
+@@ -3597,7 +3590,7 @@ int EDIT_TOOL::MoveExact( const TOOL_EVENT& aEvent )
+ 
+     VECTOR2I        translation;
+     EDA_ANGLE       rotation;
+-    ROTATION_ANCHOR rotationAnchor = selection.Size() > 1 ? ROTATE_AROUND_SEL_CENTER : ROTATE_AROUND_ITEM_ANCHOR;
++    ROTATION_ANCHOR rotationAnchor = DefaultMoveExactAnchor( selection );
+ 
+     // TODO: Implement a visible bounding border at the edge
+     BOX2I sel_box = selection.GetBoundingBox();
+@@ -3609,45 +3602,20 @@ int EDIT_TOOL::MoveExact( const TOOL_EVENT& aEvent )
+     {
+         BOARD_COMMIT commit( this );
+         EDA_ANGLE    angle = rotation;
+-        VECTOR2I     rp = selection.GetCenter();
+-        VECTOR2I     selCenter( rp.x, rp.y );
+-
+-        // Make sure the rotation is from the right reference point
+-        selCenter += translation;
+ 
+         if( !frame()->GetPcbNewSettings()->m_Display.m_DisplayInvertYAxis )
+             rotation = -rotation;
+ 
+-        for( EDA_ITEM* item : selection )
+-        {
+-            if( !item->IsBOARD_ITEM() )
+-                continue;
+-
+-            BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
++        MoveExactly( selection, translation, angle, rotationAnchor, frame()->GetScreen()->m_LocalOrigin,
++                     board()->GetDesignSettings().GetAuxOrigin(), commit );
+ 
+-            commit.Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
+-
+-            if( !boardItem->GetParent() || !boardItem->GetParent()->IsSelected() )
+-                boardItem->Move( translation );
+-
+-            switch( rotationAnchor )
++        if( !m_dragging )
++        {
++            for( EDA_ITEM* item : selection )
+             {
+-            case ROTATE_AROUND_ITEM_ANCHOR:
+-                boardItem->Rotate( boardItem->GetPosition(), angle );
+-                break;
+-            case ROTATE_AROUND_SEL_CENTER:
+-                boardItem->Rotate( selCenter, angle );
+-                break;
+-            case ROTATE_AROUND_USER_ORIGIN:
+-                boardItem->Rotate( frame()->GetScreen()->m_LocalOrigin, angle );
+-                break;
+-            case ROTATE_AROUND_AUX_ORIGIN:
+-                boardItem->Rotate( board()->GetDesignSettings().GetAuxOrigin(), angle );
+-                break;
++                if( item->IsBOARD_ITEM() )
++                    getView()->Update( item );
+             }
+-
+-            if( !m_dragging )
+-                getView()->Update( boardItem );
+         }
+ 
+         commit.Push( _( "Move Exactly" ) );
+diff --git a/pcbnew/tools/move_exact_ops.cpp b/pcbnew/tools/move_exact_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1584c1603ead3f5771d0365edcc8e2d89cdc5c8b
+--- /dev/null
++++ b/pcbnew/tools/move_exact_ops.cpp
+@@ -0,0 +1,100 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "move_exact_ops.h"
++
++#include <board_commit.h>
++#include <board_item.h>
++#include <collectors.h>
++#include <tools/pcb_selection.h>
++#include <tools/pcb_selection_tool.h>
++
++#include <cmath>
++
++
++void ToPolarDeg( double aX, double aY, double& aRadius, EDA_ANGLE& aAngle )
++{
++    // convert to polar coordinates
++    aRadius = hypot( aX, aY );
++
++    aAngle = ( aRadius != 0 ) ? EDA_ANGLE( VECTOR2D( aX, aY ) ) : ANGLE_0;
++}
++
++
++VECTOR2D FromPolar( double aRadius, const EDA_ANGLE& aAngle )
++{
++    return VECTOR2D( aRadius * aAngle.Cos(), aRadius * aAngle.Sin() );
++}
++
++
++void MoveExactSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++{
++    aTool->FilterCollectorForMarkers( aCollector );
++    aTool->FilterCollectorForHierarchy( aCollector, true );
++    aTool->FilterCollectorForFreePads( aCollector, false );
++    aTool->FilterCollectorForTableCells( aCollector );
++    aTool->FilterCollectorForLockedItems( aCollector );
++}
++
++
++ROTATION_ANCHOR DefaultMoveExactAnchor( const PCB_SELECTION& aSelection )
++{
++    return aSelection.Size() > 1 ? ROTATE_AROUND_SEL_CENTER : ROTATE_AROUND_ITEM_ANCHOR;
++}
++
++
++void MoveExactly( const PCB_SELECTION& aSelection, const VECTOR2I& aTranslation, const EDA_ANGLE& aRotation,
++                  ROTATION_ANCHOR aAnchor, const VECTOR2I& aLocalOrigin, const VECTOR2I& aAuxOrigin,
++                  BOARD_COMMIT& aCommit )
++{
++    VECTOR2I rp = aSelection.GetCenter();
++    VECTOR2I selCenter( rp.x, rp.y );
++
++    // Make sure the rotation is from the right reference point
++    selCenter += aTranslation;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( !item->IsBOARD_ITEM() )
++            continue;
++
++        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
++
++        aCommit.Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
++
++        if( !boardItem->GetParent() || !boardItem->GetParent()->IsSelected() )
++            boardItem->Move( aTranslation );
++
++        switch( aAnchor )
++        {
++        case ROTATE_AROUND_ITEM_ANCHOR:
++            boardItem->Rotate( boardItem->GetPosition(), aRotation );
++            break;
++        case ROTATE_AROUND_SEL_CENTER:
++            boardItem->Rotate( selCenter, aRotation );
++            break;
++        case ROTATE_AROUND_USER_ORIGIN:
++            boardItem->Rotate( aLocalOrigin, aRotation );
++            break;
++        case ROTATE_AROUND_AUX_ORIGIN:
++            boardItem->Rotate( aAuxOrigin, aRotation );
++            break;
++        }
++    }
++}
+diff --git a/pcbnew/tools/move_exact_ops.h b/pcbnew/tools/move_exact_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..67f79e6ab8225a72bc30417d92f215e9a6b9a7c5
+--- /dev/null
++++ b/pcbnew/tools/move_exact_ops.h
+@@ -0,0 +1,74 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <geometry/eda_angle.h>
++#include <math/vector2d.h>
++
++class BOARD_COMMIT;
++class GENERAL_COLLECTOR;
++class PCB_SELECTION;
++class PCB_SELECTION_TOOL;
++
++
++enum ROTATION_ANCHOR
++{
++    ROTATE_AROUND_ITEM_ANCHOR,
++    ROTATE_AROUND_SEL_CENTER,
++    ROTATE_AROUND_USER_ORIGIN,
++    ROTATE_AROUND_AUX_ORIGIN
++};
++
++
++/**
++ * Convert a Cartesian point into polar form, as the Move Exactly and Position Relative To dialogs
++ * show it: the distance, and the angle of the vector (board coordinates, so with Y down a positive
++ * angle turns clockwise on screen). Units are not converted.
++ */
++void ToPolarDeg( double aX, double aY, double& aRadius, EDA_ANGLE& aAngle );
++
++/**
++ * The Cartesian vector of a polar entry (the inverse of ToPolarDeg()).
++ */
++VECTOR2D FromPolar( double aRadius, const EDA_ANGLE& aAngle );
++
++/**
++ * The client filter EDIT_TOOL::MoveExact() requests its selection with (markers, children of
++ * selected parents, pads of footprints, table cells and locked items dropped).
++ */
++void MoveExactSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector,
++                               PCB_SELECTION_TOOL* aTool );
++
++/**
++ * The rotation anchor the Move Exactly dialog offers first: the item's own anchor for one item,
++ * the selection's center for several.
++ */
++ROTATION_ANCHOR DefaultMoveExactAnchor( const PCB_SELECTION& aSelection );
++
++/**
++ * Move every selected item by @a aTranslation, then rotate it by @a aRotation about @a aAnchor
++ * (the item's anchor, the moved selection's center, the local coordinates origin or the
++ * drill/place origin), staging the changes in @a aCommit for the caller to push.
++ *
++ * An item whose parent is also selected moves with its parent only.
++ */
++void MoveExactly( const PCB_SELECTION& aSelection, const VECTOR2I& aTranslation,
++                  const EDA_ANGLE& aRotation, ROTATION_ANCHOR aAnchor, const VECTOR2I& aLocalOrigin,
++                  const VECTOR2I& aAuxOrigin, BOARD_COMMIT& aCommit );
+diff --git a/pcbnew/tools/position_relative_ops.cpp b/pcbnew/tools/position_relative_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d1bd98532b0976d9a5af2a1013740d4f7ac5971
+--- /dev/null
++++ b/pcbnew/tools/position_relative_ops.cpp
+@@ -0,0 +1,96 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "position_relative_ops.h"
++
++#include <board_commit.h>
++#include <board_item.h>
++#include <collectors.h>
++#include <tools/pcb_selection.h>
++#include <tools/pcb_selection_tool.h>
++
++#include <algorithm>
++#include <deque>
++#include <set>
++
++
++void PositionRelativeSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++{
++    aTool->FilterCollectorForHierarchy( aCollector, true );
++    aTool->FilterCollectorForMarkers( aCollector );
++    aTool->FilterCollectorForLockedItems( aCollector );
++}
++
++
++VECTOR2I PositionRelativeSelectionAnchor( const PCB_SELECTION& aSelection )
++{
++    // We prefer footprints, then pads, then anything else here.
++    EDA_ITEM* preferredItem = aSelection.GetTopLeftItem( true );
++
++    if( !preferredItem && aSelection.HasType( PCB_PAD_T ) )
++    {
++        PCB_SELECTION padsOnly = aSelection;
++        std::deque<EDA_ITEM*>& items = padsOnly.Items();
++        items.erase( std::remove_if( items.begin(), items.end(),
++                                     []( const EDA_ITEM* aItem )
++                                     {
++                                         return aItem->Type() != PCB_PAD_T;
++                                     } ), items.end() );
++
++        preferredItem = padsOnly.GetTopLeftItem();
++    }
++
++    if( preferredItem )
++        return preferredItem->GetPosition();
++    else
++        return aSelection.GetTopLeftItem()->GetPosition();
++}
++
++
++void MoveSelectionBy( const PCB_SELECTION& aSelection, const VECTOR2I& aMoveVec, BOARD_COMMIT& aCommit,
++                      bool aAllowFreePads )
++{
++    std::set<BOARD_ITEM*> moved;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( !item->IsBOARD_ITEM() )
++            continue;
++
++        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
++
++        if( boardItem->Type() == PCB_PAD_T && !aAllowFreePads )
++            boardItem = boardItem->GetParent();
++
++        if( !moved.insert( boardItem ).second )
++            continue;
++
++        aCommit.Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
++        boardItem->Move( aMoveVec );
++    }
++}
++
++
++void PositionRelative( const PCB_SELECTION& aSelection, const VECTOR2I& aReference, const VECTOR2I& aOffset,
++                       const VECTOR2I& aSelectionAnchor, bool aAllowFreePads, BOARD_COMMIT& aCommit )
++{
++    VECTOR2I aggregateTranslation = aReference + aOffset - aSelectionAnchor;
++
++    MoveSelectionBy( aSelection, aggregateTranslation, aCommit, aAllowFreePads );
++}
+diff --git a/pcbnew/tools/position_relative_ops.h b/pcbnew/tools/position_relative_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ed9b1e860e99eab67e1966d40529b8ab0221003
+--- /dev/null
++++ b/pcbnew/tools/position_relative_ops.h
+@@ -0,0 +1,55 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <math/vector2d.h>
++
++class BOARD_COMMIT;
++class GENERAL_COLLECTOR;
++class PCB_SELECTION;
++class PCB_SELECTION_TOOL;
++
++
++/**
++ * The client filter Position Relative To and the interactive offset tool request their selection
++ * with (children of selected parents, markers and locked items dropped).
++ */
++void PositionRelativeSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector,
++                                      PCB_SELECTION_TOOL* aTool );
++
++/**
++ * The point of the selection Position Relative To places: the top-left footprint's position, else
++ * the top-left pad's, else the top-left item's.
++ */
++VECTOR2I PositionRelativeSelectionAnchor( const PCB_SELECTION& aSelection );
++
++/**
++ * Move each item in the selection by @a aMoveVec. Pads that belong to footprints move their
++ * footprint (each footprint once) unless free pads are allowed.
++ */
++void MoveSelectionBy( const PCB_SELECTION& aSelection, const VECTOR2I& aMoveVec, BOARD_COMMIT& aCommit,
++                      bool aAllowFreePads );
++
++/**
++ * Position Relative To: move the selection so that its anchor (PositionRelativeSelectionAnchor())
++ * ends up at @a aReference + @a aOffset. Stages the move in @a aCommit for the caller to push.
++ */
++void PositionRelative( const PCB_SELECTION& aSelection, const VECTOR2I& aReference, const VECTOR2I& aOffset,
++                       const VECTOR2I& aSelectionAnchor, bool aAllowFreePads, BOARD_COMMIT& aCommit );
+diff --git a/pcbnew/tools/position_relative_tool.cpp b/pcbnew/tools/position_relative_tool.cpp
+index 371e96d41cade3738ddac0019700e059c6e375fe..89ecb0611a256a205663f74f46a1301b96b485d0 100644
+--- a/pcbnew/tools/position_relative_tool.cpp
++++ b/pcbnew/tools/position_relative_tool.cpp
+@@ -43,45 +43,10 @@
+ #include <tools/pcb_grid_helper.h>
+ #include <tools/pcb_selection_tool.h>
+ #include <tools/pcb_picker_tool.h>
++#include <tools/position_relative_ops.h>
+ #include <view/view_controls.h>
+ 
+ 
+-/**
+- * Move each item in the selection by the given vector.
+- *
+- * Pads that belong to footprints are promoted to their parent footprint so the whole footprint
+- * moves. A dedup set ensures each footprint is only moved once even when multiple of its pads
+- * are in the selection.
+- *
+- * @param[in] aSelection is the selected objects to move.
+- * @param[in] aMoveVec is the distance to move \a aSelection.
+- * @param[in] aCommit is the commit object to handle undo/redo actions.
+- * @param aAllowFreePads when true, pads are moved individually without promotion.
+- */
+-static void moveSelectionBy( const PCB_SELECTION& aSelection, const VECTOR2I& aMoveVec,
+-                             BOARD_COMMIT& aCommit, bool aAllowFreePads )
+-{
+-    std::set<BOARD_ITEM*> moved;
+-
+-    for( EDA_ITEM* item : aSelection )
+-    {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
+-
+-        if( boardItem->Type() == PCB_PAD_T && !aAllowFreePads )
+-            boardItem = boardItem->GetParent();
+-
+-        if( !moved.insert( boardItem ).second )
+-            continue;
+-
+-        aCommit.Modify( boardItem, nullptr, RECURSE_MODE::RECURSE );
+-        boardItem->Move( aMoveVec );
+-    }
+-}
+-
+-
+ POSITION_RELATIVE_TOOL::POSITION_RELATIVE_TOOL() :
+     PCB_TOOL_BASE( "pcbnew.PositionRelative" ),
+     m_dialog( nullptr ),
+@@ -122,13 +87,7 @@ int POSITION_RELATIVE_TOOL::PositionRelative( const TOOL_EVENT& aEvent )
+ {
+     PCB_BASE_FRAME* editFrame = getEditFrame<PCB_BASE_FRAME>();
+ 
+-    const auto& selection = m_selectionTool->RequestSelection(
+-            []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                sTool->FilterCollectorForHierarchy( aCollector, true );
+-                sTool->FilterCollectorForMarkers( aCollector );
+-                sTool->FilterCollectorForLockedItems( aCollector );
+-            } );
++    const auto& selection = m_selectionTool->RequestSelection( PositionRelativeSelectionFilter );
+ 
+     if( m_selectionTool->ReportFilteredLockedItems() )
+         return 0;
+@@ -137,27 +96,7 @@ int POSITION_RELATIVE_TOOL::PositionRelative( const TOOL_EVENT& aEvent )
+         return 0;
+ 
+     m_selection = selection;
+-
+-    // We prefer footprints, then pads, then anything else here.
+-    EDA_ITEM* preferredItem = m_selection.GetTopLeftItem( true );
+-
+-    if( !preferredItem && m_selection.HasType( PCB_PAD_T ) )
+-    {
+-        PCB_SELECTION padsOnly = m_selection;
+-        std::deque<EDA_ITEM*>& items = padsOnly.Items();
+-        items.erase( std::remove_if( items.begin(), items.end(),
+-                                     []( const EDA_ITEM* aItem )
+-                                     {
+-                                         return aItem->Type() != PCB_PAD_T;
+-                                     } ), items.end() );
+-
+-        preferredItem = padsOnly.GetTopLeftItem();
+-    }
+-
+-    if( preferredItem )
+-        m_selectionAnchor = preferredItem->GetPosition();
+-    else
+-        m_selectionAnchor = m_selection.GetTopLeftItem()->GetPosition();
++    m_selectionAnchor = PositionRelativeSelectionAnchor( m_selection );
+ 
+     // The dialog is not modal and not deleted between calls.
+     // It means some options can have changed since the last call.
+@@ -185,13 +124,7 @@ int POSITION_RELATIVE_TOOL::InteractiveOffset( const TOOL_EVENT& aEvent )
+     REENTRANCY_GUARD guard( &m_inInteractivePosition );
+ 
+     // First, acquire the selection that we will be moving after we have the new offset vector.
+-    const PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+-            []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                sTool->FilterCollectorForHierarchy( aCollector, true );
+-                sTool->FilterCollectorForMarkers( aCollector );
+-                sTool->FilterCollectorForLockedItems( aCollector );
+-            } );
++    const PCB_SELECTION& selection = m_selectionTool->RequestSelection( PositionRelativeSelectionFilter );
+ 
+     if( m_selectionTool->ReportFilteredLockedItems() )
+         return 0;
+@@ -276,7 +209,7 @@ int POSITION_RELATIVE_TOOL::InteractiveOffset( const TOOL_EVENT& aEvent )
+             [&]( const VECTOR2I& aMoveVec )
+             {
+                 BOARD_COMMIT commit( frame() );
+-                moveSelectionBy( selection, aMoveVec, commit, allowFreePads );
++                MoveSelectionBy( selection, aMoveVec, commit, allowFreePads );
+                 commit.Push( _( "Set Relative Position Interactively" ) );
+             };
+ 
+@@ -460,13 +393,12 @@ int POSITION_RELATIVE_TOOL::InteractiveOffset( const TOOL_EVENT& aEvent )
+ int POSITION_RELATIVE_TOOL::RelativeItemSelectionMove( const VECTOR2I& aPosAnchor,
+                                                        const VECTOR2I& aTranslation )
+ {
+-    VECTOR2I aggregateTranslation = aPosAnchor + aTranslation - GetSelectionAnchorPosition();
+-
+     bool allowFreePads = m_isFootprintEditor
+                          || ( frame()->GetPcbNewSettings()
+                               && frame()->GetPcbNewSettings()->m_AllowFreePads );
+ 
+-    moveSelectionBy( m_selection, aggregateTranslation, *m_commit, allowFreePads );
++    ::PositionRelative( m_selection, aPosAnchor, aTranslation, GetSelectionAnchorPosition(), allowFreePads,
++                        *m_commit );
+     m_commit->Push( _( "Position Relative" ) );
+ 
+     if( m_selection.IsHover() )

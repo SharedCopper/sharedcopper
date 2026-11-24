@@ -19,8 +19,8 @@ using json = nlohmann::json;
 
 namespace
 {
-/// One step: the selection call's JSON answer.
-std::string runStep( int aBoard, int aViewer, const json& aStep )
+/// One step: the selection call's JSON answer. @a aLast is the answer of the step before.
+std::string runStep( int aBoard, int aViewer, const json& aStep, const json& aLast )
 {
     std::string op = aStep.value( "op", std::string() );
     double      x = aStep.value( "x", 0.0 );
@@ -61,8 +61,21 @@ std::string runStep( int aBoard, int aViewer, const json& aStep )
         return KICADWEB::EditAlign( aBoard, aStep.at( "kiids" ).dump(), aStep.value( "mode", std::string() ), x, y );
     if( op == "distribute" )
         return KICADWEB::EditDistribute( aBoard, aStep.at( "kiids" ).dump(), aStep.value( "mode", std::string() ) );
+    if( op == "moveExact" )
+        return KICADWEB::EditMoveExact( aBoard, aStep.at( "kiids" ).dump(), aStep.at( "opts" ).dump() );
+    if( op == "positionRelative" )
+        return KICADWEB::EditPositionRelative( aBoard, aStep.at( "kiids" ).dump(), aStep.at( "opts" ).dump() );
+    if( op == "positionRelativeInfo" )
+        return KICADWEB::PositionRelativeInfo( aBoard, aStep.at( "kiids" ).dump(), aStep.at( "reference" ).dump() );
+    if( op == "createArray" )
+        return KICADWEB::EditCreateArray( aBoard, aStep.at( "kiids" ).dump(), aStep.at( "opts" ).dump() );
+    if( op == "polar" )
+        return KICADWEB::PolarConvert( aStep.at( "convert" ).dump() );
     if( op == "setProps" )
         return KICADWEB::EditSetProps( aBoard, aStep.value( "kiid", std::string() ), aStep.at( "values" ).dump() );
+    // The boxes of what the step before selected (a created array: its new items and the originals)
+    if( op == "boxesOfLast" )
+        return R"({"items":)" + KICADWEB::PlacementBoxes( aBoard, aLast.value( "select", json::array() ).dump() ) + "}";
     if( op == "boxes" )
         return R"({"items":)" + KICADWEB::PlacementBoxes( aBoard, aStep.at( "kiids" ).dump() ) + "}";
 
@@ -91,13 +104,15 @@ std::string KICADWEB::SelectionRunScript( int aBoard, int aViewer, const std::st
     if( !script.is_object() || !script.contains( "steps" ) || !script["steps"].is_array() )
         return R"({"ok":false,"error":"the script needs a steps array"})";
 
+    json last = json::object();
+
     for( const json& step : script["steps"] )
     {
         json result;
 
         try
         {
-            result = json::parse( runStep( aBoard, aViewer, step ), nullptr, false );
+            result = json::parse( runStep( aBoard, aViewer, step, last ), nullptr, false );
         }
         catch( const std::exception& e )
         {
@@ -105,6 +120,7 @@ std::string KICADWEB::SelectionRunScript( int aBoard, int aViewer, const std::st
             result = { { "ok", false }, { "exception", e.what() } };
         }
 
+        last = result;
         out.push_back( { { "op", step.value( "op", std::string() ) },
                          { "label", step.value( "label", std::string() ) },
                          { "result", result } } );

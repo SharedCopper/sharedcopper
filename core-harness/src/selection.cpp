@@ -25,7 +25,10 @@
 #include <tool/selection.h>
 #include <tool/tool_manager.h>
 #include <tools/align_distribute_ops.h>
+#include <tools/array_ops.h>
+#include <tools/move_exact_ops.h>
 #include <tools/pcb_selection_tool.h>
+#include <tools/position_relative_ops.h>
 #include <units_provider.h>
 #include <view/view.h>
 
@@ -391,6 +394,15 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
 
     if( aAction == "distribute" ) // ALIGN_DISTRIBUTE_TOOL::DistributeItems
         return DistributeSelectionFilter;
+
+    if( aAction == "moveExact" ) // EDIT_TOOL::MoveExact (KiCad patch 0035)
+        return MoveExactSelectionFilter;
+
+    if( aAction == "positionRelative" ) // POSITION_RELATIVE_TOOL::PositionRelative
+        return PositionRelativeSelectionFilter;
+
+    if( aAction == "createArray" ) // ARRAY_TOOL::CreateArray
+        return ArraySelectionFilter;
 
     if( aAction == "drag" ) // EDIT_TOOL::Drag (the router's drag), for a hover selection
     {

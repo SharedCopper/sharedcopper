@@ -1,8 +1,9 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb placement tools (plans/prototype.md, M6): Align/Distribute on KiCad's own code
- * (pcbnew/tools/align_distribute_ops.h, KiCad patch 0034), each action one capturing commit.
+ * KiCadWeb placement tools (plans/prototype.md, M6): Align/Distribute, Move Exactly, Position
+ * Relative To and Create Array on KiCad's own code (pcbnew/tools/*_ops.h, KiCad patches 0034 and
+ * 0035), each action one capturing commit.
  * Derived from KiCad sources (Copyright CERN and The KiCad Developers, GPL-3.0-or-later).
  */
 
@@ -15,14 +16,26 @@
 #include <board_commit.h>
 #include <footprint.h>
 #include <pcbnew_settings.h>
+#include <array_options.h>
+#include <base_units.h>
+#include <board_design_settings.h>
 #include <tool/tool_manager.h>
 #include <tools/align_distribute_ops.h>
+#include <tools/array_ops.h>
+#include <tools/move_exact_ops.h>
 #include <tools/pcb_selection.h>
+#include <tools/position_relative_ops.h>
+#include <units_provider.h>
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
+#include <set>
+
+#include <wx/intl.h>
 
 using json = nlohmann::json;
 
@@ -164,7 +177,12 @@ std::string KICADWEB::PlacementBoxes( int aBoard, const std::string& aKiidsJson 
         EDA_ANGLE   angle = item->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( item )->GetOrientation()
                                                             : ANGLE_0;
 
-        out.push_back( { { "kiid", id }, { "top", std::string( top->m_Uuid.AsString().utf8_str() ) },
+        json ref = nullptr;
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+            ref = std::string( static_cast<FOOTPRINT*>( item )->GetReference().utf8_str() );
+
+        out.push_back( { { "kiid", id }, { "top", std::string( top->m_Uuid.AsString().utf8_str() ) }, { "ref", ref },
                          { "box", { box.GetLeft(), box.GetTop(), box.GetRight(), box.GetBottom() } },
                          { "pos", { item->GetPosition().x, item->GetPosition().y } },
                          { "angle", angle.AsDegrees() }, { "locked", item->IsLocked() } } );
@@ -218,4 +236,345 @@ std::string KICADWEB::EditDistribute( int aBoard, const std::string& aKiidsJson,
                    },
                    wxString::FromUTF8( messages.at( mode->second ) ) )
             .dump();
+}
+
+
+namespace
+{
+
+/// An offset from a dialog's entries: {"dx", "dy"} or {"polar": true, "r", "angle"} (KiCad's
+/// FromPolar, rounded as the dialogs round it).
+VECTOR2I offsetFrom( const json& aOpts )
+{
+    if( aOpts.value( "polar", false ) )
+    {
+        VECTOR2D v = FromPolar( aOpts.value( "r", 0.0 ), EDA_ANGLE( aOpts.value( "angle", 0.0 ), DEGREES_T ) );
+        return VECTOR2I( KiROUND( v.x ), KiROUND( v.y ) );
+    }
+
+    return VECTOR2I( KiROUND( aOpts.value( "dx", 0.0 ) ), KiROUND( aOpts.value( "dy", 0.0 ) ) );
+}
+
+
+VECTOR2I pointFrom( const json& aJson, const char* aKey, const VECTOR2I& aDefault = VECTOR2I() )
+{
+    if( !aJson.contains( aKey ) || !aJson[aKey].is_array() || aJson[aKey].size() != 2 )
+        return aDefault;
+
+    return VECTOR2I( KiROUND( aJson[aKey][0].get<double>() ), KiROUND( aJson[aKey][1].get<double>() ) );
+}
+
+
+UNITS_PROVIDER& mmUnits()
+{
+    static UNITS_PROVIDER units( pcbIUScale, EDA_UNITS::MM );
+    return units;
+}
+
+
+/// A Position Relative To reference: where it is, and KiCad's description of a reference item.
+std::string referenceOf( BOARD* aBoard, const json& aRef, VECTOR2I& aPos, std::string& aText )
+{
+    std::string kind = aRef.value( "kind", std::string() );
+
+    if( kind == "item" )
+    {
+        BOARD_ITEM* item = aBoard->ResolveItem( KIID( wxString::FromUTF8( aRef.value( "kiid", std::string() ) ) ), true );
+
+        if( !item )
+            return "no reference item";
+
+        aPos = item->GetPosition();
+        aText = std::string( item->GetItemDescription( &mmUnits(), true ).utf8_str() );
+        return "";
+    }
+
+    if( kind == "point" || kind == "localOrigin" )
+    {
+        aPos = VECTOR2I( KiROUND( aRef.value( "x", 0.0 ) ), KiROUND( aRef.value( "y", 0.0 ) ) );
+        return "";
+    }
+
+    if( kind == "gridOrigin" )
+    {
+        aPos = aBoard->GetDesignSettings().GetGridOrigin();
+        return "";
+    }
+
+    return "unknown reference " + kind;
+}
+
+/// More copies than this in one array is refused (a typo should not flood every collaborator).
+constexpr int MAX_ARRAY_ITEMS = 10000;
+
+} // namespace
+
+
+std::string KICADWEB::EditMoveExact( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+{
+    static const std::map<std::string, ROTATION_ANCHOR> anchors = {
+        { "item", ROTATE_AROUND_ITEM_ANCHOR },
+        { "selection", ROTATE_AROUND_SEL_CENTER },
+        { "localOrigin", ROTATE_AROUND_USER_ORIGIN },
+        { "auxOrigin", ROTATE_AROUND_AUX_ORIGIN },
+    };
+
+    BOARD* board = GetBoard( aBoard );
+    json   opts = json::parse( aOptsJson, nullptr, false );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    if( !opts.is_object() )
+        return errorJson( "move exactly: bad options" ).dump();
+
+    PCB_SELECTION selection;
+
+    if( std::string err = resolveSelection( board, aKiidsJson, selection ); !err.empty() )
+        return errorJson( "move exactly: " + err ).dump();
+
+    ROTATION_ANCHOR anchor = DefaultMoveExactAnchor( selection );
+
+    if( opts.contains( "anchor" ) )
+    {
+        auto it = anchors.find( opts.value( "anchor", std::string() ) );
+
+        if( it == anchors.end() )
+            return errorJson( "move exactly: unknown anchor" ).dump();
+
+        anchor = it->second;
+    }
+
+    VECTOR2I translation = offsetFrom( opts );
+
+    // DIALOG_MOVE_EXACT::OnTextChanged: the move must keep the selection inside the board area
+    BOX2I        bbox = selection.GetBoundingBox();
+    const double maxBorder = std::numeric_limits<int>::max() * M_SQRT1_2;
+
+    if( bbox.GetLeft() + (double) translation.x < -maxBorder || bbox.GetRight() + (double) translation.x > maxBorder
+        || bbox.GetTop() + (double) translation.y < -maxBorder || bbox.GetBottom() + (double) translation.y > maxBorder )
+    {
+        return errorJson( "Invalid movement values. Movement would place selection outside of the maximum board area." )
+                .dump();
+    }
+
+    EDA_ANGLE rotation( opts.value( "rotation", 0.0 ), DEGREES_T );
+    VECTOR2I  localOrigin = pointFrom( opts, "localOrigin" );
+    VECTOR2I  auxOrigin = board->GetDesignSettings().GetAuxOrigin();
+
+    return pushEdit(
+                   aBoard,
+                   [&]( BOARD_COMMIT& c )
+                   {
+                       MoveExactly( selection, translation, rotation, anchor, localOrigin, auxOrigin, c );
+                   },
+                   _( "Move Exactly" ) )
+            .dump();
+}
+
+
+std::string KICADWEB::PositionRelativeInfo( int aBoard, const std::string& aKiidsJson, const std::string& aRefJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   ref = json::parse( aRefJson, nullptr, false );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    PCB_SELECTION selection;
+
+    if( std::string err = resolveSelection( board, aKiidsJson, selection ); !err.empty() )
+        return errorJson( "position relative: " + err ).dump();
+
+    VECTOR2I    refPos;
+    std::string refText;
+
+    if( std::string err = referenceOf( board, ref, refPos, refText ); !err.empty() )
+        return errorJson( "position relative: " + err ).dump();
+
+    // DIALOG_POSITION_RELATIVE::OnClear: the offset the selection has now
+    VECTOR2I  anchor = PositionRelativeSelectionAnchor( selection );
+    VECTOR2I  offset = anchor - refPos;
+    double    r = 0;
+    EDA_ANGLE q;
+    ToPolarDeg( offset.x, offset.y, r, q );
+
+    json j;
+    j["ok"] = true;
+    j["anchor"] = { anchor.x, anchor.y };
+    j["reference"] = { refPos.x, refPos.y };
+    j["referenceText"] = refText;
+    j["offset"] = { offset.x, offset.y };
+    j["polar"] = { { "r", r }, { "angle", q.AsDegrees() } };
+    return j.dump();
+}
+
+
+std::string KICADWEB::EditPositionRelative( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   opts = json::parse( aOptsJson, nullptr, false );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    if( !opts.is_object() || !opts.contains( "reference" ) )
+        return errorJson( "position relative: no reference" ).dump();
+
+    PCB_SELECTION selection;
+
+    if( std::string err = resolveSelection( board, aKiidsJson, selection ); !err.empty() )
+        return errorJson( "position relative: " + err ).dump();
+
+    VECTOR2I    refPos;
+    std::string refText;
+
+    if( std::string err = referenceOf( board, opts["reference"], refPos, refText ); !err.empty() )
+        return errorJson( "position relative: " + err ).dump();
+
+    VECTOR2I offset = offsetFrom( opts );
+    VECTOR2I anchor = PositionRelativeSelectionAnchor( selection );
+    bool     freePads = allowFreePads( aBoard );
+
+    return pushEdit(
+                   aBoard,
+                   [&]( BOARD_COMMIT& c )
+                   {
+                       PositionRelative( selection, refPos, offset, anchor, freePads, c );
+                   },
+                   _( "Position Relative" ) )
+            .dump();
+}
+
+
+std::string KICADWEB::EditCreateArray( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   opts = json::parse( aOptsJson, nullptr, false );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    if( !opts.is_object() )
+        return errorJson( "create array: bad options" ).dump();
+
+    PCB_SELECTION selection;
+
+    if( std::string err = resolveSelection( board, aKiidsJson, selection ); !err.empty() )
+        return errorJson( "create array: " + err ).dump();
+
+    // DIALOG_CREATE_ARRAY::TransferDataFromWindow() for the board editor (no pad numbering)
+    std::unique_ptr<ARRAY_OPTIONS> options;
+    std::string                    type = opts.value( "type", std::string( "grid" ) );
+
+    if( type == "grid" )
+    {
+        json g = opts.value( "grid", json::object() );
+        auto grid = std::make_unique<ARRAY_GRID_OPTIONS>();
+        grid->m_nx = g.value( "nx", 0L );
+        grid->m_ny = g.value( "ny", 0L );
+        grid->m_delta = VECTOR2I( KiROUND( g.value( "dx", 0.0 ) ), KiROUND( g.value( "dy", 0.0 ) ) );
+        grid->m_offset = VECTOR2I( KiROUND( g.value( "offsetX", 0.0 ) ), KiROUND( g.value( "offsetY", 0.0 ) ) );
+        grid->m_centred = g.value( "centred", false );
+        grid->m_stagger = g.value( "stagger", 1L );
+        grid->m_stagger_rows = g.value( "staggerRows", true );
+        grid->SetShouldNumber( false );
+        options = std::move( grid );
+    }
+    else if( type == "circular" )
+    {
+        json c = opts.value( "circular", json::object() );
+        auto circ = std::make_unique<ARRAY_CIRCULAR_OPTIONS>();
+        circ->m_centre = VECTOR2I( KiROUND( c.value( "centerX", 0.0 ) ), KiROUND( c.value( "centerY", 0.0 ) ) );
+        circ->m_nPts = c.value( "count", 0L );
+        circ->m_angle = EDA_ANGLE( c.value( "angle", 0.0 ), DEGREES_T );
+
+        // DIALOG_CREATE_ARRAY::calculateCircularArrayProperties(): a full circle divides 360°
+        if( c.value( "fullCircle", false ) && circ->m_nPts > 0 )
+            circ->m_angle = EDA_ANGLE( 360, DEGREES_T ) / circ->m_nPts;
+
+        circ->m_angleOffset = EDA_ANGLE( c.value( "offsetAngle", 0.0 ), DEGREES_T );
+        circ->m_clockwise = c.value( "clockwise", true );
+        circ->m_rotateItems = c.value( "rotateItems", false );
+        circ->SetShouldNumber( false );
+        options = std::move( circ );
+    }
+    else
+    {
+        return errorJson( "create array: unknown type " + type ).dump();
+    }
+
+    const int size = options->GetArraySize();
+
+    if( size < 1 )
+        return errorJson( "create array: the array has no positions" ).dump();
+
+    if( (long long) size * (long long) selection.Size() > MAX_ARRAY_ITEMS )
+        return errorJson( "create array: more than " + std::to_string( MAX_ARRAY_ITEMS ) + " items" ).dump();
+
+    options->SetShouldArrangeSelection( opts.value( "arrange", false ) );
+    options->SetSShouldReannotateFootprints( opts.value( "reannotate", true ) );
+
+    // The dialog asks before an array whose copies would sit on top of one another
+    if( size > 1 && !opts.value( "confirmStacked", false ) && ArrayHasStackedPositions( *options, ArrayOrigin( selection ) ) )
+    {
+        json j = errorJson( wxString::Format( _( "The array configuration would place %d items at the same position "
+                                                 "and rotation, stacking them on top of one another." ),
+                                              size )
+                                    .utf8_string() );
+        j["stacked"] = size;
+        return j.dump();
+    }
+
+    CREATE_ARRAY_RESULT result;
+    json                select = json::array();
+
+    json r = pushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                result = CreateArray( selection, *options, false, board, c );
+
+                // The originals are listed twice (as the array's first cell and again to keep them
+                // selected); selecting them is one selection, as ACTIONS::selectItems makes it
+                if( result.select )
+                {
+                    std::set<EDA_ITEM*> seen;
+
+                    for( EDA_ITEM* item : *result.select )
+                    {
+                        if( seen.insert( item ).second )
+                            select.push_back( std::string( item->m_Uuid.AsString().utf8_str() ) );
+                    }
+                }
+
+                // CreateArray() staged nothing when it found nothing to arrange: an empty commit
+                // pushes nothing
+            },
+            options->ShouldArrangeSelection() ? _( "Arrange selection" ) : _( "Create Array" ) );
+
+    r["select"] = select;
+    return r.dump();
+}
+
+
+std::string KICADWEB::PolarConvert( const std::string& aJson )
+{
+    json in = json::parse( aJson, nullptr, false );
+
+    if( in.contains( "toPolar" ) && in["toPolar"].is_array() && in["toPolar"].size() == 2 )
+    {
+        double    r = 0;
+        EDA_ANGLE q;
+        ToPolarDeg( in["toPolar"][0].get<double>(), in["toPolar"][1].get<double>(), r, q );
+        return json( { { "r", r }, { "angle", q.AsDegrees() } } ).dump();
+    }
+
+    if( in.contains( "fromPolar" ) && in["fromPolar"].is_array() && in["fromPolar"].size() == 2 )
+    {
+        VECTOR2D v = FromPolar( in["fromPolar"][0].get<double>(), EDA_ANGLE( in["fromPolar"][1].get<double>(), DEGREES_T ) );
+        return json( { { "x", v.x }, { "y", v.y } } ).dump();
+    }
+
+    return errorJson( "polar: give toPolar or fromPolar" ).dump();
 }

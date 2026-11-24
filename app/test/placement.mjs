@@ -270,6 +270,242 @@ try {
     await P.context.close();
   }
 
+  // ---- M6 item 2: Move Exactly, Position Relative To, Create Array, polar coordinates
+
+  /** Undo Alice's last group and check everyone is back at the start board. */
+  async function undoToStart(name) {
+    const g = (await journal()).length;
+    await A.page.keyboard.press("Control+z");
+    await groupsReach(g + 1);
+    const u = await converged(`${name} undo`);
+    step({ name: `${name}: one undo restores the board`, ok: u.hash === start.hash, ...u, start: start.hash });
+  }
+  const dlg = (id) => A.page.locator(`#${id}`);
+
+  // P4: Move Exactly by keyboard (Shift+M), Cartesian
+  {
+    const groups0 = (await journal()).length;
+    const two = K.slice(0, 2);
+    const before = await boxes(A, two);
+    await ev(A, (k) => window.kicadweb.collab.select(k), two);
+    await A.page.locator("#stage .board-canvas").hover();
+    await A.page.keyboard.press("Shift+M");
+    await dlg("move-exact-dialog").waitFor({ state: "visible", timeout: 5000 });
+    await dlg("move-exact-dialog").getByRole("textbox", { name: "Move X", exact: true }).fill("1.27");
+    await dlg("move-exact-dialog").getByRole("textbox", { name: "Move Y", exact: true }).fill("-100 mil");
+    await dlg("move-exact-dialog").getByRole("textbox", { name: "Move Y", exact: true }).press("Enter");
+    await groupsReach(groups0 + 1);
+    const c = await converged("P4");
+    const after = await boxes(B, two);
+    const groups = (await journal()).slice(groups0);
+    const moved = after.every((a, i) => a.pos[0] === before[i].pos[0] + 1_270_000 && a.pos[1] === before[i].pos[1] - 2_540_000);
+    step({ name: "P4 Move Exactly (Shift+M) by (1.27 mm, -100 mil): one group, both footprints moved exactly", ok: moved && groups.length === 1, groups: groups.length, ...c });
+    await undoToStart("P4");
+  }
+
+  // P5: Move Exactly from the right-click menu's Position submenu, polar entry, rotation
+  {
+    const groups0 = (await journal()).length;
+    const one = S[2];
+    const before = (await boxes(A, [one.kiid]))[0];
+    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [one.click.x, one.click.y]);
+    await A.page.mouse.click(q.x, q.y, { button: "right" });
+    await A.page.locator('[role="menu"] [data-id="position-menu"]').click();
+    await A.page.locator('[role="menu"] [data-id="move-exact"]').click();
+    const d = dlg("move-exact-dialog");
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    await d.getByRole("textbox", { name: "Move X", exact: true }).fill("0");
+    await d.getByRole("textbox", { name: "Move Y", exact: true }).fill("0");
+    await d.getByRole("switch", { name: "Use polar coordinates" }).click();
+    await d.getByRole("textbox", { name: "Distance", exact: true }).waitFor({ timeout: 5000 });
+    await d.getByRole("textbox", { name: "Distance", exact: true }).fill("5");
+    await d.getByRole("textbox", { name: "Angle", exact: true }).fill("30");
+    await d.getByRole("textbox", { name: "Rotate", exact: true }).fill("90");
+    const anchorText = await d.getByRole("radiogroup", { name: "Rotation anchor" }).locator('[role="radio"]').first().textContent();
+    await shot(A, "p5-move-exact-dialog");
+    await d.getByRole("button", { name: "Move" }).click();
+    await groupsReach(groups0 + 1);
+    const c = await converged("P5");
+    const after = (await boxes(B, [one.kiid]))[0];
+    const want = [before.pos[0] + Math.round(5e6 * Math.cos(Math.PI / 6)), before.pos[1] + Math.round(5e6 * Math.sin(Math.PI / 6))];
+    step({
+      name: "P5 Move Exactly from Position submenu: 5 mm at 30° (polar), rotated 90° about the item's anchor",
+      ok: after.pos[0] === want[0] && after.pos[1] === want[1] && Math.abs((((after.angle - before.angle - 90) % 360) + 360) % 360) < 1e-6 && anchorText === "Item anchor",
+      pos: after.pos, want, angle: after.angle, anchorText, ...c,
+    });
+    // The dialog remembers its entries for the session (polar stays on for the next time)
+    await undoToStart("P5");
+  }
+
+  // P6: Position Relative To (Shift+P), the reference item picked on the canvas
+  {
+    const groups0 = (await journal()).length;
+    const moving = [K[0]];
+    const ref = S[3];
+    await ev(A, (k) => window.kicadweb.collab.select(k), moving);
+    await A.page.locator("#stage .board-canvas").hover();
+    await A.page.keyboard.press("Shift+P");
+    const d = dlg("position-relative-dialog");
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    await d.getByRole("radio", { name: "Item" }).click();
+    await d.getByRole("button", { name: "Select Item…" }).click();
+    await d.waitFor({ state: "hidden", timeout: 5000 });
+    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [ref.click.x, ref.click.y]);
+    await A.page.mouse.click(q.x, q.y);
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    const refText = await d.locator(".dlg-note").first().textContent();
+    if (await d.getByRole("switch", { name: "Use polar coordinates" }).getAttribute("aria-checked") === "true") {
+      await d.getByRole("switch", { name: "Use polar coordinates" }).click();
+    }
+    await d.getByRole("textbox", { name: "Offset X", exact: true }).fill("2");
+    await d.getByRole("textbox", { name: "Offset Y", exact: true }).fill("3");
+    await d.getByRole("button", { name: "Move" }).click();
+    await groupsReach(groups0 + 1);
+    const c = await converged("P6");
+    const info = await ev(B, ([k, r]) => window.kicadweb.collab.relativeInfo(k, r), [moving, { kind: "item", kiid: ref.kiid }]);
+    step({
+      name: "P6 Position Relative To (Shift+P) a picked item, offset (2, 3) mm",
+      ok: info.ok && info.offset[0] === 2_000_000 && info.offset[1] === 3_000_000 && /Reference item: /.test(refText) && !/none selected/.test(refText),
+      offset: info.offset, refText, ...c,
+    });
+    await undoToStart("P6");
+  }
+
+  // P7: Create Array (Ctrl+T): a 3 x 2 grid, unique references, one group, undo in one step
+  {
+    const groups0 = (await journal()).length;
+    const one = S[1];
+    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await A.page.locator("#stage .board-canvas").hover();
+    await A.page.keyboard.press("Control+t");
+    const d = dlg("create-array-dialog");
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    await d.getByRole("radio", { name: "Grid Array" }).click();
+    await d.getByRole("textbox", { name: "Horizontal count", exact: true }).fill("3");
+    await d.getByRole("textbox", { name: "Vertical count", exact: true }).fill("2");
+    await d.getByRole("textbox", { name: "Horizontal spacing", exact: true }).fill("3");
+    await d.getByRole("textbox", { name: "Vertical spacing", exact: true }).fill("4");
+    await d.getByRole("textbox", { name: "Horizontal offset", exact: true }).fill("0");
+    await d.getByRole("textbox", { name: "Vertical offset", exact: true }).fill("0");
+    await d.getByRole("radio", { name: "Source items remain in place" }).click();
+    await d.getByRole("radio", { name: "Duplicate selection" }).click();
+    await d.getByRole("radio", { name: "Assign unique reference designators" }).click();
+    await shot(A, "p7-array-dialog");
+    await d.getByRole("button", { name: "Create" }).click();
+    await groupsReach(groups0 + 1);
+    const c = await converged("P7");
+    const groups = (await journal()).slice(groups0);
+    const adds = groups[0]?.ops.filter((o) => o.kind === "add").length;
+    const fps = await ev(B, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const refs = fps.map((f) => f.ref);
+    const selected = await ev(A, () => window.kicadweb.collab.tool.selection.length);
+    step({
+      name: "P7 Create Array (Ctrl+T) 3 x 2: five copies in one group, references unique, Bob converges",
+      ok: groups.length === 1 && adds === 5 && new Set(refs).size === refs.length && selected === 6,
+      adds, selected, footprints: fps.length, ...c,
+    });
+    await undoToStart("P7");
+  }
+
+  // P8: a circular array from the Arrange menu, its centre picked as a point, then stacked copies
+  // confirmed inline
+  {
+    const groups0 = (await journal()).length;
+    const one = S[0];
+    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await A.page.click("#arrange-btn");
+    await A.page.locator('[role="menu"] [data-id="create-array"]').click();
+    const d = dlg("create-array-dialog");
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    await d.getByRole("radio", { name: "Circular Array" }).click();
+    await d.getByRole("button", { name: "Select Point…" }).click();
+    await d.waitFor({ state: "hidden", timeout: 5000 });
+    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [one.pos[0] + 5_000_000, one.pos[1]]);
+    await A.page.mouse.click(q.x, q.y);
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    const centre = [await d.getByRole("textbox", { name: "Center pos X", exact: true }).inputValue(), await d.getByRole("textbox", { name: "Center pos Y", exact: true }).inputValue()];
+    await d.getByRole("textbox", { name: "Item count", exact: true }).fill("4");
+    if ((await d.getByRole("switch", { name: "Full circle" }).getAttribute("aria-checked")) !== "true") await d.getByRole("switch", { name: "Full circle" }).click();
+    const angle = await d.getByRole("textbox", { name: "Angle between items", exact: true }).inputValue();
+    if ((await d.getByRole("switch", { name: "Rotate items" }).getAttribute("aria-checked")) !== "true") await d.getByRole("switch", { name: "Rotate items" }).click();
+    await d.getByRole("button", { name: "Create" }).click();
+    await groupsReach(groups0 + 1);
+    const c = await converged("P8");
+    const groups = (await journal()).slice(groups0);
+    step({
+      name: "P8 circular array from Arrange menu, centre picked on the canvas, full circle of 4 (90° each)",
+      ok: groups.length === 1 && groups[0].ops.filter((o) => o.kind === "add").length === 3 && angle === "90",
+      centre, angle, ops: groups[0]?.ops.length, ...c,
+    });
+    await undoToStart("P8");
+
+    // Stacked copies: the dialog asks inline, "Create anyway" creates them
+    const g1 = (await journal()).length;
+    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await A.page.locator("#stage .board-canvas").hover();
+    await A.page.keyboard.press("Control+t");
+    await d.waitFor({ state: "visible", timeout: 5000 });
+    await d.getByRole("radio", { name: "Grid Array" }).click();
+    await d.getByRole("textbox", { name: "Horizontal count", exact: true }).fill("2");
+    await d.getByRole("textbox", { name: "Vertical count", exact: true }).fill("1");
+    await d.getByRole("textbox", { name: "Horizontal spacing", exact: true }).fill("0");
+    await d.getByRole("textbox", { name: "Vertical spacing", exact: true }).fill("0");
+    await d.getByRole("button", { name: "Create" }).click();
+    await d.locator(".dlg-confirm").waitFor({ state: "visible", timeout: 5000 });
+    const question = await d.locator(".dlg-confirm").textContent();
+    const noGroupYet = (await journal()).length === g1;
+    await d.getByRole("button", { name: "Create anyway" }).click();
+    await groupsReach(g1 + 1);
+    const c2 = await converged("P8 stacked");
+    step({ name: "P8 stacked copies: asked inline, created after 'Create anyway'", ok: noGroupYet && /stacking/.test(question), question, ...c2 });
+    await undoToStart("P8 stacked");
+  }
+
+  // P9: Space sets the local origin; the status bar shows dx/dy/dist, and r/θ with polar on
+  {
+    const a = S[0].click, b = S[3].click;
+    const pa = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [a.x, a.y]);
+    const pb = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [b.x, b.y]);
+    await A.page.mouse.move(pa.x, pa.y);
+    await A.page.keyboard.press(" ");
+    const origin = await ev(A, () => window.kicadweb.collab.coords.localOrigin);
+    await A.page.mouse.move(pb.x, pb.y);
+    const cartesian = await A.page.locator("#cursor").textContent();
+    await A.page.click("#polar-toggle");
+    await A.page.mouse.move(pb.x + 1, pb.y);
+    await A.page.mouse.move(pb.x, pb.y);
+    const polar = await A.page.locator("#cursor").textContent();
+    const pressed = await A.page.locator("#polar-toggle").getAttribute("aria-pressed");
+    const last = await ev(A, () => window.kicadweb.collab.coords.last);
+    const dx = last.x - origin.x, dy = last.y - origin.y;
+    const r = (Math.hypot(dx, dy) / 1e6).toFixed(4), theta = ((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(3);
+    await shot(A, "p9-polar");
+    step({
+      name: "P9 Space sets the local origin; dx/dy/dist, and r/θ with polar coordinates on",
+      ok: pressed === "true" && /dx .* dy .* dist /.test(cartesian) && polar.includes(`r ${r}`) && polar.includes(`θ ${theta}`) && Math.abs(origin.x % 100_000) + Math.abs(origin.y % 100_000) === 0,
+      origin, cartesian, polar, want: { r, theta },
+    });
+    await A.page.click("#polar-toggle");
+  }
+
+  // P10: edits that stay, for the KiCad 10.0.8 round trip: an array of copies and an exact move
+  {
+    const groups0 = (await journal()).length;
+    await ev(A, (k) => window.kicadweb.collab.select(k), [S[3].kiid]);
+    const arr = await ev(A, (k) => window.kicadweb.collab.session.edit(() =>
+      window.kicadweb.collab.client.request("kicadweb.edit.v1.CreateArray", {
+        kiids: k, type: "grid", arrange: false, reannotate: true,
+        grid: { nx: 2, ny: 1, dx: 3_000_000, dy: 0, offsetX: 0, offsetY: 0, stagger: 1, staggerRows: true, centred: false },
+      })).then((r) => ({ ok: r.ok, ops: r.ops.length })), [S[3].kiid]);
+    const mv = await ev(A, (k) => window.kicadweb.collab.session.edit(() =>
+      window.kicadweb.collab.client.request("kicadweb.edit.v1.MoveExact", { kiids: k, dx: 250_000, dy: 0, rotation: 45 }))
+      .then((r) => ({ ok: r.ok, ops: r.ops.length })), [S[0].kiid]);
+    await groupsReach(groups0 + 2);
+    const c = await converged("P10");
+    step({ name: "P10 an array and a 45° exact move that stay (for the KiCad 10.0.8 round trip)", ok: arr.ok && mv.ok, arr, mv, ...c });
+  }
+
   const res = await fetch(`${base}/api/boards/demo/download?format=kicad10`);
   if (res.ok) await writeFile(join(out, "download.kicad_pcb"), Buffer.from(await res.arrayBuffer()));
   step({ name: "download for KiCad 10.0", ok: res.ok, status: res.status });

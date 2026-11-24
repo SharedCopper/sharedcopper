@@ -628,9 +628,30 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
    - [x] `scripts/placement/smoke.sh` (XB2 head + vme-wren: native == wasm on 82 steps each; every action's
          boxes equal pcbnew's rules recomputed from the boxes before), `scripts/placement-test.sh` (P1–P3
          green on both boards, KiCad 10.0.8 round trip 0 lines)
-2. [ ] Polar options as pcbnew has them: polar coordinates display toggle + local origin (Space) in the
+2. [x] Polar options as pcbnew has them: polar coordinates display toggle + local origin (Space) in the
        status bar, Move Exactly (Cartesian/polar, rotation), Position Relative To (polar), and Create
        Array (grid + circular), on KiCad's own code where it is UI-free.
+   - [x] KiCad patch 0035: `move_exact_ops` (anchors, `ToPolarDeg`/`FromPolar`, filter, `MoveExactly`),
+         `position_relative_ops` (filter, selection anchor, move), `array_ops` (filter, origin, stacked
+         check, `CreateArray`), `board_reannotate_ops` (`ReannotateDuplicates` on a board); tools and
+         dialogs call them
+   - [x] core: `EditMoveExact`, `EditPositionRelative`, `PositionRelativeInfo` (the dialog's reset
+         buttons), `EditCreateArray` (board editor: reannotation, no pad numbering; stacked copies answer
+         `stacked` until confirmed), `PolarConvert`; ForAction "moveExact", "positionRelative" (stops on
+         locked items, as pcbnew), "createArray"
+   - [x] app: status bar X/Y + dx/dy/dist from the local origin + r/θ toggle (`coords.ts`), Space sets the
+         local origin (on the grid) with a marker; dialogs (`placement-dialogs.ts`, `controls.ts`: segmented
+         controls, switches, entries with units, inline confirm); Position submenu and Create Array in the
+         right-click and Arrange menus; keys Shift+M and Ctrl+M, Shift+P, Ctrl+T and Alt+T; canvas picker
+         for the reference item/point and the array centre
+   - [x] tests: placement smoke 173 steps × 2 boards native == wasm, moves/arrays/offsets recomputed;
+         browser P4–P10 green on both boards; KiCad 10.0.8 round trip of a board with a new array and a
+         45° exact move: re-save OK, version 20260206, DRC runs
+   - Decisions: pcbnew master's Move Exactly key is Shift+M (Ctrl+M was asked for; both work); Ctrl+T is
+     kept by Chrome and Firefox for a new tab, so Alt+T also opens Create Array; Create Array sits in the
+     right-click menu directly (pcbnew: "Create from Selection" submenu); the status bar shows r/θ in
+     addition to dx/dy/dist (pcbnew: instead of); an array larger than 10,000 items is refused (a typo would
+     flood every collaborator); the local origin is per page and not saved (pcbnew's isn't either).
 3. [ ] Per-user, per-board view state, independent of other users: what pcbnew keeps in `.kicad_prl`
        (visible layers/objects, opacities, high contrast, active layer, selection filter, ratsnest),
        plus renderer and the last viewport. Behind a store interface; backend: browser storage keyed by
@@ -651,6 +672,19 @@ Findings (M6):
 - Phone: a hover-opened submenu covered the entry that opened it and swallowed the click (Playwright:
   `<span>Align to Bottom</span> … subtree intercepts pointer events`). Touch no longer opens submenus on
   hover, and at phone width the submenu replaces its parent (with "back").
+- Patch 0035 first build: `array_tool.cpp:66:50: error: member access into incomplete type 'TOOL_MANAGER'`
+  (the includes it lost with the moved code brought it in) and `position_relative_tool.cpp:400:5: error: too
+  many arguments to function call, expected 1, have 6; did you mean '::PositionRelative'?` (the tool's own
+  `PositionRelative(TOOL_EVENT)` hides the free function).
+- KiCad's `ARRAY_TOOL` lists the originals twice in what it selects (the array's last cell and "make sure
+  original items are selected"); `selectItems` makes one selection of it, so the core answers each KIID once
+  (the smoke test's position check saw 7 of 6).
+- Native vs wasm: a polar angle from `atan2` differed in the 17th digit (`-101.88923778327495` vs
+  `…496`); the check compares non-integer numbers to 12 significant digits.
+- Dialog race: switching to polar converted asynchronously and overwrote what was typed meanwhile (P5 moved
+  0 mm on one board). The conversion now runs before the labels and values change, entries disabled.
+- The local origin's Space and pcbnew's θ: the status bar's θ is atan2(-dy, dx) (Y up, as pcbnew's status
+  bar), while the dialogs' polar angle is in board coordinates (Y down, as pcbnew's dialogs).
 
 ## Findings / gotchas
 

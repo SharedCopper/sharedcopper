@@ -68,9 +68,12 @@
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  *
- * Placement (placement.h; pcbnew's Align/Distribute on KiCad's code; items from
- * selectionForAction "align" / "distribute"): editAlign(h, kiidsJson, mode, x, y),
- *   editDistribute(h, kiidsJson, mode) -> ops; placementBoxes(h, kiidsJson) (tests)
+ * Placement (placement.h; pcbnew's Align/Distribute, Move Exactly, Position Relative To and Create
+ * Array on KiCad's code; items from selectionForAction with the tool's action name):
+ *   editAlign(h, kiidsJson, mode, x, y), editDistribute(h, kiidsJson, mode),
+ *   editMoveExact(h, kiidsJson, optsJson), editPositionRelative(h, kiidsJson, optsJson),
+ *   editCreateArray(h, kiidsJson, optsJson) -> ops; positionRelativeInfo(h, kiidsJson, refJson),
+ *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
  *
  * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
  * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
@@ -426,6 +429,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editAlign", &KICADWEB::EditAlign );
     emscripten::function( "editDistribute", &KICADWEB::EditDistribute );
     emscripten::function( "placementBoxes", &KICADWEB::PlacementBoxes );
+    emscripten::function( "editMoveExact", &KICADWEB::EditMoveExact );
+    emscripten::function( "editPositionRelative", &KICADWEB::EditPositionRelative );
+    emscripten::function( "positionRelativeInfo", &KICADWEB::PositionRelativeInfo );
+    emscripten::function( "editCreateArray", &KICADWEB::EditCreateArray );
+    emscripten::function( "polarConvert", &KICADWEB::PolarConvert );
 
     emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
     emscripten::function( "selectionClick", &KICADWEB::SelectionClick );

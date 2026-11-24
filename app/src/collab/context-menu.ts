@@ -9,7 +9,7 @@ import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView } from "../view";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
-import { alignMenuItems, PLACEMENT_ICONS, type PlacementActions } from "./placement";
+import { alignMenuItems, PLACEMENT_ICONS, type PlacementActions, positionMenuItems } from "./placement";
 import type { RouteTool } from "./route";
 import type { SelectMoveTool } from "./tools";
 import type { ZoneDrawTool } from "./zone";
@@ -156,6 +156,12 @@ export class BoardContextMenu {
         { id: "flip", label: "Flip / Change Side", key: "F", icon: IC.flip, disabled: item.locked },
       );
     }
+    // pcbnew's Position submenu and Create Array (one item: no Align/Distribute)
+    items.push(
+      "separator",
+      { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, submenu: positionMenuItems() },
+      { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array },
+    );
     if (isTop) {
       items.push({
         id: "lock",
@@ -235,12 +241,13 @@ export class BoardContextMenu {
       });
     }
     // pcbnew's Align/Distribute submenu (ALIGN_DISTRIBUTE_TOOL::Init: more than one item selected)
-    items.push("separator", {
-      id: "align-menu",
-      label: "Align/Distribute",
-      icon: PLACEMENT_ICONS.align,
-      submenu: alignMenuItems(selected.length),
-    });
+    // and Position submenu
+    items.push(
+      "separator",
+      { id: "align-menu", label: "Align/Distribute", icon: PLACEMENT_ICONS.align, submenu: alignMenuItems(selected.length) },
+      { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, submenu: positionMenuItems() },
+      { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array },
+    );
     if (fps.length) {
       items.push("separator", {
         id: "change-fp-multi",

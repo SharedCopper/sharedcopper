@@ -6,15 +6,17 @@
 // overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FootprintExchangeRequest, RouterState, ZoneSettings } from "../protocol";
-import type { BoardView, ViewCallbacks } from "../view";
+import type { FootprintExchangeRequest, RelativeReference, RouterState, ZoneSettings } from "../protocol";
+import type { CursorReadout } from "../coords";
+import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { BoardContextMenu } from "./context-menu";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { PropertiesInspector } from "./inspector";
 import { PopupMenu } from "./menu";
 import { Overlay } from "./overlay";
-import { alignMenuItems, PLACEMENT_ICONS, PlacementActions } from "./placement";
+import { alignMenuItems, PLACEMENT_ICONS, PlacementActions, positionMenuItems } from "./placement";
+import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked } from "./placement-dialogs";
 import { RouteTool } from "./route";
 import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
@@ -63,6 +65,8 @@ export interface CollabPage {
   setLayerActivator(fn: (layerId: number) => void): void;
   /** Look up a layer's theme color by board layer name. */
   layerColor(layerName: string): string | null;
+  /** The status bar's cursor coordinates (local origin, polar display). */
+  coords: CursorReadout;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -426,6 +430,29 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     (world, css) => contextMenu.openPlace(world, css),
   );
   overlay.painters.push((ctx) => placeTool.paint(ctx));
+  // The local coordinates origin once Space has set it (a small target, as pcbnew's origin markers)
+  let originSet = false;
+  page.coords.onChange = () => {
+    originSet = true;
+    overlay.draw();
+  };
+  overlay.painters.push((ctx) => {
+    if (!originSet) return;
+    const o = page.coords.localOrigin;
+    const p = view.worldToCss(o.x, o.y);
+    if (!p) return;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 196, 60, 0.95)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+    ctx.moveTo(p.x - 9, p.y);
+    ctx.lineTo(p.x + 9, p.y);
+    ctx.moveTo(p.x, p.y - 9);
+    ctx.lineTo(p.x, p.y + 9);
+    ctx.stroke();
+    ctx.restore();
+  });
 
   const exchangeDialog = new ChangeFootprintDialog({
     client: page.client,
@@ -567,8 +594,54 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   hintsEl.textContent = TOOL_HINTS.select;
   for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
 
-  // pcbnew's placement actions (Align/Distribute) and the toolbar's Arrange menu
+  // pcbnew's placement actions (Align/Distribute) and dialogs (Move Exactly, Position Relative To,
+  // Create Array), and the toolbar's Arrange menu
   const placement = new PlacementActions({ client: page.client, session, tool, status: page.status });
+
+  /** PCB_PICKER_TOOL for the dialogs: the next click picks KiCad's first candidate, or a point on the grid. */
+  let picking: ((p: Picked) => void) | null = null;
+  const pick = (kind: "item" | "point", prompt: string) =>
+    new Promise<Picked>((resolve) => {
+      const before = view.tool;
+      const done = (p: Picked) => {
+        picking = null;
+        view.tool = before;
+        page.stage.classList.remove("picking");
+        resolve(p);
+      };
+      picking = done;
+      page.stage.classList.add("picking");
+      page.status(`${prompt} Click on the board (Esc cancels)`);
+      const picker: ToolHandler = {
+        press: async () => false,
+        dragMove() {},
+        dragEnd() {},
+        contextMenu: () => done(null),
+        click: (world) => {
+          void (async () => {
+            if (kind === "point") {
+              done({ kind: "point", ...snapToGrid(world) });
+              return;
+            }
+            const { items } = await page.client.request("kicadweb.select.v1.Candidates", { x: world.x, y: world.y });
+            const c = items[0];
+            if (!c) {
+              page.status(`${prompt} Nothing there: click an item (Esc cancels)`);
+              return;
+            }
+            const { info } = await page.client.request("kicadweb.edit.v1.ItemInfo", { kiid: c.uuid });
+            const at = info ? { x: info.x, y: info.y } : { x: c.bbox[0] + c.bbox[2] / 2, y: c.bbox[1] + c.bbox[3] / 2 };
+            done({ kind: "item", kiid: c.uuid, text: c.text, ...at });
+          })();
+        },
+      };
+      view.tool = picker;
+    });
+  const dialogDeps = { client: page.client, session, tool, coords: page.coords, status: page.status, pick };
+  const moveExact = new MoveExactDialog(dialogDeps);
+  const positionRelative = new PositionRelativeDialog(dialogDeps);
+  const createArray = new CreateArrayDialog(dialogDeps);
+  placement.dialogs = { moveExact, positionRelative, createArray };
   const arrangeBtn = $<HTMLButtonElement>("arrange-btn");
   const arrangeMenu = new PopupMenu(document.body);
   const openArrangeMenu = () => {
@@ -588,6 +661,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           disabled: n < 2,
           submenu: alignMenuItems(n),
         },
+        { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, disabled: n < 1, submenu: positionMenuItems() },
+        { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array, disabled: n < 1 },
       ],
       onChoose: (id) => {
         done();
@@ -735,11 +810,43 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen) return;
+    if (picking) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        picking(null);
+      }
+      return;
+    }
+    // Space: the local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)
+    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const p = page.coords.last ?? tool.pointer;
+      page.coords.setLocalOrigin(snapToGrid(p));
+      page.status(`Local origin set (${(page.coords.localOrigin.x / 1e6).toFixed(4)}, ${(page.coords.localOrigin.y / 1e6).toFixed(4)} mm)`);
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
     if (toolName === "place" && placeTool.key(e)) return;
     const k = e.key.toLowerCase();
+    // pcbnew's Move Exactly (Shift+M; Ctrl+M as asked), Position Relative To (Shift+P), Create Array
+    // (Ctrl+T, which most browsers keep for a new tab: Alt+T too)
+    if (toolName === "select" && k === "m" && ((e.shiftKey && !mod) || (mod && !e.shiftKey))) {
+      e.preventDefault();
+      void moveExact.open();
+      return;
+    }
+    if (toolName === "select" && k === "p" && e.shiftKey && !mod) {
+      e.preventDefault();
+      void positionRelative.open();
+      return;
+    }
+    if (toolName === "select" && k === "t" && ((mod && !e.shiftKey) || (e.altKey && !mod))) {
+      e.preventDefault();
+      void createArray.open();
+      return;
+    }
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();
@@ -800,6 +907,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // Hooks for Playwright tests (app/test/*.mjs)
   const api = {
+    client: page.client,
     session,
     tool,
     route,
@@ -809,6 +917,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     arrangeMenu,
     openArrangeMenu,
     placement,
+    moveExact,
+    positionRelative,
+    createArray,
+    coords: page.coords,
     inspector,
     exchangeDialog,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
@@ -839,6 +951,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     list: (cls: string, limit = 0) => page.client.request("kicadweb.board.v1.List", { class: cls, limit }).then((r) => r.items),
     info: (kiid: string) => page.client.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
     placementBoxes: (kiids: string[]) => page.client.request("kicadweb.edit.v1.PlacementBoxes", { kiids }).then((r) => r.items),
+    relativeInfo: (kiids: string[], reference: RelativeReference) =>
+      page.client.request("kicadweb.edit.v1.PositionRelativeInfo", { kiids, reference }),
     moveBy: async (kiids: string[], dx: number, dy: number) => {
       const b = await session.beginDrag(() => page.client.request("kicadweb.edit.v1.DragBegin", { kiids }));
       if (!b.ok) return b;
