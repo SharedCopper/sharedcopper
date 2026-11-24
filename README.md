@@ -32,8 +32,14 @@ suggester fills in from the project's schematics ([plan](plans/decoupling-links.
 engine (M7, [results](docs/build/m7-results.md)): the WebAssembly core now runs KiCad's own eeschema
 code to load and save `.kicad_sch` files, compute connectivity, run ERC, and export netlists, with
 identical results in WebAssembly and native builds and byte-identical saves and ERC reports against
-`kicad-cli` (netlists differ only where we made KiCad's unit and pin ordering deterministic). There is
-no schematic editor UI yet; that is the next milestone ([parity plan](plans/parity.md)). See:
+`kicad-cli` (netlists differ only where we made KiCad's unit and pin ordering deterministic).
+Schematic viewer and projects (M8, [results](docs/build/m8-results.md)): upload a KiCad project (folder
+or `.zip`) to view its schematic alongside the live board, drawn by KiCad's own eeschema renderer on the
+same WebGPU or Cairo canvas. Browse the sheet hierarchy, click a symbol, pin, or wire to inspect it and
+highlight its net, and cross-probe between schematic and board as in KiCad: select a symbol to select
+its footprint on the board, or highlight a net on either side to highlight it on both. Schematics are
+read-only for now; collaborative schematic editing is the next milestone ([parity plan](plans/parity.md)).
+See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.
@@ -47,9 +53,9 @@ no schematic editor UI yet; that is the next milestone ([parity plan](plans/pari
 | `plans/` | Living plans |
 | `kicad.lock`, `patches/kicad/` | Pinned upstream KiCad commit and our patch series on it |
 | `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |
-| `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer; schematic I/O, connectivity, ERC, netlists) |
+| `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer; schematic I/O, connectivity, ERC, netlists, schematic viewer) |
 | `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)), Cairo or WebGPU ([results](docs/build/m3-results.md)); live collaborative editing in `app/src/collab/` ([results](docs/build/m2-results.md)) |
-| `server/` | The document server: one session per board on the same wasm core, sequenced ops, presence, server-side DRC and export jobs, the board store ([protocol](docs/design/collab-protocol.md)) |
+| `server/` | The document server: one session per board on the same wasm core, sequenced ops, presence, server-side DRC and export jobs, the board and project store ([protocol](docs/design/collab-protocol.md)) |
 | `Dockerfile`, `.github/workflows/build.yml` | The service image (`ghcr.io/cinderblock/sharedcopper`) and its CI ([running it](docs/deploy.md)) |
 | `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |
 | `upstream/kicad` | Local clone of KiCad master (git-ignored), where the patch series is edited |

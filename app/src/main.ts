@@ -524,7 +524,7 @@ if (projectPath) {
     } else {
       await showProject(info, await resolveName(params), null);
     }
-  })().catch((err) => status(`Project failed: ${err}`));
+  })().catch((err) => status(`Failed to load project: ${err}`));
 } else if (params.get("doc")) {
   void startBoard(null).catch((err) => status(`Collaboration failed: ${err}`));
 } else if (boardParam) {

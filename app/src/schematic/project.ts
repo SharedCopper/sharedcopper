@@ -66,7 +66,7 @@ export async function openProject(opts: {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   // ---- The schematic into the core: every file KiCad reads for it (not the board)
-  opts.status(`Loading ${project.name}'s schematic…`);
+  opts.status(`Loading schematic for ${project.name}…`);
   const wanted = project.files.filter((f) => f.kind !== "board");
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(

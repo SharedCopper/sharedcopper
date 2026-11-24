@@ -146,8 +146,10 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
 5. [ ] Tests: `scripts/project-test.sh` P1–P13 green on Cairo and WebGPU [x]; existing suites, image
        and `deploy-test.sh` through `scripts/compare/m8-all.sh` (running, started 2026-11-24 ~8:15 AM PST
        (16:15Z)) [ ]
-6. [ ] Docs: `docs/build/m8-results.md`, build README, deploy usage [x]; README status (Gemini 4 Neon
-       review running) [ ]
+6. [x] Docs: `docs/build/m8-results.md`, build README, deploy usage; README status and the new UI copy
+       after a Gemini 4 Neon review (took its tighter README wording, Title Case buttons, "Zip (KiCad 10)" /
+       "Zip (Nightly)", the Oxford comma, singular/plural counts, "Failed to load project"; kept "Show on
+       Board" and the rest it called fine)
 
 ### M9: collaborative schematic editing
 Selection on `EE_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/

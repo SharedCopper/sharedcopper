@@ -94,6 +94,8 @@ function link(text: string, href: string, title: string, download = false) {
   return a;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 /** A link without a tooltip (the page's newer parts carry their meaning in the text). */
 function plainLink(text: string, href: string, download = false) {
   const a = Object.assign(document.createElement("a"), { textContent: text, href });
@@ -116,7 +118,7 @@ function renderProjects(projects: ProjectRow[]) {
   // The list refreshes every few seconds: keep the sheet lists the user opened open
   const open = new Set([...host.querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.project));
   if (!projects.length) {
-    host.innerHTML = `<p class="muted">No projects yet. Drop a project folder or its zip above.</p>`;
+    host.innerHTML = `<p class="muted">No projects yet. Drop a project folder or .zip above.</p>`;
     return;
   }
   host.replaceChildren(
@@ -142,10 +144,10 @@ function renderProjects(projects: ProjectRow[]) {
       const actions = Object.assign(document.createElement("div"), { className: "actions" });
       const api = `/api/projects/${p.id}/download`;
       actions.append(plainLink("Open", `/p/${p.id}`));
-      if (p.board) actions.append(plainLink("Board only", `/b/${p.board}`));
+      if (p.board) actions.append(plainLink("Board Only", `/b/${p.board}`));
       actions.append(
-        plainLink("Zip for KiCad 10", `${api}?format=kicad10`, true),
-        plainLink("Zip, nightly format", `${api}?format=native`, true),
+        plainLink("Zip (KiCad 10)", `${api}?format=kicad10`, true),
+        plainLink("Zip (Nightly)", `${api}?format=native`, true),
       );
       head.append(title, actions);
       const now = peers(p.clients);
@@ -155,7 +157,7 @@ function renderProjects(projects: ProjectRow[]) {
       const sheets = Object.assign(document.createElement("details"), { className: "sheets", open: open.has(p.id) });
       sheets.dataset.project = p.id;
       const summary = Object.assign(document.createElement("summary"), {
-        textContent: `${p.sheets.length} sheet${p.sheets.length === 1 ? "" : "s"}, ${p.sheets.reduce((n, s) => n + s.symbols, 0)} symbols`,
+        textContent: `${plural(p.sheets.length, "sheet")}, ${plural(p.sheets.reduce((n, s) => n + s.symbols, 0), "symbol")}`,
       });
       const list = Object.assign(document.createElement("ul"), { className: "sheet-list" });
       for (const s of p.sheets) {
@@ -165,7 +167,7 @@ function renderProjects(projects: ProjectRow[]) {
         li.append(
           Object.assign(document.createElement("span"), { className: "page-no", textContent: s.page }),
           plainLink(name, `/p/${p.id}?sheet=${encodeURIComponent(s.path)}`),
-          Object.assign(document.createElement("span"), { className: "muted small", textContent: ` ${s.file} · ${s.symbols} symbols` }),
+          Object.assign(document.createElement("span"), { className: "muted small", textContent: ` ${s.file} · ${plural(s.symbols, "symbol")}` }),
         );
         list.append(li);
       }
@@ -185,7 +187,7 @@ async function refresh() {
   const body = $("boards");
   const alone = boards.filter((b) => !b.project);
   if (!alone.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">No boards on their own. Add one above.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="muted">No standalone boards yet. Add one above.</td></tr>`;
     return;
   }
   body.replaceChildren(
@@ -253,10 +255,10 @@ function choose(list: Chosen[]) {
     k.kind === "zip"
       ? `Project zip: ${k.zip.name}`
       : k.kind === "project"
-        ? `Project ${k.pro.name.replace(/\.kicad_pro$/i, "")}: ${list.length} files`
+        ? `Project ${k.pro.name.replace(/\.kicad_pro$/i, "")}: ${plural(list.length, "file")}`
         : k.kind === "board"
-          ? `${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no project file: default design rules)"}`
-          : "Pick a project folder, its .zip, or a .kicad_pcb";
+          ? `${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro; default design rules)"}`
+          : "Choose a project folder, project .zip, or .kicad_pcb";
 }
 
 $("pick-files").addEventListener("click", () => filesInput.click());

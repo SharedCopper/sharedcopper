@@ -411,14 +411,14 @@ export class SchematicPane {
       row("Footprint", s.footprint, true);
       if (hit.pin) row("Pin", `${hit.pin.number}${hit.pin.name && hit.pin.name !== "~" ? ` ${hit.pin.name}` : ""} (${hit.pin.type})`);
     } else if (hit?.sheet) {
-      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: `Sheet ${hit.sheet.name}` }));
+      card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: `${hit.sheet.name} · Sheet` }));
       row("File", hit.sheet.file, true);
     } else if (hit?.type) {
       card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: hit.type }));
       if (hit.text) row("Text", hit.text);
     } else if (probed?.length) {
       card.push(Object.assign(document.createElement("div"), { className: "sch-info-title", textContent: [...new Set(probed.map((p) => p.ref))].join(", ") }));
-      row("From the board", `${probed.length} unit${probed.length === 1 ? "" : "s"} on this sheet`);
+      row("Board selection", `${probed.length} unit${probed.length === 1 ? "" : "s"} on this sheet`);
     }
     if (this.net) row("Net", this.net, true);
     const actions = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
@@ -431,7 +431,7 @@ export class SchematicPane {
       card.push(
         Object.assign(document.createElement("p"), {
           className: "empty-note",
-          textContent: "Click a symbol, pin or wire to see it here. Double-click a sheet to enter it.",
+          textContent: "Click a symbol, pin, or wire to inspect it. Double-click a sheet to enter it.",
         }),
       );
     this.info.replaceChildren(...card);

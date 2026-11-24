@@ -14,26 +14,26 @@
     </header>
     <main class="page">
       <section class="card">
-        <h1>Add a project or a board</h1>
+        <h1>Add a project or board</h1>
         <form id="upload" class="upload">
           <div class="drop" id="drop">
-            <span id="drop-text">Drop a KiCad project folder, its <code>.zip</code>, or a <code>.kicad_pcb</code> (with its <code>.kicad_pro</code>) here</span>
+            <span id="drop-text">Drop a KiCad project folder, project <code>.zip</code>, or <code>.kicad_pcb</code> (with optional <code>.kicad_pro</code>) here</span>
             <span class="pick-buttons">
-              <button id="pick-files" type="button">Choose files…</button>
-              <button id="pick-folder" type="button">Choose folder…</button>
+              <button id="pick-files" type="button">Choose Files…</button>
+              <button id="pick-folder" type="button">Choose Folder…</button>
             </span>
             <input id="files" type="file" accept=".kicad_pcb,.kicad_pro,.kicad_sch,.zip" multiple hidden />
             <input id="folder" type="file" webkitdirectory multiple hidden />
           </div>
           <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
-          <button id="submit" type="submit" disabled>Upload and open</button>
+          <button id="submit" type="submit" disabled>Upload and Open</button>
           <span id="upload-status" class="muted" role="status"></span>
         </form>
         <p class="muted small">
-          KiCad 10.0 and newer files. A project brings its schematic (every sheet, read-only for now) next
-          to its board, with cross-probing between them. Everyone who opens a board's link edits the same
-          copy; download it back as a KiCad 10.0 file (or in KiCad nightly's format) any time, or a whole
-          project as a zip.
+          KiCad 10.0 and newer files. Uploading a project opens all its schematic sheets (read-only for now)
+          alongside its board, with cross-probing between them. Everyone with the link edits the same live
+          board; download a board in KiCad 10.0 or nightly format, or the full project as a <code>.zip</code>,
+          at any time.
         </p>
       </section>
       <section class="card">
