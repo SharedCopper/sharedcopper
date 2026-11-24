@@ -12,7 +12,7 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 | | |
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
-| Volume | `/data`: uploaded boards, op journals, snapshots. Owned by the image's `node` user (uid 1000) |
+| Volume | `/data`: uploaded projects and boards, op journals, snapshots. Owned by the image's `node` user (uid 1000) |
 | Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…}`; the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
@@ -26,7 +26,7 @@ Environment (all optional; the image sets the paths):
 | `DATA_DIR` | `/data` | Board store |
 | `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
 | `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
-| `MAX_UPLOAD_MB` | `100` | Largest board upload |
+| `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
 
@@ -39,8 +39,26 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 
 ## Using it
 
-- `/`: the board list. Upload a `.kicad_pcb` (with its `.kicad_pro`, for the design rules).
-  The server loads it in the core first and refuses files KiCad can't read.
+- `/`: the project and board list. Upload a KiCad project (drop its folder or its `.zip`, or
+  "Choose folder…"), or a `.kicad_pcb` alone (with its `.kicad_pro`, for the design rules). The
+  server loads the schematic (and the board) in the core first and refuses files KiCad can't read.
+  A project keeps what KiCad opens: the `.kicad_pro`, every `.kicad_sch` of the hierarchy, the
+  board of the same name, the project's own symbol and footprint libraries and library tables,
+  settings and drawing sheets (backups and outputs are left out). Each project lists its sheet
+  hierarchy, every sheet a link into the project.
+- `/p/<id>`: a project: its schematic next to its live board (the board's page at `/b/<id>` shows it
+  too). Board / Schematic / Split in the toolbar (Split from 900 px wide). The schematic is
+  eeschema's own drawing, read-only for now: the Sheets panel (click a sheet, or arrow keys and
+  Enter), the breadcrumbs and ↑ (Leave Sheet, Alt+Backspace), a double click on a sheet symbol enters
+  it, Page Up / Page Down go to the previous / next page, Alt+← / Alt+→ back and forward, Home fits,
+  wheel zooms, a drag pans. A click shows what is there in the item card (reference, value, symbol,
+  footprint, pin, net) and highlights its net; Esc clears. Cross-probing as in KiCad: a symbol
+  picked on the schematic selects its footprint on the board (centred and zoomed), a footprint
+  selected on the board shows its symbol (its sheet, centred), and a net highlighted on either side
+  is highlighted on the other. Which view, sheet and zoom you left come back next time (this
+  browser, your name, this project).
+- **Download a project** (the list page): a zip of the project's files as uploaded, with the board
+  as the live document saves it (for KiCad 10.0, or in the nightly's format).
 - `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
   once. Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
   takes what pcbnew would take (a pad, a footprint's text, or the footprint; empty space clears),
@@ -125,11 +143,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 
 HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,
-`GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`.
+`GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`;
+`GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of
+each file's path in the folder; `title`, `by`), `GET /api/projects/<id>`,
+`GET /api/projects/<id>/files/<path>`, `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`.
 
 ## Storage and restarts
 
-Per board, `/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
+Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
+id) and `files/`, the project as uploaded; the project's board is a board like any other. Per board,
+`/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
 journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest
 snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
 clean stop (`SIGTERM`) snapshots everything; after a crash (`SIGKILL`) the journal replays the

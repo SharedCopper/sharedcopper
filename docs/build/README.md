@@ -44,6 +44,23 @@ bash scripts/compare/sch-suite.sh demos/video/video.kicad_sch     # one schemati
 bash scripts/compare/sch-oracle-probe.sh demos/video/video.kicad_sch   # kicad-cli's outputs only
 ```
 
+The schematic viewer and projects (M8, results: [m8-results.md](m8-results.md); KiCad patch 0045):
+eeschema's `SCH_VIEW` + `SCH_PAINTER` draw a project's sheets on the same two canvases as the board
+(`core-harness/src/sch_viewer.h`), next to the board on the project page (`/p/<id>`), with sheet
+navigation and cross-probing:
+
+```bash
+bash scripts/compare/sch-plot-refs.sh  # per sheet of the 21 schematics: kicad-cli `sch export png` (with and
+                                       # without the drawing sheet) and the core's viewer under Node
+                                       # (core-harness/test/sch-viewer-smoke.mjs) -> build/viewer/sch/
+bash scripts/sch-view-test.sh          # every sheet drawn by the app's Cairo and WebGPU canvases vs kicad-cli,
+                                       # per colour class, and WebGPU vs Cairo -> build/viewer/sch-summary.md
+bash scripts/project-test.sh           # server + headless Chromium, Cairo and WebGPU: project upload (zip and
+                                       # folder), sheets, navigation, cross-probing, view state, phone, download
+bash scripts/compare/m8-all.sh         # the M8 tests and every suite before them, then the image + deploy test
+                                       # (detached: setsid nohup; build/logs/m8-all.status)
+```
+
 The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
 (see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,
 `schNetlist`, `schNets`, `schStats`, `schFree` (see `core-harness/src/embind.cpp`). Symbols come from
@@ -218,7 +235,9 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
-| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp` and schematics in `src/schematic.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`) and size report |
+| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |
+| `server/src/projects.ts` | KiCad projects: upload (zip or folder), the sheet list, files, download as a zip; the board is a board document |
+| `app/src/schematic/` | The project page's schematic canvas, Sheets panel and cross-probing |
 | `scripts/native/`, `scripts/build-native.sh` | Native oracle (`kicad-cli`) and native harness builds in the Ubuntu image |
 | `scripts/compare/` | Oracle vs native vs wasm comparison, summary, diff classifiers |
 

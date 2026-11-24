@@ -80,10 +80,74 @@ Design (Claude, from the source at the pinned commit):
 4. [x] Regression: M0 suite verdicts identical to M5's; `docker build` of the service image passes
        and `scripts/deploy-test.sh sharedcopper:m7` passes (2026-11-24 6:10 AM PST (14:10Z))
 
-### M8: schematic viewer and projects
+### M8: schematic viewer and projects  — started 2026-11-24 ~6:50 AM PST (14:50Z)
 `SCH_PAINTER` on the same GAL (Cairo + WebGPU), sheet navigation, project upload (zip or folder),
 project page listing sheets and board, cross-probing schematic ↔ PCB (select in one, highlight in
 the other), per-user view state for schematics.
+Worktree `.claude/worktrees/agent-a29927a1157a3febc` (branch `worktree-agent-a29927a1157a3febc`, off
+`beda75f`), sentinel checkout `~/build/KiCadWeb-05301382` (`.cache/` copied from `…-0760c2a5`; deps,
+wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad` (cloned
+from the main checkout's, branch `web` rebuilt from `patches/kicad/` with `git am`).
+
+Decisions (Claude, 2026-11-24, from the source at the pinned commit):
+- **Core viewer** `core-harness/src/sch_viewer.{h,cpp}` (compiled with eeschema's headers, as
+  schematic.cpp): KiCad's `SCH_VIEW` (no frame) + `SCH_PAINTER` on the same two GALs as the board:
+  the Cairo buffer GAL moved out of viewer.cpp into `buffer_gal.{h,cpp}`, and `GPU_CANVAS` takes a
+  schematic flag (the SCH_WIRES line pipeline and outline glyphs, as `DetermineLinePipelineKind` gives
+  an eeschema frame). Both now live in a `core_harness_view` library that the board and schematic
+  libraries share. KiCad patch 0045 moves `SCH_DRAW_PANEL`'s layer order and targets into free
+  functions of `sch_view.cpp` (as 0021 did for pcbnew). Sheet display = `DisplayCurrentSheet` + the
+  plotter's per-sheet set-up (`SetCurrentSheet`, `UpdateAllScreenReferences`,
+  `SetSheetNumberAndCount`), the title block filled as `syncDrawingSheetToCurrentSheet`; render
+  settings as `SCH_EDIT_FRAME::LoadSettings`/`ApplyProjectFileSettings`, or kicad-cli's
+  `InitRenderSettings` in print mode (the comparison). Net highlight = `UpdateNetHighlighting`
+  (`NAVIGATION_QUERY::CollectNetItems`); hit test = `CollectHits` + `GuessSelectionCandidates`
+  (shortened: no selection filter or disambiguation) and `GetNode` for the net. The selection tool
+  itself is M9's (frameless patch, as M5).
+- **One handle space** for viewers: schematic viewer handles start at 2^20 and Embind's `viewer*`
+  calls dispatch on it, so the Worker's camera and frame path is the board's. The Worker now has two
+  **surfaces** ("board", "sch"), each with its own viewer, canvas, camera ops and frames; requests
+  and frames carry `surface` (default board). World units on the API are nm for both (the schematic's
+  100 nm IU converted), so `BoardView` serves both canvases.
+- **Projects** (`server/src/projects.ts`): upload a zip or a folder (multipart files + paths); the
+  shallowest `.kicad_pro` is the project, its directory's KiCad files are kept (schematics, board of the
+  same name, project libraries, lib tables, settings, drawing sheets; backups and outputs skipped and
+  listed), the core must load the schematic (and the board) or the upload is refused. Stored as
+  `projects/<id>/{meta.json, files/...}`; the board becomes an ordinary board document with
+  `project: <id>` in its meta, so every board tool and the board's journal work unchanged and a board
+  alone is the same thing without a project. Download: `/api/projects/<id>/download` zips the files
+  as uploaded with the board as the live document saves it (KiCad 10 export by default, as boards).
+  Zip handling: `fflate` 0.8.3 (server only; the browser sends folders as files).
+- **Storage for M9: one collaborative schematic document per project**, not per sheet: eeschema's
+  edits span sheets (annotation renumbers symbols everywhere, a hierarchical label and its sheet pin
+  are one change, a shared sheet's file serves several instances, Update from PCB touches many
+  sheets), and the connection graph, ERC and the netlist are the whole hierarchy's. One seq and one
+  journal for the hierarchy keep those atomic; ops address (sheet file, KIID). The board stays its own
+  document (Update PCB from Schematic in M10 is an op group on the board's journal, pinned to the
+  schematic's seq).
+- **Page**: `/p/<id>` (and `/b/<id>` of a project's board) shows the schematic next to the board's
+  live session: a Board / Schematic / Split switch (segmented control; Split from 900 px up), the
+  hidden canvas kept at full size under the shown one (no resize churn), the Sheets panel (tree),
+  breadcrumbs with Leave Sheet, eeschema's keys (Alt+Backspace, Page Up/Down, Alt+Left/Right, Home,
+  Esc), double click enters a sheet, an item card. Cross-probing with KiCad's defaults (on selection,
+  centre and zoom, nets highlighted): symbol ↔ footprint by reference, net ↔ net by name. The list page
+  (`/`) lists projects with their sheet hierarchy (links to each sheet) above the boards alone.
+- **View state**: the same `ViewStateStore`, keyed `project:<id>`: view mode, sheet shown, each sheet's
+  viewport (`ViewState.schematic`).
+
+1. [x] Core: patch 0045, `buffer_gal`, `sch_viewer`, Embind (`schViewer*`, `schSheets`,
+       `schFindSymbols`, `schNetSheets`, dispatching `viewer*`); wasm links with zero undefined
+2. [x] Drawing verified against `kicad-cli sch export png` per sheet, Cairo and WebGPU
+       (`scripts/sch-view-test.sh`; references `scripts/compare/sch-plot-refs.sh`): 124 sheets, all colour
+       classes 2.25% (Cairo) / 2.37% (WebGPU) pooled beyond 1 px, WebGPU vs Cairo 0.84%; residual
+       explained in [m8-results.md](../docs/build/m8-results.md)
+3. [x] Server projects (upload zip/folder, list, files, download zip)
+4. [x] App: worker surfaces, schematic pane, project page, list page, cross-probing, view state
+5. [ ] Tests: `scripts/project-test.sh` P1–P13 green on Cairo and WebGPU [x]; existing suites, image
+       and `deploy-test.sh` through `scripts/compare/m8-all.sh` (running, started 2026-11-24 ~8:15 AM PST
+       (16:15Z)) [ ]
+6. [ ] Docs: `docs/build/m8-results.md`, build README, deploy usage [x]; README status (Gemini 4 Neon
+       review running) [ ]
 
 ### M9: collaborative schematic editing
 Selection on `EE_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/
@@ -187,6 +251,40 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   9.7 MiB of the 35.4 MiB of code; the editor frames (linked because engine code `dynamic_cast`s to
   them) and their event tables are a large part. Follow-up, not needed for parity.
 
+### M8 (2026-11-24, sentinel)
+
+- First wasm compile of the viewer: `sch_viewer.cpp:200:74: error: use of undeclared identifier
+  'KICAD_FONT_NAME'` (it lives in `font/kicad_font_name.h`). Then zero undefined symbols: `SCH_PAINTER`,
+  `SCH_VIEW` and `GAL_MODERN` were already linked since M7, +0.18 MiB raw / +0.04 MiB brotli.
+- Adding a KiCad patch makes `fetch-kicad.sh` reset and re-apply the whole series in `build/src/kicad`,
+  which the native harness build compiles from: the base native build was stopped first (`docker stop`
+  of its container, then its shell by PID) and rebuilt after the wasm build.
+- `kicad-cli sch export png --pages N -o out.png` treats `-o` as a **directory** for plots: `Plotted to
+  '.../ref/1.png/video.png'`. `sch-plot-refs.sh` plots into a scratch directory per page and moves the
+  one file out.
+- Comparing anti-aliased plots by **nearest colour** measured nonsense (wires 38% "mismatch"): the plot
+  strokes a 6-mil wire at 0.9 px, so its wire pixels are pale green, nearer the background than the wire
+  colour. Reading each pixel as a class colour over the background at some coverage (≥ 25%) fixed that
+  (wires 0.42%), but then red outlines over a symbol's yellow fill blend to an orange read as the
+  hierarchical label brown; adding the fill as a second base fixed it (all classes 13.5% → 2.25%).
+- **Sheet pins are brown on eeschema's canvas and teal in plots**: `SCH_PAINTER::draw( SCH_HIERLABEL* )`
+  colours the pin shape with `LAYER_HIERLABEL`, `SCH_LABEL_BASE::Plot` with the pin's layer
+  (`LAYER_SHEETLABEL`). KiCad's own difference; most of the worst sheets' residual.
+- The painter greys symbols excluded from simulation (`EESCHEMA_SETTINGS::m_Appearance.
+  mark_sim_exclusions`, an app setting, default on), plots never do (pic_programmer's mounting holes and
+  jumper drew grey). Print mode turns it off and restores it after.
+- Cross-probing bug found by P6 (board selection `[null]` after a click on R202): one `probing` flag
+  guarded both directions, so the net highlight sent to the board (started first by the same click)
+  made the symbol's probe return early. Now only changes the page makes to the board are guarded; the
+  schematic side needs none (a probe from the board selects and highlights quietly).
+- Test gotchas: a fresh browser that uploads from the list page lands on `/b/<id>` and the editor asks for
+  a name (P13 `page.waitForFunction: Timeout 180000ms exceeded`): fill the list page's name first. A click
+  "to focus the schematic" at a fixed point in Split hit the board, selected a footprint and cross-probed
+  the schematic to another sheet (P5 went to page 3): click an empty corner of the schematic canvas.
+- Seen in the browser console during `schLoad`, harmless and not new: wx asserts `"!empty()" failed in
+  Last(): wxString: index out of bounds`, `Tried to GetAppSettings before registering: kicad`
+  (`maintainPcmLibraries`), `schema file '.../api.v1.schema.json' not found`, `Fork failed`.
+
 ## Progress
 
 - [x] M7 step 1–2: eeschema in the core, harness + Embind (`f146365`); `fetch-kicad.sh` fix (`fef3d24`)
@@ -211,3 +309,7 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   and on the standard library. Sort by a key (0043).
 - Don't run hour-long jobs through a foreground `rbuild`/`ssh` from this machine: the connection drops.
   Run them detached on sentinel and wait remotely.
+- Don't `rbuild` (which syncs the sources) while a detached job on that checkout is still running: it
+  builds and tests from the same files.
+- Don't compare anti-aliased schematic plots pixel by nearest colour: read pixels as a colour laid over
+  the background or a symbol's fill at some coverage (`app/src/testing.ts` compareSheet).
