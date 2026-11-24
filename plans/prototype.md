@@ -268,7 +268,8 @@ Decisions (this milestone):
         `ghcr.io/cinderblock/sharedcopper@sha256:060b17a2927e76d770bd7014bc5ba4e2f6ec4e8b934018d39f046f0c378386a1`.
         WebGPU is off by default there, so a deploy of it changes nothing until a user picks it.
 11. [ ] Next: frame times on a hardware GPU (sentinel has none); Safari / Firefox WebGPU; then
-        decide whether WebGPU becomes the default.
+        decide whether WebGPU becomes the default. Hardware run on noook (Intel UHD) scheduled as a
+        T3 task for 2026-11-24 8:00 AM PST (16:00Z), user-approved.
 
 Findings (M3):
 - **Headless Chromium cannot present WebGPU canvases with `--enable-unsafe-webgpu` alone**: the
@@ -673,11 +674,12 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
    - Decisions: the key is the user's name and the board id (no accounts: "per user" = per name in a
      browser profile); the renderer is also still the browser-wide default for boards without a saved
      view; the left-drag preference stays per browser (pcbnew: an app setting, not .kicad_prl).
-4. [~] Tests, deploy to sentinel, tell the user.
+4. [x] Tests, deploy to sentinel, tell the user. Merged as `cf04d86`; Renovate deployed it (ops
+       `19346895`, Server Deploys green) 2026-11-23 9:24 PM PST (05:24Z); `/healthz` shows `cf04d86`.
    - [x] M6 tests above; regression of every existing suite on the final branch (results in
          `docs/build/m6-results.md`); docs (`m6-results.md`, deploy usage, build README, README, protocol)
    - [x] branch `worktree-agent-a23efab3b0d8b1165` pushed for the user to merge (not master)
-   - [ ] merge and deploy: the user's (asked not to touch sentinel's deployment)
+   - [x] merge and deploy (done by the main thread, see above)
 
 Findings (M6):
 - Native vs wasm op states first differed on every placement step (`native and wasm agree` FAIL, 15 of 82
