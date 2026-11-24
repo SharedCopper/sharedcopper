@@ -72,7 +72,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **What:** opening vme-wren or the ESP-XB2 head in the app logs KiCad asserts as console errors on
   both renderers: `library_manager.cpp(712): assert "settings" failed in maintainPcmLibraries()` once,
   then `pcb_group.h(104): ... PCB_GROUP::GetLayer() isn't well-defined. Don't call it.` (28 times in
-  one run of both boards).
+  one run of both boards). Loading a project's schematic adds `wx/string.h(1570): assert "!empty()" failed
+  in Last(): wxString: index out of bounds` and `arrstr.cpp(542): assert "nIndex < m_nCount" failed in
+  RemoveAt()` (three each, in the browser and under Node; `scripts/project-test.sh` `logs`).
 - **Repro:** `node app/test/run.mjs ... vme-wren esp-xb2-head` (see `docs/build/m3-results.md`),
   `consoleErrors` in `results.json`.
 - **Why it matters:** each assert is a code path KiCad says shouldn't run, and the noise hides real

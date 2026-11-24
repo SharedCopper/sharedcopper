@@ -16,7 +16,7 @@
 import { createServer } from "node:http";
 import { readFile, readdir, mkdir, writeFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { extname, join, normalize, relative } from "node:path";
+import { extname, join, posix, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
@@ -49,7 +49,8 @@ const fontFiles = fontsDir && existsSync(fontsDir) ? (await readdir(fontsDir)).f
 // /core/*, /fonts/*, /proj/<stem>/<file> the project, /ref|refns/<stem>/<page>.png kicad-cli's plots,
 // /vs/<stem>/<page>-ours.png the other renderer's drawings, anything else the app
 async function route(path) {
-  const parts = normalize(decodeURIComponent(path)).split("/").filter(Boolean);
+  // posix: URL paths keep their slashes on Windows too
+  const parts = posix.normalize(decodeURIComponent(path)).split("/").filter(Boolean);
   const [top, ...rest] = parts;
   if (top === "core") return join(coreDir, rest.join("/"));
   if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
