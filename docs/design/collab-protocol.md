@@ -137,6 +137,14 @@ a change of many footprints is one commit, one op group, one undo step. The serv
 special for it: it validates and applies the group like any edit. Zone fills are not redone (as in
 pcbnew); a fill (B, or the server job) follows when wanted.
 
+The placement tools (M6: Align/Distribute, Move Exactly, Position Relative To, Create Array) are KiCad's
+own code on a capturing commit too, so each action is one op group: modifies of what moved, adds of
+array copies (with their new KIIDs and, in the board editor, unique references), and whatever KiCad's
+commit adds itself (e.g. vias whose net a moved footprint changed). An item KiCad stages but leaves as it
+was (the target of an align) is not an op: sent with no property list, it would replace the whole item
+over a collaborator's concurrent edit. Each user's view (layers shown, display options, active layer,
+selection filter, viewport) stays in their browser and never goes over `/collab`.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the

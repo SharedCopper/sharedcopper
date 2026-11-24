@@ -22,7 +22,11 @@ release, fetched one library at a time)
 browser's core: what a click, a box or a drag takes, the modifiers, the clarification menu and the
 selection filter behave as in pcbnew (M5, [results](docs/build/m5-results.md)). Change Footprints
 runs KiCad's own exchange code in the core (request API and a Node CLI that applies a list of
-changes to a live board as a collaborator, `scripts/exchange/`; no UI yet). See:
+changes to a live board as a collaborator, `scripts/exchange/`; the page has a Change Footprint
+dialog). Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
+Exactly, Position Relative To and Create Array run KiCad's own code, with polar entry, the local
+origin and polar coordinates in the status bar; each user's view of a board (layers, display options,
+active layer, selection filter, viewport, panels) is remembered for them alone. See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.

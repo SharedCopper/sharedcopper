@@ -71,7 +71,35 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   The layer list shows and hides layers; hovering a hidden layer (or the Tracks, Vias, Pads, Zones
   or Ratsnest toggle) draws it faintly until the pointer leaves, without making it selectable.
   The toolbar's renderer select switches between KiCad's GPU canvas on WebGPU (the default) and
-  its software canvas (Cairo), per browser; WebGPU falls back to Cairo where the browser has none.
+  its software canvas (Cairo); WebGPU falls back to Cairo where the browser has none.
+- **Placement** (pcbnew's own code, each action one undo step for everyone):
+  - Align/Distribute: right-click a multi-selection, or the toolbar's **Arrange** menu (Tab to it,
+    Enter or ↓ opens, → opens a submenu, ← or Esc goes back). Align to Left / Horizontal Center /
+    Right / Top / Vertical Center / Bottom (two or more items) line up on a locked item, else the
+    item under the cursor (where you right-clicked), else the outermost one; Distribute
+    Horizontally/Vertically by Centers or with Even Gaps (three or more unlocked items).
+  - **Shift+M** (or Ctrl+M) Move Exactly: X/Y, or a distance and angle with "Use polar
+    coordinates", plus a rotation about the item's anchor (one item) or the selection's center,
+    the local origin, or the drill/place origin. Entries are mm; a unit works too (`100 mil`, `0.1 in`).
+  - **Shift+P** Position Relative To: the selection's anchor (top-left footprint) goes to a
+    reference (an item or a point picked on the board with "Select Item…"/"Select Point…", the local
+    origin or the grid origin) plus an offset, Cartesian or polar; the reset buttons fill in the
+    current offset.
+  - **Ctrl+T** (Alt+T where the browser keeps Ctrl+T for a new tab) Create Array: a grid (counts,
+    spacing, offsets, stagger, in place or centred) or a circle (centre typed or picked, angle or
+    full circle, direction, rotate items); copies of footprints get unique references unless
+    "Keep existing reference designators"; "Arrange selection" moves the selected items onto the
+    array instead. Copies that would stack ask first.
+  - These are also in the right-click menu (Position ▸ Move Exactly…, Position Relative To…;
+    Create Array…) and the Arrange menu.
+  - **Space** puts the local origin at the cursor (on the grid); the status bar shows X/Y, and
+    dx/dy/dist from the local origin; its **r·θ** button adds polar coordinates (θ counter-clockwise).
+- **Your view is yours**: what you show and hide, the Display panel (inactive layers normal / dim /
+  hide, ratsnest on all or visible layers, object opacities), the active layer, the selection
+  filter, the renderer, collapsed panels (click a panel's title), the grid, the polar display and
+  where you were looking come back when you open the board again. They are kept in this browser
+  for your name and this board (a re-uploaded board starts fresh), never sent to the others; with
+  storage blocked the page works and forgets.
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
   Version" (the editor first shows anything the export would approximate or drop and asks), or
   the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad

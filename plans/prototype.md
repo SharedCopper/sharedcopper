@@ -673,7 +673,11 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
    - Decisions: the key is the user's name and the board id (no accounts: "per user" = per name in a
      browser profile); the renderer is also still the browser-wide default for boards without a saved
      view; the left-drag preference stays per browser (pcbnew: an app setting, not .kicad_prl).
-4. [ ] Tests, deploy to sentinel, tell the user.
+4. [~] Tests, deploy to sentinel, tell the user.
+   - [x] M6 tests above; regression of every existing suite on the final branch (results in
+         `docs/build/m6-results.md`); docs (`m6-results.md`, deploy usage, build README, README, protocol)
+   - [x] branch `worktree-agent-a23efab3b0d8b1165` pushed for the user to merge (not master)
+   - [ ] merge and deploy: the user's (asked not to touch sentinel's deployment)
 
 Findings (M6):
 - Native vs wasm op states first differed on every placement step (`native and wasm agree` FAIL, 15 of 82
@@ -707,6 +711,11 @@ Findings (M6):
   was the same object. The page now applies a copy of what was saved.
 - The board's silkscreen layer's canonical name in the viewer is `F.Silkscreen`, not the file's `F.SilkS`
   (first view state test: `Cannot read properties of undefined (reading 'id')`).
+- Regression: the M2 collab test's final hash is now `dd5bd7735b4d43b4` (M5: `643ddc747e0702e8`); the boards
+  differ in one footprint's `(translate 87.67 49.55)` vs `(translate 91.37 51.45)`. Same hash with the capture
+  change disabled, and the start screenshots show the UI overhaul's (`91804a4`) new layout: a different canvas
+  size makes the test's pixel drags move the footprint by another distance. Not an M6 change.
+- The Display panel pushed the layer list down to two visible rows at 900 px; it now starts collapsed.
 
 ## Findings / gotchas
 
@@ -972,6 +981,8 @@ Errors hit and what fixed them (in order):
       branch pushed, merge and deploy pending
 - [x] M5 item 8 Change Footprints: patch 0031, core op, request API, Node CLI, tests, rehearsal in the
       deployed image (`7252b8a`, `b12deb0`); applied live, ESP-XB2 head board seq 260 -> 261
+- [x] M6 Align/Distribute (patch 0034, `f98e543`), Move Exactly / Position Relative To / Create Array /
+      polar (patch 0035, `b31d331`), per-user view state (`30c3d01`); branch pushed, merge and deploy pending
 
 ## Open questions for the user
 

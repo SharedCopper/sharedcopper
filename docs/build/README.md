@@ -101,6 +101,18 @@ bash scripts/gpu-test.sh               # headless Chromium, WebGPU vs Cairo on X
                                        # coverage matches Cairo's, close-ups of both (build/gpu/)
 ```
 
+Placement tools and per-user view state (M6, results: [m6-results.md](m6-results.md)): pcbnew's
+Align/Distribute, Move Exactly, Position Relative To and Create Array on KiCad's code (patches 0034, 0035):
+
+```bash
+bash scripts/placement/smoke.sh        # core level: native vs wasm on scripted placement steps (XB2 head,
+                                       # vme-wren), every result recomputed from pcbnew's rules
+bash scripts/placement-test.sh         # server + two headless Chromium clients: menus, keys, dialogs and
+                                       # touch at phone width; convergence, one-step undo, KiCad 10.0.8 round trip
+bash scripts/viewstate-test.sh         # each user's view of a board: back after a reload, nobody else's,
+                                       # nothing over /collab, works without storage
+```
+
 Change Footprints (pcbnew's Edit > Change Footprints on KiCad's own exchange code, patch 0031;
 `kicadweb.edit.v1.ExchangeFootprints`), and the Node CLI that applies it to a live board as a
 collaborator (the app's session and core Worker code hosted in Node):
