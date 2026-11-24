@@ -30,7 +30,7 @@ nets of the dragged part are highlighted. Asked 2026-11-24.
       listed in the Display panel, kept by name in the per-user view state; core `hiddenNets` in
       ViewerConfigure (codes looked up again after commits). viewstate + layout tests green (`5c7fd76`).
 - [x] Deploy: hand pin bumps in ops (`a168b3bb` → `0d51cf0`, `c338a545` → `82b41b8`), Server Deploys
-      green; `/healthz` reported `82b41b8` on 2026-11-24 ~1:25 AM PST (09:25Z)
+      green; `/healthz` reported `82b41b8` on 2026-11-24 ~1:03 AM PST (09:03Z)
 
 ## Findings
 
