@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 04:02:36 -0800
+Subject: [PATCH] lib_symbol: sort a unit's pins stably by position
+
+GetUnitPinInfo() lists each unit's pin numbers (the netlist's units
+section, used for back-annotation) in pin position order.  Pins placed
+at the same position, such as stacked power pins, compare equal, and
+std::sort leaves their order unspecified: libc++ and libstdc++ wrote the
+numbers in different orders.  Use std::stable_sort.
+
+Assisted-by: Claude Code
+---
+ eeschema/lib_symbol.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/lib_symbol.cpp b/eeschema/lib_symbol.cpp
+index 6e1baee9c7d4de813a2b0861d722e7feefb649ea..b1d5a4377848c8f456c3ba6a466c052e55eddc6e 100644
+--- a/eeschema/lib_symbol.cpp
++++ b/eeschema/lib_symbol.cpp
+@@ -1582,7 +1582,9 @@ std::vector<LIB_SYMBOL::UNIT_PIN_INFO> LIB_SYMBOL::GetUnitPinInfo() const
+ 
+         std::vector<SCH_PIN*> pinList = GetGraphicalPins( unitIdx, 0 );
+ 
+-        std::sort( pinList.begin(), pinList.end(), compareByPosition );
++        // Stable: pins at the same position (stacked pins) keep the symbol's own order rather
++        // than whatever order the standard library's sort leaves them in.
++        std::stable_sort( pinList.begin(), pinList.end(), compareByPosition );
+ 
+         std::unordered_set<wxString> seenNumbers;
+ 

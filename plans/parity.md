@@ -30,17 +30,52 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
 
 ## Milestones
 
-### M7: schematic core in WASM  — current
+### M7: schematic core in WASM  — current (started 2026-11-24 ~1:40 AM PST (09:40Z))
 Exit criteria (as M0's): eeschema's model in the same core as pcbnew (one `.wasm`, one native
 harness); load → save byte-identical to native `kicad-cli` (pristine pinned commit) on a schematic
 corpus (KiCad demos' hierarchies + `qa/data/eeschema`); connectivity (net list), ERC (counts and
 markers native == wasm == kicad-cli), netlist export (KiCad s-expr) identical; timings and `.wasm`
 size delta.
-1. [ ] Link eeschema's engine with pcbnew's (the duplicate `KIFACE_GETTER`, per-face names; a
-       `eeschema_core` STATIC like `pcbnew_core`, settings registration in the headless kiface)
-2. [ ] Harness commands + Embind: `sch load/save/erc/netlist`, symbol library resolution (embedded
-       symbols in the `.kicad_sch` first; pinned kicad-symbols later, as `fplib.lock`)
-3. [ ] Corpus comparison script (`scripts/compare/sch-suite.sh`) and results doc
+Worktree `.claude/worktrees/agent-a3f919676289b3254` (branch `worktree-agent-a3f919676289b3254`),
+sentinel checkout `~/build/KiCadWeb-0760c2a5` (`.cache/` seeded from `…-1680d4fb`; deps, oracle,
+wasm and native harness built cold there). KiCad clone in the worktree's `upstream/kicad` (branch
+`web` rebuilt from `patches/kicad/` with `git am`: the main checkout's clone lacked 0034–0035).
+
+Design (Claude, from the source at the pinned commit):
+- Patch 0036: eeschema configured under `KICAD_WEB_CORE`; `eeschema_core` STATIC from
+  `eeschema_kiface_objects`, the source set filtered like pcbnew's (dialogs, widgets, printing,
+  menus/toolbars, simulator frames, sheet-pin sync, diff/merge, job and API handlers out). Importers
+  that need libraries the core does not build are left out of `SCH_IO_MGR::FindPlugin`: OrCAD and
+  PADS Logic (OLE images through libwmf/libemf2svg, which need JPEG), database libraries
+  (ODBC/SQLite, already out per 0007).
+- The duplicate `KIFACE_GETTER` never meets: neither `pcbnew.cpp` nor `eeschema.cpp` is linked. The
+  real clash is `Kiface()`, which each face's code calls for its own KIFACE: eeschema's objects are
+  compiled with `-DKiface=KifaceSch` (no source edit); the harness defines both.
+- Patch 0037: cvpcb's two KIFACE services that ERC and the netlist exporters call
+  (`testFootprintLink`, `getFootprintPadNumbers`) move unchanged to `cvpcb/cvpcb_services.cpp`; the
+  harness's cvpcb face serves them, so ERC runs the footprint-link and pin-map tests as kicad-cli does.
+- Patch 0038: five classes defined at namespace scope in both an eeschema and a pcbnew `.cpp` with
+  different bodies (`RECTANGLE_POINT_EDIT_BEHAVIOR`, `TEXTBOX_POINT_EDIT_BEHAVIOR`,
+  `LOCK_CONTEXT_MENU`, `FOOTPRINT_INFO_GENERATOR`, `TEXT_DOWNGRADE_PLAN`): inline members and vtables
+  are COMDAT, so one link image keeps one of each pair silently (ODR). eeschema's copies go into
+  anonymous namespaces. Found by listing class names defined in both trees.
+- Harness: `core-harness/src/schematic.{h,cpp}` (compiled against eeschema's headers only; the
+  headless eeschema and cvpcb kifaces; `SchLoad` = `EESCHEMA_HELPERS::LoadSchematic` as
+  `getSchematic()`; `SchUpgradeSave` = `JobUpgrade`; `SchErc` = `JobSchErc`; `SchNetlist` =
+  `JobExportNetlist`), CLI `core-harness sch load|save|erc|netlist|nets`, Embind `schLoad/schSave/
+  schErc/schNetlist/schNets/schStats/schFree`.
+- Corpus comparison: `scripts/compare/sch-suite.sh` + `sch-summarize.py`, Embind check
+  `core-harness/test/sch-embind-smoke.mjs`. `sch upgrade` saves only the file it is given, so every
+  sheet file of each project is upgraded on its own, in a fresh copy.
+1. [x] Link eeschema's engine with pcbnew's (the duplicate `KIFACE_GETTER`, per-face names; a
+       `eeschema_core` STATIC like `pcbnew_core`, settings registration in the headless kiface):
+       patches 0036–0041, zero undefined symbols in the wasm link (`f146365`)
+2. [x] Harness commands + Embind: `sch load/save/erc/netlist`, symbol library resolution (embedded
+       symbols in the `.kicad_sch` first; pinned kicad-symbols later, as `fplib.lock`) (`f146365`)
+3. [ ] Corpus comparison script (`scripts/compare/sch-suite.sh`) and results doc — first run:
+       save 79/79 sheet files and ERC 21/21 identical on all three sides; netlist native==wasm
+       18/21 → sort ties and R-tree order, patches 0042–0044; final run in progress (current,
+       `scripts/compare/m7-all.sh`, detached on sentinel)
 4. [ ] Regression: M0 suite unchanged, image builds, `deploy-test.sh`
 
 ### M8: schematic viewer and projects
@@ -73,6 +108,67 @@ Accounts and auth, project storage (git-backed per the report), server-side per-
 Needs the user's choices (auth provider, hostnames, where it runs) before any infra work.
 
 ## Findings / gotchas
+
+### M7 (2026-11-24, sentinel)
+
+- KiCad's build writes `*_help_md.h` into the **source** tree (eeschema `sch_text_help_md.h`,
+  `dialog_bom_help_md.h`); KiCad's `.gitignore` does not cover them (`git check-ignore` silent). Our
+  `fetch-kicad.sh` treats any untracked file as a dirty tree, resets it and runs `git clean -fdx`: the
+  next build after eeschema compiled would have rebuilt everything. `fetch-kicad.sh` now adds
+  `*_md.h` to the tree's `.git/info/exclude`.
+- Compile errors in eeschema's engine for wasm, and their fixes: `sch_base_frame.cpp: use of undeclared
+  identifier 'wxEVT_FSWATCHER'` (+ `allocation of incomplete type 'wxPollingFileSystemWatcher'`): the
+  symbol-library watcher guarded with `wxUSE_FSWATCHER` (0039, as 0013 for pcbnew);
+  `sch_io_http_lib.cpp: no member named 'set_os_thread_name' in 'BS::this_thread'`: guarded with
+  `BS_THREAD_POOL_NATIVE_EXTENSIONS` (0040, as 0010); `sim/ngspice.h: unknown type name 'SendChar'`
+  (our stub `sharedspice.h` has no API) in `ngspice.cpp` and `spice_simulator.cpp`: both out of the
+  source set (the simulator needs ngspice; ERC's SPICE-model check and the SPICE netlist exporter
+  don't).
+- Native link: `ld.lld: error: duplicate symbol: allowedActions` (sch_selection_tool.cpp and
+  pcb_selection_tool.cpp, both non-static arrays): eeschema's made static (in 0038 with the ODR fixes).
+  The five same-named classes of 0038 produced no linker error at all: COMDAT merges them silently,
+  which is why they had to be found by name.
+- wasm link, after the compile fixes: `duplicate symbol: nsvg__colors` (KiCad's `thirdparty/nanosvg`
+  and wx's `corelib_bmpsvg.o` both define it; eeschema made both live): KiCad's made static (0041).
+  Then undefined symbols, all on live paths: libcurl's easy interface (HTTP symbol libraries) and
+  `git_repository_open` (`text_eval_vcs.cpp`) → stubs that fail as "no session / no repository";
+  `SIMULATOR::CreateInstance` (IBIS models) → stub returning no simulator, what the desktop returns
+  without ngspice; `GRAPHICS_IMPORTER_SCH`/`_LIB_SYMBOL` (EasyEDA importers) → `import_gfx/` back in
+  the source set; `HIERARCHY_PANE::UpdateHierarchyTree/Selection`, `InvokeSchEditSymbolLibTable` →
+  aborting stubs (`web/stubs/eeschema_headless_stubs.cpp`).
+- **The editor frames have to stay in the link.** Leaving `sch_edit_frame.cpp`/`symbol_edit_frame.cpp`
+  out gave `undefined symbol: typeinfo for SCH_EDIT_FRAME` from `sch_commit.cpp`, `sch_symbol.cpp`,
+  `sch_pin.cpp`, `sch_label.cpp`, `erc.cpp`, ... (engine code `dynamic_cast`s to the frame and calls it
+  when there is one). Linked, their wx event tables keep every handler live, which is what reached
+  the hierarchy pane and the library-table dialog. pcbnew avoided this with 0017; for eeschema it is
+  a size question for later (see the results doc).
+- Why an object is in the wasm link: `scripts/wasm/why-extract.sh` (re-runs the link with
+  `--why-extract`) and `scripts/wasm/why-chain.py`.
+- **First corpus run** (21 schematics, 79 sheet files): load → save identical on all 79 for all
+  three sides; ERC JSON identical (counts and markers) on 21/21; netlist native == oracle except a
+  path (below), but **wasm != native on 3 netlists**: (1) a multi-unit symbol's `(tstamps ...)` in
+  another order (pic_programmer, kit-dev-coldfire) and (2) a `libpart`'s pins differing (vme-wren).
+  (2) is `NETLIST_EXPORTER_XML`: `sort( pinList, sortPinsByNumber )` then drop equal numbers keeping
+  the first: which of the equal pins survives is the standard library's choice → 0042
+  (`std::stable_sort`; `NETLIST_EXPORTER_BASE`'s pin list has the same pattern, fixed with it).
+  (1): the exporter collects extra units in `Items().OfType()` order, i.e. the order of
+  `KIRTREE::DYNAMIC_RTREE`, whose node splits / reinsertion / bulk load `std::sort` entries with ties
+  → libc++ and libstdc++ build differently shaped trees. A first fix made the R-tree's sorts stable:
+  native == wasm on the CLI, M0 verdicts unchanged, **but** the Embind check (load → save → ERC →
+  netlist in one session) still listed units differently from the CLI run, in the same wasm: the
+  tree's shape also depends on its **history** (ERC adds markers to it, the upgrade re-reads the
+  root sheet into it). So the order must not come from the tree at all: 0043 sorts a sheet's
+  symbols by (unit, UUID) before grouping, and the R-tree patch was dropped. Then (3) vme-wren's
+  `(units (unit (pins ...)))` differed native vs wasm: `LIB_SYMBOL::GetUnitPinInfo()` sorts pins by
+  position, stacked pins tie → 0044 (`std::stable_sort`). Same family as 0020 (Clipper2).
+- Consequence (as for 0020): where KiCad's own order depended on the tie or on the tree, our core
+  now writes a fixed order, so 3 of 21 netlists differ from **stock** kicad-cli (only in
+  `(tstamps ...)` order). `scripts/build-native.sh oracle-det` builds kicad-cli with only
+  0020/0042/0043/0044 to show that those patches are the whole difference.
+- qa schematics without a project: the root's symbols carry `(property "Sheetfile" "<path as given
+  on the command line>")` in the netlist, i.e. the run directory; the comparison keeps only the file
+  name. The netlist header's source path, date and tool version are normalized too (oracle says
+  `Eeschema 10.99.0-unknown`).
 
 ## Progress
 

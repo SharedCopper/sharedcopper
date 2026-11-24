@@ -12,6 +12,10 @@ case $what in
   # The pristine commit plus only the Clipper2 determinism fix (0020), to show that this fix
   # is the only difference between our fills and stock kicad-cli's.
   oracle-clipper) KICAD_ONLY_PATCHES='0020-*' bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-clipper" ;;
+  # The pristine commit plus every determinism fix (sort ties that differ between libc++ and
+  # libstdc++, or on history: Clipper2 0020, netlist pins 0042, netlist unit order 0043, unit pins
+  # 0044), to show that they are the whole difference between our core and stock kicad-cli (M7).
+  oracle-det) KICAD_ONLY_PATCHES='@(0020|0042|0043|0044)-*' bash "$ROOT/scripts/fetch-kicad.sh" "$BUILD/src/kicad-det" ;;
   harness|harness-clang) bash "$ROOT/scripts/fetch-kicad.sh" ;;
 esac
 mkdir -p "$LOGS"

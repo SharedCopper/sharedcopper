@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 03:31:17 -0800
+Subject: [PATCH] netlist: sort pins stably before dropping duplicates
+
+The netlist's libparts list each pin once: the pins are sorted by number
+and, of pins with equal numbers (one per unit or body style), the first
+is kept.  std::sort leaves the order of equal elements unspecified, so
+which pin survives (its name and type) depended on the standard library:
+libc++ and libstdc++ wrote different netlists for the same schematic.
+Use std::stable_sort, so the first pin in the symbol's own order wins.
+NETLIST_EXPORTER_BASE's per-symbol pin list drops duplicates the same
+way and gets the same fix.
+
+Assisted-by: Claude Code
+---
+ eeschema/netlist_exporters/netlist_exporter_base.cpp | 5 +++--
+ eeschema/netlist_exporters/netlist_exporter_xml.cpp  | 4 +++-
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/eeschema/netlist_exporters/netlist_exporter_base.cpp b/eeschema/netlist_exporters/netlist_exporter_base.cpp
+index ca512dd62a6351d8084042cec51d9e32f5bb122d..35a191d3e1c4d48a6176d2b04a5dedc4f7215caf 100644
+--- a/eeschema/netlist_exporters/netlist_exporter_base.cpp
++++ b/eeschema/netlist_exporters/netlist_exporter_base.cpp
+@@ -367,8 +367,9 @@ std::vector<PIN_INFO> NETLIST_EXPORTER_BASE::CreatePinList( SCH_SYMBOL* aSymbol,
+         }
+     }
+ 
+-    // Sort pins in m_SortedSymbolPinList by pin number
+-    std::sort( pins.begin(), pins.end(),
++    // Sort pins in m_SortedSymbolPinList by pin number (stably: which of the pins with equal
++    // numbers eraseDuplicatePins() keeps must not depend on the standard library)
++    std::stable_sort( pins.begin(), pins.end(),
+                []( const PIN_INFO& lhs, const PIN_INFO& rhs )
+                {
+                    return StrNumCmp( lhs.num, rhs.num, CMP_T::IGNORE_CASE ) < 0;
+diff --git a/eeschema/netlist_exporters/netlist_exporter_xml.cpp b/eeschema/netlist_exporters/netlist_exporter_xml.cpp
+index f765e3fc7cd64f73223acf69459ca61ce59832c3..e3d03922c3905c13013fe4b160088dc9b34cee05 100644
+--- a/eeschema/netlist_exporters/netlist_exporter_xml.cpp
++++ b/eeschema/netlist_exporters/netlist_exporter_xml.cpp
+@@ -1161,7 +1161,9 @@ XNODE* NETLIST_EXPORTER_XML::makeLibParts()
+          * therefore each pin  appears 2 times in the list. Common pins (VCC, GND) can also be
+          * found more than once.
+          */
+-        sort( pinList.begin(), pinList.end(), sortPinsByNumber );
++        // Stable: pins of equal number keep their order, so which duplicate is kept does not
++        // depend on the standard library's sort.
++        std::stable_sort( pinList.begin(), pinList.end(), sortPinsByNumber );
+ 
+         for( int ii = 0; ii < (int)pinList.size()-1; ii++ )
+         {

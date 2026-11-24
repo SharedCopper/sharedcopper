@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 04:56:28 -0800
+Subject: [PATCH] netlist: list a package's units in a fixed order
+
+The exporter collects a sheet's symbols in the order its R-tree yields
+them and lists the extra units of a reference (the component's tstamps,
+and which placed unit stands for each unit slot) in that order.  The
+R-tree's order depends on its history (a netlist exported after ERC,
+which adds markers to the tree, or after re-reading a sheet came out
+different from one exported right after loading) and on the standard
+library (the tree sorts entries with ties when it splits nodes, and
+libc++ and libstdc++ break ties differently).  Sort the sheet's symbols
+by unit and UUID before grouping them.
+
+Assisted-by: Claude Code
+---
+ .../netlist_exporter_xml.cpp                  | 23 +++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/eeschema/netlist_exporters/netlist_exporter_xml.cpp b/eeschema/netlist_exporters/netlist_exporter_xml.cpp
+index e3d03922c3905c13013fe4b160088dc9b34cee05..530b2a22d6b1461776c8abc9867669834a78f579 100644
+--- a/eeschema/netlist_exporters/netlist_exporter_xml.cpp
++++ b/eeschema/netlist_exporters/netlist_exporter_xml.cpp
+@@ -333,10 +333,29 @@ XNODE* NETLIST_EXPORTER_XML::makeSymbols( unsigned aCtl )
+         std::set<SCH_SYMBOL*, decltype( cmp )> ordered_symbols( cmp );
+         std::multiset<SCH_SYMBOL*, decltype( cmp )> extra_units( cmp );
+ 
++        // The screen's items come in its spatial index's order, which depends on the index's
++        // history (what was inserted and removed, and when) and on the standard library's sort.
++        // Take the symbols by unit and UUID instead, so the units of a package are listed in the
++        // same order every time.
++        std::vector<SCH_SYMBOL*> sheetSymbols;
++
+         for( SCH_ITEM* item : sheet.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+-        {
+-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
++            sheetSymbols.push_back( static_cast<SCH_SYMBOL*>( item ) );
++
++        std::sort( sheetSymbols.begin(), sheetSymbols.end(),
++                   [&sheet]( SCH_SYMBOL* a, SCH_SYMBOL* b )
++                   {
++                       int unitA = a->GetUnitSelection( &sheet );
++                       int unitB = b->GetUnitSelection( &sheet );
+ 
++                       if( unitA != unitB )
++                           return unitA < unitB;
++
++                       return a->m_Uuid < b->m_Uuid;
++                   } );
++
++        for( SCH_SYMBOL* symbol : sheetSymbols )
++        {
+             // An excluded unit must not stand for its package, or the included units go with it
+             if( excluded( symbol, sheet ) )
+                 continue;
