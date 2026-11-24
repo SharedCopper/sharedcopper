@@ -27,11 +27,42 @@ set( KICADWEB_HARNESS_LIBS
     Boost::headers
     )
 
+# The canvases both viewers draw through: KiCad's Cairo GAL into a pixel buffer, and GAL_MODERN on
+# WebGPU. Common code only (no pcbnew or eeschema headers).
+add_library( core_harness_view STATIC
+    src/buffer_gal.cpp
+    src/gpu_canvas.cpp
+    )
+
+target_include_directories( core_harness_view PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_BINARY_DIR}
+    )
+
+target_link_libraries( core_harness_view PUBLIC
+    gal
+    rhi
+    common
+    kicommon
+    core
+    kimath
+    ${wxWidgets_LIBRARIES}
+    Boost::headers
+    )
+
+if( NOT EMSCRIPTEN )
+    # Natively the KiCad libraries are shared and export only their API: the buffer GAL needs the
+    # Cairo compositor, which libkigal.so keeps hidden (no GAL_API), so build it in.
+    target_sources( core_harness_view PRIVATE ${CMAKE_SOURCE_DIR}/common/gal/cairo/cairo_compositor.cpp )
+endif()
+
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
 # harness code is compiled against eeschema's headers only: pcbnew and eeschema have headers of the
 # same names (dialogs/..., widgets/...), so one include path cannot serve both.
 add_library( core_harness_sch STATIC
     src/schematic.cpp
+    src/sch_viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     )
 
@@ -47,6 +78,7 @@ target_include_directories( core_harness_sch PRIVATE
     )
 
 target_link_libraries( core_harness_sch PUBLIC
+    core_harness_view
     eeschema_core
     common
     kicommon
@@ -64,7 +96,6 @@ add_library( core_harness_common STATIC
     src/collab.cpp
     src/decoupling.cpp
     src/footprints.cpp
-    src/gpu_canvas.cpp
     src/harness.cpp
     src/headless_app.cpp
     src/placement.cpp
@@ -89,12 +120,6 @@ target_include_directories( core_harness_common PRIVATE
     )
 
 target_link_libraries( core_harness_common PUBLIC core_harness_sch ${KICADWEB_HARNESS_LIBS} )
-
-if( NOT EMSCRIPTEN )
-    # Natively the KiCad libraries are shared and export only their API: the viewer's buffer GAL
-    # needs the Cairo compositor, which libkigal.so keeps hidden (no GAL_API), so build it in.
-    target_sources( core_harness_common PRIVATE ${CMAKE_SOURCE_DIR}/common/gal/cairo/cairo_compositor.cpp )
-endif()
 
 if( EMSCRIPTEN )
     # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in

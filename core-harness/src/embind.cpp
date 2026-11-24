@@ -47,6 +47,15 @@
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
  *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
  *
+ * Schematic viewer (sch_viewer.h), eeschema's SCH_VIEW + SCH_PAINTER on the same two canvases. Its
+ * handles are in the same space as the board viewer's: the viewer* calls above that move the camera
+ * and draw (Free, Resize, ZoomFit, Pan, Zoom, SetViewport, Camera, Render, Pixels, FrameStats,
+ * Backend, HitTest, Highlight, Configure) take either; world units are nm for both.
+ *   schViewerCreate(sch, w, h) -> v, schViewerCreateGpu(sch, w, h, canvasKey) -> v | 0,
+ *   schViewerGpuError(); schSheets(sch) -> JSON (the hierarchy); schViewerShowSheet(v, path) -> bool;
+ *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name); schViewerSelect(v, uuidsJson);
+ *   schFindSymbols(sch, refsJson) -> JSON; schNetSheets(sch, net) -> JSON
+ *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
@@ -107,6 +116,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
+#include "sch_viewer.h"
 #include "schematic.h"
 #include "selection.h"
 #include "viewer.h"
@@ -427,14 +437,123 @@ int viewerCreateGpu( int aBoard, int aWidth, int aHeight, int aCanvasKey )
 }
 
 
+int schViewerCreate( int aSch, int aWidth, int aHeight )
+{
+    int v = KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, 0 );
+
+    if( !v )
+        throw std::runtime_error( "schViewerCreate: no such schematic or bad size" );
+
+    return v;
+}
+
+
+/// 0 when the GPU canvas cannot be made (schViewerGpuError says why).
+int schViewerCreateGpu( int aSch, int aWidth, int aHeight, int aCanvasKey )
+{
+    return aCanvasKey > 0 ? KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, aCanvasKey ) : 0;
+}
+
+
+// The viewer calls the page's frame loop makes take a board viewer's or a schematic viewer's handle
+// (sch_viewer.h: SCH_VIEWER_FIRST_HANDLE): one camera and frame path for both canvases.
+using KICADWEB::IsSchViewer;
+
+std::string viewerBackend( int v )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerBackend( v ) : KICADWEB::ViewerBackend( v );
+}
+
+void viewerFree( int v )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerFree( v ) : KICADWEB::ViewerFree( v );
+}
+
+void viewerResize( int v, int w, int h )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerResize( v, w, h ) : KICADWEB::ViewerResize( v, w, h );
+}
+
+void viewerZoomFit( int v )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerZoomFit( v ) : KICADWEB::ViewerZoomFit( v );
+}
+
+void viewerPan( int v, double dx, double dy )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerPan( v, dx, dy ) : KICADWEB::ViewerPan( v, dx, dy );
+}
+
+void viewerZoom( int v, double f, double x, double y )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerZoom( v, f, x, y ) : KICADWEB::ViewerZoom( v, f, x, y );
+}
+
+void viewerSetViewport( int v, double x0, double y0, double nmpp )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerSetViewport( v, x0, y0, nmpp ) : KICADWEB::ViewerSetViewport( v, x0, y0, nmpp );
+}
+
+std::string viewerCamera( int v )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerCamera( v ) : KICADWEB::ViewerCamera( v );
+}
+
+bool viewerRender( int v, bool force )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerRender( v, force ) : KICADWEB::ViewerRender( v, force );
+}
+
+std::string viewerFrameStats( int v )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerFrameStats( v ) : KICADWEB::ViewerFrameStats( v );
+}
+
+/// A schematic viewer has no layer list (eeschema's canvas shows every layer)
+std::string viewerLayers( int v )
+{
+    return IsSchViewer( v ) ? std::string( "[]" ) : KICADWEB::ViewerLayers( v );
+}
+
+void viewerSetLayerVisible( int v, int layer, bool visible )
+{
+    if( !IsSchViewer( v ) )
+        KICADWEB::ViewerSetLayerVisible( v, layer, visible );
+}
+
+void viewerPreviewLayer( int v, int layer )
+{
+    if( !IsSchViewer( v ) )
+        KICADWEB::ViewerPreviewLayer( v, layer );
+}
+
+std::string viewerHitTest( int v, double x, double y )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerHitTest( v, x, y ) : KICADWEB::ViewerHitTest( v, x, y );
+}
+
+/// A board viewer's highlight is a net code (viewerHighlightNet); a schematic viewer's a name
+/// (schViewerHighlightNet)
+std::string viewerHighlight( int v )
+{
+    return IsSchViewer( v ) ? KICADWEB::SchViewerHighlight( v ) : KICADWEB::ViewerHighlight( v );
+}
+
+void viewerConfigure( int v, const std::string& json )
+{
+    IsSchViewer( v ) ? KICADWEB::SchViewerConfigure( v, json ) : KICADWEB::ViewerConfigure( v, json );
+}
+
+
 val viewerPixels( int aViewer )
 {
-    const uint8_t* px = KICADWEB::ViewerPixels( aViewer );
-    size_t         n = size_t( KICADWEB::ViewerWidth( aViewer ) ) * KICADWEB::ViewerHeight( aViewer ) * 4;
+    const uint8_t* px = IsSchViewer( aViewer ) ? KICADWEB::SchViewerPixels( aViewer ) : KICADWEB::ViewerPixels( aViewer );
 
     if( !px )
         return val::null();
 
+    nlohmann::json camera = nlohmann::json::parse( viewerCamera( aViewer ) );
+    size_t         n = camera["width"].get<size_t>() * camera["height"].get<size_t>() * 4;
     return val( emscripten::typed_memory_view( n, px ) );
 }
 
@@ -464,28 +583,39 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schNets", &KICADWEB::SchNets );
     emscripten::function( "schStats", &KICADWEB::SchStats );
     emscripten::function( "schFree", &schFree );
+    emscripten::function( "schSheets", &KICADWEB::SchSheets );
+    emscripten::function( "schFindSymbols", &KICADWEB::SchFindSymbols );
+    emscripten::function( "schNetSheets", &KICADWEB::SchNetSheets );
+
+    emscripten::function( "schViewerCreate", &schViewerCreate );
+    emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
+    emscripten::function( "schViewerGpuError", &KICADWEB::SchViewerGpuError );
+    emscripten::function( "schViewerShowSheet", &KICADWEB::SchViewerShowSheet );
+    emscripten::function( "schViewerSheet", &KICADWEB::SchViewerSheet );
+    emscripten::function( "schViewerHighlightNet", &KICADWEB::SchViewerHighlightNet );
+    emscripten::function( "schViewerSelect", &KICADWEB::SchViewerSelect );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
     emscripten::function( "viewerGpuError", &KICADWEB::ViewerGpuError );
-    emscripten::function( "viewerBackend", &KICADWEB::ViewerBackend );
-    emscripten::function( "viewerFree", &KICADWEB::ViewerFree );
-    emscripten::function( "viewerResize", &KICADWEB::ViewerResize );
-    emscripten::function( "viewerZoomFit", &KICADWEB::ViewerZoomFit );
-    emscripten::function( "viewerPan", &KICADWEB::ViewerPan );
-    emscripten::function( "viewerZoom", &KICADWEB::ViewerZoom );
-    emscripten::function( "viewerSetViewport", &KICADWEB::ViewerSetViewport );
-    emscripten::function( "viewerCamera", &KICADWEB::ViewerCamera );
-    emscripten::function( "viewerRender", &KICADWEB::ViewerRender );
+    emscripten::function( "viewerBackend", &viewerBackend );
+    emscripten::function( "viewerFree", &viewerFree );
+    emscripten::function( "viewerResize", &viewerResize );
+    emscripten::function( "viewerZoomFit", &viewerZoomFit );
+    emscripten::function( "viewerPan", &viewerPan );
+    emscripten::function( "viewerZoom", &viewerZoom );
+    emscripten::function( "viewerSetViewport", &viewerSetViewport );
+    emscripten::function( "viewerCamera", &viewerCamera );
+    emscripten::function( "viewerRender", &viewerRender );
     emscripten::function( "viewerPixels", &viewerPixels );
-    emscripten::function( "viewerFrameStats", &KICADWEB::ViewerFrameStats );
-    emscripten::function( "viewerLayers", &KICADWEB::ViewerLayers );
-    emscripten::function( "viewerSetLayerVisible", &KICADWEB::ViewerSetLayerVisible );
-    emscripten::function( "viewerPreviewLayer", &KICADWEB::ViewerPreviewLayer );
-    emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
+    emscripten::function( "viewerFrameStats", &viewerFrameStats );
+    emscripten::function( "viewerLayers", &viewerLayers );
+    emscripten::function( "viewerSetLayerVisible", &viewerSetLayerVisible );
+    emscripten::function( "viewerPreviewLayer", &viewerPreviewLayer );
+    emscripten::function( "viewerHitTest", &viewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
-    emscripten::function( "viewerHighlight", &KICADWEB::ViewerHighlight );
-    emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );
+    emscripten::function( "viewerHighlight", &viewerHighlight );
+    emscripten::function( "viewerConfigure", &viewerConfigure );
 
     emscripten::function( "collabApply", &KICADWEB::CollabApply );
     emscripten::function( "collabStateOf", &KICADWEB::CollabStateOf );

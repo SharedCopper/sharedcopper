@@ -13,6 +13,7 @@
 
 #include "schematic.h"
 #include "headless_app.h"
+#include "sch_viewer.h"
 
 #include <advanced_config.h>
 #include <connection_graph.h>
@@ -520,5 +521,7 @@ SCHEMATIC* KICADWEB::GetSchematic( int aHandle )
 
 void KICADWEB::SchFree( int aHandle )
 {
+    // Its viewers hold its items
+    SchViewerFreeAllOf( aHandle );
     g_sessions.erase( aHandle );
 }

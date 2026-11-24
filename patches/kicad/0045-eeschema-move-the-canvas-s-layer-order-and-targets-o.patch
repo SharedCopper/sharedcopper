@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 06:58:22 -0800
+Subject: [PATCH] eeschema: move the canvas's layer order and targets out of
+ the draw panel
+
+SCH_DRAW_PANEL::setDefaultLayerOrder() and setDefaultLayerDeps() work on
+any VIEW but are members of the wx canvas.  Move their bodies to free
+functions in sch_view.cpp, ApplySchGalLayerOrder() and
+ApplySchGalLayerDeps( view, accelerated, retainedScene ), which the
+panel now calls.  No behaviour change.
+
+Lets a headless or offscreen schematic view (the KiCadWeb viewer) set up
+its layers exactly as eeschema's canvas does, as pcb_view_layers.cpp
+does for pcbnew.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_draw_panel.cpp | 42 ++-----------------------------
+ eeschema/sch_view.cpp       | 49 +++++++++++++++++++++++++++++++++++++
+ eeschema/sch_view.h         | 15 ++++++++++++
+ 3 files changed, 66 insertions(+), 40 deletions(-)
+
+diff --git a/eeschema/sch_draw_panel.cpp b/eeschema/sch_draw_panel.cpp
+index f8b6beea505d9c9f5c6fb27e1dc72fcf9ed7ff03..82bc16c2c6b41aefee86c9cc9437830750997419 100644
+--- a/eeschema/sch_draw_panel.cpp
++++ b/eeschema/sch_draw_panel.cpp
+@@ -119,13 +119,7 @@ void SCH_DRAW_PANEL::DisplaySheet( SCH_SCREEN *aScreen )
+ 
+ void SCH_DRAW_PANEL::setDefaultLayerOrder()
+ {
+-    for( int i = 0; (unsigned) i < sizeof( SCH_LAYER_ORDER ) / sizeof( int ); ++i )
+-    {
+-        int layer = SCH_LAYER_ORDER[i];
+-        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
+-
+-        m_view->SetLayerOrder( layer, i );
+-    }
++    ApplySchGalLayerOrder( m_view );
+ }
+ 
+ 
+@@ -154,39 +148,7 @@ bool SCH_DRAW_PANEL::SwitchBackend( GAL_TYPE aGalType )
+ 
+ void SCH_DRAW_PANEL::setDefaultLayerDeps()
+ {
+-    // caching makes no sense for Cairo and other software renderers
+-    auto target = IsAccelerated( m_backend ) ? KIGFX::TARGET_CACHED : KIGFX::TARGET_NONCACHED;
+-
+-    for( int i = 0; i < KIGFX::VIEW::VIEW_MAX_LAYERS; i++ )
+-        m_view->SetLayerTarget( i, target );
+-
+-    m_view->SetLayerTarget( LAYER_SCHEMATIC_ANCHOR, KIGFX::TARGET_NONCACHED );
+-    m_view->SetLayerDisplayOnly( LAYER_SCHEMATIC_ANCHOR );
+-
+-    // A retained scene draws cached bitmaps in their layer's place rather than above everything
+-    m_view->SetLayerTarget( LAYER_DRAW_BITMAPS, ( m_gal && m_gal->HasRetainedScene() ) ? KIGFX::TARGET_CACHED
+-                                                                                      : KIGFX::TARGET_NONCACHED );
+-
+-    // Some draw layers need specific settings
+-    m_view->SetLayerTarget( LAYER_GP_OVERLAY, KIGFX::TARGET_OVERLAY );
+-    m_view->SetLayerDisplayOnly( LAYER_GP_OVERLAY ) ;
+-
+-    m_view->SetLayerTarget( LAYER_SELECT_OVERLAY, KIGFX::TARGET_OVERLAY );
+-    m_view->SetLayerDisplayOnly( LAYER_SELECT_OVERLAY ) ;
+-
+-    m_view->SetLayerTarget( LAYER_DRAWINGSHEET, KIGFX::TARGET_NONCACHED );
+-    m_view->SetLayerDisplayOnly( LAYER_DRAWINGSHEET ) ;
+-
+-    m_view->SetLayerTarget( LAYER_OP_VOLTAGES, KIGFX::TARGET_OVERLAY );
+-    m_view->SetLayerDisplayOnly( LAYER_OP_VOLTAGES );
+-    m_view->SetLayerTarget( LAYER_OP_CURRENTS, KIGFX::TARGET_OVERLAY );
+-    m_view->SetLayerDisplayOnly( LAYER_OP_CURRENTS );
+-
+-    m_view->SetLayerTarget( LAYER_SELECTION_SHADOWS, KIGFX::TARGET_OVERLAY );
+-    m_view->SetLayerDisplayOnly( LAYER_SELECTION_SHADOWS ) ;
+-
+-    m_view->SetLayerDisplayOnly( LAYER_NET_COLOR_HIGHLIGHT );
+-    m_view->SetLayerDisplayOnly( LAYER_DANGLING );
++    ApplySchGalLayerDeps( m_view, IsAccelerated( m_backend ), m_gal && m_gal->HasRetainedScene() );
+ }
+ 
+ 
+diff --git a/eeschema/sch_view.cpp b/eeschema/sch_view.cpp
+index 1e305960930a30851c3fbdd39edb71e90599567c..09502d5e67e38b49c9ee4e2a20b66a78cb40bf24 100644
+--- a/eeschema/sch_view.cpp
++++ b/eeschema/sch_view.cpp
+@@ -321,3 +321,52 @@ void SCH_VIEW::HideDrawingSheet()
+ 
+ 
+ }; // namespace KIGFX
++
++
++void ApplySchGalLayerOrder( KIGFX::VIEW* aView )
++{
++    for( int i = 0; (unsigned) i < sizeof( SCH_LAYER_ORDER ) / sizeof( int ); ++i )
++    {
++        int layer = SCH_LAYER_ORDER[i];
++        wxASSERT( layer < KIGFX::VIEW::VIEW_MAX_LAYERS );
++
++        aView->SetLayerOrder( layer, i );
++    }
++}
++
++
++void ApplySchGalLayerDeps( KIGFX::VIEW* aView, bool aAccelerated, bool aRetainedScene )
++{
++    // caching makes no sense for Cairo and other software renderers
++    auto target = aAccelerated ? KIGFX::TARGET_CACHED : KIGFX::TARGET_NONCACHED;
++
++    for( int i = 0; i < KIGFX::VIEW::VIEW_MAX_LAYERS; i++ )
++        aView->SetLayerTarget( i, target );
++
++    aView->SetLayerTarget( LAYER_SCHEMATIC_ANCHOR, KIGFX::TARGET_NONCACHED );
++    aView->SetLayerDisplayOnly( LAYER_SCHEMATIC_ANCHOR );
++
++    // A retained scene draws cached bitmaps in their layer's place rather than above everything
++    aView->SetLayerTarget( LAYER_DRAW_BITMAPS, aRetainedScene ? KIGFX::TARGET_CACHED : KIGFX::TARGET_NONCACHED );
++
++    // Some draw layers need specific settings
++    aView->SetLayerTarget( LAYER_GP_OVERLAY, KIGFX::TARGET_OVERLAY );
++    aView->SetLayerDisplayOnly( LAYER_GP_OVERLAY ) ;
++
++    aView->SetLayerTarget( LAYER_SELECT_OVERLAY, KIGFX::TARGET_OVERLAY );
++    aView->SetLayerDisplayOnly( LAYER_SELECT_OVERLAY ) ;
++
++    aView->SetLayerTarget( LAYER_DRAWINGSHEET, KIGFX::TARGET_NONCACHED );
++    aView->SetLayerDisplayOnly( LAYER_DRAWINGSHEET ) ;
++
++    aView->SetLayerTarget( LAYER_OP_VOLTAGES, KIGFX::TARGET_OVERLAY );
++    aView->SetLayerDisplayOnly( LAYER_OP_VOLTAGES );
++    aView->SetLayerTarget( LAYER_OP_CURRENTS, KIGFX::TARGET_OVERLAY );
++    aView->SetLayerDisplayOnly( LAYER_OP_CURRENTS );
++
++    aView->SetLayerTarget( LAYER_SELECTION_SHADOWS, KIGFX::TARGET_OVERLAY );
++    aView->SetLayerDisplayOnly( LAYER_SELECTION_SHADOWS ) ;
++
++    aView->SetLayerDisplayOnly( LAYER_NET_COLOR_HIGHLIGHT );
++    aView->SetLayerDisplayOnly( LAYER_DANGLING );
++}
+diff --git a/eeschema/sch_view.h b/eeschema/sch_view.h
+index f89e10130187ead08977b75ca5ae0f3d6d98157f..89ae70a2daf05ffd929dca6875aa9da41a66c126 100644
+--- a/eeschema/sch_view.h
++++ b/eeschema/sch_view.h
+@@ -155,4 +155,19 @@ private:
+ 
+ }; // namespace
+ 
++
++/**
++ * Give @a aView the schematic canvas's layer order (SCH_LAYER_ORDER), as SCH_DRAW_PANEL does.
++ */
++void ApplySchGalLayerOrder( KIGFX::VIEW* aView );
++
++/**
++ * Set the render targets and display-only layers of @a aView as SCH_DRAW_PANEL does for its GAL.
++ *
++ * @param aAccelerated the GAL caches drawing in world coordinates (OpenGL, the RHI); a software
++ *                     canvas (Cairo) draws every layer each frame.
++ * @param aRetainedScene the GAL keeps a retained scene (GAL_MODERN).
++ */
++void ApplySchGalLayerDeps( KIGFX::VIEW* aView, bool aAccelerated, bool aRetainedScene );
++
+ #endif

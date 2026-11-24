@@ -5,12 +5,13 @@
  * (pcbnew/pcb_draw_panel_gal.cpp: DisplayBoard, setDefaultLayerDeps, UpdateColors) and the frame
  * follows EDA_DRAW_PANEL_GAL::DoRePaint, without the wx window. Two GALs:
  *
- * - Cairo: KiCad's CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL (common/gal/cairo/cairo_gal.cpp)
- *   minus wxWindow: it renders into a cairo image surface we own and converts it to RGBA for the canvas.
+ * - Cairo: KiCad's CAIRO_GAL_BASE rendering into a pixel buffer (buffer_gal.h), converted to RGBA for
+ *   the canvas.
  * - GPU: KiCad's GAL_MODERN on WebGPU, presenting straight into the page's canvas (gpu_canvas.h).
  */
 
 #include "viewer.h"
+#include "buffer_gal.h"
 #include "decoupling.h"
 #include "gpu_canvas.h"
 #include "harness.h"
@@ -21,8 +22,6 @@
 #include <connectivity/connectivity_data.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <footprint.h>
-#include <gal/cairo/cairo_compositor.h>
-#include <gal/cairo/cairo_gal.h>
 #include <gal/gal_display_options.h>
 #include <layer_ids.h>
 #include <lset.h>
@@ -66,232 +65,6 @@ double msSince( CLOCK::time_point aStart )
 constexpr double WORLD_UNIT_LENGTH = 1e-9 / 0.0254;
 
 
-/**
- * CAIRO_GAL without the wxWindow: draws into a cairo image surface (main buffer plus the
- * compositor's target buffers, as CAIRO_GAL does) and converts the composited frame to RGBA.
- */
-class CAIRO_BUFFER_GAL : public CAIRO_GAL_BASE
-{
-public:
-    CAIRO_BUFFER_GAL( GAL_DISPLAY_OPTIONS& aOptions, int aWidth, int aHeight ) :
-            CAIRO_GAL_BASE( aOptions )
-    {
-        m_screenSize = VECTOR2I( aWidth, aHeight );
-        allocate();
-    }
-
-    ~CAIRO_BUFFER_GAL() override
-    {
-        deinitSurface();
-        m_compositor.reset();
-    }
-
-    void BeginDrawing() override
-    {
-        initSurface();
-        CAIRO_GAL_BASE::BeginDrawing();
-
-        if( !m_validCompositor )
-            setCompositor();
-
-        m_compositor->SetMainContext( m_context );
-        m_compositor->SetBuffer( m_mainBuffer );
-        m_drawing = true;
-    }
-
-    void EndDrawing() override
-    {
-        CAIRO_GAL_BASE::EndDrawing();
-
-        auto start = CLOCK::now();
-        m_compositor->DrawBuffer( m_mainBuffer );
-        m_compositor->DrawBuffer( m_overlayBuffer );
-        cairo_surface_flush( m_surface );
-        m_compositeMs = msSince( start );
-
-        start = CLOCK::now();
-        toRgba();
-        m_convertMs = msSince( start );
-
-        m_drawing = false;
-        deinitSurface();
-    }
-
-    void ResizeScreen( int aWidth, int aHeight ) override
-    {
-        deinitSurface();
-        CAIRO_GAL_BASE::ResizeScreen( aWidth, aHeight );
-        allocate();
-
-        if( m_validCompositor )
-            m_compositor->Resize( aWidth, aHeight );
-
-        m_validCompositor = false;
-    }
-
-    int BeginGroup() override
-    {
-        initSurface();
-        return CAIRO_GAL_BASE::BeginGroup();
-    }
-
-    void EndGroup() override
-    {
-        CAIRO_GAL_BASE::EndGroup();
-
-        // CAIRO_GAL ends its surface here; inside a frame that would end the frame's context
-        if( !m_drawing )
-            deinitSurface();
-    }
-
-    void SetTarget( RENDER_TARGET aTarget ) override
-    {
-        // No compositor yet: groups are being recached outside a frame
-        if( !m_validCompositor )
-            return;
-
-        if( m_isInitialized )
-            storePath();
-
-        switch( aTarget )
-        {
-        default:
-        case TARGET_CACHED:
-        case TARGET_NONCACHED: m_compositor->SetBuffer( m_mainBuffer ); break;
-        case TARGET_OVERLAY: m_compositor->SetBuffer( m_overlayBuffer ); break;
-        case TARGET_TEMP: m_compositor->SetBuffer( m_tempBuffer ); break;
-        }
-
-        m_currentTarget = aTarget;
-    }
-
-    RENDER_TARGET GetTarget() const override { return m_currentTarget; }
-
-    void ClearTarget( RENDER_TARGET aTarget ) override
-    {
-        unsigned int current = m_compositor->GetBuffer();
-
-        switch( aTarget )
-        {
-        default:
-        case TARGET_CACHED:
-        case TARGET_NONCACHED: m_compositor->SetBuffer( m_mainBuffer ); break;
-        case TARGET_OVERLAY: m_compositor->SetBuffer( m_overlayBuffer ); break;
-        case TARGET_TEMP: m_compositor->SetBuffer( m_tempBuffer ); break;
-        }
-
-        m_compositor->ClearBuffer( COLOR4D::BLACK );
-        m_compositor->SetBuffer( current );
-    }
-
-    void SetAntialiasing( GAL_ANTIALIASING_MODE aMode )
-    {
-        m_options.antialiasing_mode = aMode;
-
-        if( m_validCompositor )
-            m_compositor->SetAntialiasingMode( aMode );
-
-        m_validCompositor = false;
-    }
-
-    const uint8_t* Rgba() const { return m_rgba.data(); }
-    double         CompositeMs() const { return m_compositeMs; }
-    double         ConvertMs() const { return m_convertMs; }
-
-private:
-    void allocate()
-    {
-        m_stride = cairo_format_stride_for_width( GAL_FORMAT, m_screenSize.x );
-        m_pixels.assign( static_cast<size_t>( m_stride ) * m_screenSize.y, 0 );
-        m_rgba.assign( static_cast<size_t>( m_screenSize.x ) * m_screenSize.y * 4, 0 );
-    }
-
-    void initSurface()
-    {
-        if( m_isInitialized )
-            return;
-
-        m_surface = cairo_image_surface_create_for_data( m_pixels.data(), GAL_FORMAT, m_screenSize.x,
-                                                         m_screenSize.y, m_stride );
-        m_context = cairo_create( m_surface );
-        m_currentContext = m_context;
-        m_isInitialized = true;
-    }
-
-    void deinitSurface()
-    {
-        if( !m_isInitialized )
-            return;
-
-        cairo_destroy( m_context );
-        m_context = nullptr;
-        cairo_surface_destroy( m_surface );
-        m_surface = nullptr;
-        m_isInitialized = false;
-    }
-
-    void setCompositor()
-    {
-        m_compositor = std::make_unique<CAIRO_COMPOSITOR>( &m_currentContext );
-        m_compositor->Resize( m_screenSize.x, m_screenSize.y );
-        m_compositor->SetAntialiasingMode( m_options.antialiasing_mode );
-
-        m_mainBuffer = m_compositor->CreateBuffer();
-        m_overlayBuffer = m_compositor->CreateBuffer();
-        m_tempBuffer = m_compositor->CreateBuffer();
-        m_validCompositor = true;
-    }
-
-    /// Cairo ARGB32 is premultiplied, native-endian (B,G,R,A bytes on wasm32 and x86); ImageData
-    /// wants straight R,G,B,A.
-    void toRgba()
-    {
-        const int w = m_screenSize.x;
-        const int h = m_screenSize.y;
-        uint8_t*  dst = m_rgba.data();
-
-        for( int y = 0; y < h; ++y )
-        {
-            const uint8_t* src = m_pixels.data() + static_cast<size_t>( y ) * m_stride;
-
-            for( int x = 0; x < w; ++x, src += 4, dst += 4 )
-            {
-                const uint8_t a = src[3];
-
-                if( a == 255 || a == 0 )
-                {
-                    dst[0] = src[2];
-                    dst[1] = src[1];
-                    dst[2] = src[0];
-                }
-                else
-                {
-                    dst[0] = static_cast<uint8_t>( std::min( 255, src[2] * 255 / a ) );
-                    dst[1] = static_cast<uint8_t>( std::min( 255, src[1] * 255 / a ) );
-                    dst[2] = static_cast<uint8_t>( std::min( 255, src[0] * 255 / a ) );
-                }
-
-                dst[3] = a;
-            }
-        }
-    }
-
-    std::vector<uint8_t>              m_pixels;
-    std::vector<uint8_t>              m_rgba;
-    int                               m_stride = 0;
-    bool                              m_isInitialized = false;
-    bool                              m_drawing = false;
-    bool                              m_validCompositor = false;
-    std::unique_ptr<CAIRO_COMPOSITOR> m_compositor;
-    unsigned int                      m_mainBuffer = 0;
-    unsigned int                      m_overlayBuffer = 0;
-    unsigned int                      m_tempBuffer = 0;
-    RENDER_TARGET                     m_currentTarget = TARGET_NONCACHED;
-    double                            m_compositeMs = 0;
-    double                            m_convertMs = 0;
-};
-
-
 /// The object toggles offered next to the board layers (pcbnew's "Objects" tab, in part), with
 /// their names there (LayerName() does not name all of them).
 const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
@@ -318,7 +91,7 @@ struct VIEWER
 
     // Declared before the view and painter, which use the GAL until they go
     std::unique_ptr<KICADWEB::GPU_CANVAS> gpu;      ///< GAL_MODERN on WebGPU, or
-    std::unique_ptr<CAIRO_BUFFER_GAL>     cairo;    ///< the software canvas
+    std::unique_ptr<KICADWEB::CAIRO_BUFFER_GAL> cairo;    ///< the software canvas
     KIGFX::GAL*                           gal = nullptr;    ///< whichever of the two draws
 
     std::unique_ptr<PCB_PAINTER>        painter;
@@ -857,7 +630,7 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     }
     else
     {
-        v->cairo = std::make_unique<CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->cairo = std::make_unique<KICADWEB::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
         v->gal = v->cairo.get();
     }
 

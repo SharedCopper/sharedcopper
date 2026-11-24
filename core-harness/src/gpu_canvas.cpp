@@ -90,6 +90,9 @@ struct GPU_CANVAS::IMPL
     int                                   width = 0;
     int                                   height = 0;
 
+    /// What the line shader draws (DetermineLinePipelineKind): tracks for boards, wires for schematics
+    RHI_LINE_PIPELINE_KIND                lineKind = RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
+
     // As EDA_DRAW_PANEL_GAL keeps them for the camera fast path and cached frames
     FRAME_DRAW_DESC lastStatic;
     FRAME_DRAW_DESC lastDynamic;
@@ -135,7 +138,7 @@ struct GPU_CANVAS::IMPL
         auto packet = std::make_unique<FRAME_PACKET>();
         packet->drawDesc = lastStatic;
         packet->drawDesc.reuseStaticFBO = false;
-        packet->drawDesc.linePipelineKind = RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
+        packet->drawDesc.linePipelineKind = lineKind;
         applyAntialiasing( packet->drawDesc );
 
         gal->PopulateCameraUBOs( packet->drawDesc );
@@ -169,14 +172,14 @@ struct GPU_CANVAS::IMPL
         auto packet = std::make_unique<FRAME_PACKET>();
 
         packet->drawDesc = gal->GetDrawDesc();
-        packet->drawDesc.linePipelineKind = RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
+        packet->drawDesc.linePipelineKind = lineKind;
         applyAntialiasing( packet->drawDesc );
         gal->PopulateCursorUBO( packet->drawDesc );
 
         packet->staticDrawDesc = gal->GetStaticDrawDesc();
         packet->dynamicDrawDesc = gal->GetDynamicDrawDesc();
-        packet->staticDrawDesc.linePipelineKind = RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
-        packet->dynamicDrawDesc.linePipelineKind = RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
+        packet->staticDrawDesc.linePipelineKind = lineKind;
+        packet->dynamicDrawDesc.linePipelineKind = lineKind;
         packet->staticDrawDesc.supersampleFactor = packet->drawDesc.supersampleFactor;
         packet->dynamicDrawDesc.supersampleFactor = packet->drawDesc.supersampleFactor;
 
@@ -200,7 +203,7 @@ struct GPU_CANVAS::IMPL
 
 
 std::unique_ptr<GPU_CANVAS> GPU_CANVAS::Create( GAL_DISPLAY_OPTIONS& aOptions, int aWidth, int aHeight,
-                                                int aCanvasKey, std::string& aError )
+                                                int aCanvasKey, std::string& aError, bool aSchematic )
 {
     if( aWidth <= 0 || aHeight <= 0 || aCanvasKey <= 0 )
     {
@@ -218,6 +221,7 @@ std::unique_ptr<GPU_CANVAS> GPU_CANVAS::Create( GAL_DISPLAY_OPTIONS& aOptions, i
         return nullptr;
 
     impl.options = &aOptions;
+    impl.lineKind = aSchematic ? RHI_LINE_PIPELINE_KIND::SCH_WIRES : RHI_LINE_PIPELINE_KIND::PCB_TRACKS;
     impl.width = aWidth;
     impl.height = aHeight;
 
@@ -228,7 +232,7 @@ std::unique_ptr<GPU_CANVAS> GPU_CANVAS::Create( GAL_DISPLAY_OPTIONS& aOptions, i
     impl.gal->SetPersistentTargets( true );
 
     // Only the track shader draws the glyphs of the font atlas
-    impl.gal->SetBitmapGlyphs( true );
+    impl.gal->SetBitmapGlyphs( impl.lineKind == RHI_LINE_PIPELINE_KIND::PCB_TRACKS );
     impl.gal->SetDpiScale( 1.0f );
     impl.gal->ResizeScreen( aWidth, aHeight );
 
@@ -398,7 +402,7 @@ struct GPU_CANVAS::IMPL
 };
 
 
-std::unique_ptr<GPU_CANVAS> GPU_CANVAS::Create( GAL_DISPLAY_OPTIONS&, int, int, int, std::string& aError )
+std::unique_ptr<GPU_CANVAS> GPU_CANVAS::Create( GAL_DISPLAY_OPTIONS&, int, int, int, std::string& aError, bool )
 {
     aError = "the GPU canvas needs WebGPU, which only the WebAssembly build has";
     return nullptr;

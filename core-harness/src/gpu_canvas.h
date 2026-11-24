@@ -32,10 +32,12 @@ class GPU_CANVAS
 public:
     /**
      * @param aCanvasKey the canvas's key in Module.kicadWebGpu.canvases.
+     * @param aSchematic draw for a schematic: the wire line pipeline and outline glyphs, as an eeschema
+     *                   frame's canvas (DetermineLinePipelineKind); else a board's tracks and bitmap glyphs.
      * @return nullptr, with the reason in @a aError, when there is no WebGPU device or it cannot draw.
      */
     static std::unique_ptr<GPU_CANVAS> Create( KIGFX::GAL_DISPLAY_OPTIONS& aOptions, int aWidth, int aHeight,
-                                               int aCanvasKey, std::string& aError );
+                                               int aCanvasKey, std::string& aError, bool aSchematic = false );
 
     ~GPU_CANVAS();
 

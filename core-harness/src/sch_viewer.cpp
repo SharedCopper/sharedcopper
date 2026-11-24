@@ -1,0 +1,1228 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb schematic viewer (see sch_viewer.h). The canvas set-up follows eeschema's SCH_DRAW_PANEL
+ * (layer order and targets through KiCad patch 0045), the sheet display SCH_EDIT_FRAME::
+ * DisplayCurrentSheet and the plotter's per-sheet set-up (SCH_PLOTTER::createSVGFiles), the render
+ * settings SCH_EDIT_FRAME::LoadSettings / ApplyProjectFileSettings (and, in print mode, kicad-cli's
+ * EESCHEMA_JOBS_HANDLER::InitRenderSettings), the net highlight SCH_EDITOR_CONTROL::
+ * UpdateNetHighlighting, and hit testing SCH_SELECTION_TOOL::CollectHits / GuessSelectionCandidates
+ * / GetNode (in part: the selection tool itself comes with schematic editing).
+ *
+ * Compiled against eeschema's headers only (as schematic.cpp).
+ * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
+ */
+
+#include "sch_viewer.h"
+#include "buffer_gal.h"
+#include "gpu_canvas.h"
+#include "schematic.h"
+
+#include <connectivity/conn_navigation.h>
+#include <drawing_sheet/ds_proxy_view_item.h>
+#include <eda_shape.h>
+#include <eeschema_settings.h>
+#include <font/font.h>
+#include <font/kicad_font_name.h>
+#include <geometry/shape_compound.h>
+#include <geometry/shape_rect.h>
+#include <pgm_base.h>
+#include <sch_collectors.h>
+#include <sch_field.h>
+#include <sch_junction.h>
+#include <sch_label.h>
+#include <sch_line.h>
+#include <sch_painter.h>
+#include <sch_pin.h>
+#include <sch_screen.h>
+#include <sch_shape.h>
+#include <sch_sheet.h>
+#include <sch_sheet_path.h>
+#include <sch_sheet_pin.h>
+#include <sch_symbol.h>
+#include <sch_table.h>
+#include <sch_text.h>
+#include <sch_view.h>
+#include <schematic.h>
+#include <schematic_settings.h>
+#include <settings/color_settings.h>
+#include <settings/settings_manager.h>
+#include <string_utils.h>
+#include <zoom_defines.h>
+
+#include <wx/filename.h>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <set>
+#include <unordered_set>
+#include <vector>
+
+using namespace KIGFX;
+
+namespace
+{
+using CLOCK = std::chrono::steady_clock;
+
+double msSince( CLOCK::time_point aStart )
+{
+    return std::chrono::duration<double, std::milli>( CLOCK::now() - aStart ).count();
+}
+
+/// The schematic's unit (schIUScale) in nanometres: the API speaks nm, as the board viewer does.
+constexpr double NM_PER_IU = 100.0;
+
+/// SCH_SELECTION_TOOL's hit radius in pixels (HITTEST_THRESHOLD_PIXELS).
+constexpr int HITTEST_THRESHOLD_PIXELS = 5;
+
+/// eeschema's default grid (50 mil), which its hit tests also allow for.
+constexpr int DEFAULT_GRID_IU = 50 * 254;
+
+/// SCH_SELECTION_TOOL's connectedTypes: what eeschema's net highlight picks under the cursor.
+const std::vector<KICAD_T> CONNECTED_TYPES = { SCH_SYMBOL_LOCATE_POWER_T,
+                                               SCH_PIN_T,
+                                               SCH_ITEM_LOCATE_WIRE_T,
+                                               SCH_ITEM_LOCATE_BUS_T,
+                                               SCH_BUS_WIRE_ENTRY_T,
+                                               SCH_BUS_BUS_ENTRY_T,
+                                               SCH_LABEL_T,
+                                               SCH_HIER_LABEL_T,
+                                               SCH_GLOBAL_LABEL_T,
+                                               SCH_SHEET_PIN_T,
+                                               SCH_DIRECTIVE_LABEL_T,
+                                               SCH_JUNCTION_T };
+
+
+struct SCH_VIEWER
+{
+    int                 schHandle = 0;
+    SCHEMATIC*          sch = nullptr;
+    GAL_DISPLAY_OPTIONS options;
+
+    // Declared before the view and painter, which use the GAL until they go
+    std::unique_ptr<KICADWEB::GPU_CANVAS>       gpu;
+    std::unique_ptr<KICADWEB::CAIRO_BUFFER_GAL> cairo;
+    KIGFX::GAL*                                 gal = nullptr;
+
+    std::unique_ptr<SCH_PAINTER> painter;
+    std::unique_ptr<SCH_VIEW>    view;
+
+    SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
+    wxString       highlightNet;   ///< eeschema's highlighted connection
+    std::set<KIID> selected;       ///< symbols drawn as selected (cross-probing)
+
+    bool    printing = false;
+    bool    showSheet = true;
+    COLOR4D background;
+    bool    customBackground = false;
+
+    double updateMs = 0;
+    double drawMs = 0;
+    double totalMs = 0;
+    int    frames = 0;
+
+    bool retained() const { return gpu != nullptr; }
+
+    ~SCH_VIEWER()
+    {
+        // The view's text-variable listener and items belong to the schematic, which outlives us
+        if( view )
+        {
+            view->DetachTextVarTracker();
+            view->Clear();
+        }
+    }
+};
+
+std::map<int, std::unique_ptr<SCH_VIEWER>> g_viewers;
+int                                        g_nextViewer = KICADWEB::SCH_VIEWER_FIRST_HANDLE;
+std::string                                g_lastGpuError;
+
+
+SCH_VIEWER* viewer( int aHandle )
+{
+    auto it = g_viewers.find( aHandle );
+    return it == g_viewers.end() ? nullptr : it->second.get();
+}
+
+
+std::string utf8( const wxString& aText )
+{
+    return aText.ToStdString( wxConvUTF8 );
+}
+
+
+nlohmann::json bboxJson( const BOX2I& aBox )
+{
+    return { aBox.GetX() * NM_PER_IU, aBox.GetY() * NM_PER_IU, aBox.GetWidth() * NM_PER_IU,
+             aBox.GetHeight() * NM_PER_IU };
+}
+
+
+double nmPerPixel( const SCH_VIEWER& aViewer )
+{
+    return NM_PER_IU / ( aViewer.gal->GetScreenDPI() * SCH_WORLD_UNIT * aViewer.view->GetScale() );
+}
+
+
+double screenScaleFor( const SCH_VIEWER& aViewer, double aNmPerPixel )
+{
+    return NM_PER_IU / ( aNmPerPixel * aViewer.gal->GetScreenDPI() * SCH_WORLD_UNIT );
+}
+
+
+/// The render settings as eeschema's frame sets them (SCH_EDIT_FRAME::LoadSettings and
+/// ApplyProjectFileSettings), or as kicad-cli's plot jobs do (InitRenderSettings) in print mode.
+void applyRenderSettings( SCH_VIEWER& aViewer )
+{
+    SCH_RENDER_SETTINGS*      rs = aViewer.painter->GetSettings();
+    const SCHEMATIC_SETTINGS& settings = aViewer.sch->Settings();
+    EESCHEMA_SETTINGS*        cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+
+    rs->LoadColors( ::GetColorSettings( DEFAULT_THEME ) );
+
+    rs->SetDefaultPenWidth( settings.m_DefaultLineWidth );
+    rs->m_LabelSizeRatio = settings.m_LabelSizeRatio;
+    rs->m_TextOffsetRatio = settings.m_TextOffsetRatio;
+    rs->m_PinSymbolSize = settings.m_PinSymbolSize;
+    rs->m_ShowDNPMarkers = settings.m_ShowDNPMarkers;
+    rs->SetDashLengthRatio( settings.m_DashedLineDashRatio );
+    rs->SetGapLengthRatio( settings.m_DashedLineGapRatio );
+
+    rs->m_ShowPinsElectricalType = false;
+    rs->m_ShowPinNumbers = false;
+    rs->SetDefaultFont( cfg ? cfg->m_Appearance.default_font : wxString( KICAD_FONT_NAME ) );
+
+    if( aViewer.printing )
+    {
+        rs->m_ShowHiddenPins = false;
+        rs->m_ShowHiddenFields = false;
+        rs->m_ShowPinAltIcons = false;
+    }
+    else
+    {
+        rs->m_SymbolLineWidth = settings.m_DefaultLineWidth;
+        rs->m_ShowPinAltIcons = cfg && cfg->m_Appearance.show_pin_alt_icons;
+        rs->m_ShowRemappedPinNumbers = cfg && cfg->m_Appearance.show_remapped_pin_numbers;
+    }
+
+    rs->SetIsPrinting( aViewer.printing );
+
+    aViewer.gal->SetGridColor( rs->GetGridColor() );
+    aViewer.gal->SetCursorColor( rs->GetCursorColor() );
+}
+
+
+/// The net highlight on the sheet shown (SCH_EDITOR_CONTROL::UpdateNetHighlighting).
+void applyHighlight( SCH_VIEWER& aViewer )
+{
+    SCH_SCREEN* screen = aViewer.sheet.LastScreen();
+
+    if( !screen )
+        return;
+
+    std::unordered_set<SCH_ITEM*> highlighted;
+
+    if( !aViewer.highlightNet.IsEmpty() )
+    {
+        const SCH_CONNECTIVITY::NAVIGATION_QUERY query( *aViewer.sch );
+        query.CollectNetItems( aViewer.highlightNet, aViewer.sheet, highlighted, true, false );
+    }
+
+    auto set = []( SCH_ITEM* aItem, bool aOn )
+    {
+        if( aItem->IsNetHighlighted() == aOn )
+            return false;
+
+        aItem->SetNetHighlighted( aOn );
+        return true;
+    };
+
+    for( SCH_ITEM* item : screen->Items() )
+    {
+        if( !item )
+            continue;
+
+        bool        redraw = set( item, highlighted.contains( item ) );
+        SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item );
+        bool        powerHighlight = false;
+
+        if( symbol && symbol->IsPower() )
+        {
+            std::vector<SCH_PIN*> pins = symbol->GetPins( &aViewer.sheet );
+            powerHighlight = !pins.empty() && highlighted.contains( pins.front() );
+        }
+
+        item->RunOnChildren(
+                [&]( SCH_ITEM* child )
+                {
+                    bool on = highlighted.contains( child );
+
+                    if( powerHighlight && child->Type() == SCH_FIELD_T )
+                    {
+                        const auto* field = static_cast<SCH_FIELD*>( child );
+                        on = field->IsVisible()
+                             && ( field->GetId() == FIELD_T::REFERENCE || field->GetId() == FIELD_T::VALUE );
+                    }
+
+                    redraw |= set( child, on );
+                },
+                RECURSE_MODE::NO_RECURSE );
+
+        if( redraw )
+            aViewer.view->Update( item, KIGFX::REPAINT );
+    }
+
+    aViewer.view->MarkDirty();
+}
+
+
+/// The selection flags of the symbols in aViewer.selected on the sheet shown.
+void applySelection( SCH_VIEWER& aViewer, bool aOn )
+{
+    SCH_SCREEN* screen = aViewer.sheet.LastScreen();
+
+    if( !screen )
+        return;
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        bool want = aOn && aViewer.selected.contains( item->m_Uuid );
+
+        if( item->IsSelected() == want )
+            continue;
+
+        if( want )
+            item->SetSelected();
+        else
+            item->ClearSelected();
+
+        aViewer.view->Update( item, KIGFX::REPAINT );
+    }
+
+    aViewer.view->MarkDirty();
+}
+
+
+/// Show a sheet as eeschema's frame does (DisplayCurrentSheet) with the plotter's per-sheet set-up.
+void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
+{
+    applySelection( aViewer, false );
+
+    aViewer.sheet = aPath;
+    aViewer.sch->SetCurrentSheet( aPath );
+    aViewer.sch->CurrentSheet().UpdateAllScreenReferences();
+    aViewer.sch->SetSheetNumberAndCount();
+
+    SCH_SCREEN* screen = aPath.LastScreen();
+
+    // Dangling ends can differ between instances (units with different pin positions)
+    screen->TestDanglingEnds();
+
+    aViewer.view->Clear();
+    aViewer.view->DisplaySheet( screen );
+
+    // The title block as eeschema's frame fills it (SCH_VIEW::syncDrawingSheetToCurrentSheet), which
+    // is also what the plotter prints
+    if( DS_PROXY_VIEW_ITEM* ds = aViewer.view->GetDrawingSheet() )
+    {
+        ds->SetPageNumber( TO_UTF8( screen->GetPageNumber() ) );
+        ds->SetSheetCount( screen->GetPageCount() );
+        ds->SetFileName( TO_UTF8( screen->GetFileName() ) );
+        ds->SetIsFirstPage( aPath.GetVirtualPageNumber() == 1 );
+        ds->SetSheetName( TO_UTF8( aPath.Last()->GetName() ) );
+        ds->SetSheetPath( TO_UTF8( aPath.PathHumanReadable() ) );
+
+        wxString variant = aViewer.sch->GetCurrentVariant();
+        ds->SetVariantName( TO_UTF8( variant ) );
+        ds->SetVariantDesc( TO_UTF8( aViewer.sch->GetVariantDescription( variant ) ) );
+    }
+
+    aViewer.view->SetLayerVisible( LAYER_DRAWINGSHEET, aViewer.showSheet );
+
+    // Items of a shared sheet were drawn for another instance: VIEW::Clear() dropped their cached
+    // drawing (KiCad patch 0033), so they are drawn again with this instance's references
+    applyHighlight( aViewer );
+    applySelection( aViewer, true );
+    aViewer.view->MarkDirty();
+}
+
+
+std::optional<SCH_SHEET_PATH> findSheet( SCHEMATIC& aSch, const std::string& aPath )
+{
+    for( const SCH_SHEET_PATH& path : aSch.BuildSheetListSortedByPageNumbers() )
+    {
+        if( utf8( path.Path().AsString() ) == aPath )
+            return path;
+    }
+
+    return std::nullopt;
+}
+
+
+nlohmann::json sheetJson( const SCH_SHEET_PATH& aPath, SCHEMATIC& aSch )
+{
+    SCH_SHEET_PATH parent = aPath;
+
+    if( parent.size() > 0 )
+        parent.pop_back();
+
+    wxString file = aPath.size() > 1 ? aPath.Last()->GetFileName()
+                                     : wxFileName( aSch.RootScreen()->GetFileName() ).GetFullName();
+    int    symbols = 0;
+    double pageW = 0, pageH = 0;
+
+    if( SCH_SCREEN* screen = aPath.LastScreen() )
+    {
+        pageW = screen->GetPageSettings().GetWidthMils();
+        pageH = screen->GetPageSettings().GetHeightMils();
+
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            if( !static_cast<SCH_SYMBOL*>( item )->IsPower() )
+                ++symbols;
+        }
+    }
+
+    return { { "path", utf8( aPath.Path().AsString() ) },
+             { "name", aPath.size() > 1 ? utf8( aPath.Last()->GetName() ) : std::string() },
+             { "file", utf8( file ) },
+             { "page", utf8( aPath.GetPageNumber() ) },
+             { "depth", std::max<int>( 0, (int) aPath.size() - 1 ) },
+             { "parent", aPath.size() > 1 ? utf8( parent.Path().AsString() ) : std::string() },
+             { "symbols", symbols },
+             { "pageMils", { pageW, pageH } } };
+}
+
+
+nlohmann::json symbolJson( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPath )
+{
+    return { { "ref", utf8( aSymbol->GetRef( &aPath, true ) ) },
+             { "reference", utf8( aSymbol->GetRef( &aPath, false ) ) },
+             { "value", utf8( aSymbol->GetValue( &aPath, FOR_GUI ) ) },
+             { "libId", std::string( aSymbol->GetLibId().Format().c_str() ) },
+             { "footprint", utf8( aSymbol->GetFootprintFieldText( &aPath, FOR_GUI ) ) },
+             { "uuid", utf8( aSymbol->m_Uuid.AsString() ) },
+             { "unit", aSymbol->GetUnitSelection( &aPath ) },
+             { "power", aSymbol->IsPower() } };
+}
+
+
+/// The best hit at aPos, as SCH_SELECTION_TOOL::CollectHits and GuessSelectionCandidates pick it for a
+/// click (without the selection filter and disambiguation, which come with the selection tool).
+SCH_ITEM* hitAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
+{
+    SCH_SCREEN* screen = aViewer.sheet.LastScreen();
+
+    if( !screen )
+        return nullptr;
+
+    SCH_COLLECTOR collector;
+    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+    const int     gridThreshold = KiROUND( VECTOR2D( DEFAULT_GRID_IU, DEFAULT_GRID_IU ).EuclideanNorm() / 2.0 );
+    collector.m_Threshold = std::max( pixelThreshold, gridThreshold );
+    collector.Collect( screen, { SCH_LOCATE_ANY_T }, aPos );
+
+    EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+    const bool         pinSelectsSymbol = cfg && cfg->m_Selection.select_pin_selects_symbol;
+
+    if( pinSelectsSymbol )
+    {
+        int count = collector.GetCount();
+
+        for( int i = 0; i < count; ++i )
+        {
+            if( collector[i]->Type() == SCH_PIN_T )
+            {
+                auto* pin = static_cast<SCH_PIN*>( collector[i] );
+
+                if( pin->GetParentSymbol() && !collector.HasItem( pin->GetParentSymbol() ) )
+                    collector.Append( pin->GetParentSymbol() );
+            }
+        }
+    }
+
+    if( collector.GetCount() == 0 )
+        return nullptr;
+
+    if( collector.GetCount() == 1 )
+        return collector[0];
+
+    // Prefer exact hits to sloppy ones
+    std::set<EDA_ITEM*> exact;
+    const int           lineSlop = KiROUND( aViewer.view->ToWorld( 6 ) );
+
+    for( int i = collector.GetCount() - 1; i >= 0; --i )
+    {
+        SCH_ITEM*   item = collector[i];
+        SCH_SHAPE*  shape = dynamic_cast<SCH_SHAPE*>( item );
+        SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item );
+
+        if( item->Type() == SCH_LINE_T
+            || ( shape && ( shape->GetShape() == SHAPE_T::POLY || shape->GetShape() == SHAPE_T::ARC ) ) )
+        {
+            if( item->HitTest( aPos, lineSlop ) )
+                exact.insert( item );
+        }
+        else if( symbol && pinSelectsSymbol )
+        {
+            if( symbol->GetBodyAndPinsBoundingBox().Contains( aPos ) )
+                exact.insert( item );
+        }
+        else if( item->Type() == SCH_TABLE_T )
+        {
+            // Table cells are exact, the table itself is not
+        }
+        else if( item->HitTest( aPos, 0 ) )
+        {
+            exact.insert( item );
+        }
+    }
+
+    std::vector<SCH_ITEM*> candidates;
+
+    for( int i = 0; i < collector.GetCount(); ++i )
+    {
+        if( exact.empty() || exact.size() == (size_t) collector.GetCount() || exact.contains( collector[i] ) )
+            candidates.push_back( collector[i] );
+    }
+
+    // The closest one (all candidates are now exact or all are not)
+    SEG       poss( aPos, aPos );
+    SCH_ITEM* closest = nullptr;
+    int       closestDist = INT_MAX / 4;
+
+    for( SCH_ITEM* item : candidates )
+    {
+        BOX2I bbox = item->GetBoundingBox();
+        int   dist = INT_MAX / 4;
+        bool  dominating = false;
+
+        if( exact.contains( item ) )
+        {
+            if( item->Type() == SCH_PIN_T || item->Type() == SCH_JUNCTION_T )
+                return item;
+
+            if( auto* line = dynamic_cast<SCH_LINE*>( item ) )
+            {
+                dist = line->GetSeg().Distance( aPos );
+            }
+            else if( auto* text = dynamic_cast<EDA_TEXT*>( item ) )
+            {
+                text->GetEffectiveTextShape( false )->Collide( poss, INT_MAX / 4, &dist );
+            }
+            else if( auto* shape = dynamic_cast<EDA_SHAPE*>( item ) )
+            {
+                SHAPE_COMPOUND shapes( shape->MakeEffectiveShapesForHitTesting() );
+                shapes.Collide( poss, INT_MAX / 4, &dist );
+
+                // Filled shapes win hit tests anywhere inside them
+                dominating = shape->IsFilledForHitTesting();
+            }
+            else if( auto* symbol = dynamic_cast<SCH_SYMBOL*>( item ) )
+            {
+                bbox = symbol->GetBodyBoundingBox();
+
+                if( bbox.Contains( aPos ) )
+                    dist = bbox.GetCenter().Distance( aPos );
+                else
+                    SHAPE_RECT( bbox.GetPosition(), bbox.GetWidth(), bbox.GetHeight() ).Collide( poss, closestDist,
+                                                                                                &dist );
+            }
+            else
+            {
+                dist = bbox.GetCenter().Distance( aPos );
+            }
+        }
+        else
+        {
+            SHAPE_RECT( bbox.GetPosition(), bbox.GetWidth(), bbox.GetHeight() )
+                    .Collide( poss, collector.m_Threshold, &dist );
+        }
+
+        if( dominating )
+            continue;
+
+        if( dist == closestDist )
+        {
+            if( item->GetParent() == closest )
+                closest = item;
+        }
+        else if( dist < closestDist )
+        {
+            closestDist = dist;
+            closest = item;
+        }
+    }
+
+    return closest ? closest : candidates.front();
+}
+
+
+/// The connection a net highlight at aPos takes (SCH_SELECTION_TOOL::GetNode and highlightNet).
+wxString netAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
+{
+    SCH_SCREEN* screen = aViewer.sheet.LastScreen();
+
+    if( !screen )
+        return wxEmptyString;
+
+    SCH_COLLECTOR collector;
+    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+    const int     gridThreshold = KiROUND( VECTOR2D( DEFAULT_GRID_IU, DEFAULT_GRID_IU ).EuclideanNorm() );
+    const int     thresholdMax = std::max( pixelThreshold, gridThreshold );
+
+    for( int threshold : { 0, thresholdMax / 4, thresholdMax / 2, thresholdMax } )
+    {
+        collector.m_Threshold = threshold;
+        collector.Collect( screen, CONNECTED_TYPES, aPos );
+
+        if( collector.GetCount() > 0 )
+            break;
+    }
+
+    if( collector.GetCount() == 0 )
+        return wxEmptyString;
+
+    SCH_ITEM*               item = collector[0];
+    SCH_SYMBOL*             symbol = dynamic_cast<SCH_SYMBOL*>( item );
+    std::optional<wxString> name;
+
+    if( item->Type() == SCH_FIELD_T )
+        symbol = dynamic_cast<SCH_SYMBOL*>( item->GetParent() );
+
+    if( symbol && symbol->GetLibSymbolRef() && symbol->GetLibSymbolRef()->IsPower() )
+    {
+        std::vector<SCH_PIN*> pins = symbol->GetPins( &aViewer.sheet );
+
+        if( pins.size() == 1 )
+            name = pins[0]->GetConnectionName( &aViewer.sheet );
+    }
+    else
+    {
+        name = item->GetConnectionName( &aViewer.sheet );
+    }
+
+    return name ? *name : wxString();
+}
+
+
+int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
+{
+    SCHEMATIC* sch = KICADWEB::GetSchematic( aSchHandle );
+
+    if( !sch || aWidth <= 0 || aHeight <= 0 )
+        return 0;
+
+    SCH_SHEET_LIST sheets = sch->BuildSheetListSortedByPageNumbers();
+
+    if( sheets.empty() )
+        return 0;
+
+    auto v = std::make_unique<SCH_VIEWER>();
+    v->schHandle = aSchHandle;
+    v->sch = sch;
+    v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
+
+    if( aCanvasKey > 0 )
+    {
+        g_lastGpuError.clear();
+        v->gpu = KICADWEB::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError, true );
+
+        if( !v->gpu )
+            return 0;
+
+        v->gal = v->gpu->Gal();
+    }
+    else
+    {
+        v->cairo = std::make_unique<KICADWEB::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->gal = v->cairo.get();
+    }
+
+    // Items belong to one view at a time
+    KICADWEB::SchViewerFreeAllOf( aSchHandle );
+
+    // SCH_DRAW_PANEL's constructor and SwitchBackend, without the wx canvas
+    v->view = std::make_unique<SCH_VIEW>( nullptr );
+    v->view->SetGAL( v->gal );
+    v->gal->SetWorldUnitLength( SCH_WORLD_UNIT );
+    v->gal->SetGridVisibility( false );
+
+    v->painter = std::make_unique<SCH_PAINTER>( v->gal );
+    v->painter->SetSchematic( sch );
+    v->view->SetPainter( v->painter.get() );
+    v->view->SetScaleLimits( ZOOM_MAX_LIMIT_EESCHEMA, ZOOM_MIN_LIMIT_EESCHEMA );
+    v->view->SetMirror( false, false );
+
+    ApplySchGalLayerOrder( v->view.get() );
+    ApplySchGalLayerDeps( v->view.get(), v->retained(), v->retained() );
+    v->view->UpdateAllLayersOrder();
+
+    applyRenderSettings( *v );
+
+    // As kicad-cli's plot jobs after setting the default font: text extents cached at load used
+    // another font
+    SCH_SCREENS screens( sch->Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        for( SCH_ITEM* item : screen->Items() )
+            item->ClearCaches();
+
+        for( const auto& [name, libSymbol] : screen->GetLibSymbols() )
+            libSymbol->ClearCaches();
+    }
+
+    int handle = g_nextViewer++;
+    SCH_VIEWER& ref = *v;
+    g_viewers[handle] = std::move( v );
+
+    displaySheet( ref, sheets[0] );
+    KICADWEB::SchViewerZoomFit( handle );
+    return handle;
+}
+
+} // namespace
+
+
+int KICADWEB::SchViewerCreate( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
+{
+    return createViewer( aSchHandle, aWidth, aHeight, aCanvasKey );
+}
+
+
+std::string KICADWEB::SchViewerGpuError()
+{
+    return g_lastGpuError;
+}
+
+
+std::string KICADWEB::SchViewerBackend( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "";
+
+    if( !v->gpu )
+        return "cairo";
+
+    return v->gpu->IsLost() ? "webgpu-lost" : "webgpu";
+}
+
+
+void KICADWEB::SchViewerFree( int aViewer )
+{
+    g_viewers.erase( aViewer );
+}
+
+
+void KICADWEB::SchViewerFreeAllOf( int aSchHandle )
+{
+    std::erase_if( g_viewers, [&]( const auto& kv ) { return kv.second->schHandle == aSchHandle; } );
+}
+
+
+void KICADWEB::SchViewerResize( int aViewer, int aWidth, int aHeight )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || aWidth <= 0 || aHeight <= 0 )
+        return;
+
+    VECTOR2D center = v->view->GetCenter();
+
+    if( v->gpu )
+        v->gpu->Resize( aWidth, aHeight );
+    else
+        v->gal->ResizeScreen( aWidth, aHeight );
+
+    v->view->SetCenter( center );
+    v->view->MarkDirty();
+
+    if( v->gpu )
+        v->view->MarkGeometryDirty();
+}
+
+
+void KICADWEB::SchViewerZoomFit( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    // eeschema's Zoom to Fit: the page (SCH_EDIT_FRAME::GetDocumentExtents), and anything drawn
+    // outside it
+    SCH_SCREEN* screen = v->sheet.LastScreen();
+    const PAGE_INFO& page = screen->GetPageSettings();
+    BOX2I bbox( VECTOR2I( 0, 0 ), VECTOR2I( page.GetWidthIU( schIUScale.IU_PER_MILS ),
+                                            page.GetHeightIU( schIUScale.IU_PER_MILS ) ) );
+
+    for( SCH_ITEM* item : screen->Items() )
+        bbox.Merge( item->GetBoundingBox() );
+
+    VECTOR2I screenSize = v->gal->GetScreenPixelSize();
+    double   pxPerIu = 0.95 * std::min( screenSize.x / (double) bbox.GetWidth(),
+                                        screenSize.y / (double) bbox.GetHeight() );
+
+    v->view->SetScale( screenScaleFor( *v, NM_PER_IU / pxPerIu ) );
+    v->view->SetCenter( VECTOR2D( bbox.Centre() ) );
+}
+
+
+void KICADWEB::SchViewerPan( int aViewer, double aDx, double aDy )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    VECTOR2D delta = v->view->ToWorld( VECTOR2D( aDx, aDy ), false );
+    v->view->SetCenter( v->view->GetCenter() - delta );
+}
+
+
+void KICADWEB::SchViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || !( aFactor > 0 ) )
+        return;
+
+    VECTOR2D anchor = v->view->ToWorld( VECTOR2D( aSx, aSy ) );
+    v->view->SetScale( v->view->GetScale() * aFactor, anchor );
+}
+
+
+void KICADWEB::SchViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || !( aNmPerPixel > 0 ) )
+        return;
+
+    VECTOR2I screen = v->gal->GetScreenPixelSize();
+    v->view->SetScale( screenScaleFor( *v, aNmPerPixel ) );
+    v->view->SetCenter( VECTOR2D( ( aX0 + screen.x * aNmPerPixel / 2.0 ) / NM_PER_IU,
+                                  ( aY0 + screen.y * aNmPerPixel / 2.0 ) / NM_PER_IU ) );
+}
+
+
+std::string KICADWEB::SchViewerCamera( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    nlohmann::json j;
+    j["centerX"] = v->view->GetCenter().x * NM_PER_IU;
+    j["centerY"] = v->view->GetCenter().y * NM_PER_IU;
+    j["scale"] = v->view->GetScale();
+    j["nmPerPixel"] = nmPerPixel( *v );
+    j["width"] = v->gal->GetScreenPixelSize().x;
+    j["height"] = v->gal->GetScreenPixelSize().y;
+    return j.dump();
+}
+
+
+bool KICADWEB::SchViewerRender( int aViewer, bool aForce )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return false;
+
+    if( !aForce && !v->view->IsDirty() && !v->view->HasPendingItemUpdates() )
+        return false;
+
+    SCH_RENDER_SETTINGS* settings = v->painter->GetSettings();
+    const COLOR4D        background = v->customBackground ? v->background : settings->GetBackgroundColor();
+
+    if( v->gpu )
+    {
+        auto start = CLOCK::now();
+        bool drew = v->gpu->Render( *v->view, background, settings->GetGridColor(), settings->GetCursorColor(),
+                                    aForce );
+
+        if( drew )
+        {
+            v->updateMs = v->gpu->UpdateMs();
+            v->drawMs = v->gpu->DrawMs();
+            v->totalMs = msSince( start );
+            v->frames++;
+        }
+
+        return drew;
+    }
+
+    auto start = CLOCK::now();
+
+    if( v->view->HasPendingItemUpdates() )
+        v->view->UpdateItems();
+
+    v->updateMs = msSince( start );
+
+    v->gal->SetClearColor( background );
+    v->gal->SetGridColor( settings->GetGridColor() );
+    v->gal->SetCursorColor( settings->GetCursorColor() );
+
+    // Cairo composites every target into one surface, so any change redraws the whole frame
+    v->view->MarkDirty();
+
+    auto drawStart = CLOCK::now();
+    {
+        GAL_DRAWING_CONTEXT ctx( v->gal );
+        v->view->ClearTargets();
+        v->view->Redraw();
+    }
+    v->drawMs = msSince( drawStart ) - v->cairo->CompositeMs() - v->cairo->ConvertMs();
+    v->totalMs = msSince( start );
+    v->frames++;
+    return true;
+}
+
+
+const uint8_t* KICADWEB::SchViewerPixels( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+    return v && v->cairo ? v->cairo->Rgba() : nullptr;
+}
+
+
+std::string KICADWEB::SchViewerFrameStats( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    nlohmann::json j;
+    j["total"] = v->totalMs;
+    j["update"] = v->updateMs;
+    j["draw"] = v->drawMs;
+    j["frames"] = v->frames;
+
+    if( v->gpu )
+    {
+        j["backend"] = "webgpu";
+        j["composite"] = 0;
+        j["convert"] = 0;
+        j["submit"] = v->gpu->SubmitMs();
+        j["cameraOnly"] = v->gpu->LastWasCameraOnly();
+    }
+    else
+    {
+        j["backend"] = "cairo";
+        j["composite"] = v->cairo->CompositeMs();
+        j["convert"] = v->cairo->ConvertMs();
+    }
+
+    return j.dump();
+}
+
+
+std::string KICADWEB::SchSheets( int aSchHandle )
+{
+    SCHEMATIC* sch = GetSchematic( aSchHandle );
+
+    if( !sch )
+        return "[]";
+
+    nlohmann::json out = nlohmann::json::array();
+
+    for( const SCH_SHEET_PATH& path : sch->BuildSheetListSortedByPageNumbers() )
+        out.push_back( sheetJson( path, *sch ) );
+
+    return out.dump();
+}
+
+
+bool KICADWEB::SchViewerShowSheet( int aViewer, const std::string& aPath )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return false;
+
+    std::optional<SCH_SHEET_PATH> path = findSheet( *v->sch, aPath );
+
+    if( !path )
+        return false;
+
+    v->selected.clear();
+    displaySheet( *v, *path );
+    SchViewerZoomFit( aViewer );
+    return true;
+}
+
+
+std::string KICADWEB::SchViewerSheet( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    return sheetJson( v->sheet, *v->sch ).dump();
+}
+
+
+std::string KICADWEB::SchViewerHitTest( int aViewer, double aSx, double aSy )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return "null";
+
+    VECTOR2D world = v->view->ToWorld( VECTOR2D( aSx, aSy ) );
+    VECTOR2I pos( KiROUND( world.x ), KiROUND( world.y ) );
+    SCH_ITEM* item = hitAt( *v, pos );
+    wxString  net = netAt( *v, pos );
+
+    if( !item )
+    {
+        if( net.IsEmpty() )
+            return "null";
+
+        return nlohmann::json( { { "type", "" }, { "net", utf8( net ) } } ).dump();
+    }
+
+    const SCH_SHEET_PATH& sheet = v->sheet;
+    nlohmann::json        j;
+    j["type"] = utf8( item->GetFriendlyName() );
+    j["uuid"] = utf8( item->m_Uuid.AsString() );
+    j["bbox"] = bboxJson( item->GetBoundingBox() );
+    j["net"] = utf8( net );
+
+    SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item );
+
+    if( item->Type() == SCH_PIN_T || item->Type() == SCH_FIELD_T )
+        symbol = dynamic_cast<SCH_SYMBOL*>( item->GetParentSymbol() );
+
+    if( symbol )
+        j["symbol"] = symbolJson( symbol, sheet );
+
+    if( auto* pin = dynamic_cast<SCH_PIN*>( item ) )
+    {
+        j["pin"] = { { "number", utf8( pin->GetShownNumber() ) },
+                     { "name", utf8( pin->GetShownName() ) },
+                     { "type", utf8( pin->GetElectricalTypeName() ) } };
+
+        if( std::optional<wxString> pinNet = pin->GetConnectionName( &sheet ) )
+            j["net"] = utf8( *pinNet );
+    }
+    else if( auto* field = dynamic_cast<SCH_FIELD*>( item ) )
+    {
+        j["field"] = { { "name", utf8( field->GetName() ) },
+                       { "text", utf8( field->GetShownText( &sheet, FOR_GUI ) ) } };
+    }
+    else if( auto* sheetItem = dynamic_cast<SCH_SHEET*>( item ) )
+    {
+        SCH_SHEET_PATH child = sheet;
+        child.push_back( sheetItem );
+        j["sheet"] = { { "path", utf8( child.Path().AsString() ) },
+                       { "name", utf8( sheetItem->GetName() ) },
+                       { "file", utf8( sheetItem->GetFileName() ) } };
+    }
+    else if( auto* text = dynamic_cast<SCH_TEXT*>( item ) )
+    {
+        j["text"] = utf8( text->GetShownText( &sheet, FOR_GUI ) );
+    }
+
+    return j.dump();
+}
+
+
+void KICADWEB::SchViewerHighlightNet( int aViewer, const std::string& aNet )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    v->highlightNet = wxString::FromUTF8( aNet );
+    applyHighlight( *v );
+}
+
+
+std::string KICADWEB::SchViewerHighlight( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+    return nlohmann::json( { { "net", v ? utf8( v->highlightNet ) : std::string() } } ).dump();
+}
+
+
+void KICADWEB::SchViewerSelect( int aViewer, const std::string& aUuidsJson )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    nlohmann::json j = nlohmann::json::parse( aUuidsJson, nullptr, false );
+    applySelection( *v, false );
+    v->selected.clear();
+
+    if( j.is_array() )
+    {
+        for( const nlohmann::json& id : j )
+        {
+            if( id.is_string() )
+                v->selected.insert( KIID( wxString::FromUTF8( id.get<std::string>() ) ) );
+        }
+    }
+
+    applySelection( *v, true );
+}
+
+
+std::string KICADWEB::SchFindSymbols( int aSchHandle, const std::string& aRefsJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSchHandle );
+
+    if( !sch )
+        return "[]";
+
+    nlohmann::json        refsJson = nlohmann::json::parse( aRefsJson, nullptr, false );
+    std::set<std::string> refs;
+
+    if( refsJson.is_array() )
+    {
+        for( const nlohmann::json& r : refsJson )
+        {
+            if( r.is_string() )
+                refs.insert( r.get<std::string>() );
+        }
+    }
+
+    nlohmann::json out = nlohmann::json::array();
+
+    for( const SCH_SHEET_PATH& path : sch->BuildSheetListSortedByPageNumbers() )
+    {
+        std::vector<SCH_SYMBOL*> found;
+
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            auto* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            if( refs.contains( utf8( symbol->GetRef( &path, false ) ) ) )
+                found.push_back( symbol );
+        }
+
+        // Stable order within a sheet (the item tree's order depends on its history)
+        std::sort( found.begin(), found.end(),
+                   [&]( SCH_SYMBOL* a, SCH_SYMBOL* b )
+                   {
+                       int ua = a->GetUnitSelection( &path ), ub = b->GetUnitSelection( &path );
+                       return ua != ub ? ua < ub : a->m_Uuid < b->m_Uuid;
+                   } );
+
+        for( SCH_SYMBOL* symbol : found )
+        {
+            out.push_back( { { "ref", utf8( symbol->GetRef( &path, false ) ) },
+                             { "uuid", utf8( symbol->m_Uuid.AsString() ) },
+                             { "path", utf8( path.Path().AsString() ) },
+                             { "unit", symbol->GetUnitSelection( &path ) },
+                             { "bbox", bboxJson( symbol->GetBodyAndPinsBoundingBox() ) } } );
+        }
+    }
+
+    return out.dump();
+}
+
+
+std::string KICADWEB::SchNetSheets( int aSchHandle, const std::string& aNet )
+{
+    SCHEMATIC* sch = GetSchematic( aSchHandle );
+    nlohmann::json out = { { "net", aNet }, { "sheets", nlohmann::json::array() } };
+
+    if( !sch || aNet.empty() )
+        return out.dump();
+
+    const SCH_CONNECTIVITY::NAVIGATION_QUERY query( *sch );
+    std::set<KIID_PATH>                      paths = query.NetSheets( wxString::FromUTF8( aNet ) );
+
+    // In hierarchy order
+    for( const SCH_SHEET_PATH& path : sch->BuildSheetListSortedByPageNumbers() )
+    {
+        if( paths.contains( path.Path() ) )
+            out["sheets"].push_back( utf8( path.Path().AsString() ) );
+    }
+
+    return out.dump();
+}
+
+
+void KICADWEB::SchViewerConfigure( int aViewer, const std::string& aJson )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return;
+
+    nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+
+    if( !j.is_object() )
+        return;
+
+    if( j.contains( "background" ) && j["background"].is_string() )
+    {
+        unsigned r = 0, g = 0, b = 0;
+
+        if( std::sscanf( j["background"].get<std::string>().c_str(), "#%02x%02x%02x", &r, &g, &b ) == 3 )
+        {
+            v->background = COLOR4D( r / 255.0, g / 255.0, b / 255.0, 1.0 );
+            v->customBackground = true;
+        }
+    }
+
+    if( j.contains( "antialias" ) && j["antialias"].is_string() )
+    {
+        std::string           aa = j["antialias"].get<std::string>();
+        GAL_ANTIALIASING_MODE mode = aa == "none"   ? GAL_ANTIALIASING_MODE::AA_NONE
+                                     : aa == "good" ? GAL_ANTIALIASING_MODE::AA_HIGHQUALITY
+                                                    : GAL_ANTIALIASING_MODE::AA_FAST;
+
+        if( v->cairo )
+            v->cairo->SetAntialiasing( mode );
+        else
+            v->options.antialiasing_mode = mode;
+    }
+
+    bool redisplay = false;
+
+    if( j.contains( "print" ) && j["print"].is_boolean() && j["print"].get<bool>() != v->printing )
+    {
+        v->printing = j["print"].get<bool>();
+        applyRenderSettings( *v );
+        redisplay = true;
+    }
+
+    if( j.contains( "drawingSheet" ) && j["drawingSheet"].is_boolean() )
+    {
+        v->showSheet = j["drawingSheet"].get<bool>();
+        v->view->SetLayerVisible( LAYER_DRAWINGSHEET, v->showSheet );
+    }
+
+    // What items draw changed (print mode): draw them again, keeping the camera
+    if( redisplay )
+    {
+        VECTOR2D center = v->view->GetCenter();
+        double   scale = v->view->GetScale();
+        displaySheet( *v, v->sheet );
+        v->view->SetScale( scale );
+        v->view->SetCenter( center );
+    }
+
+    v->view->MarkDirty();
+}
