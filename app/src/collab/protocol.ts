@@ -53,7 +53,9 @@ export interface Peer {
 }
 
 export interface PresenceState {
-  /** Pointer position on the board, nm. */
+  /** A schematic: the sheet (KIID path) the rest is on. */
+  sheet?: string;
+  /** Pointer position on the board (or the sheet), nm. */
   cursor?: { x: number; y: number } | null;
   /** Selected top-level items, and their bounding boxes [x, y, w, h] in nm. */
   selection?: string[];

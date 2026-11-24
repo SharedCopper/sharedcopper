@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 14:17:10 -0800
+Subject: [PATCH] sch_move_tool: walk the drag's item sets in KIID order
+
+The move tool kept the items a drag works through (the connectable
+candidates at each dragged point, the new bend lines, the sheet pins and
+labels with special-cased movement, sheet pin groups, dangling lines to
+trim) in sets and maps ordered by address. Which wires a drag stretches,
+breaks or adds, and the order the results reach the commit, then depended
+on where the allocator had put each item: the same drag on the same
+schematic could give different wires from run to run and between
+platforms.
+
+Order them by KIID (CompareByUuid), as pcbnew does for its item sets.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_move_tool.cpp |  6 +++---
+ eeschema/tools/sch_move_tool.h   | 10 ++++++----
+ 2 files changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/eeschema/tools/sch_move_tool.cpp b/eeschema/tools/sch_move_tool.cpp
+index dc22b270f39829c0141e422ef511a365700d95e3..1d889d1c2e3850e6af8ec61d186f0d0b787f0fd4 100644
+--- a/eeschema/tools/sch_move_tool.cpp
++++ b/eeschema/tools/sch_move_tool.cpp
+@@ -1903,7 +1903,7 @@ void SCH_MOVE_TOOL::spreadMovingSheetPinGroups( const SCH_SELECTION& aSelection
+ {
+     // Slide pins dragged together by one distance along the border, so they keep their spacing
+     // and wrap around corners instead of collapsing onto a shared point on a perpendicular edge.
+-    std::map<SCH_SHEET*, std::vector<SCH_SHEET_PIN*>> groups;
++    std::map<SCH_SHEET*, std::vector<SCH_SHEET_PIN*>, CompareByUuid> groups;
+ 
+     for( EDA_ITEM* item : aSelection )
+     {
+@@ -2408,7 +2408,7 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
+     // Need a local cleanup first to ensure we remove unneeded junctions
+     toolSchematic().CleanUp( aCommit, toolScreen() );
+ 
+-    std::set<SCH_ITEM*> danglers;
++    std::set<SCH_ITEM*, CompareByUuid> danglers;
+ 
+     std::function<void( SCH_ITEM* )> changeHandler =
+             [&]( SCH_ITEM* aChangedItem ) -> void
+@@ -2593,7 +2593,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
+                                            EDA_ITEMS& aList )
+ {
+     EE_RTREE&              items = toolScreen()->Items();
+-    std::set<SCH_ITEM*>    connectableCandidates;
++    std::set<SCH_ITEM*, CompareByUuid> connectableCandidates;
+     std::vector<SCH_ITEM*> itemsConnectable;
+     bool                   ptHasUnselectedJunction = false;
+ 
+diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
+index b6fedfa5412860c2c7a72d907362d4a8a982b900..cea47c57e60cf0e3da2da72335314dfcd7ff0159 100644
+--- a/eeschema/tools/sch_move_tool.h
++++ b/eeschema/tools/sch_move_tool.h
+@@ -25,6 +25,8 @@
+ #include <sch_base_frame.h>
+ #include <sch_item.h>
+ #include <tools/ee_grid_helper.h>
++#include <map>
++#include <set>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -214,7 +216,7 @@ private:
+     std::map<SCH_LINE*, EDA_ITEMS>      m_lineConnectionCache;
+ 
+     /// Lines added at bend points dynamically during the move
+-    std::unordered_set<SCH_LINE*>       m_newDragLines;
++    std::set<SCH_LINE*, CompareByUuid>  m_newDragLines;
+ 
+     /// Lines changed by drag algorithm that weren't selected
+     std::unordered_set<SCH_LINE*>       m_changedDragLines;
+@@ -240,14 +242,14 @@ private:
+ 
+     // A map of labels to scaling factors.  Used to scale the movement vector for labels that
+     // are attached to wires which have only one end moving.
+-    std::map<SCH_LABEL_BASE*, SPECIAL_CASE_LABEL_INFO> m_specialCaseLabels;
++    std::map<SCH_LABEL_BASE*, SPECIAL_CASE_LABEL_INFO, CompareByUuid> m_specialCaseLabels;
+ 
+     // A map of sheet pins to the line-endings (true == start) they're connected to.  Sheet
+     // pins are constrained in their movement so their attached lines must be too.
+-    std::map<SCH_SHEET_PIN*, std::pair<SCH_LINE*, bool>> m_specialCaseSheetPins;
++    std::map<SCH_SHEET_PIN*, std::pair<SCH_LINE*, bool>, CompareByUuid> m_specialCaseSheetPins;
+ 
+     // Each dragged sheet pin's distance along its sheet border at drag start.
+-    std::map<SCH_SHEET_PIN*, long long> m_sheetPinDragArc;
++    std::map<SCH_SHEET_PIN*, long long, CompareByUuid> m_sheetPinDragArc;
+ 
+     /// A host's move in progress (HostBegin() .. HostEnd() / HostCancel())
+     struct HOST_MOVE

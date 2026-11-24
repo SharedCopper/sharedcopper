@@ -7,6 +7,7 @@
 // frame lands.
 
 import type { BoardView } from "../view";
+import type { PresenceState } from "./protocol";
 import type { CollabSession } from "./session";
 
 export class Overlay {
@@ -18,10 +19,14 @@ export class Overlay {
   /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
   readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
 
-  constructor(host: HTMLElement, view: BoardView, session: CollabSession) {
+  /** Which peers' presence to draw (a schematic: only those on the sheet shown). */
+  private readonly shows: (p: PresenceState) => boolean;
+
+  constructor(host: HTMLElement, view: BoardView, session: CollabSession, shows: (p: PresenceState) => boolean = () => true) {
     this.host = host;
     this.view = view;
     this.session = session;
+    this.shows = shows;
     this.canvas = document.createElement("canvas");
     this.canvas.className = "overlay-canvas";
     host.append(this.canvas);
@@ -79,6 +84,7 @@ export class Overlay {
 
     for (const peer of this.session.peers.values()) {
       const pr = peer.presence;
+      if (!this.shows(pr)) continue;
       ctx.strokeStyle = peer.color;
       ctx.fillStyle = peer.color;
 

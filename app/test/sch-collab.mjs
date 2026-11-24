@@ -15,6 +15,16 @@
 //   C9  the project zip download has the sheet files as the server holds them, equal to every page's
 //   C10 the project downloaded for KiCad 10.0 (KiCad's own schematic export): written to <out>/kicad10/
 //       for scripts/compare/sch-v10-check.sh (a real KiCad 10.0.8 loads, re-saves and checks it)
+// Then eeschema's tools by mouse and keyboard on Alice's canvas (Schematic view), Bob converging:
+//   T1  a click on a symbol selects it (eeschema's selection tool); Esc clears
+//   T2  a left drag of the selected symbol is eeschema's Drag: the wires attached to it follow
+//   T3  a left drag from empty space draws a selection box; what is inside is selected
+//   T4  R rotates the selection, X mirrors it, Delete deletes it; Ctrl+Z undoes, Ctrl+Y redoes
+//   T5  M starts a move that follows the pointer; a click drops it
+//   T6  a long press where items overlap opens the clarification menu; a number key picks
+//   T7  the files converged byte-identically after all of it (server, Alice, Bob)
+//   T8  the selection filter: with "Symbols" off a click on a symbol takes nothing and flashes the box
+//   T9  phone width (390 px): a tap on a symbol selects it
 //
 //   node sch-collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8774]
@@ -79,7 +89,7 @@ const result = { renderer, steps: [] };
 const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
 result.browser = `chromium ${browser.version()}`;
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = !!s.ok; // a check that came out undefined or null fails
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 2000)}`);
 };
@@ -252,6 +262,247 @@ try {
     await writeFile(join(out, "final-sheets.json"), JSON.stringify(srv, null, 1));
     step({ name: "C9 zip download = server = every page", ok: res.ok && same(zipped, srv.files) && same(a, srv.files) && same(b, srv.files), seq: srv.seq });
   }
+  // ---- T1..T7 eeschema's tools by mouse and keyboard
+  await alice.page.evaluate(() => window.kicadweb.project.setMode("sch"));
+  await bob.page.evaluate(() => window.kicadweb.project.setMode("sch"));
+  await alice.page.waitForTimeout(500);
+  const rootFile = "complex_hierarchy.kicad_sch";
+  const sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.sheets());
+  await alice.page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+  // The whole sheet (the C steps' hooks zoom in on what they edit)
+  await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+  await alice.page.waitForTimeout(400);
+  const sel = () => alice.page.evaluate(() => window.kicadweb.project.tools.selection);
+  const client = (x, y) => alice.page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+  const centre = (it) => ({ x: it.bbox[0] + it.bbox[2] / 2, y: it.bbox[1] + it.bbox[3] / 2 });
+  // Symbols a click at their box's centre lands on (a box includes the fields, whose centre can be
+  // empty paper), checked with the page's hit test at the zoom shown
+  const fresh = async (file) => {
+    const symbols = (await items(alice, file)).filter((i) => i.class === "SCH_SYMBOL");
+    const hit = await alice.page.evaluate(async (list) => {
+      const pr = window.kicadweb.project;
+      const out = [];
+      for (const it of list) {
+        const p = pr.pane.view.worldToCss(it.bbox[0] + it.bbox[2] / 2, it.bbox[1] + it.bbox[3] / 2);
+        const h = p ? await pr.pane.hitTest(p) : null;
+        if (h?.symbol?.uuid === it.kiid) out.push(it.kiid);
+      }
+      return out;
+    }, symbols);
+    return symbols.filter((s) => hit.includes(s.kiid));
+  };
+  const settle = () => converge([alice, bob], "T");
+
+  // T1 click selects
+  let target = (await fresh(shared))[2];
+  {
+    const c = await client(centre(target).x, centre(target).y);
+    await alice.page.mouse.click(c.x, c.y);
+    await alice.page.waitForTimeout(500);
+    const s1 = await sel();
+    await alice.page.keyboard.press("Escape");
+    await alice.page.waitForTimeout(300);
+    const s2 = await sel();
+    step({ name: "T1 a click selects a symbol; Esc clears", ok: s1.includes(target.kiid) && s2.length === 0, s1, s2 });
+  }
+
+  // T2 drag of the selection: eeschema's Drag, wires follow
+  {
+    const c = await client(centre(target).x, centre(target).y);
+    await alice.page.mouse.click(c.x, c.y);
+    await alice.page.waitForTimeout(300);
+    const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+    const before = (await serverSheets()).seq;
+    await alice.page.mouse.move(c.x, c.y);
+    await alice.page.mouse.down();
+    for (let i = 1; i <= 8; i++) await alice.page.mouse.move(c.x + (i * 5080000 * k) / 8, c.y, { steps: 1 });
+    await alice.page.mouse.up();
+    const r = await settle();
+    const ops = await alice.page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => o.type));
+    const after = (await items(alice, shared)).find((i) => i.kiid === target.kiid);
+    step({
+      name: "T2 dragging the selected symbol drags it, the wires follow",
+      ok: r.converged && r.seq > before && after && after.x !== target.x && ops.includes("SCH_SYMBOL") && ops.includes("SCH_LINE"),
+      ops, moved: after ? after.x - target.x : null, ...r,
+    });
+    await alice.page.keyboard.press("Escape");
+  }
+
+  // T3 box selection
+  {
+    const all = await items(alice, shared);
+    const xs = all.map((i) => i.bbox[0]), ys = all.map((i) => i.bbox[1]);
+    const xe = all.map((i) => i.bbox[0] + i.bbox[2]), ye = all.map((i) => i.bbox[1] + i.bbox[3]);
+    const x0 = Math.min(...xs) - 2540000, y0 = Math.min(...ys) - 2540000;
+    const x1 = Math.max(...xe) + 2540000, y1 = Math.max(...ye) + 2540000;
+    const a = await client(x0, y0), b = await client(x1, y1);
+    await alice.page.mouse.move(a.x, a.y);
+    await alice.page.mouse.down();
+    for (let i = 1; i <= 6; i++) await alice.page.mouse.move(a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6);
+    await alice.page.mouse.up();
+    await alice.page.waitForTimeout(600);
+    const s = await sel();
+    step({ name: "T3 a box from empty space selects what is inside", ok: s.length >= all.length / 2, selected: s.length, items: all.length });
+    await alice.page.keyboard.press("Escape");
+    await alice.page.waitForTimeout(300);
+  }
+
+  // T4 R, X, Delete, Ctrl+Z, Ctrl+Y
+  {
+    target = (await fresh(shared))[3];
+    const c = await client(centre(target).x, centre(target).y);
+    await alice.page.mouse.click(c.x, c.y);
+    await alice.page.waitForTimeout(300);
+    const seq0 = (await serverSheets()).seq;
+    await alice.page.keyboard.press("r");
+    let r = await settle();
+    const rotated = r.seq === seq0 + 1;
+    await alice.page.keyboard.press("x");
+    r = await settle();
+    const mirrored = r.seq === seq0 + 2;
+    await alice.page.keyboard.press("Delete");
+    r = await settle();
+    const gone = (await stateOf(bob, target.kiid)).state === null;
+    await alice.page.keyboard.press("Control+z");
+    r = await settle();
+    const back = (await stateOf(bob, target.kiid)).state !== null;
+    await alice.page.keyboard.press("Control+y");
+    r = await settle();
+    const goneAgain = (await stateOf(bob, target.kiid)).state === null;
+    await alice.page.keyboard.press("Control+z");
+    r = await settle();
+    step({ name: "T4 R rotates, X mirrors, Delete deletes, Ctrl+Z / Ctrl+Y undo and redo", ok: rotated && mirrored && gone && back && goneAgain && r.converged, rotated, mirrored, gone, back, goneAgain, ...r });
+    await alice.page.keyboard.press("Escape");
+  }
+
+  // T5 M: a move that follows the pointer, dropped with a click
+  {
+    target = (await fresh(shared))[1];
+    const c = await client(centre(target).x, centre(target).y);
+    const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+    await alice.page.mouse.move(c.x, c.y);
+    await alice.page.waitForTimeout(200);
+    await alice.page.keyboard.press("m");
+    await alice.page.waitForTimeout(300);
+    for (let i = 1; i <= 5; i++) await alice.page.mouse.move(c.x, c.y + (i * 12700000 * k) / 5);
+    await alice.page.waitForTimeout(200);
+    await alice.page.mouse.click(c.x, c.y + 12700000 * k);
+    const r = await settle();
+    const after = (await items(alice, shared)).find((i) => i.kiid === target.kiid);
+    step({ name: "T5 M moves with the pointer, a click drops", ok: r.converged && after && after.y !== target.y, moved: after ? after.y - target.y : null, ...r });
+    await alice.page.keyboard.press("Escape");
+  }
+
+  // T6 long press where items overlap: the clarification menu
+  {
+    const all = await items(alice, shared);
+    let found = null;
+    for (const it of all) {
+      const p = centre(it);
+      const r = await alice.page.evaluate(([x, y]) => window.kicadweb.project.session && window.kicadweb.project.tools &&
+        window.kicadweb.project.probeDisambiguate(x, y), [p.x, p.y]);
+      if (r?.pending?.candidates?.length > 1) {
+        found = { p, n: r.pending.candidates.length };
+        break;
+      }
+    }
+    if (!found) step({ name: "T6 long press: the clarification menu", ok: false, error: "no point with two candidates" });
+    else {
+      const c = await client(found.p.x, found.p.y);
+      await alice.page.mouse.move(c.x, c.y);
+      await alice.page.mouse.down();
+      await alice.page.waitForTimeout(900);
+      const open = await alice.page.evaluate(() => window.kicadweb.project.tools.menu.isOpen);
+      const labels = await alice.page.evaluate(() => window.kicadweb.project.tools.menu.labels);
+      await alice.page.mouse.up();
+      await alice.page.keyboard.press("1");
+      await alice.page.waitForTimeout(400);
+      const s = await sel();
+      step({ name: "T6 a long press where items overlap opens the clarification menu", ok: open && labels.length >= 2 && s.length === 1, labels, selected: s });
+      await alice.page.keyboard.press("Escape");
+    }
+  }
+
+  // T7
+  {
+    const c = await settle();
+    step({ name: "T7 everything converged byte-identically", ok: c.converged, ...c });
+  }
+
+  // T8 the selection filter
+  {
+    // A symbol whose box centre a click selects as the symbol itself (not a field of it, which
+    // the filter's Symbols box does not cover)
+    target = null;
+    for (const t of await fresh(shared)) {
+      const p = await client(centre(t).x, centre(t).y);
+      await alice.page.mouse.click(p.x, p.y);
+      await alice.page.waitForTimeout(300);
+      const s = await sel();
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(150);
+      if (s.length === 1 && s[0] === t.kiid) {
+        target = t;
+        break;
+      }
+    }
+    if (!target) step({ name: "T8 the selection filter", ok: false, error: "no symbol a click at its centre selects" });
+  }
+  if (target) {
+    const c = await client(centre(target).x, centre(target).y);
+    await alice.page.click('#sch-filter [data-category="symbols"]');
+    await alice.page.waitForTimeout(300);
+    await alice.page.mouse.click(c.x, c.y);
+    await alice.page.waitForTimeout(150);
+    const flashed = await alice.page.evaluate(() => document.querySelector('#sch-filter [data-category="symbols"]').classList.contains("flash"));
+    await alice.page.waitForTimeout(400);
+    const s = await sel();
+    const tookSymbol = s.includes(target.kiid);
+    await alice.page.click('#sch-filter [data-category="symbols"]');
+    await alice.page.waitForTimeout(300);
+    await alice.page.mouse.click(c.x, c.y);
+    await alice.page.waitForTimeout(400);
+    const s2 = await sel();
+    step({ name: "T8 the selection filter leaves symbols out when off", ok: !tookSymbol && s2.includes(target.kiid), flashed, off: s, on: s2 });
+    await alice.page.keyboard.press("Escape");
+  }
+
+  // T9 phone width
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => logs.push(`phone pageerror: ${e.message}`));
+    await page.goto(`${base}/p/${projectId}?name=Phone&renderer=${renderer}`);
+    await page.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.kicadweb.project.setMode("sch"));
+    await page.waitForTimeout(500);
+    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+    await page.waitForTimeout(500);
+    const t = (await fresh(shared))[0];
+    const p = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [centre(t).x, centre(t).y]);
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(600);
+    // At a phone's zoom a tap often lands on a symbol and its field at once: eeschema asks which
+    // (its clarification menu); the symbol is picked from the menu with another tap
+    const menu = await page.evaluate(() => {
+      const m = window.kicadweb.project.tools.menu;
+      return m.isOpen ? m.labels : null;
+    });
+    if (menu) {
+      const i = menu.findIndex((l) => l.startsWith("Symbol"));
+      const item = page.locator(".popup-menu [role=menuitem]").nth(Math.max(0, i));
+      const box = await item.boundingBox();
+      if (box) await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(600);
+    }
+    const s = await page.evaluate(() => window.kicadweb.project.tools.selection);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    await page.screenshot({ path: join(out, `${renderer}-phone.png`) });
+    step({ name: "T9 phone width: a tap selects", ok: s.includes(t.kiid) && !overflow, selected: s, overflow });
+    await ctx.close();
+  }
+
   // C10 download for KiCad 10.0
   {
     const res = await fetch(`${base}/api/projects/${projectId}/download?format=kicad10&force=1`);

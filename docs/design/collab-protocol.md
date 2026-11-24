@@ -166,7 +166,16 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - **Capture**: a capturing `SCH_COMMIT`. eeschema's connection clean-up (wires merged and broken,
   junctions added and removed) stages into the same commit during its push, so it is captured with
   the edit and travels as ops of the same group. Ops are listed in KIID order (the clean-up stages in
-  R-tree order, which differs between builds).
+  R-tree order, which differs between builds). Each KIID's op comes from whether an item with it was
+  there before the edit and is there after, not from the order of the commit's entries: eeschema
+  replaces a merged wire by a copy with the same KIID, staging the copy's add before the old one's
+  removal.
+- **Edits** are eeschema's own tools in the editing client's core (selection, move/drag, rotate,
+  mirror, delete: `core-harness/src/sch_selection.h`) pushing that commit; only their result travels.
+  A drag's result does not depend on addresses or on the standard library (KiCad patches 0050, 0051),
+  so the native and wasm cores make the same ops.
+- **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
+  moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies
   `SwapItemData`, removes removed), with `SKIP_UNDO | SKIP_CONNECTIVITY` and then connectivity
   recalculated **without** clean-up: no copy cleans up someone else's ops (its new junctions would get

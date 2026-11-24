@@ -10,11 +10,14 @@
 // the page loads the sheets as the server holds them and applies everyone's edits as they come.
 
 import type { CoreClient } from "../client";
+import { Overlay } from "../collab/overlay";
+import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
+import { SchematicFilterPanel } from "./filter-panel";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
@@ -119,6 +122,31 @@ export async function openProject(opts: {
    * the board selects and highlights quietly.)
    */
   let toBoardDepth = 0;
+  let overlay: Overlay | null = null;
+  let lastPresence = 0;
+  /** This user's presence on the schematic, always with the sheet it is on (throttled when @a often). */
+  const presence = (state: PresenceState, often = false) => {
+    const now = performance.now();
+    if (often && now - lastPresence < 30) return;
+    lastPresence = now;
+    session.presence({ ...state, sheet: pane.current?.path });
+  };
+
+  // ---- This user's view of the schematic: the sheet shown and its viewport, each sheet's viewport
+  // (before the pane: its view reports changes while it attaches, which are not the user's and must
+  // not overwrite what was saved before it is restored)
+  const viewports: Record<string, Viewport> = { ...(saved.viewports ?? {}) };
+  let restored = false;
+  const saveViewport = () => {
+    if (!restored) return;
+    const vp = pane.viewport();
+    const sheet = pane.current?.path;
+    if (!vp || !sheet) return;
+    const old = viewports[sheet];
+    if (old && old.cx === vp.cx && old.cy === vp.cy && Math.abs(old.nmPerCssPixel - vp.nmPerCssPixel) < 1e-9) return;
+    viewports[sheet] = vp;
+    patch({ viewports: { ...viewports } });
+  };
   const pane = new SchematicPane(
     client,
     $("sch-canvas"),
@@ -128,9 +156,28 @@ export async function openProject(opts: {
       onNet: (net) => void netToBoard(net),
       onSheet: (sheet) => {
         patch({ sheet: sheet.path });
+        presence({ selection: [], boxes: [], drag: null, cursor: null });
+        overlay?.draw();
         opts.status(`Sheet ${pane.sheetLabel(sheet)} (page ${sheet.page})`);
       },
-      onViewChange: () => saveViewport(),
+      onViewChange: () => {
+        saveViewport();
+        overlay?.draw();
+      },
+      onSelection: (r) => presence({ selection: r.selection, boxes: r.boxes ?? [] }),
+      onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+      onMoving: (from, to) => {
+        const boxes = pane.tools?.boxes ?? [];
+        if (!to || !boxes.length) return presence({ drag: null });
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const [x, y, w, h] of boxes) {
+          x0 = Math.min(x0, x);
+          y0 = Math.min(y0, y);
+          x1 = Math.max(x1, x + w);
+          y1 = Math.max(y1, y + h);
+        }
+        presence({ drag: { kiids: pane.tools?.selection ?? [], bbox: [x0, y0, x1 - x0, y1 - y0], dx: to.x - from.x, dy: to.y - from.y } }, true);
+      },
       onRenderer: opts.onRenderer,
       status: opts.status,
       describe: opts.describe,
@@ -138,6 +185,16 @@ export async function openProject(opts: {
     !!board,
   );
   await pane.attach(opened.sheets, opts.renderer);
+  const tools = pane.enableEditing(session, $("sch-stage"));
+
+  // eeschema's selection filter (a click whose items it took flashes their boxes)
+  const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
+  await filterPanel.init();
+  tools.onRejected = (c) => filterPanel.flash(c);
+
+  // Collaborators on the sheet shown: their cursors, selections and moves in progress
+  overlay = new Overlay($("sch-stage"), pane.view, session, (p) => p.sheet === pane.current?.path);
+  session.onChange(() => overlay?.draw());
 
   // ---- Board / Schematic / Split (a segmented control: arrows move, as a radio group)
   const modes = [...modeSwitch.querySelectorAll<HTMLButtonElement>("[role=radio]")];
@@ -158,6 +215,8 @@ export async function openProject(opts: {
     }
     document.body.classList.toggle("showing-sch", m !== "board");
     document.body.classList.toggle("showing-board", m !== "sch");
+    // The schematic's viewer (and with it eeschema's selection filter) exists once it is shown
+    if (m !== "board") void filterPanel.refresh();
     if (save) patch({ mode: m });
   };
   for (const b of modes) {
@@ -192,21 +251,11 @@ export async function openProject(opts: {
     true,
   );
 
-  // ---- This user's view of the schematic: the sheet shown and its viewport, each sheet's viewport
-  const viewports: Record<string, Viewport> = { ...(saved.viewports ?? {}) };
-  const saveViewport = () => {
-    const vp = pane.viewport();
-    const sheet = pane.current?.path;
-    if (!vp || !sheet) return;
-    const old = viewports[sheet];
-    if (old && old.cx === vp.cx && old.cy === vp.cy && Math.abs(old.nmPerCssPixel - vp.nmPerCssPixel) < 1e-9) return;
-    viewports[sheet] = vp;
-    patch({ viewports: { ...viewports } });
-  };
   setMode(saved.mode ?? (board ? (narrow() ? "board" : "split") : "sch"), false);
   if (saved.sheet && pane.sheet(saved.sheet)) await pane.showSheet(saved.sheet, { remember: false });
   const vp = pane.current ? viewports[pane.current.path] : undefined;
   if (vp) await pane.setViewport(vp);
+  restored = true;
 
   // Each sheet comes back at the viewport this user left it at
   const show = pane.showSheet.bind(pane);
@@ -288,7 +337,21 @@ export async function openProject(opts: {
 
   opts.status(`${project.title || project.name}: ${opened.sheets.length} sheet${opened.sheets.length === 1 ? "" : "s"} loaded in ${opened.loadMs.toFixed(0)} ms`);
 
-  // Hooks for the headless tests (app/test/project.mjs)
+  /** Show the sheet the first item is on and select the items there; the first item's position. */
+  const showAndSelect = async (kiids: string[]) => {
+    const { items } = await client.request("kicadweb.schcollab.v1.List", {});
+    const item = items.find((i) => i.kiid === kiids[0]);
+    if (!item) throw new Error(`no item ${kiids[0]}`);
+    const sheet = pane.sheets.find((s) => s.file === item.parent);
+    if (sheet) await pane.showSheet(sheet.path);
+    // Zoomed in on the item (1 mil a pixel), as a user editing it would be: eeschema's moves snap
+    // to connection points within a range in pixels, which at a whole-sheet zoom covers 100 mil
+    await pane.setViewport({ cx: item.x, cy: item.y, nmPerCssPixel: 25400 });
+    await tools.select(kiids);
+    return { x: item.x, y: item.y };
+  };
+
+  // Hooks for the headless tests (app/test/project.mjs, sch-collab.mjs)
   const api = {
     pane,
     project,
@@ -300,13 +363,31 @@ export async function openProject(opts: {
     stateOf: (kiid: string) => client.request("kicadweb.schcollab.v1.StateOf", { kiid }),
     /** The schematic's items, sorted by sheet file and KIID. */
     items: (file?: string) => client.request("kicadweb.schcollab.v1.List", { file }).then((r) => r.items),
-    /** Edits through the session (test hooks until the schematic's tools land). */
-    move: async (kiids: string[], dx: number, dy: number) => {
-      await session.beginDrag(() => client.request("kicadweb.schedit.v1.DragBegin", { kiids }));
-      client.notify("kicadweb.edit.v1.DragMove", { dx, dy, surface: "sch" });
-      return session.endDrag(() => client.request("kicadweb.schedit.v1.DragEnd", {}));
+    /** eeschema's tools (selection, M/G moves, R, X/Y, Delete) on this page, and its selection filter. */
+    tools,
+    filterPanel,
+    /**
+     * Edits by KIID as a user makes them: the item's sheet shown, the item selected with eeschema's
+     * selection tool, then eeschema's Move (or Drag, wires following) by (dx, dy) nm, or Delete.
+     */
+    move: async (kiids: string[], dx: number, dy: number, drag = false) => {
+      const at = await showAndSelect(kiids);
+      tools.beginMove(drag, at, "drag");
+      tools.dragMove({ x: at.x + dx / 2, y: at.y + dy / 2 });
+      tools.dragMove({ x: at.x + dx, y: at.y + dy });
+      await tools.dragEnd({ x: at.x + dx, y: at.y + dy });
+      return { ok: true, ops: session.lastOps };
     },
-    remove: (kiids: string[]) => session.edit(() => client.request("kicadweb.schedit.v1.Delete", { kiids })),
+    remove: async (kiids: string[]) => {
+      const at = await showAndSelect(kiids);
+      return tools.edit(() => client.request("kicadweb.schedit.v1.Delete", { x: at.x, y: at.y }));
+    },
+    /** What a long press at (x, y) nm would offer (eeschema's clarification candidates). */
+    probeDisambiguate: (x: number, y: number) => client.request("kicadweb.schselect.v1.Disambiguate", { x, y, mods: 0 }),
+    rotate: async (kiids: string[], clockwise = false) => {
+      const at = await showAndSelect(kiids);
+      return tools.edit(() => client.request("kicadweb.schedit.v1.Rotate", { clockwise, x: at.x, y: at.y }));
+    },
     setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
       session.edit(() => client.request("kicadweb.schedit.v1.SetProps", { kiid, values })),
     undo: () => session.undo(),

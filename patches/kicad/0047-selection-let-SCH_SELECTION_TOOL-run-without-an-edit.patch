@@ -1,0 +1,1253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 12:51:40 -0800
+Subject: [PATCH] selection: let SCH_SELECTION_TOOL run without an edit frame
+ or event loop
+
+A host with no schematic edit frame and no coroutine event loop (a
+headless core whose UI runs elsewhere) could not use eeschema's selection
+tool: point collection, the candidate heuristics, Selectable() and the
+area selection read the frame's screen, settings and render settings,
+and the steps Main() takes for a mouse event were only reachable through
+Main().
+
+Without a frame, take the current sheet and screen from the schematic
+(the tool manager's model), the settings from eeschema's application
+settings and the render settings from the view, and skip the canvas
+cursor and refresh calls.
+
+Split the click, long click, double click and drag start steps out of
+Main() into public calls that Main() uses (ClickAt returns the drawing
+tool's event when a click on a pin or line end would start one, which
+Main() then processes), and add AreaUpdate/AreaEnd/AreaCancel for the
+selection rectangle selectMultiple() draws, sharing its set-up.  The
+clarification menu and the selection filter flash can be replaced by
+handlers.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_selection_tool.cpp | 756 ++++++++++++++++----------
+ eeschema/tools/sch_selection_tool.h   |  94 +++-
+ 2 files changed, 563 insertions(+), 287 deletions(-)
+
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index acd92c1dde4d3b55a56b1d88510418c53b50b874..685ad8f3278a5b7c7774ce51e6f46fbf2b1ae66a 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -33,6 +33,9 @@
+ #include <connectivity/conn_navigation.h>
+ #include <connectivity/conn_facade.h>
+ #include <eeschema_id.h>
++#include <eeschema_settings.h>
++#include <pgm_base.h>
++#include <settings/settings_manager.h>
+ #include <symbol_edit_frame.h>
+ #include <symbol_viewer_frame.h>
+ #include <math/util.h>
+@@ -503,8 +506,91 @@ SCH_SELECTION_TOOL::SCH_SELECTION_TOOL() :
+ 
+ SCH_SELECTION_TOOL::~SCH_SELECTION_TOOL()
+ {
+-    getView()->Remove( &m_selection );
+-    getView()->Remove( &m_enteredGroupOverlay );
++    // A host without a frame may have let go of its view first
++    if( KIGFX::VIEW* view = getView() )
++    {
++        view->Remove( &m_selection );
++        view->Remove( &m_enteredGroupOverlay );
++        view->Remove( &m_hostArea );
++    }
++}
++
++
++SCH_SCREEN* SCH_SELECTION_TOOL::currentScreen() const
++{
++    if( m_frame )
++        return currentScreen();
++
++    SCHEMATIC* schematic = dynamic_cast<SCHEMATIC*>( m_toolMgr->GetModel() );
++    return schematic ? schematic->CurrentSheet().LastScreen() : nullptr;
++}
++
++
++SCH_SHEET_PATH SCH_SELECTION_TOOL::currentSheet() const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        return editFrame->GetCurrentSheet();
++
++    SCHEMATIC* schematic = dynamic_cast<SCHEMATIC*>( m_toolMgr->GetModel() );
++    return schematic ? schematic->CurrentSheet() : SCH_SHEET_PATH();
++}
++
++
++EESCHEMA_SETTINGS* SCH_SELECTION_TOOL::eeSettings() const
++{
++    if( m_frame )
++        return eeSettings();
++
++    return GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
++}
++
++
++SCH_RENDER_SETTINGS* SCH_SELECTION_TOOL::renderSettings() const
++{
++    if( m_frame )
++        return renderSettings();
++
++    return static_cast<SCH_RENDER_SETTINGS*>( getView()->GetPainter()->GetSettings() );
++}
++
++
++bool SCH_SELECTION_TOOL::showAllPins() const
++{
++    if( m_frame )
++        return showAllPins();
++
++    EESCHEMA_SETTINGS* cfg = eeSettings();
++    return cfg && cfg->m_Appearance.show_hidden_pins;
++}
++
++
++bool SCH_SELECTION_TOOL::pointEditorHasPoint() const
++{
++    SCH_POINT_EDITOR* pointEditor = m_toolMgr->GetTool<SCH_POINT_EDITOR>();
++    return pointEditor && pointEditor->HasPoint();
++}
++
++
++void SCH_SELECTION_TOOL::refreshCanvas()
++{
++    if( m_frame )
++        refreshCanvas();
++}
++
++
++void SCH_SELECTION_TOOL::setCursor( KICURSOR aCursor )
++{
++    if( m_frame )
++        setCursor( aCursor );
++}
++
++
++void SCH_SELECTION_TOOL::reportRejected( const SCH_SELECTION_FILTER_OPTIONS& aRejected )
++{
++    if( m_frame )
++        m_frame->HighlightSelectionFilter( aRejected );
++    else if( m_rejectedHandler )
++        m_rejectedHandler( aRejected );
+ }
+ 
+ 
+@@ -646,7 +732,7 @@ bool SCH_SELECTION_TOOL::Init()
+     auto allowPinSwaps =
+             [this]( const SELECTION& )
+             {
+-                return m_frame->eeconfig() && m_frame->eeconfig()->m_Input.allow_unconstrained_pin_swaps;
++                return eeSettings() && eeSettings()->m_Input.allow_unconstrained_pin_swaps;
+             };
+ 
+     auto& menu = m_menu->GetMenu();
+@@ -808,7 +894,7 @@ void SCH_SELECTION_TOOL::Reset( RESET_REASON aReason )
+ 
+ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+ {
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    setCursor( KICURSOR::ARROW );
+ 
+     KIID lastRolloverItemId = niluuid;
+ 
+@@ -902,103 +988,8 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+ 
+             m_disambiguateTimer.Stop();
+ 
+-            if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+-                schframe->ClearFocus();
+-
+-            // Collect items at the clicked location (doesn't select them yet)
+-            SCH_COLLECTOR                collector;
+-            SCH_SELECTION_FILTER_OPTIONS rejected;
+-
+-            CollectHits( collector, evt->Position() );
+-            size_t preFilterCount = collector.GetCount();
+-            rejected.SetAll( false );
+-            narrowSelection( collector, evt->Position(), false, false, &rejected );
+-
+-            if( m_selection.GetSize() != 0
+-                    && dynamic_cast<SCH_TABLECELL*>( m_selection.GetItem( 0 ) )
+-                    && m_additive
+-                    && collector.GetCount() == 1
+-                    && dynamic_cast<SCH_TABLECELL*>( collector[0] ) )
+-            {
+-                SCH_TABLECELL* firstCell = static_cast<SCH_TABLECELL*>( m_selection.GetItem( 0 ) );
+-                SCH_TABLECELL* clickedCell = static_cast<SCH_TABLECELL*>( collector[0] );
+-                bool allCellsFromSameTable = true;
+-
+-                if( m_previous_first_cell == nullptr || m_selection.GetSize() == 1 )
+-                    m_previous_first_cell = firstCell;
+-
+-                for( EDA_ITEM* selection : m_selection )
+-                {
+-                    if( !static_cast<SCH_TABLECELL*>( selection )
+-                        || selection->GetParent() != clickedCell->GetParent() )
+-                    {
+-                        allCellsFromSameTable = false;
+-                    }
+-                }
+-
+-                if( m_previous_first_cell && clickedCell && allCellsFromSameTable )
+-                {
+-                    for( EDA_ITEM* selection : m_selection )
+-                        selection->ClearSelected();
+-
+-                    m_selection.Clear();
+-                    SCH_TABLE* parentTable = dynamic_cast<SCH_TABLE*>( m_previous_first_cell->GetParent() );
+-
+-                    VECTOR2D start = m_previous_first_cell->GetCenter();
+-                    VECTOR2D end = clickedCell->GetCenter();
+-
+-                    if( parentTable )
+-                    {
+-                        InitializeSelectionState( parentTable );
+-
+-                        VECTOR2D topLeft( std::min( start.x, end.x ), std::min( start.y, end.y ) );
+-                        VECTOR2D bottomRight( std::max( start.x, end.x ), std::max( start.y, end.y ) );
+-
+-                        SelectCellsBetween( topLeft, bottomRight - topLeft, parentTable );
+-                    }
+-                }
+-            }
+-            else if( collector.GetCount() == 1 && !m_isSymbolEditor && !hasModifier() )
+-            {
+-                OPT_TOOL_EVENT autostart = autostartEvent( evt, grid, collector[0] );
+-
+-                if( autostart )
+-                {
+-                    DRAW_SEGMENT_EVENT_PARAMS* params = new DRAW_SEGMENT_EVENT_PARAMS();
+-
+-                    params->layer = autostart->Parameter<const DRAW_SEGMENT_EVENT_PARAMS*>()->layer;
+-                    params->quitOnDraw = true;
+-                    params->sourceSegment = dynamic_cast<SCH_LINE*>( collector[0] );
+-
+-                    autostart->SetParameter<const DRAW_SEGMENT_EVENT_PARAMS*>( params );
+-                    m_toolMgr->ProcessEvent( *autostart );
+-
+-                    selCancelled = true;
+-                }
+-                else if( collector[0]->HasHoveredHypertext() )
+-                {
+-                    collector[ 0 ]->DoHypertextAction( m_frame, evt->Position() );
+-                    selCancelled = true;
+-                }
+-                else if( collector[0]->IsNetHighlighted() )
+-                {
+-                    if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+-                    {
+-                        NET_NAVIGATOR_ITEM_DATA itemData( schframe->GetCurrentSheet(), collector[0] );
+-
+-                        schframe->SelectNetNavigatorItem( &itemData );
+-                    }
+-                }
+-            }
+-
+-            if( !selCancelled )
+-            {
+-                if( collector.GetCount() == 0 && preFilterCount > 0 )
+-                    m_frame->HighlightSelectionFilter( rejected );
+-
+-                selectPoint( collector, evt->Position(), nullptr, nullptr, m_additive, m_subtractive, m_exclusive_or );
+-                m_selection.SetIsHover( false );
+-            }
++            if( OPT_TOOL_EVENT autostart = ClickAt( evt->Position() ) )
++                m_toolMgr->ProcessEvent( *autostart );
+         }
+         else if( evt->IsClick( BUT_RIGHT ) )
+         {
+@@ -1041,17 +1032,12 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+             if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+                 schframe->ClearFocus();
+ 
+-            if( m_selection.Empty() )
+-                SelectPoint( evt->Position() );
+-
+-            EDA_ITEM* item = m_selection.Front();
+-
+-            if( item && item->Type() == SCH_SHEET_T )
+-                m_toolMgr->PostAction( SCH_ACTIONS::enterSheet );
+-            else if( m_selection.GetSize() == 1 && m_selection[0]->Type() == SCH_GROUP_T )
+-                EnterGroup();
+-            else
+-                m_toolMgr->PostAction( SCH_ACTIONS::properties );
++            switch( DoubleClickAt( evt->Position() ) )
++            {
++            case DOUBLE_CLICK_ACTION::ENTER_SHEET: m_toolMgr->PostAction( SCH_ACTIONS::enterSheet ); break;
++            case DOUBLE_CLICK_ACTION::ENTER_GROUP: break;
++            case DOUBLE_CLICK_ACTION::PROPERTIES:  m_toolMgr->PostAction( SCH_ACTIONS::properties ); break;
++            }
+         }
+         else if( evt->IsDblClick( BUT_MIDDLE ) )
+         {
+@@ -1067,127 +1053,31 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+         {
+             m_disambiguateTimer.Stop();
+ 
+-            // Is another tool already moving a new object?  Don't allow a drag start
+-            if( !m_selection.Empty() && m_selection[0]->HasFlag( IS_NEW | IS_MOVING ) )
+-            {
+-                evt->SetPassEvent();
+-                continue;
+-            }
+-
+             // drag with LMB? Select multiple objects (or at least draw a selection box) or
+             // drag them
+             if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+                 schframe->ClearFocus();
+ 
+-            SCH_COLLECTOR collector;
+-
+-            if( m_selection.GetSize() == 1
+-                    && dynamic_cast<SCH_TABLE*>( m_selection.GetItem( 0 ) )
+-                    && evt->HasPosition()
+-                    && selectionContains( evt->DragOrigin() ) )
+-            {
+-                m_toolMgr->RunAction( SCH_ACTIONS::move );
+-            }
+-            // Allow drag selecting table cells, except when the table is already selected
+-            // or inside a group that we haven't entered
+-            else if( CollectHits( collector, evt->DragOrigin(), { SCH_TABLECELL_T } )
+-                     && !collector[0]->GetParent()->IsSelected()
+-                     && ( collector[0]->GetParent()->GetParentGroup() == nullptr
+-                          || collector[0]->GetParent()->GetParentGroup() == m_enteredGroup ) )
+-            {
+-                selectTableCells( static_cast<SCH_TABLE*>( collector[0]->GetParent() ) );
+-            }
+-            else if( hasModifier() || drag_action == MOUSE_DRAG_ACTION::SELECT )
++            switch( DragStartAt( evt->HasPosition() ? evt->DragOrigin() : m_toolMgr->GetMousePosition(),
++                                 drag_action ) )
+             {
+-                if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
+-                        || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
+-                {
+-                    selectLasso();
+-                }
+-                else
+-                {
+-                    selectMultiple();
+-                }
+-            }
+-            else if( m_selection.Empty() && drag_action != MOUSE_DRAG_ACTION::DRAG_ANY )
+-            {
+-                if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
+-                        || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
+-                {
+-                     selectLasso();
+-                }
+-                else
+-                {
+-                    selectMultiple();
+-                }
+-            }
+-            else
+-            {
+-                if( m_isSymbolEditor )
+-                {
+-                    if( static_cast<SYMBOL_EDIT_FRAME*>( m_frame )->IsSymbolAlias() )
+-                    {
+-                        m_selection = RequestSelection( { SCH_FIELD_T } );
+-                    }
+-                    else
+-                    {
+-                        m_selection = RequestSelection( { SCH_SHAPE_T,
+-                                                          SCH_TEXT_T,
+-                                                          SCH_TEXTBOX_T,
+-                                                          SCH_PIN_T,
+-                                                          SCH_FIELD_T } );
+-                    }
+-                }
+-                else
+-                {
+-                    m_selection = RequestSelection( SCH_COLLECTOR::MovableItems );
+-
+-                    // Pins aren't movable in the schematic editor, so if someone starts a drag on a
+-                    // pin, promote it to the parent symbol.
+-                    if( m_selection.Size() == 0 )
+-                    {
+-                        m_selection = RequestSelection( { SCH_PIN_T } );
+-
+-                        // Go through select()/unselect() so the SELECTED flags, the view state
+-                        // and the selection events all stay in step
+-                        std::vector<SCH_PIN*> pins;
+-
+-                        for( EDA_ITEM* item : m_selection )
+-                            pins.push_back( static_cast<SCH_PIN*>( item ) );
++            case DRAG_START_ACTION::NONE:
++                evt->SetPassEvent();
++                continue;
+ 
+-                        for( SCH_PIN* pin : pins )
+-                        {
+-                            unselect( pin );
++            case DRAG_START_ACTION::AREA:        selectMultiple(); break;
++            case DRAG_START_ACTION::LASSO:       selectLasso(); break;
++            case DRAG_START_ACTION::MOVE:        m_toolMgr->RunAction( SCH_ACTIONS::move ); break;
++            case DRAG_START_ACTION::DRAG:        m_toolMgr->RunAction( SCH_ACTIONS::drag ); break;
++            case DRAG_START_ACTION::TABLE_CELLS:
++            {
++                SCH_COLLECTOR collector;
+ 
+-                            if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( pin->GetParentSymbol() ) )
+-                                select( symbol );
+-                        }
+-                    }
+-                }
++                if( CollectHits( collector, evt->DragOrigin(), { SCH_TABLECELL_T } ) )
++                    selectTableCells( static_cast<SCH_TABLE*>( collector[0]->GetParent() ) );
+ 
+-                // Check if dragging has started within any of selected items bounding box
+-                if( evt->HasPosition() && selectionContains( evt->DragOrigin() ) )
+-                {
+-                    // drag_is_move option exists only in schematic editor, not in symbol editor
+-                    // (m_frame->eeconfig() returns nullptr in Symbol Editor)
+-                    if( m_isSymbolEditor || m_frame->eeconfig()->m_Input.drag_is_move )
+-                        m_toolMgr->RunAction( SCH_ACTIONS::move );
+-                    else
+-                        m_toolMgr->RunAction( SCH_ACTIONS::drag );
+-                }
+-                else
+-                {
+-                    // No -> drag a selection box
+-                    if( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
+-                            || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
+-                    {
+-                        selectLasso();
+-                    }
+-                    else
+-                    {
+-                        selectMultiple();
+-                    }
+-                }
++                break;
++            }
+             }
+         }
+         else if( evt->IsMouseDown( BUT_AUX1 ) )
+@@ -1487,7 +1377,7 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                 {
+                     SCH_EDITOR_CONTROL* editor = m_toolMgr->GetTool<SCH_EDITOR_CONTROL>();
+ 
+-                    if( editor && m_frame->eeconfig()->m_Input.esc_clears_net_highlight )
++                    if( editor && eeSettings()->m_Input.esc_clears_net_highlight )
+                         editor->ClearHighlight( *evt );
+                 }
+             }
+@@ -1516,7 +1406,7 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+ 
+                 if( collector.GetCount() == 1 && !hasModifier() )
+                 {
+-                    OPT_TOOL_EVENT autostartEvt = autostartEvent( evt, grid, collector[0] );
++                    OPT_TOOL_EVENT autostartEvt = autostartEvent( evt->Position(), grid, collector[0] );
+ 
+                     if( autostartEvt )
+                     {
+@@ -1672,12 +1562,12 @@ void SCH_SELECTION_TOOL::ExitGroup( bool aSelectGroup )
+ }
+ 
+ 
+-OPT_TOOL_EVENT SCH_SELECTION_TOOL::autostartEvent( TOOL_EVENT* aEvent, EE_GRID_HELPER& aGrid, SCH_ITEM* aItem )
++OPT_TOOL_EVENT SCH_SELECTION_TOOL::autostartEvent( const VECTOR2I& aWhere, EE_GRID_HELPER& aGrid, SCH_ITEM* aItem )
+ {
+-    VECTOR2I pos = aGrid.ResolveSnap( aEvent->Position(), aGrid.GetItemGrid( aItem ) ).position;
++    VECTOR2I pos = aGrid.ResolveSnap( aWhere, aGrid.GetItemGrid( aItem ) ).position;
+ 
+-    if( m_frame->eeconfig()->m_Drawing.auto_start_wires
+-            && !m_toolMgr->GetTool<SCH_POINT_EDITOR>()->HasPoint()
++    if( eeSettings()->m_Drawing.auto_start_wires
++            && !pointEditorHasPoint()
+             && aItem->IsPointClickableAnchor( pos ) )
+     {
+         OPT_TOOL_EVENT newEvt = SCH_ACTIONS::drawWire.MakeEvent();
+@@ -1722,8 +1612,8 @@ OPT_TOOL_EVENT SCH_SELECTION_TOOL::autostartEvent( TOOL_EVENT* aEvent, EE_GRID_H
+             if( !pin || !pin->IsPointClickableAnchor( pos ) )
+                 return OPT_TOOL_EVENT();
+ 
+-            if( !pin->IsVisible() && !(   m_frame->eeconfig()->m_Appearance.show_hidden_pins
+-                                       || m_frame->GetRenderSettings()->m_ShowHiddenPins ) )
++            if( !pin->IsVisible() && !(   eeSettings()->m_Appearance.show_hidden_pins
++                                       || renderSettings()->m_ShowHiddenPins ) )
+             {
+                 return OPT_TOOL_EVENT();
+             }
+@@ -1748,12 +1638,147 @@ int SCH_SELECTION_TOOL::disambiguateCursor( const TOOL_EVENT& aEvent )
+ 
+     setModifiersState( keyboardState.ShiftDown(), keyboardState.ControlDown(), keyboardState.AltDown() );
+ 
++    DisambiguateAt( m_originalCursor );
++
++    return 0;
++}
++
++
++OPT_TOOL_EVENT SCH_SELECTION_TOOL::ClickAt( const VECTOR2I& aWhere )
++{
++    if( !m_grid )
++        m_grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++
++    EE_GRID_HELPER& grid = *m_grid;
++    bool            selCancelled = false;
++    OPT_TOOL_EVENT  autostart;
++
++    if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        schframe->ClearFocus();
++
++    // Collect items at the clicked location (doesn't select them yet)
++    SCH_COLLECTOR                collector;
++    SCH_SELECTION_FILTER_OPTIONS rejected;
++
++    CollectHits( collector, aWhere );
++    size_t preFilterCount = collector.GetCount();
++    rejected.SetAll( false );
++    narrowSelection( collector, aWhere, false, false, &rejected );
++
++    if( m_selection.GetSize() != 0
++            && dynamic_cast<SCH_TABLECELL*>( m_selection.GetItem( 0 ) )
++            && m_additive
++            && collector.GetCount() == 1
++            && dynamic_cast<SCH_TABLECELL*>( collector[0] ) )
++    {
++        SCH_TABLECELL* firstCell = static_cast<SCH_TABLECELL*>( m_selection.GetItem( 0 ) );
++        SCH_TABLECELL* clickedCell = static_cast<SCH_TABLECELL*>( collector[0] );
++        bool allCellsFromSameTable = true;
++
++        if( m_previous_first_cell == nullptr || m_selection.GetSize() == 1 )
++            m_previous_first_cell = firstCell;
++
++        for( EDA_ITEM* selection : m_selection )
++        {
++            if( !static_cast<SCH_TABLECELL*>( selection )
++                || selection->GetParent() != clickedCell->GetParent() )
++            {
++                allCellsFromSameTable = false;
++            }
++        }
++
++        if( m_previous_first_cell && clickedCell && allCellsFromSameTable )
++        {
++            for( EDA_ITEM* selection : m_selection )
++                selection->ClearSelected();
++
++            m_selection.Clear();
++            SCH_TABLE* parentTable = dynamic_cast<SCH_TABLE*>( m_previous_first_cell->GetParent() );
++
++            VECTOR2D start = m_previous_first_cell->GetCenter();
++            VECTOR2D end = clickedCell->GetCenter();
++
++            if( parentTable )
++            {
++                InitializeSelectionState( parentTable );
++
++                VECTOR2D topLeft( std::min( start.x, end.x ), std::min( start.y, end.y ) );
++                VECTOR2D bottomRight( std::max( start.x, end.x ), std::max( start.y, end.y ) );
++
++                SelectCellsBetween( topLeft, bottomRight - topLeft, parentTable );
++            }
++        }
++    }
++    else if( collector.GetCount() == 1 && !m_isSymbolEditor && !hasModifier() )
++    {
++        autostart = autostartEvent( aWhere, grid, collector[0] );
++
++        if( autostart )
++        {
++            DRAW_SEGMENT_EVENT_PARAMS* params = new DRAW_SEGMENT_EVENT_PARAMS();
++
++            params->layer = autostart->Parameter<const DRAW_SEGMENT_EVENT_PARAMS*>()->layer;
++            params->quitOnDraw = true;
++            params->sourceSegment = dynamic_cast<SCH_LINE*>( collector[0] );
++
++            autostart->SetParameter<const DRAW_SEGMENT_EVENT_PARAMS*>( params );
++            selCancelled = true;
++        }
++        else if( m_frame && collector[0]->HasHoveredHypertext() )
++        {
++            collector[ 0 ]->DoHypertextAction( m_frame, aWhere );
++            selCancelled = true;
++        }
++        else if( collector[0]->IsNetHighlighted() )
++        {
++            if( SCH_EDIT_FRAME* schframe = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++            {
++                NET_NAVIGATOR_ITEM_DATA itemData( schframe->GetCurrentSheet(), collector[0] );
++
++                schframe->SelectNetNavigatorItem( &itemData );
++            }
++        }
++    }
++
++    if( !selCancelled )
++    {
++        if( collector.GetCount() == 0 && preFilterCount > 0 )
++            reportRejected( rejected );
++
++        selectPoint( collector, aWhere, nullptr, nullptr, m_additive, m_subtractive, m_exclusive_or );
++        m_selection.SetIsHover( false );
++    }
++
++    return autostart;
++}
++
++
++void SCH_SELECTION_TOOL::DisambiguateAt( const VECTOR2I& aWhere )
++{
+     m_skip_heuristics = true;
+-    SelectPoint( m_originalCursor, { SCH_LOCATE_ANY_T }, nullptr, &m_canceledMenu, false, m_additive,
+-                 m_subtractive, m_exclusive_or );
++    SelectPoint( aWhere, { SCH_LOCATE_ANY_T }, nullptr, &m_canceledMenu, false, m_additive, m_subtractive,
++                 m_exclusive_or );
+     m_skip_heuristics = false;
++}
+ 
+-    return 0;
++
++SCH_SELECTION_TOOL::DOUBLE_CLICK_ACTION SCH_SELECTION_TOOL::DoubleClickAt( const VECTOR2I& aWhere )
++{
++    if( m_selection.Empty() )
++        SelectPoint( aWhere );
++
++    EDA_ITEM* item = m_selection.Front();
++
++    if( item && item->Type() == SCH_SHEET_T )
++        return DOUBLE_CLICK_ACTION::ENTER_SHEET;
++
++    if( m_selection.GetSize() == 1 && m_selection[0]->Type() == SCH_GROUP_T )
++    {
++        EnterGroup();
++        return DOUBLE_CLICK_ACTION::ENTER_GROUP;
++    }
++
++    return DOUBLE_CLICK_ACTION::PROPERTIES;
+ }
+ 
+ 
+@@ -1766,13 +1791,13 @@ void SCH_SELECTION_TOOL::OnIdle( wxIdleEvent& aEvent )
+         setModifiersState( keyboardState.ShiftDown(), keyboardState.ControlDown(), keyboardState.AltDown() );
+ 
+         if( m_additive )
+-            m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ADD );
++            setCursor( KICURSOR::ADD );
+         else if( m_subtractive )
+-            m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::SUBTRACT );
++            setCursor( KICURSOR::SUBTRACT );
+         else if( m_exclusive_or )
+-            m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::XOR );
++            setCursor( KICURSOR::XOR );
+         else
+-            m_frame->GetCanvas()->SetCurrentCursor( m_nonModifiedCursor );
++            setCursor( m_nonModifiedCursor );
+     }
+ }
+ 
+@@ -1789,7 +1814,7 @@ bool SCH_SELECTION_TOOL::CollectHits( SCH_COLLECTOR& aCollector, const VECTOR2I&
+     int pixelThreshold = KiROUND( getView()->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+     int gridThreshold = KiROUND( getView()->GetGAL()->GetGridSize().EuclideanNorm() / 2.0 );
+     aCollector.m_Threshold = std::max( pixelThreshold, gridThreshold );
+-    aCollector.m_ShowPinElectricalTypes = m_frame->GetRenderSettings()->m_ShowPinsElectricalType;
++    aCollector.m_ShowPinElectricalTypes = renderSettings()->m_ShowPinsElectricalType;
+ 
+     if( m_isSymbolEditor )
+     {
+@@ -1802,11 +1827,11 @@ bool SCH_SELECTION_TOOL::CollectHits( SCH_COLLECTOR& aCollector, const VECTOR2I&
+     }
+     else
+     {
+-        aCollector.Collect( m_frame->GetScreen(), aScanTypes, aWhere, m_unit, m_bodyStyle );
++        aCollector.Collect( currentScreen(), aScanTypes, aWhere, m_unit, m_bodyStyle );
+ 
+         // If pins are disabled in the filter, they will be removed later.  Let's add the parent
+         // so that people can use pins to select symbols in this case.
+-        if( ( m_frame->eeconfig() && m_frame->eeconfig()->m_Selection.select_pin_selects_symbol ) || !m_filter.pins )
++        if( ( eeSettings() && eeSettings()->m_Selection.select_pin_selects_symbol ) || !m_filter.pins )
+         {
+             int originalCount = aCollector.GetCount();
+ 
+@@ -1901,10 +1926,16 @@ bool SCH_SELECTION_TOOL::selectPoint( SCH_COLLECTOR& aCollector, const VECTOR2I&
+     // If still more than one item we're going to have to ask the user.
+     if( aCollector.GetCount() > 1 )
+     {
++        // A host that shows its own menu answers through its handler
++        if( m_clarifyHandler )
++        {
++            if( !m_clarifyHandler( aCollector ) )
++                aCollector.m_MenuCancelled = true;
++        }
+         // Try to call selectionMenu via RunAction() to avoid event-loop contention
+         // But it we cannot handle the event, then we don't have an active tool loop, so
+         // handle it directly.
+-        if( !m_toolMgr->RunAction<COLLECTOR*>( ACTIONS::selectionMenu, &aCollector ) )
++        else if( !m_toolMgr->RunAction<COLLECTOR*>( ACTIONS::selectionMenu, &aCollector ) )
+         {
+             if( !doSelectionMenu( &aCollector ) )
+                 aCollector.m_MenuCancelled = true;
+@@ -2013,7 +2044,7 @@ bool SCH_SELECTION_TOOL::selectPoint( SCH_COLLECTOR& aCollector, const VECTOR2I&
+         return true;
+     }
+ 
+-    m_frame->GetCanvas()->ForceRefresh();
++    refreshCanvas();
+     return false;
+ }
+ 
+@@ -2034,8 +2065,7 @@ bool SCH_SELECTION_TOOL::SelectPoint( const VECTOR2I& aWhere, const std::vector<
+ 
+     if( collector.GetCount() == 0 && preFilterCount > 0 )
+     {
+-        if( SCH_BASE_FRAME* frame = dynamic_cast<SCH_BASE_FRAME*>( m_frame ) )
+-            frame->HighlightSelectionFilter( rejected );
++        reportRejected( rejected );
+ 
+         if( !aAdd && !aSubtract && !aExclusiveOr && m_selection.GetSize() > 0 )
+         {
+@@ -2105,7 +2135,7 @@ int SCH_SELECTION_TOOL::SelectAll( const TOOL_EVENT& aEvent )
+     m_inSelectMultiple = false;
+ 
+     m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
+-    m_frame->GetCanvas()->ForceRefresh();
++    refreshCanvas();
+     return 0;
+ }
+ 
+@@ -2146,7 +2176,7 @@ int SCH_SELECTION_TOOL::UnselectAll( const TOOL_EVENT& aEvent )
+     m_inSelectMultiple = false;
+ 
+     m_toolMgr->ProcessEvent( EVENTS::UnselectedEvent );
+-    m_frame->GetCanvas()->ForceRefresh();
++    refreshCanvas();
+     return 0;
+ }
+ 
+@@ -2173,7 +2203,7 @@ void SCH_SELECTION_TOOL::GuessSelectionCandidates( SCH_COLLECTOR& collector, con
+             if( item->HitTest( aPos, pixelThreshold ) )
+                 exactHits.insert( item );
+         }
+-        else if( symbol && m_frame->eeconfig()->m_Selection.select_pin_selects_symbol )
++        else if( symbol && eeSettings()->m_Selection.select_pin_selects_symbol )
+         {
+             if( symbol->GetBodyAndPinsBoundingBox().Contains( aPos ) )
+                 exactHits.insert( item );
+@@ -2185,7 +2215,7 @@ void SCH_SELECTION_TOOL::GuessSelectionCandidates( SCH_COLLECTOR& collector, con
+         else
+         {
+ 
+-            if( m_frame->GetRenderSettings()->m_ShowPinsElectricalType )
++            if( renderSettings()->m_ShowPinsElectricalType )
+                 item->SetFlags( SHOW_ELEC_TYPE );
+ 
+             if( item->HitTest( aPos, 0 ) )
+@@ -2630,7 +2660,7 @@ int SCH_SELECTION_TOOL::SetSelectPoly( const TOOL_EVENT& aEvent )
+ {
+     m_selectionMode = SELECTION_MODE::INSIDE_LASSO;
+     m_nonModifiedCursor = KICURSOR::SELECT_LASSO;
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::SELECT_LASSO );
++    setCursor( KICURSOR::SELECT_LASSO );
+     m_toolMgr->PostAction( ACTIONS::selectionTool );
+     return 0;
+ }
+@@ -2640,7 +2670,7 @@ int SCH_SELECTION_TOOL::SetSelectRect( const TOOL_EVENT& aEvent )
+ {
+     m_selectionMode = SELECTION_MODE::INSIDE_RECTANGLE;
+     m_nonModifiedCursor = KICURSOR::ARROW;
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    setCursor( KICURSOR::ARROW );
+     m_toolMgr->PostAction( ACTIONS::selectionTool );
+     return 0;
+ }
+@@ -2660,11 +2690,174 @@ static const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTION
+                                         &ACTIONS::zoomFitObjects, nullptr };
+ 
+ 
++void SCH_SELECTION_TOOL::updateArea( KIGFX::PREVIEW::SELECTION_AREA& aArea, const VECTOR2I& aOrigin,
++                                     const VECTOR2I& aEnd, bool aFirst )
++{
++    /* Selection mode depends on direction of drag-selection:
++     * Left > Right : Select objects that are fully enclosed by selection
++     * Right > Left : Select objects that are crossed by selection
++     */
++    bool isGreedy = aEnd.x < aOrigin.x;
++
++    if( getView()->IsMirroredX() )
++        isGreedy = !isGreedy;
++
++    if( aFirst && !m_drag_additive && !m_drag_subtractive )
++        ClearSelection();
++
++    // Start drawing a selection box
++    aArea.SetOrigin( aOrigin );
++    aArea.SetEnd( aEnd );
++    aArea.SetAdditive( m_drag_additive );
++    aArea.SetSubtractive( m_drag_subtractive );
++    aArea.SetExclusiveOr( false );
++    aArea.SetMode( isGreedy ? SELECTION_MODE::TOUCHING_RECTANGLE : SELECTION_MODE::INSIDE_RECTANGLE );
++}
++
++
++const KIGFX::PREVIEW::SELECTION_AREA& SCH_SELECTION_TOOL::AreaUpdate( const VECTOR2I& aOrigin,
++                                                                      const VECTOR2I& aEnd )
++{
++    // As selectMultiple() for every drag event (it clears the selection each time; only the
++    // first clear can change anything)
++    updateArea( m_hostArea, aOrigin, aEnd, true );
++
++    if( !m_hostAreaActive )
++    {
++        m_hostAreaActive = true;
++        m_inSelectMultiple = true;
++        getView()->Add( &m_hostArea );
++    }
++
++    getView()->SetVisible( &m_hostArea, true );
++    getView()->Update( &m_hostArea );
++    return m_hostArea;
++}
++
++
++void SCH_SELECTION_TOOL::AreaEnd()
++{
++    if( !m_hostAreaActive )
++        return;
++
++    getView()->SetVisible( &m_hostArea, false );
++    SelectMultiple( m_hostArea, m_drag_subtractive, false );
++    AreaCancel();
++    m_selection.ClearReferencePoint();
++}
++
++
++void SCH_SELECTION_TOOL::AreaCancel()
++{
++    if( m_hostAreaActive )
++        getView()->Remove( &m_hostArea );
++
++    m_hostAreaActive = false;
++    m_inSelectMultiple = false;
++}
++
++
++SCH_SELECTION_TOOL::DRAG_START_ACTION SCH_SELECTION_TOOL::DragStartAt( const VECTOR2I& aOrigin,
++                                                                       MOUSE_DRAG_ACTION aDragAction )
++{
++    DRAG_START_ACTION areaAction = ( m_selectionMode == SELECTION_MODE::INSIDE_LASSO
++                                     || m_selectionMode == SELECTION_MODE::TOUCHING_LASSO )
++                                           ? DRAG_START_ACTION::LASSO
++                                           : DRAG_START_ACTION::AREA;
++
++    // Is another tool already moving a new object?  Don't allow a drag start
++    if( !m_selection.Empty() && m_selection[0]->HasFlag( IS_NEW | IS_MOVING ) )
++        return DRAG_START_ACTION::NONE;
++
++    SCH_COLLECTOR collector;
++
++    if( m_selection.GetSize() == 1
++            && dynamic_cast<SCH_TABLE*>( m_selection.GetItem( 0 ) )
++            && selectionContains( aOrigin ) )
++    {
++        return DRAG_START_ACTION::MOVE;
++    }
++    // Allow drag selecting table cells, except when the table is already selected
++    // or inside a group that we haven't entered
++    else if( CollectHits( collector, aOrigin, { SCH_TABLECELL_T } )
++             && !collector[0]->GetParent()->IsSelected()
++             && ( collector[0]->GetParent()->GetParentGroup() == nullptr
++                  || collector[0]->GetParent()->GetParentGroup() == m_enteredGroup ) )
++    {
++        return DRAG_START_ACTION::TABLE_CELLS;
++    }
++    else if( hasModifier() || aDragAction == MOUSE_DRAG_ACTION::SELECT )
++    {
++        return areaAction;
++    }
++    else if( m_selection.Empty() && aDragAction != MOUSE_DRAG_ACTION::DRAG_ANY )
++    {
++        return areaAction;
++    }
++
++    if( m_isSymbolEditor )
++    {
++        if( static_cast<SYMBOL_EDIT_FRAME*>( m_frame )->IsSymbolAlias() )
++        {
++            m_selection = RequestSelection( { SCH_FIELD_T } );
++        }
++        else
++        {
++            m_selection = RequestSelection( { SCH_SHAPE_T,
++                                              SCH_TEXT_T,
++                                              SCH_TEXTBOX_T,
++                                              SCH_PIN_T,
++                                              SCH_FIELD_T } );
++        }
++    }
++    else
++    {
++        m_selection = RequestSelection( SCH_COLLECTOR::MovableItems );
++
++        // Pins aren't movable in the schematic editor, so if someone starts a drag on a
++        // pin, promote it to the parent symbol.
++        if( m_selection.Size() == 0 )
++        {
++            m_selection = RequestSelection( { SCH_PIN_T } );
++
++            // Go through select()/unselect() so the SELECTED flags, the view state
++            // and the selection events all stay in step
++            std::vector<SCH_PIN*> pins;
++
++            for( EDA_ITEM* item : m_selection )
++                pins.push_back( static_cast<SCH_PIN*>( item ) );
++
++            for( SCH_PIN* pin : pins )
++            {
++                unselect( pin );
++
++                if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( pin->GetParentSymbol() ) )
++                    select( symbol );
++            }
++        }
++    }
++
++    // Check if dragging has started within any of selected items bounding box
++    if( selectionContains( aOrigin ) )
++    {
++        // drag_is_move option exists only in schematic editor, not in symbol editor
++        // (eeconfig() returns nullptr in Symbol Editor)
++        if( m_isSymbolEditor || eeSettings()->m_Input.drag_is_move )
++            return DRAG_START_ACTION::MOVE;
++        else
++            return DRAG_START_ACTION::DRAG;
++    }
++
++    // No -> drag a selection box
++    return areaAction;
++}
++
++
+ bool SCH_SELECTION_TOOL::selectMultiple()
+ {
+     // Block selection not allowed in symbol viewer frame: no actual code to handle
+     // a selection, so return to avoid to draw a selection rectangle, and to avoid crashes.
+-    if( m_frame->IsType( FRAME_T::FRAME_SCH_VIEWER ) )
++    if( m_frame && m_frame->IsType( FRAME_T::FRAME_SCH_VIEWER ) )
+         return false;
+ 
+     bool cancelled = false;     // Was the tool canceled while it was running?
+@@ -2685,8 +2878,7 @@ bool SCH_SELECTION_TOOL::selectMultiple()
+         if( view->IsMirroredX() )
+             isGreedy = !isGreedy;
+ 
+-        m_frame->GetCanvas()->SetCurrentCursor( isGreedy ? KICURSOR::SELECT_LASSO
+-                                                         : KICURSOR::SELECT_WINDOW );
++        setCursor( isGreedy ? KICURSOR::SELECT_LASSO : KICURSOR::SELECT_WINDOW );
+ 
+         if( evt->IsCancelInteractive() || evt->IsActivate() )
+         {
+@@ -2696,17 +2888,7 @@ bool SCH_SELECTION_TOOL::selectMultiple()
+ 
+         if( evt->IsDrag( BUT_LEFT ) )
+         {
+-            if( !m_drag_additive && !m_drag_subtractive )
+-                ClearSelection();
+-
+-            // Start drawing a selection box
+-            area.SetOrigin( evt->DragOrigin() );
+-            area.SetEnd( evt->Position() );
+-            area.SetAdditive( m_drag_additive );
+-            area.SetSubtractive( m_drag_subtractive );
+-            area.SetExclusiveOr( false );
+-            area.SetMode( isGreedy ? SELECTION_MODE::TOUCHING_RECTANGLE
+-                                   : SELECTION_MODE::INSIDE_RECTANGLE );
++            updateArea( area, evt->DragOrigin(), evt->Position(), true );
+ 
+             view->SetVisible( &area, true );
+             view->Update( &area );
+@@ -2751,7 +2933,7 @@ bool SCH_SELECTION_TOOL::selectLasso()
+     points.SetClosed( true );
+ 
+     SELECTION_MODE selectionMode = SELECTION_MODE::TOUCHING_LASSO;
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::SELECT_LASSO );
++    setCursor( KICURSOR::SELECT_LASSO );
+ 
+     while( TOOL_EVENT* evt = Wait() )
+     {
+@@ -2764,12 +2946,12 @@ bool SCH_SELECTION_TOOL::selectLasso()
+         if( isClockwise )
+         {
+             selectionMode = SELECTION_MODE::INSIDE_LASSO;
+-            m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::SELECT_WINDOW );
++            setCursor( KICURSOR::SELECT_WINDOW );
+         }
+         else
+         {
+             selectionMode = SELECTION_MODE::TOUCHING_LASSO;
+-            m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::SELECT_LASSO );
++            setCursor( KICURSOR::SELECT_LASSO );
+         }
+ 
+         if( evt->IsCancelInteractive() || evt->IsActivate() )
+@@ -2876,7 +3058,9 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea,
+         }
+         else if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item ) )
+         {
+-            for( SCH_PIN* pin : symbol->GetPins( &getEditFrame<SCH_EDIT_FRAME>()->GetCurrentSheet() ) )
++            SCH_SHEET_PATH sheet = currentSheet();
++
++            for( SCH_PIN* pin : symbol->GetPins( &sheet ) )
+             {
+                 if( boxMode ? selectionRect.Intersects( pin->GetBoundingBox() )
+                             : KIGEOM::BoxHitTest( aArea.GetPoly(), pin->GetBoundingBox(), true ) )
+@@ -2901,7 +3085,7 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea,
+     SCH_COLLECTOR       pinsCollector;
+     std::set<EDA_ITEM*> group_items;
+ 
+-    for( EDA_ITEM* item : m_frame->GetScreen()->Items().OfType( SCH_GROUP_T ) )
++    for( EDA_ITEM* item : currentScreen()->Items().OfType( SCH_GROUP_T ) )
+     {
+         SCH_GROUP* group = static_cast<SCH_GROUP*>( item );
+ 
+@@ -3021,7 +3205,7 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea,
+         item->SetFlags( SELECTION_CANDIDATE );
+         flaggedItems.push_back( item );
+ 
+-        if( m_frame->GetRenderSettings()->m_ShowPinsElectricalType )
++        if( renderSettings()->m_ShowPinsElectricalType )
+             item->SetFlags( SHOW_ELEC_TYPE );
+ 
+         if( item->Type() == SCH_LINE_T )
+@@ -3059,7 +3243,7 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea,
+ 
+     for( EDA_ITEM* item : pinsCollector )
+     {
+-        if( m_frame->GetRenderSettings()->m_ShowPinsElectricalType )
++        if( renderSettings()->m_ShowPinsElectricalType )
+             item->SetFlags( SHOW_ELEC_TYPE );
+ 
+         // If the pin lives inside a group that is already being selected, don't also select the pin.
+@@ -3336,7 +3520,7 @@ EDA_ITEM* SCH_SELECTION_TOOL::GetNode( const VECTOR2I& aPosition )
+     for( int threshold : { 0, thresholdMax/4, thresholdMax/2, thresholdMax } )
+     {
+         collector.m_Threshold = threshold;
+-        collector.Collect( m_frame->GetScreen(), connectedTypes, aPosition );
++        collector.Collect( currentScreen(), connectedTypes, aPosition );
+ 
+         if( collector.GetCount() > 0 )
+             break;
+@@ -3364,7 +3548,7 @@ SCH_SELECTION_TOOL::expandConnectionWithGraph( const SCH_SELECTION& aItems,
+     if( m_isSymbolEditor || m_isSymbolViewer || !editFrame )
+         return {};
+ 
+-    SCH_SCREEN*            screen = m_frame->GetScreen();
++    SCH_SCREEN*            screen = currentScreen();
+     SCH_SHEET_PATH&        currentSheet = editFrame->GetCurrentSheet();
+     std::vector<SCH_ITEM*> startItems;
+     std::set<SCH_ITEM*>    added;
+@@ -3587,7 +3771,7 @@ std::set<SCH_ITEM*> SCH_SELECTION_TOOL::expandConnectionGraphically( const SCH_S
+ 
+         SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
+ 
+-        std::set<SCH_ITEM*> conns = m_frame->GetScreen()->MarkConnections( schItem, schItem->IsConnectable() );
++        std::set<SCH_ITEM*> conns = currentScreen()->MarkConnections( schItem, schItem->IsConnectable() );
+ 
+         // Make sure we don't add things the user has disabled in the selection filter
+         for( SCH_ITEM* connItem : conns )
+@@ -3956,7 +4140,7 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
+         }
+     }
+ 
+-    if( changedSheet && targetZoomValid && !m_frame->eeconfig()->m_CrossProbing.zoom_to_fit )
++    if( changedSheet && targetZoomValid && !eeSettings()->m_CrossProbing.zoom_to_fit )
+     {
+         getView()->SetScale( targetZoom );
+         getView()->SetCenter( targetCenter );
+@@ -3970,8 +4154,8 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
+         SCH_ITEM* parent = dynamic_cast<SCH_ITEM*>( item->GetParent() );
+ 
+         // Make sure we only select items on the current screen
+-        if( m_frame->GetScreen()->CheckIfOnDrawList( item )
+-            || ( parent && m_frame->GetScreen()->CheckIfOnDrawList( parent ) ) )
++        if( currentScreen()->CheckIfOnDrawList( item )
++            || ( parent && currentScreen()->CheckIfOnDrawList( parent ) ) )
+         {
+             select( item );
+         }
+@@ -3981,9 +4165,9 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
+ 
+     if( bbox.GetWidth() != 0 && bbox.GetHeight() != 0 )
+     {
+-        if( m_frame->eeconfig()->m_CrossProbing.center_on_items )
++        if( eeSettings()->m_CrossProbing.center_on_items )
+         {
+-            if( m_frame->eeconfig()->m_CrossProbing.zoom_to_fit )
++            if( eeSettings()->m_CrossProbing.zoom_to_fit )
+                 ZoomFitCrossProbeBBox( bbox );
+ 
+             editFrame->FocusOnItem( focusItem );
+@@ -4029,7 +4213,7 @@ void SCH_SELECTION_TOOL::RebuildSelection()
+     }
+     else
+     {
+-        for( SCH_ITEM* item : m_frame->GetScreen()->Items() )
++        for( SCH_ITEM* item : currentScreen()->Items() )
+         {
+             // If the field and symbol are selected, only use the symbol
+             if( item->IsSelected() )
+@@ -4101,10 +4285,10 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+                 return false;
+         }
+ 
+-        if( !pin->IsVisible() && !m_frame->GetShowAllPins() )
++        if( !pin->IsVisible() && !showAllPins() )
+             return false;
+ 
+-        if( ( m_frame->eeconfig() && m_frame->eeconfig()->m_Selection.select_pin_selects_symbol ) || !m_filter.pins )
++        if( ( eeSettings() && eeSettings()->m_Selection.select_pin_selects_symbol ) || !m_filter.pins )
+         {
+             // Pin anchors have to be allowed for auto-starting wires.
+             if( aPos )
+@@ -4123,7 +4307,7 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+     }
+ 
+     case SCH_DIRECTIVE_LABEL_T:
+-        if( !m_frame->eeconfig()->m_Appearance.show_directive_labels )
++        if( !eeSettings()->m_Appearance.show_directive_labels )
+             return false;
+ 
+         break;
+@@ -4131,7 +4315,7 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+     case SCH_RULE_AREA_T:
+         // A rule area that exists solely to carry directive labels is hidden along with those
+         // labels, so it must not remain selectable while invisible.
+-        if( !m_frame->eeconfig()->m_Appearance.show_directive_labels
++        if( !eeSettings()->m_Appearance.show_directive_labels
+                 && static_cast<const SCH_RULE_AREA*>( aItem )->IsDirectiveLabelOnlyArea() )
+         {
+             return false;
+diff --git a/eeschema/tools/sch_selection_tool.h b/eeschema/tools/sch_selection_tool.h
+index e5218a0f9aaa277e200bbc1984f2cd1d461732b5..bd4e93086d9763bf7ce58e32cd7e9185173648c6 100644
+--- a/eeschema/tools/sch_selection_tool.h
++++ b/eeschema/tools/sch_selection_tool.h
+@@ -31,6 +31,15 @@
+ #include <sch_collectors.h>
+ #include <sch_symbol.h>
+ #include <gal/cursors.h>
++#include <preview_items/selection_area.h>
++#include <mouse_drag_action.h>
++#include <sch_sheet_path.h>
++
++#include <functional>
++
++class EESCHEMA_SETTINGS;
++class SCH_RENDER_SETTINGS;
++class SCH_SCREEN;
+ 
+ class SCH_BASE_FRAME;
+ class SCH_GROUP;
+@@ -248,7 +257,23 @@ protected:
+     SELECTION& selection() override { return m_selection; }
+ 
+ private:
+-    OPT_TOOL_EVENT autostartEvent( TOOL_EVENT* aEvent, EE_GRID_HELPER& aGrid, SCH_ITEM* aItem );
++    OPT_TOOL_EVENT autostartEvent( const VECTOR2I& aWhere, EE_GRID_HELPER& aGrid, SCH_ITEM* aItem );
++
++    /// The frame's, or without a frame the schematic's current sheet and screen, eeschema's
++    /// settings and the view's render settings.
++    SCH_SCREEN*           currentScreen() const;
++    SCH_SHEET_PATH        currentSheet() const;
++    EESCHEMA_SETTINGS*    eeSettings() const;
++    SCH_RENDER_SETTINGS*  renderSettings() const;
++    bool                  showAllPins() const;
++    bool                  pointEditorHasPoint() const;
++    void                  refreshCanvas();
++    void                  setCursor( KICURSOR aCursor );
++    void                  reportRejected( const SCH_SELECTION_FILTER_OPTIONS& aRejected );
++
++    /// selectMultiple()'s rectangle from @a aOrigin to @a aEnd.
++    void                  updateArea( KIGFX::PREVIEW::SELECTION_AREA& aArea, const VECTOR2I& aOrigin,
++                                      const VECTOR2I& aEnd, bool aFirst );
+ 
+     enum class STOP_CONDITION
+     {
+@@ -391,6 +416,68 @@ private:
+     /// Set up handlers for various events.
+     void setTransitions() override;
+ 
++public:
++    /*
++     * Main()'s steps for one mouse event each, for a host with no edit frame and no event loop
++     * (the screen shown is the schematic's current sheet, settings are eeschema's application
++     * settings, the view and its controls are the tool manager's). Main() uses them too.
++     */
++
++    /// Latch the modifiers of the event about to be handled (Main() does it for each event).
++    void SetModifierState( bool aShift, bool aCtrl, bool aAlt ) { setModifiersState( aShift, aCtrl, aAlt ); }
++
++    /// The clarification menu: called with the candidates instead of showing a menu; return true
++    /// with the chosen items left in the collector, or false to cancel.
++    void SetClarifyHandler( std::function<bool( SCH_COLLECTOR& )> aHandler ) { m_clarifyHandler = aHandler; }
++
++    /// Called with what the selection filter rejected when it rejected everything at a point
++    /// (the frame flashes those boxes in its selection filter panel).
++    void SetRejectedHandler( std::function<void( const SCH_SELECTION_FILTER_OPTIONS& )> aHandler )
++    {
++        m_rejectedHandler = aHandler;
++    }
++
++    /// A left click at @a aWhere. A click that should start drawing a wire or bus at a pin or a
++    /// line end (eeschema's automatic start) selects nothing and returns that tool's event.
++    OPT_TOOL_EVENT ClickAt( const VECTOR2I& aWhere );
++
++    /// The long click: the clarification menu for the point, without the heuristics.
++    void DisambiguateAt( const VECTOR2I& aWhere );
++
++    enum class DOUBLE_CLICK_ACTION
++    {
++        PROPERTIES,
++        ENTER_SHEET,
++        ENTER_GROUP
++    };
++
++    /// A left double click: selects the item there if nothing is selected; what follows.
++    DOUBLE_CLICK_ACTION DoubleClickAt( const VECTOR2I& aWhere );
++
++    enum class DRAG_START_ACTION
++    {
++        NONE,        ///< another tool is moving a new item
++        AREA,        ///< drag a selection rectangle (AreaUpdate / AreaEnd)
++        LASSO,       ///< drag a selection lasso
++        TABLE_CELLS, ///< select table cells
++        MOVE,        ///< move the selection (SCH_ACTIONS::move)
++        DRAG         ///< drag the selection, wires following (SCH_ACTIONS::drag)
++    };
++
++    /// A left drag starting at @a aOrigin with the frame's (or host's) drag preference: what it
++    /// does. A move or drag takes the selection the move tool would take (pins promoted).
++    DRAG_START_ACTION DragStartAt( const VECTOR2I& aOrigin, MOUSE_DRAG_ACTION aDragAction );
++
++    /// The selection rectangle dragged from @a aOrigin to @a aEnd (selectMultiple()'s steps); the
++    /// first update clears the selection unless the modifiers add or subtract.
++    const KIGFX::PREVIEW::SELECTION_AREA& AreaUpdate( const VECTOR2I& aOrigin, const VECTOR2I& aEnd );
++
++    /// The button went up: select what the rectangle takes.
++    void AreaEnd();
++
++    /// The rectangle was cancelled.
++    void AreaCancel();
++
+ private:
+     SCH_BASE_FRAME* m_frame;     // Pointer to the parent frame
+     SCH_SELECTION   m_selection; // Current state of selection
+@@ -414,6 +501,11 @@ private:
+ 
+     /// Snap helper kept across #Main runs; Reset() clears it on every reset except REDRAW.
+     std::unique_ptr<EE_GRID_HELPER> m_grid;
++
++    std::function<bool( SCH_COLLECTOR& )>                          m_clarifyHandler;
++    std::function<void( const SCH_SELECTION_FILTER_OPTIONS& )>     m_rejectedHandler;
++    KIGFX::PREVIEW::SELECTION_AREA                                 m_hostArea;
++    bool                                                           m_hostAreaActive = false;
+ };
+ 
+ #endif //SCH_SELECTION_TOOL_H

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The schematic's editing tool: what a click, a long press, a drag or a box selects is eeschema's
+// SCH_SELECTION_TOOL in the core (core-harness/src/sch_selection.h), asked once per UI event as
+// eeschema's selection tool handles each mouse event; a drag of the selection is eeschema's Drag
+// (the wires follow) or Move, by its "drag is move" preference; M and G start a move or a drag that
+// follows the pointer until a click (Esc cancels); R / Shift+R rotate, X / Y mirror, Delete deletes,
+// Ctrl+Z / Ctrl+Y undo and redo this user's edits. Every change is a commit in the core, which makes
+// it one op group of the schematic's collaboration session. The keys are eeschema's.
+
+import type { CoreClient } from "../client";
+import type { EditResult, SchSelectionChoice, SchSelectionResult } from "../protocol";
+import type { CollabSession } from "../collab/session";
+import { PopupMenu, type MenuItem } from "../collab/menu";
+import { MoveQueue } from "../collab/route";
+import { DISAMBIGUATION_DELAY_MS, modsOf } from "../collab/tools";
+import type { BoardView, DragMode, ToolHandler } from "../view";
+
+type Point = { x: number; y: number };
+
+export interface SchematicToolEvents {
+  /** The selection changed (KIIDs on the sheet shown, their boxes). */
+  onSelection?(r: SchSelectionResult): void;
+  /** A click without a drag: what is there (for the item card, net highlight and cross-probing). */
+  onClick?(world: Point, css: Point): void;
+  /** A double click asked to enter a sheet. */
+  onEnterSheet?(path: string): void;
+  onMessage?(text: string): void;
+  /** The pointer moved (world nm), for presence. */
+  onPointer?(world: Point): void;
+  /** A move or drag follows the pointer: from where it started to where the pointer is now (null: over). */
+  onMoving?(from: Point, to: Point | null): void;
+}
+
+export class SchematicTools implements ToolHandler {
+  /** eeschema's selection: KIIDs, sorted. */
+  selection: string[] = [];
+  boxes: [number, number, number, number][] = [];
+  /** The clarification menu (tests read its labels). */
+  readonly menu: PopupMenu;
+  /** Last pointer position (world nm): where keyboard actions act. */
+  pointer: Point = { x: 0, y: 0 };
+  /** The selection filter took everything at a click: its boxes (the page flashes them). */
+  onRejected: ((categories: string[]) => void) | null = null;
+  /** A move or drag that follows the pointer (M, G, or a drag of the selection). */
+  moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
+
+  private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
+  private longPress: ReturnType<typeof setTimeout> | null = null;
+  private heldMods = 0;
+  private areaMoves: MoveQueue | null = null;
+
+  constructor(
+    private readonly core: CoreClient,
+    private readonly view: BoardView,
+    private readonly session: CollabSession,
+    host: HTMLElement,
+    private readonly events: SchematicToolEvents = {},
+  ) {
+    this.menu = new PopupMenu(host);
+    const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
+    window.addEventListener("keydown", track, true);
+    window.addEventListener("keyup", track, true);
+  }
+
+  // ---- Pointer input (view.ts ToolHandler)
+
+  press(world: Point, css: Point, e: PointerEvent): Promise<boolean> {
+    this.heldMods = modsOf(e);
+    this.stopLongPress();
+    this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
+    if (!this.pressAt.second && !this.moving) {
+      const at = this.pressAt;
+      this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
+    }
+    return Promise.resolve(false);
+  }
+
+  hover(world: Point, e: PointerEvent) {
+    this.pointer = world;
+    this.heldMods = modsOf(e);
+    this.events.onPointer?.(world);
+    if (this.moving?.kind === "key") {
+      this.moving.moves.push(world);
+      this.events.onMoving?.(this.moving.from, world);
+    }
+  }
+
+  click(world: Point, css: Point, e: PointerEvent) {
+    this.stopLongPress();
+    const at = this.pressAt;
+    this.pressAt = null;
+    // A move started from the keyboard drops where the pointer clicks
+    if (this.moving?.kind === "key") {
+      this.moving.moves.push(world);
+      void this.finishMove();
+      return;
+    }
+    if (!at || at.consumed || at.second) return;
+    const mods = modsOf(e);
+    void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
+      this.core.request("kicadweb.schselect.v1.Click", { x: world.x, y: world.y, mods }),
+    ).then((r) => {
+      if (r && !r.pending) this.events.onClick?.(world, css);
+      if (r?.autostart) this.events.onMessage?.("Drawing wires is not available yet");
+    });
+  }
+
+  pressEnded() {
+    this.stopLongPress();
+    this.pressAt = null;
+  }
+
+  doubleClick(world: Point, e: MouseEvent) {
+    this.stopLongPress();
+    const mods = modsOf(e);
+    const css = this.view.worldToCss(world.x, world.y) ?? { x: 0, y: 0 };
+    void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
+      this.core.request("kicadweb.schselect.v1.DoubleClick", { x: world.x, y: world.y, mods }),
+    ).then((r) => {
+      if (r && "action" in r && r.action === "enterSheet" && r.sheet) this.events.onEnterSheet?.(r.sheet as string);
+    });
+  }
+
+  /** The left drag passed the threshold: eeschema's selection tool decides what it does. */
+  async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
+    this.stopLongPress();
+    const at = this.pressAt;
+    this.pressAt = null;
+    if (!at || at.consumed || this.moving) return "none";
+    const start = at.world;
+    const mods = modsOf(e);
+    const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
+      this.core.request("kicadweb.schselect.v1.DragStart", { x: start.x, y: start.y, mods }),
+    );
+    if (!r || r.pending || !("action" in r)) return "none";
+    if (r.action === "area") {
+      this.areaMoves = new MoveQueue(async (p) => {
+        this.publish(await this.core.request("kicadweb.schselect.v1.AreaMove", { x: p.x, y: p.y }));
+      });
+      return "box";
+    }
+    if (r.action === "move" || r.action === "drag") {
+      this.beginMove(r.action === "drag", start, "drag");
+      return "item";
+    }
+    return "none";
+  }
+
+  dragMove(world: Point) {
+    this.pointer = world;
+    this.events.onPointer?.(world);
+    if (!this.moving) return;
+    this.moving.moves.push(world);
+    this.events.onMoving?.(this.moving.from, world);
+  }
+
+  async dragEnd(world: Point) {
+    if (this.moving?.kind !== "drag") return;
+    this.moving.moves.push(world);
+    await this.finishMove();
+  }
+
+  boxMove(_from: Point, to: Point) {
+    this.areaMoves?.push({ x: to.x, y: to.y });
+  }
+
+  async boxEnd(_from: Point, to: Point) {
+    const moves = this.areaMoves;
+    this.areaMoves = null;
+    if (moves) {
+      moves.clear();
+      await moves.flush();
+    }
+    this.publish(await this.core.request("kicadweb.schselect.v1.AreaEnd", { x: to.x, y: to.y }));
+  }
+
+  // ---- Moves (eeschema's Move and Drag: SCH_MOVE_TOOL in the core)
+
+  /** Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at. */
+  beginMove(drag: boolean, at: Point, kind: "key" | "drag") {
+    let resolveBegan!: (ok: boolean) => void;
+    const began = new Promise<boolean>((r) => (resolveBegan = r));
+    const moves = new MoveQueue(async (p) => {
+      if (!(await began)) return;
+      this.core.notify("kicadweb.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !(this.heldMods & 1) });
+    });
+    this.moving = { kind, moves, began, from: at };
+    void this.session
+      .beginDrag(async () => {
+        const r = await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
+        if (r.ok) this.publish(r);
+        return { ok: r.ok, error: r.error };
+      })
+      .then((r) => {
+        resolveBegan(r.ok);
+        if (!r.ok && this.moving?.began === began) this.moving = null;
+      });
+  }
+
+  /** Drop the moving items where they are. */
+  async finishMove() {
+    const m = this.moving;
+    if (!m) return;
+    this.moving = null;
+    this.events.onMoving?.(m.from, null);
+    await m.moves.flush();
+    if (!(await m.began)) return;
+    await this.session.endDrag(async () => {
+      const r = await this.core.request("kicadweb.schedit.v1.MoveEnd", {});
+      this.publish(r);
+      return r;
+    });
+  }
+
+  async cancelMove() {
+    const m = this.moving;
+    if (!m) return;
+    this.moving = null;
+    this.events.onMoving?.(m.from, null);
+    m.moves.clear();
+    await m.moves.flush();
+    if (!(await m.began)) return;
+    await this.session.endDrag(async () => {
+      await this.core.request("kicadweb.schedit.v1.MoveCancel", {});
+      return {} as Record<string, never>;
+    });
+    this.publish(await this.core.request("kicadweb.schselect.v1.Get", {}));
+  }
+
+  // ---- Keyboard (eeschema's keys)
+
+  /** A key while the schematic is the active canvas; true if taken. */
+  key(e: KeyboardEvent): boolean {
+    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    const k = e.key.toLowerCase();
+    if (this.moving && e.key === "Escape") {
+      void this.cancelMove();
+      return true;
+    }
+    if (ctrl && k === "z" && !e.shiftKey) {
+      void this.session.undo();
+      return true;
+    }
+    if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) {
+      void this.session.redo();
+      return true;
+    }
+    if (ctrl || e.altKey || this.moving) return false;
+    const at = this.pointer;
+    switch (k) {
+      case "m":
+      case "g":
+        this.beginMove(k === "g", at, "key");
+        return true;
+      case "r":
+        void this.edit(() => this.core.request("kicadweb.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y }));
+        return true;
+      case "x":
+      case "y":
+        // eeschema: X mirrors horizontally, Y vertically
+        void this.edit(() => this.core.request("kicadweb.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y }));
+        return true;
+      case "delete":
+        void this.edit(() => this.core.request("kicadweb.schedit.v1.Delete", { x: at.x, y: at.y }));
+        return true;
+    }
+    return false;
+  }
+
+  /** Esc with nothing moving: clear the selection (true if there was one). */
+  async cancel() {
+    this.menu.cancel();
+    const r = await this.core.request("kicadweb.schselect.v1.Cancel", {});
+    this.publish(r);
+    return r.cleared === "selection";
+  }
+
+  /** Replace the selection (cross-probing, test hooks). */
+  async select(kiids: string[]) {
+    this.publish(await this.core.request("kicadweb.schselect.v1.Set", { kiids }));
+  }
+
+  async refresh() {
+    this.publish(await this.core.request("kicadweb.schselect.v1.Get", {}));
+  }
+
+  /** An edit through the collaboration session; the selection after it. */
+  edit(fn: () => Promise<EditResult & SchSelectionResult>) {
+    return this.session.edit(async () => {
+      const r = await fn();
+      this.publish(r);
+      if (!r.ok && r.error) this.events.onMessage?.(r.error);
+      return r;
+    });
+  }
+
+  // ---- Internals
+
+  private publish(r: SchSelectionResult) {
+    if (!r.ok) return;
+    this.selection = r.selection;
+    this.boxes = r.boxes ?? [];
+    this.events.onSelection?.(r);
+  }
+
+  /** One selection step; the clarification menu replays it with the user's choice. */
+  private async step<R extends SchSelectionResult>(
+    replay: Omit<SchSelectionChoice, "choice" | "more">,
+    css: Point,
+    request: () => Promise<R>,
+  ): Promise<R | null> {
+    const r = await request();
+    if (!r.ok) {
+      this.events.onMessage?.(r.error ?? "selection failed");
+      return null;
+    }
+    if (r.rejected?.length) this.onRejected?.(r.rejected);
+    if (r.pending) {
+      this.showMenu(r.pending, replay, css, false);
+      return r;
+    }
+    this.publish(r);
+    return r;
+  }
+
+  /** eeschema's clarification menu: the candidates (1–9), Select All (A), Show More Choices (M). */
+  private showMenu(
+    pending: NonNullable<SchSelectionResult["pending"]>,
+    replay: Omit<SchSelectionChoice, "choice" | "more">,
+    at: Point,
+    more: boolean,
+  ) {
+    const items: MenuItem[] = pending.candidates.map((c, i) => ({ id: c.kiid, label: c.text, key: i < 9 ? String(i + 1) : undefined }));
+    items.push("separator", { id: "all", label: "Select All", key: "A" });
+    if (pending.more && !more) items.push({ id: "more", label: "Show More Choices…", key: "M" });
+    this.menu.open({
+      at,
+      label: "Clarify selection",
+      items,
+      onChoose: (id) => {
+        const choice: SchSelectionChoice = { ...replay, choice: id === "more" ? "" : id, more: more || id === "more" };
+        void this.core.request("kicadweb.schselect.v1.Choose", choice).then((r) => {
+          if (r.pending) {
+            this.showMenu(r.pending, replay, at, true);
+            return;
+          }
+          this.publish(r);
+          if (replay.kind === "click") this.events.onClick?.({ x: replay.x, y: replay.y }, at);
+        });
+      },
+    });
+  }
+
+  private async longClick(at: { world: Point; css: Point; consumed: boolean }) {
+    this.longPress = null;
+    if (this.pressAt !== at) return;
+    // eeschema: once the timer has fired, the release is not a click
+    at.consumed = true;
+    const mods = this.heldMods;
+    await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
+      this.core.request("kicadweb.schselect.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
+    );
+  }
+
+  private stopLongPress() {
+    if (this.longPress) clearTimeout(this.longPress);
+    this.longPress = null;
+  }
+}

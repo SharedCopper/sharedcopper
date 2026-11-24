@@ -220,7 +220,9 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
   tool's loop run one pointer event at a time (`HostBegin/HostMove/HostEnd/HostCancel` around its
   existing step functions) and lets Delete take the caller's commit (as Rotate and Mirror already do).
   The old core-only drag and delete (inc. 1) and the viewer's own cross-probe selection are gone: the
-  selection tool is the selection.
+  selection tool is the selection. 0049 leaves the tools' dialog handlers out of the core (properties,
+  fields and the symbol chooser come back as the app's own panels in increment 4); 0050 and 0051 make
+  a drag's result independent of addresses and of the standard library's sort.
 
 Steps (increment 1):
 1. [x] Fidelity check of both encodings on the M7 corpus; decision (protobuf except symbols and sheets)
@@ -243,8 +245,23 @@ Steps (increment 2: selection + move/drag/rotate/delete):
 3. [x] App: `schematic/tools.ts` (click, long press menu, double click, drag start decision, box, M/G
        moves, R/Shift+R, X/Y, Delete, Ctrl+Z/Y, Esc), selection filter chips, presence (cursor, selection,
        move in progress) on the sheet shown, test hooks through the tools
-4. [ ] Build (patches 0049 link, 0050 drag order), smoke (native == wasm), e2e T1–T9 on both
-       renderers, every suite, docs, merge
+4. [x] Build (patches 0049 link, 0050 drag order, 0051 clean-up sort), smoke (native == wasm, all
+       converged), e2e C1–C10 + T1–T9 on both renderers (38/38), docs
+5. [x] Every suite on the increment's tree (all 27 green, 3:19–4:55 PM PST (23:19–00:55Z)) (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`, which has the
+       oracle; the second checkout has none: `error: missing .../native/oracle-install/bin/kicad-cli`),
+       started 2026-11-24 3:19 PM PST (23:19Z); README (Gemini 4 Neon review: took "place" for labels
+       and symbols, "the project link", "drag with connected wires", the downloads sentence; kept the
+       filter chips in eeschema's own order, which its suggestion misremembered); merge
+   The first full run on the second checkout also caught two M8 regressions, fixed: P6 (a click on
+   R202's centre now gets eeschema's clarification menu, symbol and value field: the test picks the
+   symbol) and P10 (the viewport saved before it was restored: view changes during the pane's attach
+   now wait for the restore; before, they hit `saveViewport` before its declaration, the phone page's
+   `Cannot access 'te' before initialization`).
+
+Left for later increments (not in increment 2): R / X / Y while a move is in progress (eeschema
+rotates the moving items; here the keys are ignored until the drop), a click on a pin or wire end
+starting a wire (says "Drawing wires is not available yet"), the properties dialogs (0049 leaves them
+out; increment 4's inspector replaces them).
 
 ### M10: schematic ↔ PCB
 Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group, Update Schematic from PCB,
@@ -409,8 +426,32 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   (the split cut the declaration's first line with the job cast; fixed in the patch).
 - KiCad 10.0.8 re-saving the exported project differs from the export in `generator_version` and in
   empty unit sub-symbols (`(symbol "HT_1_1")`) its writer leaves out; same file version (20260306).
-- Sentinel was at 94% (117 GB free) at the start; nothing deleted (enough room; `rm -rf` is the user's
-  call per the global rules).
+- Sentinel was at 94% (117 GB free) at the start; at 98% (49 GB) during increment 2 the M7 and M8
+  checkouts' build outputs were removed as the task allows (list in the M9 section): 133 GB free.
+- Increment 2, first link of the tools: 56 undefined symbols, e.g. `wasm-ld: error:
+  eeschema/libeeschema_core.a(sch_edit_tool.cpp.o): undefined symbol:
+  DIALOG_SYMBOL_PROPERTIES::DIALOG_SYMBOL_PROPERTIES(SCH_EDIT_FRAME*, SCH_SYMBOL*)`, `...(sch_base_frame.cpp.o):
+  undefined symbol: EVT_SCH_SELECTION_FILTER_FLASH`, `...(sch_edit_frame.cpp.o): undefined symbol:
+  DIALOG_ERC::DIALOG_ERC(SCH_EDIT_FRAME*)`, nng from the cross-probe client. wasm-ld only reports what
+  is live after GC, so the frame files themselves are fine; what made the dialogs live was the tools'
+  transitions (Properties, EditField, ChangeSymbols, the symbol chooser, GlobalEdit, RepeatDrawItem),
+  the edit tool's drawing-tool menu (`GetTool<SCH_DRAWING_TOOLS>`), the selection tool's filter flash
+  and Esc's net-highlight clear. Patch 0049 leaves those out under `KICAD_WEB_CORE` (as 0030 for
+  pcbnew). It also fixes 0047's cursor helper, which called itself.
+- First smoke with the tools: 2/22 steps converged. (1) The script read `at.value("x")` of a null
+  `at` on steps that select nothing: `kiid: [json.exception.type_error.306] cannot use value() with
+  null`. (2) A 100 mil wire move made no op: `performItemMove: delta=(0,0)` (WXTRACE=KICAD_SCH_MOVE):
+  the grid helper's magnetic snap to connection points has a range in pixels, and at a whole-sheet zoom
+  it pulled the cursor back onto the wire's own neighbours. The script and the page's test hooks now
+  zoom in on the item first (1 mil a pixel), as a user editing it would. (3) Deleting a junction lost
+  the merged wire: `SchDeleteJunction` adds the merged line (a copy, same KIID) before it removes the
+  old one, and the capture coalesced add-then-remove of that KIID into nothing. The capture now decides
+  each KIID by whether an item with it was there before and is there now.
+- Native vs wasm made different wires dragging a sheet in multichannel_mixer after 17 steps (alone:
+  identical). Two causes: the move tool's item sets and maps were ordered by address (patch 0050: by
+  KIID, `CompareByUuid`), and `SCHEMATIC::CleanUp()` sorts lines by left edge with `std::sort`, whose
+  order of ties differs between libstdc++ (native) and libc++ (wasm), so a merge kept the other line's
+  KIID (patch 0051: ties by KIID).
 
 ## Progress
 
@@ -425,6 +466,10 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
 - [x] M8: schematic viewer and projects (patch 0045, core viewer, server projects, project page,
       cross-probing, view state, tests, docs); merged into master, pushed (CI builds the image; the
       deploy is the ops repo's Renovate bump, not this thread's)
+- [x] M9 increment 1 (ops, fidelity, KiCad 10 download): `02a08cb`, `4726538` on master; CI "Build image"
+      run 45501272159 succeeded
+- [x] M9 increment 2 (selection, move/drag, rotate, mirror, delete through eeschema's tools): merged
+      into master after every suite passed
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
@@ -437,6 +482,9 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   (`typeinfo for SCH_EDIT_FRAME` undefined). Trim them like 0017 did for pcbnew, if size calls for it.
 - Don't let output order come from an R-tree walk (`Items().OfType()`): it depends on the tree's history
   and on the standard library. Sort by a key (0043).
+- Don't keep items an edit walks in sets or maps ordered by address, or sort them with ties left to
+  `std::sort`: order by KIID (`CompareByUuid`) (0050, 0051).
+- Don't script a tool-driven move at a whole-sheet zoom: the magnetic snap's range is in pixels.
 - Don't run hour-long jobs through a foreground `rbuild`/`ssh` from this machine: the connection drops.
   Run them detached on sentinel and wait remotely.
 - Don't `rbuild` (which syncs the sources) while a detached job on that checkout is still running: it

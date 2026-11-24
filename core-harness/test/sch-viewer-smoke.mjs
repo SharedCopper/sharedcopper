@@ -97,7 +97,7 @@ for (const sheet of sheets) {
       const found = JSON.parse(core.schFindSymbols(h, JSON.stringify([r.symbol.reference])));
       r.found = found.filter((f) => f.path === sheet.path).length;
       if (!found.some((f) => f.uuid === r.symbol.uuid)) throw new Error(`schFindSymbols did not find ${r.symbol.reference}`);
-      core.schViewerSelect(v, JSON.stringify([r.symbol.uuid]));
+      core.schSelectionSet(h, JSON.stringify([r.symbol.uuid]));
     }
     if (r.net) {
       core.schViewerHighlightNet(v, r.net);
@@ -107,7 +107,7 @@ for (const sheet of sheets) {
       core.viewerRender(v, false);
       writeFileSync(join(outDir, `${file.replace(/\.png$/, "")}-highlight.png`), png(cam.width, cam.height, core.viewerPixels(v)));
       core.schViewerHighlightNet(v, "");
-      core.schViewerSelect(v, "[]");
+      core.schSelectionSet(h, "[]");
     }
   } catch (e) {
     r.error = String(e?.stack || e);

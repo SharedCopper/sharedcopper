@@ -90,8 +90,58 @@ window 24).
 
 ### Every existing suite (`scripts/compare/m9-all.sh`)
 
-All 27 green on the increment's tree, 2026-11-24 12:31 PM–2:22 PM PST (20:31–22:22Z): the M9 smoke and
+All 27 green on increment 1's tree, 2026-11-24 12:31 PM–2:22 PM PST (20:31–22:22Z): the M9 smoke and
 two-browser test, the project page, the M8 schematic viewer, M7 (schematic engine), M0 (board engine),
 plot references, the M1 app (Cairo, WebGPU), the M2–M6 smokes (collab, router, zones, basics, selection,
 placement) and browser tests (collab on both renderers, layout, selection, placement, view state, zoom,
 GPU, decoupling, exchange), the service image and its deploy test.
+
+## Increment 2: selection, move, drag, rotate, mirror, delete
+
+eeschema's own `SCH_SELECTION_TOOL`, `SCH_MOVE_TOOL`, `SCH_EDIT_TOOL` and `SCH_LINE_WIRE_BUS_TOOL` run in
+the core without a frame or an event loop, one UI event per call (`core-harness/src/sch_selection.h`;
+KiCad patches 0047–0051, checkout `~/build/KiCadWeb-m9inc2`). Their edits go through the capturing
+commit of increment 1, so what travels is eeschema's result, its clean-up included.
+
+### Core (`scripts/sch-collab/smoke.sh`)
+
+The three-copy script now edits through the tools as a user would: the item's sheet shown, zoomed in
+on it, selected with the selection tool, then Move or Drag (two pointer steps and a drop), Rotate,
+Mirror or Delete; plus a grid of 14 × 14 clicks over every sheet through the selection tool. On
+complex_hierarchy, video, pic_programmer and multichannel_mixer: every step converged (22/22, 22/22,
+22/22, 19/19), and native and wasm made the same selections, the same ops (32, 133, 62, 45) and the
+same files. Fidelity and the apply path as in increment 1.
+
+What it took (Findings in the plan): wasm-ld found the tools' dialog handlers live (patch 0049 leaves
+them out of the core); a 100 mil move at a whole-sheet zoom snapped back onto the wire's neighbours
+(the magnetic snap's range is in pixels: the script and the page's test hooks zoom in first); deleting
+a junction lost the merged wire (eeschema adds a copy with the old KIID before removing the old line:
+the capture now decides each KIID by before and after); and a sheet drag gave different wires in
+native and wasm after 17 earlier steps, from sets ordered by address in the move tool (0050) and
+ties in the clean-up's `std::sort` (0051).
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+C1–C10 and T1–T9 green on both renderers (38 checks): a click selects and Esc clears; dragging a
+selected symbol drags it with its wires (the symbol and two wires in one group); a box from empty
+paper selects what is inside; R, X, Delete, Ctrl+Z and Ctrl+Y; M follows the pointer and a click drops
+it (500 mil); a long press where a symbol and its field overlap opens the clarification menu
+("Symbol RV201 [POT]", "Field Value '4,7K'", Select All) and 1 picks the symbol; everything converged
+byte-identically; with Symbols off in the selection filter a click no longer takes the symbol; and at
+phone width (390 px, touch) a tap selects, through the clarification menu where the tap is ambiguous,
+with no horizontal scrolling. The KiCad 10.0.8 round trip of the edited project as before (ERC 58
+violations, exit 0, after more edits).
+
+The test's own check counted a step whose result was `undefined` as passed (`s.ok !== false`); it is
+strict now, and T2/T5 look the moved symbol up among all items.
+
+### Every existing suite
+
+All 27 green on the increment's tree (`scripts/compare/m9-all.sh`), 2026-11-24 3:19–4:55 PM PST
+(23:19–00:55Z). The first run caught two regressions in the M8 project test, fixed: a click on a
+symbol's centre now meets eeschema's clarification menu when a field overlaps (the test picks the
+symbol from it), and view changes while the schematic attaches no longer overwrite the saved viewport.
+
+### Size
+
+`kicad-web-core.wasm` 46.51 → 47.32 MiB raw (+0.81), 9.02 → 9.17 MiB brotli (+0.15).

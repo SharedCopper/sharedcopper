@@ -310,6 +310,17 @@ try {
     const at = await page.evaluate(([x, y]) => window.kicadweb.project.toClient(x, y), [sym.bbox[0] + sym.bbox[2] / 2, sym.bbox[1] + sym.bbox[3] / 2]);
     await page.mouse.click(at.x, at.y);
     await page.waitForTimeout(800);
+    // eeschema's selection tool (M9) asks which item when the click lands on the symbol and one of
+    // its fields at once: pick the symbol, as a user would
+    const menu = await page.evaluate(() => {
+      const m = window.kicadweb.project.tools?.menu;
+      return m?.isOpen ? m.labels : null;
+    });
+    if (menu) {
+      const i = Math.max(0, menu.findIndex((l) => l.startsWith("Symbol")));
+      await page.locator(".popup-menu [role=menuitem]").nth(i).click();
+      await page.waitForTimeout(800);
+    }
     const a = await state(page);
     const boardSel = await page.evaluate(async () => {
       const sel = await window.kicadweb.collab.client.request("kicadweb.select.v1.Get", {});
@@ -322,6 +333,7 @@ try {
       info: a.info,
       pick: a.pick,
       boardSel,
+      menu,
     });
     await shot(page, "symbol");
   }

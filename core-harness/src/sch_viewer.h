@@ -47,11 +47,13 @@ void SchViewerFree( int aViewer );
 void SchViewerFreeAllOf( int aSchHandle );
 
 /// Edits (sch_collab.h): an item is about to leave its sheet file (and may be freed): out of the
-/// schematic's viewer now. An item changed in place (a drag step): redraw it. A commit is done:
+/// schematic's viewer now. A commit is done:
 /// viewers showing a touched sheet file show it again (dangling ends, junctions, references).
 void SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem );
-void SchViewerItemChanged( int aSchHandle, SCH_ITEM* aItem );
 void SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched );
+
+/// Something in the view moved (an interactive tool's step): draw the next frame.
+void SchViewerRefresh( int aSchHandle );
 
 void        SchViewerResize( int aViewer, int aWidth, int aHeight );
 void        SchViewerZoomFit( int aViewer );
@@ -87,10 +89,6 @@ void SchViewerHighlightNet( int aViewer, const std::string& aNet );
 
 /// {"net": the highlighted net or ""}.
 std::string SchViewerHighlight( int aViewer );
-
-/// Select (draw as selected) the symbols with these UUIDs on the sheet shown, as eeschema's
-/// cross-probe does; [] clears. @a aUuidsJson: ["uuid", ...].
-void SchViewerSelect( int aViewer, const std::string& aUuidsJson );
 
 /// Where symbols with these references are: [{"ref","uuid","path","unit","bbox":[x,y,w,h]}],
 /// one per placed unit, in hierarchy order. @a aRefsJson: ["R1", ...].

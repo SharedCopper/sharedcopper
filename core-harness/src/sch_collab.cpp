@@ -20,6 +20,7 @@
  */
 
 #include "sch_collab.h"
+#include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
@@ -697,8 +698,7 @@ private:
 
         struct NET_CHANGE
         {
-            int                       type = 0;
-            SCH_ITEM*                 item = nullptr;
+            int                       type = 0;         ///< CHT_ADD: new; CHT_MODIFY: there before
             SCH_SCREEN*               screen = nullptr;
             std::string               cls;
             std::string               beforeState;
@@ -724,6 +724,18 @@ private:
                 m_orphans.push_back( item );
         }
 
+        // The net change of a KIID is decided by whether an item with it was there before the edit
+        // and whether one is there now, not by the order of the entries: a replacement can be
+        // staged as the new object's add before the old one's remove, with the same KIID (wire
+        // merges copy a line, KIID and all).
+        std::set<SCH_ITEM*> added;
+
+        for( REC& rec : m_recs )
+        {
+            if( rec.type == CHT_ADD )
+                added.insert( rec.item );
+        }
+
         for( REC& rec : m_recs )
         {
             auto [it, inserted] = changes.try_emplace( rec.id );
@@ -732,34 +744,25 @@ private:
             if( inserted )
             {
                 order.push_back( rec.id );
-                c.type = rec.type;
-                c.item = rec.item;
-                c.screen = rec.screen;
                 c.cls = rec.cls;
-                c.beforeState = std::move( rec.beforeState );
-                c.before = std::move( rec.before );
-                continue;
+                c.type = CHT_ADD;   // until an item that was there before shows up
             }
 
-            if( c.type == CHT_ADD && rec.type == CHT_REMOVE )
-                c.type = 0;                                     // added and removed: nothing
-            else if( c.type == CHT_REMOVE && rec.type == CHT_ADD )
-                c.type = CHT_MODIFY;                            // replaced
-            else if( c.type == CHT_MODIFY && rec.type == CHT_REMOVE )
-                c.type = CHT_REMOVE;
-            else if( c.type == 0 && rec.type == CHT_ADD )
-                c.type = CHT_ADD;
+            // An entry for an object this edit did not add: an item that was there before
+            if( rec.type == CHT_ADD || added.count( rec.item ) )
+                continue;
+
+            if( c.type == CHT_ADD )
+            {
+                c.type = CHT_MODIFY;
+                c.screen = rec.screen;
+                c.cls = rec.cls;
+            }
 
             if( c.beforeState.empty() && !rec.beforeState.empty() )
             {
                 c.beforeState = std::move( rec.beforeState );
                 c.before = std::move( rec.before );
-            }
-
-            if( rec.type != CHT_REMOVE )
-            {
-                c.item = rec.item;
-                c.screen = rec.screen;
             }
         }
 
@@ -769,16 +772,13 @@ private:
         {
             NET_CHANGE& c = changes[id];
 
-            if( c.type == 0 )
-                continue;
-
             // What is in the sheet files now decides add/modify vs remove
             LOCATED live = locate( *sch, id );
 
             json op;
             op["kiid"] = kiidStr( id );
 
-            if( c.type == CHT_REMOVE || !live.item )
+            if( !live.item )
             {
                 if( c.type == CHT_ADD || c.beforeState.empty() )
                     continue;
@@ -852,27 +852,25 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
 
     aCommit.m_orphans.clear();
     KICADWEB::SchViewerAfterEdit( aSch, aCommit.m_touched );
+    KICADWEB::SchSelectionAfterCommit( aSch );
     aCommit.m_touched.clear();
     return ops;
 }
 
 
-struct DRAG
-{
-    std::unique_ptr<SCH_CAPTURE_COMMIT> commit;
-    std::vector<SCH_ITEM*>              items;
-    VECTOR2I                            applied;   ///< schematic IU
-};
+} // namespace
 
-std::map<int, DRAG> g_drags;
 
-/// nm (the API's unit) to schematic IU (100 nm)
-int toIU( double aNm )
+std::unique_ptr<SCH_COMMIT> KICADWEB::SchMakeCaptureCommit( int aSch )
 {
-    return KiROUND( aNm / 100.0 );
+    return std::make_unique<SCH_CAPTURE_COMMIT>( aSch, SchToolManager( aSch ) );
 }
 
-} // namespace
+
+json KICADWEB::SchPushCaptured( int aSch, SCH_COMMIT& aCommit, const wxString& aMessage )
+{
+    return pushCaptured( aSch, static_cast<SCH_CAPTURE_COMMIT&>( aCommit ), aMessage, false );
+}
 
 
 std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
@@ -1465,142 +1463,6 @@ std::string KICADWEB::SchApplyRoundTrip( int aSch )
     out["readd"] = r3.value( "ok", false ) ? compare( original, saveAll( *sch ) )
                                             : json{ { "error", r3.value( "error", "" ) } };
     return out.dump();
-}
-
-
-std::string KICADWEB::SchEditDragBegin( int aSch, const std::string& aKiidsJson )
-{
-    SCHEMATIC*    sch = GetSchematic( aSch );
-    TOOL_MANAGER* tools = SchToolManager( aSch );
-
-    if( !sch || !tools )
-        return errorJson( "bad schematic handle" );
-
-    SchEditDragCancel( aSch );
-
-    json ids = json::parse( aKiidsJson, nullptr, false );
-    DRAG drag;
-    drag.commit = std::make_unique<SCH_CAPTURE_COMMIT>( aSch, tools );
-
-    if( ids.is_array() )
-    {
-        for( const json& id : ids )
-        {
-            LOCATED l = id.is_string() ? locateEditable( *sch, id.get<std::string>() ) : LOCATED();
-
-            if( !l.item )
-                return errorJson( "drag: no item " + id.dump() );
-
-            if( l.item->IsLocked() )
-                return errorJson( "drag: " + id.get<std::string>() + " is locked" );
-
-            if( std::find( drag.items.begin(), drag.items.end(), l.item ) == drag.items.end() )
-            {
-                drag.commit->Modify( l.item, l.screen );
-                drag.items.push_back( l.item );
-            }
-        }
-    }
-
-    if( drag.items.empty() )
-        return errorJson( "drag: nothing to move" );
-
-    g_drags[aSch] = std::move( drag );
-    return "{\"ok\":true}";
-}
-
-
-void KICADWEB::SchEditDragMove( int aSch, double aDx, double aDy )
-{
-    auto it = g_drags.find( aSch );
-
-    if( it == g_drags.end() )
-        return;
-
-    DRAG&    drag = it->second;
-    VECTOR2I target( toIU( aDx ), toIU( aDy ) );
-    VECTOR2I delta = target - drag.applied;
-
-    if( delta == VECTOR2I( 0, 0 ) )
-        return;
-
-    for( SCH_ITEM* item : drag.items )
-    {
-        item->Move( delta );
-        SchViewerItemChanged( aSch, item );
-    }
-
-    drag.applied = target;
-}
-
-
-std::string KICADWEB::SchEditDragEnd( int aSch )
-{
-    auto it = g_drags.find( aSch );
-
-    if( it == g_drags.end() )
-        return errorJson( "no drag in progress" );
-
-    DRAG drag = std::move( it->second );
-    g_drags.erase( it );
-
-    if( drag.applied == VECTOR2I( 0, 0 ) )
-    {
-        drag.commit->Revert();
-        SchViewerAfterEdit( aSch, {} );
-        return opsJson( json::array() );
-    }
-
-    return opsJson( pushCaptured( aSch, *drag.commit, wxS( "Move" ), false ) );
-}
-
-
-void KICADWEB::SchEditDragCancel( int aSch )
-{
-    auto it = g_drags.find( aSch );
-
-    if( it == g_drags.end() )
-        return;
-
-    it->second.commit->Revert();
-
-    for( SCH_ITEM* item : it->second.items )
-        SchViewerItemChanged( aSch, item );
-
-    g_drags.erase( it );
-}
-
-
-std::string KICADWEB::SchEditDelete( int aSch, const std::string& aKiidsJson )
-{
-    SCHEMATIC*    sch = GetSchematic( aSch );
-    TOOL_MANAGER* tools = SchToolManager( aSch );
-
-    if( !sch || !tools )
-        return errorJson( "bad schematic handle" );
-
-    json               ids = json::parse( aKiidsJson, nullptr, false );
-    SCH_CAPTURE_COMMIT commit( aSch, tools );
-    std::set<SCH_ITEM*> staged;
-
-    if( ids.is_array() )
-    {
-        for( const json& id : ids )
-        {
-            LOCATED l = id.is_string() ? locate( *sch, KIID( wxString::FromUTF8( id.get<std::string>() ) ) ) : LOCATED();
-
-            if( !l.item )
-                return errorJson( "delete: no top-level item " + id.dump() );
-
-            if( staged.insert( l.item ).second )
-                commit.Remove( l.item, l.screen );
-        }
-    }
-
-    if( commit.Empty() )
-        return opsJson( json::array() );
-
-    return opsJson( pushCaptured( aSch, commit, wxS( "Delete" ), false ) );
 }
 
 

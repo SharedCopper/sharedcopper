@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 13:33:21 -0800
+Subject: [PATCH] eeschema tools: link the selection and edit tools into the
+ headless core
+
+Under KICAD_WEB_CORE the selection and edit tool objects referenced
+editor-only code the headless source set leaves out: the selection
+filter panel's highlight event, net highlighting through the editor
+control (the edit frame's hierarchy pane and cross-probing), and the
+edit tool's dialog handlers (properties, fields, change symbols, the
+symbol chooser, global edit, repeat with its sheet dialog and
+annotation) and its drawing-tool menu.
+
+Leave those references out of the headless core, as the PCB selection
+tool does. The rejected-items handler stands in for the filter
+highlight.
+
+Also fix the selection tool's cursor helper, which called itself
+instead of the canvas.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_edit_tool.cpp      | 19 ++++++++++++++++++-
+ eeschema/tools/sch_selection_tool.cpp | 11 +++++++++--
+ 2 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index f4845e11cd12b59c879a67cc89ffebf64c5c9d2c..98456bc952ec8c993900cdaee7a8b3a5482ef728 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -322,10 +322,15 @@ bool SCH_EDIT_TOOL::Init()
+ {
+     SCH_TOOL_BASE::Init();
+ 
++#ifndef KICAD_WEB_CORE
++    // The headless core has no drawing tools (they place through the editor's dialogs).
+     SCH_DRAWING_TOOLS* drawingTools = m_toolMgr->GetTool<SCH_DRAWING_TOOLS>();
++#endif
+     SCH_MOVE_TOOL*     moveTool = m_toolMgr->GetTool<SCH_MOVE_TOOL>();
+ 
++#ifndef KICAD_WEB_CORE
+     wxASSERT_MSG( drawingTools, "eeshema.InteractiveDrawing tool is not available" );
++#endif
+ 
+     static const std::vector<KICAD_T> attribTypes = { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T };
+     static const std::vector<KICAD_T> sheetTypes = { SCH_SHEET_T };
+@@ -913,6 +918,7 @@ bool SCH_EDIT_TOOL::Init()
+     moveMenu.AddItem( ACTIONS::doDelete,              S_C::NotEmpty );
+     moveMenu.AddItem( ACTIONS::duplicate,             duplicateCondition );
+ 
++#ifndef KICAD_WEB_CORE
+     //
+     // Add editing actions to the drawing tool menu
+     //
+@@ -940,6 +946,7 @@ bool SCH_EDIT_TOOL::Init()
+     drawMenu.AddItem( SCH_ACTIONS::toGLabel,          anyTextTool && S_C::Idle, 200 );
+     drawMenu.AddItem( SCH_ACTIONS::toText,            anyTextTool && S_C::Idle, 200 );
+     drawMenu.AddItem( SCH_ACTIONS::toTextBox,         anyTextTool && S_C::Idle, 200 );
++#endif
+ 
+     //
+     // Add editing actions to the selection tool menu
+@@ -4305,8 +4312,12 @@ int SCH_EDIT_TOOL::modifyLockSelected( MODIFY_MODE aMode )
+ void SCH_EDIT_TOOL::setTransitions()
+ {
+     // clang-format off
++#ifndef KICAD_WEB_CORE
++    // The handlers left out of the headless core open the editor's dialogs (properties, field,
++    // sheet and change-symbol dialogs, the symbol chooser, global edit) or annotate through it.
+     Go( &SCH_EDIT_TOOL::RepeatDrawItem,     SCH_ACTIONS::repeatDrawItem.MakeEvent() );
+-    Go( &SCH_EDIT_TOOL::Rotate,             SCH_ACTIONS::rotateCW.MakeEvent() );
++#endif
++    Go( &SCH_EDIT_TOOL::Rotate,            SCH_ACTIONS::rotateCW.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::Rotate,             SCH_ACTIONS::rotateCCW.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::Mirror,             SCH_ACTIONS::mirrorV.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::Mirror,             SCH_ACTIONS::mirrorH.MakeEvent() );
+@@ -4323,16 +4334,20 @@ void SCH_EDIT_TOOL::setTransitions()
+     Go( &SCH_EDIT_TOOL::Increment,          ACTIONS::incrementSecondary.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::Increment,          ACTIONS::decrementSecondary.MakeEvent() );
+ 
++#ifndef KICAD_WEB_CORE
+     Go( &SCH_EDIT_TOOL::Properties,         SCH_ACTIONS::properties.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::EditField,          SCH_ACTIONS::editReference.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::EditField,          SCH_ACTIONS::editValue.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::EditField,          SCH_ACTIONS::editFootprint.MakeEvent() );
++#endif
+     Go( &SCH_EDIT_TOOL::AutoplaceFields,    SCH_ACTIONS::autoplaceFields.MakeEvent() );
++#ifndef KICAD_WEB_CORE
+     Go( &SCH_EDIT_TOOL::ChangeSymbols,      SCH_ACTIONS::changeSymbols.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::ChangeSymbols,      SCH_ACTIONS::updateSymbols.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::ChangeSymbols,      SCH_ACTIONS::changeSymbol.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::ChangeSymbols,      SCH_ACTIONS::updateSymbol.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::SetVariantSymbol,   SCH_ACTIONS::setVariantSymbol.MakeEvent() );
++#endif
+     Go( &SCH_EDIT_TOOL::ClearVariantSymbol, SCH_ACTIONS::clearVariantSymbol.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::CycleBodyStyle,     SCH_ACTIONS::cycleBodyStyle.MakeEvent() );
+     Go( &SCH_EDIT_TOOL::ChangeTextType,     SCH_ACTIONS::toLabel.MakeEvent() );
+@@ -4357,7 +4372,9 @@ void SCH_EDIT_TOOL::setTransitions()
+     Go( &SCH_EDIT_TOOL::Unlock,             SCH_ACTIONS::unlock.MakeEvent() );
+ 
+     Go( &SCH_EDIT_TOOL::CleanupSheetPins,   SCH_ACTIONS::cleanupSheetPins.MakeEvent() );
++#ifndef KICAD_WEB_CORE
+     Go( &SCH_EDIT_TOOL::GlobalEdit,         SCH_ACTIONS::editTextAndGraphics.MakeEvent() );
++#endif
+     Go( &SCH_EDIT_TOOL::EditPageNumber,     SCH_ACTIONS::editPageNumber.MakeEvent() );
+ 
+     Go( &SCH_EDIT_TOOL::DdAppendFile,       SCH_ACTIONS::ddAppendFile.MakeEvent() );
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index 685ad8f3278a5b7c7774ce51e6f46fbf2b1ae66a..1997276c5298a1a9065f0d3e55423a1279dc5242 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -581,15 +581,19 @@ void SCH_SELECTION_TOOL::refreshCanvas()
+ void SCH_SELECTION_TOOL::setCursor( KICURSOR aCursor )
+ {
+     if( m_frame )
+-        setCursor( aCursor );
++        m_frame->GetCanvas()->SetCurrentCursor( aCursor );
+ }
+ 
+ 
+ void SCH_SELECTION_TOOL::reportRejected( const SCH_SELECTION_FILTER_OPTIONS& aRejected )
+ {
++#ifndef KICAD_WEB_CORE
++    // The headless core has no selection filter panel (it lives in the editor's widgets).
+     if( m_frame )
+         m_frame->HighlightSelectionFilter( aRejected );
+-    else if( m_rejectedHandler )
++    else
++#endif
++    if( m_rejectedHandler )
+         m_rejectedHandler( aRejected );
+ }
+ 
+@@ -1373,6 +1377,8 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                 {
+                     ExitGroup();
+                 }
++#ifndef KICAD_WEB_CORE
++                // Net highlighting belongs to the editor frame (and its hierarchy pane).
+                 else
+                 {
+                     SCH_EDITOR_CONTROL* editor = m_toolMgr->GetTool<SCH_EDITOR_CONTROL>();
+@@ -1380,6 +1386,7 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
+                     if( editor && eeSettings()->m_Input.esc_clears_net_highlight )
+                         editor->ClearHighlight( *evt );
+                 }
++#endif
+             }
+         }
+         else if( evt->IsAction( &ACTIONS::selectionActivate ) )

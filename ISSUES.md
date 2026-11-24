@@ -79,3 +79,12 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `consoleErrors` in `results.json`.
 - **Why it matters:** each assert is a code path KiCad says shouldn't run, and the noise hides real
   errors in the console.
+
+## Browser tests count a check that came out `undefined` as passed
+
+- **What:** `app/test/{decoupling,exchange,layout,placement,project,selection,viewstate}.mjs` record a
+  step as passed when its `ok` is anything but `false` (`const ok = s.ok !== false`). A check written
+  as `a && b.x !== c.x` with `a` undefined passes. Found in M9's `sch-collab.mjs` (fixed there): T5
+  passed with the moved symbol not found (`"moved": null`).
+- **Repro:** any of those tests; a step whose `ok` expression short-circuits on `undefined` or `null`.
+- **Why it matters:** a broken feature can show as green.

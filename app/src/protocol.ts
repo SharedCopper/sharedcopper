@@ -116,6 +116,41 @@ export interface SchHit {
   sheet?: { path: string; name: string; file: string };
 }
 
+/** eeschema's selection after a step (core-harness/src/sch_selection.h). */
+export interface SchSelectionResult {
+  ok: boolean;
+  error?: string;
+  /** KIIDs (symbols, pins, fields, wires, labels...), sorted. */
+  selection: string[];
+  /** Their bounding boxes, nm. */
+  boxes?: [number, number, number, number][];
+  /** eeschema's description of a lone selected item. */
+  description?: string;
+  /** The clarification menu: answer with Choose. */
+  pending?: { candidates: { kiid: string; text: string; class: string }[]; more: boolean };
+  /** The selection filter took everything at the point. */
+  rejected?: string[];
+  /** eeschema would start drawing here (a click on a pin end or a line end). */
+  autostart?: { tool: "wire" | "bus" | "lines"; x: number; y: number };
+}
+
+export interface SchSelectionChoice {
+  x: number;
+  y: number;
+  mods: number;
+  kind: "click" | "disambiguate" | "double";
+  /** A candidate's KIID, "all", or "" with `more` for the full list. */
+  choice: string;
+  more: boolean;
+}
+
+/** eeschema's selection preferences (sch_selection.h SchSelectionConfigure). */
+export interface SchSelectionSettings {
+  dragAction?: "select" | "dragSelected" | "dragAny";
+  dragIsMove?: boolean;
+  filter?: Record<string, boolean>;
+}
+
 /** A top-level schematic item (core-harness/src/sch_collab.h SchListItems); nm. */
 export interface SchListedItem {
   kiid: string;
@@ -813,12 +848,38 @@ export interface Requests {
   "kicadweb.schcollab.v1.Save": [Record<string, never>, { files: Record<string, string> }];
   /** The schematic's items (top level), sorted by sheet file and KIID; "" for every file. */
   "kicadweb.schcollab.v1.List": [{ file?: string; limit?: number }, { items: SchListedItem[] }];
-  /** Schematic edits (sch_collab.h); a drag's moves are the DragMove notification with surface "sch". */
-  "kicadweb.schedit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
-  "kicadweb.schedit.v1.DragEnd": [Record<string, never>, EditResult];
-  "kicadweb.schedit.v1.DragCancel": [Record<string, never>, Record<string, never>];
-  "kicadweb.schedit.v1.Delete": [{ kiids: string[] }, EditResult];
+  /** Set properties of a schematic item by KiCad property name (sch_collab.h). */
   "kicadweb.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
+
+  /**
+   * The schematic's tools (core-harness/src/sch_selection.h): eeschema's selection tool one UI event
+   * at a time on the sheet shown (points nm; mods 1 Shift, 2 Ctrl, 4 Alt), its move tool (M moves,
+   * G drags with the wires following; the pointer's moves are the MoveTo notification), and its edit
+   * tool's rotate, mirror and delete. Edits return their ops with the selection after them.
+   */
+  "kicadweb.schselect.v1.Configure": [SchSelectionSettings, SchSelectionResult & SchSelectionSettings];
+  "kicadweb.schselect.v1.Click": [{ x: number; y: number; mods: number }, SchSelectionResult];
+  "kicadweb.schselect.v1.Disambiguate": [{ x: number; y: number; mods: number }, SchSelectionResult];
+  "kicadweb.schselect.v1.Choose": [SchSelectionChoice, SchSelectionResult];
+  "kicadweb.schselect.v1.DoubleClick": [
+    { x: number; y: number; mods: number },
+    SchSelectionResult & { action?: "properties" | "enterSheet" | "enterGroup"; sheet?: string },
+  ];
+  "kicadweb.schselect.v1.DragStart": [
+    { x: number; y: number; mods: number },
+    SchSelectionResult & { action?: "area" | "move" | "drag" | "tableCells" | "none" },
+  ];
+  "kicadweb.schselect.v1.AreaMove": [{ x: number; y: number }, SchSelectionResult & { mode?: "inside" | "touching" }];
+  "kicadweb.schselect.v1.AreaEnd": [{ x: number; y: number }, SchSelectionResult];
+  "kicadweb.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
+  "kicadweb.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
+  "kicadweb.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
+  "kicadweb.schedit.v1.MoveBegin": [{ drag: boolean; x: number; y: number }, SchSelectionResult & { items?: string[] }];
+  "kicadweb.schedit.v1.MoveEnd": [Record<string, never>, EditResult & SchSelectionResult];
+  "kicadweb.schedit.v1.MoveCancel": [Record<string, never>, Record<string, never>];
+  "kicadweb.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
+  "kicadweb.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
+  "kicadweb.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
@@ -958,9 +1019,11 @@ export interface Requests {
 /** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
 export interface Notifications {
   "kicadweb.viewer.v1.Camera": CameraOp;
-  /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame.
-   *  surface "sch": the schematic's drag (kicadweb.schedit.v1.DragBegin). */
-  "kicadweb.edit.v1.DragMove": { dx: number; dy: number } & OnSurface;
+  /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
+  "kicadweb.edit.v1.DragMove": { dx: number; dy: number };
+  /** The schematic's move or drag (kicadweb.schedit.v1.MoveBegin) follows the pointer (nm); snapped
+   *  to the grid unless `snap` is false (Shift). */
+  "kicadweb.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
 }
 
 /** Unsolicited messages from the Worker. */

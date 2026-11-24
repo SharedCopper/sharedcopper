@@ -4,13 +4,16 @@
 // time in the core Worker (the "sch" surface, core-harness/src/sch_viewer.h), with eeschema's sheet
 // navigation around it: the hierarchy tree (the Sheets panel), breadcrumbs, Enter Sheet (double
 // click a sheet symbol), Leave Sheet (Alt+Backspace), Previous/Next Sheet (Page Up/Down), Back and
-// Forward (Alt+Left/Right). A click shows what is there and selects it (symbols are drawn selected;
-// a net item highlights its net), as eeschema's selection tool and net highlight do; the page wires
-// those to the board for cross-probing (project.ts).
+// Forward (Alt+Left/Right). With editing on (enableEditing(), the schematic's collaboration session),
+// eeschema's selection, move and edit tools take the pointer and keys (tools.ts); a click also shows
+// what is there (a net item highlights its net), and the page wires that to the board for
+// cross-probing (project.ts).
 
 import type { CoreClient } from "../client";
-import type { Renderer, SchHit, SheetInfo, SymbolPlace } from "../protocol";
+import type { CollabSession } from "../collab/session";
+import type { Renderer, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler } from "../view";
+import { SchematicTools } from "./tools";
 
 type Point = { x: number; y: number };
 
@@ -29,6 +32,12 @@ export interface SchematicPaneEvents {
   onSheet?(sheet: SheetInfo): void;
   /** The view moved (a frame landed): the page saves the sheet's viewport. */
   onViewChange?(): void;
+  /** eeschema's selection changed (editing on). */
+  onSelection?(r: SchSelectionResult): void;
+  /** The pointer moved over the canvas (world nm). */
+  onPointer?(world: { x: number; y: number }): void;
+  /** A move or drag in progress (to null: over). */
+  onMoving?(from: { x: number; y: number }, to: { x: number; y: number } | null): void;
   onRenderer?(info: RendererInfo): void;
   status?(text: string): void;
   /** What is under the pointer, for the status bar ("" when nothing). */
@@ -59,6 +68,8 @@ export class SchematicPane {
   picked: SchHit | null = null;
   private history: string[] = [];
   private future: string[] = [];
+  /** eeschema's tools (set by enableEditing()). */
+  tools: SchematicTools | null = null;
   private hoverTimer: ReturnType<typeof setTimeout> | null = null;
   private hoverAt: Point | null = null;
   private readonly crumbs: HTMLElement;
@@ -110,6 +121,39 @@ export class SchematicPane {
     return this.view.setRenderer(r);
   }
 
+  /** Edit through @a session: eeschema's tools take the pointer and the keys. */
+  enableEditing(session: CollabSession, host: HTMLElement) {
+    const tools = new SchematicTools(this.client, this.view, session, host, {
+      onSelection: (r) => {
+        this.selected = r.selection;
+        this.events.onSelection?.(r);
+      },
+      onClick: (_world, css) => void this.click(css, false),
+      onEnterSheet: (path) => void (this.sheet(path) && this.showSheet(path)),
+      onMessage: (text) => this.events.status?.(text),
+      onPointer: (w) => this.events.onPointer?.(w),
+      onMoving: (from, to) => this.events.onMoving?.(from, to),
+    });
+    this.tools = tools;
+    const viewer = this.tool();
+    this.view.tool = {
+      press: (w, c, e) => tools.press(w, c, e),
+      dragStart: (w, e) => tools.dragStart(w, e),
+      dragMove: (w) => tools.dragMove(w),
+      dragEnd: (w) => void tools.dragEnd(w),
+      boxMove: (f, t) => tools.boxMove(f, t),
+      boxEnd: (f, t) => void tools.boxEnd(f, t),
+      click: (w, c, e) => tools.click(w, c, e),
+      pressEnded: () => tools.pressEnded(),
+      doubleClick: (w, e) => tools.doubleClick(w, e),
+      hover: (w, e) => {
+        tools.hover(w, e);
+        viewer.hover?.(w, e);
+      },
+    };
+    return tools;
+  }
+
   sheet(path: string) {
     return this.sheets.find((s) => s.path === path) ?? null;
   }
@@ -133,6 +177,7 @@ export class SchematicPane {
     if (!this.sheet(path)) throw new Error(`no sheet ${path}`);
     const from = this.current?.path;
     if (path !== from) {
+      await this.tools?.cancelMove();
       const { sheet } = await this.client.request("kicadweb.sch.v1.ShowSheet", { path });
       if (from && opts.remember !== false) {
         this.history.push(from);
@@ -145,6 +190,8 @@ export class SchematicPane {
       this.renderCrumbs();
       this.renderInfo();
       this.events.onSheet?.(sheet);
+      // eeschema clears the selection on another sheet
+      await this.tools?.refresh();
     }
     if (opts.viewport) await this.setViewport(opts.viewport);
   }
@@ -198,10 +245,11 @@ export class SchematicPane {
     if (!quiet) this.events.onNet?.(net);
   }
 
-  /** Draw these symbols (UUIDs on the sheet shown) as selected. */
+  /** Select these items (UUIDs on the sheet shown) with eeschema's selection tool. */
   async select(uuids: string[]) {
     this.selected = uuids;
     await this.client.request("kicadweb.sch.v1.Select", { uuids });
+    await this.tools?.refresh();
   }
 
   /**
@@ -280,16 +328,16 @@ export class SchematicPane {
   }
 
   /**
-   * A click: what is there is selected and shown (a symbol, its pin or field select the symbol);
-   * an item on a net highlights the net, a click on nothing clears both (eeschema's selection tool
-   * and highlight, with cross-probing on).
+   * A click: what is there is shown (a symbol, its pin or field: the symbol); an item on a net
+   * highlights the net, a click on nothing clears it (eeschema's highlight, with cross-probing on).
+   * Without editing, the symbol is also selected; with it, eeschema's selection tool has selected.
    */
-  async click(css: Point) {
+  async click(css: Point, select = true) {
     this.hoverAt = css;
     const hit = await this.hitTest(css);
     this.picked = hit;
     const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
-    await this.select(symbol ? [symbol.uuid] : []);
+    if (select) await this.select(symbol ? [symbol.uuid] : []);
     const net = hit?.net ?? "";
     if (net !== this.net) await this.highlightNet(net);
     this.renderInfo();
@@ -304,6 +352,14 @@ export class SchematicPane {
 
   /** Keys while the schematic is the active canvas; true if taken. */
   key(e: KeyboardEvent): boolean {
+    if (this.tools?.key(e)) return true;
+    if (e.key === "Escape" && this.tools?.selection.length) {
+      void this.tools.cancel();
+      this.picked = null;
+      this.renderInfo();
+      this.events.onSymbols?.([]);
+      return true;
+    }
     if (e.key === "Backspace" && e.altKey) void this.leaveSheet();
     else if (e.key === "PageUp" && !e.ctrlKey) void this.stepSheet(-1);
     else if (e.key === "PageDown" && !e.ctrlKey) void this.stepSheet(1);

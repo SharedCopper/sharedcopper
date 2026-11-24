@@ -15,6 +15,7 @@
 
 #include "sch_viewer.h"
 #include "buffer_gal.h"
+#include "sch_selection.h"
 #include "gpu_canvas.h"
 #include "schematic.h"
 
@@ -117,7 +118,6 @@ struct SCH_VIEWER
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
     wxString       highlightNet;   ///< eeschema's highlighted connection
-    std::set<KIID> selected;       ///< symbols drawn as selected (cross-probing)
 
     bool    printing = false;
     /// eeschema's "mark simulation exclusions" (an editor-only overlay), as it was before print mode
@@ -135,6 +135,10 @@ struct SCH_VIEWER
 
     ~SCH_VIEWER()
     {
+        // The schematic's tools draw into this view: they let go of it first
+        if( view )
+            KICADWEB::SchToolsViewDetached( schHandle );
+
         if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ); cfg && markSimExclusions )
             cfg->m_Appearance.mark_sim_exclusions = *markSimExclusions;
 
@@ -304,38 +308,9 @@ void applyHighlight( SCH_VIEWER& aViewer )
 }
 
 
-/// The selection flags of the symbols in aViewer.selected on the sheet shown.
-void applySelection( SCH_VIEWER& aViewer, bool aOn )
-{
-    SCH_SCREEN* screen = aViewer.sheet.LastScreen();
-
-    if( !screen )
-        return;
-
-    for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
-    {
-        bool want = aOn && aViewer.selected.contains( item->m_Uuid );
-
-        if( item->IsSelected() == want )
-            continue;
-
-        if( want )
-            item->SetSelected();
-        else
-            item->ClearSelected();
-
-        aViewer.view->Update( item, KIGFX::REPAINT );
-    }
-
-    aViewer.view->MarkDirty();
-}
-
-
 /// Show a sheet as eeschema's frame does (DisplayCurrentSheet) with the plotter's per-sheet set-up.
 void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
 {
-    applySelection( aViewer, false );
-
     aViewer.sheet = aPath;
     aViewer.sch->SetCurrentSheet( aPath );
     aViewer.sch->CurrentSheet().UpdateAllScreenReferences();
@@ -370,7 +345,6 @@ void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
     // Items of a shared sheet were drawn for another instance: VIEW::Clear() dropped their cached
     // drawing (KiCad patch 0033), so they are drawn again with this instance's references
     applyHighlight( aViewer );
-    applySelection( aViewer, true );
     aViewer.view->MarkDirty();
 }
 
@@ -651,6 +625,10 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     v->sch = sch;
     v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
 
+    // Snapping to the grid whether or not it is drawn, as eeschema's tools expect (moves, rotations
+    // and the pointer the editing tools read snap to it)
+    v->options.m_gridSnapping = KIGFX::GRID_SNAPPING::ALWAYS;
+
     if( aCanvasKey > 0 )
     {
         g_lastGpuError.clear();
@@ -675,6 +653,9 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     v->view->SetGAL( v->gal );
     v->gal->SetWorldUnitLength( SCH_WORLD_UNIT );
     v->gal->SetGridVisibility( false );
+
+    // eeschema's default grid, 50 mil (APP_SETTINGS_BASE's schematic grid list, index 1)
+    v->gal->SetGridSize( VECTOR2D( schIUScale.MilsToIU( 50 ), schIUScale.MilsToIU( 50 ) ) );
 
     v->painter = std::make_unique<SCH_PAINTER>( v->gal );
     v->painter->SetSchematic( sch );
@@ -706,6 +687,7 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     g_viewers[handle] = std::move( v );
 
     displaySheet( ref, sheets[0] );
+    KICADWEB::SchToolsViewAttached( aSchHandle, ref.view.get() );
     KICADWEB::SchViewerZoomFit( handle );
     return handle;
 }
@@ -758,21 +740,17 @@ void KICADWEB::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
         if( v->schHandle == aSchHandle && v->view )
         {
             v->view->Remove( aItem );
-            v->selected.erase( aItem->m_Uuid );
         }
     }
 }
 
 
-void KICADWEB::SchViewerItemChanged( int aSchHandle, SCH_ITEM* aItem )
+void KICADWEB::SchViewerRefresh( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
-        if( v->schHandle == aSchHandle && v->view && v->sheet.LastScreen() == aItem->GetParent() )
-        {
-            v->view->Update( aItem );
+        if( v->schHandle == aSchHandle && v->view )
             v->view->MarkDirty();
-        }
     }
 }
 
@@ -1022,8 +1000,8 @@ bool KICADWEB::SchViewerShowSheet( int aViewer, const std::string& aPath )
     if( !path )
         return false;
 
-    v->selected.clear();
     displaySheet( *v, *path );
+    SchToolsSheetChanged( v->schHandle );
     SchViewerZoomFit( aViewer );
     return true;
 }
@@ -1122,30 +1100,6 @@ std::string KICADWEB::SchViewerHighlight( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
     return nlohmann::json( { { "net", v ? utf8( v->highlightNet ) : std::string() } } ).dump();
-}
-
-
-void KICADWEB::SchViewerSelect( int aViewer, const std::string& aUuidsJson )
-{
-    SCH_VIEWER* v = viewer( aViewer );
-
-    if( !v )
-        return;
-
-    nlohmann::json j = nlohmann::json::parse( aUuidsJson, nullptr, false );
-    applySelection( *v, false );
-    v->selected.clear();
-
-    if( j.is_array() )
-    {
-        for( const nlohmann::json& id : j )
-        {
-            if( id.is_string() )
-                v->selected.insert( KIID( wxString::FromUTF8( id.get<std::string>() ) ) );
-        }
-    }
-
-    applySelection( *v, true );
 }
 
 

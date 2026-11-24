@@ -53,7 +53,7 @@
  * Backend, HitTest, Highlight, Configure) take either; world units are nm for both.
  *   schViewerCreate(sch, w, h) -> v, schViewerCreateGpu(sch, w, h, canvasKey) -> v | 0,
  *   schViewerGpuError(); schSheets(sch) -> JSON (the hierarchy); schViewerShowSheet(v, path) -> bool;
- *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name); schViewerSelect(v, uuidsJson);
+ *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name);
  *   schFindSymbols(sch, refsJson) -> JSON; schNetSheets(sch, net) -> JSON
  *
  * Schematic collaboration (sch_collab.h; one document = the whole sheet hierarchy):
@@ -62,8 +62,16 @@
  *   schFidelity(sch, maxExamples) -> JSON; schListItems(sch, file, limit) -> JSON
  *   schExportOlder(sch, target, dryRun, force) -> JSON (report + the sheet files for that KiCad)
  *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
- *   schEditDragBegin(sch, kiidsJson) / schEditDragMove(sch, dx, dy) / schEditDragEnd(sch) -> ops /
- *   schEditDragCancel(sch); schEditDelete(sch, kiidsJson) -> ops; schEditSetProps(sch, kiid, json) -> ops
+ *   schEditSetProps(sch, kiid, json) -> ops
+ *
+ * Schematic tools (sch_selection.h; eeschema's selection, move, edit and wire tools, one UI event per
+ * call, on the sheet the schematic's viewer shows; points in nm, mods 1 Shift 2 Ctrl 4 Alt):
+ *   schSelectionConfigure(sch, json), schSelectionClick/Disambiguate/DoubleClick/DragStart(sch, x, y,
+ *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
+ *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch) -> JSON;
+ *   schMoveBegin(sch, drag, x, y), schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
+ *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
+ *   schEditDeleteSelection(sch, x, y) -> ops
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -126,6 +134,7 @@
 #include "headless_app.h"
 #include "router.h"
 #include "sch_collab.h"
+#include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 #include "selection.h"
@@ -423,7 +432,7 @@ std::string schNetlist( int aHandle )
 
 void schFree( int aHandle )
 {
-    KICADWEB::SchEditDragCancel( aHandle );
+    KICADWEB::SchMoveCancel( aHandle );
     KICADWEB::SchFree( aHandle );
     g_schDirs.erase( aHandle );
     g_schRoots.erase( aHandle );
@@ -606,12 +615,26 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schListItems", &KICADWEB::SchListItems );
     emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
     emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
-    emscripten::function( "schEditDragBegin", &KICADWEB::SchEditDragBegin );
-    emscripten::function( "schEditDragMove", &KICADWEB::SchEditDragMove );
-    emscripten::function( "schEditDragEnd", &KICADWEB::SchEditDragEnd );
-    emscripten::function( "schEditDragCancel", &KICADWEB::SchEditDragCancel );
-    emscripten::function( "schEditDelete", &KICADWEB::SchEditDelete );
     emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
+
+    emscripten::function( "schSelectionConfigure", &KICADWEB::SchSelectionConfigure );
+    emscripten::function( "schSelectionClick", &KICADWEB::SchSelectionClick );
+    emscripten::function( "schSelectionDisambiguate", &KICADWEB::SchSelectionDisambiguate );
+    emscripten::function( "schSelectionChoose", &KICADWEB::SchSelectionChoose );
+    emscripten::function( "schSelectionDoubleClick", &KICADWEB::SchSelectionDoubleClick );
+    emscripten::function( "schSelectionDragStart", &KICADWEB::SchSelectionDragStart );
+    emscripten::function( "schSelectionAreaMove", &KICADWEB::SchSelectionAreaMove );
+    emscripten::function( "schSelectionAreaEnd", &KICADWEB::SchSelectionAreaEnd );
+    emscripten::function( "schSelectionCancel", &KICADWEB::SchSelectionCancel );
+    emscripten::function( "schSelectionSet", &KICADWEB::SchSelectionSet );
+    emscripten::function( "schSelectionGet", &KICADWEB::SchSelectionGet );
+    emscripten::function( "schMoveBegin", &KICADWEB::SchMoveBegin );
+    emscripten::function( "schMoveTo", &KICADWEB::SchMoveTo );
+    emscripten::function( "schMoveEnd", &KICADWEB::SchMoveEnd );
+    emscripten::function( "schMoveCancel", &KICADWEB::SchMoveCancel );
+    emscripten::function( "schEditRotate", &KICADWEB::SchEditRotate );
+    emscripten::function( "schEditMirror", &KICADWEB::SchEditMirror );
+    emscripten::function( "schEditDeleteSelection", &KICADWEB::SchEditDeleteSelection );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
@@ -619,7 +642,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schViewerShowSheet", &KICADWEB::SchViewerShowSheet );
     emscripten::function( "schViewerSheet", &KICADWEB::SchViewerSheet );
     emscripten::function( "schViewerHighlightNet", &KICADWEB::SchViewerHighlightNet );
-    emscripten::function( "schViewerSelect", &KICADWEB::SchViewerSelect );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

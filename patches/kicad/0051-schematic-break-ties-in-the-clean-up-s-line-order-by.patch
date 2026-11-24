@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 14:33:21 -0800
+Subject: [PATCH] schematic: break ties in the clean-up's line order by KIID
+
+SCHEMATIC::CleanUp() sorts the wires and buses by their left edge
+before merging overlapping and touching ones; std::sort leaves the order
+of lines with the same left edge (every vertical wire in a column) to
+the standard library. Which of two merged lines survives, with its
+KIID, then differed between libstdc++ and libc++ builds.
+
+Break ties by KIID, as SCH_SCREEN::GetSheets() does for its sort.
+
+Assisted-by: Claude Code
+---
+ eeschema/schematic.cpp | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/eeschema/schematic.cpp b/eeschema/schematic.cpp
+index 239ea6347faa35d63a4650773683eaf925143938..aec7ca5c8ca33daa65a6650833941f2020fe6ca8 100644
+--- a/eeschema/schematic.cpp
++++ b/eeschema/schematic.cpp
+@@ -2824,11 +2824,15 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
+                 lines.push_back( static_cast<SCH_LINE*>( item ) );
+         }
+ 
+-        // Sort by minimum X position
++        // Sort by minimum X position.  Ties by KIID: which of two lines a merge keeps (and its
++        // KIID) must not depend on the standard library's sort.
+         std::sort( lines.begin(), lines.end(),
+                    [&]( const SCH_LINE* a, const SCH_LINE* b )
+                    {
+-                       return minX( a ) < minX( b );
++                       if( minX( a ) != minX( b ) )
++                           return minX( a ) < minX( b );
++
++                       return CompareByUuid()( a, b );
+                    } );
+ 
+         for( auto it1 = lines.begin(); it1 != lines.end(); ++it1 )

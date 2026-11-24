@@ -1,0 +1,1455 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 12:51:40 -0800
+Subject: [PATCH] eeschema tools: run the move, edit and wire tools' edits
+ without a frame
+
+The editing steps of SCH_MOVE_TOOL, SCH_EDIT_TOOL (rotate, mirror,
+delete) and SCH_LINE_WIRE_BUS_TOOL's junction and overlap helpers reach
+the edit frame for its screen, sheet, schematic, settings, grid and item
+updates, and for TrimWire(), DeleteJunction() and AutoRotateItem().
+
+Move the bodies of SCH_BASE_FRAME::UpdateItem/AddToScreen/
+RemoveFromScreen and SCH_EDIT_FRAME::TrimWire/DeleteJunction/
+AutoRotateItem unchanged into free functions that take the view and the
+screen it shows (the frame calls them), and give SCH_TOOL_BASE helpers
+that use the frame when there is one, else the schematic's current sheet,
+eeschema's application settings and the tool manager's view.  The tools
+use the helpers.
+
+Add SCH_TOOL_BASE::HostAttach() (what Init() and Reset() set up that the
+editing steps need, without menus) and SCH_MOVE_TOOL::HostBegin/HostMove/
+HostEnd/HostCancel: doMoveSelection()'s loop one pointer event at a time,
+around its existing steps, for a host with no event loop.  Let
+SCH_EDIT_TOOL::DoDelete() take the caller's commit, as Rotate() and
+Mirror() already do.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/bus-wire-junction.cpp            |  35 ++--
+ eeschema/sch_base_frame.cpp               |  53 ++++--
+ eeschema/sch_base_frame.h                 |  15 ++
+ eeschema/sch_edit_frame.cpp               |  10 +-
+ eeschema/sch_edit_frame.h                 |  18 ++
+ eeschema/tools/sch_edit_tool.cpp          |  67 +++----
+ eeschema/tools/sch_line_wire_bus_tool.cpp |  12 +-
+ eeschema/tools/sch_move_tool.cpp          | 203 ++++++++++++++++------
+ eeschema/tools/sch_move_tool.h            |  38 ++++
+ eeschema/tools/sch_tool_base.cpp          | 136 ++++++++++++++-
+ eeschema/tools/sch_tool_base.h            |  30 ++++
+ 11 files changed, 501 insertions(+), 116 deletions(-)
+
+diff --git a/eeschema/bus-wire-junction.cpp b/eeschema/bus-wire-junction.cpp
+index e84bafa47a0aaa18b8ed4f8b5eb5b0af91ee5dc8..59f51e831a5a5ff010a3cc07c6be943e3d3d61e7 100644
+--- a/eeschema/bus-wire-junction.cpp
++++ b/eeschema/bus-wire-junction.cpp
+@@ -22,6 +22,7 @@
+ #include <general.h>
+ #include <sch_bus_entry.h>
+ #include <sch_edit_frame.h>
++#include <sch_view.h>
+ #include <sch_junction.h>
+ #include <sch_line.h>
+ #include <sch_no_connect.h>
+@@ -44,16 +45,17 @@ void SCH_EDIT_FRAME::TestDanglingEnds()
+ }
+ 
+ 
+-bool SCH_EDIT_FRAME::TrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd )
++bool SchTrimWire( SCH_COMMIT* aCommit, TOOL_MANAGER* aToolMgr, KIGFX::VIEW* aView, SCH_SCREEN* aShown,
++                  const VECTOR2I& aStart, const VECTOR2I& aEnd )
+ {
+     if( aStart == aEnd )
+         return false;
+ 
+-    SCH_SCREEN*            screen = GetScreen();
++    SCH_SCREEN*            screen = aShown;
+     std::vector<SCH_LINE*> wires;
+     BOX2I                  bb( aStart );
+ 
+-    SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolManager->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
++    SCH_LINE_WIRE_BUS_TOOL* lwbTool = aToolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
+     bb.Merge( aEnd );
+ 
+     // We cannot modify the RTree while iterating, so push the possible
+@@ -100,7 +102,7 @@ bool SCH_EDIT_FRAME::TrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, cons
+         if( IsPointOnSegment( new_line->GetStartPoint(), new_line->GetEndPoint(), aStart ) )
+             line = new_line;
+ 
+-        RemoveFromScreen( line, screen );
++        SchViewRemoveFromScreen( aView, aShown, line, screen );
+         aCommit->Removed( line, screen );
+ 
+         return true;
+@@ -110,14 +112,21 @@ bool SCH_EDIT_FRAME::TrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, cons
+ }
+ 
+ 
+-void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
++bool SCH_EDIT_FRAME::TrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd )
++{
++    return SchTrimWire( aCommit, m_toolManager, GetCanvas()->GetView(), GetScreen(), aStart, aEnd );
++}
++
++
++void SchDeleteJunction( SCH_COMMIT* aCommit, TOOL_MANAGER* aToolMgr, KIGFX::VIEW* aView, SCH_SCREEN* aShown,
++                        SCH_ITEM* aJunction )
+ {
+-    SCH_SCREEN*         screen = GetScreen();
++    SCH_SCREEN*         screen = aShown;
+     PICKED_ITEMS_LIST   undoList;
+-    SCH_SELECTION_TOOL* selectionTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>();
++    SCH_SELECTION_TOOL* selectionTool = aToolMgr->GetTool<SCH_SELECTION_TOOL>();
+ 
+     aJunction->SetFlags( STRUCT_DELETED );
+-    RemoveFromScreen( aJunction, screen );
++    SchViewRemoveFromScreen( aView, aShown, aJunction, screen );
+     aCommit->Removed( aJunction, screen );
+ 
+     /// Note that std::list or similar is required here as we may insert values in the
+@@ -159,7 +168,7 @@ void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
+                 {
+                     firstLine->SetFlags( STRUCT_DELETED );
+                     secondLine->SetFlags( STRUCT_DELETED );
+-                    AddToScreen( new_line, screen );
++                    SchViewAddToScreen( aView, aShown, new_line, screen );
+                     aCommit->Added( new_line, screen );
+ 
+                     if( new_line->IsSelected() )
+@@ -176,12 +185,18 @@ void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
+             if( line->IsSelected() )
+                 selectionTool->RemoveItemFromSel( line, true /*quiet mode*/ );
+ 
+-            RemoveFromScreen( line, screen );
++            SchViewRemoveFromScreen( aView, aShown, line, screen );
+             aCommit->Removed( line, screen );
+         }
+     }
+ }
+ 
++
++void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
++{
++    SchDeleteJunction( aCommit, m_toolManager, GetCanvas()->GetView(), GetScreen(), aJunction );
++}
++
+ void SCH_EDIT_FRAME::UpdateHopOveredWires( SCH_ITEM* aItem )
+ {
+     std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
+diff --git a/eeschema/sch_base_frame.cpp b/eeschema/sch_base_frame.cpp
+index 118edc9c7ea59da97ef4dabcb5e08ef67c660db4..7f6ba3993c9b426d42254dae6aa1a558416d6816 100644
+--- a/eeschema/sch_base_frame.cpp
++++ b/eeschema/sch_base_frame.cpp
+@@ -364,7 +364,8 @@ void SCH_BASE_FRAME::ActivateGalCanvas()
+ }
+ 
+ 
+-void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpdateRtree )
++void SchViewUpdateItem( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, bool isAddOrDelete,
++                        bool aUpdateRtree )
+ {
+     EDA_ITEM* parent = aItem->GetParent();
+ 
+@@ -372,7 +373,7 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+     {
+         // Sheet pins aren't in the view.  Refresh their parent.
+         if( parent )
+-            GetCanvas()->GetView()->Update( parent );
++            aView->Update( parent );
+     }
+     else
+     {
+@@ -380,7 +381,7 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+             static_cast<SCH_SHAPE*>( aItem )->UpdateHatching();
+ 
+         if( !isAddOrDelete )
+-            GetCanvas()->GetView()->Update( aItem );
++            aView->Update( aItem );
+ 
+         // Some children are drawn from their parents.  Mark them for re-paint.
+         if( parent && ( parent->Type() == SCH_SYMBOL_T
+@@ -388,7 +389,7 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+                         || parent->Type() == SCH_LABEL_LOCATE_ANY_T
+                         || parent->Type() == SCH_TABLE_T ) )
+         {
+-            GetCanvas()->GetView()->Update( parent, KIGFX::REPAINT );
++            aView->Update( parent, KIGFX::REPAINT );
+         }
+     }
+ 
+@@ -398,7 +399,7 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+      */
+     if( aUpdateRtree && dynamic_cast<SCH_ITEM*>( aItem ) )
+     {
+-        GetScreen()->Update( static_cast<SCH_ITEM*>( aItem ) );
++        aShown->Update( static_cast<SCH_ITEM*>( aItem ) );
+ 
+         /*
+          * If we are updating the group, we also need to update all the children otherwise
+@@ -409,7 +410,7 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+             group->RunOnChildren(
+                     [&]( SCH_ITEM* item )
+                     {
+-                        GetScreen()->Update( item );
++                        aShown->Update( item );
+                     },
+                     RECURSE_MODE::RECURSE );
+         }
+@@ -423,6 +424,12 @@ void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpda
+ }
+ 
+ 
++void SCH_BASE_FRAME::UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete, bool aUpdateRtree )
++{
++    SchViewUpdateItem( GetCanvas()->GetView(), GetScreen(), aItem, isAddOrDelete, aUpdateRtree );
++}
++
++
+ void SCH_BASE_FRAME::RefreshZoomDependentItems()
+ {
+     // We currently have two zoom-dependent renderings: text, which is rendered as bitmap text
+@@ -460,7 +467,7 @@ void SCH_BASE_FRAME::RefreshZoomDependentItems()
+ }
+ 
+ 
+-void SCH_BASE_FRAME::AddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen )
++void SchViewAddToScreen( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, SCH_SCREEN* aScreen )
+ {
+     // Null pointers will cause boost::ptr_vector to raise a boost::bad_pointer exception which
+     // will be unhandled.  There is no valid reason to pass an invalid EDA_ITEM pointer to the
+@@ -470,34 +477,46 @@ void SCH_BASE_FRAME::AddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen )
+     SCH_SCREEN* screen = aScreen;
+ 
+     if( aScreen == nullptr )
+-        screen = GetScreen();
++        screen = aShown;
+ 
+     if( aItem->Type() != SCH_TABLECELL_T )
+         screen->Append( (SCH_ITEM*) aItem );
+ 
+-    if( screen == GetScreen() )
++    if( screen == aShown )
+     {
+-        GetCanvas()->GetView()->Add( aItem );
+-        UpdateItem( aItem, true );           // handle any additional parent semantics
++        aView->Add( aItem );
++        SchViewUpdateItem( aView, aShown, aItem, true, false );           // handle any additional parent semantics
+     }
+ }
+ 
+ 
+-void SCH_BASE_FRAME::RemoveFromScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen )
++void SCH_BASE_FRAME::AddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen )
++{
++    SchViewAddToScreen( GetCanvas()->GetView(), GetScreen(), aItem, aScreen );
++}
++
++
++void SchViewRemoveFromScreen( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, SCH_SCREEN* aScreen )
+ {
+     auto screen = aScreen;
+ 
+     if( aScreen == nullptr )
+-        screen = GetScreen();
++        screen = aShown;
+ 
+-    if( screen == GetScreen() )
+-        GetCanvas()->GetView()->Remove( aItem );
++    if( screen == aShown )
++        aView->Remove( aItem );
+ 
+     if( aItem->Type() != SCH_TABLECELL_T )
+         screen->Remove( (SCH_ITEM*) aItem );
+ 
+-    if( screen == GetScreen() )
+-        UpdateItem( aItem, true );           // handle any additional parent semantics
++    if( screen == aShown )
++        SchViewUpdateItem( aView, aShown, aItem, true, false );           // handle any additional parent semantics
++}
++
++
++void SCH_BASE_FRAME::RemoveFromScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen )
++{
++    SchViewRemoveFromScreen( GetCanvas()->GetView(), GetScreen(), aItem, aScreen );
+ }
+ 
+ 
+diff --git a/eeschema/sch_base_frame.h b/eeschema/sch_base_frame.h
+index 27e1f890279d5e4747d3c2b3670457ad3c1e87cc..e50c760f01053f2b8a8f2ff879ede00fc5582bb0 100644
+--- a/eeschema/sch_base_frame.h
++++ b/eeschema/sch_base_frame.h
+@@ -351,4 +351,19 @@ private:
+ #endif
+ };
+ 
++namespace KIGFX
++{
++class VIEW;
++}
++
++/**
++ * What SCH_BASE_FRAME::UpdateItem(), AddToScreen() and RemoveFromScreen() do, for a view and the
++ * screen it shows (@a aShown): the frame calls them with its canvas, and tools without a frame (a
++ * headless host's) with the tool manager's view.
++ */
++void SchViewUpdateItem( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, bool isAddOrDelete,
++                        bool aUpdateRtree );
++void SchViewAddToScreen( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, SCH_SCREEN* aScreen );
++void SchViewRemoveFromScreen( KIGFX::VIEW* aView, SCH_SCREEN* aShown, EDA_ITEM* aItem, SCH_SCREEN* aScreen );
++
+ #endif // SCH_BASE_FRAME_H_
+diff --git a/eeschema/sch_edit_frame.cpp b/eeschema/sch_edit_frame.cpp
+index b56bc04507c5d04a96b8aec48c0773563b516a33..47bc2dbbe805cbd08bba334094263590602dd6b5 100644
+--- a/eeschema/sch_edit_frame.cpp
++++ b/eeschema/sch_edit_frame.cpp
+@@ -1868,7 +1868,7 @@ void SCH_EDIT_FRAME::RefreshOperatingPointDisplay()
+ }
+ 
+ 
+-void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
++void SchAutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheet )
+ {
+     if( aItem->Type() == SCH_GLOBAL_LABEL_T || aItem->Type() == SCH_HIER_LABEL_T )
+     {
+@@ -1877,7 +1877,7 @@ void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
+         if( label->AutoRotateOnPlacement() )
+         {
+             SPIN_STYLE spin = aScreen->GetLabelOrientationForPoint( label->GetPosition(), label->GetSpinStyle(),
+-                                                                    &GetCurrentSheet() );
++                                                                    &aSheet );
+ 
+             if( spin != label->GetSpinStyle() )
+             {
+@@ -1896,6 +1896,12 @@ void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
+ }
+ 
+ 
++void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
++{
++    SchAutoRotateItem( aScreen, aItem, GetCurrentSheet() );
++}
++
++
+ void SCH_EDIT_FRAME::updateTitle()
+ {
+     SCH_SCREEN* screen = GetScreen();
+diff --git a/eeschema/sch_edit_frame.h b/eeschema/sch_edit_frame.h
+index b51947c968b0b0905e1b36e22bc8a5f6b305b445..7f12fc615050fce749a718ba55989e4ce1521a06 100644
+--- a/eeschema/sch_edit_frame.h
++++ b/eeschema/sch_edit_frame.h
+@@ -1254,4 +1254,22 @@ private:
+ };
+ 
+ 
++class TOOL_MANAGER;
++
++namespace KIGFX
++{
++class VIEW;
++}
++
++/**
++ * SCH_EDIT_FRAME::AutoRotateItem(), TrimWire() and DeleteJunction() for a screen, the sheet shown and
++ * the view showing it (@a aShown in @a aView): the frame calls them, and so do tools without a frame
++ * (a headless host's).
++ */
++void SchAutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheet );
++bool SchTrimWire( SCH_COMMIT* aCommit, TOOL_MANAGER* aToolMgr, KIGFX::VIEW* aView, SCH_SCREEN* aShown,
++                  const VECTOR2I& aStart, const VECTOR2I& aEnd );
++void SchDeleteJunction( SCH_COMMIT* aCommit, TOOL_MANAGER* aToolMgr, KIGFX::VIEW* aView, SCH_SCREEN* aShown,
++                        SCH_ITEM* aJunction );
++
+ #endif  // SCH_EDIT_FRAME_H
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index 58194bd3b2ec6985e19e48b3696008d69d113155..f4845e11cd12b59c879a67cc89ffebf64c5c9d2c 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -1064,7 +1064,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+     bool        moving = false;
+     SCH_COMMIT  localCommit( m_toolMgr );
+     SCH_COMMIT* commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
+-    SCH_SCREEN* screen = m_frame->GetScreen();
++    SCH_SCREEN* screen = toolScreen();
+ 
+     std::map<SCH_SHEET_PIN*, SCH_NO_CONNECT*> noConnects;
+     std::vector<SCH_SYMBOL*>                  autoplaceSymbols;
+@@ -1110,7 +1110,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+         else if( head->IsConnectable() )
+             rotPoint = head->GetPosition();
+         else
+-            rotPoint = m_frame->GetNearestHalfGridPosition( head->GetBoundingBox().GetCenter() );
++            rotPoint = toolNearestHalfGridPosition( head->GetBoundingBox().GetCenter() );
+ 
+         if( !moving )
+             commit->Modify( head, screen, RECURSE_MODE::RECURSE );
+@@ -1208,11 +1208,11 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+         {
+             // Rotate the group on itself. Groups do not have an anchor point.
+             SCH_GROUP* group = static_cast<SCH_GROUP*>( head );
+-            rotPoint = m_frame->GetNearestHalfGridPosition( group->GetPosition() );
++            rotPoint = toolNearestHalfGridPosition( group->GetPosition() );
+ 
+             group->Rotate( rotPoint, !clockwise );
+ 
+-            group->Move( rotPoint - m_frame->GetNearestHalfGridPosition( group->GetPosition() ) );
++            group->Move( rotPoint - toolNearestHalfGridPosition( group->GetPosition() ) );
+ 
+             break;
+         }
+@@ -1221,11 +1221,11 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+         {
+             // Rotate the table on itself. Tables do not have an anchor point.
+             SCH_TABLE* table = static_cast<SCH_TABLE*>( head );
+-            rotPoint = m_frame->GetNearestHalfGridPosition( table->GetCenter() );
++            rotPoint = toolNearestHalfGridPosition( table->GetCenter() );
+ 
+             table->Rotate( rotPoint, !clockwise );
+ 
+-            table->Move( rotPoint - m_frame->GetNearestHalfGridPosition( table->GetCenter() ) );
++            table->Move( rotPoint - toolNearestHalfGridPosition( table->GetCenter() ) );
+ 
+             break;
+         }
+@@ -1244,7 +1244,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+ 
+             noConnects = sheet->GetNoConnects();
+ 
+-            rotPoint = m_frame->GetNearestHalfGridPosition( sheet->GetRotationCenter() );
++            rotPoint = toolNearestHalfGridPosition( sheet->GetRotationCenter() );
+             sheet->Rotate( rotPoint, !clockwise );
+ 
+             break;
+@@ -1254,14 +1254,14 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+             UNIMPLEMENTED_FOR( head->GetClass() );
+         }
+ 
+-        m_frame->UpdateItem( head, false, true );
++        toolUpdateItem( head, false, true );
+     }
+     else
+     {
+         if( moving && selection.HasReferencePoint() )
+             rotPoint = selection.GetReferencePoint();
+         else
+-            rotPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
++            rotPoint = toolNearestHalfGridPosition( selection.GetCenter() );
+     }
+ 
+     for( EDA_ITEM* edaItem : selection )
+@@ -1343,12 +1343,12 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+                         item->Type(), posBefore.x, posBefore.y, posAfter.x, posAfter.y );
+         }
+ 
+-        m_frame->UpdateItem( item, false, true );
++        toolUpdateItem( item, false, true );
+         updateItem( item, true );
+     }
+ 
+     // Autoplace only after everything has rotated so collision checks see final positions
+-    if( m_frame->eeconfig()->m_AutoplaceFields.enable )
++    if( toolSettings()->m_AutoplaceFields.enable )
+     {
+         for( SCH_SYMBOL* symbol : autoplaceSymbols )
+         {
+@@ -1357,7 +1357,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+             if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
+             {
+                 symbol->AutoplaceFields( screen, fieldsAutoplaced );
+-                m_frame->UpdateItem( symbol, false, true );
++                toolUpdateItem( symbol, false, true );
+             }
+         }
+     }
+@@ -1390,7 +1390,7 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+         lwbTool->TrimOverLappingWires( commit, &selectionCopy );
+         lwbTool->AddJunctionsIfNeeded( commit, &selectionCopy );
+ 
+-        m_frame->Schematic().CleanUp( commit );
++        toolSchematic().CleanUp( commit );
+ 
+         if( !localCommit.Empty() )
+             localCommit.Push( _( "Rotate" ) );
+@@ -1415,7 +1415,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+     bool        moving = item->IsMoving();
+     SCH_COMMIT  localCommit( m_toolMgr );
+     SCH_COMMIT* commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
+-    SCH_SCREEN* screen = m_frame->GetScreen();
++    SCH_SCREEN* screen = toolScreen();
+ 
+     std::map<SCH_SHEET_PIN*, SCH_NO_CONNECT*> noConnects;
+ 
+@@ -1502,7 +1502,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+             noConnects = sheet->GetNoConnects();
+ 
+             // Mirror the sheet on itself. Sheets do not have a anchor point.
+-            VECTOR2I mirrorPoint = m_frame->GetNearestHalfGridPosition( sheet->GetBoundingBox().Centre() );
++            VECTOR2I mirrorPoint = toolNearestHalfGridPosition( sheet->GetBoundingBox().Centre() );
+ 
+             if( vertical )
+                 sheet->MirrorVertically( mirrorPoint.y );
+@@ -1524,11 +1524,11 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+         }
+ 
+         connections = item->IsConnectable();
+-        m_frame->UpdateItem( item, false, true );
++        toolUpdateItem( item, false, true );
+     }
+     else if( selection.GetSize() > 1 )
+     {
+-        VECTOR2I mirrorPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
++        VECTOR2I mirrorPoint = toolNearestHalfGridPosition( selection.GetCenter() );
+ 
+         for( EDA_ITEM* edaItem : selection )
+         {
+@@ -1597,7 +1597,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+             }
+ 
+             connections |= item->IsConnectable();
+-            m_frame->UpdateItem( item, false, true );
++            toolUpdateItem( item, false, true );
+         }
+     }
+ 
+@@ -1632,7 +1632,7 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+             lwbTool->TrimOverLappingWires( commit, &selectionCopy );
+             lwbTool->AddJunctionsIfNeeded( commit, &selectionCopy );
+ 
+-            m_frame->Schematic().CleanUp( commit );
++            toolSchematic().CleanUp( commit );
+         }
+ 
+         if( !localCommit.Empty() )
+@@ -2425,13 +2425,15 @@ int SCH_EDIT_TOOL::RepeatDrawItem( const TOOL_EVENT& aEvent )
+ 
+ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+ {
+-    SCH_SCREEN*           screen = m_frame->GetScreen();
++    SCH_SCREEN*           screen = toolScreen();
+ 
+     m_selectionTool->RequestSelection( SCH_COLLECTOR::DeletableItems );
+     m_selectionTool->FilterSelectionForLockedItems();
+ 
+     std::deque<EDA_ITEM*> items = m_selectionTool->GetSelection().GetItems();
+-    SCH_COMMIT            commit( m_toolMgr );
++    SCH_COMMIT            localCommit( m_toolMgr );
++    SCH_COMMIT*           givenCommit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
++    SCH_COMMIT&           commit = givenCommit ? *givenCommit : localCommit;
+     std::vector<VECTOR2I> pts;
+     bool                  updateHierarchy = false;
+ 
+@@ -2469,26 +2471,26 @@ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+ 
+             if( !alg::contains( items, sheet ) )
+             {
+-                commit.Modify( sheet, m_frame->GetScreen() );
++                commit.Modify( sheet, toolScreen() );
+                 sheet->RemovePin( pin );
+             }
+         }
+         else if( sch_item->Type() == SCH_FIELD_T )
+         {
+             // Hide field
+-            commit.Modify( item, m_frame->GetScreen() );
++            commit.Modify( item, toolScreen() );
+             static_cast<SCH_FIELD*>( sch_item )->SetVisible( false );
+         }
+         else if( sch_item->Type() == SCH_TABLECELL_T )
+         {
+             // Clear contents of table cell
+-            commit.Modify( item, m_frame->GetScreen() );
++            commit.Modify( item, toolScreen() );
+             static_cast<SCH_TABLECELL*>( sch_item )->SetText( wxEmptyString );
+         }
+         else if( sch_item->Type() == SCH_RULE_AREA_T )
+         {
+             sch_item->SetFlags( STRUCT_DELETED );
+-            commit.Remove( item, m_frame->GetScreen() );
++            commit.Remove( item, toolScreen() );
+         }
+         else if( sch_item->Type() == SCH_GROUP_T )
+         {
+@@ -2497,17 +2499,17 @@ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+                     [&]( SCH_ITEM* aChild )
+                     {
+                         aChild->SetFlags( STRUCT_DELETED );
+-                        commit.Remove( aChild, m_frame->GetScreen() );
++                        commit.Remove( aChild, toolScreen() );
+                     },
+                     RECURSE_MODE::RECURSE );
+ 
+             sch_item->SetFlags( STRUCT_DELETED );
+-            commit.Remove( sch_item, m_frame->GetScreen() );
++            commit.Remove( sch_item, toolScreen() );
+         }
+         else
+         {
+             sch_item->SetFlags( STRUCT_DELETED );
+-            commit.Remove( item, m_frame->GetScreen() );
++            commit.Remove( item, toolScreen() );
+             updateHierarchy |= ( sch_item->Type() == SCH_SHEET_T );
+         }
+     }
+@@ -2520,13 +2522,16 @@ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+             continue;
+ 
+         if( junction->HasFlag( STRUCT_DELETED ) || !screen->IsExplicitJunction( point ) )
+-            m_frame->DeleteJunction( &commit, junction );
++            toolDeleteJunction( &commit, junction );
+     }
+ 
+-    commit.Push( _( "Delete" ) );
++    // A caller's commit is the caller's to push
++    if( !givenCommit )
++        commit.Push( _( "Delete" ) );
+ 
+     if( updateHierarchy )
+-        m_frame->UpdateHierarchyNavigator();
++        if( m_frame )
++            m_frame->UpdateHierarchyNavigator();
+ 
+     return 0;
+ }
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.cpp b/eeschema/tools/sch_line_wire_bus_tool.cpp
+index 4e658b177e7ad1665ac31a34776801e4ad1acd63..fcefa33f80939668d9fd44ad98d746897657ca46 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.cpp
++++ b/eeschema/tools/sch_line_wire_bus_tool.cpp
+@@ -1377,7 +1377,7 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+         for( auto pt = pts.begin(); pt != pts.end(); pt++ )
+         {
+             for( auto secondPt = pt + 1; secondPt != pts.end(); secondPt++ )
+-                m_frame->TrimWire( &aCommit, *pt, *secondPt );
++                toolTrimWire( &aCommit, *pt, *secondPt );
+         }
+     }
+ 
+@@ -1431,7 +1431,7 @@ int SCH_LINE_WIRE_BUS_TOOL::TrimOverLappingWires( SCH_COMMIT* aCommit, SCH_SELEC
+             }
+ 
+             if( conn_pts.size() == 2 )
+-                m_frame->TrimWire( aCommit, conn_pts[0], conn_pts[1] );
++                toolTrimWire( aCommit, conn_pts[0], conn_pts[1] );
+         }
+     }
+ 
+@@ -1441,7 +1441,7 @@ int SCH_LINE_WIRE_BUS_TOOL::TrimOverLappingWires( SCH_COMMIT* aCommit, SCH_SELEC
+ 
+ int SCH_LINE_WIRE_BUS_TOOL::AddJunctionsIfNeeded( SCH_COMMIT* aCommit, SCH_SELECTION* aSelection )
+ {
+-    SCH_SCREEN*           screen = m_frame->GetScreen();
++    SCH_SCREEN*           screen = toolScreen();
+     std::deque<EDA_ITEM*> allItems;
+ 
+     for( EDA_ITEM* item : aSelection->Items() )
+@@ -1461,7 +1461,7 @@ int SCH_LINE_WIRE_BUS_TOOL::AddJunctionsIfNeeded( SCH_COMMIT* aCommit, SCH_SELEC
+     for( const VECTOR2I& point : screen->GetNeededJunctions( allItems ) )
+     {
+         wxLogTrace( "KICAD_SCH_MOVE", "AddJunctionsIfNeeded: adding junction at %s", point.Format().c_str() );
+-        AddJunction( aCommit, m_frame->GetScreen(), point );
++        AddJunction( aCommit, toolScreen(), point );
+     }
+ 
+     return 0;
+@@ -1478,7 +1478,7 @@ void SCH_LINE_WIRE_BUS_TOOL::BreakSegment( SCH_COMMIT* aCommit, SCH_LINE* aSegme
+ 
+     aSegment->SetFlags( IS_CHANGED | IS_BROKEN );
+     newSegment->SetFlags( IS_NEW | IS_BROKEN );
+-    m_frame->AddToScreen( newSegment, aScreen );
++    toolAddToScreen( newSegment, aScreen );
+ 
+     aCommit->Added( newSegment, aScreen );
+ 
+@@ -1535,7 +1535,7 @@ SCH_JUNCTION* SCH_LINE_WIRE_BUS_TOOL::AddJunction( SCH_COMMIT* aCommit, SCH_SCRE
+     if( aScreen->GetBus( aPos ) )
+         junction->SetLayer( LAYER_BUS_JUNCTION );
+ 
+-    m_frame->AddToScreen( junction, aScreen );
++    toolAddToScreen( junction, aScreen );
+     aCommit->Added( junction, aScreen );
+ 
+     BreakSegments( aCommit, aPos, aScreen );
+diff --git a/eeschema/tools/sch_move_tool.cpp b/eeschema/tools/sch_move_tool.cpp
+index 3923ec0de3464c6fd65ec48c7b5db6b1b3b3fb40..dc22b270f39829c0141e422ef511a365700d95e3 100644
+--- a/eeschema/tools/sch_move_tool.cpp
++++ b/eeschema/tools/sch_move_tool.cpp
+@@ -341,7 +341,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
+             foundLine->SetFlags( IS_NEW );
+             foundLine->SetLastResolvedState( line );
+             cloneWireConnection( foundLine, line, m_frame );
+-            m_frame->AddToScreen( foundLine, m_frame->GetScreen() );
++            toolAddToScreen( foundLine, toolScreen() );
+             m_newDragLines.insert( foundLine );
+ 
+             // We just broke off of the existing items, so replace all of them with our new
+@@ -367,7 +367,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
+ 
+             if( !foundLine->HasFlag( IS_CHANGED ) && !foundLine->HasFlag( IS_NEW ) )
+             {
+-                aCommit->Modify( (SCH_ITEM*) foundLine, m_frame->GetScreen() );
++                aCommit->Modify( (SCH_ITEM*) foundLine, toolScreen() );
+ 
+                 if( !foundLine->IsSelected() )
+                     m_changedDragLines.insert( foundLine );
+@@ -420,8 +420,8 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
+                 m_lineConnectionCache[bendLine].clear();
+                 m_lineConnectionCache[foundLine].clear();
+ 
+-                m_frame->RemoveFromScreen( bendLine, m_frame->GetScreen() );
+-                m_frame->RemoveFromScreen( foundLine, m_frame->GetScreen() );
++                toolRemoveFromScreen( bendLine, toolScreen() );
++                toolRemoveFromScreen( foundLine, toolScreen() );
+ 
+                 m_newDragLines.erase( bendLine );
+                 m_newDragLines.erase( foundLine );
+@@ -474,7 +474,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
+             a->SetConnectivityDirty( true );
+             a->SetLastResolvedState( line );
+             cloneWireConnection( a, line, m_frame );
+-            m_frame->AddToScreen( a, m_frame->GetScreen() );
++            toolAddToScreen( a, toolScreen() );
+             m_newDragLines.insert( a );
+ 
+             SCH_LINE* b = new SCH_LINE( a->GetStartPoint(), line->GetLayer() );
+@@ -483,7 +483,7 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
+             b->SetConnectivityDirty( true );
+             b->SetLastResolvedState( line );
+             cloneWireConnection( b, line, m_frame );
+-            m_frame->AddToScreen( b, m_frame->GetScreen() );
++            toolAddToScreen( b, toolScreen() );
+             m_newDragLines.insert( b );
+ 
+             xBendCount += yMoveBit;
+@@ -651,7 +651,7 @@ void SCH_MOVE_TOOL::preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const
+         return;
+ 
+     KIGFX::VIEW_CONTROLS* controls = getViewControls();
+-    SCH_SCREEN*           screen = m_frame->GetScreen();
++    SCH_SCREEN*           screen = toolScreen();
+     VECTOR2I              cursorPos = controls->GetCursorPosition( !aEvent.DisableGridSnapping() );
+ 
+     bool useCursorForSingleLine = false;
+@@ -914,7 +914,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+                 if( hoverSheet )
+                 {
+                     hoverSheet->ClearFlags( BRIGHTENED );
+-                    m_frame->UpdateItem( hoverSheet, false );
++                    toolUpdateItem( hoverSheet, false );
+                 }
+ 
+                 hoverSheet = sheet;
+@@ -922,7 +922,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+                 if( hoverSheet )
+                 {
+                     hoverSheet->SetFlags( BRIGHTENED );
+-                    m_frame->UpdateItem( hoverSheet, false );
++                    toolUpdateItem( hoverSheet, false );
+                 }
+             }
+ 
+@@ -953,7 +953,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+                 previewItems.push_back( line );
+ 
+             std::vector<SCH_JUNCTION*> previewJunctions =
+-                    JUNCTION_HELPERS::PreviewJunctions( m_frame->GetScreen(), previewItems );
++                    JUNCTION_HELPERS::PreviewJunctions( toolScreen(), previewItems );
+ 
+             if( netCollisionMonitor )
+                 netCollisionMonitor->Update( previewJunctions, selection );
+@@ -1111,7 +1111,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+     if( hoverSheet )
+     {
+         hoverSheet->ClearFlags( BRIGHTENED );
+-        m_frame->UpdateItem( hoverSheet, false );
++        toolUpdateItem( hoverSheet, false );
+     }
+ 
+     if( restore_state )
+@@ -1154,6 +1154,111 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+ }
+ 
+ 
++bool SCH_MOVE_TOOL::HostBegin( SCH_COMMIT* aCommit, bool aDrag )
++{
++    if( m_host || m_inMoveTool )
++        return false;
++
++    m_mode = aDrag ? DRAG : MOVE;
++    m_anchorPos.reset();
++
++    auto host = std::make_unique<HOST_MOVE>();
++    host->commit = aCommit;
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->selection = &prepareSelection( host->unselect );
++
++    if( host->selection->Empty() )
++        return false;
++
++    m_inMoveTool = true;
++    startMoveOperation( *host->selection, aCommit, host->internalPoints, host->snapLayer );
++    host->prevPos = m_cursor;
++    m_host = std::move( host );
++    return true;
++}
++
++
++void SCH_MOVE_TOOL::HostMove( const VECTOR2I& aCursor, bool aSnap )
++{
++    if( !m_host )
++        return;
++
++    EE_GRID_HELPER& grid = *m_host->grid;
++    SCH_SELECTION&  selection = *m_host->selection;
++
++    // As doMoveSelection() for a motion event
++    grid.SetSnap( aSnap );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++    m_view->ClearPreview();
++
++    m_cursor = grid.ResolveSnap( aCursor, m_host->snapLayer, selection, m_host->prevPos ).position;
++
++    VECTOR2I delta( m_cursor - m_host->prevPos );
++    m_anchorPos = m_cursor;
++
++    int xBendCount = 1;
++    int yBendCount = 1;
++
++    performItemMove( selection, delta, m_host->commit, xBendCount, yBendCount, grid );
++    m_host->prevPos = m_cursor;
++
++    std::vector<SCH_ITEM*> previewItems;
++
++    for( EDA_ITEM* it : selection )
++        previewItems.push_back( static_cast<SCH_ITEM*>( it ) );
++
++    for( SCH_LINE* line : m_newDragLines )
++        previewItems.push_back( line );
++
++    for( SCH_LINE* line : m_changedDragLines )
++        previewItems.push_back( line );
++
++    for( SCH_JUNCTION* jct : JUNCTION_HELPERS::PreviewJunctions( toolScreen(), previewItems ) )
++        m_view->AddToPreview( jct, true );
++}
++
++
++void SCH_MOVE_TOOL::HostEnd()
++{
++    if( !m_host )
++        return;
++
++    finalizeMoveOperation( *m_host->selection, m_host->commit, m_host->unselect, m_host->internalPoints );
++
++    m_dragAdditions.clear();
++    m_lineConnectionCache.clear();
++    m_moveInProgress = false;
++    m_breakPos.reset();
++    m_hiddenJunctions.clear();
++    m_view->ClearPreview();
++    m_inMoveTool = false;
++    m_host.reset();
++}
++
++
++void SCH_MOVE_TOOL::HostCancel()
++{
++    if( !m_host )
++        return;
++
++    // doMoveSelection()'s cancel
++    for( const HIDDEN_JUNCTION& hidden : m_hiddenJunctions )
++        m_view->Hide( hidden.m_junction, false );
++
++    m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
++    clearNewDragLines();
++
++    m_dragAdditions.clear();
++    m_lineConnectionCache.clear();
++    m_moveInProgress = false;
++    m_breakPos.reset();
++    m_hiddenJunctions.clear();
++    m_view->ClearPreview();
++    m_inMoveTool = false;
++    m_host.reset();
++}
++
++
+ SCH_SELECTION& SCH_MOVE_TOOL::prepareSelection( bool& aUnselect )
+ {
+     SCH_SELECTION& userSelection = m_selectionTool->GetSelection();
+@@ -1360,7 +1465,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
+     aInternalPoints.clear();
+     clearNewDragLines();
+ 
+-    for( SCH_ITEM* it : m_frame->GetScreen()->Items() )
++    for( SCH_ITEM* it : toolScreen()->Items() )
+     {
+         it->ClearFlags( SELECTED_BY_DRAG );
+ 
+@@ -1390,7 +1495,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
+             {
+                 if( schItem->IsGroupableType() && !schItem->GetParentGroup() )
+                 {
+-                    aCommit->Modify( enteredGroup, m_frame->GetScreen(), RECURSE_MODE::NO_RECURSE );
++                    aCommit->Modify( enteredGroup, toolScreen(), RECURSE_MODE::NO_RECURSE );
+                     enteredGroup->AddItem( schItem );
+                 }
+             }
+@@ -1401,7 +1506,7 @@ void SCH_MOVE_TOOL::prepareMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT*
+         }
+         else
+         {
+-            aCommit->Modify( schItem, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++            aCommit->Modify( schItem, toolScreen(), RECURSE_MODE::RECURSE );
+         }
+ 
+         schItem->SetFlags( IS_MOVING );
+@@ -1492,7 +1597,7 @@ void SCH_MOVE_TOOL::startMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT* a
+     }
+     else
+     {
+-        if( m_frame->GetMoveWarpsCursor() )
++        if( m_frame && m_frame->GetMoveWarpsCursor() )
+         {
+             // User wants to warp the mouse
+             m_cursor = grid.BestDragOrigin( m_cursor, aSnapLayer, aSelection );
+@@ -1523,7 +1628,7 @@ SCH_SHEET* SCH_MOVE_TOOL::findTargetSheet( const SCH_SELECTION& aSelection, cons
+     }
+ 
+     // Determine potential target sheet
+-    SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( m_frame->GetScreen()->GetItem( aCursorPos, 0, SCH_SHEET_T ) );
++    SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( toolScreen()->GetItem( aCursorPos, 0, SCH_SHEET_T ) );
+ 
+     if( sheet && ( sheet->IsSelected() || sheet->HasFlag( IS_MOVING ) ) )
+         sheet = nullptr;  // Never target a selected sheet
+@@ -1546,7 +1651,7 @@ SCH_SHEET* SCH_MOVE_TOOL::findTargetSheet( const SCH_SELECTION& aSelection, cons
+ 
+             // Find first non-selected sheet whose body fully contains the selection or at
+             // least contains its center point
+-            for( SCH_ITEM* it : m_frame->GetScreen()->Items().OfType( SCH_SHEET_T ) )
++            for( SCH_ITEM* it : toolScreen()->Items().OfType( SCH_SHEET_T ) )
+             {
+                 SCH_SHEET* candidate = static_cast<SCH_SHEET*>( it );
+ 
+@@ -1620,7 +1725,7 @@ bool SCH_MOVE_TOOL::dropWouldRecurse( const SCH_SELECTION& aSelection, const SCH
+     if( movedSheets.empty() )
+         return false;
+ 
+-    SCH_SHEET_LIST hierarchy = m_frame->Schematic().Hierarchy();
++    SCH_SHEET_LIST hierarchy = toolSchematic().Hierarchy();
+ 
+     for( SCH_SHEET* movedSheet : movedSheets )
+     {
+@@ -2064,7 +2169,7 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
+ 
+         for( const VECTOR2I& pt : line->GetConnectionPoints() )
+         {
+-            SCH_JUNCTION* jct = static_cast<SCH_JUNCTION*>( m_frame->GetScreen()->GetItem( pt, 0, SCH_JUNCTION_T ) );
++            SCH_JUNCTION* jct = static_cast<SCH_JUNCTION*>( toolScreen()->GetItem( pt, 0, SCH_JUNCTION_T ) );
+ 
+             if( jct && !jct->IsSelected()
+                 && std::none_of( m_hiddenJunctions.begin(), m_hiddenJunctions.end(),
+@@ -2074,7 +2179,7 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
+                                  } ) )
+             {
+                 JUNCTION_HELPERS::POINT_INFO info =
+-                        JUNCTION_HELPERS::AnalyzePoint( m_frame->GetScreen()->Items(), pt, false );
++                        JUNCTION_HELPERS::AnalyzePoint( toolScreen()->Items(), pt, false );
+ 
+                 if( !info.isJunction )
+                 {
+@@ -2092,13 +2197,13 @@ void SCH_MOVE_TOOL::recordRedundantJunctions( SCH_SELECTION& aSelection )
+ 
+ void SCH_MOVE_TOOL::migrateHiddenJunctions( SCH_COMMIT* aCommit )
+ {
+-    SCH_SCREEN* screen = m_frame->GetScreen();
++    SCH_SCREEN* screen = toolScreen();
+ 
+     for( const HIDDEN_JUNCTION& hidden : m_hiddenJunctions )
+     {
+         m_view->Hide( hidden.m_junction, false );
+ 
+-        SCH_LINE* line = dynamic_cast<SCH_LINE*>( m_frame->Schematic().ResolveItem( hidden.m_lineId, nullptr, true ) );
++        SCH_LINE* line = dynamic_cast<SCH_LINE*>( toolSchematic().ResolveItem( hidden.m_lineId, nullptr, true ) );
+ 
+         if( !line )
+             continue;
+@@ -2111,7 +2216,7 @@ void SCH_MOVE_TOOL::migrateHiddenJunctions( SCH_COMMIT* aCommit )
+         {
+             aCommit->Modify( hidden.m_junction, screen );
+             hidden.m_junction->SetPosition( newPos );
+-            m_frame->UpdateItem( hidden.m_junction, false, true );
++            toolUpdateItem( hidden.m_junction, false, true );
+         }
+     }
+ }
+@@ -2128,7 +2233,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+     for( SCH_LINE* newLine : m_newDragLines )
+     {
+         newLine->ClearEditFlags();
+-        aCommit->Added( newLine, m_frame->GetScreen() );
++        aCommit->Added( newLine, toolScreen() );
+     }
+ 
+     // These lines have been changed, but aren't selected. We need to manually clear these
+@@ -2152,7 +2257,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+             sch_item->SetConnectivityDirty( true );
+     }
+ 
+-    if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
++    if( m_frame && aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
+         m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
+ 
+     m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
+@@ -2163,8 +2268,8 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+     // to denote the state
+     for( const DANGLING_END_ITEM& it : aInternalPoints )
+     {
+-        if( m_frame->GetScreen()->IsExplicitJunctionNeeded( it.GetPosition() ) )
+-            lwbTool->AddJunction( aCommit, m_frame->GetScreen(), it.GetPosition() );
++        if( toolScreen()->IsExplicitJunctionNeeded( it.GetPosition() ) )
++            lwbTool->AddJunction( aCommit, toolScreen(), it.GetPosition() );
+     }
+ 
+     // Create a selection of original selection, drag selected/changed items, and new bend
+@@ -2191,17 +2296,17 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+ 
+     // Auto-rotate any moved labels
+     for( EDA_ITEM* item : aSelection )
+-        m_frame->AutoRotateItem( m_frame->GetScreen(), static_cast<SCH_ITEM*>( item ) );
++        toolAutoRotateItem( toolScreen(), static_cast<SCH_ITEM*>( item ) );
+ 
+     // Clear SELECTED_BY_DRAG and other temp flags before CleanUp so that cleanup can properly
+     // process all items, including removing zero-length wires and unwanted stubs
+-    for( EDA_ITEM* item : m_frame->GetScreen()->Items() )
++    for( EDA_ITEM* item : toolScreen()->Items() )
+         item->ClearTempFlags();
+ 
+     for( EDA_ITEM* item : selectionCopy )
+         item->ClearTempFlags();
+ 
+-    m_frame->Schematic().CleanUp( aCommit );
++    toolSchematic().CleanUp( aCommit );
+ 
+     // Mirror the IS_MOVING flag propagation done at the start of the move so that child items
+     // (e.g. label fields, symbol pins/fields) don't keep their edit flags after the move ends.
+@@ -2216,7 +2321,7 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+                         RECURSE_MODE::RECURSE );
+             };
+ 
+-    for( EDA_ITEM* item : m_frame->GetScreen()->Items() )
++    for( EDA_ITEM* item : toolScreen()->Items() )
+     {
+         item->ClearEditFlags();
+ 
+@@ -2248,7 +2353,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET*
+                                           SCH_COMMIT* aCommit )
+ {
+     SCH_SCREEN* destScreen = aTargetSheet->GetScreen();
+-    SCH_SCREEN* srcScreen = m_frame->GetScreen();
++    SCH_SCREEN* srcScreen = toolScreen();
+ 
+     BOX2I bbox;
+ 
+@@ -2283,7 +2388,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET*
+         SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
+ 
+         // Remove from current screen and view manually
+-        m_frame->RemoveFromScreen( schItem, srcScreen );
++        toolRemoveFromScreen( schItem, srcScreen );
+ 
+         // Move the item
+         schItem->Move( offset );
+@@ -2301,7 +2406,7 @@ void SCH_MOVE_TOOL::moveSelectionToSheet( SCH_SELECTION& aSelection, SCH_SHEET*
+ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
+ {
+     // Need a local cleanup first to ensure we remove unneeded junctions
+-    m_frame->Schematic().CleanUp( aCommit, m_frame->GetScreen() );
++    toolSchematic().CleanUp( aCommit, toolScreen() );
+ 
+     std::set<SCH_ITEM*> danglers;
+ 
+@@ -2334,21 +2439,21 @@ void SCH_MOVE_TOOL::trimDanglingLines( SCH_COMMIT* aCommit )
+                 }
+             };
+ 
+-    m_frame->GetScreen()->TestDanglingEnds( nullptr, &changeHandler );
++    toolScreen()->TestDanglingEnds( nullptr, &changeHandler );
+ 
+     for( SCH_ITEM* line : danglers )
+     {
+         line->SetFlags( STRUCT_DELETED );
+-        aCommit->Removed( line, m_frame->GetScreen() );
++        aCommit->Removed( line, toolScreen() );
+         updateItem( line, false ); // Update any cached visuals before commit processes
+-        m_frame->RemoveFromScreen( line, m_frame->GetScreen() );
++        toolRemoveFromScreen( line, toolScreen() );
+     }
+ }
+ 
+ 
+ void SCH_MOVE_TOOL::getConnectedItems( SCH_ITEM* aOriginalItem, const VECTOR2I& aPoint, EDA_ITEMS& aList )
+ {
+-    EE_RTREE&         items = m_frame->GetScreen()->Items();
++    EE_RTREE&         items = toolScreen()->Items();
+     EE_RTREE::EE_TYPE itemsOverlapping = items.Overlapping( aOriginalItem->GetBoundingBox() );
+     SCH_ITEM*         foundJunction = nullptr;
+     SCH_ITEM*         foundSymbol   = nullptr;
+@@ -2487,7 +2592,7 @@ void SCH_MOVE_TOOL::getConnectedItems( SCH_ITEM* aOriginalItem, const VECTOR2I&
+ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelectedItem, const VECTOR2I& aPoint,
+                                            EDA_ITEMS& aList )
+ {
+-    EE_RTREE&              items = m_frame->GetScreen()->Items();
++    EE_RTREE&              items = toolScreen()->Items();
+     std::set<SCH_ITEM*>    connectableCandidates;
+     std::vector<SCH_ITEM*> itemsConnectable;
+     bool                   ptHasUnselectedJunction = false;
+@@ -2546,8 +2651,8 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
+                 }
+ 
+                 newWire->SetEndPoint( end );
+-                m_frame->AddToScreen( newWire, m_frame->GetScreen() );
+-                commit->Added( newWire, m_frame->GetScreen() );
++                toolAddToScreen( newWire, toolScreen() );
++                commit->Added( newWire, toolScreen() );
+ 
+                 return newWire;
+             };
+@@ -2563,8 +2668,8 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
+                 if( line->IsBus() )
+                     junction->SetLayer( LAYER_BUS_JUNCTION );
+ 
+-                m_frame->AddToScreen( junction, m_frame->GetScreen() );
+-                commit->Added( junction, m_frame->GetScreen() );
++                toolAddToScreen( junction, toolScreen() );
++                commit->Added( junction, toolScreen() );
+ 
+                 return junction;
+             };
+@@ -2697,7 +2802,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
+                         if( aPoint != line->GetStartPoint() && aPoint != line->GetEndPoint() )
+                         {
+                             // Split line in half
+-                            aCommit->Modify( line, m_frame->GetScreen() );
++                            aCommit->Modify( line, toolScreen() );
+ 
+                             VECTOR2I oldEnd = line->GetEndPoint();
+                             line->SetEndPoint( aPoint );
+@@ -2988,7 +3093,7 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
+     auto doMoveItem =
+             [&]( EDA_ITEM* item, const VECTOR2I& delta )
+             {
+-                commit.Modify( item, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++                commit.Modify( item, toolScreen(), RECURSE_MODE::RECURSE );
+ 
+                 // Ensure only one end is moved when calling moveItem
+                 // i.e. we are in drag mode
+@@ -3001,7 +3106,7 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
+                 updateItem( item, true );
+             };
+ 
+-    for( SCH_ITEM* it : m_frame->GetScreen()->Items() )
++    for( SCH_ITEM* it : toolScreen()->Items() )
+     {
+         if( !it->IsSelected() )
+             it->ClearFlags( STARTPOINT | ENDPOINT );
+@@ -3037,7 +3142,7 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
+     recordRedundantJunctions( selection );
+ 
+     std::vector<EDA_ITEM*> items( selection.begin(), selection.end() );
+-    AlignSchematicItemsToGrid( m_frame->GetScreen(), items, grid, selectionGrid, callbacks );
++    AlignSchematicItemsToGrid( toolScreen(), items, grid, selectionGrid, callbacks );
+ 
+     SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
+     lwbTool->TrimOverLappingWires( &commit, &selection );
+@@ -3046,7 +3151,7 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
+ 
+     m_toolMgr->PostEvent( EVENTS::SelectedItemsMoved );
+ 
+-    m_frame->Schematic().CleanUp( &commit );
++    toolSchematic().CleanUp( &commit );
+     commit.Push( _( "Align Items to Grid" ) );
+     return 0;
+ }
+@@ -3057,7 +3162,7 @@ void SCH_MOVE_TOOL::clearNewDragLines()
+     // Remove new bend lines added during the drag
+     for( SCH_LINE* newLine : m_newDragLines )
+     {
+-        m_frame->RemoveFromScreen( newLine, m_frame->GetScreen() );
++        toolRemoveFromScreen( newLine, toolScreen() );
+         delete newLine;
+     }
+ 
+diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
+index e40031a53e38bdd05ba5a6690c0d12994597c47d..b6fedfa5412860c2c7a72d907362d4a8a982b900 100644
+--- a/eeschema/tools/sch_move_tool.h
++++ b/eeschema/tools/sch_move_tool.h
+@@ -23,6 +23,8 @@
+ 
+ #include <tools/sch_tool_base.h>
+ #include <sch_base_frame.h>
++#include <sch_item.h>
++#include <tools/ee_grid_helper.h>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -85,6 +87,28 @@ public:
+      */
+     int AlignToGrid( const TOOL_EVENT& aEvent );
+ 
++    /*
++     * doMoveSelection()'s loop one pointer event at a time, for a host with no frame and no event
++     * loop (the KiCadWeb core; call HostAttach() first). The edits go into @a aCommit, which the
++     * host pushes after HostEnd() or reverts after HostCancel().
++     */
++
++    /// Start moving (@a aDrag false: eeschema's Move, M) or dragging (true: Drag, G, wires follow)
++    /// the selection, or the item under the cursor; false if there is nothing to move.
++    bool HostBegin( SCH_COMMIT* aCommit, bool aDrag );
++
++    /// The pointer is at @a aCursor (world coordinates): the items follow, snapped to the grid
++    /// unless @a aSnap is false (Shift), as the move loop does for a motion event.
++    void HostMove( const VECTOR2I& aCursor, bool aSnap );
++
++    /// Drop the items there (finalizeMoveOperation(): junctions, trimmed lines, clean-up).
++    void HostEnd();
++
++    /// Put everything back (the host reverts the commit).
++    void HostCancel();
++
++    bool HostInProgress() const { return m_host != nullptr; }
++
+ private:
+     bool doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aCommit );
+ 
+@@ -224,6 +248,20 @@ private:
+ 
+     // Each dragged sheet pin's distance along its sheet border at drag start.
+     std::map<SCH_SHEET_PIN*, long long> m_sheetPinDragArc;
++
++    /// A host's move in progress (HostBegin() .. HostEnd() / HostCancel())
++    struct HOST_MOVE
++    {
++        SCH_COMMIT*                     commit = nullptr;
++        SCH_SELECTION*                  selection = nullptr;
++        bool                            unselect = false;
++        std::vector<DANGLING_END_ITEM>  internalPoints;
++        GRID_HELPER_GRIDS               snapLayer = GRID_CURRENT;
++        VECTOR2I                        prevPos;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
++    std::unique_ptr<HOST_MOVE> m_host;
+ };
+ 
+ #endif //KICAD_SCH_MOVE_TOOL_H
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index 3cedaba6e5f05439d3fd83e4c6499b236a6046f3..c497e7299dab8249f8aba8ea8ce4372873246448 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -38,6 +38,10 @@
+ #include <view/view_controls.h>
+ 
+ #include <schematic.h>
++#include <eeschema_settings.h>
++#include <gal/graphics_abstraction_layer.h>
++#include <pgm_base.h>
++#include <settings/settings_manager.h>
+ 
+ 
+ template <class T>
+@@ -336,7 +340,137 @@ EDA_ITEM* SCH_TOOL_BASE<T>::getDrawParent() const
+ template <class T>
+ void SCH_TOOL_BASE<T>::updateItem( EDA_ITEM* aItem, bool aUpdateRTree ) const
+ {
+-    m_frame->UpdateItem( aItem, false, aUpdateRTree );
++    toolUpdateItem( aItem, false, aUpdateRTree );
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::HostAttach()
++{
++    m_frame = getEditFrame<T>();
++    m_selectionTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
++    m_isSymbolEditor = false;
++    m_view = static_cast<KIGFX::SCH_VIEW*>( getView() );
++}
++
++
++template <class T>
++SCH_SCREEN* SCH_TOOL_BASE<T>::toolScreen() const
++{
++    if( m_frame )
++        return m_frame->GetScreen();
++
++    return toolSchematic().CurrentSheet().LastScreen();
++}
++
++
++template <class T>
++SCH_SHEET_PATH SCH_TOOL_BASE<T>::toolSheet() const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        return editFrame->GetCurrentSheet();
++
++    return toolSchematic().CurrentSheet();
++}
++
++
++template <class T>
++SCHEMATIC& SCH_TOOL_BASE<T>::toolSchematic() const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        return editFrame->Schematic();
++
++    return *static_cast<SCHEMATIC*>( m_toolMgr->GetModel() );
++}
++
++
++template <class T>
++EESCHEMA_SETTINGS* SCH_TOOL_BASE<T>::toolSettings() const
++{
++    if( m_frame )
++        return m_frame->eeconfig();
++
++    return GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
++}
++
++
++template <class T>
++VECTOR2I SCH_TOOL_BASE<T>::toolNearestHalfGridPosition( const VECTOR2I& aPosition ) const
++{
++    if( m_frame )
++        return m_frame->GetNearestHalfGridPosition( aPosition );
++
++    // EDA_DRAW_FRAME::GetNearestHalfGridPosition() with the view's grid (origin at 0, 0)
++    VECTOR2D gridSize = getView()->GetGAL()->GetGridSize() / 2.0;
++    return KiROUND( KiROUND( aPosition.x / gridSize.x ) * gridSize.x,
++                    KiROUND( aPosition.y / gridSize.y ) * gridSize.y );
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolUpdateItem( EDA_ITEM* aItem, bool aIsAddOrDelete, bool aUpdateRtree ) const
++{
++    if( m_frame )
++    {
++        m_frame->UpdateItem( aItem, aIsAddOrDelete, aUpdateRtree );
++        return;
++    }
++
++    // As SCH_EDIT_FRAME::UpdateItem()
++    SchViewUpdateItem( getView(), toolScreen(), aItem, aIsAddOrDelete, aUpdateRtree );
++
++    if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( aItem ) )
++        schItem->ClearCaches();
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolAddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) const
++{
++    if( m_frame )
++        m_frame->AddToScreen( aItem, aScreen );
++    else
++        SchViewAddToScreen( getView(), toolScreen(), aItem, aScreen );
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolRemoveFromScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) const
++{
++    if( m_frame )
++        m_frame->RemoveFromScreen( aItem, aScreen );
++    else
++        SchViewRemoveFromScreen( getView(), toolScreen(), aItem, aScreen );
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolAutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem ) const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        editFrame->AutoRotateItem( aScreen, aItem );
++    else if( !m_frame )
++        SchAutoRotateItem( aScreen, aItem, toolSheet() );
++}
++
++
++template <class T>
++bool SCH_TOOL_BASE<T>::toolTrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd ) const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        return editFrame->TrimWire( aCommit, aStart, aEnd );
++
++    return SchTrimWire( aCommit, m_toolMgr, getView(), toolScreen(), aStart, aEnd );
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolDeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction ) const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
++        editFrame->DeleteJunction( aCommit, aJunction );
++    else
++        SchDeleteJunction( aCommit, m_toolMgr, getView(), toolScreen(), aJunction );
+ }
+ 
+ 
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index f16257d1edfed6e154f9b351ea685f7ff51ba02a..db439f28281ff90e71c15cd27ab358ec531e759b 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -21,9 +21,16 @@
+ #pragma once
+ 
+ #include <tool/tool_interactive.h>
++#include <math/vector2d.h>
++#include <sch_sheet_path.h>
+ #include <string>
+ 
+ class EDA_ITEM;
++class EESCHEMA_SETTINGS;
++class SCHEMATIC;
++class SCH_COMMIT;
++class SCH_ITEM;
++class SCH_SCREEN;
+ class SCH_BASE_FRAME;
+ class SCH_EDIT_FRAME;
+ class SYMBOL_EDIT_FRAME;
+@@ -68,6 +75,12 @@ public:
+ 
+     int InteractiveDelete( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * For a host with no frame and no event loop (the KiCadWeb core): what Init() and Reset() set
++     * up that the tool's editing steps need (the selection tool, the view), without menus.
++     */
++    void HostAttach();
++
+ protected:
+     template <class F = SCH_BASE_FRAME>
+     F* frame() const
+@@ -88,6 +101,23 @@ protected:
+      */
+     void updateItem( EDA_ITEM* aItem, bool aUpdateRTree ) const;
+ 
++    /*
++     * The frame's screen, sheet, schematic and settings and its item updates, or without a frame
++     * (a headless host) the schematic's current sheet (the tool manager's model), eeschema's
++     * application settings and the tool manager's view.
++     */
++    SCH_SCREEN*        toolScreen() const;
++    SCH_SHEET_PATH     toolSheet() const;
++    SCHEMATIC&         toolSchematic() const;
++    EESCHEMA_SETTINGS* toolSettings() const;
++    VECTOR2I           toolNearestHalfGridPosition( const VECTOR2I& aPosition ) const;
++    void               toolUpdateItem( EDA_ITEM* aItem, bool aIsAddOrDelete = false, bool aUpdateRtree = false ) const;
++    void               toolAddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) const;
++    void               toolRemoveFromScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) const;
++    void               toolAutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem ) const;
++    bool               toolTrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd ) const;
++    void               toolDeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction ) const;
++
+     /// Similar to m_frame->SaveCopyInUndoList(), but also handles connectivity.
+     void saveCopyInUndoList( EDA_ITEM* aItem, UNDO_REDO aType, bool aAppend = false, bool aDirtyConnectivity = true );
+ 

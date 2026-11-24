@@ -6,6 +6,8 @@
 
 #include "sch_edit_script.h"
 #include "sch_collab.h"
+#include "sch_selection.h"
+#include "sch_viewer.h"
 
 #include <kiid.h>
 
@@ -69,6 +71,51 @@ json inverse( int aCopy, const json& aOps )
 }
 
 
+/// Show the sheet that holds the item (the first sheet showing its file), select the item with the
+/// selection tool and return the point to act at (the item's position) and the selection, or null.
+json showAndSelect( int aCopy, int aViewer, const json& aKiids )
+{
+    if( !aKiids.is_array() || aKiids.empty() )
+        return json();
+
+    std::string kiid = aKiids[0].get<std::string>();
+    json        items = json::parse( KICADWEB::SchListItems( aCopy, "", 0 ) );
+    json        item;
+
+    for( const json& i : items )
+    {
+        if( i.value( "kiid", "" ) == kiid )
+            item = i;
+    }
+
+    if( item.is_null() )
+        return json();
+
+    for( const json& sheet : json::parse( KICADWEB::SchSheets( aCopy ) ) )
+    {
+        if( sheet.value( "file", "" ) == item.value( "parent", "" ) )
+        {
+            KICADWEB::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
+            break;
+        }
+    }
+
+    // Zoomed in on the item (1 mil a pixel), as a user editing it would be: the tools snap to
+    // nearby connection points within a range in pixels, which at a whole-sheet zoom covers
+    // the script's 100 mil steps
+    const double nmPerPixel = 25400;
+    KICADWEB::SchViewerSetViewport( aViewer, item["x"].get<double>() - 800 * nmPerPixel,
+                                    item["y"].get<double>() - 500 * nmPerPixel, nmPerPixel );
+
+    json sel = json::parse( KICADWEB::SchSelectionSet( aCopy, aKiids.dump() ) );
+
+    if( !sel.value( "ok", false ) || sel["selection"].empty() )
+        return json();
+
+    return { { "x", item["x"] }, { "y", item["y"] }, { "selection", sel["selection"] } };
+}
+
+
 std::string pick( int aCopy, const json& aPick )
 {
     json items = json::parse( KICADWEB::SchListItems( aCopy, aPick.value( "file", "" ), 0 ) );
@@ -103,6 +150,10 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
 
     if( !script.is_object() || !script.contains( "steps" ) )
         return R"({"ok":false,"error":"bad script"})";
+
+    // Each client's canvas (eeschema's tools draw into its view and act on the sheet it shows)
+    std::map<std::string, int> viewers = { { "a", SchViewerCreate( aA, 1600, 1000, 0 ) },
+                                           { "b", SchViewerCreate( aB, 1600, 1000, 0 ) } };
 
     std::map<std::string, int>                     copies = { { "a", aA }, { "b", aB } };
     std::map<std::string, std::vector<json>>       undo, redo;
@@ -142,25 +193,91 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         std::string kiid = step.contains( "kiid" ) ? step.value( "kiid", "" ) : ( ids.empty() ? "" : ids[0].get<std::string>() );
         json        result;
 
-        if( what == "drag" )
+        // eeschema's tools act on the sheet shown and the selection: show the item's sheet, select it
+        // and put the pointer on it, as a user would
+        json at;
+
+        if( what == "drag" || what == "move" || what == "delete" || what == "rotate" || what == "mirror" )
         {
-            stage = "dragBegin";
-            result = json::parse( SchEditDragBegin( me, ids.dump() ) );
+            stage = "select";
+            at = showAndSelect( me, viewers[by], ids );
+
+            if( at.is_null() )
+            {
+                out["ok"] = false;
+                out["error"] = "could not select " + ids.dump();
+                ok = false;
+                steps.push_back( out );
+                return;
+            }
+
+            out["selection"] = at["selection"];
+        }
+
+        double x = at.is_object() ? at["x"].get<double>() : 0.0;
+        double y = at.is_object() ? at["y"].get<double>() : 0.0;
+
+        if( what == "drag" || what == "move" )
+        {
+            stage = "moveBegin";
+            result = json::parse( SchMoveBegin( me, what == "drag", x, y ) );
 
             if( result.value( "ok", false ) )
             {
-                // Two intermediate steps, as a pointer would, then the end
+                // Two intermediate steps, as a pointer would, then the drop
                 double dx = step.value( "dx", 0.0 ), dy = step.value( "dy", 0.0 );
-                SchEditDragMove( me, dx / 2, dy / 2 );
-                SchEditDragMove( me, dx, dy );
-                stage = "dragEnd";
-                result = json::parse( SchEditDragEnd( me ) );
+                SchMoveTo( me, x + dx / 2, y + dy / 2, true );
+                SchMoveTo( me, x + dx, y + dy, true );
+                stage = "moveEnd";
+                result = json::parse( SchMoveEnd( me ) );
             }
         }
         else if( what == "delete" )
         {
             stage = "delete";
-            result = json::parse( SchEditDelete( me, ids.dump() ) );
+            result = json::parse( SchEditDeleteSelection( me, x, y ) );
+        }
+        else if( what == "rotate" )
+        {
+            stage = "rotate";
+            result = json::parse( SchEditRotate( me, step.value( "clockwise", false ), x, y ) );
+        }
+        else if( what == "mirror" )
+        {
+            stage = "mirror";
+            result = json::parse( SchEditMirror( me, step.value( "vertical", false ), x, y ) );
+        }
+        else if( what == "clicks" )
+        {
+            // eeschema's selection tool on a grid of clicks over every sheet (native and wasm must
+            // take the same items): no edit, nothing for the server
+            stage = "clicks";
+            json clicks = json::array();
+            int  n = step.value( "grid", 12 );
+
+            for( const json& sheet : json::parse( SchSheets( me ) ) )
+            {
+                SchViewerShowSheet( viewers[by], sheet.value( "path", "" ) );
+                json   pm = sheet["pageMils"];
+                double w = pm[0].get<double>() * 25400, h = pm[1].get<double>() * 25400;
+
+                for( int iy = 0; iy < n; ++iy )
+                {
+                    for( int ix = 0; ix < n; ++ix )
+                    {
+                        double cx = w * ( ix + 0.5 ) / n, cy = h * ( iy + 0.5 ) / n;
+                        json   r = json::parse( SchSelectionClick( me, cx, cy, 0 ) );
+                        clicks.push_back( { r["selection"], r.contains( "pending" ) ? r["pending"]["candidates"].size() : 0 } );
+                    }
+                }
+            }
+
+            SchSelectionCancel( me );
+            out["ok"] = true;
+            out["clicks"] = clicks;
+            out["converged"] = true;
+            steps.push_back( out );
+            return;
         }
         else if( what == "set" )
         {
@@ -258,6 +375,9 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
             ok = false;
         }
     }
+
+    for( const auto& [name, v] : viewers )
+        SchViewerFree( v );
 
     return json{ { "ok", ok }, { "steps", steps } }.dump();
 }

@@ -112,6 +112,8 @@ export class CollabSession {
   readonly latencies: LatencySample[] = [];
   readonly log: string[] = [];
   readonly rejected: { gid: string; error: string }[] = [];
+  /** The ops of this client's last local commit (tests). */
+  lastOps: CapturedOp[] = [];
 
   private ws: WebSocket | null = null;
   private readonly core: CoreClient;
@@ -216,6 +218,7 @@ export class CollabSession {
    */
   private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"]) {
     if (!ops.length) return;
+    this.lastOps = ops;
     for (const op of ops) {
       if (!this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, op.kind === "add" ? null : (op.before ?? null));
       if (op.parent) this.parents.set(op.kiid, op.parent);

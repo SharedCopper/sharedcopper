@@ -169,17 +169,29 @@ interface KiCadCore {
   schViewerShowSheet(viewer: number, path: string): boolean;
   schViewerSheet(viewer: number): string;
   schViewerHighlightNet(viewer: number, net: string): void;
-  schViewerSelect(viewer: number, uuidsJson: string): void;
   schCollabApply(sch: number, opsJson: string, capture: boolean): string;
   schCollabStateOf(sch: number, kiid: string): string;
   schCollabSave(sch: number): string;
   schListItems(sch: number, file: string, limit: number): string;
-  schEditDragBegin(sch: number, kiidsJson: string): string;
-  schEditDragMove(sch: number, dx: number, dy: number): void;
-  schEditDragEnd(sch: number): string;
-  schEditDragCancel(sch: number): void;
-  schEditDelete(sch: number, kiidsJson: string): string;
   schEditSetProps(sch: number, kiid: string, valuesJson: string): string;
+  schSelectionConfigure(sch: number, json: string): string;
+  schSelectionClick(sch: number, x: number, y: number, mods: number): string;
+  schSelectionDisambiguate(sch: number, x: number, y: number, mods: number): string;
+  schSelectionChoose(sch: number, json: string): string;
+  schSelectionDoubleClick(sch: number, x: number, y: number, mods: number): string;
+  schSelectionDragStart(sch: number, x: number, y: number, mods: number): string;
+  schSelectionAreaMove(sch: number, x: number, y: number): string;
+  schSelectionAreaEnd(sch: number, x: number, y: number): string;
+  schSelectionCancel(sch: number): string;
+  schSelectionSet(sch: number, kiidsJson: string): string;
+  schSelectionGet(sch: number): string;
+  schMoveBegin(sch: number, drag: boolean, x: number, y: number): string;
+  schMoveTo(sch: number, x: number, y: number, snap: boolean): void;
+  schMoveEnd(sch: number): string;
+  schMoveCancel(sch: number): void;
+  schEditRotate(sch: number, clockwise: boolean, x: number, y: number): string;
+  schEditMirror(sch: number, vertical: boolean, x: number, y: number): string;
+  schEditDeleteSelection(sch: number, x: number, y: number): string;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -544,26 +556,62 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { items: JSON.parse(need().schListItems(needSch(), file ?? "", limit ?? 0)) };
   },
 
-  "kicadweb.schedit.v1.DragBegin"({ kiids }) {
-    return schEdit((c, s) => c.schEditDragBegin(s, JSON.stringify(kiids)));
+  "kicadweb.schedit.v1.SetProps"({ kiid, values }) {
+    return schEdit((c, s) => c.schEditSetProps(s, kiid, JSON.stringify(values)));
   },
 
-  "kicadweb.schedit.v1.DragEnd"() {
-    return schEdit((c, s) => c.schEditDragEnd(s));
+  "kicadweb.schselect.v1.Configure"(settings) {
+    return schEdit((c, s) => c.schSelectionConfigure(s, JSON.stringify(settings)));
   },
-
-  "kicadweb.schedit.v1.DragCancel"() {
-    need().schEditDragCancel(needSch());
+  "kicadweb.schselect.v1.Click"({ x, y, mods }) {
+    return schEdit((c, s) => c.schSelectionClick(s, x, y, mods));
+  },
+  "kicadweb.schselect.v1.Disambiguate"({ x, y, mods }) {
+    return schEdit((c, s) => c.schSelectionDisambiguate(s, x, y, mods));
+  },
+  "kicadweb.schselect.v1.Choose"(choice) {
+    return schEdit((c, s) => c.schSelectionChoose(s, JSON.stringify(choice)));
+  },
+  "kicadweb.schselect.v1.DoubleClick"({ x, y, mods }) {
+    return schEdit((c, s) => c.schSelectionDoubleClick(s, x, y, mods));
+  },
+  "kicadweb.schselect.v1.DragStart"({ x, y, mods }) {
+    return schEdit((c, s) => c.schSelectionDragStart(s, x, y, mods));
+  },
+  "kicadweb.schselect.v1.AreaMove"({ x, y }) {
+    return schEdit((c, s) => c.schSelectionAreaMove(s, x, y));
+  },
+  "kicadweb.schselect.v1.AreaEnd"({ x, y }) {
+    return schEdit((c, s) => c.schSelectionAreaEnd(s, x, y));
+  },
+  "kicadweb.schselect.v1.Cancel"() {
+    return schEdit((c, s) => c.schSelectionCancel(s));
+  },
+  "kicadweb.schselect.v1.Set"({ kiids }) {
+    return schEdit((c, s) => c.schSelectionSet(s, JSON.stringify(kiids)));
+  },
+  "kicadweb.schselect.v1.Get"() {
+    return schEdit((c, s) => c.schSelectionGet(s));
+  },
+  "kicadweb.schedit.v1.MoveBegin"({ drag, x, y }) {
+    return schEdit((c, s) => c.schMoveBegin(s, drag, x, y));
+  },
+  "kicadweb.schedit.v1.MoveEnd"() {
+    return schEdit((c, s) => c.schMoveEnd(s));
+  },
+  "kicadweb.schedit.v1.MoveCancel"() {
+    need().schMoveCancel(needSch());
     if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
     return {};
   },
-
-  "kicadweb.schedit.v1.Delete"({ kiids }) {
-    return schEdit((c, s) => c.schEditDelete(s, JSON.stringify(kiids)));
+  "kicadweb.schedit.v1.Rotate"({ clockwise, x, y }) {
+    return schEdit((c, s) => c.schEditRotate(s, clockwise, x, y));
   },
-
-  "kicadweb.schedit.v1.SetProps"({ kiid, values }) {
-    return schEdit((c, s) => c.schEditSetProps(s, kiid, JSON.stringify(values)));
+  "kicadweb.schedit.v1.Mirror"({ vertical, x, y }) {
+    return schEdit((c, s) => c.schEditMirror(s, vertical, x, y));
+  },
+  "kicadweb.schedit.v1.Delete"({ x, y }) {
+    return schEdit((c, s) => c.schEditDeleteSelection(s, x, y));
   },
 
   "kicadweb.collab.v1.Fingerprint"({ kiid }) {
@@ -874,7 +922,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
       const st = s.state;
       if (st.sheet) c.schViewerShowSheet(s.viewer, st.sheet);
       if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
-      if (st.selected?.length) c.schViewerSelect(s.viewer, JSON.stringify(st.selected));
+      if (st.selected?.length) c.schSelectionSet(doc, JSON.stringify(st.selected));
     }
     restoreViewer(c, s, previous, width, height);
     const held = s.heldOps;
@@ -1030,8 +1078,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
 
   "kicadweb.sch.v1.Select"({ uuids }) {
+    // The cross-probe target is eeschema's selection (its selection tool), as eeschema selects it
     const s = surfaces.sch;
-    need().schViewerSelect(needViewer(s), JSON.stringify(uuids));
+    needViewer(s);
+    need().schSelectionSet(needSch(), JSON.stringify(uuids));
     s.state.selected = uuids;
     scheduleFrame(s);
     return {};
@@ -1072,15 +1122,20 @@ function applyCamera(op: CameraOp) {
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
   if (type === "kicadweb.edit.v1.DragMove") {
-    const { dx, dy, surface } = payload as { dx: number; dy: number; surface?: Surface };
+    const { dx, dy } = payload as { dx: number; dy: number };
     try {
-      if (surface === "sch") {
-        need().schEditDragMove(needSch(), dx, dy);
-        scheduleFrame(surfaces.sch);
-      } else {
-        need().editDragMove(needBoard(), dx, dy);
-        scheduleFrame(surfaces.board);
-      }
+      need().editDragMove(needBoard(), dx, dy);
+      scheduleFrame(surfaces.board);
+    } catch (e) {
+      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+    }
+    return;
+  }
+  if (type === "kicadweb.schedit.v1.MoveTo") {
+    const { x, y, snap } = payload as { x: number; y: number; snap: boolean };
+    try {
+      need().schMoveTo(needSch(), x, y, snap);
+      scheduleFrame(surfaces.sch);
     } catch (e) {
       emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
     }

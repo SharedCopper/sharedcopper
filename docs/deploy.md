@@ -48,11 +48,19 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   hierarchy, every sheet a link into the project.
 - `/p/<id>`: a project: its schematic next to its live board (the board's page at `/b/<id>` shows it
   too). Board / Schematic / Split in the toolbar (Split from 900 px wide). The schematic is
-  eeschema's own drawing, read-only for now: the Sheets panel (click a sheet, or arrow keys and
-  Enter), the breadcrumbs and ↑ (Leave Sheet, Alt+Backspace), a double click on a sheet symbol enters
-  it, Page Up / Page Down go to the previous / next page, Alt+← / Alt+→ back and forward, Home fits,
-  wheel zooms, a drag pans. A click shows what is there in the item card (reference, value, symbol,
-  footprint, pin, net) and highlights its net; Esc clears. Cross-probing as in KiCad: a symbol
+  eeschema's own drawing, and everyone on the project's link edits the same one live, each with
+  their own undo. eeschema's own tools do the work: a click selects (Shift adds, Ctrl toggles, Ctrl+Shift removes), a
+  drag from empty paper draws a selection box, a long press (or a click eeschema can't decide)
+  opens its clarification menu, and the Selection Filter chips leave kinds of items out. A drag on
+  an item drags it with its wires following; M moves and G drags the selection (or what is under
+  the pointer) with the pointer until a click; R rotates (Shift+R the other way), X and Y mirror,
+  Delete deletes, Ctrl+Z / Ctrl+Y undo and redo your own edits, Esc cancels a move or clears the
+  selection. Everyone's pointer, selection and moves in progress show on the sheet they are on.
+  Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
+  Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
+  previous / next page, Alt+← / Alt+→ back and forward, Home fits, wheel zooms, a middle or right
+  drag pans. A click also shows what is there in the item card (reference, value, symbol,
+  footprint, pin, net) and highlights its net. Cross-probing as in KiCad: a symbol
   picked on the schematic selects its footprint on the board (centred and zoomed), a footprint
   selected on the board shows its symbol (its sheet, centred), and a net highlighted on either side
   is highlighted on the other. Which view, sheet and zoom you left come back next time (this

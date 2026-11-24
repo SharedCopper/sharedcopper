@@ -30,10 +30,22 @@
 #ifndef KICADWEB_SCH_COLLAB_H
 #define KICADWEB_SCH_COLLAB_H
 
+#include <memory>
 #include <string>
+
+#include <nlohmann/json_fwd.hpp>
+
+class SCH_COMMIT;
+class wxString;
 
 namespace KICADWEB
 {
+/// A capturing SCH_COMMIT on the schematic (for KiCad code that stages its edits in a commit it is
+/// given, as eeschema's tools do), and its push: the ops of one group, the removed items freed,
+/// the viewers and the selection brought up to date.
+std::unique_ptr<SCH_COMMIT> SchMakeCaptureCommit( int aSch );
+nlohmann::json              SchPushCaptured( int aSch, SCH_COMMIT& aCommit, const wxString& aMessage );
+
 /// Apply ops (JSON array) atomically: all are validated first, nothing changes if one fails.
 /// Op JSON: {"kind": "add" | "modify" | "props" | "remove", "kiid", "state"?, "parent"? (add: the
 /// sheet file), "props"? (props: names)}. @a aCapture also returns the resulting ops (the canonical
@@ -66,16 +78,6 @@ std::string SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, 
 /// (modify), then every item but sheets removed and added back from its state (add); each time the
 /// sheet files are compared with the save before. {"modify": {"same", "files"}, "readd": {...}}.
 std::string SchApplyRoundTrip( int aSch );
-
-/// Interactive move of top-level items (JSON array of KIIDs), by a total offset from the start
-/// (nm), then end (one commit, its ops; eeschema's clean-up runs at the push) or cancel.
-std::string SchEditDragBegin( int aSch, const std::string& aKiidsJson );
-void        SchEditDragMove( int aSch, double aDx, double aDy );
-std::string SchEditDragEnd( int aSch );
-void        SchEditDragCancel( int aSch );
-
-/// Delete items (JSON array of KIIDs) in one commit; returns the ops.
-std::string SchEditDelete( int aSch, const std::string& aKiidsJson );
 
 /// Set properties by KiCad property name on a top-level item, e.g. {"Value":"10k"}; returns the ops.
 std::string SchEditSetProps( int aSch, const std::string& aKiid, const std::string& aValuesJson );
