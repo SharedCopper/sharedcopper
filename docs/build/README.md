@@ -31,6 +31,26 @@ bash scripts/wasm/size-report.sh       # (in the emsdk image) wasm-opt passes + 
 bash scripts/build-native.sh oracle-clipper   # kicad-cli with only the Clipper2 fix (0020)
 ```
 
+The core carries eeschema's engine too (M7, results: [m7-results.md](m7-results.md); KiCad patches
+0036–0041): schematic load/save, connectivity, ERC and netlist export on kicad-cli's own code paths,
+in the same `.wasm` and the same native harness as pcbnew's. Compared with kicad-cli the same way:
+
+```bash
+bash scripts/compare/sch-suite.sh      # oracle vs native vs wasm on 21 schematics (KiCad demos'
+                                       # hierarchies + qa/data/eeschema): every sheet file re-saved,
+                                       # ERC JSON, KiCad netlist, nets; the Embind API; sizes
+                                       # -> build/compare-sch/summary.txt
+bash scripts/compare/sch-suite.sh demos/video/video.kicad_sch     # one schematic (its root sheet)
+bash scripts/compare/sch-oracle-probe.sh demos/video/video.kicad_sch   # kicad-cli's outputs only
+```
+
+The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
+(see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,
+`schNetlist`, `schNets`, `schStats`, `schFree` (see `core-harness/src/embind.cpp`). Symbols come from
+each schematic's embedded `lib_symbols`; no symbol library is needed. Link debugging:
+`scripts/wasm/why-extract.sh` (in the emsdk image) and `scripts/wasm/why-chain.py` show which reference
+pulled an archive member into the wasm link.
+
 The browser viewer (results: [m1-results.md](m1-results.md)):
 
 ```bash
@@ -193,12 +213,12 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `web/cmake/` | Find-module overrides for libraries the web core doesn't have (OCC, ngspice, Fontconfig) |
 | `web/include/` | Stub headers those overrides point at |
 | `web/kiplatform/` | Browser/Node implementation of KiCad's kiplatform layer (GPL, KiCad-derived) |
-| `web/stubs/` | C stand-ins for libcurl, libgit2, nng, GLU and the Fontconfig calls nanosvg makes (built into the sysroot), and `pcbnew_headless_stubs.cpp` for editor-only symbols |
+| `web/stubs/` | C stand-ins for libcurl, libgit2, nng, GLU and the Fontconfig calls nanosvg makes (built into the sysroot), and `pcbnew_headless_stubs.cpp` / `eeschema_headless_stubs.cpp` for editor-only symbols (and the simulator, which needs ngspice) |
 | `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), headless tests (`test/run.mjs`, `test/collab.mjs`) |
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
-| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `viewer-smoke.mjs`) and size report |
+| `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp` and schematics in `src/schematic.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`) and size report |
 | `scripts/native/`, `scripts/build-native.sh` | Native oracle (`kicad-cli`) and native harness builds in the Ubuntu image |
 | `scripts/compare/` | Oracle vs native vs wasm comparison, summary, diff classifiers |
 

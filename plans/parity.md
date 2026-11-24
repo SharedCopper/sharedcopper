@@ -30,7 +30,7 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
 
 ## Milestones
 
-### M7: schematic core in WASM  — current (started 2026-11-24 ~1:40 AM PST (09:40Z))
+### M7: schematic core in WASM  — done 2026-11-24 ~6:15 AM PST (14:15Z) (started ~1:40 AM PST (09:40Z)); results: [docs/build/m7-results.md](../docs/build/m7-results.md)
 Exit criteria (as M0's): eeschema's model in the same core as pcbnew (one `.wasm`, one native
 harness); load → save byte-identical to native `kicad-cli` (pristine pinned commit) on a schematic
 corpus (KiCad demos' hierarchies + `qa/data/eeschema`); connectivity (net list), ERC (counts and
@@ -72,11 +72,13 @@ Design (Claude, from the source at the pinned commit):
        patches 0036–0041, zero undefined symbols in the wasm link (`f146365`)
 2. [x] Harness commands + Embind: `sch load/save/erc/netlist`, symbol library resolution (embedded
        symbols in the `.kicad_sch` first; pinned kicad-symbols later, as `fplib.lock`) (`f146365`)
-3. [ ] Corpus comparison script (`scripts/compare/sch-suite.sh`) and results doc — first run:
-       save 79/79 sheet files and ERC 21/21 identical on all three sides; netlist native==wasm
-       18/21 → sort ties and R-tree order, patches 0042–0044; final run in progress (current,
-       `scripts/compare/m7-all.sh`, detached on sentinel)
-4. [ ] Regression: M0 suite unchanged, image builds, `deploy-test.sh`
+3. [x] Corpus comparison script (`scripts/compare/sch-suite.sh`) and results doc
+       ([docs/build/m7-results.md](../docs/build/m7-results.md), `5f3f21f`): native == wasm on
+       everything (79/79 saves, 21/21 ERC, 21/21 netlists, nets, Embind 4/4); == stock kicad-cli on
+       saves and ERC, 16/21 netlists (5 differ only in unit/pin order, from 0043/0044); == kicad-cli
+       with the determinism patches (`oracle-det`) on 21/21. wasm +11.2 MiB raw / +1.7 MiB brotli.
+4. [x] Regression: M0 suite verdicts identical to M5's; `docker build` of the service image passes
+       and `scripts/deploy-test.sh sharedcopper:m7` passes (2026-11-24 6:10 AM PST (14:10Z))
 
 ### M8: schematic viewer and projects
 `SCH_PAINTER` on the same GAL (Cairo + WebGPU), sheet navigation, project upload (zip or folder),
@@ -169,11 +171,33 @@ Needs the user's choices (auth provider, hostnames, where it runs) before any in
   on the command line>")` in the netlist, i.e. the run directory; the comparison keeps only the file
   name. The netlist header's source path, date and tool version are normalized too (oracle says
   `Eeschema 10.99.0-unknown`).
+- The Embind check first failed ERC on pic_programmer and video: it loaded only sheets, project and
+  symbol libraries, and ERC's footprint-link test needs the project's `.pretty` footprints
+  (`fp-lib-table` → `${KIPRJMOD}`); the test now loads `.kicad_mod` and `.kicad_prl` too.
+- Gotchas on this host: a long-running `rbuild` or `ssh` dropped (`client_loop: send disconnect:
+  Connection reset`), and `sleep` in a local Bash loop returns at once here, so local polling loops
+  don't wait. Long jobs run detached on sentinel (`setsid nohup ... </dev/null`, e.g.
+  `scripts/compare/m7-all.sh`) and the wait loop runs remotely (`ssh sentinel 'for ...; sleep 30'`).
+  `date +%s%3N` wall times came out negative now and then inside the suite; `$EPOCHREALTIME` doesn't.
+- Size: `kicad-web-core.wasm` 34.62 → 45.83 MiB raw, 7.57 → 9.25 MiB brotli. `libeeschema_core.a` is
+  9.7 MiB of the 35.4 MiB of code; the editor frames (linked because engine code `dynamic_cast`s to
+  them) and their event tables are a large part. Follow-up, not needed for parity.
 
 ## Progress
+
+- [x] M7 step 1–2: eeschema in the core, harness + Embind (`f146365`); `fetch-kicad.sh` fix (`fef3d24`)
+- [x] M7 step 3: schematic suite, ordering patches 0042–0044, results doc (`5f3f21f` + docs commit)
+- [x] M7 step 4: image builds, `deploy-test.sh` passes; M0 verdicts unchanged
+- [ ] M7: README status line (Gemini review), merge to master, push, CI image, deploy check
 
 ## Open questions
 
 ## Things not to do
 
 - Everything in `plans/prototype.md` "Things not to do" applies.
+- Don't leave eeschema's editor frames out of the core's source set: engine code `dynamic_cast`s to them
+  (`typeinfo for SCH_EDIT_FRAME` undefined). Trim them like 0017 did for pcbnew, if size calls for it.
+- Don't let output order come from an R-tree walk (`Items().OfType()`): it depends on the tree's history
+  and on the standard library. Sort by a key (0043).
+- Don't run hour-long jobs through a foreground `rbuild`/`ssh` from this machine: the connection drops.
+  Run them detached on sentinel and wait remotely.
