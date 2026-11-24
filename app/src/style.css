@@ -1248,6 +1248,33 @@ body > .popup-menu {
   margin-left: 12px;
 }
 
+.popup-menu-chevron {
+  display: inline-flex;
+  margin-left: 10px;
+  color: var(--muted);
+  flex: none;
+}
+
+.popup-menu-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+.popup-menu-back {
+  font-weight: 650;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  border-radius: 5px 5px 0 0 !important;
+  margin-bottom: 4px;
+}
+
+.popup-menu-back .popup-menu-icon {
+  transform: scaleX(-1);
+}
+
+.popup-menu button[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+
 .popup-menu-separator {
   height: 1px;
   margin: 4px 6px;

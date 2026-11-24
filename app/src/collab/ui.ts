@@ -12,7 +12,9 @@ import { BoardContextMenu } from "./context-menu";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { PropertiesInspector } from "./inspector";
+import { PopupMenu } from "./menu";
 import { Overlay } from "./overlay";
+import { alignMenuItems, PLACEMENT_ICONS, PlacementActions } from "./placement";
 import { RouteTool } from "./route";
 import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
@@ -565,6 +567,48 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   hintsEl.textContent = TOOL_HINTS.select;
   for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
 
+  // pcbnew's placement actions (Align/Distribute) and the toolbar's Arrange menu
+  const placement = new PlacementActions({ client: page.client, session, tool, status: page.status });
+  const arrangeBtn = $<HTMLButtonElement>("arrange-btn");
+  const arrangeMenu = new PopupMenu(document.body);
+  const openArrangeMenu = () => {
+    const n = tool.selection.length;
+    const r = arrangeBtn.getBoundingClientRect();
+    arrangeBtn.setAttribute("aria-expanded", "true");
+    const done = () => arrangeBtn.setAttribute("aria-expanded", "false");
+    arrangeMenu.open({
+      at: { x: r.left, y: r.bottom + 2 },
+      label: "Arrange",
+      returnFocus: arrangeBtn,
+      items: [
+        {
+          id: "align-menu",
+          label: "Align/Distribute",
+          icon: PLACEMENT_ICONS.align,
+          disabled: n < 2,
+          submenu: alignMenuItems(n),
+        },
+      ],
+      onChoose: (id) => {
+        done();
+        if (toolName !== "select") setTool("select");
+        void placement.run(id);
+      },
+      onCancel: done,
+    });
+  };
+  arrangeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (arrangeMenu.isOpen) arrangeMenu.cancel();
+    else openArrangeMenu();
+  });
+  arrangeBtn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      openArrangeMenu();
+    }
+  });
+
   // Instantiate Right-Click Context Menu
   contextMenu = new BoardContextMenu({
     client: page.client,
@@ -574,6 +618,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     route,
     zoneTool,
     placeTool,
+    placement,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
     openAddFootprint: () => void openChooser(),
@@ -689,7 +734,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
-    if (tool.menu.isOpen || contextMenu.isOpen) return;
+    if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
@@ -761,6 +806,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view,
     setTool,
     contextMenu,
+    arrangeMenu,
+    openArrangeMenu,
+    placement,
     inspector,
     exchangeDialog,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
@@ -790,6 +838,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     list: (cls: string, limit = 0) => page.client.request("kicadweb.board.v1.List", { class: cls, limit }).then((r) => r.items),
     info: (kiid: string) => page.client.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
+    placementBoxes: (kiids: string[]) => page.client.request("kicadweb.edit.v1.PlacementBoxes", { kiids }).then((r) => r.items),
     moveBy: async (kiids: string[], dx: number, dy: number) => {
       const b = await session.beginDrag(() => page.client.request("kicadweb.edit.v1.DragBegin", { kiids }));
       if (!b.ok) return b;

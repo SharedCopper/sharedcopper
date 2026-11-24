@@ -3,10 +3,13 @@
  *
  * KiCadWeb: a scripted run of the selection tool (selection.h), so the same sequence of UI events
  * can be replayed by the native harness and the wasm one and their answers compared (the native
- * build is the oracle for the wasm build of KiCad's selection code).
+ * build is the oracle for the wasm build of KiCad's selection code). The placement tools (M6,
+ * placement.h) run in the same scripts, on the items a forAction step took.
  */
 
 #include "selection_script.h"
+#include "collab.h"
+#include "placement.h"
 #include "selection.h"
 #include "viewer.h"
 
@@ -52,6 +55,16 @@ std::string runStep( int aBoard, int aViewer, const json& aStep )
         return KICADWEB::SelectionEndAction( aBoard );
     if( op == "candidates" )
         return R"({"items":)" + KICADWEB::SelectionCandidates( aBoard, x, y ) + "}";
+
+    // Placement actions on the items a forAction step returned (placement.h)
+    if( op == "align" )
+        return KICADWEB::EditAlign( aBoard, aStep.at( "kiids" ).dump(), aStep.value( "mode", std::string() ), x, y );
+    if( op == "distribute" )
+        return KICADWEB::EditDistribute( aBoard, aStep.at( "kiids" ).dump(), aStep.value( "mode", std::string() ) );
+    if( op == "setProps" )
+        return KICADWEB::EditSetProps( aBoard, aStep.value( "kiid", std::string() ), aStep.at( "values" ).dump() );
+    if( op == "boxes" )
+        return R"({"items":)" + KICADWEB::PlacementBoxes( aBoard, aStep.at( "kiids" ).dump() ) + "}";
 
     if( op == "activeLayer" )
     {

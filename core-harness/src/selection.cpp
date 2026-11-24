@@ -24,6 +24,7 @@
 #include <preview_items/selection_area.h>
 #include <tool/selection.h>
 #include <tool/tool_manager.h>
+#include <tools/align_distribute_ops.h>
 #include <tools/pcb_selection_tool.h>
 #include <units_provider.h>
 #include <view/view.h>
@@ -385,6 +386,12 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
         };
     }
 
+    if( aAction == "align" ) // ALIGN_DISTRIBUTE_TOOL's align actions (KiCad patch 0034)
+        return AlignSelectionFilter;
+
+    if( aAction == "distribute" ) // ALIGN_DISTRIBUTE_TOOL::DistributeItems
+        return DistributeSelectionFilter;
+
     if( aAction == "drag" ) // EDIT_TOOL::Drag (the router's drag), for a hover selection
     {
         return []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
@@ -396,6 +403,13 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
     }
 
     return nullptr;
+}
+
+
+/// Whether the tool behind an action stops when RequestSelection() filtered locked items out.
+bool actionStopsOnLocked( const std::string& aAction )
+{
+    return aAction == "distribute" || aAction == "positionRelative";
 }
 
 
@@ -454,7 +468,11 @@ json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, dou
 
     j["items"] = json::array();
 
-    if( !promoted )
+    // Tools that give up when locked items were filtered out (DistributeItems, PositionRelative)
+    // act on nothing; the others go on with what is left
+    bool none = promoted || ( lockedFiltered && actionStopsOnLocked( aAction ) );
+
+    if( !none )
     {
         for( EDA_ITEM* item : *sel )
             j["items"].push_back( kiidStr( item->m_Uuid ) );

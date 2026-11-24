@@ -9,6 +9,7 @@ import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView } from "../view";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
+import { alignMenuItems, PLACEMENT_ICONS, type PlacementActions } from "./placement";
 import type { RouteTool } from "./route";
 import type { SelectMoveTool } from "./tools";
 import type { ZoneDrawTool } from "./zone";
@@ -49,6 +50,7 @@ export interface ContextMenuDeps {
   route: RouteTool;
   zoneTool: ZoneDrawTool;
   placeTool: PlaceTool;
+  placement: PlacementActions;
   setTool(name: "select" | "route" | "zone" | "place"): void;
   focusProperties(): void;
   openAddFootprint(): void;
@@ -232,6 +234,13 @@ export class BoardContextMenu {
         icon: anyUnlocked ? IC.lock : IC.unlock,
       });
     }
+    // pcbnew's Align/Distribute submenu (ALIGN_DISTRIBUTE_TOOL::Init: more than one item selected)
+    items.push("separator", {
+      id: "align-menu",
+      label: "Align/Distribute",
+      icon: PLACEMENT_ICONS.align,
+      submenu: alignMenuItems(selected.length),
+    });
     if (fps.length) {
       items.push("separator", {
         id: "change-fp-multi",
@@ -462,6 +471,9 @@ export class BoardContextMenu {
         return;
       case "clear-sel":
         await tool.cancel();
+        return;
+      default:
+        await this.deps.placement.run(id, world);
         return;
     }
   }

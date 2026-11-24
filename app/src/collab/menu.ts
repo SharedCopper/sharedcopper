@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // An in-page popup menu (role="menu"), opened at a point of a host element: used for pcbnew's
-// selection clarification menu, the canvas right-click context menu, and the selection filter's
-// "Only …" menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key.
-// A press outside (which does nothing else), Esc or Tab closes the menu.
+// selection clarification menu, the canvas right-click context menu (with submenus such as pcbnew's
+// Align/Distribute and Position), the toolbar's Placement menu, and the selection filter's "Only …"
+// menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key; ArrowRight
+// (or Enter) opens a submenu, ArrowLeft or Esc goes back to its parent. A press outside (which does
+// nothing else) or Tab closes the whole menu.
 
 export interface MenuEntry {
   id: string;
@@ -16,6 +18,8 @@ export interface MenuEntry {
   danger?: boolean;
   /** Optional small inline SVG markup shown before the label. */
   icon?: string;
+  /** A submenu: choosing one of its entries chooses that entry's id. */
+  submenu?: MenuItem[];
 }
 
 export type MenuItem = MenuEntry | "separator";
@@ -33,14 +37,24 @@ export interface MenuOptions {
   onChoose(id: string): void;
   /** Closed without a choice. */
   onCancel?(): void;
+  /** Focus goes back here when the menu closes (e.g. the button that opened it). */
+  returnFocus?: HTMLElement;
 }
+
+const CHEVRON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
+
+let menuIds = 0;
 
 export class PopupMenu {
   private el: HTMLDivElement | null = null;
   private opts: MenuOptions | null = null;
   private hovered: string | null = null;
+  /** The open submenu, and the entry that opened it. */
+  private child: { menu: PopupMenu; button: HTMLButtonElement } | null = null;
+  /** Set on a submenu: the menu it belongs to. */
+  private parent: PopupMenu | null = null;
   private readonly onOutside = (e: PointerEvent) => {
-    if (!this.el || this.el.contains(e.target as Node)) return;
+    if (!this.el || this.contains(e.target as Node)) return;
     // As a native popup menu: the press that dismisses it does nothing else
     e.stopPropagation();
     e.preventDefault();
@@ -55,7 +69,12 @@ export class PopupMenu {
 
   /** The entries' labels, in order (tests). */
   get labels() {
-    return [...(this.el?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].map((b) => b.dataset.label ?? "");
+    return [...(this.el?.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]') ?? [])].map((b) => b.dataset.label ?? "");
+  }
+
+  /** The open submenu's labels (tests). */
+  get submenuLabels() {
+    return this.child?.menu.labels ?? [];
   }
 
   open(opts: MenuOptions) {
@@ -63,6 +82,7 @@ export class PopupMenu {
     this.opts = opts;
     const menu = document.createElement("div");
     menu.className = "popup-menu";
+    menu.id = `popup-menu-${++menuIds}`;
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", opts.label);
     menu.tabIndex = -1;
@@ -110,15 +130,35 @@ export class PopupMenu {
         b.append(key);
         b.setAttribute("aria-keyshortcuts", item.key);
       }
+      if (item.submenu) {
+        b.setAttribute("aria-haspopup", "menu");
+        b.setAttribute("aria-expanded", "false");
+        const chev = document.createElement("span");
+        chev.className = "popup-menu-chevron";
+        chev.setAttribute("aria-hidden", "true");
+        chev.innerHTML = CHEVRON;
+        b.append(chev);
+      }
       if (!item.disabled) {
-        b.addEventListener("pointerenter", () => b.focus());
+        b.addEventListener("pointerenter", (e) => {
+          // A touch has no hover: the tap that follows decides
+          if (e.pointerType === "touch") return;
+          b.focus();
+          // Hovering another entry closes an open submenu; hovering a submenu entry opens it
+          if (item.submenu) this.openSubmenu(b, item, false);
+          else this.closeSubmenu();
+        });
         b.addEventListener("focus", () => this.hover(item.id));
-        b.addEventListener("click", () => this.choose(item.id));
+        b.addEventListener("click", () => {
+          if (item.submenu) this.openSubmenu(b, item, true);
+          else this.choose(item.id);
+        });
       }
       menu.append(b);
     }
     menu.addEventListener("keydown", (e) => this.key(e));
     menu.addEventListener("pointerleave", () => {
+      if (this.child) return;
       if (document.activeElement instanceof HTMLElement && menu.contains(document.activeElement)) menu.focus();
       this.hover(null);
     });
@@ -128,32 +168,100 @@ export class PopupMenu {
     this.host.append(menu);
     this.el = menu;
     this.place(opts.at);
-    document.addEventListener("pointerdown", this.onOutside, true);
+    if (!this.parent) document.addEventListener("pointerdown", this.onOutside, true);
     this.buttons()[0]?.focus();
   }
 
   close() {
+    this.closeSubmenu();
     document.removeEventListener("pointerdown", this.onOutside, true);
     if (!this.el) return;
     const hadHover = this.hovered !== null;
+    const hadFocus = this.el.contains(document.activeElement);
+    const returnTo = this.opts?.returnFocus;
     this.el.remove();
     this.el = null;
     if (hadHover) this.opts?.onHover?.(null);
     this.hovered = null;
     this.opts = null;
+    if (hadFocus && returnTo?.isConnected) returnTo.focus();
   }
 
-  /** Close without a choice. */
+  /** Close without a choice (the whole menu, from a submenu too). */
   cancel() {
+    if (this.parent) {
+      this.parent.cancel();
+      return;
+    }
     const opts = this.opts;
     this.close();
     opts?.onCancel?.();
   }
 
   choose(id: string) {
+    if (this.parent) {
+      this.parent.choose(id);
+      return;
+    }
     const opts = this.opts;
     this.close();
     opts?.onChoose(id);
+  }
+
+  /** Open the submenu of a menu entry by its id (keyboard users, tests). */
+  openSubmenuById(id: string, focusFirst = true) {
+    const b = this.el?.querySelector<HTMLButtonElement>(`:scope > [data-id="${CSS.escape(id)}"]`);
+    const item = this.opts?.items.find((m): m is MenuEntry => m !== "separator" && m.id === id);
+    if (b && item?.submenu) this.openSubmenu(b, item, focusFirst);
+  }
+
+  /** The open submenu (tests). */
+  get submenu(): PopupMenu | null {
+    return this.child?.menu ?? null;
+  }
+
+  /** Whether a node is inside this menu or one of its open submenus. */
+  private contains(node: Node | null): boolean {
+    if (!node || !this.el) return false;
+    return this.el.contains(node) || !!this.child?.menu.contains(node);
+  }
+
+  private openSubmenu(button: HTMLButtonElement, item: MenuEntry, focusFirst: boolean) {
+    if (this.child?.button === button) {
+      if (focusFirst) this.child.menu.buttons().find((b) => b.dataset.id !== "back")?.focus();
+      return;
+    }
+    this.closeSubmenu();
+    const menu = new PopupMenu(this.host);
+    menu.parent = this;
+    this.child = { menu, button };
+    button.setAttribute("aria-expanded", "true");
+    const host = this.host.getBoundingClientRect();
+    const r = button.getBoundingClientRect();
+    menu.open({
+      at: { x: r.right - host.left - 4, y: r.top - host.top - 6 },
+      label: item.label,
+      items: item.submenu ?? [],
+      onHover: this.opts?.onHover,
+      onChoose: () => undefined,
+    });
+    if (menu.el) {
+      button.setAttribute("aria-controls", menu.el.id);
+      menu.placeBeside(this.el!, r, item.label);
+    }
+    if (focusFirst) menu.buttons().find((b) => b.dataset.id !== "back")?.focus();
+    else button.focus();
+  }
+
+  private closeSubmenu() {
+    if (!this.child) return;
+    const { menu, button } = this.child;
+    this.child = null;
+    button.setAttribute("aria-expanded", "false");
+    button.removeAttribute("aria-controls");
+    const hadFocus = menu.el?.contains(document.activeElement);
+    menu.close();
+    if (hadFocus) button.focus();
   }
 
   private hover(id: string | null) {
@@ -163,7 +271,7 @@ export class PopupMenu {
   }
 
   private buttons() {
-    return [...(this.el?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    return [...(this.el?.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled)') ?? [])];
   }
 
   /** Keep the menu inside the host: below and right of the point, flipped where it would not fit. */
@@ -180,11 +288,51 @@ export class PopupMenu {
     menu.style.top = `${y}px`;
   }
 
+  /**
+   * A submenu goes right of its parent, else left of it, else (a phone-width host) in the parent's
+   * place, with a "back" entry on top, so it is always inside the host.
+   */
+  private placeBeside(parentEl: HTMLElement, entry: DOMRect, title: string) {
+    const menu = this.el!;
+    const host = this.host.getBoundingClientRect();
+    const p = parentEl.getBoundingClientRect();
+    const r = menu.getBoundingClientRect();
+    let x: number;
+    let y = entry.top - host.top - 6;
+    if (p.right - host.left - 4 + r.width <= host.width - 8) x = p.right - host.left - 4;
+    else if (p.left - host.left + 4 - r.width >= 8) x = p.left - host.left + 4 - r.width;
+    else {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.setAttribute("role", "menuitem");
+      back.tabIndex = -1;
+      back.className = "popup-menu-back";
+      back.dataset.id = "back";
+      back.dataset.label = `Back from ${title}`;
+      back.innerHTML = `<span class="popup-menu-icon" aria-hidden="true">${CHEVRON}</span>`;
+      const text = document.createElement("span");
+      text.className = "popup-menu-label";
+      text.textContent = title;
+      back.append(text);
+      back.addEventListener("click", () => this.parent?.closeSubmenu());
+      menu.prepend(back);
+      menu.classList.add("drilled");
+      x = Math.max(8, Math.min(host.width - 8 - Math.max(r.width, p.width), p.left - host.left));
+      y = p.top - host.top;
+    }
+    const h = menu.getBoundingClientRect().height;
+    if (y + h > host.height - 8) y = Math.max(8, host.height - 8 - h);
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    if (menu.classList.contains("drilled")) menu.style.minWidth = `${p.width}px`;
+  }
+
   private key(e: KeyboardEvent) {
     const items = this.buttons();
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const focus = (n: number) => items[(n + items.length) % items.length]?.focus();
     e.stopPropagation();
+    const focused = i >= 0 ? this.opts?.items.find((m): m is MenuEntry => m !== "separator" && m.id === items[i].dataset.id) : undefined;
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
@@ -202,7 +350,30 @@ export class PopupMenu {
         e.preventDefault();
         if (items.length) focus(items.length - 1);
         return;
+      case "ArrowRight":
+        if (focused?.submenu) {
+          e.preventDefault();
+          this.openSubmenu(items[i], focused, true);
+        }
+        return;
+      case "Enter":
+      case " ":
+        if (focused?.submenu) {
+          e.preventDefault();
+          this.openSubmenu(items[i], focused, true);
+        }
+        return;
+      case "ArrowLeft":
+        if (this.parent) {
+          e.preventDefault();
+          this.parent.closeSubmenu();
+        }
+        return;
       case "Escape":
+        e.preventDefault();
+        if (this.parent) this.parent.closeSubmenu();
+        else this.cancel();
+        return;
       case "Tab":
         e.preventDefault();
         this.cancel();
@@ -216,7 +387,8 @@ export class PopupMenu {
     });
     if (hit) {
       e.preventDefault();
-      this.choose(hit.id);
+      if (hit.submenu) this.openSubmenuById(hit.id);
+      else this.choose(hit.id);
     }
   }
 }

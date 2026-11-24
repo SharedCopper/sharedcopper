@@ -125,6 +125,9 @@ interface KiCadCore {
   editFlip(board: number, kiidsJson: string): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number): string;
+  editAlign(board: number, kiidsJson: string, mode: string, x: number, y: number): string;
+  editDistribute(board: number, kiidsJson: string, mode: string): string;
+  placementBoxes(board: number, kiidsJson: string): string;
   selectionConfigure(board: number, json: string): string;
   selectionClick(board: number, x: number, y: number, mods: number): string;
   selectionDisambiguate(board: number, x: number, y: number, mods: number): string;
@@ -471,6 +474,15 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.edit.v1.Paste"({ text, x, y }) {
     return edit((c, b) => c.editPaste(b, text, x, y));
+  },
+  "kicadweb.edit.v1.Align"({ kiids, mode, x, y }) {
+    return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
+  },
+  "kicadweb.edit.v1.Distribute"({ kiids, mode }) {
+    return edit((c, b) => c.editDistribute(b, JSON.stringify(kiids), mode));
+  },
+  "kicadweb.edit.v1.PlacementBoxes"({ kiids }) {
+    return { items: JSON.parse(need().placementBoxes(needBoard(), JSON.stringify(kiids))) };
   },
 
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {

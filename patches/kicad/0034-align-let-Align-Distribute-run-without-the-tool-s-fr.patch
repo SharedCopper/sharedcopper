@@ -1,0 +1,1168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 23 Nov 2026 16:31:52 -0800
+Subject: [PATCH] align: let Align/Distribute run without the tool's frame
+
+A host with no PCB edit frame (a headless core whose UI runs elsewhere)
+could not align or distribute items the way ALIGN_DISTRIBUTE_TOOL does:
+the selection rules (pads move their footprint, locked items stay and
+become the target), the choice of target (a locked item, else the item
+under the cursor, else the outermost one) and the moves lived in the
+tool, behind its frame and view controls.
+
+Move them to align_distribute_ops.{h,cpp}: the client filters the tool
+requests its selection with, AlignItems() for the six align actions
+(cursor and the "allow free pads" setting passed in) and DistributeItems()
+for the four distribute actions, each staging its moves in a commit the
+caller pushes. The tool now calls these, so its behavior is unchanged,
+including the left/right swap in a view mirrored in X.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                  |   1 +
+ pcbnew/tools/align_distribute_ops.cpp  | 368 +++++++++++++++++++
+ pcbnew/tools/align_distribute_ops.h    |  99 +++++
+ pcbnew/tools/align_distribute_tool.cpp | 485 ++-----------------------
+ pcbnew/tools/align_distribute_tool.h   |  54 +--
+ 5 files changed, 494 insertions(+), 513 deletions(-)
+ create mode 100644 pcbnew/tools/align_distribute_ops.cpp
+ create mode 100644 pcbnew/tools/align_distribute_ops.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 244304603ed159e818c9387bccff4c500a081aff..b8ca362ec9bbcdd4f8916e49fa491a53882408be 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -553,6 +553,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/pcb_selection_conditions.cpp
+     tools/pcb_selection_tool.cpp
+     tools/pcb_tool_base.cpp
++    tools/align_distribute_ops.cpp
+     tools/align_distribute_tool.cpp
+     tools/pcb_point_editor.cpp
+     tools/pcb_tool_utils.cpp
+diff --git a/pcbnew/tools/align_distribute_ops.cpp b/pcbnew/tools/align_distribute_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..497f59c91a1d7c46c1d2d01296b1986ec7b054f7
+--- /dev/null
++++ b/pcbnew/tools/align_distribute_ops.cpp
+@@ -0,0 +1,368 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2014-2016 CERN
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ * @author Maciej Suminski <maciej.suminski@cern.ch>
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "align_distribute_ops.h"
++
++#include <board.h>
++#include <board_commit.h>
++#include <collectors.h>
++#include <footprint.h>
++#include <geometry/distribute.h>
++#include <tools/pcb_selection.h>
++
++#include <algorithm>
++#include <functional>
++#include <utility>
++#include <vector>
++
++#include <wx/intl.h>
++
++
++namespace
++{
++
++using ITEM_BOX = std::pair<BOARD_ITEM*, BOX2I>;
++
++
++BOX2I getBoundingBox( BOARD_ITEM* aItem )
++{
++    if( aItem->Type() == PCB_FOOTPRINT_T )
++        return static_cast<FOOTPRINT*>( aItem )->GetBoundingBox( false );
++    else
++        return aItem->GetBoundingBox();
++}
++
++
++int selectTarget( std::vector<ITEM_BOX>& aItems, std::vector<ITEM_BOX>& aLocked, const VECTOR2I& aCursor,
++                  const std::function<int( const ITEM_BOX& )>& aGetValue )
++{
++    // Prefer locked items to unlocked items.
++    // Secondly, prefer items under the cursor to other items.
++
++    if( aLocked.size() >= 1 )
++    {
++        for( const ITEM_BOX& item : aLocked )
++        {
++            if( item.second.Contains( aCursor ) )
++                return aGetValue( item );
++        }
++
++        return aGetValue( aLocked.front() );
++    }
++
++    for( const ITEM_BOX& item : aItems )
++    {
++        if( item.second.Contains( aCursor ) )
++            return aGetValue( item );
++    }
++
++    return aGetValue( aItems.front() );
++}
++
++
++/**
++ * Populate two vectors with the sorted selection and sorted locked items.
++ *
++ * Returns the size of aItemsToAlign.
++ */
++size_t getSelections( const PCB_SELECTION& aSelection, bool aAllowFreePads, std::vector<ITEM_BOX>& aItemsToAlign,
++                      std::vector<ITEM_BOX>& aLockedItems,
++                      const std::function<bool( const ITEM_BOX&, const ITEM_BOX& )>& aCompare )
++{
++    bool                  allPads = true;
++    BOARD_ITEM_CONTAINER* currentParent = nullptr;
++    bool                  differentParents = false;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( !item->IsBOARD_ITEM() )
++            continue;
++
++        if( item->Type() != PCB_PAD_T )
++            allPads = false;
++
++        BOARD_ITEM*           boardItem = static_cast<BOARD_ITEM*>( item );
++        BOARD_ITEM_CONTAINER* parent = boardItem->GetParentFootprint();
++
++        if( !parent )
++            parent = boardItem->GetBoard();
++
++        if( !currentParent )
++            currentParent = parent;
++        else if( parent != currentParent )
++            differentParents = true;
++    }
++
++    auto addToList =
++            []( std::vector<ITEM_BOX>& list, BOARD_ITEM* item, FOOTPRINT* parentFp )
++            {
++                BOARD_ITEM* listItem = parentFp ? parentFp : item;
++
++                for( const auto& [candidate, bbox] : list )
++                {
++                    if( candidate == listItem )
++                        return;
++                }
++
++                list.emplace_back( std::make_pair( listItem, getBoundingBox( item ) ) );
++            };
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( !item->IsBOARD_ITEM() || item->Type() == PCB_TABLECELL_T )
++            continue;
++
++        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
++
++        if( boardItem->Type() == PCB_PAD_T && ( !aAllowFreePads || ( allPads && differentParents ) ) )
++        {
++            FOOTPRINT* parentFp = boardItem->GetParentFootprint();
++
++            if( parentFp && parentFp->IsLocked() )
++                addToList( aLockedItems, boardItem, parentFp );
++            else
++                addToList( aItemsToAlign, boardItem, parentFp );
++
++            continue;
++        }
++
++        if( boardItem->IsLocked() )
++            addToList( aLockedItems, boardItem, nullptr );
++        else
++            addToList( aItemsToAlign, boardItem, nullptr );
++    }
++
++    std::sort( aItemsToAlign.begin(), aItemsToAlign.end(), aCompare );
++    std::sort( aLockedItems.begin(), aLockedItems.end(), aCompare );
++
++    return aItemsToAlign.size();
++}
++
++
++void doDistributeGaps( bool aIsXAxis, std::vector<ITEM_BOX>& aItems, BOARD_COMMIT& aCommit )
++{
++    // Sort by start position.
++    // This is a simple way to get the items in a sensible order but it's not perfect.
++    // It will fail if, say, there's a huge items that's bigger than the total span of
++    // all the other items, but at that point a gap-equalising algorithm probably isn't
++    // well-defined anyway.
++    std::sort( aItems.begin(), aItems.end(),
++               [&]( const ITEM_BOX& a, const ITEM_BOX& b )
++               {
++                   return aIsXAxis ? a.second.GetLeft() < b.second.GetLeft()
++                                   : a.second.GetTop() < b.second.GetTop();
++               } );
++
++    // Consruct list of item spans in the relevant axis
++    std::vector<std::pair<int, int>> itemSpans;
++    itemSpans.reserve( aItems.size() );
++
++    for( const auto& [item, box] : aItems )
++    {
++        const int start = aIsXAxis ? box.GetLeft() : box.GetTop();
++        const int end = aIsXAxis ? box.GetRight() : box.GetBottom();
++        itemSpans.emplace_back( start, end );
++    }
++
++    // Get the deltas needed to distribute the items evenly
++    const std::vector<int> deltas = GetDeltasForDistributeByGaps( itemSpans );
++
++    // Apply the deltas to the items
++    for( size_t i = 1; i < aItems.size() - 1; ++i )
++    {
++        const auto& [item, box] = aItems[i];
++        const int delta = deltas[i];
++
++        if( delta != 0 )
++        {
++            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
++
++            aCommit.Stage( item, CHT_MODIFY );
++            item->Move( deltaVec );
++        }
++    }
++}
++
++
++void doDistributeCenters( bool aIsXAxis, std::vector<ITEM_BOX>& aItems, BOARD_COMMIT& aCommit )
++{
++    std::sort(
++            aItems.begin(), aItems.end(),
++            [&]( const ITEM_BOX& lhs, const ITEM_BOX& rhs )
++            {
++                const int lhsPos = aIsXAxis ? lhs.second.Centre().x : lhs.second.Centre().y;
++                const int rhsPos = aIsXAxis ? rhs.second.Centre().x : rhs.second.Centre().y;
++                return lhsPos < rhsPos;
++            } );
++
++    std::vector<int> itemCenters;
++    itemCenters.reserve( aItems.size() );
++
++    for( const auto& [item, box] : aItems )
++    {
++        itemCenters.push_back( aIsXAxis ? box.Centre().x : box.Centre().y );
++    }
++
++    const std::vector<int> deltas = GetDeltasForDistributeByPoints( itemCenters );
++
++    // Apply the deltas to the items
++    for( size_t i = 1; i < aItems.size() - 1; ++i )
++    {
++        const auto& [item, box] = aItems[i];
++        const int delta = deltas[i];
++
++        if ( delta != 0)
++        {
++            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
++
++            aCommit.Stage( item, CHT_MODIFY );
++            item->Move( deltaVec );
++        }
++    }
++}
++
++} // namespace
++
++
++void AlignSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++{
++    // Iterate from the back so we don't have to worry about removals.
++    for( int i = aCollector.GetCount() - 1; i >= 0; --i )
++    {
++        BOARD_ITEM* item = aCollector[i];
++
++        if( item->Type() == PCB_MARKER_T )
++            aCollector.Remove( item );
++    }
++}
++
++
++void DistributeSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
++{
++    aTool->FilterCollectorForMarkers( aCollector );
++    aTool->FilterCollectorForHierarchy( aCollector, true );
++
++    // Don't filter for free pads.  We want to allow for distributing other
++    // items (such as a via) between two pads.
++    // aTool->FilterCollectorForFreePads( aCollector );
++
++    aTool->FilterCollectorForLockedItems( aCollector );
++}
++
++
++size_t AlignItems( const PCB_SELECTION& aSelection, ALIGN_MODE aMode, const VECTOR2I& aCursor, bool aAllowFreePads,
++                   BOARD_COMMIT& aCommit )
++{
++    // What each mode sorts by (the extreme first) and lines up
++    std::function<int( const BOX2I& )> edge;
++    bool                               extremeIsMax = false;
++    bool                               moveX = true;
++
++    switch( aMode )
++    {
++    case ALIGN_MODE::LEFT:     edge = []( const BOX2I& b ) { return b.GetLeft(); };                        break;
++    case ALIGN_MODE::CENTER_X: edge = []( const BOX2I& b ) { return b.Centre().x; };                       break;
++    case ALIGN_MODE::RIGHT:    edge = []( const BOX2I& b ) { return b.GetRight(); }; extremeIsMax = true;  break;
++    case ALIGN_MODE::TOP:      edge = []( const BOX2I& b ) { return b.GetTop(); };    moveX = false;       break;
++    case ALIGN_MODE::CENTER_Y: edge = []( const BOX2I& b ) { return b.Centre().y; };  moveX = false;       break;
++    case ALIGN_MODE::BOTTOM:
++        edge = []( const BOX2I& b ) { return b.GetBottom(); };
++        extremeIsMax = true;
++        moveX = false;
++        break;
++    }
++
++    std::vector<ITEM_BOX> itemsToAlign;
++    std::vector<ITEM_BOX> lockedItems;
++
++    if( !getSelections( aSelection, aAllowFreePads, itemsToAlign, lockedItems,
++                        [&]( const ITEM_BOX& lhs, const ITEM_BOX& rhs )
++                        {
++                            return extremeIsMax ? edge( lhs.second ) > edge( rhs.second )
++                                                : edge( lhs.second ) < edge( rhs.second );
++                        } ) )
++    {
++        return 0;
++    }
++
++    int target = selectTarget( itemsToAlign, lockedItems, aCursor,
++                               [&]( const ITEM_BOX& aVal )
++                               {
++                                   return edge( aVal.second );
++                               } );
++
++    // Move the selected items
++    for( const auto& [item, bbox] : itemsToAlign )
++    {
++        if( item->GetParent() && item->GetParent()->IsSelected() )
++            continue;
++
++        int difference = target - edge( bbox );
++
++        aCommit.Stage( item, CHT_MODIFY );
++        item->Move( moveX ? VECTOR2I( difference, 0 ) : VECTOR2I( 0, difference ) );
++    }
++
++    return itemsToAlign.size();
++}
++
++
++void DistributeItems( const PCB_SELECTION& aSelection, DISTRIBUTE_MODE aMode, BOARD_COMMIT& aCommit )
++{
++    std::vector<ITEM_BOX> itemsToDistribute;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( !item->IsBOARD_ITEM() )
++            continue;
++
++        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
++        itemsToDistribute.emplace_back( std::make_pair( boardItem, getBoundingBox( boardItem ) ) );
++    }
++
++    // Need at least 3 items to distribute - one at each end and at least on in the middle
++    if( itemsToDistribute.size() < 3 )
++        return;
++
++    switch( aMode )
++    {
++    case DISTRIBUTE_MODE::HORIZONTALLY_CENTERS: doDistributeCenters( true, itemsToDistribute, aCommit );  break;
++    case DISTRIBUTE_MODE::HORIZONTALLY_GAPS:    doDistributeGaps( true, itemsToDistribute, aCommit );     break;
++    case DISTRIBUTE_MODE::VERTICALLY_CENTERS:   doDistributeCenters( false, itemsToDistribute, aCommit ); break;
++    case DISTRIBUTE_MODE::VERTICALLY_GAPS:      doDistributeGaps( false, itemsToDistribute, aCommit );    break;
++    }
++}
++
++
++wxString AlignCommitMessage( ALIGN_MODE aMode )
++{
++    switch( aMode )
++    {
++    case ALIGN_MODE::LEFT:     return _( "Align to Left" );
++    case ALIGN_MODE::CENTER_X: return _( "Align to Middle" );
++    case ALIGN_MODE::RIGHT:    return _( "Align to Right" );
++    case ALIGN_MODE::TOP:      return _( "Align to Top" );
++    case ALIGN_MODE::CENTER_Y: return _( "Align to Center" );
++    case ALIGN_MODE::BOTTOM:   return _( "Align to Bottom" );
++    }
++
++    return wxEmptyString;
++}
+diff --git a/pcbnew/tools/align_distribute_ops.h b/pcbnew/tools/align_distribute_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fb4949efe902e6679e51ef28a90c3a476f2fa28
+--- /dev/null
++++ b/pcbnew/tools/align_distribute_ops.h
+@@ -0,0 +1,99 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2014-2016 CERN
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <math/vector2d.h>
++#include <tools/pcb_selection_tool.h>
++
++class BOARD_COMMIT;
++class PCB_SELECTION;
++
++
++/**
++ * The edge or center the Align actions line items up on.
++ */
++enum class ALIGN_MODE
++{
++    LEFT,
++    CENTER_X,   ///< the horizontal centers (items move along X)
++    RIGHT,
++    TOP,
++    CENTER_Y,   ///< the vertical centers (items move along Y)
++    BOTTOM
++};
++
++
++/**
++ * How the Distribute actions space items out.
++ */
++enum class DISTRIBUTE_MODE
++{
++    HORIZONTALLY_CENTERS,
++    HORIZONTALLY_GAPS,
++    VERTICALLY_CENTERS,
++    VERTICALLY_GAPS
++};
++
++
++/**
++ * The client filter the Align actions request their selection with (markers dropped).
++ */
++void AlignSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector,
++                           PCB_SELECTION_TOOL* aTool );
++
++/**
++ * The client filter the Distribute actions request their selection with (markers, children of
++ * selected parents and locked items dropped; free pads kept, so that e.g. a via can be
++ * distributed between two pads).
++ */
++void DistributeSelectionFilter( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector,
++                                PCB_SELECTION_TOOL* aTool );
++
++/**
++ * Align the selected items' bounding boxes on one edge or center.
++ *
++ * The target is the first locked item (the one under the cursor if several are locked), else the
++ * unlocked item under the cursor, else the item furthest that way (the top-most for TOP, and so
++ * on). Locked items do not move. Pads move their footprint unless free pads are allowed (and a
++ * selection of pads only from different footprints always moves the footprints).
++ *
++ * The bounding boxes are not mirrored when the view is, so a caller showing a view mirrored in X
++ * swaps LEFT and RIGHT.
++ *
++ * @param aCursor is the cursor position, which picks the target item.
++ * @param aAllowFreePads is the board editor's "allow free pads" setting (true in the footprint
++ *                       editor).
++ * @return the number of items that can move (0: nothing staged, nothing to push).
++ */
++size_t AlignItems( const PCB_SELECTION& aSelection, ALIGN_MODE aMode, const VECTOR2I& aCursor,
++                   bool aAllowFreePads, BOARD_COMMIT& aCommit );
++
++/**
++ * Distribute the selected items between the two outer ones, by equal spacing of their bounding
++ * box centers or with equal gaps between their bounding boxes. The selection must hold at least
++ * three items (request it with DistributeSelectionFilter()).
++ */
++void DistributeItems( const PCB_SELECTION& aSelection, DISTRIBUTE_MODE aMode, BOARD_COMMIT& aCommit );
++
++/**
++ * The undo/redo description of an align action.
++ */
++wxString AlignCommitMessage( ALIGN_MODE aMode );
+diff --git a/pcbnew/tools/align_distribute_tool.cpp b/pcbnew/tools/align_distribute_tool.cpp
+index c1ea5bef1adde27c39358fd6e83cf2fe8c597a3a..43886e5856713128ca1e1d322cad8632dce28e08 100644
+--- a/pcbnew/tools/align_distribute_tool.cpp
++++ b/pcbnew/tools/align_distribute_tool.cpp
+@@ -32,7 +32,6 @@
+ #include <collectors.h>
+ #include <bitmaps.h>
+ #include <pcb_edit_frame.h>
+-#include <geometry/distribute.h>
+ #include <view/view_controls.h>
+ 
+ 
+@@ -87,211 +86,29 @@ bool ALIGN_DISTRIBUTE_TOOL::Init()
+ }
+ 
+ 
+-BOX2I getBoundingBox( BOARD_ITEM* aItem )
++int ALIGN_DISTRIBUTE_TOOL::doAlign( ALIGN_MODE aMode )
+ {
+-    if( aItem->Type() == PCB_FOOTPRINT_T )
+-        return static_cast<FOOTPRINT*>( aItem )->GetBoundingBox( false );
+-    else
+-        return aItem->GetBoundingBox();
+-}
+-
+-
+-template< typename T >
+-int ALIGN_DISTRIBUTE_TOOL::selectTarget( std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                                         std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aLocked,
+-                                         T aGetValue )
+-{
+-    VECTOR2I curPos = getViewControls()->GetCursorPosition();
+-
+-    // Prefer locked items to unlocked items.
+-    // Secondly, prefer items under the cursor to other items.
+-
+-    if( aLocked.size() >= 1 )
+-    {
+-        for( const std::pair<BOARD_ITEM*, BOX2I>& item : aLocked )
+-        {
+-            if( item.second.Contains( curPos ) )
+-                return aGetValue( item );
+-        }
+-
+-        return aGetValue( aLocked.front() );
+-    }
+-
+-    for( const std::pair<BOARD_ITEM*, BOX2I>& item : aItems )
+-    {
+-        if( item.second.Contains( curPos ) )
+-            return aGetValue( item );
+-    }
+-
+-    return aGetValue( aItems.front() );
+-}
+-
+-
+-template< typename T >
+-size_t ALIGN_DISTRIBUTE_TOOL::GetSelections( std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItemsToAlign,
+-                                             std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aLockedItems,
+-                                             T aCompare )
+-{
+-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+-            []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                // Iterate from the back so we don't have to worry about removals.
+-                for( int i = aCollector.GetCount() - 1; i >= 0; --i )
+-                {
+-                    BOARD_ITEM* item = aCollector[i];
+-
+-                    if( item->Type() == PCB_MARKER_T )
+-                        aCollector.Remove( item );
+-                }
+-            } );
+-
+-    bool                  allPads = true;
+-    BOARD_ITEM_CONTAINER* currentParent = nullptr;
+-    bool                  differentParents = false;
+-    bool                  allowFreePads = m_selectionTool->IsFootprintEditor()
+-                                       || m_frame->GetPcbNewSettings()->m_AllowFreePads;
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
++    PCB_SELECTION& selection = m_selectionTool->RequestSelection( AlignSelectionFilter );
++    bool           allowFreePads = m_selectionTool->IsFootprintEditor()
++                                   || m_frame->GetPcbNewSettings()->m_AllowFreePads;
++    BOARD_COMMIT   commit( m_frame );
+ 
+-        if( item->Type() != PCB_PAD_T )
+-            allPads = false;
++    if( AlignItems( selection, aMode, getViewControls()->GetCursorPosition(), allowFreePads, commit ) )
++        commit.Push( AlignCommitMessage( aMode ) );
+ 
+-        BOARD_ITEM*           boardItem = static_cast<BOARD_ITEM*>( item );
+-        BOARD_ITEM_CONTAINER* parent = boardItem->GetParentFootprint();
+-
+-        if( !parent )
+-            parent = boardItem->GetBoard();
+-
+-        if( !currentParent )
+-            currentParent = parent;
+-        else if( parent != currentParent )
+-            differentParents = true;
+-    }
+-
+-    auto addToList =
+-            []( std::vector<std::pair<BOARD_ITEM*, BOX2I>>& list, BOARD_ITEM* item, FOOTPRINT* parentFp )
+-            {
+-                BOARD_ITEM* listItem = parentFp ? parentFp : item;
+-
+-                for( const auto& [candidate, bbox] : list )
+-                {
+-                    if( candidate == listItem )
+-                        return;
+-                }
+-
+-                list.emplace_back( std::make_pair( listItem, getBoundingBox( item ) ) );
+-            };
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( !item->IsBOARD_ITEM() || item->Type() == PCB_TABLECELL_T )
+-            continue;
+-
+-        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
+-
+-        if( boardItem->Type() == PCB_PAD_T && ( !allowFreePads || ( allPads && differentParents ) ) )
+-        {
+-            FOOTPRINT* parentFp = boardItem->GetParentFootprint();
+-
+-            if( parentFp && parentFp->IsLocked() )
+-                addToList( aLockedItems, boardItem, parentFp );
+-            else
+-                addToList( aItemsToAlign, boardItem, parentFp );
+-
+-            continue;
+-        }
+-
+-        if( boardItem->IsLocked() )
+-            addToList( aLockedItems, boardItem, nullptr );
+-        else
+-            addToList( aItemsToAlign, boardItem, nullptr );
+-    }
+-
+-    std::sort( aItemsToAlign.begin(), aItemsToAlign.end(), aCompare );
+-    std::sort( aLockedItems.begin(), aLockedItems.end(), aCompare );
+-
+-    return aItemsToAlign.size();
++    return 0;
+ }
+ 
+ 
+ int ALIGN_DISTRIBUTE_TOOL::AlignTop( const TOOL_EVENT& aEvent )
+ {
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                return ( lhs.second.GetTop() < rhs.second.GetTop() );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetTop = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.GetTop();
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetTop - bbox.GetTop();
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( 0, difference ) );
+-    }
+-
+-    commit.Push( _( "Align to Top" ) );
+-    return 0;
++    return doAlign( ALIGN_MODE::TOP );
+ }
+ 
+ 
+ int ALIGN_DISTRIBUTE_TOOL::AlignBottom( const TOOL_EVENT& aEvent )
+ {
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs)
+-            {
+-                return ( lhs.second.GetBottom() > rhs.second.GetBottom() );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetBottom = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.GetBottom();
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetBottom - bbox.GetBottom();
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( 0, difference ) );
+-    }
+-
+-    commit.Push( _( "Align to Bottom" ) );
+-    return 0;
++    return doAlign( ALIGN_MODE::BOTTOM );
+ }
+ 
+ 
+@@ -299,49 +116,7 @@ int ALIGN_DISTRIBUTE_TOOL::AlignLeft( const TOOL_EVENT& aEvent )
+ {
+     // Because this tool uses bounding boxes and they aren't mirrored even when
+     // the view is mirrored, we need to call the other one if mirrored.
+-    if( getView()->IsMirroredX() )
+-        return doAlignRight();
+-    else
+-        return doAlignLeft();
+-}
+-
+-
+-int ALIGN_DISTRIBUTE_TOOL::doAlignLeft()
+-{
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                return ( lhs.second.GetLeft() < rhs.second.GetLeft() );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetLeft = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.GetLeft();
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetLeft - bbox.GetLeft();
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( difference, 0 ) );
+-    }
+-
+-    commit.Push( _( "Align to Left" ) );
+-    return 0;
++    return doAlign( getView()->IsMirroredX() ? ALIGN_MODE::RIGHT : ALIGN_MODE::LEFT );
+ }
+ 
+ 
+@@ -349,144 +124,25 @@ int ALIGN_DISTRIBUTE_TOOL::AlignRight( const TOOL_EVENT& aEvent )
+ {
+     // Because this tool uses bounding boxes and they aren't mirrored even when
+     // the view is mirrored, we need to call the other one if mirrored.
+-    if( getView()->IsMirroredX() )
+-        return doAlignLeft();
+-    else
+-        return doAlignRight();
+-}
+-
+-
+-int ALIGN_DISTRIBUTE_TOOL::doAlignRight()
+-{
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                return ( lhs.second.GetRight() > rhs.second.GetRight() );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetRight = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.GetRight();
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetRight - bbox.GetRight();
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( difference, 0 ) );
+-    }
+-
+-    commit.Push( _( "Align to Right" ) );
+-    return 0;
++    return doAlign( getView()->IsMirroredX() ? ALIGN_MODE::LEFT : ALIGN_MODE::RIGHT );
+ }
+ 
+ 
+ int ALIGN_DISTRIBUTE_TOOL::AlignCenterX( const TOOL_EVENT& aEvent )
+ {
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                return ( lhs.second.Centre().x < rhs.second.Centre().x );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetX = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.Centre().x;
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetX - bbox.Centre().x;
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( difference, 0 ) );
+-    }
+-
+-    commit.Push( _( "Align to Middle" ) );
+-    return 0;
++    return doAlign( ALIGN_MODE::CENTER_X );
+ }
+ 
+ 
+ int ALIGN_DISTRIBUTE_TOOL::AlignCenterY( const TOOL_EVENT& aEvent )
+ {
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToAlign;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> locked_items;
+-
+-    if( !GetSelections( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                return ( lhs.second.Centre().y < rhs.second.Centre().y );
+-            } ) )
+-    {
+-        return 0;
+-    }
+-
+-    BOARD_COMMIT commit( m_frame );
+-
+-    int targetY = selectTarget( itemsToAlign, locked_items,
+-            []( const std::pair<BOARD_ITEM*, BOX2I>& aVal )
+-            {
+-                return aVal.second.Centre().y;
+-            } );
+-
+-    // Move the selected items
+-    for( const auto& [item, bbox] : itemsToAlign )
+-    {
+-        if( item->GetParent() && item->GetParent()->IsSelected() )
+-            continue;
+-
+-        int difference = targetY - bbox.Centre().y;
+-
+-        commit.Stage( item, CHT_MODIFY );
+-        item->Move( VECTOR2I( 0, difference ) );
+-    }
+-
+-    commit.Push( _( "Align to Center" ) );
+-    return 0;
++    return doAlign( ALIGN_MODE::CENTER_Y );
+ }
+ 
+ 
+ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
+ {
+-    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+-            []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+-            {
+-                sTool->FilterCollectorForMarkers( aCollector );
+-                sTool->FilterCollectorForHierarchy( aCollector, true );
+-
+-                // Don't filter for free pads.  We want to allow for distributing other
+-                // items (such as a via) between two pads.
+-                // sTool->FilterCollectorForFreePads( aCollector );
+-
+-                sTool->FilterCollectorForLockedItems( aCollector );
+-            } );
++    PCB_SELECTION& selection = m_selectionTool->RequestSelection( DistributeSelectionFilter );
+ 
+     if( m_selectionTool->ReportFilteredLockedItems() )
+         return 0;
+@@ -495,132 +151,37 @@ int ALIGN_DISTRIBUTE_TOOL::DistributeItems( const TOOL_EVENT& aEvent )
+     if( selection.Size() < 3 )
+         return 0;
+ 
+-    BOARD_COMMIT                               commit( m_frame );
+-    wxString                                   commitMsg;
+-    std::vector<std::pair<BOARD_ITEM*, BOX2I>> itemsToDistribute;
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_ITEM* boardItem = static_cast<BOARD_ITEM*>( item );
+-        itemsToDistribute.emplace_back( std::make_pair( boardItem, getBoundingBox( boardItem ) ) );
+-    }
++    BOARD_COMMIT    commit( m_frame );
++    wxString        commitMsg;
++    DISTRIBUTE_MODE mode;
+ 
+     if( aEvent.Matches( PCB_ACTIONS::distributeHorizontallyCenters.MakeEvent() ) )
+     {
+-        doDistributeCenters( true, itemsToDistribute, commit );
++        mode = DISTRIBUTE_MODE::HORIZONTALLY_CENTERS;
+         commitMsg = PCB_ACTIONS::distributeHorizontallyCenters.GetFriendlyName();
+     }
+     else if( aEvent.Matches( PCB_ACTIONS::distributeHorizontallyGaps.MakeEvent() ) )
+     {
+-        doDistributeGaps( true, itemsToDistribute, commit );
++        mode = DISTRIBUTE_MODE::HORIZONTALLY_GAPS;
+         commitMsg = PCB_ACTIONS::distributeHorizontallyGaps.GetFriendlyName();
+     }
+     else if( aEvent.Matches( PCB_ACTIONS::distributeVerticallyCenters.MakeEvent() ) )
+     {
+-        doDistributeCenters( false, itemsToDistribute, commit );
++        mode = DISTRIBUTE_MODE::VERTICALLY_CENTERS;
+         commitMsg = PCB_ACTIONS::distributeVerticallyCenters.GetFriendlyName();
+     }
+     else
+     {
+-        doDistributeGaps( false, itemsToDistribute, commit );
++        mode = DISTRIBUTE_MODE::VERTICALLY_GAPS;
+         commitMsg = PCB_ACTIONS::distributeVerticallyGaps.GetFriendlyName();
+     }
+ 
++    ::DistributeItems( selection, mode, commit );
+     commit.Push( commitMsg );
+     return 0;
+ }
+ 
+ 
+-void ALIGN_DISTRIBUTE_TOOL::doDistributeGaps( bool                                        aIsXAxis,
+-                                              std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                                              BOARD_COMMIT& aCommit ) const
+-{
+-    // Sort by start position.
+-    // This is a simple way to get the items in a sensible order but it's not perfect.
+-    // It will fail if, say, there's a huge items that's bigger than the total span of
+-    // all the other items, but at that point a gap-equalising algorithm probably isn't
+-    // well-defined anyway.
+-    std::sort( aItems.begin(), aItems.end(),
+-               [&]( const std::pair<BOARD_ITEM*, BOX2I>& a, const std::pair<BOARD_ITEM*, BOX2I>& b )
+-               {
+-                   return aIsXAxis ? a.second.GetLeft() < b.second.GetLeft()
+-                                   : a.second.GetTop() < b.second.GetTop();
+-               } );
+-
+-    // Consruct list of item spans in the relevant axis
+-    std::vector<std::pair<int, int>> itemSpans;
+-    itemSpans.reserve( aItems.size() );
+-
+-    for( const auto& [item, box] : aItems )
+-    {
+-        const int start = aIsXAxis ? box.GetLeft() : box.GetTop();
+-        const int end = aIsXAxis ? box.GetRight() : box.GetBottom();
+-        itemSpans.emplace_back( start, end );
+-    }
+-
+-    // Get the deltas needed to distribute the items evenly
+-    const std::vector<int> deltas = GetDeltasForDistributeByGaps( itemSpans );
+-
+-    // Apply the deltas to the items
+-    for( size_t i = 1; i < aItems.size() - 1; ++i )
+-    {
+-        const auto& [item, box] = aItems[i];
+-        const int delta = deltas[i];
+-
+-        if( delta != 0 )
+-        {
+-            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
+-
+-            aCommit.Stage( item, CHT_MODIFY );
+-            item->Move( deltaVec );
+-        }
+-    }
+-}
+-
+-
+-void ALIGN_DISTRIBUTE_TOOL::doDistributeCenters( bool aIsXAxis,
+-                                                 std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                                                 BOARD_COMMIT& aCommit ) const
+-{
+-    std::sort(
+-            aItems.begin(), aItems.end(),
+-            [&]( const std::pair<BOARD_ITEM*, BOX2I>& lhs, const std::pair<BOARD_ITEM*, BOX2I>& rhs )
+-            {
+-                const int lhsPos = aIsXAxis ? lhs.second.Centre().x : lhs.second.Centre().y;
+-                const int rhsPos = aIsXAxis ? rhs.second.Centre().x : rhs.second.Centre().y;
+-                return lhsPos < rhsPos;
+-            } );
+-
+-    std::vector<int> itemCenters;
+-    itemCenters.reserve( aItems.size() );
+-
+-    for( const auto& [item, box] : aItems )
+-    {
+-        itemCenters.push_back( aIsXAxis ? box.Centre().x : box.Centre().y );
+-    }
+-
+-    const std::vector<int> deltas = GetDeltasForDistributeByPoints( itemCenters );
+-
+-    // Apply the deltas to the items
+-    for( size_t i = 1; i < aItems.size() - 1; ++i )
+-    {
+-        const auto& [item, box] = aItems[i];
+-        const int delta = deltas[i];
+-
+-        if ( delta != 0)
+-        {
+-            const VECTOR2I deltaVec = aIsXAxis ? VECTOR2I( delta, 0 ) : VECTOR2I( 0, delta );
+-
+-            aCommit.Stage( item, CHT_MODIFY );
+-            item->Move( deltaVec );
+-        }
+-    }
+-}
+-
+-
+ void ALIGN_DISTRIBUTE_TOOL::setTransitions()
+ {
+     Go( &ALIGN_DISTRIBUTE_TOOL::AlignTop,               PCB_ACTIONS::alignTop.MakeEvent() );
+diff --git a/pcbnew/tools/align_distribute_tool.h b/pcbnew/tools/align_distribute_tool.h
+index fa3f1f79e8da25a0a0cd57dc873c733710e6be9f..0a10b7cf9d983e45ff0a58e611b76b3917c5cdf7 100644
+--- a/pcbnew/tools/align_distribute_tool.h
++++ b/pcbnew/tools/align_distribute_tool.h
+@@ -27,6 +27,7 @@
+ #include <tools/pcb_selection.h>
+ #include <board_item.h>
+ #include <pcb_base_frame.h>
++#include <tools/align_distribute_ops.h>
+ 
+ 
+ class PCB_SELECTION_TOOL;
+@@ -89,57 +90,8 @@ public:
+     void setTransitions() override;
+ 
+ private:
+-    /**
+-     * Populate two vectors with the sorted selection and sorted locked items.
+-     *
+-     * Returns the size of aItemsToAlign()
+-     */
+-    template< typename T >
+-    size_t GetSelections( std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItemsToAlign,
+-                          std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aLockedItems,
+-                          T aCompare );
+-
+-    template< typename T >
+-    int selectTarget( std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                      std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aLocked, T aGetValue );
+-
+-    /**
+-     * Sets X coordinate of the selected items to the value of the left-most selected item
+-     * X coordinate.
+-     *
+-     * @note Uses the bounding box of items, which do not get mirrored even when
+-     *       the view is mirrored!
+-     */
+-    int doAlignLeft();
+-
+-    /**
+-     * Align selected items using the right edge of their bounding boxes to the right-most item.
+-     *
+-     * @note Uses the bounding box of items, which do not get mirrored even when
+-     *       the view is mirrored!
+-     */
+-    int doAlignRight();
+-
+-    /**
+-     * Distribute selected items using an even spacing between the centers of their bounding
+-     * boxes.
+-     *
+-     * @note Using the centers of bounding box of items can give unsatisfactory visual results
+-     *       since items of differing widths will be placed with different gaps. Is only used
+-     *       if items overlap
+-     */
+-    void doDistributeCenters( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                              BOARD_COMMIT& aCommit ) const;
+-
+-    /**
+-     * Distributes selected items using an even spacing between their bounding boxe
+-     * in the x or y axis.
+-     *
+-     * @note If the total item widths exceed the available space, the overlaps will be
+-     *       distributed evenly.
+-     */
+-    void doDistributeGaps( bool aIsXAxis, std::vector<std::pair<BOARD_ITEM*, BOX2I>>& aItems,
+-                           BOARD_COMMIT& aCommit ) const;
++    /// Align the selection (requested with AlignSelectionFilter()) and push the commit.
++    int doAlign( ALIGN_MODE aMode );
+ 
+ private:
+     PCB_SELECTION_TOOL*  m_selectionTool;

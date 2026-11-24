@@ -34,6 +34,7 @@ add_library( core_harness_common STATIC
     src/gpu_canvas.cpp
     src/harness.cpp
     src/headless_app.cpp
+    src/placement.cpp
     src/router.cpp
     src/selection.cpp
     src/selection_script.cpp

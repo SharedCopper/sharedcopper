@@ -600,8 +600,34 @@ Findings (M5):
 User (2026-11-23): "where are the "align" features? what about polar options?" and "App should also
 remember view preferences per user. I shouldn't have to hide a layer every time i open the document,
 and that's independent from others' views". Live at `965066c` before this (UI overhaul, WebGPU default).
-1. [ ] Align/Distribute as pcbnew's `ALIGN_DISTRIBUTE_TOOL` (top/bottom/left/right/center/middle,
+Worktree `.claude/worktrees/agent-a23efab3b0d8b1165` (branch `worktree-agent-a23efab3b0d8b1165`), sentinel
+checkout `~/build/KiCadWeb-1680d4fb` (`.cache/` seeded from the main checkout's, then built cold: deps ~4 min,
+KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstream/kicad` (branch `web`).
+
+**Decisions (2026-11-23, Claude, from the source at the pinned commit):**
+- Same approach as M5's exchange (patch 0031): each GUI tool's non-GUI part is split into a frameless
+  `pcbnew/tools/*_ops.{h,cpp}` that the tool itself now calls; the core registers nothing new and calls
+  the split functions on a capturing commit. The items come from `SelectionForAction()` with the tool's own
+  client filter (new actions "align", "distribute", ...), so clarification and hover selection are M5's.
+- pcbnew's master has four distribute actions (horizontally/vertically × by centers/with even gaps), not two;
+  all four are offered, with pcbnew's menu conditions (align with 2+ items, distribute with 3+).
+- The context menu gets pcbnew's Align/Distribute submenu (the multi-selection menu). The toolbar gets an
+  "Arrange" menu button (keyboard: Tab, Enter/ArrowDown, arrows) with the same submenu: it is also the
+  phone's way in (no right click on touch). Submenus: ArrowRight/Enter open, ArrowLeft/Esc back; at phone
+  width a submenu opens in its parent's place with a "back" entry.
+- The cursor that picks the align target: the right-click point (pcbnew keeps the cursor where the menu
+  opened), else the last pointer position on the canvas.
+
+1. [x] Align/Distribute as pcbnew's `ALIGN_DISTRIBUTE_TOOL` (top/bottom/left/right/center/middle,
        distribute horizontally/vertically), on KiCad's own code in the core, one commit per action.
+   - [x] KiCad patch 0034 (`align_distribute_ops.{h,cpp}`: filters, `AlignItems()`, `DistributeItems()`)
+   - [x] core `placement.{h,cpp}` (`EditAlign`, `EditDistribute`, `PlacementBoxes`), ForAction "align" /
+         "distribute" (distribute stops when locked items were filtered, as pcbnew)
+   - [x] capture fix (`20a9dbc`): a staged but unchanged item (the align target) is not an op
+   - [x] app: `PopupMenu` submenus, context menu Align/Distribute, toolbar Arrange menu, `placement.ts`
+   - [x] `scripts/placement/smoke.sh` (XB2 head + vme-wren: native == wasm on 82 steps each; every action's
+         boxes equal pcbnew's rules recomputed from the boxes before), `scripts/placement-test.sh` (P1–P3
+         green on both boards, KiCad 10.0.8 round trip 0 lines)
 2. [ ] Polar options as pcbnew has them: polar coordinates display toggle + local origin (Space) in the
        status bar, Move Exactly (Cartesian/polar, rotation), Position Relative To (polar), and Create
        Array (grid + circular), on KiCad's own code where it is UI-free.
@@ -610,6 +636,21 @@ and that's independent from others' views". Live at `965066c` before this (UI ov
        plus renderer and the last viewport. Behind a store interface; backend: browser storage keyed by
        board id (no accounts yet), replaced by a server-side per-user store once auth exists.
 4. [ ] Tests, deploy to sentinel, tell the user.
+
+Findings (M6):
+- Native vs wasm op states first differed on every placement step (`native and wasm agree` FAIL, 15 of 82
+  steps): one UUID per side, the same in every footprint's state (`…&.$06200640-…` native vs
+  `…&.$a11744ad-…` wasm), absent from the board file: KiCad gives it at load. `placement-check.mjs` masks
+  UUIDs that are not in the board file (inside the decoded protobuf states too); then all 82 agree.
+- On vme-wren, Align to Top of 4 footprints made a group of 7 ops: the 3 footprints and 4 vias whose net the
+  move changed (`BOARD_COMMIT::Push` "Log undo items for any connectivity or teardrop changes"), as pcbnew
+  logs them. The browser test checks that the moved footprints are in the group and the target is not.
+- Browser-test race: a click starts an edit asynchronously, so a convergence check right after it could
+  compare before the server had the group (`converged: false`, Alice f3ff… vs server ac3c…, equal a moment
+  later). The test now waits for the journal to grow first (`groupsReach`).
+- Phone: a hover-opened submenu covered the entry that opened it and swallowed the click (Playwright:
+  `<span>Align to Bottom</span> … subtree intercepts pointer events`). Touch no longer opens submenus on
+  hover, and at phone width the submenu replaces its parent (with "back").
 
 ## Findings / gotchas
 

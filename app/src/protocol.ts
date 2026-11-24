@@ -219,7 +219,33 @@ export interface ActionItems {
   promoted?: boolean;
 }
 
-export type SelectionAction = "move" | "drag" | "rotate" | "flip" | "delete" | "duplicate" | "copy";
+export type SelectionAction =
+  | "move"
+  | "drag"
+  | "rotate"
+  | "flip"
+  | "delete"
+  | "duplicate"
+  | "copy"
+  /** ALIGN_DISTRIBUTE_TOOL's requests (core-harness/src/placement.h). */
+  | "align"
+  | "distribute";
+
+/** An item as the placement tools see it (core-harness/src/placement.h PlacementBoxes), nm, degrees. */
+export interface PlacementBox {
+  kiid: string;
+  top: string;
+  box: [number, number, number, number];
+  pos: [number, number];
+  angle: number;
+  locked: boolean;
+}
+
+/** pcbnew's Align actions (ALIGN_DISTRIBUTE_TOOL): the edge or centre items line up on. */
+export type AlignMode = "left" | "centerX" | "right" | "top" | "centerY" | "bottom";
+
+/** pcbnew's Distribute actions: spacing of bounding-box centres, or equal gaps between boxes. */
+export type DistributeMode = "horizontalCenters" | "horizontalGaps" | "verticalCenters" | "verticalGaps";
 
 /** The event a clarification menu answers (replayed with the choice). */
 export interface SelectionChoice {
@@ -568,6 +594,14 @@ export interface Requests {
   "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];
   "kicadweb.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "kicadweb.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
+  /**
+   * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items
+   * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.
+   */
+  "kicadweb.edit.v1.Align": [{ kiids: string[]; mode: AlignMode; x: number; y: number }, EditResult & { moved?: number }];
+  "kicadweb.edit.v1.Distribute": [{ kiids: string[]; mode: DistributeMode }, EditResult];
+  /** The boxes the placement tools measure (a footprint's without its texts), for tests. */
+  "kicadweb.edit.v1.PlacementBoxes": [{ kiids: string[] }, { items: (PlacementBox | null)[] }];
 
   /**
    * Selection: KiCad's PCB_SELECTION_TOOL in the core, one UI event per request (selection.h). World
