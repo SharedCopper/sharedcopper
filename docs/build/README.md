@@ -61,6 +61,23 @@ bash scripts/compare/m8-all.sh         # the M8 tests and every suite before the
                                        # (detached: setsid nohup; build/logs/m8-all.status)
 ```
 
+Collaborative schematic editing (M9, results: [m9-results.md](m9-results.md); design: the
+"Schematics" section of [collab-protocol.md](../design/collab-protocol.md); KiCad patch 0046): a
+project's sheet hierarchy is one collaborative document; edits are ops captured from eeschema's own
+`SCH_COMMIT` (`core-harness/src/sch_collab.h`):
+
+```bash
+bash scripts/sch-collab/smoke.sh       # core level, native and wasm: item state fidelity of both encodings on the
+                                       # M7 corpus, the apply path (every item set to / re-added from its state:
+                                       # sheet files unchanged), scripted edits on three copies (two clients and
+                                       # the server: `core-harness sch edit`) -> build/sch-collab/summary.txt
+bash scripts/sch-collab-test.sh cairo webgpu   # server + headless Chromium pages on one project's schematic:
+                                       # edits, concurrent edits, a conflict, undo/redo, a late joiner, byte-identical
+                                       # sheet files; then the KiCad 10.0 download through KiCad 10.0.8
+                                       # (scripts/compare/sch-v10-check.sh)
+bash scripts/compare/m9-all.sh         # the M9 tests and every suite before them, then the image + deploy test
+```
+
 The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
 (see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,
 `schNetlist`, `schNets`, `schStats`, `schFree` (see `core-harness/src/embind.cpp`). Symbols come from
@@ -234,6 +251,8 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), headless tests (`test/run.mjs`, `test/collab.mjs`) |
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
+| `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_edit_script.cpp`: the three-copy edit script |
+| `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |
 | `server/src/projects.ts` | KiCad projects: upload (zip or folder), the sheet list, files, download as a zip; the board is a board document |

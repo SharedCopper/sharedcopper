@@ -155,10 +155,96 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
 
 7. [x] Merged into master (see Progress)
 
-### M9: collaborative schematic editing
-Selection on `EE_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/
-no-connects, symbols from pinned kicad-symbols (chooser), properties/fields, rotate/mirror, copy/paste,
-annotate, ERC panel with markers, two-browser test, KiCad 10.0.8 round trip of `.kicad_sch`.
+### M9: collaborative schematic editing  — started 2026-11-24 ~11:00 AM PST (19:00Z)
+User, 2026-11-24: "Get to general feature parity". Collaborative schematic editing on KiCad's own code,
+the way M2–M6 did it for the board: ops through the server's sequenced log, selection on
+`SCH_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/no-connects,
+symbols from pinned kicad-symbols (chooser), properties/fields, rotate/mirror, copy/paste, annotate,
+sheets, ERC panel with markers, two-browser test, KiCad 10.0.8 round trip of `.kicad_sch`.
+Increments, each merged before the next: (1) ops + fidelity → (2) selection + move/drag/rotate/delete
+→ (3) wires/labels/junctions/no-connects → (4) symbols from libraries + properties → (5) copy/paste,
+annotate, sheets → (6) ERC panel.
+Worktree `.claude/worktrees/agent-ade4092a36c5fae92` (branch `worktree-agent-ade4092a36c5fae92`, off
+`69430c5`), sentinel checkout `~/build/KiCadWeb-563fe3c3` (`.cache/` copied from `…-05301382`; images,
+deps, wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad`
+(cloned from the main checkout's, whose `web` had only 0001–0033; `web` rebuilt from `patches/kicad/`).
+Sentinel disk at the start: 1.8T, 117G free (94%). Increment 2 builds in a second checkout,
+`~/build/KiCadWeb-m9inc2` (`.cache/` copied from `…-563fe3c3`), while the first ran the regression;
+at 49G free (98%) the build outputs of two merged milestones were removed, as the task allows
+(each named): `~/build/KiCadWeb-0760c2a5/build` and `/.cache` (M7, 45G + 8.8G) and
+`~/build/KiCadWeb-05301382/build` (M8, 31G; its `.cache/` kept as a seed): 133G free (93%) after.
+
+Decisions (Claude, 2026-11-24, from the source at the pinned commit):
+- **Ops** (`core-harness/src/sch_collab.{h,cpp}`): the board's model (collab.cpp) for eeschema: a
+  capturing `SCH_COMMIT` (`SCH_CAPTURE_COMMIT`) records one op per top-level item of a sheet file;
+  a symbol's field or pin, a sheet's pin, a label's field are edits of their parent (as `SCH_COMMIT`'s
+  own undo level). The commit's clean-up (`SCHEMATIC::CleanUpConnections`: wires merged/broken,
+  junctions added/removed) stages into the same commit during `Push`, so it is captured with the edit
+  and travels as ops. Remote ops apply like the IPC API's schematic handlers (adds `Append`, modifies
+  `SwapItemData`, removes) with `SKIP_UNDO | SKIP_CONNECTIVITY` and then
+  `RecalculateConnections(NO_CLEANUP, cleanup done)`: no copy runs its own clean-up on someone else's
+  ops (its new junctions would get random KIIDs), the sender's clean-up is in the ops.
+- Every op names its **sheet file** (`parent`, the path in the project) besides the KIID: where an add
+  goes. KIIDs are unique in a hierarchy (KiCad resolves them across sheets). The protocol's ops got an
+  optional `parent` (boards have none).
+- **States**: protobuf (`SCH_ITEM::Serialize`) where the round trip is lossless, KiCad's s-expression
+  item format (`SCH_IO_KICAD_SEXPR::Format` of a one-item selection, the clipboard's, with the
+  symbol's library definition; parsed back with `LoadContent` into a scratch sheet as eeschema's
+  paste) for symbols and sheets: `SchematicSymbolInstance` and `SheetSymbol` describe **one
+  placement** (`SCH_SYMBOL::Serialize` writes no instances at all, and the definition without pins),
+  while the item in a shared sheet file carries every placement's reference, unit and page. A state's
+  first byte tells the encodings apart ('(' vs a protobuf Any's 0x0a). Fidelity numbers: Findings.
+- **Document**: the server's `DocSession` now takes a `DocModel` (`server/src/model.ts`: board or
+  schematic: load a canonical save, save, apply, free); seq, journal, merge, broadcast, presence and
+  snapshots are the board's. A project's schematic is the document `sch:<project id>`
+  (`projects/<id>/sch/{base.json, journal.jsonl, snapshot-*.json}`); its save is every sheet file
+  `{"<path>": text}` (`SchCollabSave`, `SCH_API_SAVE`'s per-screen save into the core's copy of the
+  project). Projects from before M9 get their seq-0 base on first open. Downloads take the sheets from
+  the document; `GET /api/projects/<id>/schematic[?seq=]` returns them.
+- **KiCad 10 download**: master has eeschema's downgrade (`kicad-cli sch downgrade`); its job lived in
+  `EESCHEMA_JOBS_HANDLER`, which the core leaves out. KiCad patch 0046 moves `JobDowngrade` unchanged
+  into `eeschema/downgrade/sch_downgrade_job.cpp` (`RunSchDowngradeJob`); `SchExportOlder` writes the
+  project as it is now into a scratch folder and runs it. The project zip defaults to KiCad 10 for the
+  schematic too (`?format=native` for master's format).
+- Client: `CollabSession` takes a document kind (core requests `kicadweb.collab.v1.*` or
+  `kicadweb.schcollab.v1.*`); the project page opens the schematic from the session's welcome (inside
+  the session's queue, so the ops after it apply after the load).
+- **Selection and editing tools** (increment 2): eeschema's own `SCH_SELECTION_TOOL`, `SCH_MOVE_TOOL`,
+  `SCH_EDIT_TOOL` and `SCH_LINE_WIRE_BUS_TOOL` registered in the schematic's tool manager (no
+  `InitTools()`: no menus, no transitions, nothing in a coroutine), driven one UI event per call
+  (`core-harness/src/sch_selection.h`), as M5 did for pcbnew. KiCad patch 0047 lets the selection tool
+  run without a frame and splits `Main()`'s click, long click, double click, drag start and selection
+  area out (clarification menu and filter flash as hooks); 0048 gives `SCH_TOOL_BASE` frameless
+  helpers (screen, sheet, schematic, settings, item updates, add/remove from the screen, trim wire,
+  delete junction: the frame's methods moved into free functions the frame calls), lets the move
+  tool's loop run one pointer event at a time (`HostBegin/HostMove/HostEnd/HostCancel` around its
+  existing step functions) and lets Delete take the caller's commit (as Rotate and Mirror already do).
+  The old core-only drag and delete (inc. 1) and the viewer's own cross-probe selection are gone: the
+  selection tool is the selection.
+
+Steps (increment 1):
+1. [x] Fidelity check of both encodings on the M7 corpus; decision (protobuf except symbols and sheets)
+2. [x] Core: capturing `SCH_COMMIT`, remote apply, states, save, fingerprints, KiCad 10 export (patch
+       0046), three-copy edit script; native == wasm
+3. [x] Server: `DocModel`, schematic documents, `/schematic`, live sheets in downloads
+4. [x] App: `CollabSession` per kind, the project page loads from the session
+5. [x] Tests: `scripts/sch-collab/smoke.sh`, `scripts/sch-collab-test.sh` (+ KiCad 10.0.8 round trip)
+6. [x] Every existing suite (`scripts/compare/m9-all.sh`: all 27 green, 2026-11-24 12:31 PM–2:22 PM
+       PST (20:31–22:22Z)), docs, merge
+
+Steps (increment 2: selection + move/drag/rotate/delete):
+1. [x] Patches 0047 (frameless `SCH_SELECTION_TOOL`, `Main()`'s steps split out) and 0048 (frameless
+       editing steps of the move, edit and wire tools; move loop one event at a time); syntax-checked
+       against the inc. 1 build tree
+2. [x] Core `sch_selection.{h,cpp}` (tools registered when the viewer attaches, selection steps,
+       clarification hook, filter, move/drag, rotate/mirror/delete on a capturing commit), Embind;
+       viewer grid (50 mil, snapping on); the old core-only drag/delete and the viewer's own selection
+       removed; edit script drives the tools (+ a click grid, native == wasm)
+3. [x] App: `schematic/tools.ts` (click, long press menu, double click, drag start decision, box, M/G
+       moves, R/Shift+R, X/Y, Delete, Ctrl+Z/Y, Esc), selection filter chips, presence (cursor, selection,
+       move in progress) on the sheet shown, test hooks through the tools
+4. [ ] Build (patches 0049 link, 0050 drag order), smoke (native == wasm), e2e T1–T9 on both
+       renderers, every suite, docs, merge
 
 ### M10: schematic ↔ PCB
 Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group, Update Schematic from PCB,
@@ -293,6 +379,38 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
 - Seen in the browser console during `schLoad`, harmless and not new (ISSUES.md, KiCad asserts): wx asserts `"!empty()" failed in
   Last(): wxString: index out of bounds`, `Tried to GetAppSettings before registering: kicad`
   (`maintainPcmLibraries`), `schema file '.../api.v1.schema.json' not found`, `Fork failed`.
+
+### M9 (2026-11-24, sentinel)
+
+- Fidelity (M7 corpus, 23,265 items): protobuf identical on every type but symbols (0/2,823) and sheet
+  symbols (0/77); s-expression 23,263/23,265 (the 2 groups, not ops). `SCH_SYMBOL::Serialize` writes no
+  placements and the definition without pins. Numbers: [m9-results.md](../docs/build/m9-results.md).
+- Apply-path round trip first failed on multichannel_mixer and vme-wren: library symbols filed under
+  new names (`(symbol "TL072CD_1"` where the file had `"multichannel_mixer:+12V"`): `SCH_SCREEN::Append`
+  compares the symbol's definition with the cached one and renames when they differ; the definition
+  parsed from the state lost an empty property. Fix: take the cached definition when the file has one,
+  as `UpdateLocalLibSymbolLinks` does at load.
+- vme-wren has two items with one KIID in different files: `add: an item with KIID
+  6197a5d3-0bb9-4800-a002-5ecf7ccce1d4 already exists`, and a modify of it changed the other file's bus.
+  A document now starts with `SCH_SCREENS::ReplaceDuplicateTimeStamps()` (1 item in vme-wren).
+- KiCad's save of the loaded multichannel and vme-wren demos is not a fixed point: the first save
+  writes `(property "Field42" "" ...)` into library symbols, the next load drops it. The server's base
+  is the second save (load, save, load, save); the smoke test checks it ("NOTE ... not a fixed point").
+- `for( const auto& [path, text] : saveAll( *sch ).items() )` iterated a destroyed temporary again
+  (M5's lesson): natively `[json.exception.type_error.302] type must be string, but is null`, in wasm it
+  worked by accident.
+- Native-only crash (exit 139) undoing a symbol's value edit, wasm fine: KiCad's property getters
+  (the merge applier reads them) resolve the current sheet through the item's parent; a state decoded
+  detached had none, and wasm read address 0 without trapping. Decoded items now get their sheet file as
+  parent (not added to it).
+- Native vs wasm listed one step's ops in another order (multichannel_mixer, a wire moved: clean-up
+  staged in R-tree order); final files equal. Ops are sorted by KIID now.
+- Patch 0046's first build: `sch_downgrade_job.cpp:169:9: error: use of undeclared identifier 'target'`
+  (the split cut the declaration's first line with the job cast; fixed in the patch).
+- KiCad 10.0.8 re-saving the exported project differs from the export in `generator_version` and in
+  empty unit sub-symbols (`(symbol "HT_1_1")`) its writer leaves out; same file version (20260306).
+- Sentinel was at 94% (117 GB free) at the start; nothing deleted (enough room; `rm -rf` is the user's
+  call per the global rules).
 
 ## Progress
 

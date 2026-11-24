@@ -145,6 +145,39 @@ was (the target of an align) is not an op: sent with no property list, it would 
 over a collaborator's concurrent edit. Each user's view (layers shown, display options, active layer,
 selection filter, viewport) stays in their browser and never goes over `/collab`.
 
+## Schematics (M9)
+
+A project's schematic is one more document, `sch:<project id>`: the **whole sheet hierarchy** with one
+sequence, journal and snapshots, because eeschema's edits span sheets (annotation, a hierarchical
+label and its sheet pin, a sheet file shared by several sheets) and connectivity and ERC are the
+hierarchy's. The server's session is the board's (`DocSession`) over a `DocModel`
+(`server/src/model.ts`: load a canonical save, save, apply, free); its save is every sheet file as
+KiCad writes it, `{"<path in the project>": text}`, loaded with the project's other files as uploaded.
+The core side is `core-harness/src/sch_collab.{h,cpp}`.
+
+- **Ops** are the board's, plus `parent`: the item's sheet file, where an `add` goes. An op names a
+  top-level item of a sheet file (a symbol, sheet, wire, junction, label, text, ...); a symbol's field
+  or pin, a sheet's pin or a label's field is an edit of its parent (as `SCH_COMMIT`'s undo level).
+- **States**: the IPC-API protobuf (`SCH_ITEM::Serialize`), except symbols and sheet symbols, which use
+  KiCad's s-expression item format (the clipboard's: the symbol with its library definition and
+  every placement). The protobuf describes one placement of a symbol or sheet; a shared sheet file's
+  item has several (fidelity numbers: [m9-results.md](../build/m9-results.md)). A state's first byte
+  tells them apart (`(` or a protobuf Any's `0x0a`).
+- **Capture**: a capturing `SCH_COMMIT`. eeschema's connection clean-up (wires merged and broken,
+  junctions added and removed) stages into the same commit during its push, so it is captured with
+  the edit and travels as ops of the same group. Ops are listed in KIID order (the clean-up stages in
+  R-tree order, which differs between builds).
+- **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies
+  `SwapItemData`, removes removed), with `SKIP_UNDO | SKIP_CONNECTIVITY` and then connectivity
+  recalculated **without** clean-up: no copy cleans up someone else's ops (its new junctions would get
+  KIIDs of its own); the sender's clean-up is in the group. A symbol takes its library definition from
+  its sheet file's cache when the file has it, as loading the file links it.
+- **A document starts** from the upload loaded, duplicate KIIDs replaced (eeschema's
+  `ReplaceDuplicateTimeStamps`), saved, loaded and saved again: KiCad's save of some files is not a
+  fixed point, and every copy loads a save.
+- Undo and redo are the board's (per user, inverse ops against the current state; an `add` inverse
+  carries the item's sheet file).
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
@@ -156,6 +189,8 @@ compute worker can take the same job messages later.
 
 ## Wire messages (JSON over one WebSocket, `/collab`)
 
+`doc` is a board's id or `sch:<project id>`; `welcome.kind` says which (`board` carries the
+document's save either way: the `.kicad_pcb`, or the schematic's sheet files as JSON).
 Client → server: `hello {doc, clientId, name, color}`, `ops {gid, baseSeq, ops, sentAt}`,
 `presence {...}`, `job {jid, kind: "drc"}`, `save {rid}`, `ping`.
 Server → client: `welcome {seq, board, pro, peers, presence, lastDrc}` (the board as the server

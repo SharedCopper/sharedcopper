@@ -1,0 +1,97 @@
+# M9 results: collaborative schematic editing
+
+Plan and decisions: [plans/parity.md](../../plans/parity.md) (M9). Collaboration design:
+[collab-protocol.md](../design/collab-protocol.md) ("Schematics"). Everything below ran on `sentinel`
+(24 threads, Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3`, KiCad at the pinned commit
+`4cf93977` with the patch series through 0046.
+
+## Increment 1: schematic edits as collaboration ops
+
+A project's whole sheet hierarchy is one collaborative document on the server (`sch:<project id>`):
+one sequence, one journal, snapshots, as a board. Edits are captured from eeschema's own `SCH_COMMIT`
+(its connection clean-up included) and applied as the IPC API's schematic handlers apply items.
+
+### Item state fidelity (`scripts/sch-collab/smoke.sh`)
+
+Every top-level item of every sheet file of the M7 corpus (21 schematics, 23,265 items), round-tripped
+through each encoding and compared as KiCad's s-expression of the item. Native and wasm agree on every
+count.
+
+| Class | protobuf identical | s-expression identical |
+|---|---:|---:|
+| SCH_LINE | 11,453 / 11,453 | 11,453 / 11,453 |
+| SCH_LABEL | 3,868 / 3,868 | 3,868 / 3,868 |
+| SCH_SYMBOL | **0 / 2,823** | 2,823 / 2,823 |
+| SCH_JUNCTION | 2,280 / 2,280 | 2,280 / 2,280 |
+| SCH_BUS_WIRE_ENTRY | 1,278 / 1,278 | 1,278 / 1,278 |
+| SCH_NO_CONNECT | 859 / 859 | 859 / 859 |
+| SCH_HIERLABEL | 445 / 445 | 445 / 445 |
+| SCH_TEXT | 91 / 91 | 91 / 91 |
+| SCH_SHEET | **0 / 77** | 77 / 77 |
+| SCH_TEXTBOX | 44 / 44 | 44 / 44 |
+| SCH_SHAPE | 25 / 25 | 25 / 25 |
+| SCH_GLOBALLABEL | 11 / 11 | 11 / 11 |
+| SCH_BITMAP | 5 / 5 | 5 / 5 |
+| SCH_DIRECTIVE_LABEL, SCH_RULE_AREA, SCH_TABLE | 4 / 4 | 4 / 4 |
+| SCH_GROUP | 0 / 2 | 0 / 2 (not ops yet) |
+| **All** | 20,363 / 23,265 | 23,263 / 23,265 |
+
+**Decision:** the IPC-API protobuf for every type except symbols and sheet symbols, which use KiCad's
+s-expression item format (the clipboard's, with the symbol's library definition). The protobuf of a
+symbol (`SchematicSymbolInstance`) and of a sheet (`SheetSymbol`) describes one placement:
+`SCH_SYMBOL::Serialize` writes no instances (references and units per sheet path) and the definition
+without pins, `SCH_SHEET::Serialize` no page numbers; a symbol in a shared sheet file has several.
+Where the protobuf of a symbol differs first: the symbol as a whole (2,420), its properties (206),
+`lib_id` (129), units (50). Groups are not ops yet (as on the board).
+
+### The apply path
+
+On every corpus schematic, as a document starts (duplicate KIIDs replaced, saved, loaded again):
+every top-level item set to its own state in one remote apply, then every item but the sheets removed
+and added back: **all 21 save byte-identically to the save before** (23,265 items).
+
+Found on the way (all fixed): symbols re-added from their state were filed under a new library name
+(`TL072CD_1`) when the state's library definition differed from the sheet file's cached one in what
+`LIB_SYMBOL::operator==` compares (an empty field); a symbol now takes the cached definition as loading
+the file links it. vme-wren has two items with the same KIID in different files (KiCad resolves the
+first): a document now starts with eeschema's `SCH_SCREENS::ReplaceDuplicateTimeStamps()`. KiCad's save
+of the multichannel and vme-wren demos is not a fixed point (the first save writes an empty
+`Field42` property into some library symbols, which the next load drops): a document now starts from
+the second save.
+
+### Scripted edits, three copies (`core-harness sch edit`, native and wasm)
+
+Two clients and the server on complex_hierarchy, video, pic_programmer and multichannel_mixer: moves of
+symbols, wires, no-connects, labels and a sheet, deletes of a junction, a wire and a symbol, property
+edits (a label's text, a symbol's value), undo and redo as the app's session inverts groups. Every step
+converged (all three copies' sheet files identical); native and wasm made the same ops and the same
+files. eeschema's clean-up travels with the edit: a wire moved in multichannel_mixer became five ops
+(the wire, the wires it merged with, two junctions removed).
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+C1–C10 green on both renderers: both pages load the server's sheets byte-identically; a move on the
+shared sheet, a delete (with clean-up), a rename; concurrent edits of one symbol merged per property;
+an edit of a deleted wire rejected and rolled back; per-user undo/redo; a late joiner; the zip
+download equal to the server's and every page's sheet files.
+
+### KiCad 10.0.8 round trip
+
+The edited project downloaded for KiCad 10.0 (KiCad's own schematic export, `kicad-cli sch downgrade`'s
+code: KiCad patch 0046 moves it out of the jobs handler) loads in KiCad 10.0.8, re-saves at the same
+file version (`20260306`), and runs ERC (53 violations, exit 0). The re-save differs from the export only
+in `generator_version` and in empty unit sub-symbols (`(symbol "HT_1_1")`) KiCad 10's writer leaves out
+(4 and 6 lines).
+
+### Size
+
+`kicad-web-core.wasm` 46.01 → 46.51 MiB raw (+0.50), 8.93 → 9.02 MiB brotli (+0.09; quality 11,
+window 24).
+
+### Every existing suite (`scripts/compare/m9-all.sh`)
+
+All 27 green on the increment's tree, 2026-11-24 12:31 PM–2:22 PM PST (20:31–22:22Z): the M9 smoke and
+two-browser test, the project page, the M8 schematic viewer, M7 (schematic engine), M0 (board engine),
+plot references, the M1 app (Cairo, WebGPU), the M2–M6 smokes (collab, router, zones, basics, selection,
+placement) and browser tests (collab on both renderers, layout, selection, placement, view state, zoom,
+GPU, decoupling, exchange), the service image and its deploy test.

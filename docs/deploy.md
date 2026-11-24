@@ -57,8 +57,9 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   selected on the board shows its symbol (its sheet, centred), and a net highlighted on either side
   is highlighted on the other. Which view, sheet and zoom you left come back next time (this
   browser, your name, this project).
-- **Download a project** (the list page): a zip of the project's files as uploaded, with the board
-  as the live document saves it (for KiCad 10.0, or in the nightly's format).
+- **Download a project** (the list page): a zip of the project's files, with the board and every sheet
+  file as the live documents save them, for KiCad 10.0 (KiCad's own export of each) or in the
+  nightly's format.
 - `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
   once. Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
   takes what pcbnew would take (a pad, a footprint's text, or the footprint; empty space clears),
@@ -146,12 +147,17 @@ HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title
 `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`;
 `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of
 each file's path in the folder; `title`, `by`), `GET /api/projects/<id>`,
-`GET /api/projects/<id>/files/<path>`, `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`.
+`GET /api/projects/<id>/files/<path>` (as uploaded), `GET /api/projects/<id>/schematic[?seq=N]` (the
+schematic document's sheet files now, or rebuilt at an earlier seq: `{seq, files}`),
+`GET /api/projects/<id>/download?format=kicad10|native[&force=1]`. A project's schematic is the
+collaborative document `sch:<id>` on `/collab`.
 
 ## Storage and restarts
 
 Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
-id) and `files/`, the project as uploaded; the project's board is a board like any other. Per board,
+id), `files/` (the project as uploaded) and `sch/`, the schematic as a document: `base.json` (every
+sheet file at seq 0), `journal.jsonl` and the newest snapshot, as a board's (projects from before
+M9 get their `sch/` the first time they open); the project's board is a board like any other. Per board,
 `/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
 journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest
 snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
