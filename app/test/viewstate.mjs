@@ -110,6 +110,7 @@ async function snapshot(page) {
       filterChip: document.querySelector('#selection-filter [data-category="tracks"]')?.getAttribute("aria-checked"),
       activeLayer: active?.canonical,
       routeCollapsed: document.getElementById("route-panel").classList.contains("collapsed"),
+      displayCollapsed: document.getElementById("display-panel").classList.contains("collapsed"),
       routeToggle: document.querySelector("#route-panel .panel-toggle")?.getAttribute("aria-expanded"),
       grid: document.getElementById("grid").value,
       polar: document.getElementById("polar-toggle").getAttribute("aria-pressed"),
@@ -138,6 +139,7 @@ try {
       return { silk: layers.find((l) => /^F.Silk/.test(l.canonical)).id, bcu: layers.find((l) => l.canonical === "B.Cu") };
     });
     await p.click(`#layers input[data-layer="${ids.silk}"]`);
+    await p.click("#display-panel .panel-toggle");
     await p.getByRole("radio", { name: "Dim" }).click();
     await p.getByRole("radio", { name: "Visible layers" }).click();
     const zones = p.getByRole("slider", { name: "Zones" });
@@ -181,7 +183,7 @@ try {
     const back = await snapshot(A.page);
     const c = result.changed;
     const same = (k) => JSON.stringify(back[k]) === JSON.stringify(c[k]);
-    const keys = ["silkVisible", "silkBox", "display", "filterTracks", "filterChip", "activeLayer", "routeCollapsed", "routeToggle", "grid", "polar", "renderer", "rendererChoice"];
+    const keys = ["silkVisible", "silkBox", "display", "filterTracks", "filterChip", "activeLayer", "routeCollapsed", "routeToggle", "displayCollapsed", "grid", "polar", "renderer", "rendererChoice"];
     const viewOk = back.centre && Math.abs(back.centre.x - c.centre.x) <= 2 * c.nmPerCss && Math.abs(back.centre.y - c.centre.y) <= 2 * c.nmPerCss &&
       Math.abs(back.nmPerCss / c.nmPerCss - 1) < 0.01;
     await A.page.screenshot({ path: join(out, "v2-reloaded-Alice.png") });
@@ -194,7 +196,7 @@ try {
     const B = await open(ctxB, "Bob");
     const b = await snapshot(B.page);
     const same = (k) => JSON.stringify(b[k]) === JSON.stringify(defaults[k]);
-    const keys = ["silkVisible", "display", "filterTracks", "activeLayer", "routeCollapsed", "grid", "polar", "rendererChoice"];
+    const keys = ["silkVisible", "display", "filterTracks", "activeLayer", "routeCollapsed", "displayCollapsed", "grid", "polar", "rendererChoice"];
     step({ name: "V3 Bob (another browser) sees the defaults, not Alice's view", ok: keys.every(same) && b.silkVisible === true, differ: keys.filter((k) => !same(k)), bob: b, defaults });
     await ctxB.close();
   }
@@ -221,6 +223,7 @@ try {
     const S = await open(ctxS, "Sam");
     const sid = await S.page.evaluate(async () => (await window.kicadweb.collab.client.request("kicadweb.viewer.v1.Layers", {})).layers.find((l) => /^F.Silk/.test(l.canonical)).id);
     await S.page.click(`#layers input[data-layer="${sid}"]`);
+    await S.page.click("#display-panel .panel-toggle");
     await S.page.getByRole("radio", { name: "Hide" }).click();
     await S.page.waitForTimeout(800);
     const hidden = await snapshot(S.page);

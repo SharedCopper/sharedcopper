@@ -1604,6 +1604,10 @@ body > .popup-menu {
   height: 12px;
 }
 
+.popup-menu button {
+  -webkit-tap-highlight-color: transparent;
+}
+
 .popup-menu-back {
   font-weight: 650;
   border-bottom: 1px solid var(--border-subtle) !important;

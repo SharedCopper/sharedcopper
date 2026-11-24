@@ -923,7 +923,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel"].map((id) => $(id)),
     (id, collapsed) => viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } }),
   );
-  panels.apply(saved.collapsed ?? {});
+  // The Display panel starts collapsed (the layer list needs the room) until the user opens it
+  panels.apply({ "display-panel": true, ...saved.collapsed });
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
   if (saved.activeLayer) {
