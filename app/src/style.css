@@ -1743,6 +1743,69 @@ dialog::backdrop {
   cursor: pointer;
 }
 
+.dcp-intro {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dcp-pick {
+  display: inline-flex;
+  margin-bottom: 10px;
+}
+
+.dcp-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.dcp-row {
+  display: grid;
+  grid-template-columns: auto minmax(7em, auto) auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dcp-row:hover {
+  background: var(--panel-elev);
+}
+
+.dcp-why {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dcp-same {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.dcp-skipped {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.dcp-skipped div {
+  padding: 1px 6px;
+}
+
+.decouples-link {
+  margin: -4px 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.decouples-link.problem {
+  color: var(--danger);
+}
+
 .fp-count,
 .fp-license,
 .fp-info {

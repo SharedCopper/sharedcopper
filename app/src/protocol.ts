@@ -406,6 +406,50 @@ export interface RatsnestEdge {
   length: number;
 }
 
+/**
+ * Which part a bypass capacitor belongs to (core-harness/src/decoupling.h): from its "Decouples"
+ * field ("U1" or "U1:7"), ending at a pad of the part on the capacitor's supply net. nm.
+ */
+export interface DecouplingLink {
+  cap: string;
+  capRef: string;
+  /** The field as written. */
+  claim: string;
+  part: string | null;
+  partRef: string | null;
+  pad: string | null;
+  net: string | null;
+  /** How the pad was chosen: named in the field, a small capacitor's own pin, the nearest, or none. */
+  pin: "field" | "matched" | "nearest" | "part";
+  from: [number, number];
+  to: [number, number];
+  /** Why the link is not what the field asked (no such part or pad, no shared supply net). */
+  problem?: string;
+}
+
+/** A capacitor between a ground and a net that parts share, with those parts (for the suggester). */
+export interface DecouplingCap {
+  kiid: string;
+  ref: string;
+  value: string;
+  /** Below 1 µF (goes next to one pin); null: the value states no capacitance. */
+  small: boolean | null;
+  /** As shown (KiCad's escapes undone). */
+  supplyNet: string;
+  supplyPad: string;
+  groundPad: string;
+  /** Its "Decouples" field now, if it has one. */
+  claim: string | null;
+  /** Parts with three or more pads on the supply net, and their pad numbers on it. */
+  candidates: { ref: string; kiid: string; pads: string[] }[];
+}
+
+/** Footprint fields to set (text) or remove (null or ""), per footprint; one commit. */
+export interface FieldChange {
+  kiid: string;
+  fields: Record<string, string | null>;
+}
+
 /** A line of the ratsnest of what is being dragged, nm (net 0: within the moving items). */
 export interface LocalRatsnestLine {
   net: number;
@@ -725,6 +769,10 @@ export interface Requests {
     Record<string, never>,
     { lines: LocalRatsnestLine[]; highlight: { enabled: boolean; nets: number[]; hidden: number[] } },
   ];
+  /** The decoupling links as drawn, and the capacitors the schematic suggester can link. */
+  "kicadweb.board.v1.DecouplingLinks": [Record<string, never>, { links: DecouplingLink[] }];
+  "kicadweb.board.v1.DecouplingCandidates": [Record<string, never>, { caps: DecouplingCap[] }];
+  "kicadweb.edit.v1.SetFields": [{ changes: FieldChange[] }, EditResult];
   "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
   "kicadweb.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];
 

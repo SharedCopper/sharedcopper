@@ -11,6 +11,7 @@
  */
 
 #include "viewer.h"
+#include "decoupling.h"
 #include "gpu_canvas.h"
 #include "harness.h"
 #include "selection.h"
@@ -304,6 +305,7 @@ const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
     { LAYER_FP_REFERENCES, "Reference designators" },
     { LAYER_FP_TEXT, "Footprint text" },
     { LAYER_RATSNEST, "Ratsnest" },
+    { static_cast<GAL_LAYER_ID>( KICADWEB::DECOUPLING_LAYER ), "Decoupling links" },
     { LAYER_DRAWINGSHEET, "Drawing sheet" },
 };
 
@@ -327,6 +329,9 @@ struct VIEWER
     /// With a retained scene (GPU), the ratsnest of moving items, which changes every frame, is its
     /// own overlay item and `ratsnest` holds the cached board lines (PCB_DRAW_PANEL_GAL::addRatsnest)
     std::unique_ptr<RATSNEST_VIEW_ITEM> localRatsnest;
+
+    /// Which part each bypass capacitor belongs to (decoupling.h), on its own overlay layer
+    std::unique_ptr<KICADWEB::DECOUPLING_VIEW_ITEM> decoupling;
     COLOR_SETTINGS*                     colors = nullptr;
     COLOR4D                             background;
     bool                                customBackground = false;
@@ -334,6 +339,7 @@ struct VIEWER
     std::map<int, bool>                 userVisibility; ///< toggles made through the API
     bool                                showSheet = true;
     bool                                showRatsnest = true;
+    bool                                showDecoupling = true;
     double                              updateMs = 0;
     double                              drawMs = 0;
     double                              totalMs = 0;
@@ -556,6 +562,9 @@ void addBoard( VIEWER& aViewer )
         }
 
         aViewer.view->Add( aViewer.ratsnest.get() );
+
+        aViewer.decoupling = std::make_unique<KICADWEB::DECOUPLING_VIEW_ITEM>( board );
+        aViewer.view->Add( aViewer.decoupling.get() );
     }
 
     DS_PROXY_VIEW_ITEM* sheet = new DS_PROXY_VIEW_ITEM( pcbIUScale, &board->GetPageSettings(),
@@ -765,6 +774,8 @@ void applyVisibility( VIEWER& aViewer )
 
         if( !aViewer.showRatsnest )
             view.SetLayerVisible( LAYER_RATSNEST, false );
+
+        view.SetLayerVisible( KICADWEB::DECOUPLING_LAYER, aViewer.showDecoupling );
 
         if( preview >= 0 && !view.IsLayerVisible( preview ) )
         {
@@ -1182,7 +1193,8 @@ std::string KICADWEB::ViewerLayers( int aViewer )
         j["id"] = (int) layer;
         j["name"] = name;
         j["kind"] = "object";
-        j["color"] = colorHex( v->colors->GetColor( layer ) );
+        j["color"] = colorHex( layer == KICADWEB::DECOUPLING_LAYER ? KICADWEB::DECOUPLING_COLOR
+                                                                   : v->colors->GetColor( layer ) );
         j["visible"] = v->view->IsLayerVisible( layer ) && layer != v->previewLayer;
         j["preview"] = previewable( layer );
         out.push_back( j );
@@ -1217,7 +1229,7 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
         v->board->SetVisibleLayers( visible );
     }
     else if( aLayer >= GAL_LAYER_ID_START && aLayer < GAL_LAYER_ID_END && aLayer != LAYER_RATSNEST
-             && aLayer != LAYER_DRAWINGSHEET )
+             && aLayer != LAYER_DRAWINGSHEET && aLayer != KICADWEB::DECOUPLING_LAYER )
     {
         v->board->SetElementVisibility( static_cast<GAL_LAYER_ID>( aLayer ), aVisible );
     }
@@ -1226,6 +1238,8 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
         v->showSheet = aVisible;
     else if( aLayer == LAYER_RATSNEST )
         v->showRatsnest = aVisible;
+    else if( aLayer == KICADWEB::DECOUPLING_LAYER )
+        v->showDecoupling = aVisible;
 
     if( v->isolated < 0 )
     {
@@ -1458,6 +1472,9 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
         if( v->localRatsnest )
             v->view->Update( v->localRatsnest.get() );
 
+        if( v->decoupling )
+            v->view->Update( v->decoupling.get() );
+
         v->view->MarkDirty();
     }
 
@@ -1478,6 +1495,16 @@ void KICADWEB::ViewerLocalRatsnestChanged( int aBoardHandle )
             v->view->Update( v->localRatsnest.get() );
         else if( v->ratsnest )
             v->view->Update( v->ratsnest.get() );
+    }
+}
+
+
+void KICADWEB::ViewerItemsMoved( int aBoardHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle == aBoardHandle && v->decoupling )
+            v->view->Update( v->decoupling.get() );
     }
 }
 

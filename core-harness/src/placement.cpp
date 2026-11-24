@@ -81,31 +81,6 @@ bool allowFreePads( int aBoard )
     return false;
 }
 
-
-/// Run @a aEdit on a capturing commit and push it as @a aMessage if it staged anything.
-json pushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
-{
-    std::vector<json>        groups;
-    std::vector<BOARD_ITEM*> orphans;
-
-    {
-        std::unique_ptr<BOARD_COMMIT> commit =
-                KICADWEB::MakeCaptureCommit( KICADWEB::GetToolManager( aBoard ), &groups, &orphans );
-        aEdit( *commit );
-
-        if( !commit->Empty() )
-            commit->Push( aMessage );
-    }
-
-    json ops = KICADWEB::MergeOpGroups( aBoard, groups );
-
-    for( BOARD_ITEM* item : orphans )
-        delete item;
-
-    KICADWEB::ViewerAfterCommit( aBoard );
-    return { { "ok", true }, { "ops", ops } };
-}
-
 } // namespace
 
 
@@ -137,7 +112,7 @@ std::string KICADWEB::EditAlign( int aBoard, const std::string& aKiidsJson, cons
     bool     freePads = allowFreePads( aBoard );
 
     // The view is never mirrored here, so no left/right swap (ALIGN_DISTRIBUTE_TOOL::AlignLeft)
-    json r = pushEdit(
+    json r = KICADWEB::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
@@ -228,7 +203,7 @@ std::string KICADWEB::EditDistribute( int aBoard, const std::string& aKiidsJson,
     if( selection.Size() < 3 )
         return errorJson( "distribute: needs at least three items" ).dump();
 
-    return pushEdit(
+    return KICADWEB::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -362,7 +337,7 @@ std::string KICADWEB::EditMoveExact( int aBoard, const std::string& aKiidsJson, 
     VECTOR2I  localOrigin = pointFrom( opts, "localOrigin" );
     VECTOR2I  auxOrigin = board->GetDesignSettings().GetAuxOrigin();
 
-    return pushEdit(
+    return KICADWEB::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -436,7 +411,7 @@ std::string KICADWEB::EditPositionRelative( int aBoard, const std::string& aKiid
     VECTOR2I anchor = PositionRelativeSelectionAnchor( selection );
     bool     freePads = allowFreePads( aBoard );
 
-    return pushEdit(
+    return KICADWEB::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -529,7 +504,7 @@ std::string KICADWEB::EditCreateArray( int aBoard, const std::string& aKiidsJson
     CREATE_ARRAY_RESULT result;
     json                select = json::array();
 
-    json r = pushEdit(
+    json r = KICADWEB::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {

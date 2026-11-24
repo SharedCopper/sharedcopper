@@ -120,6 +120,10 @@ void ViewerAfterCommit( int aBoardHandle );
 /// changed: redraw it on every viewer of the board.
 void ViewerLocalRatsnestChanged( int aBoardHandle );
 
+/// Items of the board moved without a commit (a drag step): redraw what follows them on every viewer
+/// of the board (the decoupling links).
+void ViewerItemsMoved( int aBoardHandle );
+
 /// A part drag highlights the nets of its pads (@a aNets; empty: nothing to highlight) on every
 /// viewer of the board, as the router highlights the net it routes; null when the drag ends puts
 /// back the highlight from before it.

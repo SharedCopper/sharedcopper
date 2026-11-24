@@ -107,28 +107,6 @@ json polysJson( const SHAPE_POLY_SET& aPolys )
     return out;
 }
 
-
-json pushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
-{
-    std::vector<json>        groups;
-    std::vector<BOARD_ITEM*> orphans;
-
-    {
-        std::unique_ptr<BOARD_COMMIT> commit =
-                KICADWEB::MakeCaptureCommit( KICADWEB::GetToolManager( aBoard ), &groups, &orphans );
-        aEdit( *commit );
-        commit->Push( aMessage );
-    }
-
-    json ops = KICADWEB::MergeOpGroups( aBoard, groups );
-
-    for( BOARD_ITEM* item : orphans )
-        delete item;
-
-    KICADWEB::ViewerAfterCommit( aBoard );
-    return { { "ok", true }, { "ops", ops } };
-}
-
 } // namespace
 
 
@@ -237,7 +215,7 @@ std::string KICADWEB::EditAddFootprint( int aBoard, const std::string& aLibDir, 
     }
 
     FOOTPRINT* added = fp.get();
-    json       r = pushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( fp.release() ); }, wxS( "Place Footprint" ) );
+    json       r = KICADWEB::PushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( fp.release() ); }, wxS( "Place Footprint" ) );
     r["kiid"] = utf8( added->m_Uuid.AsString() );
     return r.dump();
 }
@@ -594,7 +572,7 @@ std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLi
     json results = json::array();
     std::vector<FOOTPRINT*> exchanged;
 
-    json r = pushEdit(
+    json r = KICADWEB::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {

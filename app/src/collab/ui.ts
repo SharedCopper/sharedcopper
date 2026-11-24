@@ -6,10 +6,11 @@
 // overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FootprintExchangeRequest, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
+import type { FieldChange, FootprintExchangeRequest, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { BoardContextMenu } from "./context-menu";
+import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { PropertiesInspector } from "./inspector";
@@ -473,6 +474,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fplib,
     status: page.status,
   });
+  const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
 
   const updateFootprintById = async (kiid: string) => {
     const { id } = await page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid });
@@ -490,6 +492,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // Instantiate Properties Inspector
   inspector = new PropertiesInspector({
     client: page.client,
+    session,
     tool,
     status: page.status,
     layerColor: page.layerColor,
@@ -676,9 +679,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         },
         { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, disabled: n < 1, submenu: positionMenuItems() },
         { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array, disabled: n < 1 },
+        "separator",
+        { id: "decoupling", label: "Decoupling Links from Schematic…" },
       ],
       onChoose: (id) => {
         done();
+        if (id === "decoupling") {
+          void decouplingDialog.open();
+          return;
+        }
         if (toolName !== "select") setTool("select");
         void placement.run(id);
       },
@@ -985,6 +994,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     exchangeDialog,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),
+    decouplingDialog,
+    decouplingLinks: () => page.client.request("kicadweb.board.v1.DecouplingLinks", {}).then((r) => r.links),
+    decouplingCandidates: () => page.client.request("kicadweb.board.v1.DecouplingCandidates", {}).then((r) => r.caps),
+    setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("kicadweb.edit.v1.SetFields", { changes })),
     zoneTool,
     zoneEditor,
     fplib,

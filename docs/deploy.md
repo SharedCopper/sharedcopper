@@ -95,6 +95,21 @@ precompressed; a browser fetches a library only when a footprint from it is prev
     Create Array…) and the Arrange menu.
   - **Space** puts the local origin at the cursor (on the grid); the status bar shows X/Y, and
     dx/dy/dist from the local origin; its **r·θ** button adds polar coordinates (θ counter-clockwise).
+- **Decoupling links** draw an amber dashed line from each bypass capacitor to a pin, on the
+  capacitor's supply net, of the part it decouples. A link brightens while either end is selected
+  and turns red when its part, its pin, or a shared supply net is missing. The **Decoupling links**
+  toggle in the layer list hides them.
+  - Each link comes from the capacitor's **Decouples** field: `U1`, or `U1:7` for pin 7. Set it in
+    the properties panel (shown for two-pad parts), as a field on the symbols in KiCad's schematic
+    editor (Update PCB brings it over), or with Arrange ▸ **Decoupling Links from Schematic…**:
+    choose the project's `.kicad_sch` files (read in your browser, not uploaded) and confirm the
+    suggestions, applied as one undo step.
+  - Suggestions match each capacitor to the part it is drawn with on the schematic: inside the same
+    box, the only candidate on its sheet (integrated circuits first), or the nearest on the sheet.
+    Capacitors drawn as a bank away from every part are left unchecked. Small capacitors (below
+    1 µF) drawn at one supply pin get that pin.
+  - Without a pin in the field, a part's small capacitors pair one to one with its supply pins by
+    least total distance on the board as placed, and bulk capacitors point at the nearest supply pin.
 - **Your view is yours**: what you show and hide, the Display panel (inactive layers normal / dim /
   hide, ratsnest on all or visible layers, nets hidden from the ratsnest with a pad's, track's or
   zone's right-click **Hide Net in Ratsnest** (listed there; a click shows one again), object

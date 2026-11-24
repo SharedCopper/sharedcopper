@@ -88,6 +88,9 @@ interface KiCadCore {
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
   listLocalRatsnest(board: number): string;
+  listDecouplingLinks(board: number): string;
+  decouplingCandidates(board: number): string;
+  editSetFields(board: number, changesJson: string): string;
   viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
   viewerSetActiveLayer(viewer: number, layer: number): void;
   routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
@@ -470,6 +473,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return edit((c, b) => c.editSetProps(b, kiid, JSON.stringify(values)));
   },
 
+  "kicadweb.edit.v1.SetFields"({ changes }) {
+    return edit((c, b) => c.editSetFields(b, JSON.stringify(changes)));
+  },
+
   "kicadweb.edit.v1.Rotate"({ kiids, degrees }) {
     return edit((c, b) => c.editRotate(b, JSON.stringify(kiids), degrees));
   },
@@ -513,6 +520,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.board.v1.Ratsnest"({ limit }) {
     return { edges: JSON.parse(need().listRatsnest(needBoard(), limit ?? 0)) };
+  },
+
+  "kicadweb.board.v1.DecouplingLinks"() {
+    return { links: JSON.parse(need().listDecouplingLinks(needBoard())) };
+  },
+
+  "kicadweb.board.v1.DecouplingCandidates"() {
+    return JSON.parse(need().decouplingCandidates(needBoard()));
   },
 
   "kicadweb.board.v1.MoveFeedback"() {

@@ -76,6 +76,9 @@
  *   editCreateArray(h, kiidsJson, optsJson) -> ops; positionRelativeInfo(h, kiidsJson, refJson),
  *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
  *
+ * Decoupling links (decoupling.h; the "Decouples" footprint field): listDecouplingLinks(h),
+ *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops
+ *
  * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
  * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
  *   selectionConfigure(h, json), selectionClick(h, x, y, mods), selectionDisambiguate(h, x, y, mods),
@@ -88,6 +91,7 @@
 #include "basics.h"
 #include "placement.h"
 #include "collab.h"
+#include "decoupling.h"
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
@@ -437,6 +441,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "positionRelativeInfo", &KICADWEB::PositionRelativeInfo );
     emscripten::function( "editCreateArray", &KICADWEB::EditCreateArray );
     emscripten::function( "polarConvert", &KICADWEB::PolarConvert );
+
+    emscripten::function( "listDecouplingLinks", &KICADWEB::ListDecouplingLinks );
+    emscripten::function( "decouplingCandidates", &KICADWEB::DecouplingCandidates );
+    emscripten::function( "editSetFields", &KICADWEB::EditSetFields );
 
     emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
     emscripten::function( "selectionClick", &KICADWEB::SelectionClick );

@@ -8,10 +8,13 @@
 #ifndef KICADWEB_CAPTURE_H
 #define KICADWEB_CAPTURE_H
 
+#include <functional>
 #include <memory>
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include <wx/string.h>
 
 class BOARD_COMMIT;
 class BOARD_ITEM;
@@ -28,6 +31,10 @@ std::unique_ptr<BOARD_COMMIT> MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector
 /// Merge op groups captured in order (several commits of one interaction) into one group: per
 /// KIID, add then remove cancels, the first before-state and the last after-state win.
 nlohmann::json MergeOpGroups( int aBoard, const std::vector<nlohmann::json>& aGroups );
+
+/// Run @a aEdit on a capturing commit of the board, push it as @a aMessage if it staged anything (one
+/// op group, one undo step), free what it removed and refresh the board's viewers. {"ok": true, "ops"}.
+nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage );
 } // namespace KICADWEB
 
 #endif

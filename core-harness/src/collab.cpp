@@ -756,6 +756,29 @@ std::unique_ptr<BOARD_COMMIT> KICADWEB::MakeCaptureCommit( TOOL_MANAGER* aMgr, s
 }
 
 
+json KICADWEB::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
+{
+    std::vector<json>        groups;
+    std::vector<BOARD_ITEM*> orphans;
+
+    {
+        std::unique_ptr<BOARD_COMMIT> commit = MakeCaptureCommit( GetToolManager( aBoard ), &groups, &orphans );
+        aEdit( *commit );
+
+        if( !commit->Empty() )
+            commit->Push( aMessage );
+    }
+
+    json ops = MergeOpGroups( aBoard, groups );
+
+    for( BOARD_ITEM* item : orphans )
+        delete item;
+
+    ViewerAfterCommit( aBoard );
+    return { { "ok", true }, { "ops", ops } };
+}
+
+
 json KICADWEB::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
 {
     if( aGroups.empty() )
@@ -1132,6 +1155,7 @@ void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
     }
 
     drag.applied = target;
+    ViewerItemsMoved( aBoard );
 
     if( drag.dynamic )
     {

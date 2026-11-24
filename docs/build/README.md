@@ -113,6 +113,17 @@ bash scripts/viewstate-test.sh         # each user's view of a board: back after
                                        # nothing over /collab, works without storage
 ```
 
+Decoupling links ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line
+from each bypass capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic
+suggester (`app/src/collab/schematic.ts`, `decoupling.ts`):
+
+```bash
+cd app && bun run test                 # schematic reader and suggester (unit, no core needed)
+bash scripts/decoupling-test.sh        # the unit tests, then server + two headless Chromium clients on KiCad's
+                                       # coldfire demo: suggest from its schematics, links drawn and toggled,
+                                       # following a drag, the inspector's field, convergence, one-step undo
+```
+
 Change Footprints (pcbnew's Edit > Change Footprints on KiCad's own exchange code, patch 0031;
 `kicadweb.edit.v1.ExchangeFootprints`), and the Node CLI that applies it to a live board as a
 collaborator (the app's session and core Worker code hosted in Node):

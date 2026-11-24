@@ -26,7 +26,9 @@ changes to a live board as a collaborator, `scripts/exchange/`; the page has a C
 dialog). Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
 Exactly, Position Relative To and Create Array run KiCad's own code, with polar entry, the local
 origin and polar coordinates in the status bar; each user's view of a board (layers, display options,
-active layer, selection filter, viewport, panels) is remembered for them alone. See:
+active layer, selection filter, viewport, panels) is remembered for them alone. Decoupling links
+draw which part (and pin) each bypass capacitor belongs to, from a "Decouples" field that a
+suggester fills in from the project's schematics ([plan](plans/decoupling-links.md)). See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
 - [Prototype plan](plans/prototype.md): current milestones.

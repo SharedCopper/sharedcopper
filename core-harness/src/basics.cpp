@@ -139,30 +139,6 @@ FLIP_DIRECTION flipDirection( int aBoard )
     return FLIP_DIRECTION::LEFT_RIGHT;
 }
 
-
-json pushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
-{
-    std::vector<json>        groups;
-    std::vector<BOARD_ITEM*> orphans;
-
-    {
-        std::unique_ptr<BOARD_COMMIT> commit =
-                KICADWEB::MakeCaptureCommit( KICADWEB::GetToolManager( aBoard ), &groups, &orphans );
-        aEdit( *commit );
-
-        if( !commit->Empty() )
-            commit->Push( aMessage );
-    }
-
-    json ops = KICADWEB::MergeOpGroups( aBoard, groups );
-
-    for( BOARD_ITEM* item : orphans )
-        delete item;
-
-    KICADWEB::ViewerAfterCommit( aBoard );
-    return { { "ok", true }, { "ops", ops } };
-}
-
 } // namespace
 
 
@@ -181,7 +157,7 @@ std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, dou
     VECTOR2I  pivot = pivotOf( aBoard, items );
     EDA_ANGLE angle( aDegrees, DEGREES_T );
 
-    return pushEdit(
+    return KICADWEB::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -211,7 +187,7 @@ std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
     VECTOR2I       pivot = pivotOf( aBoard, items );
     FLIP_DIRECTION dir = flipDirection( aBoard );
 
-    return pushEdit(
+    return KICADWEB::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -338,7 +314,7 @@ std::string KICADWEB::EditPaste( int aBoard, const std::string& aText, double aX
         kiids.push_back( utf8( item->m_Uuid.AsString() ) );
     }
 
-    json r = pushEdit(
+    json r = KICADWEB::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {

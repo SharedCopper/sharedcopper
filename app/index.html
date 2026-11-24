@@ -164,6 +164,11 @@
                   <input id="prop-value" type="text" spellcheck="false" />
                 </label>
               </div>
+              <label id="prop-decouples-row" class="field" hidden>
+                <span>Decouples</span>
+                <input id="prop-decouples" type="text" spellcheck="false" autocomplete="off" placeholder="Part or part:pin, e.g. U1 or U1:7" />
+              </label>
+              <div id="prop-decouples-link" class="decouples-link" hidden></div>
               <div class="prop-grid-2">
                 <label class="field">
                   <span>X (mm)</span>
@@ -472,6 +477,31 @@
           <span class="fp-license">Applied as one undoable step for all collaborators</span>
           <button value="cancel" type="submit">Cancel</button>
           <button id="fpx-apply" class="primary-btn" value="apply" type="submit" disabled>Change Footprint</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="decoupling-dialog" class="fp-chooser">
+      <form method="dialog">
+        <div class="dialog-head">
+          <h3>Decoupling Links from Schematic</h3>
+          <span id="dcp-count" class="fp-count"></span>
+        </div>
+        <p class="dcp-intro">
+          Choose the project's <span class="mono">.kicad_sch</span> files (every sheet). Each bypass capacitor is matched
+          to the part it is drawn with on the schematic: inside the same box, the only candidate on its sheet, or the
+          nearest on the sheet (distances below are on the schematic). Checked suggestions set each capacitor's
+          <span class="mono">Decouples</span> field, which draws its link on the board. The files stay in your browser.
+        </p>
+        <label class="button dcp-pick">
+          <span>Choose Schematic Files…</span>
+          <input id="dcp-files" type="file" accept=".kicad_sch" multiple hidden />
+        </label>
+        <div id="dcp-list" class="dcp-list" role="group" aria-label="Suggested links"></div>
+        <div class="fp-foot">
+          <span id="dcp-summary" class="fp-license"></span>
+          <button value="cancel" type="submit">Cancel</button>
+          <button id="dcp-apply" class="primary-btn" value="apply" type="submit" disabled>Set Fields</button>
         </div>
       </form>
     </dialog>

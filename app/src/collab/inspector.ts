@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Universal Properties Inspector (left panel): shows and edits properties for EVERY selectable
-// KiCad item — footprints (reference, value, X/Y, angle, side, lock, library footprint, pads &
-// connected nets), tracks/arcs/vias (width/diameter/drill, net, position, lock), zones (settings
+// KiCad item — footprints (reference, value, the part a bypass capacitor decouples, X/Y, angle, side,
+// lock, library footprint, pads & connected nets), tracks/arcs/vias (width/diameter/drill, net, position, lock), zones (settings
 // form), pads, footprint fields, board text, graphics, dimensions, and multi-item selections.
 
 import type { CoreClient } from "../client";
-import type { FootprintDetails, ItemInfo } from "../protocol";
+import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
+import { DECOUPLES_FIELD } from "./decoupling-dialog";
+import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +21,7 @@ const parseMm = (v: string) => {
 
 export interface InspectorDeps {
   client: CoreClient;
+  session: CollabSession;
   tool: SelectMoveTool;
   status(text: string): void;
   layerColor(layerName: string): string | null;
@@ -44,6 +47,11 @@ export class PropertiesInspector {
   // Footprint fields
   private readonly refInput = $<HTMLInputElement>("prop-reference");
   private readonly valInput = $<HTMLInputElement>("prop-value");
+  private readonly decouplesRow = $("prop-decouples-row");
+  private readonly decouplesInput = $<HTMLInputElement>("prop-decouples");
+  private readonly decouplesLinkEl = $("prop-decouples-link");
+  /** The footprint's "Decouples" field as last read (the input's value to compare against). */
+  private decouples = "";
   private readonly fpXInput = $<HTMLInputElement>("prop-x");
   private readonly fpYInput = $<HTMLInputElement>("prop-y");
   private readonly fpAngleInput = $<HTMLInputElement>("prop-angle");
@@ -181,6 +189,11 @@ export class PropertiesInspector {
 
   private renderFootprintDetails(details: FootprintDetails | null) {
     this.fpDetailsEl.replaceChildren();
+    this.decouples = details?.fields.find((f) => f.name === DECOUPLES_FIELD)?.text ?? "";
+    if (document.activeElement !== this.decouplesInput) this.decouplesInput.value = this.decouples;
+    // Bypass capacitors: two pads (or the field already set, on anything)
+    this.decouplesRow.hidden = !details || (details.pads.length !== 2 && !this.decouples);
+    void this.renderDecouplingLink(details?.kiid ?? null);
     if (!details) return;
 
     // Summary metadata pills: pad count, zone connection, clearance override
@@ -227,6 +240,23 @@ export class PropertiesInspector {
       }
       this.fpDetailsEl.append(wrap);
     }
+  }
+
+  /** Where the footprint's Decouples field points on the board, or why it can't. */
+  private async renderDecouplingLink(kiid: string | null) {
+    const reqId = this.fpReqSeq;
+    const link: DecouplingLink | undefined = kiid
+      ? (await this.deps.client.request("kicadweb.board.v1.DecouplingLinks", {})).links.find((l) => l.cap === kiid)
+      : undefined;
+    if (reqId !== this.fpReqSeq) return;
+    const el = this.decouplesLinkEl;
+    el.hidden = !link;
+    el.classList.toggle("problem", !!link?.problem);
+    if (!link) return;
+    const how = { field: "from the field", matched: "matched 1:1", nearest: "nearest supply pin", part: "" }[link.pin];
+    el.textContent = link.problem
+      ? link.problem
+      : `→ ${link.partRef} pin ${link.pad} on ${link.net} (${how})`;
   }
 
   private renderTrackOrVia(info: ItemInfo) {
@@ -388,6 +418,22 @@ export class PropertiesInspector {
     // Footprint
     commitString(this.refInput, "Reference", () => this.current?.reference);
     commitString(this.valInput, "Value", () => this.current?.value);
+    this.decouplesInput.addEventListener("change", () => {
+      const fp = this.current;
+      const text = this.decouplesInput.value.trim();
+      if (!fp || fp.class !== "FOOTPRINT" || text === this.decouples) return;
+      const changes = [{ kiid: fp.kiid, fields: { [DECOUPLES_FIELD]: text || null } }];
+      void this.deps.session
+        .edit(() => this.deps.client.request("kicadweb.edit.v1.SetFields", { changes }))
+        .then((r) => {
+          if (!r.ok) this.deps.status(`Decouples: ${r.error}`);
+          this.decouples = text;
+          void this.renderDecouplingLink(fp.kiid);
+        });
+    });
+    this.decouplesInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") this.decouplesInput.blur();
+    });
     commitMm(this.fpXInput, "Position X");
     commitMm(this.fpYInput, "Position Y");
     this.fpAngleInput.addEventListener("change", () => {

@@ -30,6 +30,7 @@ set( KICADWEB_HARNESS_LIBS
 add_library( core_harness_common STATIC
     src/basics.cpp
     src/collab.cpp
+    src/decoupling.cpp
     src/footprints.cpp
     src/gpu_canvas.cpp
     src/harness.cpp
