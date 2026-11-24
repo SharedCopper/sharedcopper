@@ -1,0 +1,8 @@
+# SharedCopper (KiCadWeb)
+
+- **Move fast:** push to `master` and deploy without asking (user, 2026-11-24: "this project has
+  permission to move fast"). Deploying: `master` builds `ghcr.io/cinderblock/sharedcopper` in
+  `.github/workflows/build.yml`; the ops repo pins the image (Renovate bumps it) and deploys it
+  (`docs/deploy.md`). Check the running revision on the service's `/healthz` after a deploy.
+- Heavy builds and browser tests run on `sentinel` through `rbuild` (`docs/build/README.md`).
+- Plans: `plans/` (`prototype.md` is the main one).
