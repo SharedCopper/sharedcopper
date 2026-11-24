@@ -43,7 +43,9 @@
 #include <pcb_marker.h>
 #include <pcb_text.h>
 #include <pcb_track.h>
+#include <pcbnew_settings.h>
 #include <properties/property_mgr.h>
+#include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
 #include <view/view.h>
 #include <zone.h>
@@ -52,6 +54,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <algorithm>
@@ -657,7 +660,87 @@ struct DRAG
     std::unique_ptr<CAPTURE_COMMIT> commit;
     std::vector<BOARD_ITEM*>        items;
     VECTOR2I                        applied;
+
+    /// The moving part of the ratsnest (BOARD_INSPECTION_TOOL::calculateSelectionRatsnest): the
+    /// connected items that move and their own connectivity, moved along with them
+    std::vector<BOARD_ITEM*>           ratsnestItems;
+    std::unique_ptr<CONNECTIVITY_DATA> dynamic;
 };
+
+
+/// The connected items of a moving selection whose ratsnest follows them, as
+/// BOARD_INSPECTION_TOOL::calculateSelectionRatsnest picks them.
+std::vector<BOARD_ITEM*> localRatsnestItems( const std::vector<BOARD_ITEM*>& aSelection )
+{
+    PCBNEW_SETTINGS*         cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+    const bool               showAll = cfg && cfg->m_Display.m_ShowModuleRatsnest;
+    std::vector<BOARD_ITEM*> items;
+    std::deque<BOARD_ITEM*>  queued( aSelection.begin(), aSelection.end() );
+
+    for( size_t i = 0; i < queued.size(); ++i )
+    {
+        BOARD_ITEM* item = queued[i];
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            for( PAD* pad : static_cast<FOOTPRINT*>( item )->Pads() )
+            {
+                if( pad->GetLocalRatsnestVisible() || showAll )
+                    items.push_back( pad );
+            }
+        }
+        else if( item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
+        {
+            item->RunOnChildren(
+                    [&]( BOARD_ITEM* aChild )
+                    {
+                        queued.push_back( aChild );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
+        else if( BOARD_CONNECTED_ITEM* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+        {
+            if( connected->GetLocalRatsnestVisible() || showAll )
+                items.push_back( connected );
+        }
+    }
+
+    return items;
+}
+
+
+/// The nets a drag highlights: those of the moving connected items
+std::set<int> dragNets( const std::vector<BOARD_ITEM*>& aRatsnestItems )
+{
+    std::set<int> nets;
+
+    for( BOARD_ITEM* item : aRatsnestItems )
+    {
+        if( BOARD_CONNECTED_ITEM* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+        {
+            if( connected->GetNetCode() > 0 )
+                nets.insert( connected->GetNetCode() );
+        }
+    }
+
+    return nets;
+}
+
+
+/// The drag is over: the board's ratsnest is whole again (the commit's push clears it too) and the
+/// highlight is what it was before the drag.
+void endDragFeedback( int aBoard, DRAG& aDrag )
+{
+    if( aDrag.dynamic )
+    {
+        if( BOARD* board = KICADWEB::GetBoard( aBoard ) )
+            board->GetConnectivity()->ClearLocalRatsnest();
+
+        aDrag.dynamic.reset();
+    }
+
+    KICADWEB::ViewerMoveHighlight( aBoard, nullptr );
+}
 
 std::map<int, DRAG> g_drags;
 
@@ -1003,6 +1086,22 @@ std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
             drag.commit->Modify( target );
     }
 
+    // As pcbnew's move tool: the ratsnest of what moves is drawn from where it is now, its nets
+    // highlighted (as the router highlights the net it routes)
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = board->GetConnectivity();
+    drag.ratsnestItems = localRatsnestItems( drag.items );
+
+    if( !drag.ratsnestItems.empty() )
+    {
+        drag.dynamic = std::make_unique<CONNECTIVITY_DATA>( connectivity, drag.ratsnestItems, true );
+        connectivity->BlockRatsnestItems( drag.ratsnestItems );
+        connectivity->ComputeLocalRatsnest( drag.ratsnestItems, drag.dynamic.get() );
+        ViewerLocalRatsnestChanged( aBoard );
+    }
+
+    std::set<int> nets = dragNets( drag.ratsnestItems );
+    ViewerMoveHighlight( aBoard, &nets );
+
     g_drags[aBoard] = std::move( drag );
     return "{\"ok\":true}";
 }
@@ -1033,6 +1132,14 @@ void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
     }
 
     drag.applied = target;
+
+    if( drag.dynamic )
+    {
+        BOARD* board = GetBoard( aBoard );
+        drag.dynamic->Move( delta );
+        board->GetConnectivity()->ComputeLocalRatsnest( drag.ratsnestItems, drag.dynamic.get() );
+        ViewerLocalRatsnestChanged( aBoard );
+    }
 }
 
 
@@ -1045,10 +1152,12 @@ std::string KICADWEB::EditDragEnd( int aBoard )
 
     DRAG drag = std::move( it->second );
     g_drags.erase( it );
+    endDragFeedback( aBoard, drag );
 
     if( drag.applied == VECTOR2I( 0, 0 ) )
     {
         drag.commit->Revert();
+        ViewerAfterCommit( aBoard );
         return opsJson( json::array() );
     }
 
@@ -1063,6 +1172,7 @@ void KICADWEB::EditDragCancel( int aBoard )
     if( it == g_drags.end() )
         return;
 
+    endDragFeedback( aBoard, it->second );
     it->second.commit->Revert();
     g_drags.erase( it );
     ViewerAfterCommit( aBoard );
@@ -1404,6 +1514,21 @@ std::string KICADWEB::FidelityReport( int aBoard, int aMaxExamples )
     out["differences"] = sigs;
     out["examples"] = examples;
     return out.dump();
+}
+
+
+std::string KICADWEB::ListLocalRatsnest( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   lines = json::array();
+
+    if( !board )
+        return lines.dump();
+
+    for( const RN_DYNAMIC_LINE& l : board->GetConnectivity()->GetLocalRatsnest() )
+        lines.push_back( { { "net", l.netCode }, { "a", { l.a.x, l.a.y } }, { "b", { l.b.x, l.b.y } } } );
+
+    return lines.dump();
 }
 
 

@@ -71,6 +71,7 @@ interface KiCadCore {
   viewerPreviewLayer(viewer: number, layer: number): void;
   viewerHitTest(viewer: number, x: number, y: number): string;
   viewerHighlightNet(viewer: number, net: number): void;
+  viewerHighlight(viewer: number): string;
   viewerConfigure(viewer: number, json: string): void;
   saveBoard(board: number): Uint8Array;
   collabSave(board: number): Uint8Array;
@@ -86,6 +87,7 @@ interface KiCadCore {
   editSetProps(board: number, kiid: string, valuesJson: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
+  listLocalRatsnest(board: number): string;
   viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
   viewerSetActiveLayer(viewer: number, layer: number): void;
   routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
@@ -511,6 +513,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.board.v1.Ratsnest"({ limit }) {
     return { edges: JSON.parse(need().listRatsnest(needBoard(), limit ?? 0)) };
+  },
+
+  "kicadweb.board.v1.MoveFeedback"() {
+    const c = need();
+    return {
+      lines: JSON.parse(c.listLocalRatsnest(needBoard())),
+      highlight: JSON.parse(c.viewerHighlight(needViewer())),
+    };
   },
 
   "kicadweb.viewer.v1.SetGrid"({ size, origin, snap, visible }) {

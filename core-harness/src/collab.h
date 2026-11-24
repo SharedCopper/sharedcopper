@@ -61,6 +61,10 @@ std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 /// "a":[x,y],"aItem","aTop","aType","aLayer","b":[x,y],"bItem",...,"length"}] (nm, KIIDs).
 std::string ListRatsnest( int aBoard, int aLimit );
 
+/// The ratsnest of what is being dragged (CONNECTIVITY_DATA::GetLocalRatsnest; empty when nothing
+/// moves): [{"net","a":[x,y],"b":[x,y]}] (nm; net 0 for lines within the moving items).
+std::string ListLocalRatsnest( int aBoard );
+
 /// Protobuf round-trip fidelity: for every top-level item, KiCad's s-expression of the item vs of
 /// Deserialize(Serialize(item)). JSON summary with per-type counts and the first differences.
 std::string FidelityReport( int aBoard, int aMaxExamples );

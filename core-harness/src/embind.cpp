@@ -34,7 +34,7 @@
  *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
  *   viewerPreviewLayer(v, layer | -1) (a hidden layer drawn faintly)
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
- *   viewerHighlightNet(v, net); viewerConfigure(v, json)
+ *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -42,6 +42,7 @@
  *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm), editDragEnd(h) -> ops, editDragCancel(h)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
  *   itemInfo(h, kiid) -> JSON|"null"; listItems(h, class, limit) -> JSON
+ *   listRatsnest(h, limit), listLocalRatsnest(h) (the lines of what is being dragged) -> JSON
  *   fidelityReport(h, maxExamples) -> JSON
  *
  * Grid and active layer (viewer.h): viewerSetGrid(v, sx, sy, ox, oy, snap, visible), viewerGrid(v),
@@ -365,6 +366,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerPreviewLayer", &KICADWEB::ViewerPreviewLayer );
     emscripten::function( "viewerHitTest", &KICADWEB::ViewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
+    emscripten::function( "viewerHighlight", &KICADWEB::ViewerHighlight );
     emscripten::function( "viewerConfigure", &KICADWEB::ViewerConfigure );
 
     emscripten::function( "collabApply", &KICADWEB::CollabApply );
@@ -380,6 +382,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "fidelityReport", &KICADWEB::FidelityReport );
     emscripten::function( "listItems", &KICADWEB::ListItems );
     emscripten::function( "listRatsnest", &KICADWEB::ListRatsnest );
+    emscripten::function( "listLocalRatsnest", &KICADWEB::ListLocalRatsnest );
 
     emscripten::function( "viewerSetGrid", &KICADWEB::ViewerSetGrid );
     emscripten::function( "viewerGrid", &KICADWEB::ViewerGrid );

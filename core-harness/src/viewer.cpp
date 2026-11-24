@@ -45,6 +45,8 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <vector>
 
 using namespace KIGFX;
@@ -350,6 +352,15 @@ struct VIEWER
     /// (ViewerPreviewLayer). The board's visibility, which the selection tool reads, stays as it is.
     int                                 previewLayer = -1;
     std::map<int, COLOR4D>              previewColours; ///< the colours the preview faded
+
+    /// The net highlight from before a part drag highlighted the part's nets (ViewerMoveHighlight)
+    struct HIGHLIGHT
+    {
+        bool          enabled = false;
+        std::set<int> nets;
+    };
+
+    std::optional<HIGHLIGHT>            moveHighlight;
 
     ~VIEWER()
     {
@@ -1255,6 +1266,24 @@ void KICADWEB::ViewerHighlightNet( int aViewer, int aNetCode )
 }
 
 
+std::string KICADWEB::ViewerHighlight( int aViewer )
+{
+    VIEWER*        v = viewer( aViewer );
+    nlohmann::json j = { { "enabled", false }, { "nets", nlohmann::json::array() } };
+
+    if( !v )
+        return j.dump();
+
+    KIGFX::RENDER_SETTINGS* rs = v->painter->GetSettings();
+    j["enabled"] = rs->IsHighlightEnabled();
+
+    for( int net : rs->GetHighlightNetCodes() )
+        j["nets"].push_back( net );
+
+    return j.dump();
+}
+
+
 void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
 {
     VIEWER* v = viewer( aViewer );
@@ -1384,6 +1413,55 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
 
     // Items replaced by a commit (a footprint is replaced as a whole) are selected again
     SelectionAfterCommit( aBoardHandle );
+}
+
+
+void KICADWEB::ViewerLocalRatsnestChanged( int aBoardHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        // The moving lines; ViewerRender re-caches the board's lines when a move starts or ends
+        if( v->localRatsnest )
+            v->view->Update( v->localRatsnest.get() );
+        else if( v->ratsnest )
+            v->view->Update( v->ratsnest.get() );
+    }
+}
+
+
+void KICADWEB::ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        KIGFX::RENDER_SETTINGS* rs = v->painter->GetSettings();
+
+        if( aNets && !aNets->empty() )
+        {
+            if( !v->moveHighlight )
+                v->moveHighlight = VIEWER::HIGHLIGHT{ rs->IsHighlightEnabled(), rs->GetHighlightNetCodes() };
+
+            std::set<int> nets = *aNets;
+            rs->SetHighlight( nets, true );
+        }
+        else if( !aNets && v->moveHighlight )
+        {
+            rs->SetHighlight( v->moveHighlight->nets, v->moveHighlight->enabled );
+            v->moveHighlight.reset();
+        }
+        else
+        {
+            continue;
+        }
+
+        v->view->UpdateAllLayersColor();
+        v->view->MarkDirty();
+    }
 }
 
 

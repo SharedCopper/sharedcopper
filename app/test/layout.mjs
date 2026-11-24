@@ -21,6 +21,8 @@
 //   - Alice updates a board footprint from its library (properties panel)
 // Basics:
 //   - grid: a 0.5 mm grid, a footprint dragged with the mouse lands on it
+//   - while a footprint with unrouted pads is dragged, its ratsnest follows it and its nets are
+//     highlighted; after the drop both are back to normal
 //   - R rotates, F flips the selected footprint; a box drag selects; Ctrl+C / Ctrl+V pastes a copy
 //     at the pointer; a track's width set in the track panel; Ctrl+Z undoes the paste
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
@@ -557,6 +559,60 @@ try {
     const dx = after.x - before.x, dy = after.y - before.y;
     step({ name: "B1 grid 0.5 mm: Alice drags a footprint; it moves by multiples of 0.5 mm", ok: dx % 500000 === 0 && dy % 500000 === 0 && (dx || dy),
       dx, dy, ...(await converged("B1")) });
+  }
+
+  // ---- B1r: dragging a footprint with unrouted pads: its ratsnest follows it, its nets highlighted
+  {
+    await A.page.keyboard.press("Escape");
+    const unlocked = new Set((await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked).map((f) => f.kiid));
+    const edge = (await ratsnest(A)).find((e) => e.aType === "PAD" && e.net > 0 && unlocked.has(e.aTop) && e.aTop !== e.bTop);
+    if (!edge) {
+      step({ name: "B1r dragging a footprint: ratsnest follows, nets highlighted", ok: false, note: "no unrouted pad on an unlocked footprint" });
+    } else {
+      const fp = edge.aTop;
+      const before = await ev(A, (k) => window.kicadweb.collab.info(k), fp);
+      await zoomTo(A, before.x, before.y, 15);
+      const grab = await ev(A, async (k) => {
+        const api = window.kicadweb.collab;
+        const i = await api.info(k);
+        const st = document.getElementById("stage").getBoundingClientRect();
+        const cands = [[i.x, i.y]];
+        for (let gy = 1; gy < 8; gy++) for (let gx = 1; gx < 8; gx++) cands.push([i.bbox[0] + (i.bbox[2] * gx) / 8, i.bbox[1] + (i.bbox[3] * gy) / 8]);
+        for (const [x, y] of cands) {
+          const p = api.toClient(x, y);
+          if (p.x < st.left + 5 || p.y < st.top + 5 || p.x > st.right - 5 || p.y > st.bottom - 5) continue;
+          const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
+          if (h && h.top === k) return p;
+        }
+        return null;
+      }, fp);
+      const idle = await ev(A, () => window.kicadweb.collab.moveFeedback());
+      await A.page.mouse.click(grab.x, grab.y);
+      await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0, null, 5000);
+      await A.page.mouse.move(grab.x, grab.y);
+      await A.page.mouse.down();
+      for (let i = 1; i <= 5; i++) await A.page.mouse.move(grab.x + i * 8, grab.y + i * 6);
+      await waitIn(A, () => window.kicadweb.collab.moveFeedback().then((f) => f.lines.length > 0), null, 5000).catch(() => {});
+      const mid1 = await ev(A, () => window.kicadweb.collab.moveFeedback());
+      for (let i = 6; i <= 10; i++) await A.page.mouse.move(grab.x + i * 8, grab.y + i * 6);
+      const key = (f) => JSON.stringify(f.lines.filter((l) => l.net === edge.net));
+      await waitIn(A, (k) => window.kicadweb.collab.moveFeedback().then((f) => JSON.stringify(f.lines.filter((l) => l.net === k.net)) !== k.was),
+        { net: edge.net, was: key(mid1) }, 5000).catch(() => {});
+      const mid2 = await ev(A, () => window.kicadweb.collab.moveFeedback());
+      await shot(A, "b1r-dragging");
+      await A.page.mouse.up();
+      await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x !== x), [fp, before.x]);
+      await waitIn(A, () => window.kicadweb.collab.moveFeedback().then((f) => f.lines.length === 0), null, 5000).catch(() => {});
+      const done = await ev(A, () => window.kicadweb.collab.moveFeedback());
+      const onNet = (f) => f.lines.some((l) => l.net === edge.net);
+      const same = (h, g) => h.enabled === g.enabled && JSON.stringify(h.nets) === JSON.stringify(g.nets);
+      step({ name: "B1r dragging a footprint: its ratsnest follows it, its nets are highlighted; both end on the drop",
+        ok: idle.lines.length === 0 && onNet(mid1) && onNet(mid2) && key(mid1) !== key(mid2)
+          && mid1.highlight.enabled && mid1.highlight.nets.includes(edge.net)
+          && done.lines.length === 0 && same(done.highlight, idle.highlight),
+        footprint: fp, net: edge.netName, lines: [mid1.lines.length, mid2.lines.length], highlight: [idle.highlight, mid1.highlight, done.highlight],
+        ...(await converged("B1r")) });
+    }
   }
 
   // ---- B2: R rotates, F flips the selected footprint (KiCad's keys)

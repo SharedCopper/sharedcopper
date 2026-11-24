@@ -979,6 +979,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     inspector,
     exchangeDialog,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
+    moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),
     zoneTool,
     zoneEditor,
     fplib,

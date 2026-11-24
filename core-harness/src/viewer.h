@@ -12,6 +12,7 @@
 #define KICADWEB_VIEWER_H
 
 #include <cstdint>
+#include <set>
 #include <string>
 
 namespace KICADWEB
@@ -94,6 +95,9 @@ std::string ViewerHitTest( int aViewer, double aSx, double aSy );
 /// Highlight one net (net code > 0) or clear the highlight (<= 0), as pcbnew's highlight tool does.
 void ViewerHighlightNet( int aViewer, int aNetCode );
 
+/// The net highlight as drawn: {"enabled": bool, "nets": [net codes]}.
+std::string ViewerHighlight( int aViewer );
+
 /// Options as JSON, every key optional:
 ///   "isolateLayer": <board layer id>  show only that layer's own geometry (copper: tracks, pads,
 ///                    vias and zones on it; no holes, net names, drawing sheet or ratsnest), for
@@ -109,6 +113,15 @@ void ViewerConfigure( int aViewer, const std::string& aJson );
 /// replaced items again (commits move items in the view themselves, through the session's tool
 /// manager).
 void ViewerAfterCommit( int aBoardHandle );
+
+/// The board's local ratsnest (the lines of items being moved, CONNECTIVITY_DATA::GetLocalRatsnest)
+/// changed: redraw it on every viewer of the board.
+void ViewerLocalRatsnestChanged( int aBoardHandle );
+
+/// A part drag highlights the nets of its pads (@a aNets; empty: nothing to highlight) on every
+/// viewer of the board, as the router highlights the net it routes; null when the drag ends puts
+/// back the highlight from before it.
+void ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets );
 
 /// Grid (KiCad's GAL grid: what snapping and the router align to), nm: size, origin, whether
 /// positions snap to it, whether it is drawn.

@@ -404,6 +404,13 @@ export interface RatsnestEdge {
   length: number;
 }
 
+/** A line of the ratsnest of what is being dragged, nm (net 0: within the moving items). */
+export interface LocalRatsnestLine {
+  net: number;
+  a: [number, number];
+  b: [number, number];
+}
+
 export interface GridSettings {
   size: [number, number];
   origin: [number, number];
@@ -711,6 +718,11 @@ export interface Requests {
   "kicadweb.select.v1.Candidates": [{ x: number; y: number }, { items: HitItem[] }];
 
   "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
+  /** What a drag shows: the moving ratsnest and the net highlight (tests). */
+  "kicadweb.board.v1.MoveFeedback": [
+    Record<string, never>,
+    { lines: LocalRatsnestLine[]; highlight: { enabled: boolean; nets: number[] } },
+  ];
   "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
   "kicadweb.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];
 
