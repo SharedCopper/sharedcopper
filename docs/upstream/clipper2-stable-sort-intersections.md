@@ -1,10 +1,14 @@
-# Draft: Clipper2 issue (NOT POSTED; needs Cameron's approval)
+# Draft: Clipper2 issue (NOT POSTED: already fixed upstream)
 
-**Target:** https://github.com/AngusJohnson/Clipper2/issues/new
-**Checked 2026-11-23** (main `4be4655`): `CPP/Clipper2Lib/src/clipper.engine.cpp:2445` still uses
-`std::sort(intersect_nodes_…)`; no duplicate in issues or PRs (searched stable_sort, std::sort,
-IntersectListSort, ProcessIntersectList, libc++, emscripten, deterministic). Open PRs #1115 and #1116
-touch nearby code but not this sort.
+**Status 2026-11-23:** not posted. `AngusJohnson/Clipper2` is archived (read-only); development
+moved to https://github.com/PolyClipping/Clipper2, maintained by Seth Hillbrand. That repo already
+fixed this in [f774daf](https://github.com/PolyClipping/Clipper2/commit/f774daf12) (2026-11-09,
+"Round intersection points and sort them stably"): `ProcessIntersectList()` now uses
+`std::stable_sort`, for the same reason (MSVC, GCC and Clang disagreed on ties). Nothing to file.
+Patch 0020 can be dropped once KiCad vendors a Clipper2 that includes f774daf.
+
+**Original check 2026-11-21/23** (old repo, main `4be4655`): `clipper.engine.cpp:2445` still used
+`std::sort(intersect_nodes_…)`; no duplicate in either repo's issues or PRs.
 **Our patch:** `patches/kicad/0020-clipper2-process-coincident-intersections-in-a-defin.patch`
 
 ---

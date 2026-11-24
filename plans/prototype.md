@@ -864,8 +864,9 @@ Errors hit and what fixed them (in order):
   the same point compare equal and their order is unspecified: libc++ (wasm) and libstdc++
   (native) differ, and the processing order changes the output (an extra/missing vertex).
   Patch 0020: `std::stable_sort` (Clipper2 already did this for `minima_list_`, its #594).
-  After it, native and wasm fills are byte-identical on all 10 boards. Upstreamable to Clipper2
-  (and KiCad's vendored copy).
+  After it, native and wasm fills are byte-identical on all 10 boards. Already fixed upstream:
+  Clipper2 moved to PolyClipping/Clipper2 (old repo archived), which made the same change in
+  f774daf (2026-11-09); no issue filed. Drop patch 0020 once KiCad vendors a Clipper2 with it.
 - Ruled out first, with evidence: **libm** (Emscripten's musl math, built natively in an Alpine
   image, LD_PRELOADed for all 14 transcendental imports, bindings verified with LD_DEBUG: no
   change); **allocator/addresses** (glibc tunables: no change); **compiler** (native build with
