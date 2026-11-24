@@ -1,9 +1,9 @@
-# Parity: schematic, the rest of pcbnew, libraries, then a cloud backend
+# Parity: schematic, the rest of pcbnew, libraries, then a cloud part database
 
 ## Goal
 
 User, 2026-11-24: "Keep going. Get to general feature parity. Eventually I think we'll have a full
-cloud backend". SharedCopper should do what KiCad's schematic and PCB editors do, collaboratively,
+cloud backend", corrected right after to "*part database": a full cloud part database. SharedCopper should do what KiCad's schematic and PCB editors do, collaboratively,
 on KiCad's own code (same approach as M2–M6: GUI-free parts of KiCad in the WASM core, the UI in
 TypeScript, every edit a collaboration op). The PCB-side history and build notes are in
 `plans/prototype.md` (M0–M6); this plan continues its numbering.
@@ -19,8 +19,8 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
 
 - PCB first, schematic second: confirmed by the user 2026-11-24 ("Yes. Keep going").
 - Order (Claude, 2026-11-24): schematic core → schematic viewer + projects → schematic editing →
-  schematic ↔ PCB sync → the rest of pcbnew → library editors → 3D. The cloud backend is a separate
-  track that starts once projects exist (M8), because accounts and storage are per project.
+  schematic ↔ PCB sync → the rest of pcbnew → library editors → 3D. The cloud part database is a
+  separate track that starts once the symbol chooser exists (M9).
 - Same approach as the PCB: KiCad's own engine code in the core (eeschema's `SCHEMATIC`, `SCH_IO`
   KiCad s-expression plugin, `CONNECTION_GRAPH`, `ERC_TESTER`, netlist exporters, `SCH_PAINTER`),
   frameless splits of GUI tools as KiCad patches, collaboration ops as the IPC API's protobuf
@@ -67,10 +67,14 @@ Setup (layers, design rules, net classes, custom rules), DRC panel, teardrops, f
 Symbol editor and footprint editor on the same tools, project libraries stored with the project.
 
 ### M13: 3D viewer
-### Cloud backend track (after M8)
-Accounts and auth, project storage (git-backed per the report), server-side per-user view state
-(replaces `BrowserViewStateStore`), remote compute workers (report §3.4b), multi-tenant hosting.
-Needs the user's choices (auth provider, hostnames, where it runs) before any infra work.
+### Cloud part database track (after M9, when the symbol chooser exists)
+A shared parts store: each part = symbol + footprint + fields (MPN, manufacturer, datasheet,
+supplier numbers, value/rating parameters), searchable from the symbol and footprint choosers.
+Recommendation: serve it over KiCad's own HTTP library protocol (`.kicad_httplib`, KiCad 8+), so
+desktop KiCad can use the same database, with the parts store behind an interface and one real
+backend (a SQL database in the SharedCopper server). Later: accounts, project storage, server-side
+per-user view state (replaces `BrowserViewStateStore`), remote compute workers (report §3.4b).
+Needs the user's choices (where it's hosted, who can edit, seed data source) before infra work.
 
 ## Findings / gotchas
 
