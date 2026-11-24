@@ -36,6 +36,8 @@ export interface BoardMeta {
   generatorVersion: string | null;
   hasPro: boolean;
   bytes: number;
+  /** The project this board belongs to (projects.ts), if it came with one. */
+  project?: string;
 }
 
 export interface StoreOptions {
@@ -113,7 +115,14 @@ export class BoardStore {
   }
 
   /** Add a board: check that the core loads it, store it and its seq-0 base. Returns its meta. */
-  create(input: { pcb: Uint8Array; pro: Uint8Array | null; fileName: string; title?: string; uploadedBy?: string }): BoardMeta {
+  create(input: {
+    pcb: Uint8Array;
+    pro: Uint8Array | null;
+    fileName: string;
+    title?: string;
+    uploadedBy?: string;
+    project?: string;
+  }): BoardMeta {
     const header = fileVersionOf(input.pcb);
     if (!header) throw new Error("not a KiCad board file (no (kicad_pcb ...) header)");
     let name = input.fileName.replace(/^.*[\\/]/, "").replace(/\.kicad_pcb$/i, "");
@@ -138,6 +147,7 @@ export class BoardStore {
       generatorVersion: header.generatorVersion,
       hasPro: !!input.pro,
       bytes: input.pcb.length,
+      project: input.project,
     };
     writeAtomic(join(d, "meta.json"), JSON.stringify(meta, null, 2));
     this.log(`board ${id} created: ${name} (${input.pcb.length} bytes, version ${header.fileVersion})`);

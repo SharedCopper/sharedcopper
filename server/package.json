@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "ws": "8.18.3"
   },
   "devDependencies": {

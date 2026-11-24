@@ -31,6 +31,11 @@ export interface KiCadCore {
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
   /** KiCad's "Export for Older KiCad Version": {report (ExportReport JSON), data (file or null)}. */
   exportOlder(board: number, optsJson: string): { report: string; data: Uint8Array | null };
+  /** Load a schematic hierarchy from its files (relative path -> bytes); throws KiCad's error. */
+  schLoad(files: Record<string, Uint8Array>, root: string): number;
+  /** The sheets in hierarchy order (projects.ts SheetInfo[] as JSON). */
+  schSheets(sch: number): string;
+  schFree(sch: number): void;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

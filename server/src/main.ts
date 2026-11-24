@@ -26,7 +26,12 @@
 // HTTP: GET /healthz; GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?);
 // GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N].
-// Pages: / (board list), /b/<id> (the editor), /view (local viewer).
+// Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
+// list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
+// GET /api/projects/<id>/files/<path> (a file as uploaded);
+// GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document).
+// Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
+// /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -39,6 +44,8 @@ import type { ClientMessage, Peer } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
 import { DocSession } from "./session.ts";
+import { unzipSync } from "fflate";
+import { ProjectStore } from "./projects.ts";
 import { BoardStore } from "./store.ts";
 
 const { values } = parseArgs({
@@ -93,6 +100,7 @@ jobs.warm();
 const store = cfg.dataDir
   ? new BoardStore({ dataDir: resolve(cfg.dataDir), core, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
   : null;
+const projects = store ? new ProjectStore(resolve(cfg.dataDir!), core, store) : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -136,6 +144,8 @@ const types: Record<string, string> = {
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
   ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
 };
+
+const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Loopback names always pass the Host check (health checks, local tests). */
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -200,16 +210,20 @@ function attachment(res: ServerResponse, name: string, data: Uint8Array, headers
   res.end(data);
 }
 
-async function readUpload(req: IncomingMessage) {
+async function readForm(req: IncomingMessage) {
   const length = Number(req.headers["content-length"] ?? 0);
-  if (length > cfg.maxUploadBytes) throw Object.assign(new Error(`upload larger than ${cfg.maxUploadBytes >> 20} MB`), { status: 413 });
+  if (length > cfg.maxUploadBytes) throw bad(413, `upload larger than ${cfg.maxUploadBytes >> 20} MB`);
   const request = new Request("http://upload/", {
     method: "POST",
     headers: { "content-type": String(req.headers["content-type"] ?? "") },
     body: Readable.toWeb(req) as ReadableStream,
     duplex: "half",
   } as RequestInit);
-  const form = await request.formData();
+  return request.formData();
+}
+
+async function readUpload(req: IncomingMessage) {
+  const form = await readForm(req);
   const pcb = form.get("pcb");
   if (!(pcb instanceof File)) throw Object.assign(new Error("missing the pcb file field"), { status: 400 });
   if (pcb.size > cfg.maxUploadBytes) throw Object.assign(new Error("upload too large"), { status: 413 });
@@ -258,20 +272,130 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
 
   if (what === "download" || what === "save") {
     const at = query.get("seq");
-    let saved: { seq: number; data: Uint8Array };
-    try {
-      saved = doc.save(at === null ? undefined : Number(at));
-    } catch (e) {
-      return json(res, 400, { error: String(e) });
-    }
     const format = what === "save" ? "native" : (query.get("format") ?? "kicad10");
-    const headers = { "X-SharedCopper-Seq": String(saved.seq), "X-KiCadWeb-Seq": String(saved.seq) };
-    if (format === "native") return attachment(res, `${doc.name}.kicad_pcb`, saved.data, headers);
-    if (format !== "kicad10" && format !== "kicad9") return json(res, 400, { error: `unknown format ${format}` });
-    const target = format === "kicad10" ? "10.0" : "9.0";
-    const r = await jobs.exportOlder({ pcb: saved.data, pro: doc.pro, stem: doc.name, target, force: query.get("force") === "1" });
-    if (!r.report.ok || !r.data) return json(res, 409, { error: r.report.error ?? "export refused", report: r.report });
-    return attachment(res, `${doc.name}.kicad_pcb`, r.data, { ...headers, "X-SharedCopper-Format": `KiCad ${target} (${r.report.boardVersion})` });
+    const r = await boardFile(doc, format, query.get("force") === "1", at === null ? undefined : Number(at));
+    if (!r.ok) return json(res, r.status, r.body);
+    return attachment(res, `${doc.name}.kicad_pcb`, r.data, r.headers);
+  }
+  return json(res, 404, { error: "unknown endpoint" });
+}
+
+/**
+ * A board document's file at a seq (default: now), in KiCad's format ("native") or exported for an
+ * older KiCad ("kicad10", "kicad9": KiCad's Export for Older KiCad Version, refused when it would
+ * lose something unless @a force).
+ */
+type BoardFile =
+  | { ok: true; data: Uint8Array; headers: Record<string, string> }
+  | { ok: false; status: number; body: { error: string; report?: unknown } };
+
+async function boardFile(doc: DocSession, format: string, force: boolean, seq?: number): Promise<BoardFile> {
+  let saved: { seq: number; data: Uint8Array };
+  try {
+    saved = seq === undefined ? doc.save() : doc.save(seq);
+  } catch (e) {
+    return { ok: false, status: 400, body: { error: String(e) } };
+  }
+  const headers: Record<string, string> = { "X-SharedCopper-Seq": String(saved.seq), "X-KiCadWeb-Seq": String(saved.seq) };
+  if (format === "native") return { ok: true, data: saved.data, headers };
+  if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
+  const target = format === "kicad10" ? "10.0" : "9.0";
+  const r = await jobs.exportOlder({ pcb: saved.data, pro: doc.pro, stem: doc.name, target, force });
+  if (!r.report.ok || !r.data) return { ok: false, status: 409, body: { error: r.report.error ?? "export refused", report: r.report } };
+  return { ok: true, data: r.data, headers: { ...headers, "X-SharedCopper-Format": `KiCad ${target} (${r.report.boardVersion})` } };
+}
+
+/** A project upload: a zip, or a dropped folder's files with their paths. */
+async function readProjectUpload(req: IncomingMessage) {
+  const form = await readForm(req);
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
+  const files = new Map<string, Uint8Array>();
+  const zip = form.get("zip");
+  if (zip instanceof File) {
+    let entries: Record<string, Uint8Array>;
+    try {
+      entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
+        // Directories and whatever KiCad would not open stay compressed
+        filter: (f) => !f.name.endsWith("/") && f.originalSize <= cfg.maxUploadBytes,
+      });
+    } catch (e) {
+      throw bad(400, `not a readable zip file: ${(e as Error).message ?? e}`);
+    }
+    let total = 0;
+    for (const [name, data] of Object.entries(entries)) {
+      total += data.length;
+      if (total > cfg.maxUploadBytes) throw bad(413, `the unpacked project is larger than ${cfg.maxUploadBytes >> 20} MB`);
+      files.set(name, data);
+    }
+  } else {
+    const list = form.getAll("files").filter((f) => typeof f !== "string") as Blob[];
+    let paths: unknown = null;
+    try {
+      paths = JSON.parse(text("paths") ?? "null");
+    } catch {
+      // checked below
+    }
+    if (!Array.isArray(paths) || paths.length !== list.length || paths.some((p) => typeof p !== "string"))
+      throw bad(400, "send a zip, or files with a paths field listing each one's path");
+    for (let i = 0; i < list.length; i++) files.set(paths[i] as string, new Uint8Array(await list[i].arrayBuffer()));
+  }
+  if (!files.size) throw bad(400, "the upload has no files");
+  return { files, title: text("title"), uploadedBy: text("by") };
+}
+
+async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
+  if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
+  if (parts.length === 2) {
+    if (req.method === "GET") return json(res, 200, projects.list());
+    if (req.method === "POST") {
+      const upload = await readProjectUpload(req);
+      try {
+        const meta = projects.create(upload);
+        return json(res, 201, { ...meta, url: `/p/${meta.id}` });
+      } catch (e) {
+        return json(res, 400, { error: String((e as Error).message ?? e) });
+      }
+    }
+    return json(res, 405, { error: "method not allowed" });
+  }
+
+  const id = parts[2] ?? "";
+  if (!projects.has(id)) return json(res, 404, { error: "no such project" });
+  const meta = projects.meta(id);
+  const what = parts[3] ?? "";
+
+  if (what === "") {
+    const doc = meta.board ? session(meta.board) : null;
+    return json(res, 200, { ...meta, seq: doc?.seq ?? null, clients: doc?.info().clients ?? [] });
+  }
+
+  if (what === "files") {
+    const data = projects.file(id, parts.slice(4).join("/"));
+    if (!data) return json(res, 404, { error: "no such file in the project" });
+    res.writeHead(200, {
+      ...isolation,
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(data.length),
+      "Cache-Control": "no-cache",
+    });
+    return res.end(data);
+  }
+
+  if (what === "download") {
+    let board: Uint8Array | null = null;
+    const headers: Record<string, string> = {};
+    if (meta.board) {
+      const doc = session(meta.board);
+      if (!doc) return json(res, 500, { error: "the project's board is missing" });
+      const r = await boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
+      if (!r.ok) return json(res, r.status, r.body);
+      board = r.data;
+      Object.assign(headers, r.headers);
+    }
+    return attachment(res, `${meta.name}.zip`, projects.zip(id, board), headers);
   }
   return json(res, 404, { error: "unknown endpoint" });
 }
@@ -288,9 +412,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       revision: cfg.revision,
       uptimeS: Math.round((Date.now() - started) / 1000),
       boards: store ? store.list().length : fileDocs.size,
+      projects: projects ? projects.list().length : 0,
     });
   }
   if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
+
+  if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
 
   // The M2 endpoints (/api/doc/<id>/save|info) are the same as /api/boards/<id>/...
   if (parts[0] === "api" && (parts[1] === "boards" || parts[1] === "doc" || parts[1] === "docs")) {
@@ -309,12 +436,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
   }
   if (appDir) {
-    // Pages: the board list at /, the editor at /b/<id> (and /?doc=), the local viewer at /view
+    // Pages: the board and project list at /, the editor at /b/<id> (and /?doc=), a project at
+    // /p/<id>, the local viewer at /view
     if (parts.length === 0) {
       const page = store && !url.searchParams.has("doc") && !url.searchParams.has("board") ? "boards.html" : "index.html";
       if (sendFile(req, res, appDir, page)) return;
     }
-    if ((parts[0] === "b" && parts.length === 2) || (parts[0] === "view" && parts.length === 1))
+    if (((parts[0] === "b" || parts[0] === "p") && parts.length === 2) || (parts[0] === "view" && parts.length === 1))
       if (sendFile(req, res, appDir, "index.html")) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"))) return;
