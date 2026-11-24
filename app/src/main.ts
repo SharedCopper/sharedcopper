@@ -104,14 +104,25 @@ function showRenderer(info: RendererInfo) {
   }
 }
 
+/** The live session remembers the renderer per board too (its view state). */
+let onRendererChosen: ((r: Renderer) => void) | null = null;
+
+/** Draw with @a r (the settings' choice, or a board's remembered one). */
+function useRenderer(r: Renderer) {
+  wantedRenderer = r;
+  rendererSelect.value = r;
+  if (view && view.rendererInfo.renderer !== r) void view.setRenderer(r).catch((err) => status(`Renderer switch failed: ${err}`));
+}
+
 rendererSelect.addEventListener("change", () => {
-  wantedRenderer = rendererSelect.value === "webgpu" ? "webgpu" : "cairo";
+  const r = rendererSelect.value === "webgpu" ? "webgpu" : "cairo";
   try {
-    localStorage.setItem(RENDERER_KEY, wantedRenderer);
+    localStorage.setItem(RENDERER_KEY, r);
   } catch {
     // storage blocked
   }
-  if (view) void view.setRenderer(wantedRenderer).catch((err) => status(`Renderer switch failed: ${err}`));
+  useRenderer(r);
+  onRendererChosen?.(r);
 });
 
 // ---- Layers list (right dock)
@@ -188,6 +199,7 @@ function renderLayers(layers: LayerInfo[]) {
       box.addEventListener("change", () => {
         if (previewedLayer === l.id) previewedLayer = -1;
         void view?.setLayerVisible(l.id, box.checked);
+        onLayersChanged?.();
       });
       if (l.preview) {
         row.addEventListener("pointerenter", (e) => {
@@ -226,7 +238,31 @@ function applyLayerPreset(mode: "all" | "front" | "back") {
     if (box) box.checked = vis;
     if (l.visible !== vis) void view.setLayerVisible(l.id, vis);
   }
+  onLayersChanged?.();
 }
+
+/** A layer's key in a view state: KiCad's canonical name for board layers, the name for objects. */
+const layerKey = (l: LayerInfo) => (l.kind === "object" ? `object:${l.name}` : (l.canonical ?? l.name));
+
+/** Layer and object visibility by key (what pcbnew's .kicad_prl keeps as visible layers and items). */
+function layerVisibility(): Record<string, boolean> {
+  return Object.fromEntries((view?.layers ?? []).map((l) => [layerKey(l), l.visible]));
+}
+
+/** Show and hide layers and objects as a view state says (layers it does not name stay as they are). */
+async function applyLayerVisibility(saved: Record<string, boolean>) {
+  if (!view) return;
+  for (const l of view.layers) {
+    const want = saved[layerKey(l)];
+    if (want === undefined || want === l.visible) continue;
+    const box = layersEl.querySelector<HTMLInputElement>(`input[data-layer="${l.id}"]`);
+    if (box) box.checked = want;
+    await view.setLayerVisible(l.id, want);
+  }
+}
+
+/** Called after the user shows or hides layers (the live session saves its view state). */
+let onLayersChanged: (() => void) | null = null;
 $("layers-all").addEventListener("click", () => applyLayerPreset("all"));
 $("layers-front").addEventListener("click", () => applyLayerPreset("front"));
 $("layers-back").addEventListener("click", () => applyLayerPreset("back"));
@@ -406,6 +442,11 @@ if (params.get("doc")) {
       setLayerActivator: (fn) => (onActivateLayer = fn),
       layerColor: getLayerColor,
       coords,
+      layerVisibility,
+      applyLayerVisibility,
+      setLayersListener: (fn) => (onLayersChanged = fn),
+      useRenderer,
+      setRendererListener: (fn) => (onRendererChosen = fn),
     },
     params,
   ).catch((err) => status(`Collaboration failed: ${err}`));

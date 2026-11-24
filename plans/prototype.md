@@ -652,10 +652,27 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
      right-click menu directly (pcbnew: "Create from Selection" submenu); the status bar shows r/θ in
      addition to dx/dy/dist (pcbnew: instead of); an array larger than 10,000 items is refused (a typo would
      flood every collaborator); the local origin is per page and not saved (pcbnew's isn't either).
-3. [ ] Per-user, per-board view state, independent of other users: what pcbnew keeps in `.kicad_prl`
+3. [x] Per-user, per-board view state, independent of other users: what pcbnew keeps in `.kicad_prl`
        (visible layers/objects, opacities, high contrast, active layer, selection filter, ratsnest),
        plus renderer and the last viewport. Behind a store interface; backend: browser storage keyed by
        board id (no accounts yet), replaced by a server-side per-user store once auth exists.
+   - [x] `app/src/viewstate.ts`: `ViewStateStore` (load/save by {user, board}), `BrowserViewStateStore`
+         (localStorage `sharedcopper.view.v1.<user>.<board>`, every access in try/catch),
+         `ViewStateController` (patch, save 300 ms later and on pagehide). The server-side per-user store
+         replaces the browser one once there are accounts (noted in the code). Never sent over /collab.
+   - [x] core: `ViewerConfigure` takes pcbnew's display options (`opacity`, `highContrast`
+         normal/dimmed/hidden with `PCB_DRAW_PANEL_GAL::applyHighContrastLayer`'s layer set, `ratsnestMode`)
+   - [x] app: Display dock panel (inactive layers, ratsnest, six opacity sliders: custom `role="slider"`),
+         collapsible panels (Inspector, Routing & Grid, Copper Zones, Layers, Display, Selection Filter);
+         restored at start: layers and objects (by canonical name), display options, active layer,
+         selection filter, renderer, collapsed panels, grid, viewport (centre + zoom), polar display. The
+         old per-board filter key and the global grid key are gone (the view state holds them).
+   - [x] `scripts/viewstate-test.sh` V1–V6 green: back after a reload (page and core), not in another
+         browser, not for another user in the same browser, not on another board id, no ops in the
+         journal, works with storage throwing.
+   - Decisions: the key is the user's name and the board id (no accounts: "per user" = per name in a
+     browser profile); the renderer is also still the browser-wide default for boards without a saved
+     view; the left-drag preference stays per browser (pcbnew: an app setting, not .kicad_prl).
 4. [ ] Tests, deploy to sentinel, tell the user.
 
 Findings (M6):
@@ -685,6 +702,11 @@ Findings (M6):
   0 mm on one board). The conversion now runs before the labels and values change, entries disabled.
 - The local origin's Space and pcbnew's θ: the status bar's θ is atan2(-dy, dx) (Y up, as pcbnew's status
   bar), while the dialogs' polar angle is in board coordinates (Y down, as pcbnew's dialogs).
+- View state: the active layer did not come back after a reload (`differ: ["activeLayer"]`): the router's
+  first state at start patched the live view state (F.Cu) before the saved one was applied, and `saved`
+  was the same object. The page now applies a copy of what was saved.
+- The board's silkscreen layer's canonical name in the viewer is `F.Silkscreen`, not the file's `F.SilkS`
+  (first view state test: `Cannot read properties of undefined (reading 'id')`).
 
 ## Findings / gotchas
 

@@ -119,12 +119,31 @@ export type CameraOp =
   | { op: "zoom"; seq: number; factor: number; x: number; y: number }
   | { op: "fit"; seq: number };
 
+/** pcbnew's object opacities (Appearance panel, kept in the project's .kicad_prl), 0..1. */
+export interface ObjectOpacity {
+  tracks: number;
+  vias: number;
+  pads: number;
+  zones: number;
+  images: number;
+  shapes: number;
+}
+
+/** pcbnew's inactive layers display (high contrast mode). */
+export type HighContrastMode = "normal" | "dimmed" | "hidden";
+
+/** Ratsnest on all layers, or only between items on visible layers. */
+export type RatsnestMode = "all" | "visible";
+
 export interface ViewerOptions {
   isolateLayer?: number;
   background?: string;
   drawingSheet?: boolean;
   ratsnest?: boolean;
   antialias?: "none" | "fast" | "good";
+  opacity?: Partial<ObjectOpacity>;
+  highContrast?: HighContrastMode;
+  ratsnestMode?: RatsnestMode;
 }
 
 /** A top-level item as the properties panel and the tests see it (core ItemInfo). */

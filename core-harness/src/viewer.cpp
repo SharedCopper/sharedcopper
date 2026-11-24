@@ -858,6 +858,9 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 } // namespace
 
 
+static void applyHighContrastLayers( VIEWER& aViewer );
+
+
 int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
 {
     return createViewer( aBoardHandle, aWidth, aHeight, 0 );
@@ -1298,6 +1301,66 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
     if( j.contains( "isolateLayer" ) )
         v->isolated = j["isolateLayer"].get<int>();
 
+    // pcbnew's Appearance panel display options (what PCB_BASE_FRAME::SetDisplayOptions applies and
+    // the project's .kicad_prl keeps): object opacities, inactive layers (high contrast), ratsnest
+    bool recolour = false;
+
+    if( j.contains( "opacity" ) && j["opacity"].is_object() )
+    {
+        const nlohmann::json& o = j["opacity"];
+        PCB_DISPLAY_OPTIONS&  d = v->displayOptions;
+        auto                  clamp01 = []( double x ) { return std::min( 1.0, std::max( 0.0, x ) ); };
+
+        d.m_TrackOpacity = clamp01( o.value( "tracks", d.m_TrackOpacity ) );
+        d.m_ViaOpacity = clamp01( o.value( "vias", d.m_ViaOpacity ) );
+        d.m_PadOpacity = clamp01( o.value( "pads", d.m_PadOpacity ) );
+        d.m_ZoneOpacity = clamp01( o.value( "zones", d.m_ZoneOpacity ) );
+        d.m_ImageOpacity = clamp01( o.value( "images", d.m_ImageOpacity ) );
+        d.m_FilledShapeOpacity = clamp01( o.value( "shapes", d.m_FilledShapeOpacity ) );
+        recolour = true;
+    }
+
+    if( j.contains( "highContrast" ) && j["highContrast"].is_string() )
+    {
+        std::string mode = j["highContrast"].get<std::string>();
+        v->displayOptions.m_ContrastModeDisplay = mode == "dimmed"   ? HIGH_CONTRAST_MODE::DIMMED
+                                                  : mode == "hidden" ? HIGH_CONTRAST_MODE::HIDDEN
+                                                                     : HIGH_CONTRAST_MODE::NORMAL;
+        recolour = true;
+    }
+
+    if( j.contains( "ratsnestMode" ) && j["ratsnestMode"].is_string() )
+    {
+        // RATSNEST_VIEW_ITEM reads it from the app settings, as in pcbnew
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        {
+            cfg->m_Display.m_RatsnestMode = j["ratsnestMode"].get<std::string>() == "visible" ? RATSNEST_MODE::VISIBLE
+                                                                                              : RATSNEST_MODE::ALL;
+        }
+
+        if( v->ratsnest )
+            v->view->Update( v->ratsnest.get() );
+
+        if( v->localRatsnest )
+            v->view->Update( v->localRatsnest.get() );
+    }
+
+    if( recolour )
+    {
+        // A previewed layer's faded opacity is laid over these: take it off and put it back
+        const int preview = v->previewLayer;
+        showPreview( *v, false );
+        static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( v->displayOptions );
+        applyHighContrastLayers( *v );
+
+        if( preview >= 0 )
+            showPreview( *v, true );
+
+        // Colour, opacity and contrast recolour only (PCB_BASE_FRAME::displayOptionsRequireRecache);
+        // hidden inactive layers also change what is visible
+        v->view->UpdateAllLayersColorAndVisibility();
+    }
+
     applyVisibility( *v );
 }
 
@@ -1357,6 +1420,46 @@ std::string KICADWEB::ViewerGrid( int aViewer )
 }
 
 
+/// PCB_DRAW_PANEL_GAL::applyHighContrastLayer()'s layer set without the canvas: the active layer and
+/// what goes with it (for a copper layer: its zones, pads, vias, net names, holes and the overlays)
+/// stay bright when inactive layers are dimmed or hidden.
+static void applyHighContrastLayers( VIEWER& aViewer )
+{
+    KIGFX::RENDER_SETTINGS* rs = aViewer.painter->GetSettings();
+    const PCB_LAYER_ID      layer = aViewer.activeLayer;
+
+    rs->SetActiveLayer( layer );
+    rs->ClearHighContrastLayers();
+    rs->SetLayerIsHighContrast( layer );
+
+    if( IsCopperLayer( layer ) )
+    {
+        const int layers[] = { LAYER_CONFLICTS_SHADOW, GetNetnameLayer( layer ), LAYER_PAD_FR_NETNAMES,
+                               LAYER_PAD_BK_NETNAMES, LAYER_PAD_NETNAMES, LAYER_VIA_NETNAMES,
+                               PAD_COPPER_LAYER_FOR( layer ), VIA_COPPER_LAYER_FOR( layer ), ZONE_LAYER_FOR( layer ),
+                               BITMAP_LAYER_FOR( layer ), POINT_LAYER_FOR( layer ), LAYER_PAD_PLATEDHOLES,
+                               LAYER_PAD_HOLEWALLS, LAYER_NON_PLATEDHOLES, LAYER_VIA_THROUGH, LAYER_VIA_BLIND,
+                               LAYER_VIA_BURIED, LAYER_VIA_MICROVIA, LAYER_VIA_HOLES, LAYER_VIA_HOLEWALLS,
+                               LAYER_DRC_ERROR, LAYER_DRC_WARNING, LAYER_DRC_EXCLUSION, LAYER_MARKER_SHADOWS,
+                               LAYER_SELECT_OVERLAY, LAYER_GP_OVERLAY, LAYER_ROUTER_PREVIEW_SHADOW,
+                               LAYER_ROUTER_PREVIEW_COLLISION, LAYER_RATSNEST, LAYER_CURSOR, LAYER_ANCHOR,
+                               LAYER_LOCKED_ITEM_SHADOW, LAYER_CONSTRAINT_SHADOW };
+
+        for( int i : layers )
+            rs->SetLayerIsHighContrast( i );
+
+        for( int i = LAYER_UI_START; i < LAYER_UI_END; ++i )
+            rs->SetLayerIsHighContrast( i );
+
+        // Pads should be shown too
+        if( layer == B_Cu )
+            rs->SetLayerIsHighContrast( LAYER_FOOTPRINTS_BK );
+        else if( layer == F_Cu )
+            rs->SetLayerIsHighContrast( LAYER_FOOTPRINTS_FR );
+    }
+}
+
+
 /// PCB_DRAW_PANEL_GAL::SetHighContrastLayer + SetTopLayer without the canvas: the active layer and
 /// what belongs with it draw on top.
 void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
@@ -1366,14 +1469,11 @@ void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
     if( !v || aLayer < 0 || aLayer >= PCB_LAYER_ID_COUNT )
         return;
 
-    PCB_LAYER_ID            layer = ToLAYER_ID( aLayer );
-    KIGFX::VIEW&            view = *v->view;
-    KIGFX::RENDER_SETTINGS* rs = v->painter->GetSettings();
+    PCB_LAYER_ID layer = ToLAYER_ID( aLayer );
+    KIGFX::VIEW& view = *v->view;
 
     v->activeLayer = layer;
-    rs->SetActiveLayer( layer );
-    rs->ClearHighContrastLayers();
-    rs->SetLayerIsHighContrast( layer );
+    applyHighContrastLayers( *v );
 
     view.ClearTopLayers();
     ApplyPcbGalLayerOrder( &view );
@@ -1425,7 +1525,13 @@ void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
     }
 
     view.UpdateAllLayersOrder();
-    view.UpdateAllLayersColor();
+
+    // With inactive layers dimmed or hidden, the active layer decides what is shown too
+    if( v->displayOptions.m_ContrastModeDisplay != HIGH_CONTRAST_MODE::NORMAL )
+        view.UpdateAllLayersColorAndVisibility();
+    else
+        view.UpdateAllLayersColor();
+
     view.MarkDirty();
 }
 

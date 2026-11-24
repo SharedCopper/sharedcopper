@@ -6,7 +6,7 @@
 // overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FootprintExchangeRequest, RelativeReference, RouterState, ZoneSettings } from "../protocol";
+import type { FootprintExchangeRequest, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { BoardContextMenu } from "./context-menu";
@@ -14,7 +14,10 @@ import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { PropertiesInspector } from "./inspector";
 import { PopupMenu } from "./menu";
+import { BrowserViewStateStore, ViewStateController } from "../viewstate";
+import { DisplayPanel } from "./display-panel";
 import { Overlay } from "./overlay";
+import { CollapsiblePanels } from "./panels";
 import { alignMenuItems, PLACEMENT_ICONS, PlacementActions, positionMenuItems } from "./placement";
 import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked } from "./placement-dialogs";
 import { RouteTool } from "./route";
@@ -31,7 +34,6 @@ const GRIDS: [string, number][] = [
   ["1.0 mm", 1_000_000], ["0.5 mm", 500_000], ["0.25 mm", 250_000], ["0.2 mm", 200_000], ["0.1 mm", 100_000],
   ["0.05 mm", 50_000], ["0.025 mm", 25_000], ["0.01 mm", 10_000],
 ];
-const GRID_KEY = "sharedcopper.grid";
 const mmText = (nm: number) => `${+(nm / 1e6).toFixed(4)} mm`;
 
 const PALETTE = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599", "#d6336c"];
@@ -67,6 +69,15 @@ export interface CollabPage {
   layerColor(layerName: string): string | null;
   /** The status bar's cursor coordinates (local origin, polar display). */
   coords: CursorReadout;
+  /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
+  layerVisibility(): Record<string, boolean>;
+  applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
+  /** Called after the user shows or hides layers in the layer list. */
+  setLayersListener(fn: () => void): void;
+  /** Draw with this renderer (a board's remembered choice). */
+  useRenderer(r: Renderer): void;
+  /** Called when the user picks a renderer in the settings. */
+  setRendererListener(fn: (r: Renderer) => void): void;
 }
 
 const NAME_KEY = "sharedcopper.name";
@@ -165,6 +176,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   const overlay = new Overlay(page.stage, view, session);
 
+  // This user's view of this board (viewstate.ts): remembered in this browser, never sent to the
+  // others. A server-side per-user store takes BrowserViewStateStore's place once there are accounts.
+  const viewState = new ViewStateController(new BrowserViewStateStore(), { user: name, board: doc });
+  // What was saved, as it was: the page patches the live state while it starts (e.g. the router's
+  // first active layer) before this is applied
+  const saved = structuredClone(viewState.state);
+
   // Net name -> net code map (used for click-to-highlight net in Inspector and Context Menu)
   const { nets } = await page.client.request("kicadweb.board.v1.Nets", {});
   const netCodeByName = new Map<string, number>(nets.map((n) => [n.name, n.code]));
@@ -177,13 +195,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
 
   // Selection filter + left drag preference (right dock)
-  const selectionPanel = new SelectionPanel(
-    page.client,
-    $("selection-filter"),
-    $("drag-action"),
-    `sharedcopper.selectionFilter.${doc}`,
+  const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), (filter) =>
+    viewState.patch({ selectionFilter: filter }),
   );
-  await selectionPanel.init();
+  await selectionPanel.init(saved.selectionFilter);
 
   // Forward declarations for cross-wired modules
   let inspector!: PropertiesInspector;
@@ -229,6 +244,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (s) {
         page.markActiveLayer(s.layer);
         if (document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
+        const canonical = view.layers.find((l) => l.id === s.layer && l.kind === "copper")?.canonical;
+        if (canonical && canonical !== viewState.state.activeLayer) viewState.patch({ activeLayer: canonical });
       }
     },
     onContextMenu: (world, css) => contextMenu.openRoute(world, css),
@@ -274,24 +291,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const setGrid = async (nmVal: number) => {
     setMoveGrid(nmVal);
     await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
-    try {
-      localStorage.setItem(GRID_KEY, String(nmVal));
-    } catch {
-      // private window
-    }
   };
   gridSelect.replaceChildren(
     ...GRIDS.map(([label, nmVal]) => Object.assign(document.createElement("option"), { value: String(nmVal), textContent: label })),
   );
-  let gridNm = 100_000;
-  try {
-    gridNm = Number(localStorage.getItem(GRID_KEY)) || gridNm;
-  } catch {
-    // no storage
-  }
+  const gridNm = GRIDS.some(([, g]) => g === saved.grid) ? saved.grid! : 100_000;
   gridSelect.value = String(gridNm);
   await setGrid(gridNm);
-  gridSelect.addEventListener("change", () => void setGrid(Number(gridSelect.value)));
+  gridSelect.addEventListener("change", () => {
+    viewState.patch({ grid: Number(gridSelect.value) });
+    void setGrid(Number(gridSelect.value));
+  });
   layerSelect.addEventListener("change", () => void route.switchLayer(Number(layerSelect.value)));
   widthSelect.addEventListener("change", () => void route.configure({ trackWidthIndex: Number(widthSelect.value) }));
   viaSelect.addEventListener("change", () => void route.configure({ viaSizeIndex: Number(viaSelect.value) }));
@@ -432,8 +442,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   overlay.painters.push((ctx) => placeTool.paint(ctx));
   // The local coordinates origin once Space has set it (a small target, as pcbnew's origin markers)
   let originSet = false;
-  page.coords.onChange = () => {
-    originSet = true;
+  let lastOrigin = { ...page.coords.localOrigin };
+  page.coords.onChange = (s) => {
+    if (s.localOrigin.x !== lastOrigin.x || s.localOrigin.y !== lastOrigin.y) originSet = true;
+    lastOrigin = { ...s.localOrigin };
+    if (s.polar !== !!viewState.state.polar) viewState.patch({ polar: s.polar });
     overlay.draw();
   };
   overlay.painters.push((ctx) => {
@@ -795,6 +808,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("route-panel").hidden = false;
   $("collab-panel").hidden = false;
   $("selection-panel").hidden = false;
+  $("display-panel").hidden = false;
   for (const el of document.querySelectorAll<HTMLElement>(".collab-only")) el.hidden = false;
 
   $("undo").addEventListener("click", () => void session.undo());
@@ -901,6 +915,46 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
   });
 
+  // ---- This user's view of the board: the Display panel, collapsible panels, then everything the
+  // view state remembers (layers, active layer, renderer, polar display, the viewport)
+  const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => viewState.patch(s));
+  await display.init();
+  const panels = new CollapsiblePanels(
+    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel"].map((id) => $(id)),
+    (id, collapsed) => viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } }),
+  );
+  panels.apply(saved.collapsed ?? {});
+  if (saved.layers) await page.applyLayerVisibility(saved.layers);
+  page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
+  if (saved.activeLayer) {
+    const l = view.layers.find((x) => x.kind === "copper" && x.canonical === saved.activeLayer);
+    if (l && l.id !== route.activeLayer) await route.switchLayer(l.id);
+  }
+  if (saved.renderer) page.useRenderer(saved.renderer);
+  page.setRendererListener((r) => viewState.patch({ renderer: r }));
+  if (saved.polar) page.coords.setPolar(true);
+  if (saved.viewport) {
+    const { cx, cy, nmPerCssPixel } = saved.viewport;
+    const r = page.stage.getBoundingClientRect();
+    await view.setViewport(cx - (r.width / 2) * nmPerCssPixel, cy - (r.height / 2) * nmPerCssPixel, nmPerCssPixel);
+  }
+  // The viewport: its centre and zoom, saved as the view settles
+  const saveViewport = () => {
+    const r = page.stage.getBoundingClientRect();
+    const c = view.worldAt(r.width / 2, r.height / 2);
+    const k = view.cssPerNm();
+    if (!c || !k) return;
+    const vp = { cx: Math.round(c.x), cy: Math.round(c.y), nmPerCssPixel: 1 / k };
+    const old = viewState.state.viewport;
+    if (old && old.cx === vp.cx && old.cy === vp.cy && Math.abs(old.nmPerCssPixel - vp.nmPerCssPixel) < 1e-9) return;
+    viewState.patch({ viewport: vp });
+  };
+  const drawOverlay = page.viewHooks.onViewChange;
+  page.viewHooks.onViewChange = () => {
+    drawOverlay?.();
+    saveViewport();
+  };
+
   render();
   page.status(session.peers.size ? `Live with ${session.peers.size} collaborator${session.peers.size === 1 ? "" : "s"}` : "Live session ready");
   document.title = `${welcome.name} · SharedCopper`;
@@ -934,6 +988,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     selectZone: (kiid: string) => tool.select([kiid]),
     select: (kiids: string[]) => tool.select(kiids),
     selectionPanel,
+    viewState,
+    display,
+    panels,
     candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {

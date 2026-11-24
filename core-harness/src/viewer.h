@@ -100,6 +100,9 @@ void ViewerHighlightNet( int aViewer, int aNetCode );
 ///                    comparing against kicad-cli's single-layer plots; -1 restores the defaults
 ///   "background": "#rrggbb"            canvas colour
 ///   "drawingSheet": bool, "ratsnest": bool
+///   "opacity": {"tracks", "vias", "pads", "zones", "images", "shapes": 0..1}   pcbnew's object opacities
+///   "highContrast": "normal" | "dimmed" | "hidden"   inactive layers (pcbnew's high contrast mode)
+///   "ratsnestMode": "all" | "visible"                ratsnest on all layers or the visible ones only
 void ViewerConfigure( int aViewer, const std::string& aJson );
 
 /// After a commit on the board: refresh the ratsnest item on every viewer of the board and select

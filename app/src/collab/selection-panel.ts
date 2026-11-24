@@ -5,8 +5,9 @@
 // control. They configure KiCad's selection tool in the core, which applies the filter to clicks
 // and selection boxes (PCB_SELECTION_TOOL::itemPassesFilter). As in pcbnew: "All items" sets every
 // box but "Locked items", a right click (or the context menu key) on a box offers "Only …", and a
-// click whose items the filter took flashes their boxes. The filter is remembered per board in
-// this browser (pcbnew keeps it in the project's .kicad_prl), the drag preference per browser.
+// click whose items the filter took flashes their boxes. The filter is part of the user's view state
+// of the board (pcbnew keeps it in the project's .kicad_prl), the drag preference is per browser (an
+// app setting in pcbnew).
 
 import type { CoreClient } from "../client";
 import type { DragAction, FilterCategory, SelectionFilter } from "../protocol";
@@ -67,17 +68,18 @@ export class SelectionPanel {
     private readonly core: CoreClient,
     private readonly filterRoot: HTMLElement,
     private readonly dragRoot: HTMLElement,
-    private readonly filterKey: string,
+    /** The filter is part of the user's view state of the board (viewstate.ts): saved by the page. */
+    private readonly onFilterChange: (filter: SelectionFilter) => void = () => undefined,
   ) {
     this.menu = new PopupMenu(document.body);
   }
 
-  /** Configure the core's selection tool from what this browser remembered, and draw the controls. */
-  async init() {
+  /** Configure the core's selection tool (the board's remembered filter), and draw the controls. */
+  async init(filter?: Partial<SelectionFilter>) {
     const r = await this.core.request("kicadweb.select.v1.Configure", {
       platform: platformName(),
       dragAction: load<DragAction>(DRAG_KEY) ?? undefined,
-      filter: load<Partial<SelectionFilter>>(this.filterKey) ?? undefined,
+      filter,
     });
     this.filter = r.filter;
     this.dragAction = r.dragAction;
@@ -87,7 +89,7 @@ export class SelectionPanel {
   async setFilter(change: Partial<SelectionFilter>) {
     const r = await this.core.request("kicadweb.select.v1.Configure", { filter: change });
     this.filter = r.filter;
-    store(this.filterKey, this.filter);
+    this.onFilterChange(this.filter);
     this.sync();
   }
 

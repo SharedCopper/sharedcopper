@@ -233,6 +233,102 @@ export class Entry {
   }
 }
 
+/**
+ * A 0–100 % slider (role="slider"): drag or click on the track, arrows ±5 %, Page Up/Down ±20 %,
+ * Home/End. Reports while dragging and once more when it is let go.
+ */
+export class Slider {
+  readonly el: HTMLDivElement;
+  private readonly thumb: HTMLDivElement;
+  private readonly fill: HTMLDivElement;
+  private value: number;
+
+  constructor(
+    label: string,
+    value: number,
+    private readonly onChange: (v: number, final: boolean) => void,
+  ) {
+    this.value = clamp01(value);
+    this.el = document.createElement("div");
+    this.el.className = "slider";
+    const name = document.createElement("span");
+    name.className = "slider-label";
+    name.textContent = label;
+    const track = document.createElement("div");
+    track.className = "slider-track";
+    this.fill = document.createElement("div");
+    this.fill.className = "slider-fill";
+    this.thumb = document.createElement("div");
+    this.thumb.className = "slider-thumb";
+    this.thumb.tabIndex = 0;
+    this.thumb.setAttribute("role", "slider");
+    this.thumb.setAttribute("aria-label", label);
+    this.thumb.setAttribute("aria-valuemin", "0");
+    this.thumb.setAttribute("aria-valuemax", "100");
+    const out = document.createElement("span");
+    out.className = "slider-value";
+    out.setAttribute("aria-hidden", "true");
+    track.append(this.fill, this.thumb);
+    this.el.append(name, track, out);
+    const fromPointer = (e: PointerEvent) => {
+      const r = track.getBoundingClientRect();
+      return clamp01((e.clientX - r.left) / Math.max(1, r.width));
+    };
+    track.addEventListener("pointerdown", (e) => {
+      track.setPointerCapture(e.pointerId);
+      this.thumb.focus();
+      this.set(fromPointer(e), false);
+      const move = (ev: PointerEvent) => this.set(fromPointer(ev), false);
+      const up = (ev: PointerEvent) => {
+        track.removeEventListener("pointermove", move);
+        track.removeEventListener("pointerup", up);
+        track.removeEventListener("pointercancel", up);
+        this.set(fromPointer(ev), true);
+      };
+      track.addEventListener("pointermove", move);
+      track.addEventListener("pointerup", up);
+      track.addEventListener("pointercancel", up);
+    });
+    this.thumb.addEventListener("keydown", (e) => {
+      const step: Record<string, number> = { ArrowRight: 0.05, ArrowUp: 0.05, ArrowLeft: -0.05, ArrowDown: -0.05, PageUp: 0.2, PageDown: -0.2 };
+      let v: number | null = null;
+      if (e.key in step) v = this.value + step[e.key];
+      else if (e.key === "Home") v = 0;
+      else if (e.key === "End") v = 1;
+      if (v === null) return;
+      e.preventDefault();
+      this.set(v, true);
+    });
+    this.sync(out);
+  }
+
+  get(): number {
+    return this.value;
+  }
+
+  /** Set it (from the user when @a report is true: onChange runs). */
+  set(v: number, final: boolean, report = true) {
+    const nv = Math.round(clamp01(v) * 100) / 100;
+    const changed = nv !== this.value;
+    this.value = nv;
+    this.sync(this.el.querySelector(".slider-value")!);
+    if (report && (changed || final)) this.onChange(nv, final);
+  }
+
+  private sync(out: Element) {
+    const pct = Math.round(this.value * 100);
+    this.thumb.setAttribute("aria-valuenow", String(pct));
+    this.thumb.setAttribute("aria-valuetext", `${pct}%`);
+    this.thumb.style.left = `${pct}%`;
+    this.fill.style.width = `${pct}%`;
+    out.textContent = `${pct}%`;
+  }
+}
+
+function clamp01(v: number) {
+  return Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+}
+
 /** A titled group of controls inside a dialog. */
 export function fieldset(title: string, ...children: HTMLElement[]) {
   const f = document.createElement("fieldset");
