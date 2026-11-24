@@ -41,7 +41,7 @@ the schematic. Asked 2026-11-24 ("C2 for U1 or U2 on the shared VCC bus").
       (2026-11-24); layout and view-state suites still green
 - [x] Copy reviewed by Gemini 4 Neon; docs (README, docs/deploy.md, docs/build/README.md); commit (`b0d054f`)
 - [x] Deployed: ops `a5a07457` (hand pin bump, user: "deploy now please"), Server Deploys green;
-      `/healthz` reported `b0d054f` on 2026-11-24 ~1:45 AM PST (09:45Z)
+      `/healthz` reported `b0d054f` on 2026-11-24 1:29 AM PST (09:29Z)
 
 ## Findings
 
