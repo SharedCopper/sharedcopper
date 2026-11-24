@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 01:46:45 -0800
+Subject: [PATCH] eeschema: build the schematic engine into the web core
+
+Under KICAD_WEB_CORE, configure eeschema too and expose its objects as
+a static archive (eeschema_core) next to pcbnew_core, so one program
+carries both engines.  The source set drops the editor UI (dialogs,
+widgets, printing, menus and toolbars, the simulator's frames, sheet pin
+sync, diff/merge, the job handler and the API handlers) and the
+importers that need libraries the web core does not build: OrCAD and
+PADS Logic decode embedded OLE images with libwmf/libemf2svg, and
+database libraries need the ODBC/SQLite backends.  SCH_IO_MGR leaves
+those three plugin types out.
+
+Both faces reach their own KIFACE through the global Kiface(); in one
+link image that would be one function.  eeschema's objects are compiled
+with Kiface renamed to KifaceSch, and the program defines both.  The
+KIFACE_GETTER clash does not arise: neither eeschema.cpp nor pcbnew.cpp
+is linked.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ CMakeLists.txt                 |  7 +++-
+ eeschema/CMakeLists.txt        | 69 ++++++++++++++++++++++++++++------
+ eeschema/sch_io/sch_io_mgr.cpp | 14 +++++++
+ 3 files changed, 78 insertions(+), 12 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9bee8b5e316f410169eb2cd00d017376cde117e6..a6edc9e78fc74a58070b02f935067e315da9f17b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1165,7 +1165,12 @@ add_subdirectory( common )
+ 
+ if( NOT KICAD_WEB_CORE )
+     add_subdirectory( 3d-viewer )
+-    add_subdirectory( eeschema )
++endif()
++
++# The web core carries eeschema's engine too (schematic model, I/O, connectivity, ERC, netlists).
++add_subdirectory( eeschema )
++
++if( NOT KICAD_WEB_CORE )
+     add_subdirectory( gerbview )
+ endif()
+ 
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index 408cbcc3ea6a33edc6a85181d912b09a4dd36f9f..2ad530b5835ffeeb5d7385cac0cc768aa86ccce4 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -682,11 +682,36 @@ if( APPLE )
+ endif()
+ 
+ 
++if( KICAD_WEB_CORE )
++    # KiCadWeb headless core: eeschema's engine (schematic model, file I/O, connectivity, ERC,
++    # netlist exporters, tools) without the editor UI.  Dialogs, widgets, printing, the
++    # simulator's frames and its ngspice binding, diff/merge and the job handler are dropped; so
++    # are the importers that need libraries the web core does not build (OrCAD and PADS embed
++    # OLE images decoded by libwmf/libemf2svg; database libraries need ODBC/SQLite).  As for
++    # pcbnew, the final link keeps only what the core references.
++    set( EESCHEMA_PRINTING "" )
++    list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
++          "^(dialogs|widgets|sync_sheet_pin|diff_merge)/" )
++    list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
++          "^sch_io/(database|orcad|pads)/|^sch_io/ole_|^api/api_handler" )
++    list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
++          "^sim/(simulator_frame|sim_plot_tab|sim_tab|toolbars_simulator_frame|ngspice[.]cpp|spice_simulator[.]cpp)" )
++    list( REMOVE_ITEM EESCHEMA_SRCS
++          tools/simulator_control.cpp eeschema_jobs_handler.cpp
++          symbol_editor/menubar_symbol_editor.cpp symbol_editor/toolbars_symbol_editor.cpp
++          menubar.cpp toolbars_sch_editor.cpp toolbars_symbol_viewer.cpp )
++endif()
++
+ add_executable( eeschema WIN32 MACOSX_BUNDLE
+     ${CMAKE_SOURCE_DIR}/common/single_top.cpp
+     ${EESCHEMA_RESOURCES}
+     )
+ 
++if( KICAD_WEB_CORE )
++    # The desktop launcher is not part of the headless core; build it only on request.
++    set_target_properties( eeschema PROPERTIES EXCLUDE_FROM_ALL TRUE )
++endif()
++
+ set_source_files_properties( ${CMAKE_SOURCE_DIR}/common/single_top.cpp PROPERTIES
+     COMPILE_DEFINITIONS "TOP_FRAME=FRAME_SCH;PGM_DATA_FILE_EXT=\"kicad_sch\";BUILD_KIWAY_DLL"
+     )
+@@ -730,29 +755,51 @@ target_include_directories( eeschema_kiface_objects
+         netlist_exporters
+      )
+ 
+-target_link_libraries( eeschema_kiface_objects
+-    PUBLIC
+-        common
+-        libwmf_orcad
+-        emf2svg
+-        pads_common
+-        pcm )
++if( KICAD_WEB_CORE )
++    # No OLE image decoders, plugin manager or SpaceMouse in the web core (see the source set).
++    target_link_libraries( eeschema_kiface_objects PUBLIC common )
++
++    # eeschema and pcbnew share one link image in the web core, and each face's code reaches
++    # its own KIFACE through the global Kiface().  Give eeschema's objects their own accessor
++    # name; the core program defines both.  (Neither face's module file, eeschema.cpp or
++    # pcbnew.cpp, is linked, so their KIFACE_GETTER entry points never meet.)
++    target_compile_definitions( eeschema_kiface_objects PRIVATE Kiface=KifaceSch )
++
++    # The headless core as a linkable archive: a program keeps only the objects it references.
++    add_library( eeschema_core STATIC $<TARGET_OBJECTS:eeschema_kiface_objects> )
++    target_link_libraries( eeschema_core INTERFACE common core markdown_lib Boost::headers )
++else()
++    target_link_libraries( eeschema_kiface_objects
++        PUBLIC
++            common
++            libwmf_orcad
++            emf2svg
++            pads_common
++            pcm )
++endif()
+ 
+ # Since we're not using target_link_libraries, we need to explicitly
+ # declare the dependency
+ add_dependencies( eeschema_kiface_objects common )
+ 
+-message( STATUS "Including 3Dconnexion SpaceMouse navigation support in eeschema" )
+-add_subdirectory( navlib )
++if( NOT KICAD_WEB_CORE )
++    message( STATUS "Including 3Dconnexion SpaceMouse navigation support in eeschema" )
++    add_subdirectory( navlib )
+ 
+-target_link_libraries( eeschema_kiface_objects PUBLIC eeschema_navlib)
++    target_link_libraries( eeschema_kiface_objects PUBLIC eeschema_navlib)
+ 
+-add_dependencies( eeschema_kiface_objects eeschema_navlib )
++    add_dependencies( eeschema_kiface_objects eeschema_navlib )
++endif()
+ 
+ add_library( eeschema_kiface MODULE
+     eeschema.cpp
+     )
+ 
++if( KICAD_WEB_CORE )
++    # The kiface module (the desktop editor's entry point) is likewise built only on request.
++    set_target_properties( eeschema_kiface PROPERTIES EXCLUDE_FROM_ALL TRUE )
++endif()
++
+ target_link_libraries( eeschema_kiface
+     PRIVATE
+         common
+diff --git a/eeschema/sch_io/sch_io_mgr.cpp b/eeschema/sch_io/sch_io_mgr.cpp
+index fb73e6d059d0394da20e040549da967f80840244..cf3ecafd4f6dc2a088041eeafbce1b9a185331fa 100644
+--- a/eeschema/sch_io/sch_io_mgr.cpp
++++ b/eeschema/sch_io/sch_io_mgr.cpp
+@@ -36,13 +36,19 @@
+ #include <sch_io/easyedapro/sch_io_easyedapro.h>
+ #include <sch_io/easyedapro/sch_io_easyedapro_v3.h>
+ #include <sch_io/geda/sch_io_geda.h>
++#ifndef KICAD_WEB_CORE
+ #include <sch_io/database/sch_io_database.h>
++#endif
+ #include <sch_io/ltspice/sch_io_ltspice.h>
+ #include <sch_io/http_lib/sch_io_http_lib.h>
++#ifndef KICAD_WEB_CORE
+ #include <sch_io/pads/sch_io_pads.h>
++#endif
+ #include <sch_io/diptrace/sch_io_diptrace.h>
+ #include <sch_io/pcad/sch_io_pcad.h>
++#ifndef KICAD_WEB_CORE
+ #include <sch_io/orcad/sch_io_orcad.h>
++#endif
+ #include <sch_io/easypc/sch_io_easypc.h>
+ #include <sch_io/target3001/sch_io_target3001.h>
+ #include <common.h>     // for ExpandEnvVarSubstitutions
+@@ -81,7 +87,11 @@ SCH_IO* SCH_IO_MGR::FindPlugin( SCH_FILE_T aFileType )
+     case SCH_LEGACY:          return new SCH_IO_KICAD_LEGACY();
+     case SCH_ALTIUM:          return new SCH_IO_ALTIUM();
+     case SCH_CADSTAR_ARCHIVE: return new SCH_IO_CADSTAR_ARCHIVE();
++#ifndef KICAD_WEB_CORE
++    // The web core has no database backends and no OLE image decoders (libwmf, libemf2svg),
++    // so it leaves out database libraries and the PADS Logic and OrCAD importers.
+     case SCH_DATABASE:        return new SCH_IO_DATABASE();
++#endif
+     case SCH_EAGLE:           return new SCH_IO_EAGLE();
+     case SCH_EASYEDA:         return new SCH_IO_EASYEDA();
+     case SCH_EASYEDAPRO:      return new SCH_IO_EASYEDAPRO();
+@@ -89,10 +99,14 @@ SCH_IO* SCH_IO_MGR::FindPlugin( SCH_FILE_T aFileType )
+     case SCH_GEDA:            return new SCH_IO_GEDA();
+     case SCH_LTSPICE:         return new SCH_IO_LTSPICE();
+     case SCH_HTTP:            return new SCH_IO_HTTP_LIB();
++#ifndef KICAD_WEB_CORE
+     case SCH_PADS:            return new SCH_IO_PADS();
++#endif
+     case SCH_DIPTRACE:        return new SCH_IO_DIPTRACE();
+     case SCH_PCAD:            return new SCH_IO_PCAD();
++#ifndef KICAD_WEB_CORE
+     case SCH_ORCAD:           return new SCH_IO_ORCAD();
++#endif
+     case SCH_EASYPC:          return new SCH_IO_EASYPC();
+     case SCH_TARGET3001:      return new SCH_IO_TARGET3001();
+     default:                  return nullptr;

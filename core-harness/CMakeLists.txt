@@ -27,6 +27,38 @@ set( KICADWEB_HARNESS_LIBS
     Boost::headers
     )
 
+# eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
+# harness code is compiled against eeschema's headers only: pcbnew and eeschema have headers of the
+# same names (dialogs/..., widgets/...), so one include path cannot serve both.
+add_library( core_harness_sch STATIC
+    src/schematic.cpp
+    ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
+    )
+
+target_include_directories( core_harness_sch PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/eeschema
+    ${CMAKE_SOURCE_DIR}/eeschema/symbol_editor
+    ${CMAKE_SOURCE_DIR}/eeschema/tools
+    ${CMAKE_SOURCE_DIR}/cvpcb
+    $<TARGET_PROPERTY:eeschema_kiface_objects,INTERFACE_INCLUDE_DIRECTORIES>
+    ${CMAKE_BINARY_DIR}
+    )
+
+target_link_libraries( core_harness_sch PUBLIC
+    eeschema_core
+    common
+    kicommon
+    core
+    kimath
+    nlohmann_json
+    ${wxWidgets_LIBRARIES}
+    Boost::headers
+    )
+
+add_dependencies( core_harness_sch eeschema_kiface_objects )
+
 add_library( core_harness_common STATIC
     src/basics.cpp
     src/collab.cpp
@@ -42,6 +74,9 @@ add_library( core_harness_common STATIC
     src/viewer.cpp
     src/zones.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
+    # cvpcb's footprint services, which ERC asks the cvpcb face for (schematic.cpp's kiface);
+    # pcbnew code, so built with pcbnew's headers.
+    ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_services.cpp
     )
 
 target_include_directories( core_harness_common PRIVATE
@@ -49,10 +84,11 @@ target_include_directories( core_harness_common PRIVATE
     ${CMAKE_SOURCE_DIR}/pcbnew
     ${CMAKE_SOURCE_DIR}/common
     ${CMAKE_SOURCE_DIR}/3d-viewer
+    ${CMAKE_SOURCE_DIR}/cvpcb
     ${CMAKE_BINARY_DIR}
     )
 
-target_link_libraries( core_harness_common PUBLIC ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_common PUBLIC core_harness_sch ${KICADWEB_HARNESS_LIBS} )
 
 if( NOT EMSCRIPTEN )
     # Natively the KiCad libraries are shared and export only their API: the viewer's buffer GAL

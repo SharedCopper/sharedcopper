@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 02:11:09 -0800
+Subject: [PATCH] eeschema: build without wxFileSystemWatcher when wx lacks it
+
+wxWidgets builds without wxFileSystemWatcher on platforms that have
+neither inotify nor kqueue (wxUSE_FSWATCHER is 0), and sch_base_frame.cpp
+then fails with "use of undeclared identifier 'wxEVT_FSWATCHER'".  Guard
+the symbol-library watcher with wxUSE_FSWATCHER, as pcbnew's footprint
+watcher is; without it the editor simply does not notice external edits
+to the open library.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_base_frame.cpp | 9 +++++++++
+ eeschema/sch_base_frame.h   | 2 ++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/eeschema/sch_base_frame.cpp b/eeschema/sch_base_frame.cpp
+index 834585ac8d9bc12ac11986565dc8c2557bfa5a3f..118edc9c7ea59da97ef4dabcb5e08ef67c660db4 100644
+--- a/eeschema/sch_base_frame.cpp
++++ b/eeschema/sch_base_frame.cpp
+@@ -806,6 +806,7 @@ const TOOL_ACTION* SCH_BASE_FRAME::drawArcAction( ARC_DRAW_MODE aMode ) const
+ 
+ void SCH_BASE_FRAME::setSymWatcher( const LIB_ID* aID )
+ {
++#if wxUSE_FSWATCHER
+     std::optional<wxString> uri;
+ 
+     if( aID )
+@@ -894,11 +895,16 @@ void SCH_BASE_FRAME::setSymWatcher( const LIB_ID* aID )
+         wxLogNull silence;
+         m_watcher->Add( fn );
+     }
++#else
++    // No file system watcher in this wxWidgets build: external library edits go unnoticed.
++    (void) aID;
++#endif
+ }
+ 
+ 
+ void SCH_BASE_FRAME::OnSymChange( wxFileSystemWatcherEvent& aEvent )
+ {
++#if wxUSE_FSWATCHER
+     wxLogTrace( traceLibWatch, "OnSymChange: %s, watcher file: %s",
+                 aEvent.GetPath().GetFullPath(), m_watcherFileName.GetFullPath() );
+ 
+@@ -926,6 +932,9 @@ void SCH_BASE_FRAME::OnSymChange( wxFileSystemWatcherEvent& aEvent )
+         wxLogTrace( traceLibWatch, "Failed to start the debounce timer" );
+         return;
+     }
++#else
++    (void) aEvent;
++#endif
+ }
+ 
+ 
+diff --git a/eeschema/sch_base_frame.h b/eeschema/sch_base_frame.h
+index 321d2bdc30865fa81bda7a83cd87536ddc45000d..27e1f890279d5e4747d3c2b3670457ad3c1e87cc 100644
+--- a/eeschema/sch_base_frame.h
++++ b/eeschema/sch_base_frame.h
+@@ -334,7 +334,9 @@ protected:
+ private:
+ 
+     /// These are file watchers for the symbol library tables.
++#if wxUSE_FSWATCHER
+     std::unique_ptr<wxFileSystemWatcher>    m_watcher;
++#endif
+     wxFileName                              m_watcherFileName;
+     wxString                                m_watcherLibName;
+     long long                               m_watcherTimestamp;

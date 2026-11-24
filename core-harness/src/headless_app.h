@@ -8,10 +8,16 @@
 
 #include <wx/string.h>
 
+class KIWAY;
+
 namespace KICADWEB
 {
-/// Initialise wx, PGM_BASE and the headless pcbnew kiface once, like kicad-cli does before a job.
+/// Initialise wx, PGM_BASE and the headless kifaces (pcbnew, eeschema, cvpcb's footprint services)
+/// once, like kicad-cli does before a job.
 bool StartHeadless( int aArgc, char** aArgv, wxString* aError );
+
+/// The program's KIWAY: its faces are the statically linked headless kifaces.
+KIWAY* HeadlessKiway();
 } // namespace KICADWEB
 
 #endif

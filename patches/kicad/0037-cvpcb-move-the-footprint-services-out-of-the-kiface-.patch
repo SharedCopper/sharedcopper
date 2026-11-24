@@ -1,0 +1,304 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 01:47:28 -0800
+Subject: [PATCH] cvpcb: move the footprint services out of the kiface module
+
+The footprint-link test and the pad-number lookup that ERC asks cvpcb's
+KIFACE for are moved, unchanged, from cvpcb.cpp into cvpcb_services.cpp.
+cvpcb.cpp also defines Kiface() and KIFACE_GETTER, so a program that
+links the faces statically (the KiCadWeb core) could not use them;
+from their own file it can offer ERC the same services kicad-cli does.
+
+Assisted-by: Claude Code
+---
+ cvpcb/CMakeLists.txt     |   1 +
+ cvpcb/cvpcb.cpp          |  81 +--------------------------
+ cvpcb/cvpcb_services.cpp | 117 +++++++++++++++++++++++++++++++++++++++
+ cvpcb/cvpcb_services.h   |  43 ++++++++++++++
+ 4 files changed, 162 insertions(+), 80 deletions(-)
+ create mode 100644 cvpcb/cvpcb_services.cpp
+ create mode 100644 cvpcb/cvpcb_services.h
+
+diff --git a/cvpcb/CMakeLists.txt b/cvpcb/CMakeLists.txt
+index 89d66e4ad01de1dff501cd8a7cdb0c92f0e607b5..f7b714ecfed23f699cd44281a508ba6825599ed4 100644
+--- a/cvpcb/CMakeLists.txt
++++ b/cvpcb/CMakeLists.txt
+@@ -34,6 +34,7 @@ set( CVPCB_SRCS
+     footprints_listbox.cpp
+     library_listbox.cpp
+     cvpcb_mainframe.cpp
++    cvpcb_services.cpp
+     listbox_base.cpp
+     menubar.cpp
+     readwrite_dlgs.cpp
+diff --git a/cvpcb/cvpcb.cpp b/cvpcb/cvpcb.cpp
+index bd9c2d1a49bf1f02e6eaf07503be5ac00291cf75..66ccf09dcae56ab7d5fbf1a2ff6a9e496929eb8f 100644
+--- a/cvpcb/cvpcb.cpp
++++ b/cvpcb/cvpcb.cpp
+@@ -28,6 +28,7 @@
+ #include <settings/settings_manager.h>
+ 
+ #include <cvpcb_mainframe.h>
++#include <cvpcb_services.h>
+ #include <settings/cvpcb_settings.h>
+ #include <display_footprints_frame.h>
+ #include <kiface_services.h>
+@@ -39,86 +40,6 @@
+ 
+ namespace CV {
+ 
+-int testFootprintLink( const wxString& aFootprint, PROJECT* aProject )
+-{
+-    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( aProject );
+-    LIB_ID                  fpID;
+-
+-    fpID.Parse( aFootprint );
+-
+-    wxString libName = fpID.GetLibNickname();
+-    wxString fpName = fpID.GetLibItemName();
+-
+-    // TODO(JE) this is a bit of a hack; CLI lazy-loading of libraries should be more unified
+-    // Libraries may not be present at this point if running in kicad-cli because nothings will
+-    // have triggered a load up to this point
+-    if( !adapter->GetLibraryStatus( libName ) )
+-        adapter->LoadOne( libName );
+-
+-    if( !adapter->HasLibrary( libName, false ) )
+-        return KIFACE_TEST_FOOTPRINT_LINK_NO_LIBRARY;
+-    else if( !adapter->HasLibrary( libName, true ) )
+-        return KIFACE_TEST_FOOTPRINT_LINK_LIBRARY_NOT_ENABLED;
+-    else if( !adapter->FootprintExists( libName, fpName ) )
+-        return KIFACE_TEST_FOOTPRINT_LINK_NO_FOOTPRINT;
+-
+-    return 0;
+-}
+-
+-
+-void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std::set<wxString>& aPadNumbers )
+-{
+-    LIB_ID fpID;
+-
+-    if( fpID.Parse( aFootprint ) >= 0 )
+-        return;
+-
+-    if( std::optional<LIBRARY_MANAGER_ADAPTER*> mgr =
+-                Pgm().GetLibraryManager().Adapter( LIBRARY_TABLE_TYPE::FOOTPRINT ) )
+-    {
+-        ( *mgr )->BlockUntilLoaded();
+-    }
+-
+-    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( aProject );
+-
+-    if( !adapter )
+-        return;
+-
+-    if( fpID.GetLibNickname().empty() )
+-    {
+-        for( const LIBRARY_TABLE_ROW* row : adapter->Rows() )
+-        {
+-            if( !adapter->IsLibraryLoaded( row->Nickname() ) )
+-                adapter->LoadOne( row->Nickname() );
+-        }
+-    }
+-    else
+-    {
+-        adapter->LoadOne( fpID.GetLibNickname() );
+-    }
+-
+-    std::unique_ptr<FOOTPRINT> footprint;
+-
+-    // This runs across the kiface boundary, so let nothing escape into the caller's ERC loop.
+-    try
+-    {
+-        footprint.reset( adapter->LoadFootprintWithOptionalNickname( fpID, false ) );
+-    }
+-    catch( ... )
+-    {
+-    }
+-
+-    if( !footprint )
+-        return;
+-
+-    for( const PAD* pad : footprint->Pads() )
+-    {
+-        if( !pad->GetNumber().IsEmpty() )
+-            aPadNumbers.insert( pad->GetNumber() );
+-    }
+-}
+-
+-
+ static struct IFACE : public KIFACE_BASE
+ {
+     // Of course all are virtual overloads, implementations of the KIFACE.
+diff --git a/cvpcb/cvpcb_services.cpp b/cvpcb/cvpcb_services.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f1750ea583067c0630785e0f76269851a6caf821
+--- /dev/null
++++ b/cvpcb/cvpcb_services.cpp
+@@ -0,0 +1,117 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2007 Jean-Pierre Charras, jp..charras at wanadoo.fr
++ * Copyright (C) 2014 SoftPLC Corporation, Dick Hollenbeck <dick@softplc.com>
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <cvpcb_services.h>
++
++#include <footprint.h>
++#include <footprint_library_adapter.h>
++#include <kiface_ids.h>
++#include <libraries/library_manager.h>
++#include <lib_id.h>
++#include <pad.h>
++#include <pgm_base.h>
++#include <project_pcb.h>
++
++#include <memory>
++#include <optional>
++
++namespace CV {
++
++int testFootprintLink( const wxString& aFootprint, PROJECT* aProject )
++{
++    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( aProject );
++    LIB_ID                  fpID;
++
++    fpID.Parse( aFootprint );
++
++    wxString libName = fpID.GetLibNickname();
++    wxString fpName = fpID.GetLibItemName();
++
++    // TODO(JE) this is a bit of a hack; CLI lazy-loading of libraries should be more unified
++    // Libraries may not be present at this point if running in kicad-cli because nothings will
++    // have triggered a load up to this point
++    if( !adapter->GetLibraryStatus( libName ) )
++        adapter->LoadOne( libName );
++
++    if( !adapter->HasLibrary( libName, false ) )
++        return KIFACE_TEST_FOOTPRINT_LINK_NO_LIBRARY;
++    else if( !adapter->HasLibrary( libName, true ) )
++        return KIFACE_TEST_FOOTPRINT_LINK_LIBRARY_NOT_ENABLED;
++    else if( !adapter->FootprintExists( libName, fpName ) )
++        return KIFACE_TEST_FOOTPRINT_LINK_NO_FOOTPRINT;
++
++    return 0;
++}
++
++
++void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std::set<wxString>& aPadNumbers )
++{
++    LIB_ID fpID;
++
++    if( fpID.Parse( aFootprint ) >= 0 )
++        return;
++
++    if( std::optional<LIBRARY_MANAGER_ADAPTER*> mgr =
++                Pgm().GetLibraryManager().Adapter( LIBRARY_TABLE_TYPE::FOOTPRINT ) )
++    {
++        ( *mgr )->BlockUntilLoaded();
++    }
++
++    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( aProject );
++
++    if( !adapter )
++        return;
++
++    if( fpID.GetLibNickname().empty() )
++    {
++        for( const LIBRARY_TABLE_ROW* row : adapter->Rows() )
++        {
++            if( !adapter->IsLibraryLoaded( row->Nickname() ) )
++                adapter->LoadOne( row->Nickname() );
++        }
++    }
++    else
++    {
++        adapter->LoadOne( fpID.GetLibNickname() );
++    }
++
++    std::unique_ptr<FOOTPRINT> footprint;
++
++    // This runs across the kiface boundary, so let nothing escape into the caller's ERC loop.
++    try
++    {
++        footprint.reset( adapter->LoadFootprintWithOptionalNickname( fpID, false ) );
++    }
++    catch( ... )
++    {
++    }
++
++    if( !footprint )
++        return;
++
++    for( const PAD* pad : footprint->Pads() )
++    {
++        if( !pad->GetNumber().IsEmpty() )
++            aPadNumbers.insert( pad->GetNumber() );
++    }
++}
++
++} // namespace CV
+diff --git a/cvpcb/cvpcb_services.h b/cvpcb/cvpcb_services.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..232d0280fc94d3a3c55928f4dc66909bdcc0e2ca
+--- /dev/null
++++ b/cvpcb/cvpcb_services.h
+@@ -0,0 +1,43 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef CVPCB_SERVICES_H
++#define CVPCB_SERVICES_H
++
++#include <set>
++
++#include <wx/string.h>
++
++class PROJECT;
++
++/**
++ * The footprint services cvpcb's KIFACE offers to other faces (ERC's footprint link and pin map
++ * checks).  Kept apart from the KIFACE module so a program that links the faces statically can
++ * offer the same services.
++ */
++namespace CV
++{
++/// @return 0, or one of the KIFACE_TEST_FOOTPRINT_LINK_* codes (kiface_ids.h).
++int testFootprintLink( const wxString& aFootprint, PROJECT* aProject );
++
++/// Fill aPadNumbers with the numbers of the pads of footprint aFootprint (a LIB_ID string).
++void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std::set<wxString>& aPadNumbers );
++} // namespace CV
++
++#endif // CVPCB_SERVICES_H

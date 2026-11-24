@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 01:50:29 -0800
+Subject: [PATCH] eeschema: give file-local names that pcbnew also defines
+ internal linkage
+
+RECTANGLE_POINT_EDIT_BEHAVIOR, TEXTBOX_POINT_EDIT_BEHAVIOR,
+LOCK_CONTEXT_MENU, FOOTPRINT_INFO_GENERATOR and TEXT_DOWNGRADE_PLAN are
+each defined in one eeschema source file and, differently, in one pcbnew
+source file, all at namespace scope.  Their inline members and vtables
+are emitted as mergeable definitions, so a program that links both faces
+(a static build, or the KiCadWeb core) keeps one of each pair and the
+other face silently runs the wrong code (One Definition Rule).  Put the
+eeschema copies in anonymous namespaces; nothing outside their files
+uses them.
+
+The selection tools' allowedActions arrays clash outright ("duplicate
+symbol: allowedActions" from the linker); eeschema's becomes static.
+
+Assisted-by: Claude Code
+---
+ eeschema/downgrade/sch_downgrade.cpp  |  6 ++++++
+ eeschema/generate_alias_info.cpp      |  6 ++++++
+ eeschema/tools/sch_edit_tool.cpp      |  6 ++++++
+ eeschema/tools/sch_point_editor.cpp   | 12 ++++++++++++
+ eeschema/tools/sch_selection_tool.cpp |  3 ++-
+ 5 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/downgrade/sch_downgrade.cpp b/eeschema/downgrade/sch_downgrade.cpp
+index d46eb964f0ea62dc3478cf2efcbbe052fa7bbb51..68f1088644b7c98e881502fd504b5e3ba1068c3d 100644
+--- a/eeschema/downgrade/sch_downgrade.cpp
++++ b/eeschema/downgrade/sch_downgrade.cpp
+@@ -1210,12 +1210,18 @@ static wxString bakeLegacyExpressions( wxString aText, const SCH_ITEM* aItem, co
+ }
+ 
+ 
++// File-local: pcbnew defines a class of the same name, and one program may link both.
++namespace
++{
++
+ struct TEXT_DOWNGRADE_PLAN
+ {
+     std::map<EDA_TEXT*, wxString> m_replacements;
+     int                           m_blocked = 0;
+ };
+ 
++} // namespace
++
+ 
+ static void planTextDowngrade( EDA_ITEM* aItem, const std::vector<SCH_SHEET_PATH>& aPaths, bool aLibrary,
+                                bool aLegacyExpressions, TEXT_DOWNGRADE_PLAN& aPlan,
+diff --git a/eeschema/generate_alias_info.cpp b/eeschema/generate_alias_info.cpp
+index 313fd52409820721b61a673702af03b1c13d74b2..b0b6ad393f192ac24c863c175980f7fd77863434 100644
+--- a/eeschema/generate_alias_info.cpp
++++ b/eeschema/generate_alias_info.cpp
+@@ -47,6 +47,10 @@ static const wxString FieldFormat = wxS(
+ static const wxString LinkFormat = wxS( "<a href=\"__HREF__\">__TEXT__</a>" );
+ 
+ 
++// File-local: pcbnew defines a class of the same name, and one program may link both.
++namespace
++{
++
+ class FOOTPRINT_INFO_GENERATOR
+ {
+ public:
+@@ -293,6 +297,8 @@ private:
+     int                             m_unit;
+ };
+ 
++} // namespace
++
+ 
+ wxString GenerateAliasInfo( SYMBOL_LIBRARY_ADAPTER* aLibs, LIB_ID const& aLibId, int aUnit )
+ {
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index 7febabee75e1d862c6bedf44e08ad153361bba1a..58194bd3b2ec6985e19e48b3696008d69d113155 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -282,6 +282,10 @@ private:
+ };
+ 
+ 
++// File-local: pcbnew defines a class of the same name, and one program may link both.
++namespace
++{
++
+ class LOCK_CONTEXT_MENU : public CONDITIONAL_MENU
+ {
+ public:
+@@ -302,6 +306,8 @@ public:
+     }
+ };
+ 
++} // namespace
++
+ 
+ SCH_EDIT_TOOL::SCH_EDIT_TOOL() :
+         SCH_TOOL_BASE<SCH_EDIT_FRAME>( "eeschema.InteractiveEdit" )
+diff --git a/eeschema/tools/sch_point_editor.cpp b/eeschema/tools/sch_point_editor.cpp
+index 7666a5e9e44b9b4d2df409288593451a7f421aa9..cd55e56ef09fe9d0b64c0a6a412281c5eac2fc51 100644
+--- a/eeschema/tools/sch_point_editor.cpp
++++ b/eeschema/tools/sch_point_editor.cpp
+@@ -322,6 +322,10 @@ private:
+ };
+ 
+ 
++// File-local: pcbnew defines a class of the same name, and one program may link both.
++namespace
++{
++
+ class RECTANGLE_POINT_EDIT_BEHAVIOR : public POINT_EDIT_BEHAVIOR
+ {
+ public:
+@@ -652,6 +656,12 @@ private:
+     EDA_DRAW_FRAME& m_frame;
+ };
+ 
++} // namespace
++
++
++// File-local: pcbnew defines a class of the same name, and one program may link both.
++namespace
++{
+ 
+ class TEXTBOX_POINT_EDIT_BEHAVIOR : public POINT_EDIT_BEHAVIOR
+ {
+@@ -691,6 +701,8 @@ private:
+     SCH_TEXTBOX& m_textbox;
+ };
+ 
++} // namespace
++
+ 
+ class SHEET_POINT_EDIT_BEHAVIOR : public POINT_EDIT_BEHAVIOR
+ {
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index ce7a4df09e396acf1bb0456b6d807a709ab7d75d..acd92c1dde4d3b55a56b1d88510418c53b50b874 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -2647,7 +2647,8 @@ int SCH_SELECTION_TOOL::SetSelectRect( const TOOL_EVENT& aEvent )
+ 
+ 
+ // Some navigation actions are allowed in selectMultiple
+-const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panDown,
++// File-local: pcbnew's selection tool has an array of the same name.
++static const TOOL_ACTION* allowedActions[] = { &ACTIONS::panUp,          &ACTIONS::panDown,
+                                         &ACTIONS::panLeft,        &ACTIONS::panRight,
+                                         &ACTIONS::cursorUp,       &ACTIONS::cursorDown,
+                                         &ACTIONS::cursorLeft,     &ACTIONS::cursorRight,

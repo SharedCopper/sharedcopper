@@ -8,6 +8,7 @@
 
 #include "harness.h"
 #include "router.h"
+#include "schematic.h"
 #include "selection.h"
 #include "view_controls.h"
 
@@ -614,8 +615,13 @@ std::string KICADWEB::SelfCheck()
     const auto& plugins = PCB_IO_MGR::PLUGIN_REGISTRY::Instance()->AllPlugins();
     os << "},\"io_plugins\":" << plugins.size();
 
+    // The eeschema face (schematic.h).
+    std::string sch = SchSelfCheck();
+    os << ",\"schematic\":" << sch;
+
     // 31 providers on the pinned commit (drc/drc_test_provider_*.cpp).
-    bool ok = providers.size() == 31 && allGenerators && plugins.size() > 1;
+    bool ok = providers.size() == 31 && allGenerators && plugins.size() > 1
+              && sch.find( "\"ok\":true" ) != std::string::npos;
     os << ",\"ok\":" << ( ok ? "true" : "false" ) << "}";
     return os.str();
 }

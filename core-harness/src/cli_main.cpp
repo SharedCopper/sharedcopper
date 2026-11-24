@@ -16,12 +16,21 @@
  *       pcbnew's Change/Update Footprints (footprints.h EditExchangeFootprints, libraries at
  *       <libroot>/<nickname>.pretty), saved as every collaborating copy saves (tracks in reload order)
  *
+ * Schematics (schematic.h; IN is the root .kicad_sch of a hierarchy, symbols from its lib_symbols):
+ *   core-harness sch load <in.kicad_sch>                  sheets, symbols, nets, load time
+ *   core-harness sch save <in.kicad_sch> <out.kicad_sch>  = kicad-cli sch upgrade --force (on a copy)
+ *   core-harness sch erc <in.kicad_sch> <report.json>
+ *       = kicad-cli sch erc --format json --units mm --severity-all
+ *   core-harness sch netlist <in.kicad_sch> <out.net>     = kicad-cli sch export netlist (KiCad s-expr)
+ *   core-harness sch nets <in.kicad_sch> <out.json>       the connection graph's nets and their pins
+ *
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
 
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "schematic.h"
 #include "selection_script.h"
 #include "viewer.h"
 
@@ -41,7 +50,9 @@ static int usage()
 {
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
                      "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
-                     "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json\n" );
+                     "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
+                     "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
+                     "sch netlist IN OUT.net | sch nets IN OUT.json\n" );
     return 2;
 }
 
@@ -188,6 +199,60 @@ int main( int argc, char** argv )
         }
 
         result = nlohmann::json( { { "exchanged", j["results"].size() }, { "ops", j["ops"].size() } } ).dump();
+    }
+    else if( cmd == "sch" && argc >= 4 )
+    {
+        std::string sub = argv[2];
+
+        // As kicad-cli's job handler: `sch upgrade` loads without the root-sheet checks, ERC and
+        // netlist export with them.
+        int h = KICADWEB::SchLoad( wxString::FromUTF8( argv[3] ), sub != "save", &err );
+
+        if( !h )
+        {
+            fprintf( stderr, "load failed: %s\n", err.ToStdString().c_str() );
+            return 1;
+        }
+
+        if( sub == "load" && argc == 4 )
+        {
+            result = KICADWEB::SchStats( h );
+        }
+        else if( sub == "save" && argc == 5 )
+        {
+            if( !KICADWEB::SchUpgradeSave( h, wxString::FromUTF8( argv[4] ), &err ) )
+            {
+                fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+
+            result = KICADWEB::SchStats( h );
+        }
+        else if( sub == "erc" && argc == 5 )
+        {
+            nlohmann::json erc = nlohmann::json::parse( KICADWEB::SchErc( h, wxString::FromUTF8( argv[4] ) ) );
+            nlohmann::json stats = nlohmann::json::parse( KICADWEB::SchStats( h ) );
+            stats["violations"] = erc["violations"];
+            rc = erc.value( "report_written", false ) ? 0 : 1;
+            result = stats.dump();
+        }
+        else if( sub == "netlist" && argc == 5 )
+        {
+            nlohmann::json net = nlohmann::json::parse( KICADWEB::SchNetlist( h, wxString::FromUTF8( argv[4] ) ) );
+            nlohmann::json stats = nlohmann::json::parse( KICADWEB::SchStats( h ) );
+            rc = net.value( "ok", false ) ? 0 : 1;
+            result = stats.dump();
+        }
+        else if( sub == "nets" && argc == 5 )
+        {
+            std::ofstream file( argv[4], std::ios::binary );
+            file << KICADWEB::SchNets( h );
+            result = KICADWEB::SchStats( h );
+        }
+        else
+        {
+            return usage();
+        }
     }
     else if( cmd == "stats" && argc == 3 )
     {

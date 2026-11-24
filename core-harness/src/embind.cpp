@@ -21,6 +21,17 @@
  *   setEnv(name, value)           process environment for the core (e.g. KICAD_WEB_FONT_DIRS),
  *                                 before init()
  *
+ * Schematics (schematic.h; eeschema's engine, kicad-cli's code paths):
+ *   schLoad(files, root) -> handle   files: {"relative/path": Uint8Array} (the .kicad_sch hierarchy,
+ *                                 the .kicad_pro); root: the root sheet's path among them
+ *   schSave(h) -> Uint8Array      the root sheet, `kicad-cli sch upgrade --force` semantics
+ *   schErc(h) -> JSON             {"summary", "report"}: `kicad-cli sch erc --format json --units mm
+ *                                 --severity-all`
+ *   schNetlist(h) -> string       `kicad-cli sch export netlist` (KiCad s-expression)
+ *   schNets(h) -> JSON            the nets and their pins: [{"name", "nodes": ["REF-PIN"]}]
+ *   schStats(h) -> JSON           sheets, screens, symbols, nets, timings
+ *   schFree(h)
+ *
  * Board viewer (viewer.h), drawing with KiCad's VIEW + PCB_PAINTER into a pixel buffer:
  *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
  *   viewerCreateGpu(h, w, h, canvasKey) -> v | 0   KiCad's GPU canvas on WebGPU, presenting into the
@@ -96,6 +107,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
+#include "schematic.h"
 #include "selection.h"
 #include "viewer.h"
 #include "zones.h"
@@ -303,6 +315,100 @@ void setEnv( std::string aName, std::string aValue )
 }
 
 
+std::map<int, std::string> g_schDirs;
+std::map<int, std::string> g_schRoots;
+
+
+/// mkdir -p for the virtual filesystem.
+void makeDirs( const std::string& aDir )
+{
+    for( size_t i = 1; i <= aDir.size(); ++i )
+    {
+        if( i == aDir.size() || aDir[i] == '/' )
+            mkdir( aDir.substr( 0, i ).c_str(), 0755 );
+    }
+}
+
+
+/// Load a schematic project: aFiles maps relative paths to bytes (the .kicad_sch hierarchy, the
+/// .kicad_pro, ...), aRoot names the root sheet among them.
+int schLoad( val aFiles, std::string aRoot )
+{
+    std::string dir = "/work/sch" + std::to_string( g_nextDir++ );
+    makeDirs( dir );
+
+    val keys = val::global( "Object" ).call<val>( "keys", aFiles );
+    int n = keys["length"].as<int>();
+
+    for( int i = 0; i < n; ++i )
+    {
+        std::string rel = keys[i].as<std::string>();
+
+        if( rel.empty() || rel[0] == '/' || rel.find( ".." ) != std::string::npos )
+            throw std::runtime_error( "schLoad: bad file name '" + rel + "'" );
+
+        std::string path = dir + "/" + rel;
+        makeDirs( path.substr( 0, path.rfind( '/' ) ) );
+        writeBytes( path, aFiles[rel] );
+    }
+
+    wxString err;
+    int      h = KICADWEB::SchLoad( wxString::FromUTF8( dir + "/" + aRoot ), true, &err );
+
+    if( !h )
+        throw std::runtime_error( "schLoad: " + err.ToStdString() );
+
+    g_schDirs[h] = dir;
+    g_schRoots[h] = aRoot;
+    return h;
+}
+
+
+/// The root sheet saved as `kicad-cli sch upgrade --force` saves it.
+val schSave( int aHandle )
+{
+    std::string out = g_schDirs[aHandle] + "/saved.kicad_sch";
+    wxString    err;
+
+    if( !KICADWEB::SchUpgradeSave( aHandle, wxString::FromUTF8( out ), &err ) )
+        throw std::runtime_error( "schSave: " + err.ToStdString() );
+
+    val data = toUint8Array( readText( out ) );
+    unlink( out.c_str() );
+    return data;
+}
+
+
+/// ERC as `kicad-cli sch erc --format json --units mm --severity-all`: {"summary", "report"}.
+std::string schErc( int aHandle )
+{
+    std::string report = g_schDirs[aHandle] + "/erc.json";
+    std::string summary = KICADWEB::SchErc( aHandle, wxString::FromUTF8( report ) );
+    return "{\"summary\":" + summary + ",\"report\":" + readText( report ) + "}";
+}
+
+
+/// The KiCad s-expression netlist (`kicad-cli sch export netlist`).
+std::string schNetlist( int aHandle )
+{
+    std::string out = g_schDirs[aHandle] + "/netlist.net";
+    std::string summary = KICADWEB::SchNetlist( aHandle, wxString::FromUTF8( out ) );
+
+    if( !nlohmann::json::parse( summary, nullptr, false ).value( "ok", false ) )
+        throw std::runtime_error( "schNetlist: " + summary );
+
+    return readText( out );
+}
+
+
+void schFree( int aHandle )
+{
+    KICADWEB::SchFree( aHandle );
+    g_schDirs.erase( aHandle );
+    g_schRoots.erase( aHandle );
+}
+
+
 int viewerCreate( int aBoard, int aWidth, int aHeight )
 {
     int v = KICADWEB::ViewerCreate( aBoard, aWidth, aHeight );
@@ -350,6 +456,14 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "version", &version );
     emscripten::function( "freeBoard", &freeBoard );
     emscripten::function( "setEnv", &setEnv );
+
+    emscripten::function( "schLoad", &schLoad );
+    emscripten::function( "schSave", &schSave );
+    emscripten::function( "schErc", &schErc );
+    emscripten::function( "schNetlist", &schNetlist );
+    emscripten::function( "schNets", &KICADWEB::SchNets );
+    emscripten::function( "schStats", &KICADWEB::SchStats );
+    emscripten::function( "schFree", &schFree );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

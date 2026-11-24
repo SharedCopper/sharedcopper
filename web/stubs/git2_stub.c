@@ -19,6 +19,10 @@ static const git_error s_error = { (char*) "libgit2 is not available in the KiCa
 const git_error* git_error_last( void ) { return &s_error; }
 
 // --- repository ------------------------------------------------------------------------------
+int git_repository_open( git_repository** out, const char* path )
+{
+    (void) path; *out = NULL; return GIT_ENOTFOUND;
+}
 void        git_repository_free( git_repository* repo ) { (void) repo; }
 const char* git_repository_path( const git_repository* repo ) { (void) repo; return NULL; }
 const char* git_repository_workdir( const git_repository* repo ) { (void) repo; return NULL; }

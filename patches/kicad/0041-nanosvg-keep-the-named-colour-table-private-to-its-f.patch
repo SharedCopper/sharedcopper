@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 02:32:19 -0800
+Subject: [PATCH] nanosvg: keep the named-colour table private to its file
+
+nsvg__colors is used only inside nanosvg.cpp but has external linkage.
+wxWidgets builds its own copy of nanosvg (bmpsvg.cpp), so a program that
+links KiCad and wxWidgets statically gets "duplicate symbol:
+nsvg__colors".  Make KiCad's table static.
+
+Assisted-by: Claude Code
+---
+ thirdparty/nanosvg/nanosvg.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/thirdparty/nanosvg/nanosvg.cpp b/thirdparty/nanosvg/nanosvg.cpp
+index ad8a9110c73e4fdd217f293be6742b2dc160721b..6c763dbdea9ae8527922bfa0ec599e09d2ef5a47 100644
+--- a/thirdparty/nanosvg/nanosvg.cpp
++++ b/thirdparty/nanosvg/nanosvg.cpp
+@@ -1388,7 +1388,7 @@ typedef struct NSVGNamedColor
+     unsigned int color;
+ } NSVGNamedColor;
+ 
+-NSVGNamedColor nsvg__colors[] = {
++static NSVGNamedColor nsvg__colors[] = {
+ 
+     { "red", NSVG_RGB( 255, 0, 0 ) },
+     { "green", NSVG_RGB( 0, 128, 0 ) },

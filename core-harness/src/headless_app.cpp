@@ -11,6 +11,7 @@
  */
 
 #include "headless_app.h"
+#include "schematic.h"
 
 #include <footprint_editor_settings.h>
 #include <kiface_base.h>
@@ -60,7 +61,8 @@ struct HEADLESS_KIFACE : public KIFACE_BASE
 };
 
 
-/// A KIWAY whose only face is the statically linked headless pcbnew kiface.
+/// A KIWAY whose faces are the statically linked headless kifaces: pcbnew, eeschema, and cvpcb's
+/// footprint services (which ERC and the netlist exporters ask for).
 struct HEADLESS_KIWAY : public KIWAY
 {
     HEADLESS_KIWAY() :
@@ -70,7 +72,13 @@ struct HEADLESS_KIWAY : public KIWAY
 
     KIFACE* KiFACE( FACE_T aFaceId, bool doLoad = true ) override
     {
-        return aFaceId == FACE_PCB ? &Kiface() : nullptr;
+        switch( aFaceId )
+        {
+        case FACE_PCB:   return &Kiface();
+        case FACE_SCH:   return KICADWEB::SchKiface();
+        case FACE_CVPCB: return KICADWEB::CvpcbKiface();
+        default:         return nullptr;
+        }
     }
 };
 
@@ -99,6 +107,12 @@ KIFACE_BASE& Kiface()
 PROJECT& Prj()
 {
     return g_kiway->Prj();
+}
+
+
+KIWAY* KICADWEB::HeadlessKiway()
+{
+    return g_kiway;
 }
 
 
@@ -139,6 +153,14 @@ bool KICADWEB::StartHeadless( int aArgc, char** aArgv, wxString* aError )
     if( !g_kiface.OnKifaceStart( &Pgm(), KFCTL_CLI, g_kiway ) )
     {
         *aError = wxS( "kiface start failed" );
+        return false;
+    }
+
+    // kicad-cli starts a face when a job first asks for it; these start up front.
+    if( !KICADWEB::SchKiface()->OnKifaceStart( &Pgm(), KFCTL_CLI, g_kiway )
+        || !KICADWEB::CvpcbKiface()->OnKifaceStart( &Pgm(), KFCTL_CLI, g_kiway ) )
+    {
+        *aError = wxS( "eeschema/cvpcb kiface start failed" );
         return false;
     }
 
