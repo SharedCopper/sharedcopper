@@ -138,7 +138,7 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
 9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
        track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
 
-### D2: local copy on noook  — running 2026-11-23
+### D2: local copy on noook  — dropped 2026-11-23 (user: "i don't think we need this"; server stopped, script removed)
 User: "get this deployed to sentinel and locally" (UI overhaul `91804a4` + WebGPU default `ac4e963`).
 noook has no Docker, so `scripts/local/run.mjs` (`0e65429`) unpacks the published image's `/app` into
 `%LOCALAPPDATA%\SharedCopper` and runs the server on local Node: `http://localhost:9083/`, boards in
