@@ -25,11 +25,15 @@ nets of the dragged part are highlighted. Asked 2026-11-24.
 - [x] Test hook and layout test step B1r
 - [x] wasm build + `scripts/layout-test.sh` green on sentinel (2026-11-24, all steps incl. B1r;
       KiCad 10.0.8 round trip OK)
-- [x] Commit
+- [x] Commit (`9dea5e6`), pushed with `0d51cf0`
+- [x] Hide Net in Ratsnest (user said yes 2026-11-24): context menu on items with a net, hidden nets
+      listed in the Display panel, kept by name in the per-user view state; core `hiddenNets` in
+      ViewerConfigure (codes looked up again after commits). viewstate + layout tests green (`5c7fd76`).
+- [ ] Deploy: image build, hand pin bump in ops, `/healthz` shows the commit (current)
 
 ## Findings
 
 - Router footprint drags (ROUTER_TOOL::performDragging) are not used here; only `EditDrag*` moves
   parts.
-- No per-net ratsnest hiding in the app yet (pcbnew: Appearance → Nets → hide ratsnest, saved as
-  the project's `hidden_nets`; `RENDER_SETTINGS::GetHiddenNets`).
+- pcbnew hides nets per project (`.kicad_prl` `hidden_nets`, Appearance → Nets); here it is per user
+  and board (view state), like the other .kicad_prl display settings.
