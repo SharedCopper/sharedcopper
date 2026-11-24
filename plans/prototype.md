@@ -33,7 +33,8 @@ service users can rent, with the code released as AGPL.
 - Desktop wx GUI is dropped.
 - Plugin target: KiCad 11 IPC API, plugins hosted server-side; no SWIG.
 - Server is a single self-hostable container (LAN or cloud); plugins co-located with it.
-- PCB first, schematic second (recommended; confirm).
+- PCB first, schematic second (confirmed 2026-11-24). Schematic and the road to parity continue in
+  `plans/parity.md` (M7 onward).
 - Heavy jobs (full DRC, zone refill, ERC, exports, autoroute) are placeable local or remote
   (user asked 2026-11-21). Jobs are pinned to (doc, seq); remote runs a native build of the
   same core; a native "compute worker" can also run on the user's own machine. Interactive
