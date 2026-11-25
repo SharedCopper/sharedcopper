@@ -372,12 +372,30 @@ Steps (increment 4: symbols from libraries + properties):
        Units, licence line), A/P and the toolbar, `inspector.ts` (Properties panel)
 4. [x] Smoke (native == wasm, 48/45/48/48 converged), e2e S1–S7 on Cairo and WebGPU (40/40 each), KiCad
        10.0.8 round trip (ERC 114, exit 0), docs
-5. [ ] Gemini 4 Neon review of the new copy, every suite, merge
+5. [x] Gemini 4 Neon review of the new copy, every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`,
+       all 27 green, 2026-11-24 8:03–9:41 PM PST (04:03–05:41Z); the image now has the `symlib` stage,
+       323 MB in `/app/symlib`, image 1.12 GB), merge
    Gemini 4 Neon review: took "auto-annotate" vs "batch annotation" in the README (the two read as a
    contradiction), "a symbol chooser" (ours, not eeschema's dialog), "the Properties panel", a power
    symbols placeholder with power examples, "or" in the placeholders, "Choose a symbol first",
    "22,911", "Change not applied: <reason>", "Show" for a field's visibility (KiCad's column name),
    "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
+Increments 5 and 6: not started (the session that did 3 and 4 stopped at a merged increment 4).
+Notes for whoever picks them up, from reading the pinned source:
+- Annotate: `SCH_EDIT_FRAME::AnnotateSymbols()` (`eeschema/annotate.cpp`) needs the frame only for its
+  current sheet, the selection tool's selection, `SetSheetNumberAndCount()` (forwards to `SCHEMATIC`),
+  `CheckAnnotate()` (schematic + current sheet) and the UI refresh at the end: a free function with
+  those passed in, the frame method calling it, is a small patch. The dialog's defaults are
+  `EESCHEMA_SETTINGS::m_AnnotatePanel` (scope 0 = whole schematic, sort by X, incremental, recursive,
+  keep existing annotation, repair timestamps); `DIALOG_ANNOTATE::OnAnnotateClick()` shows the call.
+- Copy is `SCH_EDITOR_CONTROL::doCopy()` (the clipboard format is the s-expression the ops already
+  use); Paste (`SCH_EDITOR_CONTROL::Paste()`) is large and frame-bound (new KIIDs, annotation, pasted
+  sheets loading their screens, then the move tool): the frameless split is the bulk of increment 5.
+  Duplicate is `SCH_EDIT_TOOL::Duplicate()` followed by a move: the move tool's host calls exist.
+- Sheets: `SCH_DRAWING_TOOLS::DrawSheet()` (two clicks + the sheet dialog) and `doSyncSheetsPins()`
+  (`sync_sheet_pin/`, left out of the core by 0036) need their own host steps.
+- ERC: `SchErc` (M7) already runs eeschema's ERC on a copy; the server job can follow the board's DRC
+  job (`server/src/jobs.ts`), markers as the board's overlay does.
 Left open: M/G where a click is ambiguous does nothing (eeschema opens its clarification menu and moves
 the item picked); the Properties panel shows one item (eeschema's shows what a multi-selection has in
 common); fields' positions, fonts and justification are not editable yet; symbol body styles (De
@@ -723,7 +741,12 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - [x] M9 increment 2 (selection, move/drag, rotate, mirror, delete through eeschema's tools): merged
       into master after every suite passed
 - [x] M9 increment 3 (wires, buses, labels, junctions, no-connects, bus entries, text through eeschema's
-      drawing tools; R/X/Y during a move): merged into master after every suite passed
+      drawing tools; R/X/Y during a move): merged into master after every suite passed (`490ba5e`; CI
+      "Build image" run 45543202033 failed in the fonts stage, `curl: (60) SSL certificate problem:
+      certificate has expired` from the FreeFont mirror the GNU redirector picked (ISSUES.md's
+      ftp.gnu.org entry, another thread's); its rerun succeeded)
+- [x] M9 increment 4 (symbols from the pinned libraries, the chooser, power symbols, the Properties
+      panel): merged into master after every suite passed
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

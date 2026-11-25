@@ -253,4 +253,10 @@ is read once it shows the item selected; the phone tap's symbol is one whose cen
 
 `kicad-web-core.wasm` 47.36 → 47.48 MiB raw (+0.12), 9.18 → 9.22 MiB brotli (+0.04). The symbol
 libraries are not in the core: 303 MB of bundles on the server (the largest library, MCU_ST_STM32H7,
-20 MB raw, 1.1 MB gzip), fetched one library at a time.
+20 MB raw, 1.1 MB gzip), fetched one library at a time; the image's `/app/symlib` is 323 MB with the
+precompressed index, the image 1.12 GB.
+
+### Every existing suite
+
+All 27 green on the increment's tree (`scripts/compare/m9-all.sh` in `~/build/KiCadWeb-563fe3c3`),
+2026-11-24 8:03–9:41 PM PST (04:03–05:41Z), the service image built with its new `symlib` stage.
