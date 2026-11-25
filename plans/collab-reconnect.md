@@ -13,6 +13,16 @@ until it was refreshed by hand. Make a refresh never necessary.
 - Nothing kept the socket busy: proxies drop idle WebSockets (Cloudflare: 100 s), a deploy
   restarts the server (`1001 server restarting`), a laptop sleep kills the TCP connection.
 
+- Late-joiner race (pre-existing, surfaced by R4): a freshly loaded page got `ops` broadcasts
+  before its board was in the core (`kicadweb.collab.v1.Apply: Error: core not initialised` in
+  Carol's log) and diverged. Fixed: the board loads inside the session queue
+  (`session.exclusive`), as the schematic page already did.
+- Rebased onto M9 (schematic documents through the same session): catch-up uses the new
+  `DocModel.stateOf` (board: `collabStateOf`, schematic: `schCollabStateOf`, with the parent sheet).
+  The reload lives in `CollabSession.reloadWhenNeeded`, used by the board and schematic pages.
+- sentinel's `~/build/KiCadWeb-eaba44ff` core was from 2026-11-24 1:04 AM PST (pre-M7); the
+  schematic suite failed there with `this.core.schLoad is not a function` until rebuilt.
+
 ## Design (decided)
 
 - Server: protocol-level `ping` to every socket every 30 s; a socket that missed the last pong is

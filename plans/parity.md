@@ -19,14 +19,31 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
 
 - PCB first, schematic second: confirmed by the user 2026-11-24 ("Yes. Keep going").
 - Order (Claude, 2026-11-24): schematic core → schematic viewer + projects → schematic editing →
-  schematic ↔ PCB sync → the rest of pcbnew → library editors → 3D. The cloud part database is a
-  separate track that starts once the symbol chooser exists (M9).
+  schematic ↔ PCB sync → the rest of pcbnew → library editors → 3D. The cloud part database is B4
+  below (and `plans/accounts-hosting-parts.md`), after the symbol chooser exists (M9).
 - Same approach as the PCB: KiCad's own engine code in the core (eeschema's `SCHEMATIC`, `SCH_IO`
   KiCad s-expression plugin, `CONNECTION_GRAPH`, `ERC_TESTER`, netlist exporters, `SCH_PAINTER`),
   frameless splits of GUI tools as KiCad patches, collaboration ops as the IPC API's protobuf
   (master has `api/proto/schematic/*` and `eeschema/api/api_handler_sch.cpp`).
 - A "project" is the unit users open: `.kicad_pro` + the `.kicad_sch` hierarchy + `.kicad_pcb`
   (+ project libraries). Boards opened alone keep working.
+- **Roadmap scope** (user, 2026-11-24: "let's add everything we need to get to parity (and beyond) to
+  the roadmap so other threads can keep building"): parity = desktop KiCad 10's eeschema, pcbnew,
+  library editors, 3D viewer, GerbView, simulator and utilities, **plus** PCBJam's hosted product
+  (pcbjam.com, checked 2026-11-24; comparison in
+  [prior-art §1.1](../docs/research/prior-art-and-platform.md)). Tags: `[PCBJam: has]`,
+  `[PCBJam: roadmap]`, `[PCBJam: no]`. "Beyond" items are the B track below.
+- **Approval**: every parity item (M10–M18, P2, P5, P6) is approved by that request; build it
+  without asking. Items marked **needs yes** add infra, cost money or need a choice only the user
+  can make (hostnames, pricing, supplier accounts, a new kind of page beyond KiCad's own): ask
+  first, with the exact proposal.
+- **Claiming work**: a thread claims a milestone or a lettered increment by appending
+  `— in progress, <thread link>` to its line and committing that before starting (as ISSUES.md);
+  each milestone gets its own worktree and sentinel checkout (as M7–M9). Unclaimed items whose
+  dependencies are merged can run in parallel.
+- **Recommended order** (Claude, 2026-11-24): finish M9 → M10 → M11 (its increments in parallel)
+  with P1/P2 alongside → M12 → M13 → M14 → the rest. B1 (history) is the cheapest big
+  differentiator: the op log already holds it.
 
 ## Milestones
 
@@ -306,22 +323,143 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
        round trip (ERC 83, exit 0), docs
 5. [ ] Every suite (`m9-all.sh`), README + UI copy after a Gemini 4 Neon review, merge
 
-### M10: schematic ↔ PCB
-Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group, Update Schematic from PCB,
-footprint assignment, BOM export.
+## Roadmap after M9
 
-### M11: the rest of pcbnew
-M4 follow-ups (diff pairs, length tuning, zone cutouts/rule areas/multi-layer, project and user
-libraries, paste preview), drawing tools (lines, arcs, rects, polygons, text, dimensions), Board
-Setup (layers, design rules, net classes, custom rules), DRC panel, teardrops, fab outputs as jobs
-(Gerber, drill, position, STEP), groups as ops.
+Same approach throughout: KiCad's own code in the core (frameless splits as KiCad patches), the UI in
+TypeScript, every edit a collaboration op, native == wasm, and a suite per increment. Lettered
+increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
+undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M12: library editors
-Symbol editor and footprint editor on the same tools, project libraries stored with the project.
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9)
+- a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
+  pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
+  (back-annotation of references, values, footprints, nets).
+- b. Footprint assignment (cvpcb's model: symbol → footprint with filters and the footprint viewer).
+- c. Symbol Fields Table (bulk field edit as one op group) and BOM export (KiCad's BOM presets and
+  the legacy generator formats), as server jobs and downloads.
+- d. Schematic Setup: formatting, field name templates, pin map and ERC severities, net classes and
+  patterns, bus aliases, text variables; all as project-settings ops (`.kicad_pro`).
+- e. Find / Find and Replace, net navigator, the hierarchy navigator's rename/edit actions.
+- f. Plots and exports as jobs: PDF, SVG, DXF, HPGL, PostScript; netlists (SPICE, Cadstar, OrCAD,
+  Allegro, PADS, XML); page settings and drawing sheet choice.
+- g. Annotation options (by sheet, by X/Y, reset), "Edit Symbol Fields", "Change Symbols", "Update
+  Symbols from Library", symbol unit swap, alternate pin functions, DNP/exclude flags, variants if
+  KiCad 10 has them at the pinned commit.
+- h. Decoupling links on the schematic (user asked, 2026-11-24): the board's dashed cap → IC pin links
+  (`Decouples` field, `core-harness/src/decoupling.{h,cpp}`) drawn as a toggleable overlay on the
+  schematic too, and set from it (pick the cap, then the pin). Spec and decisions:
+  `plans/decoupling-links.md`.
 
-### M13: 3D viewer
-### Cloud part database track
-Moved to [plans/accounts-hosting-parts.md](accounts-hosting-parts.md) (accounts, hosting, the shared parts database).
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
+- a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
+  selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
+  footprint drag with the router, track width / via size from net class and the presets, via
+  stitching and via fence, teardrops, Cleanup Tracks & Vias, Edit Track & Via Properties (bulk),
+  interactive width change.
+- b. Zones: cutouts and holes, rule areas (keepouts, placement rule areas), multi-layer zones,
+  automatic refill after edits that touch pours, zone manager (priorities), copper thieving if master
+  has it.
+- c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
+  (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
+  outline from footprint courtyard, point editors for each.
+- d. Properties: footprint properties (fields, pads, 3D model list, clearances), pad properties and
+  padstacks, text/graphic properties, the property panel for multi-selection (KiCad's
+  `PROPERTIES_PANEL` model), "Edit Text and Graphics Properties" (bulk).
+- e. Board Setup: stackup (physical, dielectric, finishes), layers (count, names, user layers),
+  constraints, pre-defined sizes, net classes and patterns, custom DRC rules (editor with KiCad's
+  syntax check), teardrop and tuning defaults, severities, text variables, embedded files.
+- f. Inspection: DRC panel (markers, exclusions with comments, severities, rerun; schematic parity
+  needs M10), net inspector, board statistics, clearance/constraint resolution reports, find,
+  measure tool, layer pair presets, show ratsnest per net/net class.
+- g. Fab outputs as server jobs, downloadable as a zip: Gerber (X2/X3), drill (Excellon, Gerber X2,
+  drill map), footprint positions, IPC-2581, ODB++, IPC-D-356, STEP/VRML/GLB/STL, PDF/SVG/DXF plots,
+  footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
+- h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
+  preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
+
+### M12: libraries and library editors  [PCBJam: has]  (needs M9 inc. 4)
+- a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
+  stored with the project; pinned kicad-symbols served like `fplib.lock`.
+- b. Symbol editor (eeschema's `SYMBOL_EDIT_FRAME` tools, frameless): pins (pin table), units, body
+  styles, fields, graphics; derived symbols; a library as a collaborative document.
+- c. Footprint editor (pcbnew's `FOOTPRINT_EDIT_FRAME` tools): pads and padstacks, graphics, fields,
+  3D model offsets; footprint wizards only where they are not Python.
+- d. Library browsers (symbol and footprint viewers), "Save as copy" of a read-only official part
+  into a project or team library, Edit in Library from the schematic/board and update back.
+- e. Design blocks (KiCad 9+), if they are in the pinned commit's model.
+- f. Team/org libraries: needs P1.
+
+### M13: 3D viewer  [PCBJam: has]
+OCCT as a lazily loaded wasm module (STEP/IGES models; PCBJam split it out the same way), VRML,
+kicad-packages3D pinned and fetched one model at a time (as footprints), KiCad's 3D canvas on
+WebGL2/WebGPU (decide in the milestone: port its OpenGL renderer onto our RHI or a WebGL2 path),
+the raytracer on pthreads, 3D view per user, presence in 3D.
+
+### M14: GerbView  [PCBJam: has]
+KiCad's gerbview engine in the core and `GERBVIEW_PAINTER` on the same GAL: open uploaded
+Gerber/Excellon/job files and the project's own M11g outputs; layer list, D-code and net/component
+attribute inspection (X2), measure, export to `.kicad_pcb`.
+
+### M15: simulator  [PCBJam: not stated]
+ngspice compiled to wasm in its own Worker (prior art: EEcircuit, `wokwi/ngspice-wasm`), eeschema's
+`SIM_*` model code in the core, simulation commands, the plot panel, probes and tuners, SPICE model
+libraries per project.
+
+### M16: utilities  [PCBJam: not stated]
+PCB Calculator (regulators, track width, via, impedance, E-series, colour code, fusing: its
+computations are GUI-free), Image Converter (bitmap2component), drawing sheet editor (pl_editor),
+new project from template, project archive/unarchive.
+
+### M17: imports  [PCBJam: not stated]
+Open Altium, Eagle, EasyEDA (Std/Pro), CADSTAR, Fabmaster, PADS, gEDA/Lepton, LTspice (schematic)
+and older KiCad formats at upload, through KiCad's own importers in the core; OrCAD and PADS Logic
+need libwmf/libemf2svg (left out in 0006/0036): build them or skip, decided in the milestone.
+
+### M18: plugins  [PCBJam: its own QuickJS system, no Python]
+KiCad's IPC API (protobuf) served by our core over `postMessage` (browser) and the server's socket
+(server-side runs), so `kicad-python` plugins run unchanged: Pyodide in a Worker for pure-Python
+plugins (transport shim for `pynng`, protobuf pin relaxed; prior-art §5.7), server-side sandboxes for
+the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a named collaborator (as
+`scripts/exchange/` already does). Sandbox and resource limits: **needs yes** on the design.
+
+### P track: product (accounts, sharing, hosting, browsers)
+- P1. Accounts and orgs: [accounts-hosting-parts.md](accounts-hosting-parts.md) phases 1–2.
+  [PCBJam: has]
+- P2. Sharing: invite links (expiry, max uses, list and revoke), roles view/comment/edit per project,
+  public projects (anyone with the link views; edit by role), project list per org. [PCBJam: has]
+  (needs P1)
+- P3. Hosted service: accounts plan phase 3. **Needs yes** (its open questions 2–3).
+- P4. Plans, quotas and billing (storage, private projects, seats). **Needs yes** (pricing is the
+  user's). [PCBJam: has]
+- P5. Browsers and devices: Safari and iOS (WebGPU since Safari 26; check threads under COOP/COEP
+  without `credentialless`), Firefox (M3 item 12), touch viewer on phones and tablets, then touch
+  editing. [PCBJam: no Safari/iOS yet; mobile is view-only] Load time and size: trim eeschema's
+  frames (M7 finding), lazy modules, measured against PCBJam on the same three boards (the
+  feasibility report's phase-0 benchmark, never run).
+- P6. Project lifecycle: new empty project and new board/schematic (today only uploads), rename,
+  duplicate, delete, add/remove files, project file browser, download any file. [PCBJam: has]
+
+### B track: beyond parity (what neither KiCad nor PCBJam has)
+- B1. History from the op log: timeline of named and automatic versions, who changed what (per item
+  and per sheet), restore or branch from any seq, visual diff between two versions of the board and
+  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface).
+- B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
+  resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
+- B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
+  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] **Needs yes**.
+- B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
+  supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
+- B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
+  is the seed), scripted edits with review before they land. [PCBJam: roadmap] **Needs yes**.
+- B6. Continuous checks: server-side DRC/ERC after every op group, results live for everyone;
+  named versions produce fab outputs automatically (M11g jobs).
+- B7. Embeds and deep links: a read-only embeddable viewer for READMEs and docs, links to a sheet, a
+  net or an item. **Needs yes** (a new surface).
+- B8. Collaboration extras: follow mode, soft region locks (KiCad issue #25837's idea), offline
+  editing that rebases on reconnect.
+- B9. Remote compute: heavy fills, DRC and the router on server workers (feasibility report §3.4b).
+- B10. Design intent beyond decoupling links: more suggesters filled from the schematic, shown on
+  the board ([decoupling-links.md](decoupling-links.md) is the pattern).
 
 ## Findings / gotchas
 

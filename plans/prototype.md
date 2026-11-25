@@ -26,7 +26,9 @@ service users can rent, with the code released as AGPL.
 
 ## Decisions already made (don't re-ask)
 
-- **Name: SharedCopper** ("SharedCopper for KiCad"), chosen 2026-11-21. Public GitHub repo
+- **Name: SharedCopper**, chosen 2026-11-21. Not "SharedCopper for KiCad" (user, 2026-11-24: it
+  is meant to replace KiCad, not extend it); "KiCad" appears only to name the file formats and the
+  engines it is built on, with the non-affiliation note. Public GitHub repo
   `cinderblock/SharedCopper` (public approved). Local folder stays `KiCadWeb`.
 
 - Architecture B2 (core→WASM + web-native UI + WebGPU RHI + server-authoritative collab).

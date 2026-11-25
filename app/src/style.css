@@ -1802,6 +1802,16 @@ body.project:not(.showing-board) #selection-panel {
   opacity: 0.85;
 }
 
+/* The source offer (/source: the exact commit this server runs) */
+.status-source {
+  flex: none;
+  color: var(--muted);
+}
+
+.status-source:hover {
+  color: var(--text);
+}
+
 /* ---- Context & Clarification Popup Menus ---- */
 
 .popup-menu {
@@ -2147,6 +2157,10 @@ dialog::backdrop {
 @media (max-width: 900px) {
   .tool-hints {
     display: none;
+  }
+
+  .status-source {
+    margin-left: auto;
   }
 
   .board-name {

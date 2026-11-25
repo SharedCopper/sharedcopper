@@ -33,7 +33,7 @@ stamp=$F/.set-v1
 if [ ! -f "$stamp" ]; then
   rm -rf "${F:?}"/*
   # GNU FreeFont 20120503 (GPL-3.0+ with font exception): FreeMono, FreeSans, FreeSerif.
-  ff=$(fetch https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip \
+  ff=$(fetch https://ftpmirror.gnu.org/gnu/freefont/freefont-ttf-20120503.zip \
     7c85baf1bf82a1a1845d1322112bc6ca982221b484e3b3925022e25b5cae89af freefont-ttf-20120503.zip)
   t=$(mktemp -d); unzip -q "$ff" -d "$t"; cp "$t"/freefont-*/*.ttf "$F/"; rm -rf "$t"
   # Liberation 2.1.5 (OFL-1.1): Liberation Mono, Sans, Serif.

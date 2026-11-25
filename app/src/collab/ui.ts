@@ -175,10 +175,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   page.status("Connecting…");
   const welcome = await session.connect(wsUrl);
-  if (!welcome.board) throw new Error("the server's first welcome has no board");
-  await page.ready;
+  const boardB64 = welcome.board;
+  if (!boardB64) throw new Error("the server's first welcome has no board");
   const pro = welcome.pro ? fromB64(welcome.pro).buffer : undefined;
-  const { view } = await page.openBoard(`${welcome.name}.kicad_pcb`, fromB64(welcome.board).buffer, pro);
+  // Loaded inside the session's queue (queued before any message after the welcome is handled):
+  // edits other users make meanwhile apply once the board is in the core, not before it
+  const { view } = await session.exclusive(async () => {
+    await page.ready;
+    return page.openBoard(`${welcome.name}.kicad_pcb`, fromB64(boardB64).buffer, pro);
+  });
 
   const overlay = new Overlay(page.stage, view, session);
 
@@ -550,9 +555,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         href: idx.source,
         target: "_blank",
         rel: "noopener",
-        textContent: `KiCad libraries ${idx.version}`,
+        textContent: `KiCad footprint libraries ${idx.version}`,
       });
-      $("fp-license").append(a, document.createTextNode(", CC-BY-SA 4.0 with the KiCad libraries exception"));
+      // CC-BY-SA 4.0 §3(a): credit, and the licence text (the release's LICENSE.md, served beside it)
+      const license = Object.assign(document.createElement("a"), {
+        href: new URL("LICENSE.md", fplib.base).href,
+        target: "_blank",
+        rel: "noopener",
+        textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
+      });
+      $("fp-license").append(a, document.createTextNode(", "), license);
     } catch (e) {
       page.status(String(e));
       return;
