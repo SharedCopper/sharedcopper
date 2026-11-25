@@ -130,8 +130,53 @@ export interface SchSelectionResult {
   pending?: { candidates: { kiid: string; text: string; class: string }[]; more: boolean };
   /** The selection filter took everything at the point. */
   rejected?: string[];
-  /** eeschema would start drawing here (a click on a pin end or a line end). */
-  autostart?: { tool: "wire" | "bus" | "lines"; x: number; y: number };
+  /** eeschema would start drawing here (a click on a pin end or a line end; `source`: the line to continue). */
+  autostart?: { tool: "wire" | "bus" | "lines"; x: number; y: number; source?: string };
+}
+
+/** eeschema's drawing tools (core-harness/src/sch_drawing.h): "" is the selection tool. */
+export type SchDrawToolName =
+  | ""
+  | "wire"
+  | "bus"
+  | "lines"
+  | "noConnect"
+  | "junction"
+  | "busEntry"
+  | "label"
+  | "globalLabel"
+  | "hierLabel"
+  | "classLabel"
+  | "text";
+
+export type SchLabelShape = "input" | "output" | "bidirectional" | "tristate" | "passive" | "dot" | "round" | "diamond" | "rectangle";
+
+/** What eeschema's label or text dialog takes for a new label or text. */
+export interface SchLabelProps {
+  text?: string;
+  shape?: SchLabelShape;
+  netclass?: string;
+  /** A line chain started from a line's end continues that line (its KIID). */
+  source?: string;
+}
+
+/** The drawing tools' state after a step; `ops` when a commit was pushed. */
+export interface SchDrawResult {
+  ok: boolean;
+  error?: string;
+  tool: SchDrawToolName;
+  /** A wire, bus or line chain in progress. */
+  drawing: boolean;
+  /** A label or text follows the pointer until the click that places it. */
+  placing: boolean;
+  lineMode: "free" | "90" | "45";
+  ops?: CapturedOp[];
+  /** eeschema's status text (why a junction was refused, an empty label). */
+  message?: string;
+  /** The label or text dialog to show first (SchDrawBegin without its properties). */
+  needProps?: boolean;
+  defaults?: SchLabelProps & { class?: string };
+  undone?: boolean;
 }
 
 export interface SchSelectionChoice {
@@ -880,6 +925,15 @@ export interface Requests {
   "kicadweb.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
+  "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
+  "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
+  "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps }, SchDrawResult];
+  "kicadweb.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
+  "kicadweb.schdraw.v1.Finish": [Record<string, never>, SchDrawResult];
+  "kicadweb.schdraw.v1.UndoSegment": [Record<string, never>, SchDrawResult];
+  "kicadweb.schdraw.v1.Posture": [Record<string, never>, SchDrawResult];
+  "kicadweb.schdraw.v1.Cancel": [Record<string, never>, SchDrawResult];
+  "kicadweb.schdraw.v1.Transform": [{ rotate: boolean; ccwOrVertical: boolean }, SchDrawResult];
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
@@ -1024,6 +1078,8 @@ export interface Notifications {
   /** The schematic's move or drag (kicadweb.schedit.v1.MoveBegin) follows the pointer (nm); snapped
    *  to the grid unless `snap` is false (Shift). */
   "kicadweb.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
+  /** The active drawing tool's pointer (nm): segments, a label or a flag follow it. */
+  "kicadweb.schdraw.v1.Motion": { x: number; y: number; snap: boolean };
 }
 
 /** Unsolicited messages from the Worker. */

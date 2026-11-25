@@ -5,13 +5,13 @@
 // navigation around it: the hierarchy tree (the Sheets panel), breadcrumbs, Enter Sheet (double
 // click a sheet symbol), Leave Sheet (Alt+Backspace), Previous/Next Sheet (Page Up/Down), Back and
 // Forward (Alt+Left/Right). With editing on (enableEditing(), the schematic's collaboration session),
-// eeschema's selection, move and edit tools take the pointer and keys (tools.ts); a click also shows
+// eeschema's selection, move, edit and drawing tools take the pointer and keys (tools.ts); a click also shows
 // what is there (a net item highlights its net), and the page wires that to the board for
 // cross-probing (project.ts).
 
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
-import type { Renderer, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
+import type { Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler } from "../view";
 import { SchematicTools } from "./tools";
 
@@ -38,6 +38,8 @@ export interface SchematicPaneEvents {
   onPointer?(world: { x: number; y: number }): void;
   /** A move or drag in progress (to null: over). */
   onMoving?(from: { x: number; y: number }, to: { x: number; y: number } | null): void;
+  /** The drawing tools' state (the active tool, a line or label in progress). */
+  onDrawState?(s: SchDrawResult): void;
   onRenderer?(info: RendererInfo): void;
   status?(text: string): void;
   /** What is under the pointer, for the status bar ("" when nothing). */
@@ -133,6 +135,7 @@ export class SchematicPane {
       onMessage: (text) => this.events.status?.(text),
       onPointer: (w) => this.events.onPointer?.(w),
       onMoving: (from, to) => this.events.onMoving?.(from, to),
+      onDrawState: (s) => this.events.onDrawState?.(s),
     });
     this.tools = tools;
     const viewer = this.tool();

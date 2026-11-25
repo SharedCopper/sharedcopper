@@ -1219,6 +1219,98 @@ body:not(.collab) .inspector {
   overflow: hidden;
 }
 
+/* eeschema's drawing tools, as a row over the canvas (scrolls sideways on a phone) */
+.sch-draw {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 3px 6px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  user-select: none;
+}
+
+.sch-draw:empty {
+  display: none;
+}
+
+.draw-btn {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+}
+
+.draw-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.draw-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* What a click does with the active tool, and the keys as buttons (the phone's way to them) */
+.sch-draw-hint {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  z-index: 5;
+}
+
+.sch-draw-hint[hidden] {
+  display: none;
+}
+
+.draw-hint-text {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+
+.draw-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.draw-hint-actions [hidden] {
+  display: none;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 16em;
+  padding: 4px 8px;
+  background: var(--text);
+  color: var(--panel);
+  border-radius: 5px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.tooltip[hidden] {
+  display: none;
+}
+
 .project-name {
   display: none;
 }

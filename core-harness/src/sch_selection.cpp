@@ -13,6 +13,7 @@
 
 #include "sch_selection.h"
 #include "sch_collab.h"
+#include "sch_drawing.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 #include "view_controls.h"
@@ -33,6 +34,7 @@
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_actions.h>
+#include <tools/sch_drawing_tools.h>
 #include <tools/sch_edit_tool.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
@@ -105,6 +107,7 @@ struct STATE
     SCH_MOVE_TOOL*                              move = nullptr;
     SCH_EDIT_TOOL*                              edit = nullptr;
     SCH_LINE_WIRE_BUS_TOOL*                     wire = nullptr;
+    SCH_DRAWING_TOOLS*                          draw = nullptr;
     KIGFX::VIEW*                                view = nullptr;
     std::unique_ptr<KICADWEB::WEB_VIEW_CONTROLS> controls;
     std::vector<KIID>                           kiids;
@@ -277,8 +280,14 @@ void noteAutostart( STATE& s, OPT_TOOL_EVENT& aEvent )
     VECTOR2I pos = aEvent->Position();
     s.autostart = { { "tool", tool }, { "x", (double) pos.x * 100 }, { "y", (double) pos.y * 100 } };
 
-    // The event's parameters were made for the drawing tool, which does not run here
-    delete aEvent->Parameter<const DRAW_SEGMENT_EVENT_PARAMS*>();
+    // The event's parameters were made for the drawing tool's handler, which does not run here: the
+    // host starts the drawing (SchDrawBegin()) with the line to continue
+    const DRAW_SEGMENT_EVENT_PARAMS* params = aEvent->Parameter<const DRAW_SEGMENT_EVENT_PARAMS*>();
+
+    if( params && params->sourceSegment )
+        s.autostart["source"] = kiidStr( params->sourceSegment->m_Uuid );
+
+    delete params;
     s.controls->ForceCursorPosition( false );
 }
 
@@ -303,6 +312,27 @@ json runEdit( int aSch, STATE& s, const TOOL_ACTION& aAction, double aX, double 
 
     json j = reply( s );
     j["ops"] = ops;
+    return j;
+}
+
+/// R / Shift+R / X / Y while a move is in progress: the edit tool turns the moving items on the
+/// move's commit (they are moving, so it stages nothing of its own) and the move goes on from
+/// there, as SCH_MOVE_TOOL's loop does with those actions.
+json editWhileMoving( STATE& s, const TOOL_ACTION& aAction, bool aRotate )
+{
+    TOOL_EVENT evt = aAction.MakeEvent();
+    evt.SetCommit( s.moveCommit.get() );
+
+    if( aRotate )
+        s.edit->Rotate( evt );
+    else
+        s.edit->Mirror( evt );
+
+    s.move->HostAfterEdit( aRotate );
+
+    json j = reply( s );
+    j["moving"] = true;
+    j["ops"] = json::array();
     return j;
 }
 
@@ -334,10 +364,12 @@ void KICADWEB::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         s->move = new SCH_MOVE_TOOL;
         s->edit = new SCH_EDIT_TOOL;
         s->wire = new SCH_LINE_WIRE_BUS_TOOL;
+        s->draw = new SCH_DRAWING_TOOLS;
         tools->RegisterTool( s->sel );
         tools->RegisterTool( s->move );
         tools->RegisterTool( s->edit );
         tools->RegisterTool( s->wire );
+        tools->RegisterTool( s->draw );
 
         // eeschema loads the project's selection filter over the tool's defaults; a project
         // without a .kicad_prl gets SCH_SELECTION_FILTER_OPTIONS() (everything, locked too)
@@ -398,6 +430,25 @@ void KICADWEB::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
     s->move->HostAttach();
     s->edit->HostAttach();
     s->wire->HostAttach();
+    s->draw->HostAttach();
+}
+
+
+KICADWEB::SCH_TOOL_SET KICADWEB::SchTools( int aSch )
+{
+    SCH_TOOL_SET out;
+
+    if( STATE* s = stateOf( aSch ) )
+        out = { s->sel, s->move, s->edit, s->wire, s->draw, s->controls.get() };
+
+    return out;
+}
+
+
+std::string KICADWEB::SchSelectionReply( int aSch )
+{
+    STATE* s = stateOf( aSch );
+    return s ? reply( *s ).dump() : noViewer();
 }
 
 
@@ -410,6 +461,7 @@ void KICADWEB::SchToolsViewDetached( int aSch )
 
     STATE& s = *it->second;
     SchMoveCancel( aSch );
+    SchDrawReset( aSch );
 
     if( s.areaActive )
         s.sel->AreaCancel();
@@ -433,6 +485,7 @@ void KICADWEB::SchToolsSheetChanged( int aSch )
     {
         // eeschema's DisplayCurrentSheet() clears the selection
         SchMoveCancel( aSch );
+        SchDrawReset( aSch );
         s->sel->ClearSelection( true );
         s->kiids.clear();
         s->sel->Reset( TOOL_BASE::REDRAW );
@@ -830,6 +883,9 @@ std::string KICADWEB::SchEditRotate( int aSch, bool aClockwise, double aX, doubl
     if( !s )
         return noViewer();
 
+    if( s->move->HostInProgress() )
+        return editWhileMoving( *s, aClockwise ? SCH_ACTIONS::rotateCW : SCH_ACTIONS::rotateCCW, true ).dump();
+
     return runEdit( aSch, *s, aClockwise ? SCH_ACTIONS::rotateCW : SCH_ACTIONS::rotateCCW, aX, aY,
                     [&]( TOOL_EVENT& aEvt ) { s->edit->Rotate( aEvt ); }, wxS( "Rotate" ) )
             .dump();
@@ -842,6 +898,9 @@ std::string KICADWEB::SchEditMirror( int aSch, bool aVertical, double aX, double
 
     if( !s )
         return noViewer();
+
+    if( s->move->HostInProgress() )
+        return editWhileMoving( *s, aVertical ? SCH_ACTIONS::mirrorV : SCH_ACTIONS::mirrorH, false ).dump();
 
     return runEdit( aSch, *s, aVertical ? SCH_ACTIONS::mirrorV : SCH_ACTIONS::mirrorH, aX, aY,
                     [&]( TOOL_EVENT& aEvt ) { s->edit->Mirror( aEvt ); }, wxS( "Mirror" ) )

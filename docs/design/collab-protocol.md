@@ -200,7 +200,12 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - **Edits** are eeschema's own tools in the editing client's core (selection, move/drag, rotate,
   mirror, delete: `core-harness/src/sch_selection.h`) pushing that commit; only their result travels.
   A drag's result does not depend on addresses or on the standard library (KiCad patches 0050, 0051),
-  so the native and wasm cores make the same ops.
+  so the native and wasm cores make the same ops. The drawing tools (wires, buses, labels, junctions,
+  no-connect flags, bus entries, text: `core-harness/src/sch_drawing.h`, KiCad patch 0052) are the same:
+  a wire chain is one commit with eeschema's junctions and broken or merged wires, pushed when the chain
+  ends, so it is one op group; a label is an `add` when the click places it. While a chain or a label is
+  in progress the client holds back incoming groups (as during a drag): what is being drawn is not in the
+  sheet yet. Nothing in progress travels; collaborators see the pointer.
 - **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
   moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies

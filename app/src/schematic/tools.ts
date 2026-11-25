@@ -5,16 +5,20 @@
 // eeschema's selection tool handles each mouse event; a drag of the selection is eeschema's Drag
 // (the wires follow) or Move, by its "drag is move" preference; M and G start a move or a drag that
 // follows the pointer until a click (Esc cancels); R / Shift+R rotate, X / Y mirror, Delete deletes,
-// Ctrl+Z / Ctrl+Y undo and redo this user's edits. Every change is a commit in the core, which makes
-// it one op group of the schematic's collaboration session. The keys are eeschema's.
+// Ctrl+Z / Ctrl+Y undo and redo this user's edits (R, X and Y also turn items while they move). The
+// drawing tools (wires, buses, labels, flags, junctions: drawing.ts) take the pointer and the keys while
+// one is active; a click on a pin or a wire's end starts a wire there, as eeschema's does. Every change
+// is a commit in the core, which makes it one op group of the schematic's collaboration session. The
+// keys are eeschema's.
 
 import type { CoreClient } from "../client";
-import type { EditResult, SchSelectionChoice, SchSelectionResult } from "../protocol";
+import type { EditResult, SchDrawResult, SchDrawToolName, SchSelectionChoice, SchSelectionResult } from "../protocol";
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import { DISAMBIGUATION_DELAY_MS, modsOf } from "../collab/tools";
 import type { BoardView, DragMode, ToolHandler } from "../view";
+import { SchematicDrawing } from "./drawing";
 
 type Point = { x: number; y: number };
 
@@ -30,7 +34,22 @@ export interface SchematicToolEvents {
   onPointer?(world: Point): void;
   /** A move or drag follows the pointer: from where it started to where the pointer is now (null: over). */
   onMoving?(from: Point, to: Point | null): void;
+  /** The drawing tools' state changed (the active tool, a line or label in progress). */
+  onDrawState?(s: SchDrawResult): void;
 }
+
+/** eeschema's tool hotkeys (immediate: the tool starts where the pointer is). */
+const DRAW_KEYS: Record<string, SchDrawToolName> = {
+  w: "wire",
+  b: "bus",
+  i: "lines",
+  z: "busEntry",
+  q: "noConnect",
+  j: "junction",
+  l: "label",
+  h: "hierLabel",
+  t: "text",
+};
 
 export class SchematicTools implements ToolHandler {
   /** eeschema's selection: KIIDs, sorted. */
@@ -44,6 +63,8 @@ export class SchematicTools implements ToolHandler {
   onRejected: ((categories: string[]) => void) | null = null;
   /** A move or drag that follows the pointer (M, G, or a drag of the selection). */
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
+  /** eeschema's drawing tools (drawing.ts). */
+  readonly drawing: SchematicDrawing;
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
   private longPress: ReturnType<typeof setTimeout> | null = null;
@@ -58,6 +79,10 @@ export class SchematicTools implements ToolHandler {
     private readonly events: SchematicToolEvents = {},
   ) {
     this.menu = new PopupMenu(host);
+    this.drawing = new SchematicDrawing(core, session, {
+      onState: (s) => this.events.onDrawState?.(s),
+      onMessage: (text) => this.events.onMessage?.(text),
+    });
     const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
@@ -69,7 +94,7 @@ export class SchematicTools implements ToolHandler {
     this.heldMods = modsOf(e);
     this.stopLongPress();
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
-    if (!this.pressAt.second && !this.moving) {
+    if (!this.pressAt.second && !this.moving && !this.drawing.active) {
       const at = this.pressAt;
       this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
     }
@@ -80,6 +105,7 @@ export class SchematicTools implements ToolHandler {
     this.pointer = world;
     this.heldMods = modsOf(e);
     this.events.onPointer?.(world);
+    this.drawing.hover(world, e.shiftKey);
     if (this.moving?.kind === "key") {
       this.moving.moves.push(world);
       this.events.onMoving?.(this.moving.from, world);
@@ -97,12 +123,18 @@ export class SchematicTools implements ToolHandler {
       return;
     }
     if (!at || at.consumed || at.second) return;
+    if (this.drawing.active) {
+      void this.drawing.click(world, e.shiftKey);
+      return;
+    }
     const mods = modsOf(e);
     void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("kicadweb.schselect.v1.Click", { x: world.x, y: world.y, mods }),
     ).then((r) => {
-      if (r && !r.pending) this.events.onClick?.(world, css);
-      if (r?.autostart) this.events.onMessage?.("Drawing wires is not available yet");
+      // A click on a pin or a line end starts a wire (or bus, or line) there, as eeschema's does
+      const a = r?.autostart;
+      if (a) void this.drawing.startAt(a.tool, { x: a.x, y: a.y }, a.source ? { source: a.source } : undefined);
+      else if (r && !r.pending) this.events.onClick?.(world, css);
     });
   }
 
@@ -113,6 +145,10 @@ export class SchematicTools implements ToolHandler {
 
   doubleClick(world: Point, e: MouseEvent) {
     this.stopLongPress();
+    if (this.drawing.active) {
+      void this.drawing.click(world, e.shiftKey, true);
+      return;
+    }
     const mods = modsOf(e);
     const css = this.view.worldToCss(world.x, world.y) ?? { x: 0, y: 0 };
     void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
@@ -127,7 +163,7 @@ export class SchematicTools implements ToolHandler {
     this.stopLongPress();
     const at = this.pressAt;
     this.pressAt = null;
-    if (!at || at.consumed || this.moving) return "none";
+    if (!at || at.consumed || this.moving || this.drawing.active) return "none";
     const start = at.world;
     const mods = modsOf(e);
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
@@ -236,6 +272,31 @@ export class SchematicTools implements ToolHandler {
     const k = e.key.toLowerCase();
     if (this.moving && e.key === "Escape") {
       void this.cancelMove();
+      return true;
+    }
+    // eeschema's move loop passes R, X and Y to the edit tool: the moving items turn, the move goes on
+    if (this.moving && !ctrl && !e.altKey && (k === "r" || k === "x" || k === "y")) {
+      const at = this.pointer;
+      void this.moving.began.then(async (ok) => {
+        if (!ok) return;
+        const r =
+          k === "r"
+            ? await this.core.request("kicadweb.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y })
+            : await this.core.request("kicadweb.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y });
+        this.publish(r);
+      });
+      return true;
+    }
+    if (!this.moving && this.drawing.key(e)) return true;
+    // The drawing tools' keys: the tool starts where the pointer is (a wire's first point, a label's
+    // dialog, a flag placed), as eeschema's immediate actions; the key again while drawing clicks
+    const tool = ctrl && !e.shiftKey && k === "l" ? "globalLabel" : !ctrl && !e.altKey && !e.shiftKey ? DRAW_KEYS[k] : undefined;
+    if (tool && !this.moving) {
+      const s = this.drawing.state;
+      if (s.tool === tool && (s.drawing || s.placing)) void this.drawing.click(this.pointer, false);
+      else if (tool === "busEntry" || tool === "noConnect" || tool === "junction")
+        void this.drawing.setTool(tool).then(() => this.drawing.click(this.pointer, false));
+      else void this.drawing.startAt(tool, this.pointer);
       return true;
     }
     if (ctrl && k === "z" && !e.shiftKey) {

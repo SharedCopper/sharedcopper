@@ -1,0 +1,1914 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 17:23:58 -0800
+Subject: [PATCH] eeschema tools: run the line and placement tools' steps
+ without a frame
+
+A host with no schematic edit frame and no coroutine event loop (a
+headless core whose UI runs elsewhere) could not draw wires, buses and
+graphic lines, or place no-connect flags, junctions, bus entries, labels
+and text with eeschema's own tools: their loops wait for events, read the
+frame's screen, settings and canvas, open the label and text dialogs, and
+push their own commits.
+
+Split the steps of SCH_LINE_WIRE_BUS_TOOL's drawing loop (the cursor and
+grid for an event, a line mode change, a click, a motion, taking back a
+segment, the posture switch, the clean-up) into members the loop calls,
+and add HostDrawBegin/Motion/Click/Finish/UndoSegment/SwitchPosture/
+Cancel: the same steps one event at a time on a commit the host pushes.
+startSegments(), simplifyWireList() and finishSegments() use the tool's
+frameless helpers.
+
+Split SCH_DRAWING_TOOLS::SingleClickPlace()'s item and click into members
+and createNewLabel()/createNewText() into the new item and what the tool
+remembers after the dialog, and add HostSingle* and HostTwoClick* for a
+host: the item follows the pointer, the host supplies what the dialog
+would, the click stages into the host's commit.  Without a frame the
+selection is cleared through the selection tool (toolClearSelection()).
+
+Let SCH_MOVE_TOOL carry on after the edit tool rotated or mirrored the
+moving items (HostAfterEdit), as its loop does with those actions.
+
+Under KICAD_WEB_CORE the drawing tools register no event handlers: those
+open the editor's dialogs.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_drawing_tools.cpp      | 526 +++++++++++----
+ eeschema/tools/sch_drawing_tools.h        |  84 +++
+ eeschema/tools/sch_line_wire_bus_tool.cpp | 741 ++++++++++++++--------
+ eeschema/tools/sch_line_wire_bus_tool.h   |  63 ++
+ eeschema/tools/sch_move_tool.cpp          |  17 +
+ eeschema/tools/sch_move_tool.h            |   6 +
+ eeschema/tools/sch_tool_base.cpp          |  11 +
+ eeschema/tools/sch_tool_base.h            |   3 +
+ 8 files changed, 1075 insertions(+), 376 deletions(-)
+
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index d743b0ea9c7e8ff38801f3454261d4c3589d936f..00952dee165134b81a093a71ac9bd38f5d141722 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -1398,7 +1398,6 @@ int SCH_DRAWING_TOOLS::SingleClickPlace( const TOOL_EVENT& aEvent )
+     SCH_ITEM*             previewItem;
+     bool                  loggedInfoBarError = false;
+     wxString              description;
+-    SCH_SCREEN*           screen = m_frame->GetScreen();
+     bool                  allowRepeat = false;  // Set to true to allow new item repetition
+ 
+     if( m_inDrawingTool )
+@@ -1420,32 +1419,10 @@ int SCH_DRAWING_TOOLS::SingleClickPlace( const TOOL_EVENT& aEvent )
+         }
+     }
+ 
+-    switch( type )
+-    {
+-    case SCH_NO_CONNECT_T:
+-        previewItem = new SCH_NO_CONNECT( cursorPos );
+-        previewItem->SetParent( screen );
+-        description = _( "Add No Connect Flag" );
+-        allowRepeat = true;
+-        break;
+-
+-    case SCH_JUNCTION_T:
+-        previewItem = new SCH_JUNCTION( cursorPos );
+-        previewItem->SetParent( screen );
+-        description = _( "Add Junction" );
+-        break;
++    previewItem = newSingleClickItem( type, cursorPos, description, allowRepeat );
+ 
+-    case SCH_BUS_WIRE_ENTRY_T:
+-        previewItem = new SCH_BUS_WIRE_ENTRY( cursorPos );
+-        previewItem->SetParent( screen );
+-        description = _( "Add Wire to Bus Entry" );
+-        allowRepeat = true;
+-        break;
+-
+-    default:
+-        wxASSERT_MSG( false, "Unknown item type in SCH_DRAWING_TOOLS::SingleClickPlace" );
++    if( !previewItem )
+         return 0;
+-    }
+ 
+     m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+@@ -1505,64 +1482,25 @@ int SCH_DRAWING_TOOLS::SingleClickPlace( const TOOL_EVENT& aEvent )
+         else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+                 || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
+         {
+-            if( SCH_ITEM* existingItem = screen->GetItem( cursorPos, 0, type ) )
++            SCH_COMMIT   commit( m_toolMgr );
++            SINGLE_CLICK result = singleClickPlace( commit, type, previewItem, cursorPos, allowRepeat );
++
++            if( result == SINGLE_CLICK::NOT_ALLOWED )
+             {
+-                // No connects can be "toggled"/removed by clicking on them again
+-                // It helps with not having to fight pin selection ambiguity
+-                if( type == SCH_NO_CONNECT_T )
+-                {
+-                    SCH_COMMIT commit( m_toolMgr );
+-                    commit.Removed( existingItem, screen );
+-                    m_frame->RemoveFromScreen( existingItem, screen );
+-                    commit.Push( _( "Remove No Connect Flag" ) );
+-                }
++                m_frame->ShowInfoBarError( _( "Junction location contains no joinable wires and/or pins." ) );
++                loggedInfoBarError = true;
++                continue;
+             }
+-            else
++            else if( result == SINGLE_CLICK::PLACED && type == SCH_JUNCTION_T && loggedInfoBarError )
+             {
+-                if( type == SCH_JUNCTION_T )
+-                {
+-                    if( !screen->IsExplicitJunctionAllowed( cursorPos ) )
+-                    {
+-                        m_frame->ShowInfoBarError( _( "Junction location contains no joinable wires and/or pins." ) );
+-                        loggedInfoBarError = true;
+-                        continue;
+-                    }
+-                    else if( loggedInfoBarError )
+-                    {
+-                        m_frame->GetInfoBar()->Dismiss();
+-                    }
+-                }
+-
+-                if( type == SCH_JUNCTION_T )
+-                {
+-                    SCH_COMMIT commit( m_toolMgr );
+-                    SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
+-                    lwbTool->AddJunction( &commit, screen, cursorPos );
+-
+-                    m_frame->Schematic().CleanUp( &commit );
+-
+-                    commit.Push( description );
+-                }
+-                else
+-                {
+-                    SCH_ITEM* newItem = static_cast<SCH_ITEM*>( previewItem->Clone() );
+-                    const_cast<KIID&>( newItem->m_Uuid ) = KIID();
+-                    newItem->SetPosition( cursorPos );
+-                    newItem->SetFlags( IS_NEW );
+-                    m_frame->AddToScreen( newItem, screen );
+-
+-                    if( allowRepeat )
+-                        m_frame->SaveCopyForRepeatItem( newItem );
+-
+-                    SCH_COMMIT commit( m_toolMgr );
+-                    commit.Added( newItem, screen );
+-
+-                    m_frame->Schematic().CleanUp( &commit );
+-
+-                    commit.Push( description );
+-                }
++                m_frame->GetInfoBar()->Dismiss();
+             }
+ 
++            if( result == SINGLE_CLICK::REMOVED )
++                commit.Push( _( "Remove No Connect Flag" ) );
++            else if( result == SINGLE_CLICK::PLACED )
++                commit.Push( description );
++
+             if( evt->IsDblClick( BUT_LEFT )
+                 || evt->IsAction( &ACTIONS::cursorDblClick )
+                 || type == SCH_SHEET_PIN_T )  // Finish tool.
+@@ -1677,7 +1615,7 @@ int SCH_DRAWING_TOOLS::SingleClickPlace( const TOOL_EVENT& aEvent )
+ 
+ SCH_LINE* SCH_DRAWING_TOOLS::findWire( const VECTOR2I& aPosition )
+ {
+-    for( SCH_ITEM* item : m_frame->GetScreen()->Items().Overlapping( SCH_LINE_T, aPosition ) )
++    for( SCH_ITEM* item : toolScreen()->Items().Overlapping( SCH_LINE_T, aPosition ) )
+     {
+         SCH_LINE* line = static_cast<SCH_LINE*>( item );
+ 
+@@ -1696,7 +1634,7 @@ wxString SCH_DRAWING_TOOLS::findWireLabelDriverName( SCH_LINE* aWire )
+ {
+     wxASSERT( aWire->IsWire() );
+ 
+-    SCH_SHEET_PATH sheetPath = m_frame->GetCurrentSheet();
++    SCH_SHEET_PATH sheetPath = toolSheet();
+ 
+     const auto labelDriverName = []( const auto& aConnection ) -> wxString
+     {
+@@ -1710,7 +1648,7 @@ wxString SCH_DRAWING_TOOLS::findWireLabelDriverName( SCH_LINE* aWire )
+ 
+     if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
+     {
+-        const auto connection = m_frame->Schematic().Connectivity().Connection( aWire->m_Uuid, sheetPath.PathRef() );
++        const auto connection = toolSchematic().Connectivity().Connection( aWire->m_Uuid, sheetPath.PathRef() );
+         return connection ? labelDriverName( *connection ) : wxString();
+     }
+ 
+@@ -1719,8 +1657,7 @@ wxString SCH_DRAWING_TOOLS::findWireLabelDriverName( SCH_LINE* aWire )
+ }
+ 
+ 
+-bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
+-                                        std::list<std::unique_ptr<SCH_LABEL_BASE>>& aLabelList )
++SCH_LABEL_BASE* SCH_DRAWING_TOOLS::newLabel( const VECTOR2I& aPosition, int aType, wxString& aNetName )
+ {
+     SCHEMATIC*          schematic = getModel<SCHEMATIC>();
+     SCHEMATIC_SETTINGS& settings = schematic->Settings();
+@@ -1767,12 +1704,12 @@ bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
+ 
+     default:
+         wxFAIL_MSG( "SCH_DRAWING_TOOLS::createNewLabel() unknown label type" );
+-        return false;
++        return nullptr;
+     }
+ 
+     // The normal parent is the current screen for these labels, set by SCH_SCREEN::Append()
+     // but it is also used during placement for SCH_HIERLABEL before beeing appended
+-    labelItem->SetParent( m_frame->GetScreen() );
++    labelItem->SetParent( toolScreen() );
+ 
+     labelItem->SetTextSize( VECTOR2I( settings.m_DefaultTextSize, settings.m_DefaultTextSize ) );
+ 
+@@ -1786,26 +1723,17 @@ bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
+     labelItem->SetSpinStyle( m_lastTextOrientation );
+     labelItem->SetFlags( IS_NEW | IS_MOVING );
+ 
++    // Auto-create from attached wire
+     if( !netName.IsEmpty() )
+-    {
+-        // Auto-create from attached wire
+         labelItem->SetText( netName );
+-    }
+-    else
+-    {
+-        DIALOG_LABEL_PROPERTIES dlg( m_frame, labelItem, true );
+ 
+-        dlg.SetLabelList( &aLabelList );
++    aNetName = netName;
++    return labelItem;
++}
+ 
+-        // QuasiModal required for syntax help and Scintilla auto-complete
+-        if( dlg.ShowQuasiModal() != wxID_OK )
+-        {
+-            dlg.GetFieldsGridTable()->DetachFields();
+-            delete labelItem;
+-            return false;
+-        }
+-    }
+ 
++void SCH_DRAWING_TOOLS::rememberLabel( SCH_LABEL_BASE* labelItem, int aType )
++{
+     if( aType != LAYER_NETCLASS_REFS )
+     {
+         m_lastTextBold = labelItem->IsBold();
+@@ -1823,6 +1751,34 @@ bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
+     {
+         m_lastNetClassFlagShape = labelItem->GetShape();
+     }
++}
++
++
++bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
++                                        std::list<std::unique_ptr<SCH_LABEL_BASE>>& aLabelList )
++{
++    wxString        netName;
++    SCH_LABEL_BASE* labelItem = newLabel( aPosition, aType, netName );
++
++    if( !labelItem )
++        return false;
++
++    if( netName.IsEmpty() )
++    {
++        DIALOG_LABEL_PROPERTIES dlg( m_frame, labelItem, true );
++
++        dlg.SetLabelList( &aLabelList );
++
++        // QuasiModal required for syntax help and Scintilla auto-complete
++        if( dlg.ShowQuasiModal() != wxID_OK )
++        {
++            dlg.GetFieldsGridTable()->DetachFields();
++            delete labelItem;
++            return false;
++        }
++    }
++
++    rememberLabel( labelItem, aType );
+ 
+     if( aLabelList.empty() )
+         aLabelList.push_back( std::unique_ptr<SCH_LABEL_BASE>( labelItem ) );
+@@ -1833,7 +1789,7 @@ bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
+ }
+ 
+ 
+-SCH_TEXT* SCH_DRAWING_TOOLS::createNewText( const VECTOR2I& aPosition )
++SCH_TEXT* SCH_DRAWING_TOOLS::newText( const VECTOR2I& aPosition )
+ {
+     SCHEMATIC*          schematic = getModel<SCHEMATIC>();
+     SCHEMATIC_SETTINGS& settings = schematic->Settings();
+@@ -1849,6 +1805,23 @@ SCH_TEXT* SCH_DRAWING_TOOLS::createNewText( const VECTOR2I& aPosition )
+     textItem->SetVertJustify( m_lastTextVJustify );
+     textItem->SetTextAngle( m_lastTextAngle );
+     textItem->SetFlags( IS_NEW | IS_MOVING );
++    return textItem;
++}
++
++
++void SCH_DRAWING_TOOLS::rememberText( SCH_TEXT* textItem )
++{
++    m_lastTextBold = textItem->IsBold();
++    m_lastTextItalic = textItem->IsItalic();
++    m_lastTextHJustify = textItem->GetHorizJustify();
++    m_lastTextVJustify = textItem->GetVertJustify();
++    m_lastTextAngle = textItem->GetTextAngle();
++}
++
++
++SCH_TEXT* SCH_DRAWING_TOOLS::createNewText( const VECTOR2I& aPosition )
++{
++    SCH_TEXT* textItem = newText( aPosition );
+ 
+     DIALOG_TEXT_PROPERTIES dlg( m_frame, textItem );
+ 
+@@ -1859,11 +1832,7 @@ SCH_TEXT* SCH_DRAWING_TOOLS::createNewText( const VECTOR2I& aPosition )
+         return nullptr;
+     }
+ 
+-    m_lastTextBold = textItem->IsBold();
+-    m_lastTextItalic = textItem->IsItalic();
+-    m_lastTextHJustify = textItem->GetHorizJustify();
+-    m_lastTextVJustify = textItem->GetVertJustify();
+-    m_lastTextAngle = textItem->GetTextAngle();
++    rememberText( textItem );
+     return textItem;
+ }
+ 
+@@ -3379,8 +3348,352 @@ SCH_HIERLABEL* SCH_DRAWING_TOOLS::importHierLabel( SCH_SHEET* aSheet )
+ }
+ 
+ 
++SCH_ITEM* SCH_DRAWING_TOOLS::newSingleClickItem( KICAD_T aType, const VECTOR2I& aPos, wxString& aDescription,
++                                                bool& aAllowRepeat )
++{
++    SCH_SCREEN* screen = toolScreen();
++    SCH_ITEM*   previewItem = nullptr;
++
++    switch( aType )
++    {
++    case SCH_NO_CONNECT_T:
++        previewItem = new SCH_NO_CONNECT( aPos );
++        previewItem->SetParent( screen );
++        aDescription = _( "Add No Connect Flag" );
++        aAllowRepeat = true;
++        break;
++
++    case SCH_JUNCTION_T:
++        previewItem = new SCH_JUNCTION( aPos );
++        previewItem->SetParent( screen );
++        aDescription = _( "Add Junction" );
++        break;
++
++    case SCH_BUS_WIRE_ENTRY_T:
++        previewItem = new SCH_BUS_WIRE_ENTRY( aPos );
++        previewItem->SetParent( screen );
++        aDescription = _( "Add Wire to Bus Entry" );
++        aAllowRepeat = true;
++        break;
++
++    default:
++        wxASSERT_MSG( false, "Unknown item type in SCH_DRAWING_TOOLS::SingleClickPlace" );
++        return nullptr;
++    }
++
++    return previewItem;
++}
++
++
++SCH_DRAWING_TOOLS::SINGLE_CLICK SCH_DRAWING_TOOLS::singleClickPlace( SCH_COMMIT& aCommit, KICAD_T aType,
++                                                                     SCH_ITEM* aPreviewItem,
++                                                                     const VECTOR2I& aCursorPos, bool aAllowRepeat )
++{
++    SCH_SCREEN* screen = toolScreen();
++
++    if( SCH_ITEM* existingItem = screen->GetItem( aCursorPos, 0, aType ) )
++    {
++        // No connects can be "toggled"/removed by clicking on them again
++        // It helps with not having to fight pin selection ambiguity
++        if( aType == SCH_NO_CONNECT_T )
++        {
++            aCommit.Removed( existingItem, screen );
++            toolRemoveFromScreen( existingItem, screen );
++            return SINGLE_CLICK::REMOVED;
++        }
++
++        return SINGLE_CLICK::NONE;
++    }
++
++    if( aType == SCH_JUNCTION_T )
++    {
++        if( !screen->IsExplicitJunctionAllowed( aCursorPos ) )
++            return SINGLE_CLICK::NOT_ALLOWED;
++
++        SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
++        lwbTool->AddJunction( &aCommit, screen, aCursorPos );
++
++        toolSchematic().CleanUp( &aCommit );
++    }
++    else
++    {
++        SCH_ITEM* newItem = static_cast<SCH_ITEM*>( aPreviewItem->Clone() );
++        const_cast<KIID&>( newItem->m_Uuid ) = KIID();
++        newItem->SetPosition( aCursorPos );
++        newItem->SetFlags( IS_NEW );
++        toolAddToScreen( newItem, screen );
++
++        if( aAllowRepeat && m_frame )
++            m_frame->SaveCopyForRepeatItem( newItem );
++
++        aCommit.Added( newItem, screen );
++
++        toolSchematic().CleanUp( &aCommit );
++    }
++
++    return SINGLE_CLICK::PLACED;
++}
++
++
++void SCH_DRAWING_TOOLS::HostSingleBegin( KICAD_T aType )
++{
++    HostSingleEnd();
++
++    auto      host = std::make_unique<HOST_SINGLE>();
++    wxString  description;
++    SCH_ITEM* previewItem = newSingleClickItem( aType, VECTOR2I(), description, host->allowRepeat );
++
++    if( !previewItem )
++        return;
++
++    toolClearSelection();
++    host->type = aType;
++    host->preview.reset( previewItem );
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    m_hostSingle = std::move( host );
++}
++
++
++VECTOR2I SCH_DRAWING_TOOLS::hostSingleCursor( const VECTOR2I& aPos, bool aSnap )
++{
++    // As SingleClickPlace()'s loop for an event at aPos
++    EE_GRID_HELPER& grid = *m_hostSingle->grid;
++    grid.SetSnap( aSnap );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    VECTOR2I cursorPos = grid.ResolveSnap( aPos, grid.GetItemGrid( m_hostSingle->preview.get() ), nullptr ).position;
++    getViewControls()->ForceCursorPosition( true, cursorPos );
++    m_hostSingle->cursorPos = cursorPos;
++    return cursorPos;
++}
++
++
++void SCH_DRAWING_TOOLS::HostSingleMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostSingle )
++        return;
++
++    VECTOR2I cursorPos = hostSingleCursor( aPos, aSnap );
++    m_hostSingle->preview->SetPosition( cursorPos );
++    m_view->ClearPreview();
++    m_view->AddToPreview( m_hostSingle->preview->Clone() );
++}
++
++
++int SCH_DRAWING_TOOLS::HostSingleClick( SCH_COMMIT* aCommit, const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostSingle )
++        return 0;
++
++    VECTOR2I     cursorPos = hostSingleCursor( aPos, aSnap );
++    SINGLE_CLICK result = singleClickPlace( *aCommit, m_hostSingle->type, m_hostSingle->preview.get(), cursorPos,
++                                            m_hostSingle->allowRepeat );
++
++    switch( result )
++    {
++    case SINGLE_CLICK::PLACED: return 1;
++    case SINGLE_CLICK::REMOVED: return 2;
++    case SINGLE_CLICK::NOT_ALLOWED: return -1;
++    default: return 0;
++    }
++}
++
++
++void SCH_DRAWING_TOOLS::HostSingleTransform( bool aRotate, bool aCCWOrVertical )
++{
++    if( !m_hostSingle || m_hostSingle->type != SCH_BUS_WIRE_ENTRY_T )
++        return;
++
++    // SingleClickPlace()'s rotate and mirror of the bus entry it places
++    SCH_BUS_ENTRY_BASE* busItem = static_cast<SCH_BUS_ENTRY_BASE*>( m_hostSingle->preview.get() );
++
++    if( aRotate )
++        busItem->Rotate( busItem->GetPosition(), aCCWOrVertical );
++    else if( aCCWOrVertical )
++        busItem->MirrorVertically( busItem->GetPosition().y );
++    else
++        busItem->MirrorHorizontally( busItem->GetPosition().x );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( m_hostSingle->preview->Clone() );
++}
++
++
++void SCH_DRAWING_TOOLS::HostSingleEnd()
++{
++    if( !m_hostSingle )
++        return;
++
++    m_view->ClearPreview();
++    getViewControls()->ForceCursorPosition( false );
++    m_hostSingle.reset();
++}
++
++
++SCH_ITEM* SCH_DRAWING_TOOLS::HostTwoClickBegin( int aLayer, const VECTOR2I& aPos, bool aSnap,
++                                                const std::function<bool( SCH_ITEM* )>& aEdit )
++{
++    HostTwoClickCancel();
++
++    auto              host = std::make_unique<HOST_TWO_CLICK>();
++    GRID_HELPER_GRIDS snapGrid = aLayer == LAYER_NOTES ? GRID_TEXT : GRID_CONNECTABLE;
++
++    host->layer = aLayer;
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->grid->SetSnap( aSnap );
++    host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    // TwoClickPlace()'s first click
++    toolClearSelection();
++
++    VECTOR2I  cursorPos = host->grid->ResolveSnap( aPos, snapGrid, nullptr ).position;
++    SCH_ITEM* item = nullptr;
++
++    if( aLayer == LAYER_NOTES )
++    {
++        SCH_TEXT* text = newText( cursorPos );
++
++        if( !aEdit( text ) )
++        {
++            delete text;
++            return nullptr;
++        }
++
++        rememberText( text );
++        item = text;
++        host->description = _( "Add Text" );
++    }
++    else
++    {
++        wxString        netName;
++        SCH_LABEL_BASE* label = newLabel( cursorPos, aLayer, netName );
++
++        if( !label )
++            return nullptr;
++
++        // A wire driven by a label names a new label without asking
++        if( netName.IsEmpty() && !aEdit( label ) )
++        {
++            delete label;
++            return nullptr;
++        }
++
++        rememberLabel( label, aLayer );
++        item = label;
++        host->description = aLayer == LAYER_HIERLABEL ? _( "Add Hierarchical Label" ) : _( "Add Label" );
++    }
++
++    cursorPos = host->grid->ResolveSnap( aPos, snapGrid, item ).position;
++    host->item = item;
++    host->cursorPos = cursorPos;
++    m_hostTwoClick = std::move( host );
++
++    // prepItemForPlacement()
++    item->SetPosition( cursorPos );
++    item->SetFlags( IS_NEW | IS_MOVING );
++
++    // Not placed yet, so pass a nullptr screen reference
++    item->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( item, false );
++    item->RunOnChildren( [&]( SCH_ITEM* aChild )
++                         {
++                             m_view->AddToPreview( aChild, false );
++                         },
++                         RECURSE_MODE::NO_RECURSE );
++
++    m_selectionTool->ClearSelection( true );
++    m_selectionTool->AddItemToSel( item, true /*quiet mode*/ );
++    HostTwoClickRefresh();
++    return item;
++}
++
++
++void SCH_DRAWING_TOOLS::HostTwoClickMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostTwoClick )
++        return;
++
++    GRID_HELPER_GRIDS snapGrid = m_hostTwoClick->layer == LAYER_NOTES ? GRID_TEXT : GRID_CONNECTABLE;
++    EE_GRID_HELPER&   grid = *m_hostTwoClick->grid;
++
++    grid.SetSnap( aSnap );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++    m_hostTwoClick->cursorPos = grid.ResolveSnap( aPos, snapGrid, m_hostTwoClick->item ).position;
++    getViewControls()->ForceCursorPosition( true, m_hostTwoClick->cursorPos );
++    HostTwoClickRefresh();
++}
++
++
++void SCH_DRAWING_TOOLS::HostTwoClickRefresh()
++{
++    if( !m_hostTwoClick )
++        return;
++
++    // TwoClickPlace()'s motion and refreshPreview
++    SCH_ITEM* item = m_hostTwoClick->item;
++    item->CalcEdit( m_hostTwoClick->cursorPos );
++    m_view->ClearPreview();
++    m_view->AddToPreview( item->Clone() );
++}
++
++
++bool SCH_DRAWING_TOOLS::HostTwoClickPlace( SCH_COMMIT* aCommit )
++{
++    if( !m_hostTwoClick )
++        return false;
++
++    // TwoClickPlace()'s second click
++    SCH_ITEM*   item = m_hostTwoClick->item;
++    SCH_SCREEN* screen = toolScreen();
++
++    item->ClearFlags( IS_MOVING );
++
++    if( item->IsConnectable() )
++        toolAutoRotateItem( screen, item );
++
++    if( m_frame )
++        m_frame->SaveCopyForRepeatItem( item );
++
++    toolAddToScreen( item, screen );
++    aCommit->Added( item, screen );
++
++    item->AutoplaceFields( screen, AUTOPLACE_AUTO );
++
++    m_view->ClearPreview();
++    getViewControls()->ForceCursorPosition( false );
++    m_hostTwoClick.reset();
++    return true;
++}
++
++
++void SCH_DRAWING_TOOLS::HostTwoClickCancel()
++{
++    if( !m_hostTwoClick )
++        return;
++
++    // TwoClickPlace()'s cleanup
++    toolClearSelection();
++    m_view->ClearPreview();
++    getViewControls()->ForceCursorPosition( false );
++    delete m_hostTwoClick->item;
++    m_hostTwoClick.reset();
++}
++
++
++SCH_ITEM* SCH_DRAWING_TOOLS::HostTwoClickItem() const
++{
++    return m_hostTwoClick ? m_hostTwoClick->item : nullptr;
++}
++
++
+ void SCH_DRAWING_TOOLS::setTransitions()
+ {
++#ifndef KICAD_WEB_CORE
++    // The headless core drives the placement steps through the Host calls instead: the handlers
++    // open the editor's dialogs (symbol chooser, label, text, sheet, table and image dialogs).
++
+     // clang-format off
+     Go( &SCH_DRAWING_TOOLS::PlaceSymbol,           SCH_ACTIONS::placeSymbol.MakeEvent() );
+     Go( &SCH_DRAWING_TOOLS::PlaceSymbol,           SCH_ACTIONS::placePower.MakeEvent() );
+@@ -3406,4 +3719,5 @@ void SCH_DRAWING_TOOLS::setTransitions()
+     Go( &SCH_DRAWING_TOOLS::SyncAllSheetsPins,     SCH_ACTIONS::syncAllSheetsPins.MakeEvent() );
+     Go( &SCH_DRAWING_TOOLS::AutoPlaceAllSheetPins, SCH_ACTIONS::autoplaceAllSheetPins.MakeEvent() );
+     // clang-format on
++#endif
+ }
+diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
+index 88f622f0b4c913d116d73609cc72f4de212827a5..153c6a8624511821098317af2fc6a5b9e185e78f 100644
+--- a/eeschema/tools/sch_drawing_tools.h
++++ b/eeschema/tools/sch_drawing_tools.h
+@@ -27,6 +27,9 @@
+ #include <sch_label.h>
+ #include <status_popup.h>
+ #include <sync_sheet_pin/dialog_sync_sheet_pins.h>
++#include <tools/ee_grid_helper.h>
++#include <functional>
++#include <memory>
+ 
+ class SCH_SYMBOL;
+ class SCH_BUS_WIRE_ENTRY;
+@@ -67,7 +70,66 @@ public:
+     int SyncAllSheetsPins( const TOOL_EVENT& aEvent );
+     int AutoPlaceAllSheetPins( const TOOL_EVENT& aEvent );
+ 
++    /*
++     * SingleClickPlace() and TwoClickPlace() one event at a time, for a host with no frame and no
++     * event loop (the KiCadWeb core; call HostAttach() first). A placement stages into the commit
++     * the host gives the click, which the host then pushes.
++     */
++
++    /// Place no-connect flags, junctions or wire-to-bus entries (@a aType SCH_NO_CONNECT_T,
++    /// SCH_JUNCTION_T, SCH_BUS_WIRE_ENTRY_T) until HostSingleEnd().
++    void HostSingleBegin( KICAD_T aType );
++    void HostSingleMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// A click at @a aPos: 1 placed, 2 removed (a click on a no-connect flag), 0 nothing, -1 not
++    /// allowed (a junction where no wires or pins join).
++    int  HostSingleClick( SCH_COMMIT* aCommit, const VECTOR2I& aPos, bool aSnap );
++
++    /// Rotate (@a aRotate; @a aCCWOrVertical counter-clockwise) or mirror (vertically, else
++    /// horizontally) the bus entry about to be placed.
++    void HostSingleTransform( bool aRotate, bool aCCWOrVertical );
++    void HostSingleEnd();
++
++    /// TwoClickPlace()'s first click for a label (@a aLayer LAYER_LOCLABEL, LAYER_GLOBLABEL,
++    /// LAYER_HIERLABEL, LAYER_NETCLASS_REFS) or a text (LAYER_NOTES) at @a aPos: the new item, which
++    /// @a aEdit fills in as eeschema's label or text dialog would (false: cancelled; nothing is
++    /// made). A local or global label on a wire driven by a label takes its name without asking.
++    /// The item then follows the pointer (selected, so rotate and mirror act on it).
++    SCH_ITEM* HostTwoClickBegin( int aLayer, const VECTOR2I& aPos, bool aSnap,
++                                 const std::function<bool( SCH_ITEM* )>& aEdit );
++    void      HostTwoClickMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// Redraw the item where it is (after a rotate or mirror of it).
++    void      HostTwoClickRefresh();
++
++    /// The second click: the item placed (staged into @a aCommit).
++    bool      HostTwoClickPlace( SCH_COMMIT* aCommit );
++    void      HostTwoClickCancel();
++    SCH_ITEM* HostTwoClickItem() const;
++
+ private:
++    enum class SINGLE_CLICK
++    {
++        NONE,
++        PLACED,
++        REMOVED,
++        NOT_ALLOWED
++    };
++
++    /// SingleClickPlace()'s item to place and its click
++    SCH_ITEM*    newSingleClickItem( KICAD_T aType, const VECTOR2I& aPos, wxString& aDescription,
++                                     bool& aAllowRepeat );
++    SINGLE_CLICK singleClickPlace( SCH_COMMIT& aCommit, KICAD_T aType, SCH_ITEM* aPreviewItem,
++                                   const VECTOR2I& aCursorPos, bool aAllowRepeat );
++    VECTOR2I     hostSingleCursor( const VECTOR2I& aPos, bool aSnap );
++
++    /// createNewLabel() and createNewText() without their dialogs: the new item, and what the tool
++    /// remembers of it once the dialog is done
++    SCH_LABEL_BASE* newLabel( const VECTOR2I& aPosition, int aType, wxString& aNetName );
++    void            rememberLabel( SCH_LABEL_BASE* aLabel, int aType );
++    SCH_TEXT*       newText( const VECTOR2I& aPosition );
++    void            rememberText( SCH_TEXT* aText );
++
+     SCH_LINE* findWire( const VECTOR2I& aPosition );
+ 
+     /// Gets the (global) label name driving this wire, if it is driven by a label
+@@ -113,6 +175,28 @@ private:
+     bool                                    m_inDrawingTool; // Re-entrancy guard
+     std::unique_ptr<STATUS_TEXT_POPUP>      m_statusPopup;
+     std::unique_ptr<DIALOG_SYNC_SHEET_PINS> m_dialogSyncSheetPin;
++
++    /// A host's placements in progress
++    struct HOST_SINGLE
++    {
++        KICAD_T                         type = TYPE_NOT_INIT;
++        bool                            allowRepeat = false;
++        std::unique_ptr<SCH_ITEM>       preview;
++        VECTOR2I                        cursorPos;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
++    struct HOST_TWO_CLICK
++    {
++        int                             layer = 0;
++        SCH_ITEM*                       item = nullptr;
++        wxString                        description;
++        VECTOR2I                        cursorPos;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
++    std::unique_ptr<HOST_SINGLE>    m_hostSingle;
++    std::unique_ptr<HOST_TWO_CLICK> m_hostTwoClick;
+ };
+ 
+ #endif /* SCH_DRAWING_TOOLS_H */
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.cpp b/eeschema/tools/sch_line_wire_bus_tool.cpp
+index fcefa33f80939668d9fd44ad98d746897657ca46..c21c66280a3881ebab98002afea5948215972a17 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.cpp
++++ b/eeschema/tools/sch_line_wire_bus_tool.cpp
+@@ -576,7 +576,7 @@ SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::doUnfoldBus( SCH_COMMIT& aCommit, const wxStri
+ 
+ const SCH_SHEET_PIN* SCH_LINE_WIRE_BUS_TOOL::getSheetPin( const VECTOR2I& aPosition )
+ {
+-    SCH_SCREEN* screen = m_frame->GetScreen();
++    SCH_SCREEN* screen = toolScreen();
+ 
+     for( SCH_ITEM* item : screen->Items().Overlapping( SCH_SHEET_T, aPosition ) )
+     {
+@@ -730,16 +730,317 @@ void SCH_LINE_WIRE_BUS_TOOL::computeBreakPoint( const std::pair<SCH_LINE*, SCH_L
+ }
+ 
+ 
++/// The 45-degree mode's posture, kept across drawings as the loop's static was
++static bool s_drawPosture = false;
++
++
++VECTOR2I SCH_LINE_WIRE_BUS_TOOL::drawCursor( EE_GRID_HELPER& aGrid, SCH_LINE* aSegment, const VECTOR2D& aPos,
++                                             bool aSnap, bool aUseGrid, int aType )
++{
++    GRID_HELPER_GRIDS gridType = ( aType == LAYER_NOTES ) ? GRID_GRAPHICS : GRID_WIRES;
++
++    aGrid.SetMask( GRID_HELPER::ALL );
++    aGrid.SetSnap( aSnap );
++    aGrid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && aUseGrid );
++
++    if( aSegment )
++    {
++        if( aSegment->GetStartPoint().x == aSegment->GetEndPoint().x )
++            aGrid.ClearMaskFlag( GRID_HELPER::VERTICAL );
++
++        if( aSegment->GetStartPoint().y == aSegment->GetEndPoint().y )
++            aGrid.ClearMaskFlag( GRID_HELPER::HORIZONTAL );
++    }
++
++    VECTOR2I cursorPos = aGrid.ResolveSnap( aPos, gridType, aSegment ).position;
++    getViewControls()->ForceCursorPosition( true, cursorPos );
++    return cursorPos;
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::drawModeChange( SCH_COMMIT& aCommit, SCH_LINE*& aSegment, int aCurrentMode,
++                                             int aLastMode, const VECTOR2I& aCursorPos )
++{
++    // Need to delete extra segment if we have one
++    if( aSegment && aCurrentMode == LINE_MODE::LINE_MODE_FREE && m_wires.size() >= 2 )
++    {
++        m_wires.pop_back();
++        m_selectionTool->RemoveItemFromSel( aSegment );
++        delete aSegment;
++
++        aSegment = m_wires.back();
++        aSegment->SetEndPoint( aCursorPos );
++    }
++    // Add a segment so we can move orthogonally/45
++    else if( aSegment && aLastMode == LINE_MODE::LINE_MODE_FREE )
++    {
++        aSegment->SetEndPoint( aCursorPos );
++
++        // Create a new segment, and chain it after the current segment.
++        aSegment = static_cast<SCH_LINE*>( aSegment->Duplicate( true, &aCommit ) );
++        aSegment->SetFlags( IS_NEW | IS_MOVING );
++        aSegment->SetStartPoint( aCursorPos );
++        m_wires.push_back( aSegment );
++
++        m_selectionTool->AddItemToSel( aSegment, true /*quiet mode*/ );
++    }
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::drawCleanup( SCH_LINE*& aSegment )
++{
++    SCH_SCREEN* screen = toolScreen();
++
++    toolClearSelection();
++
++    for( SCH_LINE* wire : m_wires )
++        delete wire;
++
++    m_wires.clear();
++    aSegment = nullptr;
++
++    if( m_busUnfold.entry )
++        toolRemoveFromScreen( m_busUnfold.entry, screen );
++
++    if( m_busUnfold.label && !m_busUnfold.label_placed )
++        m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
++
++    if( m_busUnfold.label && m_busUnfold.label_placed )
++        toolRemoveFromScreen( m_busUnfold.label, screen );
++
++    delete m_busUnfold.entry;
++    delete m_busUnfold.label;
++    m_busUnfold = {};
++
++    m_view->ClearPreview();
++    m_view->ShowPreview( false );
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::drawClick( SCH_COMMIT& aCommit, SCH_LINE*& aSegment, int aType,
++                                        const VECTOR2I& aCursorPos, int aMode, bool aDouble )
++{
++    SCH_SCREEN* screen = toolScreen();
++    VECTOR2I    cursorPos = aCursorPos;
++    bool        twoSegments = aMode != LINE_MODE::LINE_MODE_FREE;
++
++    // First click when unfolding places the label and wire-to-bus entry
++    if( m_busUnfold.in_progress && !m_busUnfold.label_placed )
++    {
++        wxASSERT( aType == LAYER_WIRE );
++
++        toolAddToScreen( m_busUnfold.label, screen );
++        m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
++        m_busUnfold.label_placed = true;
++    }
++
++    if( !aSegment )
++    {
++        aSegment = startSegments( aCommit, aType, VECTOR2D( cursorPos ) );
++    }
++    // Create a new segment if we're out of previously-created ones
++    else if( !aSegment->IsNull()
++             || ( twoSegments && !m_wires[m_wires.size() - 2]->IsNull() ) )
++    {
++        // Terminate the command if the end point is on a pin, junction, label, or another
++        // wire or bus.
++        if( screen->IsTerminalPoint( cursorPos, aSegment->GetLayer() ) )
++        {
++            finishSegments( aCommit );
++            aSegment = nullptr;
++            return true;
++        }
++        else
++        {
++            int placedSegments = 1;
++
++            // When placing lines with the forty-five degree end, the user is
++            // targetting the endpoint with the angled portion, so it's more
++            // intuitive to place both segments at the same time.
++            if( aMode == LINE_MODE::LINE_MODE_45 )
++                placedSegments++;
++
++            aSegment->SetEndPoint( cursorPos );
++
++            for( int i = 0; i < placedSegments; i++ )
++            {
++                // Create a new segment, and chain it after the current segment.
++                aSegment = static_cast<SCH_LINE*>( aSegment->Duplicate( true, &aCommit ) );
++                aSegment->SetFlags( IS_NEW | IS_MOVING );
++                aSegment->SetStartPoint( cursorPos );
++                m_wires.push_back( aSegment );
++
++                m_selectionTool->AddItemToSel( aSegment, true /*quiet mode*/ );
++            }
++        }
++    }
++
++    if( aSegment && aDouble )
++    {
++        if( twoSegments && m_wires.size() >= 2 )
++            computeBreakPoint( { m_wires[m_wires.size() - 2], aSegment }, cursorPos, (LINE_MODE) aMode, s_drawPosture );
++
++        finishSegments( aCommit );
++        aSegment = nullptr;
++        return true;
++    }
++
++    return false;
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::drawMotion( SCH_LINE*& aSegment, const VECTOR2I& aCursorPos, int aMode )
++{
++    VECTOR2I cursorPos = aCursorPos;
++    bool     twoSegments = aMode != LINE_MODE::LINE_MODE_FREE;
++
++    m_view->ClearPreview();
++
++    // Update the bus unfold posture based on the mouse movement
++    if( m_busUnfold.in_progress && !m_busUnfold.label_placed )
++    {
++        VECTOR2I cursor_delta = cursorPos - m_busUnfold.origin;
++        SCH_BUS_WIRE_ENTRY* entry = m_busUnfold.entry;
++
++        bool flipX = ( cursor_delta.x < 0 );
++        bool flipY = ( cursor_delta.y < 0 );
++
++        // Erase and redraw if necessary
++        if( flipX != m_busUnfold.flipX || flipY != m_busUnfold.flipY )
++        {
++            VECTOR2I size  = entry->GetSize();
++            int    ySign = flipY ? -1 : 1;
++            int    xSign = flipX ? -1 : 1;
++
++            size.x = std::abs( size.x ) * xSign;
++            size.y = std::abs( size.y ) * ySign;
++            entry->SetSize( size );
++
++            m_busUnfold.flipY = flipY;
++            m_busUnfold.flipX = flipX;
++
++            toolUpdateItem( entry, false, true );
++            m_wires.front()->SetStartPoint( entry->GetEnd() );
++        }
++
++        // Update the label "ghost" position
++        m_busUnfold.label->SetPosition( cursorPos );
++        m_view->AddToPreview( m_busUnfold.label->Clone() );
++
++        // Ensure segment is non-null at the start of bus unfold
++        if( !aSegment )
++            aSegment = m_wires.back();
++    }
++
++    if( aSegment )
++    {
++        // Coerce the line to vertical/horizontal/45 as necessary
++        if( twoSegments && m_wires.size() >= 2 )
++            computeBreakPoint( { m_wires[m_wires.size() - 2], aSegment }, cursorPos, (LINE_MODE) aMode, s_drawPosture );
++        else
++            aSegment->SetEndPoint( cursorPos );
++    }
++
++    for( SCH_LINE* wire : m_wires )
++    {
++        if( !wire->IsNull() )
++            m_view->AddToPreview( wire->Clone() );
++    }
++
++    std::vector<SCH_ITEM*> previewItems;
++
++    for( SCH_LINE* wire : m_wires )
++    {
++        if( !wire->IsNull() )
++            previewItems.push_back( wire );
++    }
++
++    if( m_busUnfold.entry )
++        previewItems.push_back( m_busUnfold.entry );
++
++    for( SCH_JUNCTION* jct : JUNCTION_HELPERS::PreviewJunctions( toolScreen(), previewItems ) )
++        m_view->AddToPreview( jct, true );
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::drawUndoSegment( SCH_LINE*& aSegment, VECTOR2I& aCursorPos, int aMode )
++{
++    bool twoSegments = aMode != LINE_MODE::LINE_MODE_FREE;
++
++    if( ( aMode == LINE_MODE::LINE_MODE_FREE && m_wires.size() > 1 )
++        || ( LINE_MODE::LINE_MODE_90 && m_wires.size() > 2 ) )
++    {
++        m_view->ClearPreview();
++
++        m_wires.pop_back();
++        m_selectionTool->RemoveItemFromSel( aSegment );
++        delete aSegment;
++
++        aSegment = m_wires.back();
++        aCursorPos = aSegment->GetEndPoint();
++        getViewControls()->WarpMouseCursor( aCursorPos, true );
++
++        // Find new bend point for current mode
++        if( twoSegments && m_wires.size() >= 2 )
++            computeBreakPoint( { m_wires[m_wires.size() - 2], aSegment }, aCursorPos, (LINE_MODE) aMode, s_drawPosture );
++        else
++            aSegment->SetEndPoint( aCursorPos );
++
++        for( SCH_LINE* wire : m_wires )
++        {
++            if( !wire->IsNull() )
++                m_view->AddToPreview( wire->Clone() );
++        }
++
++        return true;
++    }
++
++    return false;
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::drawSwitchPosture( SCH_LINE* aSegment, const VECTOR2I& aCursorPos, int aMode )
++{
++    s_drawPosture = !s_drawPosture;
++
++    // The 90 degree mode doesn't have a forced posture like
++    // the 45 degree mode and computeBreakPoint maintains existing 90s' postures.
++    // Instead, just swap the 90 angle here.
++    if( aMode == LINE_MODE::LINE_MODE_90 )
++    {
++        m_view->ClearPreview();
++
++        SCH_LINE* line2 = m_wires[m_wires.size() - 1];
++        SCH_LINE* line1 = m_wires[m_wires.size() - 2];
++
++        VECTOR2I delta2 = line2->GetEndPoint() - line2->GetStartPoint();
++        VECTOR2I delta1 = line1->GetEndPoint() - line1->GetStartPoint();
++
++        line2->SetStartPoint(line2->GetEndPoint() - delta1);
++        line1->SetEndPoint(line1->GetStartPoint() + delta2);
++
++        for( SCH_LINE* wire : m_wires )
++        {
++            if( !wire->IsNull() )
++                m_view->AddToPreview( wire->Clone() );
++        }
++
++        return false;
++    }
++
++    VECTOR2I cursorPos = aCursorPos;
++    computeBreakPoint( { m_wires[m_wires.size() - 2], aSegment }, cursorPos, (LINE_MODE) aMode, s_drawPosture );
++    return true;    // the preview needs a refresh
++}
++
++
+ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT& aCommit,
+                                             int aType, bool aQuitOnDraw )
+ {
+-    SCH_SCREEN*           screen = m_frame->GetScreen();
+     SCH_LINE*             segment = nullptr;
+     EE_GRID_HELPER        grid( m_toolMgr );
+-    GRID_HELPER_GRIDS     gridType = ( aType == LAYER_NOTES ) ? GRID_GRAPHICS : GRID_WIRES;
+     KIGFX::VIEW_CONTROLS* controls = getViewControls();
+-    int                   lastMode = m_frame->eeconfig()->m_Drawing.line_mode;
+-    static bool           posture = false;
++    int                   lastMode = toolSettings()->m_Drawing.line_mode;
+ 
+     auto setCursor =
+             [&]()
+@@ -754,34 +1055,6 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+                     m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::LINE_WIRE );
+             };
+ 
+-    auto cleanup =
+-            [&] ()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-
+-                for( SCH_LINE* wire : m_wires )
+-                    delete wire;
+-
+-                m_wires.clear();
+-                segment = nullptr;
+-
+-                if( m_busUnfold.entry )
+-                    m_frame->RemoveFromScreen( m_busUnfold.entry, screen );
+-
+-                if( m_busUnfold.label && !m_busUnfold.label_placed )
+-                    m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
+-
+-                if( m_busUnfold.label && m_busUnfold.label_placed )
+-                    m_frame->RemoveFromScreen( m_busUnfold.label, screen );
+-
+-                delete m_busUnfold.entry;
+-                delete m_busUnfold.label;
+-                m_busUnfold = {};
+-
+-                m_view->ClearPreview();
+-                m_view->ShowPreview( false );
+-            };
+-
+     Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+     controls->ShowCursor( true );
+@@ -801,7 +1074,7 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+     // Main loop: keep receiving events
+     while( TOOL_EVENT* evt = Wait() )
+     {
+-        LINE_MODE currentMode = (LINE_MODE) m_frame->eeconfig()->m_Drawing.line_mode;
++        LINE_MODE currentMode = (LINE_MODE) toolSettings()->m_Drawing.line_mode;
+         bool      twoSegments = currentMode != LINE_MODE::LINE_MODE_FREE;
+ 
+         // The tool hotkey is interpreted as a click when drawing
+@@ -809,52 +1082,17 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+                                 && evt->HasPosition() && evt->Matches( aTool );
+ 
+         setCursor();
+-        grid.SetMask( GRID_HELPER::ALL );
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-
+-        if( segment )
+-        {
+-            if( segment->GetStartPoint().x == segment->GetEndPoint().x )
+-                grid.ClearMaskFlag( GRID_HELPER::VERTICAL );
+-
+-            if( segment->GetStartPoint().y == segment->GetEndPoint().y )
+-                grid.ClearMaskFlag( GRID_HELPER::HORIZONTAL );
+-        }
+ 
+         VECTOR2D eventPosition = evt->HasPosition() ? evt->Position()
+                                                     : controls->GetMousePosition();
+ 
+-        VECTOR2I cursorPos = grid.ResolveSnap( eventPosition, gridType, segment ).position;
+-        controls->ForceCursorPosition( true, cursorPos );
++        VECTOR2I cursorPos = drawCursor( grid, segment, eventPosition, !evt->Modifier( MD_SHIFT ),
++                                         !evt->DisableGridSnapping(), aType );
+ 
+         // Need to handle change in H/V mode while drawing
+         if( currentMode != lastMode )
+         {
+-            // Need to delete extra segment if we have one
+-            if( segment && currentMode == LINE_MODE::LINE_MODE_FREE && m_wires.size() >= 2 )
+-            {
+-                m_wires.pop_back();
+-                m_selectionTool->RemoveItemFromSel( segment );
+-                delete segment;
+-
+-                segment = m_wires.back();
+-                segment->SetEndPoint( cursorPos );
+-            }
+-            // Add a segment so we can move orthogonally/45
+-            else if( segment && lastMode == LINE_MODE::LINE_MODE_FREE )
+-            {
+-                segment->SetEndPoint( cursorPos );
+-
+-                // Create a new segment, and chain it after the current segment.
+-                segment = static_cast<SCH_LINE*>( segment->Duplicate( true, &aCommit ) );
+-                segment->SetFlags( IS_NEW | IS_MOVING );
+-                segment->SetStartPoint( cursorPos );
+-                m_wires.push_back( segment );
+-
+-                m_selectionTool->AddItemToSel( segment, true /*quiet mode*/ );
+-            }
+-
++            drawModeChange( aCommit, segment, currentMode, lastMode, cursorPos );
+             lastMode = currentMode;
+         }
+ 
+@@ -867,7 +1105,7 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+ 
+             if( segment || m_busUnfold.in_progress )
+             {
+-                cleanup();
++                drawCleanup( segment );
+ 
+                 if( aQuitOnDraw )
+                     break;
+@@ -919,70 +1157,10 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+                 || ( segment && evt->IsAction( &ACTIONS::cursorDblClick ) )
+                 || isSyntheticClick )
+         {
+-            // First click when unfolding places the label and wire-to-bus entry
+-            if( m_busUnfold.in_progress && !m_busUnfold.label_placed )
+-            {
+-                wxASSERT( aType == LAYER_WIRE );
+-
+-                m_frame->AddToScreen( m_busUnfold.label, screen );
+-                m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
+-                m_busUnfold.label_placed = true;
+-            }
+-
+-            if( !segment )
+-            {
+-                segment = startSegments( aCommit, aType, VECTOR2D( cursorPos ) );
+-            }
+-            // Create a new segment if we're out of previously-created ones
+-            else if( !segment->IsNull()
+-                     || ( twoSegments && !m_wires[m_wires.size() - 2]->IsNull() ) )
+-            {
+-                // Terminate the command if the end point is on a pin, junction, label, or another
+-                // wire or bus.
+-                if( screen->IsTerminalPoint( cursorPos, segment->GetLayer() ) )
+-                {
+-                    finishSegments( aCommit );
+-                    segment = nullptr;
+-
+-                    aCommit.Push( _( "Draw Wires" ) );
+-
+-                    if( aQuitOnDraw )
+-                        break;
+-                }
+-                else
+-                {
+-                    int placedSegments = 1;
+-
+-                    // When placing lines with the forty-five degree end, the user is
+-                    // targetting the endpoint with the angled portion, so it's more
+-                    // intuitive to place both segments at the same time.
+-                    if( currentMode == LINE_MODE::LINE_MODE_45 )
+-                        placedSegments++;
+-
+-                    segment->SetEndPoint( cursorPos );
++            bool isDouble = evt->IsDblClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorDblClick );
+ 
+-                    for( int i = 0; i < placedSegments; i++ )
+-                    {
+-                        // Create a new segment, and chain it after the current segment.
+-                        segment = static_cast<SCH_LINE*>( segment->Duplicate( true, &aCommit ) );
+-                        segment->SetFlags( IS_NEW | IS_MOVING );
+-                        segment->SetStartPoint( cursorPos );
+-                        m_wires.push_back( segment );
+-
+-                        m_selectionTool->AddItemToSel( segment, true /*quiet mode*/ );
+-                    }
+-                }
+-            }
+-
+-            if( segment && (   evt->IsDblClick( BUT_LEFT )
+-                            || evt->IsAction( &ACTIONS::cursorDblClick ) ) )
++            if( drawClick( aCommit, segment, aType, cursorPos, currentMode, isDouble ) )
+             {
+-                if( twoSegments && m_wires.size() >= 2 )
+-                    computeBreakPoint( { m_wires[m_wires.size() - 2], segment }, cursorPos, currentMode, posture );
+-
+-                finishSegments( aCommit );
+-                segment = nullptr;
+-
+                 aCommit.Push( _( "Draw Wires" ) );
+ 
+                 if( aQuitOnDraw )
+@@ -994,101 +1172,15 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+         //
+         else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
+         {
+-            m_view->ClearPreview();
+-
+-            // Update the bus unfold posture based on the mouse movement
+-            if( m_busUnfold.in_progress && !m_busUnfold.label_placed )
+-            {
+-                VECTOR2I cursor_delta = cursorPos - m_busUnfold.origin;
+-                SCH_BUS_WIRE_ENTRY* entry = m_busUnfold.entry;
+-
+-                bool flipX = ( cursor_delta.x < 0 );
+-                bool flipY = ( cursor_delta.y < 0 );
+-
+-                // Erase and redraw if necessary
+-                if( flipX != m_busUnfold.flipX || flipY != m_busUnfold.flipY )
+-                {
+-                    VECTOR2I size  = entry->GetSize();
+-                    int    ySign = flipY ? -1 : 1;
+-                    int    xSign = flipX ? -1 : 1;
+-
+-                    size.x = std::abs( size.x ) * xSign;
+-                    size.y = std::abs( size.y ) * ySign;
+-                    entry->SetSize( size );
+-
+-                    m_busUnfold.flipY = flipY;
+-                    m_busUnfold.flipX = flipX;
+-
+-                    m_frame->UpdateItem( entry, false, true );
+-                    m_wires.front()->SetStartPoint( entry->GetEnd() );
+-                }
+-
+-                // Update the label "ghost" position
+-                m_busUnfold.label->SetPosition( cursorPos );
+-                m_view->AddToPreview( m_busUnfold.label->Clone() );
+-
+-                // Ensure segment is non-null at the start of bus unfold
+-                if( !segment )
+-                    segment = m_wires.back();
+-            }
+-
+-            if( segment )
+-            {
+-                // Coerce the line to vertical/horizontal/45 as necessary
+-                if( twoSegments && m_wires.size() >= 2 )
+-                    computeBreakPoint( { m_wires[m_wires.size() - 2], segment }, cursorPos, currentMode, posture );
+-                else
+-                    segment->SetEndPoint( cursorPos );
+-            }
+-
+-            for( SCH_LINE* wire : m_wires )
+-            {
+-                if( !wire->IsNull() )
+-                    m_view->AddToPreview( wire->Clone() );
+-            }
+-
+-            std::vector<SCH_ITEM*> previewItems;
+-
+-            for( SCH_LINE* wire : m_wires )
+-            {
+-                if( !wire->IsNull() )
+-                    previewItems.push_back( wire );
+-            }
+-
+-            if( m_busUnfold.entry )
+-                previewItems.push_back( m_busUnfold.entry );
+-
+-            for( SCH_JUNCTION* jct : JUNCTION_HELPERS::PreviewJunctions( m_frame->GetScreen(), previewItems ) )
+-                m_view->AddToPreview( jct, true );
++            drawMotion( segment, cursorPos, currentMode );
+         }
+         else if( evt->IsAction( &SCH_ACTIONS::undoLastSegment )
+                  || evt->IsAction( &ACTIONS::doDelete )
+                  || evt->IsAction( &ACTIONS::undo ) )
+         {
+-            if( ( currentMode == LINE_MODE::LINE_MODE_FREE && m_wires.size() > 1 )
+-                || ( LINE_MODE::LINE_MODE_90 && m_wires.size() > 2 ) )
++            if( drawUndoSegment( segment, cursorPos, currentMode ) )
+             {
+-                m_view->ClearPreview();
+-
+-                m_wires.pop_back();
+-                m_selectionTool->RemoveItemFromSel( segment );
+-                delete segment;
+-
+-                segment = m_wires.back();
+-                cursorPos = segment->GetEndPoint();
+-                getViewControls()->WarpMouseCursor( cursorPos, true );
+-
+-                // Find new bend point for current mode
+-                if( twoSegments && m_wires.size() >= 2 )
+-                    computeBreakPoint( { m_wires[m_wires.size() - 2], segment }, cursorPos, currentMode, posture );
+-                else
+-                    segment->SetEndPoint( cursorPos );
+-
+-                for( SCH_LINE* wire : m_wires )
+-                {
+-                    if( !wire->IsNull() )
+-                        m_view->AddToPreview( wire->Clone() );
+-                }
++                // the segment was taken back
+             }
+             else if( evt->IsAction( &ACTIONS::undo ) )
+             {
+@@ -1102,36 +1194,8 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+         }
+         else if( evt->IsAction( &SCH_ACTIONS::switchSegmentPosture ) && m_wires.size() >= 2 )
+         {
+-            posture = !posture;
+-
+-            // The 90 degree mode doesn't have a forced posture like
+-            // the 45 degree mode and computeBreakPoint maintains existing 90s' postures.
+-            // Instead, just swap the 90 angle here.
+-            if( currentMode == LINE_MODE::LINE_MODE_90 )
+-            {
+-                m_view->ClearPreview();
+-
+-                SCH_LINE* line2 = m_wires[m_wires.size() - 1];
+-                SCH_LINE* line1 = m_wires[m_wires.size() - 2];
+-
+-                VECTOR2I delta2 = line2->GetEndPoint() - line2->GetStartPoint();
+-                VECTOR2I delta1 = line1->GetEndPoint() - line1->GetStartPoint();
+-
+-                line2->SetStartPoint(line2->GetEndPoint() - delta1);
+-                line1->SetEndPoint(line1->GetStartPoint() + delta2);
+-
+-                for( SCH_LINE* wire : m_wires )
+-                {
+-                    if( !wire->IsNull() )
+-                        m_view->AddToPreview( wire->Clone() );
+-                }
+-            }
+-            else
+-            {
+-                computeBreakPoint( { m_wires[m_wires.size() - 2], segment }, cursorPos, currentMode, posture );
+-
++            if( drawSwitchPosture( segment, cursorPos, currentMode ) )
+                 m_toolMgr->PostAction( ACTIONS::refreshPreview );
+-            }
+         }
+         //------------------------------------------------------------------------
+         // Handle context menu:
+@@ -1196,11 +1260,143 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+ }
+ 
+ 
++bool SCH_LINE_WIRE_BUS_TOOL::HostDrawBegin( SCH_COMMIT* aCommit, int aLayer, const VECTOR2I& aPos, bool aSnap,
++                                            SCH_LINE* aSource )
++{
++    if( m_hostDraw || m_inDrawingTool )
++        return false;
++
++    // As DrawSegments() with a position
++    toolClearSelection();
++
++    auto host = std::make_unique<HOST_DRAW>();
++    host->commit = aCommit;
++    host->type = aLayer;
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->lastMode = toolSettings()->m_Drawing.line_mode;
++
++    GRID_HELPER_GRIDS gridType = ( aLayer == LAYER_NOTES ) ? GRID_GRAPHICS : GRID_WIRES;
++    host->grid->SetSnap( aSnap );
++    host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    VECTOR2D cursorPos = host->grid->ResolveSnap( aPos, gridType, nullptr ).position;
++    host->segment = startSegments( *aCommit, aLayer, cursorPos, aSource );
++    host->cursorPos = KiROUND( cursorPos );
++    m_inDrawingTool = true;
++    m_hostDraw = std::move( host );
++
++    drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, m_hostDraw->lastMode );
++    return true;
++}
++
++
++int SCH_LINE_WIRE_BUS_TOOL::hostDrawEvent( const VECTOR2I& aPos, bool aSnap )
++{
++    // The start of doDrawSegments()'s loop for an event at aPos
++    HOST_DRAW& host = *m_hostDraw;
++    int        currentMode = toolSettings()->m_Drawing.line_mode;
++
++    host.cursorPos = drawCursor( *host.grid, host.segment, aPos, aSnap, true, host.type );
++
++    if( currentMode != host.lastMode )
++    {
++        drawModeChange( *host.commit, host.segment, currentMode, host.lastMode, host.cursorPos );
++        host.lastMode = currentMode;
++    }
++
++    return currentMode;
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::HostDrawMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostDraw )
++        return;
++
++    int mode = hostDrawEvent( aPos, aSnap );
++    drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, mode );
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::HostDrawClick( const VECTOR2I& aPos, bool aSnap, bool aDouble )
++{
++    if( !m_hostDraw )
++        return false;
++
++    int mode = hostDrawEvent( aPos, aSnap );
++
++    if( !drawClick( *m_hostDraw->commit, m_hostDraw->segment, m_hostDraw->type, m_hostDraw->cursorPos, mode,
++                    aDouble ) )
++    {
++        drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, mode );
++        return false;
++    }
++
++    hostDrawDone();
++    return true;
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::HostDrawFinish()
++{
++    if( !m_hostDraw )
++        return false;
++
++    // finishInteractive
++    finishSegments( *m_hostDraw->commit );
++    m_hostDraw->segment = nullptr;
++    hostDrawDone();
++    return true;
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::HostDrawUndoSegment()
++{
++    if( !m_hostDraw )
++        return false;
++
++    int  mode = toolSettings()->m_Drawing.line_mode;
++    bool done = drawUndoSegment( m_hostDraw->segment, m_hostDraw->cursorPos, mode );
++    return done;
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::HostDrawSwitchPosture()
++{
++    if( !m_hostDraw || m_wires.size() < 2 )
++        return;
++
++    int mode = toolSettings()->m_Drawing.line_mode;
++
++    if( drawSwitchPosture( m_hostDraw->segment, m_hostDraw->cursorPos, mode ) )
++        drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, mode );
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::HostDrawCancel()
++{
++    if( !m_hostDraw )
++        return;
++
++    drawCleanup( m_hostDraw->segment );
++    hostDrawDone();
++}
++
++
++void SCH_LINE_WIRE_BUS_TOOL::hostDrawDone()
++{
++    getViewControls()->ForceCursorPosition( false );
++    m_view->ClearPreview();
++    m_inDrawingTool = false;
++    m_hostDraw.reset();
++}
++
++
+ SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::startSegments( SCH_COMMIT& aCommit, int aType, const VECTOR2D& aPos,
+                                                  SCH_LINE* aSegment )
+ {
+     if( !aSegment )
+-        aSegment = m_frame->GetScreen()->GetLine( aPos, 0, aType );
++        aSegment = toolScreen()->GetLine( aPos, 0, aType );
+ 
+     if( !aSegment )
+     {
+@@ -1212,7 +1408,7 @@ SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::startSegments( SCH_COMMIT& aCommit, int aType,
+         }
+ 
+         // Give segments a parent so they find the default line/wire/bus widths
+-        aSegment->SetParent( &m_frame->Schematic() );
++        aSegment->SetParent( &toolSchematic() );
+     }
+     else
+     {
+@@ -1228,7 +1424,7 @@ SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::startSegments( SCH_COMMIT& aCommit, int aType,
+ 
+     // We need 2 segments to go from a given start pin to an end point when the
+     // horizontal and vertical lines only switch is on.
+-    if( m_frame->eeconfig()->m_Drawing.line_mode )
++    if( toolSettings()->m_Drawing.line_mode )
+     {
+         aSegment = static_cast<SCH_LINE*>( aSegment->Duplicate( true, &aCommit ) );
+         aSegment->SetFlags( IS_NEW | IS_MOVING );
+@@ -1275,7 +1471,7 @@ void SCH_LINE_WIRE_BUS_TOOL::simplifyWireList()
+ 
+         SCH_LINE* next_line = *next_it;
+ 
+-        if( SCH_LINE* merged = line->MergeOverlap( m_frame->GetScreen(), next_line, false ) )
++        if( SCH_LINE* merged = line->MergeOverlap( toolScreen(), next_line, false ) )
+         {
+             delete line;
+             delete next_line;
+@@ -1293,9 +1489,9 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+     // Clear selection when done so that a new wire can be started.
+     // NOTE: this must be done before simplifyWireList is called or we might end up with
+     // freed selected items.
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    toolClearSelection();
+ 
+-    SCH_SCREEN* screen = m_frame->GetScreen();
++    SCH_SCREEN* screen = toolScreen();
+ 
+     // Remove segments backtracking over others
+     simplifyWireList();
+@@ -1328,28 +1524,33 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+         wxASSERT( m_busUnfold.entry && m_busUnfold.label );
+ 
+         aCommit.Added( m_busUnfold.entry, screen );
+-        m_frame->SaveCopyForRepeatItem( m_busUnfold.entry );
++
++        if( m_frame )
++            m_frame->SaveCopyForRepeatItem( m_busUnfold.entry );
+ 
+         aCommit.Added( m_busUnfold.label, screen );
+-        m_frame->AddCopyForRepeatItem( m_busUnfold.label );
++
++        if( m_frame )
++            m_frame->AddCopyForRepeatItem( m_busUnfold.label );
++
+         m_busUnfold.label->ClearEditFlags();
+ 
+-        if( !m_wires.empty() )
++        if( m_frame && !m_wires.empty() )
+             m_frame->AddCopyForRepeatItem( m_wires[0] );
+     }
+-    else if( !m_wires.empty() )
++    else if( m_frame && !m_wires.empty() )
+     {
+         m_frame->SaveCopyForRepeatItem( m_wires[0] );
+     }
+ 
+-    for( size_t ii = 1; ii < m_wires.size(); ++ii )
++    for( size_t ii = 1; m_frame && ii < m_wires.size(); ++ii )
+         m_frame->AddCopyForRepeatItem( m_wires[ii] );
+ 
+     // Add the new wires
+     for( SCH_LINE* wire : m_wires )
+     {
+         wire->ClearFlags( IS_NEW | IS_MOVING );
+-        m_frame->AddToScreen( wire, screen );
++        toolAddToScreen( wire, screen );
+     }
+ 
+     m_wires.clear();
+@@ -1360,11 +1561,11 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+     getViewControls()->SetAutoPan( false );
+ 
+     // Correct and remove segments that need to be merged.
+-    m_frame->Schematic().CleanUp( &aCommit );
++    toolSchematic().CleanUp( &aCommit );
+ 
+     std::vector<SCH_ITEM*> symbols;
+ 
+-    for( SCH_ITEM* symbol : m_frame->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
++    for( SCH_ITEM* symbol : screen->Items().OfType( SCH_SYMBOL_T ) )
+         symbols.push_back( symbol );
+ 
+     for( SCH_ITEM* symbol : symbols )
+@@ -1383,14 +1584,14 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+ 
+     for( const VECTOR2I& pt : new_ends )
+     {
+-        if( m_frame->GetScreen()->IsExplicitJunctionNeeded( pt ) )
+-            AddJunction( &aCommit, m_frame->GetScreen(), pt );
++        if( screen->IsExplicitJunctionNeeded( pt ) )
++            AddJunction( &aCommit, screen, pt );
+     }
+ 
+     if( m_busUnfold.in_progress )
+         m_busUnfold = {};
+ 
+-    for( SCH_ITEM* item : m_frame->GetScreen()->Items() )
++    for( SCH_ITEM* item : screen->Items() )
+         item->ClearEditFlags();
+ }
+ 
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.h b/eeschema/tools/sch_line_wire_bus_tool.h
+index 129564e1f79956cac59d089d2355f3bf028e917d..0bd82da491523e1d3fb84ae90a3d875a9a5319fb 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.h
++++ b/eeschema/tools/sch_line_wire_bus_tool.h
+@@ -30,6 +30,8 @@
+ #include <sch_line.h>
+ 
+ #include <sch_tool_base.h>
++#include <tools/ee_grid_helper.h>
++#include <memory>
+ 
+ class TOOL_EVENT;
+ 
+@@ -126,7 +128,55 @@ public:
+      */
+     int TrimOverLappingWires( SCH_COMMIT* aCommit, SCH_SELECTION* aSelection );
+ 
++    /*
++     * doDrawSegments()'s loop one event at a time, for a host with no frame and no event loop (the
++     * KiCadWeb core; call HostAttach() first). The new lines, junctions and the clean-up go into
++     * the commit given to HostDrawBegin(), which the host pushes when a call says the drawing is
++     * done, or reverts after HostDrawCancel(). The line mode is eeschema's setting.
++     */
++
++    /// Start drawing lines on @a aLayer (LAYER_WIRE, LAYER_BUS or LAYER_NOTES) at @a aPos, as
++    /// DrawSegments() does for an event with a position (the tool's hotkey, or a click on a pin or a
++    /// line end: @a aSource is the line to continue). False if a drawing is in progress.
++    bool HostDrawBegin( SCH_COMMIT* aCommit, int aLayer, const VECTOR2I& aPos, bool aSnap,
++                        SCH_LINE* aSource = nullptr );
++
++    /// The pointer moved: the segments follow (snapped unless @a aSnap is false, i.e. Shift).
++    void HostDrawMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// A click (@a aDouble: a double click): a corner, or the end on a pin, junction, label, wire
++    /// or bus, or a double click: true when the lines are finished (the host pushes the commit).
++    bool HostDrawClick( const VECTOR2I& aPos, bool aSnap, bool aDouble );
++
++    /// Finish the lines here (finishInteractive, End); false if nothing was being drawn.
++    bool HostDrawFinish();
++
++    /// Take back the last segment (Backspace); false if there was none to take back.
++    bool HostDrawUndoSegment();
++
++    /// Switch the corner's posture (/).
++    void HostDrawSwitchPosture();
++
++    /// Drop the lines being drawn (Esc); the host reverts the commit.
++    void HostDrawCancel();
++
++    bool HostDrawing() const { return m_hostDraw != nullptr; }
++
+ private:
++    // doDrawSegments()'s steps, also the host calls'
++    VECTOR2I drawCursor( EE_GRID_HELPER& aGrid, SCH_LINE* aSegment, const VECTOR2D& aPos, bool aSnap,
++                         bool aUseGrid, int aType );
++    void     drawModeChange( SCH_COMMIT& aCommit, SCH_LINE*& aSegment, int aCurrentMode, int aLastMode,
++                             const VECTOR2I& aCursorPos );
++    bool     drawClick( SCH_COMMIT& aCommit, SCH_LINE*& aSegment, int aType, const VECTOR2I& aCursorPos,
++                        int aMode, bool aDouble );
++    void     drawMotion( SCH_LINE*& aSegment, const VECTOR2I& aCursorPos, int aMode );
++    bool     drawUndoSegment( SCH_LINE*& aSegment, VECTOR2I& aCursorPos, int aMode );
++    bool     drawSwitchPosture( SCH_LINE* aSegment, const VECTOR2I& aCursorPos, int aMode );
++    void     drawCleanup( SCH_LINE*& aSegment );
++    int      hostDrawEvent( const VECTOR2I& aPos, bool aSnap );
++    void     hostDrawDone();
++
+     int doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT& aCommit, int aType,
+                         bool aQuitOnDraw );
+ 
+@@ -187,6 +237,19 @@ private:
+ 
+     BUS_UNFOLDING_T         m_busUnfold;
+     std::vector<SCH_LINE*>  m_wires;           // Lines being drawn
++
++    /// A host's drawing in progress (HostDrawBegin() .. done or HostDrawCancel())
++    struct HOST_DRAW
++    {
++        SCH_COMMIT*                     commit = nullptr;
++        int                             type = 0;
++        SCH_LINE*                       segment = nullptr;
++        int                             lastMode = 0;
++        VECTOR2I                        cursorPos;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
++    std::unique_ptr<HOST_DRAW> m_hostDraw;
+ };
+ 
+ #endif /* SCH_LINE_WIRE_BUS_TOOL_H */
+diff --git a/eeschema/tools/sch_move_tool.cpp b/eeschema/tools/sch_move_tool.cpp
+index 1d889d1c2e3850e6af8ec61d186f0d0b787f0fd4..ca1ad10e735f05ee698f987b2feb9aaf9d93a6f7 100644
+--- a/eeschema/tools/sch_move_tool.cpp
++++ b/eeschema/tools/sch_move_tool.cpp
+@@ -1173,6 +1173,7 @@ bool SCH_MOVE_TOOL::HostBegin( SCH_COMMIT* aCommit, bool aDrag )
+     m_inMoveTool = true;
+     startMoveOperation( *host->selection, aCommit, host->internalPoints, host->snapLayer );
+     host->prevPos = m_cursor;
++    host->pointer = m_cursor;
+     m_host = std::move( host );
+     return true;
+ }
+@@ -1186,6 +1187,9 @@ void SCH_MOVE_TOOL::HostMove( const VECTOR2I& aCursor, bool aSnap )
+     EE_GRID_HELPER& grid = *m_host->grid;
+     SCH_SELECTION&  selection = *m_host->selection;
+ 
++    m_host->pointer = aCursor;
++    m_host->snap = aSnap;
++
+     // As doMoveSelection() for a motion event
+     grid.SetSnap( aSnap );
+     grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
+@@ -1218,6 +1222,19 @@ void SCH_MOVE_TOOL::HostMove( const VECTOR2I& aCursor, bool aSnap )
+ }
+ 
+ 
++void SCH_MOVE_TOOL::HostAfterEdit( bool aRotated )
++{
++    if( !m_host )
++        return;
++
++    // handleMoveToolActions() after a rotate, then the refreshPreview the edit tool posts
++    if( aRotated )
++        updateStoredPositions( *m_host->selection );
++
++    HostMove( m_host->pointer, m_host->snap );
++}
++
++
+ void SCH_MOVE_TOOL::HostEnd()
+ {
+     if( !m_host )
+diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
+index cea47c57e60cf0e3da2da72335314dfcd7ff0159..96e8500b6cc6562bf59601c639ed1cb3b1da8b83 100644
+--- a/eeschema/tools/sch_move_tool.h
++++ b/eeschema/tools/sch_move_tool.h
+@@ -111,6 +111,10 @@ public:
+ 
+     bool HostInProgress() const { return m_host != nullptr; }
+ 
++    /// The edit tool rotated (@a aRotated) or mirrored the moving items (on the move's commit, as
++    /// doMoveSelection() passes those actions on): carry on from where they are now.
++    void HostAfterEdit( bool aRotated );
++
+ private:
+     bool doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aCommit );
+ 
+@@ -260,6 +264,8 @@ private:
+         std::vector<DANGLING_END_ITEM>  internalPoints;
+         GRID_HELPER_GRIDS               snapLayer = GRID_CURRENT;
+         VECTOR2I                        prevPos;
++        VECTOR2I                        pointer;
++        bool                            snap = true;
+         std::unique_ptr<EE_GRID_HELPER> grid;
+     };
+ 
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index c497e7299dab8249f8aba8ea8ce4372873246448..24c32875aa1251091cbbdb7ecc6aa53062cafef2 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -354,6 +354,17 @@ void SCH_TOOL_BASE<T>::HostAttach()
+ }
+ 
+ 
++template <class T>
++void SCH_TOOL_BASE<T>::toolClearSelection() const
++{
++    // A host without a frame has no event loop to run the action's handler
++    if( m_frame )
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++    else if( m_selectionTool )
++        m_selectionTool->ClearSelection();
++}
++
++
+ template <class T>
+ SCH_SCREEN* SCH_TOOL_BASE<T>::toolScreen() const
+ {
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index db439f28281ff90e71c15cd27ab358ec531e759b..f5d0d3c6bd820d874e56cf92ceba3dce8a013e95 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -118,6 +118,9 @@ protected:
+     bool               toolTrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd ) const;
+     void               toolDeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction ) const;
+ 
++    /// ACTIONS::selectionClear, or without a frame the selection tool's ClearSelection().
++    void               toolClearSelection() const;
++
+     /// Similar to m_frame->SaveCopyInUndoList(), but also handles connectivity.
+     void saveCopyInUndoList( EDA_ITEM* aItem, UNDO_REDO aType, bool aAppend = false, bool aDirtyConnectivity = true );
+ 

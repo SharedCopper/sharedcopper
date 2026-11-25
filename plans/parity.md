@@ -259,9 +259,52 @@ Steps (increment 2: selection + move/drag/rotate/delete):
    `Cannot access 'te' before initialization`).
 
 Left for later increments (not in increment 2): R / X / Y while a move is in progress (eeschema
-rotates the moving items; here the keys are ignored until the drop), a click on a pin or wire end
-starting a wire (says "Drawing wires is not available yet"), the properties dialogs (0049 leaves them
-out; increment 4's inspector replaces them).
+rotates the moving items; here the keys are ignored until the drop: done in increment 3), a click on a
+pin or wire end starting a wire (increment 3), the properties dialogs (0049 leaves them out; increment
+4's inspector replaces them).
+
+Increments 3–6 run in worktree `.claude/worktrees/agent-a867adce7abacbe97` (branch
+`worktree-agent-a867adce7abacbe97`, off `f00841d`), KiCad clone in its `upstream/kicad` (cloned from the
+main checkout's, `web` rebuilt from `patches/kicad/`), built and tested in the reused sentinel checkout
+`~/build/KiCadWeb-563fe3c3` (the snapshot rbuild sends is checked out there, so its build, caches and
+oracle carry on). Sentinel disk at the start: 1.8T, 115G free (94%).
+
+Decisions (increment 3, Claude, 2026-11-24, from the source at the pinned commit):
+- **Drawing tools** (`core-harness/src/sch_drawing.{h,cpp}`): eeschema's `SCH_LINE_WIRE_BUS_TOOL` and
+  `SCH_DRAWING_TOOLS` registered with the other tools and driven one UI event per call, as increment 2.
+  KiCad patch 0052 splits the wire tool's loop into steps (cursor/grid per event, line mode change,
+  click, motion, take back a segment, posture, clean-up) that the loop and new `HostDraw*` calls share,
+  and `SingleClickPlace()`/`TwoClickPlace()` into the item and the click (`HostSingle*`, `HostTwoClick*`);
+  `createNewLabel()`/`createNewText()` lose their dialogs to a host callback that fills the label as the
+  dialog would (escaping, shape, net class field: `DIALOG_LABEL_PROPERTIES::TransferDataFromWindow()`).
+  Under `KICAD_WEB_CORE` the drawing tools register no handlers (they open the editor's dialogs), so
+  none of them links. What a wire chain stages (lines, junctions, broken and merged wires) is one
+  capturing commit, pushed when eeschema's loop would push it.
+- One tool is active at a time (the page's toolbar and eeschema's keys W, B, I, Z, Q, J, L, Ctrl+L, H,
+  T; Esc drops what is in progress, then the tool). Hotkeys act where the pointer is, as eeschema's
+  immediate actions: W starts a wire there, Q places a flag there, L opens the label dialog. A wire chain
+  or a label following the pointer holds back others' edits (the session's drag) until it is placed or
+  dropped: the items in progress are not in the sheet.
+- The label dialog is the app's (text, the shape for global/hierarchical labels and directives, the net
+  class of a directive); the rest of a label's properties belong to increment 4's inspector. eeschema's
+  multi-line entry (one label per line) is not offered.
+- **Power symbols move to increment 4**: eeschema's P is the symbol chooser filtered to power symbols,
+  which needs the pinned symbol libraries (increment 4's `symlib.lock`).
+- R / X / Y during a move run the edit tool on the move's commit (the moving items stage nothing) and
+  the move carries on (`SCH_MOVE_TOOL::HostAfterEdit`, 0052), as eeschema's move loop does.
+
+Steps (increment 3: wires, buses, junctions, labels, no-connects):
+1. [x] Patch 0052 (wire tool's loop in steps + `HostDraw*`; `SingleClickPlace`/`TwoClickPlace` split +
+       `HostSingle*`/`HostTwoClick*`; label/text dialogs split from the new item; `toolClearSelection`;
+       `SCH_MOVE_TOOL::HostAfterEdit`; no drawing-tool handlers under `KICAD_WEB_CORE`)
+2. [x] Core `sch_drawing.{h,cpp}`, Embind `schDraw*`, R/X/Y during a move, autostart's source line;
+       edit script "draw" steps (17 more steps) and "rotate" during a move
+3. [x] App: `schematic/drawing.ts` (tools, keys, label dialog, session drag around a chain or label),
+       `drawing-bar.ts` (toolbar, hint line with Finish / Undo Segment / Cancel and the line mode, own
+       tooltips), autostart from a click on a free end
+4. [x] Smoke (native == wasm, all converged), e2e D1–D14 on Cairo and WebGPU (33/33 each), KiCad 10.0.8
+       round trip (ERC 83, exit 0), docs
+5. [ ] Every suite (`m9-all.sh`), README + UI copy after a Gemini 4 Neon review, merge
 
 ### M10: schematic ↔ PCB
 Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group, Update Schematic from PCB,
@@ -277,14 +320,8 @@ Setup (layers, design rules, net classes, custom rules), DRC panel, teardrops, f
 Symbol editor and footprint editor on the same tools, project libraries stored with the project.
 
 ### M13: 3D viewer
-### Cloud part database track (after M9, when the symbol chooser exists)
-A shared parts store: each part = symbol + footprint + fields (MPN, manufacturer, datasheet,
-supplier numbers, value/rating parameters), searchable from the symbol and footprint choosers.
-Recommendation: serve it over KiCad's own HTTP library protocol (`.kicad_httplib`, KiCad 8+), so
-desktop KiCad can use the same database, with the parts store behind an interface and one real
-backend (a SQL database in the SharedCopper server). Later: accounts, project storage, server-side
-per-user view state (replaces `BrowserViewStateStore`), remote compute workers (report §3.4b).
-Needs the user's choices (where it's hosted, who can edit, seed data source) before infra work.
+### Cloud part database track
+Moved to [plans/accounts-hosting-parts.md](accounts-hosting-parts.md) (accounts, hosting, the shared parts database).
 
 ## Findings / gotchas
 
@@ -452,6 +489,18 @@ Needs the user's choices (where it's hosted, who can edit, seed data source) bef
   KIID, `CompareByUuid`), and `SCHEMATIC::CleanUp()` sorts lines by left edge with `std::sort`, whose
   order of ties differs between libstdc++ (native) and libc++ (wasm), so a merge kept the other line's
   KIID (patch 0051: ties by KIID).
+- Increment 3, first smoke with the drawing tools: every edit script crashed at the first wire, wasm
+  `RuntimeError: table index is out of bounds`, native exit 139 (no gdb in the image; found by running
+  one step at a time): `computeBreakPoint()` → `getSheetPin()` read `m_frame->GetScreen()` with no frame.
+  0052 uses `toolScreen()` there. In the browser the same trap left the wire tool half started, so every
+  later drawing step misbehaved too.
+- The label dialog's shape chips are buttons: Enter on one "clicked" it and the dialog stayed open (D4,
+  D5 placed nothing, the next key went to the open dialog). Enter now submits from anywhere in it.
+- Browser-test race again (as M6's `groupsReach`): D6 read the server's file before the second Q's
+  group had arrived (`placed 1, removed 1`, WebGPU only). The D steps wait for the server's seq to move.
+- A click at a symbol's box centre can be ambiguous (symbol and field): in eeschema M there opens the
+  clarification menu; the app's M (increment 2) only moves when the hover selection is unambiguous
+  (open: M/G on an ambiguous point do nothing). D12 uses T8's symbol (one a click takes alone).
 
 ## Progress
 

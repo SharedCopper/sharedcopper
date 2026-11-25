@@ -10,10 +10,16 @@
  * the other client. Undo/redo invert the client's own groups as app/src/collab/session.ts does.
  *
  * Script: {"seed": n, "steps": [{"by": "a"|"b", "do": "move"|"drag"|"rotate"|"mirror"|"delete"|"set"|
- *          "undo"|"redo"|"clicks", "kiids"?, "kiid"?, "pick"?: {"class", "file"?, "index"}, "dx"?,
+ *          "draw"|"undo"|"redo"|"clicks", "kiids"?, "kiid"?, "pick"?: {"class", "file"?, "index"}, "dx"?,
  *          "dy"? (nm), "clockwise"?, "vertical"?, "values"?, "grid"?}]}
  * "clicks" clicks a grid of points on every sheet with the selection tool and records what each took
  * (no edit; for comparing native and wasm).
+ * "move"/"drag" with "rotate": n press R n times halfway through (eeschema turns the moving items).
+ * "draw" uses a drawing tool (sch_drawing.h) on the picked item's sheet: {"tool", "at": "pos"|"mid"
+ * (the item's position or its box's centre, on the 50 mil grid), "clicks": [[dx, dy], ...] (nm from
+ * there; the first starts, the others click), "end": "double"|"finish"|"click" (lines: a double
+ * click, End, or the last click ends them on a pin, wire or label), "props"? (a label's or text's,
+ * as its dialog), "transform"?: [["rotate"|"mirror", bool], ...] (before the placing click)}.
  * "pick" names an item by class and index in SchListItems' order (sorted by file and KIID), so a
  * script can be written without knowing the KIIDs. Output: per step the ops, the server's canonical
  * ops and each copy's sheet-file fingerprints; at the end whether the copies agree.

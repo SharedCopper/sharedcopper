@@ -17,8 +17,9 @@
  * Every selection call returns JSON {"ok", "selection": [KIIDs], "boxes": [[x,y,w,h]], "description"?}
  * and where it applies "pending": {"candidates": [{"kiid","text","class"}], "more"} (the
  * clarification menu: answer with SchSelectionChoose()), "rejected": [filter names] (the selection
- * filter took everything at the point), "autostart": {"tool": "wire"|"bus"|"lines", "x", "y"}
- * (eeschema would start drawing there: a click on a pin end or a line end). Edits return
+ * filter took everything at the point), "autostart": {"tool": "wire"|"bus"|"lines", "x", "y",
+ * "source"?: KIID of the line whose end was clicked} (eeschema starts drawing there: a click on a
+ * pin end or a line end; sch_drawing.h's SchDrawBegin() does it). Edits return
  * {"ok", "ops"} as sch_collab.h's.
  */
 
@@ -30,10 +31,34 @@
 namespace KIGFX
 {
 class VIEW;
+class VIEW_CONTROLS;
 }
+
+class SCH_SELECTION_TOOL;
+class SCH_MOVE_TOOL;
+class SCH_EDIT_TOOL;
+class SCH_LINE_WIRE_BUS_TOOL;
+class SCH_DRAWING_TOOLS;
 
 namespace KICADWEB
 {
+/// eeschema's tools registered on a schematic with a viewer (sch_drawing.cpp drives the drawing
+/// ones); all null without a viewer.
+struct SCH_TOOL_SET
+{
+    SCH_SELECTION_TOOL*     sel = nullptr;
+    SCH_MOVE_TOOL*          move = nullptr;
+    SCH_EDIT_TOOL*          edit = nullptr;
+    SCH_LINE_WIRE_BUS_TOOL* wire = nullptr;
+    SCH_DRAWING_TOOLS*      draw = nullptr;
+    KIGFX::VIEW_CONTROLS*   controls = nullptr;
+};
+
+SCH_TOOL_SET SchTools( int aSch );
+
+/// The selection as every selection call reports it (JSON).
+std::string SchSelectionReply( int aSch );
+
 /// Settings, every key optional: {"dragAction": "select"|"dragSelected"|"dragAny" (KiCad's left
 /// button drag preference; eeschema's default is drag any), "dragIsMove": bool (eeschema's "drag
 /// is move" preference, default off: a drag of a selected item drags, wires following), "filter":
@@ -78,7 +103,9 @@ void        SchMoveCancel( int aSch );
 
 /// eeschema's Rotate (R: counter-clockwise; @a aClockwise for Shift+R... as its rotateCW action),
 /// Mirror (X: around the horizontal axis, Y: vertical; @a aVertical), Delete: on the selection, or
-/// the item under (aX, aY). One commit each; the ops.
+/// the item under (aX, aY). One commit each; the ops. During a move (SchMoveBegin()) Rotate and
+/// Mirror turn the moving items, as eeschema's move loop passes those keys to the edit tool; the
+/// move goes on ({"ok", "moving": true, "ops": []}).
 std::string SchEditRotate( int aSch, bool aClockwise, double aX, double aY );
 std::string SchEditMirror( int aSch, bool aVertical, double aX, double aY );
 std::string SchEditDeleteSelection( int aSch, double aX, double aY );

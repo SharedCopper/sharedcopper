@@ -17,6 +17,7 @@ import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
+import { DrawingBar } from "./drawing-bar";
 import { SchematicFilterPanel } from "./filter-panel";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
@@ -150,6 +151,7 @@ export async function openProject(opts: {
     viewports[sheet] = vp;
     patch({ viewports: { ...viewports } });
   };
+  let drawingBar: DrawingBar | null = null;
   const pane = new SchematicPane(
     client,
     $("sch-canvas"),
@@ -181,6 +183,7 @@ export async function openProject(opts: {
         }
         presence({ drag: { kiids: pane.tools?.selection ?? [], bbox: [x0, y0, x1 - x0, y1 - y0], dx: to.x - from.x, dy: to.y - from.y } }, true);
       },
+      onDrawState: (s) => drawingBar?.sync(s),
       onRenderer: opts.onRenderer,
       status: opts.status,
       describe: opts.describe,
@@ -189,6 +192,8 @@ export async function openProject(opts: {
   );
   await pane.attach(opened.sheets, opts.renderer);
   const tools = pane.enableEditing(session, $("sch-stage"));
+  // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
+  drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
   const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
@@ -366,8 +371,11 @@ export async function openProject(opts: {
     stateOf: (kiid: string) => client.request("kicadweb.schcollab.v1.StateOf", { kiid }),
     /** The schematic's items, sorted by sheet file and KIID. */
     items: (file?: string) => client.request("kicadweb.schcollab.v1.List", { file }).then((r) => r.items),
-    /** eeschema's tools (selection, M/G moves, R, X/Y, Delete) on this page, and its selection filter. */
+    /** eeschema's tools (selection, M/G moves, R, X/Y, Delete, the drawing tools) on this page, and its selection filter. */
     tools,
+    /** eeschema's drawing tools on this page (drawing.ts): setTool, click, key, and the label dialog. */
+    drawing: tools.drawing,
+    drawState: () => client.request("kicadweb.schdraw.v1.Configure", {}),
     filterPanel,
     /**
      * Edits by KIID as a user makes them: the item's sheet shown, the item selected with eeschema's

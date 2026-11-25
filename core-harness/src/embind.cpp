@@ -134,6 +134,7 @@
 #include "headless_app.h"
 #include "router.h"
 #include "sch_collab.h"
+#include "sch_drawing.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -635,6 +636,17 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schEditRotate", &KICADWEB::SchEditRotate );
     emscripten::function( "schEditMirror", &KICADWEB::SchEditMirror );
     emscripten::function( "schEditDeleteSelection", &KICADWEB::SchEditDeleteSelection );
+    emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
+    emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
+    emscripten::function( "schDrawState", &KICADWEB::SchDrawState );
+    emscripten::function( "schDrawBegin", &KICADWEB::SchDrawBegin );
+    emscripten::function( "schDrawMotion", &KICADWEB::SchDrawMotion );
+    emscripten::function( "schDrawClick", &KICADWEB::SchDrawClick );
+    emscripten::function( "schDrawFinish", &KICADWEB::SchDrawFinish );
+    emscripten::function( "schDrawUndoSegment", &KICADWEB::SchDrawUndoSegment );
+    emscripten::function( "schDrawPosture", &KICADWEB::SchDrawPosture );
+    emscripten::function( "schDrawCancel", &KICADWEB::SchDrawCancel );
+    emscripten::function( "schDrawTransform", &KICADWEB::SchDrawTransform );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );

@@ -55,7 +55,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   an item drags it with its wires following; M moves and G drags the selection (or what is under
   the pointer) with the pointer until a click; R rotates (Shift+R the other way), X and Y mirror,
   Delete deletes, Ctrl+Z / Ctrl+Y undo and redo your own edits, Esc cancels a move or clears the
-  selection. Everyone's pointer, selection and moves in progress show on the sheet they are on.
+  selection; R, X and Y also turn items while they move. Drawing, from the toolbar over the sheet or
+  with eeschema's keys where the pointer is: W wires, B buses, I graphic lines (each click a corner, a
+  double click or End finishes, a pin, wire or label ends the wire there with eeschema's junction;
+  Backspace takes back a segment, / flips the corner, Shift+Space cycles free, 90° and 45°), L labels,
+  Ctrl+L global labels, H hierarchical labels, net class directives and T text (a small dialog first,
+  then it follows the pointer: R turns it, X and Y mirror it, a click places it), Q no-connect flags (Q
+  again removes one), J junctions, Z wire-to-bus entries. A click on a free pin or wire end starts a
+  wire there. Esc drops what is in progress, then the tool. On a phone the hint line under the toolbar
+  has Finish, Undo Segment and Cancel. Everyone's pointer, selection and moves in progress show on the
+  sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
   previous / next page, Alt+← / Alt+→ back and forward, Home fits, wheel zooms, a middle or right

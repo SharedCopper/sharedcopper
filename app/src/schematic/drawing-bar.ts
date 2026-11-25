@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The schematic's drawing toolbar (eeschema's right-hand toolbar, as a row over the canvas): one
+// button per tool, the active one pressed, each named in a tooltip with its key. While a tool is
+// active a hint line under it says what a click does and offers what the keys do (Finish, Undo
+// Segment, Cancel), with the line mode as a segmented control: that is the phone's way to them.
+
+import { Segmented } from "../collab/controls";
+import type { SchDrawResult, SchDrawToolName } from "../protocol";
+import { DRAW_TOOLS, type SchematicDrawing } from "./drawing";
+
+const ICONS: Record<string, string> = {
+  "": `<path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/>`,
+  wire: `<path d="M2 12h5V4h7" stroke="#008400"/><circle cx="2" cy="12" r="1.2" fill="currentColor"/>`,
+  bus: `<path d="M2 12h5V4h7" stroke="#0000c2" stroke-width="2.6"/>`,
+  busEntry: `<path d="M3 3v10" stroke="#0000c2" stroke-width="2.4"/><path d="M3.5 9.5 7 6h6" stroke="#008400"/>`,
+  noConnect: `<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="#0000c2"/>`,
+  junction: `<path d="M2 8h12M8 8v6" stroke="#008400"/><circle cx="8" cy="8" r="2.2" fill="#008400" stroke="none"/>`,
+  label: `<path d="M2 12h12"/><text x="3" y="10" font-size="7" fill="currentColor" stroke="none" font-family="sans-serif">A</text>`,
+  classLabel: `<path d="M8 13V6"/><circle cx="8" cy="4.5" r="2"/><path d="M5 13h6"/>`,
+  globalLabel: `<path d="M2 5h8.5L14 8l-3.5 3H2z"/>`,
+  hierLabel: `<path d="M2 8l3.5-3H14v6H5.5z"/>`,
+  text: `<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>`,
+  lines: `<path d="M2 12 14 4" stroke-dasharray="2.2 1.8"/>`,
+};
+
+const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
+  wire: ["Click to start a wire", "Click to add a corner; double-click, End, or a pin, wire, or label finishes it"],
+  bus: ["Click to start a bus", "Click to add a corner; double-click, End, or a bus finishes it"],
+  lines: ["Click to start a line", "Click to add a corner; double-click or End finishes it"],
+  busEntry: ["Click to place a bus entry (R rotates, X and Y mirror)", ""],
+  noConnect: ["Click a pin to flag it as not connected (click again to remove)", ""],
+  junction: ["Click where wires or pins meet to place a junction", ""],
+  label: ["Click to place a label", "Click to place it (R rotates)"],
+  globalLabel: ["Click to place a global label", "Click to place it (R rotates)"],
+  hierLabel: ["Click to place a hierarchical label", "Click to place it (R rotates)"],
+  classLabel: ["Click to place a net class directive", "Click to place it (R rotates)"],
+  text: ["Click to place text", "Click to place it (R rotates)"],
+};
+
+let tipIds = 0;
+
+/**
+ * A tooltip of our own (no native title tooltips): opens shortly after the pointer comes over the
+ * button or on keyboard focus, closes on leave, blur or Escape. On touch the button's action runs
+ * and the hint line names the tool instead.
+ */
+export function attachTooltip(button: HTMLElement, text: string, host: HTMLElement) {
+  const tip = document.createElement("div");
+  tip.className = "tooltip";
+  tip.id = `tip-${++tipIds}`;
+  tip.setAttribute("role", "tooltip");
+  tip.textContent = text;
+  tip.hidden = true;
+  host.append(tip);
+  button.setAttribute("aria-describedby", tip.id);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const show = () => {
+    tip.hidden = false;
+    const b = button.getBoundingClientRect();
+    const h = host.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    const left = Math.max(4, Math.min(h.width - w - 4, b.left - h.left + b.width / 2 - w / 2));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${b.bottom - h.top + 6}px`;
+  };
+  const hide = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    tip.hidden = true;
+  };
+  button.addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "mouse") return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(show, 150);
+  });
+  button.addEventListener("pointerleave", hide);
+  button.addEventListener("focus", () => {
+    if (button.matches(":focus-visible")) show();
+  });
+  button.addEventListener("blur", hide);
+  button.addEventListener("pointerdown", hide);
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !tip.hidden) {
+      e.stopPropagation();
+      hide();
+    }
+  });
+  return tip;
+}
+
+export class DrawingBar {
+  private readonly buttons = new Map<SchDrawToolName, HTMLButtonElement>();
+  private readonly hintText: HTMLSpanElement;
+  private readonly actions: HTMLDivElement;
+  private readonly finish: HTMLButtonElement;
+  private readonly undoSegment: HTMLButtonElement;
+  private readonly cancel: HTMLButtonElement;
+  private readonly lineMode: Segmented<"free" | "90" | "45">;
+
+  constructor(
+    private readonly drawing: SchematicDrawing,
+    bar: HTMLElement,
+    private readonly hint: HTMLElement,
+    tipHost: HTMLElement,
+  ) {
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Draw");
+    for (const t of DRAW_TOOLS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "icon-btn draw-btn";
+      b.dataset.tool = t.tool;
+      b.setAttribute("aria-label", t.label);
+      if (t.key) b.setAttribute("aria-keyshortcuts", t.key.replace("Esc", "Escape").replace("Ctrl", "Control"));
+      b.setAttribute("aria-pressed", String(t.tool === ""));
+      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ICONS[t.tool]}</svg>`;
+      b.addEventListener("click", () => void this.drawing.setTool(t.tool));
+      attachTooltip(b, t.key ? `${t.label} (${t.key})` : t.label, tipHost);
+      this.buttons.set(t.tool, b);
+      bar.append(b);
+    }
+    // Roving focus along the toolbar (arrow keys), one tab stop
+    bar.addEventListener("keydown", (e) => {
+      const list = [...this.buttons.values()];
+      const i = list.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (i < 0 || !step) return;
+      e.preventDefault();
+      const next = list[(i + step + list.length) % list.length];
+      for (const b of list) b.tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    });
+
+    this.hintText = document.createElement("span");
+    this.hintText.className = "draw-hint-text";
+    this.actions = document.createElement("div");
+    this.actions.className = "draw-hint-actions";
+    const action = (label: string, run: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", run);
+      return b;
+    };
+    this.finish = action("Finish", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "End" })));
+    this.undoSegment = action("Undo Segment", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "Backspace" })));
+    this.cancel = action("Cancel", () => void this.drawing.cancel());
+    this.lineMode = new Segmented<"free" | "90" | "45">(
+      "Line mode",
+      [
+        ["free", "Free"],
+        ["90", "90°"],
+        ["45", "45°"],
+      ],
+      "90",
+      (m) => void this.drawing.setLineMode(m),
+    );
+    this.lineMode.el.classList.add("compact");
+    this.actions.append(this.lineMode.el, this.undoSegment, this.finish, this.cancel);
+    this.hint.append(this.hintText, this.actions);
+    this.hint.hidden = true;
+    this.sync(drawing.state);
+  }
+
+  /** The drawing tools' state changed. */
+  sync(s: SchDrawResult) {
+    for (const [tool, b] of this.buttons) {
+      b.setAttribute("aria-pressed", String(tool === s.tool));
+      b.tabIndex = tool === s.tool ? 0 : -1;
+    }
+    this.lineMode.set(s.lineMode);
+    const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
+    this.hint.hidden = !s.tool;
+    const [idle, busy] = HINTS[s.tool] ?? ["", ""];
+    const name = DRAW_TOOLS.find((t) => t.tool === s.tool)?.label ?? "";
+    this.hintText.textContent = s.tool ? `${name}: ${(s.drawing || s.placing) && busy ? busy : idle}` : "";
+    this.lineMode.el.hidden = !lines;
+    this.finish.hidden = !s.drawing;
+    this.undoSegment.hidden = !s.drawing;
+    this.cancel.textContent = s.drawing || s.placing ? "Cancel" : "Done";
+  }
+}

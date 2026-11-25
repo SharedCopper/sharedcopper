@@ -1,0 +1,67 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb schematic drawing tools: eeschema's SCH_LINE_WIRE_BUS_TOOL (wires, buses, graphic
+ * lines) and SCH_DRAWING_TOOLS (no-connect flags, junctions, wire-to-bus entries, labels, text)
+ * registered with the selection tools (sch_selection.h) and driven one UI event per call. KiCad
+ * patch 0052 gives the tools' loops host steps (HostDraw*, HostSingle*, HostTwoClick*) around
+ * their own code, so what a click draws, where the corners go in each line mode, where a wire ends
+ * (a pin, a junction, a label, another wire), which junctions are added and which wires broken or
+ * merged, and the label's defaults (a wire's driving name, the last shape and orientation) are
+ * eeschema's.
+ *
+ * One tool is active at a time, as in eeschema: "wire" (W), "bus" (B), "lines" (I), "noConnect"
+ * (Q), "junction" (J), "busEntry" (Z), "label" (L), "globalLabel" (Ctrl+L), "hierLabel" (H),
+ * "classLabel" (net class directive), "text" (T), or "" (the selection tool). Points are world
+ * coordinates in nm; aSnap is false with Shift held, as eeschema's tools read the modifier.
+ *
+ * Every call returns {"ok", "tool", "drawing" (a line in progress), "placing" (a label or text
+ * following the pointer), "lineMode", "ops"? (a commit was pushed: its ops, as sch_collab.h's),
+ * "message"? (eeschema's status text, e.g. why a junction was refused)}.
+ */
+
+#ifndef KICADWEB_SCH_DRAWING_H
+#define KICADWEB_SCH_DRAWING_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// Make @a aTool the active tool (anything in progress with the previous one is dropped).
+std::string SchDrawTool( int aSch, const std::string& aTool );
+
+/// {"lineMode": "free"|"90"|"45"} (eeschema's line mode, Shift+Space cycles it): the state.
+std::string SchDrawConfigure( int aSch, const std::string& aJson );
+std::string SchDrawState( int aSch );
+
+/// Start where the pointer is, as the tool's hotkey or its first click does: a line chain (aProps
+/// may name {"source": KIID} of the line a click on its end continues), or a label or text, whose
+/// properties are @a aProps as eeschema's dialog takes them: {"text", "shape": "input"|"output"|
+/// "bidirectional"|"tristate"|"passive"|"dot"|"round"|"diamond"|"rectangle", "netclass"}. A label
+/// without text answers {"needProps": true, "defaults": {...}} (the dialog to show) unless a label
+/// drives the wire under it, which names it.
+std::string SchDrawBegin( int aSch, double aX, double aY, bool aSnap, const std::string& aProps );
+
+void SchDrawMotion( int aSch, double aX, double aY, bool aSnap );
+
+/// A click (@a aDouble: the second click of a double click): a corner or the end of a line chain,
+/// the label placed, a flag, junction or bus entry placed (or a no-connect flag removed).
+std::string SchDrawClick( int aSch, double aX, double aY, bool aSnap, bool aDouble );
+
+/// End (finish the lines), Backspace (take back a segment), / (corner posture), Esc (drop what is
+/// in progress; with nothing in progress the tool itself ends: "tool" is "").
+std::string SchDrawFinish( int aSch );
+std::string SchDrawUndoSegment( int aSch );
+std::string SchDrawPosture( int aSch );
+std::string SchDrawCancel( int aSch );
+
+/// R / Shift+R (@a aRotate, @a aCCWOrVertical: counter-clockwise) or Y / X (mirror vertically /
+/// horizontally) on the label, text or bus entry about to be placed, as eeschema does before the
+/// click.
+std::string SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVertical );
+
+/// The sheet shown changed or the viewer goes: drop anything in progress (sch_selection.cpp).
+void SchDrawReset( int aSch );
+} // namespace KICADWEB
+
+#endif

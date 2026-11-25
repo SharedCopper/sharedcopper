@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// eeschema's drawing tools on the schematic: wires (W), buses (B), graphic lines (I), labels (L),
+// global labels (Ctrl+L), hierarchical labels (H), net class directives, text (T), no-connect flags
+// (Q), junctions (J) and wire-to-bus entries (Z). The tools themselves run in the core
+// (core-harness/src/sch_drawing.h): where corners go in each line mode, where a wire ends, which
+// junctions appear and which wires break or merge are eeschema's. This side passes the pointer, the
+// clicks and the keys (End or a double click finishes, Backspace takes back a segment, / switches the
+// corner, Shift+Space cycles the line mode, R / X / Y turn a label or bus entry before it is placed,
+// Esc drops what is in progress and then the tool), and shows the label and text dialog eeschema
+// opens before a label follows the pointer.
+//
+// A wire chain or a label being placed holds back other people's edits until it is done (the
+// session's drag), as a move does: the items in progress are not in the sheet yet.
+
+import type { CoreClient } from "../client";
+import type { CollabSession } from "../collab/session";
+import { Segmented } from "../collab/controls";
+import { MoveQueue } from "../collab/route";
+import type { SchDrawResult, SchDrawToolName, SchLabelProps, SchLabelShape } from "../protocol";
+
+type Point = { x: number; y: number };
+
+export interface DrawingEvents {
+  /** The active tool or what is in progress changed (the toolbar follows). */
+  onState?(s: SchDrawResult): void;
+  onMessage?(text: string): void;
+}
+
+/** eeschema's names for the tools, their keys and the label each placement makes. */
+export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[] = [
+  { tool: "", label: "Select", key: "Esc" },
+  { tool: "wire", label: "Wire", key: "W" },
+  { tool: "bus", label: "Bus", key: "B" },
+  { tool: "busEntry", label: "Bus Entry", key: "Z" },
+  { tool: "noConnect", label: "No Connect", key: "Q" },
+  { tool: "junction", label: "Junction", key: "J" },
+  { tool: "label", label: "Label", key: "L" },
+  { tool: "classLabel", label: "Net Class Directive", key: "" },
+  { tool: "globalLabel", label: "Global Label", key: "Ctrl+L" },
+  { tool: "hierLabel", label: "Hierarchical Label", key: "H" },
+  { tool: "text", label: "Text", key: "T" },
+  { tool: "lines", label: "Lines", key: "I" },
+];
+
+const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text"];
+
+export class SchematicDrawing {
+  state: SchDrawResult = { ok: true, tool: "", drawing: false, placing: false, lineMode: "90" };
+  /** The last pointer position on the canvas (world nm). */
+  pointer: Point = { x: 0, y: 0 };
+  /** The label dialog (tests fill it in). */
+  readonly dialog: LabelDialog;
+  /** The session holds back others' edits while a line chain or a label is in progress. */
+  private held = false;
+  private readonly motions: MoveQueue;
+  private snap = true;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly core: CoreClient,
+    private readonly session: CollabSession,
+    private readonly events: DrawingEvents = {},
+  ) {
+    this.dialog = new LabelDialog();
+    this.motions = new MoveQueue(async (p) => {
+      this.core.notify("kicadweb.schdraw.v1.Motion", { x: p.x, y: p.y, snap: this.snap });
+    });
+  }
+
+  get active() {
+    return this.state.tool !== "";
+  }
+
+  /** Make @a tool the active one ("" the selection tool); what was in progress is dropped. */
+  setTool(tool: SchDrawToolName) {
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      const r = await this.core.request("kicadweb.schdraw.v1.Tool", { tool });
+      await this.release();
+      this.publish(r);
+      if (tool) this.core.notify("kicadweb.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
+      return r;
+    });
+  }
+
+  /** eeschema's line mode (Shift+Space cycles free, 90°, 45°). */
+  setLineMode(lineMode: "free" | "90" | "45") {
+    return this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Configure", { lineMode })));
+  }
+
+  hover(world: Point, shift: boolean) {
+    this.pointer = world;
+    this.snap = !shift;
+    if (this.active) this.motions.push(world);
+  }
+
+  /** A click (or a tap): start, add a corner, place, or end on a pin, wire or label. */
+  click(world: Point, shift: boolean, double = false) {
+    this.pointer = world;
+    this.snap = !shift;
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      // Where the pointer is first (a tap has no hover), then the click there
+      this.core.notify("kicadweb.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
+      const s = this.state;
+      const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
+      if (lines && !s.drawing) {
+        if (!double) await this.begin(world, !shift);
+        return;
+      }
+      if (LABEL_TOOLS.includes(s.tool) && !s.placing) {
+        if (!double) await this.begin(world, !shift);
+        return;
+      }
+      if (lines || s.placing) {
+        const r = await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+        await this.after(r);
+        return;
+      }
+      // No-connect flags, junctions, bus entries: one edit per click
+      await this.session.edit(async () => {
+        const r = await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+        this.publish(r);
+        if (r.message) this.events.onMessage?.(r.message);
+        return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
+      });
+    });
+  }
+
+  /** The tool's hotkey where the pointer is: eeschema starts drawing there at once. */
+  async startAt(tool: SchDrawToolName, at: Point, props?: SchLabelProps) {
+    await this.setTool(tool);
+    if (tool === "wire" || tool === "bus" || tool === "lines" || LABEL_TOOLS.includes(tool))
+      await this.serial(() => this.begin(at, true, props));
+  }
+
+  /** A key while a drawing tool is active; true if taken. */
+  key(e: KeyboardEvent): boolean {
+    const s = this.state;
+    const k = e.key.toLowerCase();
+    if (e.key === " " && e.shiftKey) {
+      const next = s.lineMode === "free" ? "90" : s.lineMode === "90" ? "45" : "free";
+      void this.setLineMode(next);
+      return true;
+    }
+    if (!this.active) return false;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") {
+      void this.cancel();
+      return true;
+    }
+    if (e.key === "End" && s.drawing) {
+      void this.serial(async () => this.after(await this.core.request("kicadweb.schdraw.v1.Finish", {})));
+      return true;
+    }
+    if ((e.key === "Backspace" || e.key === "Delete") && s.drawing) {
+      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.UndoSegment", {})));
+      return true;
+    }
+    if (e.key === "/" && s.drawing) {
+      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Posture", {})));
+      return true;
+    }
+    if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry")) {
+      // R counter-clockwise, Shift+R clockwise; Y mirrors vertically, X horizontally
+      const rotate = k === "r";
+      const ccwOrVertical = rotate ? !e.shiftKey : k === "y";
+      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Transform", { rotate, ccwOrVertical })));
+      return true;
+    }
+    return false;
+  }
+
+  /** Esc: drop what is in progress, else end the tool. */
+  cancel() {
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      const r = await this.core.request("kicadweb.schdraw.v1.Cancel", {});
+      await this.release();
+      this.publish(r);
+      return r;
+    });
+  }
+
+  // ---- Internals
+
+  private async begin(at: Point, snap: boolean, props?: SchLabelProps) {
+    // In the session's queue: others' edits wait from here until the chain or the label is done
+    const start = async (p: Point, q?: SchLabelProps) => {
+      let r!: SchDrawResult;
+      await this.session.beginDrag(async () => {
+        r = await this.core.request("kicadweb.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
+        return r.drawing || r.placing ? { ok: true } : { ok: false, error: r.needProps ? "the label's properties first" : (r.error ?? "nothing started") };
+      });
+      this.held = r.drawing || r.placing;
+      return r;
+    };
+    let r = await start(at, props);
+    if (r.needProps) {
+      // eeschema's label (or text) dialog first; then the label follows the pointer
+      const entered = await this.dialog.ask(this.state.tool, r.defaults ?? {});
+      if (!entered) {
+        this.publish(r);
+        return;
+      }
+      r = await start(at, { ...entered, source: props?.source });
+      if (r.message && !r.placing) this.events.onMessage?.(r.message);
+    }
+    this.publish(r);
+    if (!r.ok && r.error) this.events.onMessage?.(r.error);
+  }
+
+  /** After a click or End: when the chain or the label is done, its ops go out as one edit. */
+  private async after(r: SchDrawResult) {
+    this.publish(r);
+    if (r.message) this.events.onMessage?.(r.message);
+    if (r.drawing || r.placing) return;
+    if (this.held) {
+      this.held = false;
+      await this.session.endDrag(async () => ({ ok: r.ok, error: r.error, ops: r.ops ?? [] }));
+    }
+  }
+
+  private async release() {
+    if (!this.held) return;
+    this.held = false;
+    await this.session.endDrag(async () => ({}) as Record<string, never>);
+  }
+
+  private publish(r: SchDrawResult) {
+    if (r.ok) this.state = r;
+    this.events.onState?.(this.state);
+    return r;
+  }
+
+  /** One step at a time, in order (a click waits for the previous one's answer). */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+}
+
+const GLOBAL_SHAPES: [SchLabelShape, string][] = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["bidirectional", "Bidirectional"],
+  ["tristate", "Tri-state"],
+  ["passive", "Passive"],
+];
+
+const FLAG_SHAPES: [SchLabelShape, string][] = [
+  ["dot", "Dot"],
+  ["round", "Round"],
+  ["diamond", "Diamond"],
+  ["rectangle", "Rectangle"],
+];
+
+const TITLES: Partial<Record<SchDrawToolName, string>> = {
+  label: "Add Label",
+  globalLabel: "Add Global Label",
+  hierLabel: "Add Hierarchical Label",
+  classLabel: "Add Net Class Directive",
+  text: "Add Text",
+};
+
+/**
+ * eeschema's label dialog for a new label, cut to what a placement needs: the text (a label's net
+ * name), the shape of a global or hierarchical label or a directive's flag, a directive's net class.
+ * Everything else (font, size, fields) is the label's properties afterwards.
+ */
+export class LabelDialog {
+  readonly dialog: HTMLDialogElement;
+  private readonly title: HTMLHeadingElement;
+  private readonly textRow: HTMLDivElement;
+  readonly text: HTMLInputElement;
+  private readonly textLabel: HTMLLabelElement;
+  private readonly shapeRow: HTMLDivElement;
+  private readonly classRow: HTMLDivElement;
+  readonly netclass: HTMLInputElement;
+  private readonly error: HTMLDivElement;
+  private shapes: Segmented<SchLabelShape> | null = null;
+  private tool: SchDrawToolName = "label";
+
+  constructor() {
+    const d = (this.dialog = document.createElement("dialog"));
+    d.id = "sch-label-dialog";
+    d.className = "place-dialog";
+    d.setAttribute("aria-labelledby", "sch-label-dialog-title");
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const head = document.createElement("div");
+    head.className = "dialog-head";
+    this.title = document.createElement("h3");
+    this.title.id = "sch-label-dialog-title";
+    head.append(this.title);
+    const body = document.createElement("div");
+    body.className = "dlg-stack";
+    const textEntry = labelledInput("sch-label-text");
+    this.textRow = textEntry.row;
+    this.text = textEntry.input;
+    this.textLabel = textEntry.label;
+    this.shapeRow = document.createElement("div");
+    this.shapeRow.className = "dlg-row";
+    const classEntry = labelledInput("sch-label-netclass");
+    classEntry.label.textContent = "Net class";
+    this.classRow = classEntry.row;
+    this.netclass = classEntry.input;
+    body.append(this.textRow, this.shapeRow, this.classRow);
+    this.error = document.createElement("div");
+    this.error.className = "dlg-error";
+    this.error.setAttribute("role", "alert");
+    const actions = document.createElement("div");
+    actions.className = "dlg-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => d.close("cancel"));
+    const ok = document.createElement("button");
+    ok.type = "submit";
+    ok.className = "primary-btn";
+    ok.textContent = "OK";
+    actions.append(cancel, ok);
+    form.append(head, body, this.error, actions);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this.tool !== "classLabel" && !this.text.value.trim()) {
+        this.error.textContent = this.tool === "text" ? "Text can not be empty." : "Label can not be empty.";
+        this.text.focus();
+        return;
+      }
+      d.close("ok");
+    });
+    // Enter on a shape chip submits too, as it does in the text field (a chip is a button)
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.target as HTMLElement).closest("[role=radio]")) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    d.append(form);
+    // Keep the page's shortcuts away from the dialog
+    d.addEventListener("keydown", (e) => e.stopPropagation());
+    document.body.append(d);
+  }
+
+  /** Show it for a new item of @a tool with eeschema's defaults; what was entered, or null (cancelled). */
+  ask(tool: SchDrawToolName, defaults: SchLabelProps): Promise<SchLabelProps | null> {
+    this.tool = tool;
+    this.title.textContent = TITLES[tool] ?? "Add Label";
+    this.textLabel.textContent = tool === "text" ? "Text" : "Label";
+    this.textRow.hidden = tool === "classLabel";
+    this.classRow.hidden = tool !== "classLabel";
+    this.text.value = defaults.text ?? "";
+    this.netclass.value = defaults.netclass ?? "";
+    this.error.textContent = "";
+    const options = tool === "classLabel" ? FLAG_SHAPES : tool === "globalLabel" || tool === "hierLabel" ? GLOBAL_SHAPES : null;
+    this.shapes = options ? new Segmented<SchLabelShape>("Shape", options, (defaults.shape as SchLabelShape) ?? options[0][0]) : null;
+    this.shapeRow.replaceChildren(...(this.shapes ? [this.shapes.el] : []));
+    this.shapeRow.hidden = !this.shapes;
+    this.dialog.showModal();
+    (tool === "classLabel" ? this.netclass : this.text).focus();
+    this.text.select();
+    return new Promise((resolve) =>
+      this.dialog.addEventListener(
+        "close",
+        () => {
+          if (this.dialog.returnValue !== "ok") return resolve(null);
+          const out: SchLabelProps = {};
+          if (tool !== "classLabel") out.text = this.text.value;
+          if (this.shapes) out.shape = this.shapes.get();
+          if (tool === "classLabel") out.netclass = this.netclass.value.trim();
+          resolve(out);
+        },
+        { once: true },
+      ),
+    );
+  }
+}
+
+function labelledInput(id: string) {
+  const row = document.createElement("div");
+  row.className = "entry";
+  const label = document.createElement("label");
+  label.htmlFor = id;
+  const input = document.createElement("input");
+  input.id = id;
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  const box = document.createElement("div");
+  box.className = "entry-box";
+  box.append(input);
+  row.append(label, box);
+  return { row, label, input };
+}

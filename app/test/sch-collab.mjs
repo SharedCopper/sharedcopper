@@ -25,6 +25,16 @@
 //   T7  the files converged byte-identically after all of it (server, Alice, Bob)
 //   T8  the selection filter: with "Symbols" off a click on a symbol takes nothing and flashes the box
 //   T9  phone width (390 px): a tap on a symbol selects it
+// Then eeschema's drawing tools (sch_drawing.h) by keyboard and mouse on Alice's canvas:
+//   D1  W draws a wire from the pointer, clicks add corners, a double click ends it
+//   D2  a wire ending on another wire's middle ends there: a junction, the wire broken
+//   D3  L opens the label dialog; the label follows the pointer, R turns it, a click places it
+//   D4  Ctrl+L places a global label with the shape chosen; D5 H a hierarchical label
+//   D6  Q places a no-connect flag, Q on it again removes it
+//   D7  J refuses a junction where nothing joins, places one where wires meet
+//   D8  B draws a bus, End finishes it; D9 the Bus Entry tool (R before the click); D10 T text
+//   D11 a click on a free wire end starts a wire there; D12 R during a move turns the symbol
+//   D13 everything converged; D14 phone width: the Wire tool, taps, Finish from the hint line
 //
 //   node sch-collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8774]
@@ -467,6 +477,289 @@ try {
     await alice.page.keyboard.press("Escape");
   }
 
+  // ---- D1..D12 eeschema's drawing tools by mouse and keyboard (Alice), Bob converging
+  {
+    await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+    await alice.page.waitForTimeout(400);
+    const G = 1270000; // 50 mil, eeschema's wire grid
+    const snapG = (v) => Math.round(v / G) * G;
+    const sheet = (await alice.page.evaluate(() => window.kicadweb.project.current()));
+    const all = await items(alice, shared);
+    const top = Math.min(...all.map((i) => i.bbox[1])), bottom = Math.max(...all.map((i) => i.bbox[1] + i.bbox[3]));
+    const left = Math.min(...all.map((i) => i.bbox[0]));
+    const pageH = sheet.pageMils[1] * 25400;
+    // Empty paper: under everything on the sheet (else above it), at the drawing's left edge
+    const freeY = bottom + 12 * G < pageH - 40 * G ? snapG(bottom + 8 * G) : snapG(top - 8 * G);
+    const freeX = snapG(left + 4 * G);
+    const point = (x, y) => client(x, y);
+    const hover = async (x, y) => {
+      const p = await point(x, y);
+      await alice.page.mouse.move(p.x, p.y, { steps: 2 });
+      await alice.page.waitForTimeout(80);
+      return p;
+    };
+    const clickAt = async (x, y, n = 1) => {
+      const p = await hover(x, y);
+      await alice.page.mouse.click(p.x, p.y, { clickCount: n });
+      await alice.page.waitForTimeout(250);
+    };
+    const drawState = () => alice.page.evaluate(() => window.kicadweb.project.drawing.state);
+    const lastOps = () => alice.page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
+    const seqNow = async () => (await serverSheets()).seq;
+    const fileNow = async () => (await serverSheets()).files[shared];
+    const count = (text, re) => (text.match(re) ?? []).length;
+    // An edit reaches the server asynchronously: wait for its seq before checking convergence
+    let seqMark = await seqNow();
+    const settleEdit = async () => {
+      const t0 = Date.now();
+      while ((await seqNow()) <= seqMark && Date.now() - t0 < 15000) await new Promise((res) => setTimeout(res, 100));
+      const r = await settle();
+      seqMark = r.seq ?? seqMark;
+      return r;
+    };
+    const label = async (text, shape) => {
+      await alice.page.waitForSelector("#sch-label-dialog[open]", { timeout: 5000 });
+      if (text !== null) await alice.page.fill("#sch-label-text", text);
+      if (shape) await alice.page.click(`#sch-label-dialog [role=radio][data-value="${shape}"]`);
+      await alice.page.keyboard.press("Enter");
+      await alice.page.waitForTimeout(300);
+    };
+
+    // D1 W where the pointer is: corners at each click, a double click ends the wire
+    const a1 = { x: freeX, y: freeY }, b1 = { x: freeX + 10 * G, y: freeY }, c1 = { x: freeX + 10 * G, y: freeY + 6 * G };
+    {
+      const seq0 = await seqNow();
+      await hover(a1.x, a1.y);
+      await alice.page.keyboard.press("w");
+      await alice.page.waitForTimeout(250);
+      const started = await drawState();
+      await hover(b1.x, b1.y);
+      await clickAt(b1.x, b1.y);
+      await hover(c1.x, c1.y);
+      const p = await point(c1.x, c1.y);
+      await alice.page.mouse.dblclick(p.x, p.y);
+      const r = await settleEdit();
+      const ops = await lastOps();
+      const st = await drawState();
+      step({
+        name: "D1 W draws a wire from the pointer, clicks add corners, a double click ends it",
+        ok: started.tool === "wire" && started.drawing === true && st.drawing === false && r.converged && r.seq === seq0 + 1 &&
+          ops.filter((o) => o.kind === "add" && o.type === "SCH_LINE").length >= 2,
+        started, ops, ...r,
+      });
+    }
+
+    // D2 a wire ending on another wire's middle: eeschema ends it there, adds a junction, breaks the wire
+    const mid = { x: snapG((a1.x + b1.x) / 2), y: a1.y };
+    {
+      const seq0 = await seqNow();
+      await hover(mid.x, mid.y - 6 * G);
+      await alice.page.keyboard.press("w");
+      await alice.page.waitForTimeout(200);
+      await clickAt(mid.x, mid.y);
+      const r = await settleEdit();
+      const ops = await lastOps();
+      const st = await drawState();
+      step({
+        name: "D2 a wire ending on a wire ends there, with a junction, the wire broken",
+        ok: st.drawing === false && r.converged && r.seq === seq0 + 1 && ops.some((o) => o.kind === "add" && o.type === "SCH_JUNCTION") &&
+          ops.some((o) => o.kind === "modify" && o.type === "SCH_LINE") && ops.filter((o) => o.kind === "add" && o.type === "SCH_LINE").length >= 2,
+        ops, ...r,
+      });
+    }
+    const junctionKiid = (await lastOps()).find((o) => o.type === "SCH_JUNCTION")?.kiid ?? null;
+
+    // D3 L: eeschema's label dialog, R turns it before the click that places it on the wire
+    {
+      const at = { x: snapG(a1.x + 2 * G), y: a1.y };
+      const before = count(await fileNow(), /\(label "D3_NET"/g);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("l");
+      await label("D3_NET", null);
+      const placing = (await drawState()).placing;
+      await alice.page.keyboard.press("r");
+      await alice.page.waitForTimeout(200);
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      const text = await fileNow();
+      const angle = /\(label "D3_NET"\s*\(at [-\d.]+ [-\d.]+ (\d+)\)/.exec(text)?.[1] ?? null;
+      step({ name: "D3 L opens the label dialog; the label follows, R turns it, a click places it", ok: placing === true && r.converged && count(text, /\(label "D3_NET"/g) === before + 1 && angle !== null && angle !== "0", angle, ...r });
+    }
+
+    // D4 Ctrl+L: a global label with the Output shape
+    {
+      // Off the wire: on it, the wire's driving label (D3) would name it without the dialog
+      const at = { x: c1.x + 4 * G, y: c1.y + 4 * G };
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("Control+l");
+      await label("D4_OUT", "output");
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      const text = await fileNow();
+      step({ name: "D4 Ctrl+L places a global label with the shape chosen", ok: r.converged && /\(global_label "D4_OUT"\s*\(shape output\)/.test(text), ...r });
+    }
+
+    // D5 H: a hierarchical label, bidirectional
+    {
+      const at = { x: freeX + 20 * G, y: freeY };
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("h");
+      await label("D5_HIER", "bidirectional");
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      const text = await fileNow();
+      step({ name: "D5 H places a hierarchical label", ok: r.converged && /\(hierarchical_label "D5_HIER"\s*\(shape bidirectional\)/.test(text), ...r });
+    }
+    await alice.page.keyboard.press("Escape");
+    await alice.page.keyboard.press("Escape");
+    await alice.page.waitForTimeout(200);
+
+    // D6 Q places a no-connect flag at the pointer; Q there again removes it (eeschema's toggle)
+    {
+      const at = { x: freeX + 26 * G, y: freeY + 4 * G };
+      const before = count(await fileNow(), /\(no_connect/g);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("q");
+      let r = await settleEdit();
+      const placed = count(await fileNow(), /\(no_connect/g);
+      const opsPlaced = await lastOps();
+      await alice.page.keyboard.press("q");
+      r = await settleEdit();
+      const removed = count(await fileNow(), /\(no_connect/g);
+      const opsRemoved = await lastOps();
+      step({
+        name: "D6 Q places a no-connect flag, Q on it again removes it",
+        ok: r.converged && placed === before + 1 && removed === before && opsPlaced.some((o) => o.kind === "add" && o.type === "SCH_NO_CONNECT") &&
+          opsRemoved.some((o) => o.kind === "remove" && o.type === "SCH_NO_CONNECT"),
+        before, placed, removed, ...r,
+      });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // D7 J: refused where nothing joins (the middle of one wire), placed where wires meet
+    {
+      const seq0 = await seqNow();
+      await hover(c1.x, snapG((b1.y + c1.y) / 2));
+      await alice.page.keyboard.press("j");
+      await alice.page.waitForTimeout(400);
+      const refusedSeq = await seqNow();
+      const status = await alice.page.evaluate(() => document.getElementById("status")?.textContent ?? "");
+      // The junction D2 made, deleted, then J at that T again
+      let replaced = false;
+      if (junctionKiid) {
+        await alice.page.keyboard.press("Escape");
+        const removed = await alice.page.evaluate((k) => window.kicadweb.project.remove([k]), junctionKiid);
+        await settleEdit();
+        await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+        await alice.page.waitForTimeout(300);
+        await hover(mid.x, mid.y);
+        await alice.page.keyboard.press("j");
+        await settleEdit();
+        replaced = removed.ok && (await lastOps()).some((o) => o.kind === "add" && o.type === "SCH_JUNCTION");
+      }
+      const r = await settle();
+      step({ name: "D7 J refuses a junction where nothing joins and places one where wires meet", ok: refusedSeq === seq0 && /joinable/.test(status) && replaced && r.converged, status, replaced, ...r });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // D8 B: a bus, End finishes it
+    {
+      const before = count(await fileNow(), /\(bus\s/g);
+      const a = { x: freeX, y: freeY + 12 * G }, b = { x: freeX + 12 * G, y: freeY + 12 * G };
+      await hover(a.x, a.y);
+      await alice.page.keyboard.press("b");
+      await alice.page.waitForTimeout(200);
+      await hover(b.x, b.y);
+      await clickAt(b.x, b.y);
+      await hover(b.x, b.y + 4 * G);
+      await alice.page.keyboard.press("End");
+      const r = await settleEdit();
+      const after = count(await fileNow(), /\(bus\s/g);
+      step({ name: "D8 B draws a bus, End finishes it", ok: r.converged && after >= before + 2 && (await drawState()).drawing === false, before, after, ...r });
+    }
+
+    // D9 Z: a wire-to-bus entry on the bus, turned with R before the click
+    {
+      const before = count(await fileNow(), /\(bus_entry/g);
+      const at = { x: freeX + 6 * G, y: freeY + 12 * G };
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(150);
+      await alice.page.click('#sch-draw [data-tool="busEntry"]');
+      await alice.page.waitForTimeout(150);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("r");
+      await alice.page.waitForTimeout(150);
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      const after = count(await fileNow(), /\(bus_entry/g);
+      step({ name: "D9 the Bus Entry tool places a wire-to-bus entry, R turns it first", ok: r.converged && after === before + 1, before, after, ...r });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // D10 T: text from the text dialog
+    {
+      const at = { x: freeX + 30 * G, y: freeY + 10 * G };
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("t");
+      await label("D10 note", null);
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      step({ name: "D10 T places text", ok: r.converged && /\(text "D10 note"/.test(await fileNow()), ...r });
+      await alice.page.keyboard.press("Escape");
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // D11 a click on a wire's free end (Select tool) starts a wire there, as eeschema does
+    {
+      await alice.page.waitForTimeout(200);
+      const tool0 = (await drawState()).tool;
+      const seq0 = await seqNow();
+      await clickAt(a1.x, a1.y);
+      const st = await drawState();
+      await hover(a1.x - 6 * G, a1.y);
+      const p = await point(a1.x - 6 * G, a1.y - 4 * G);
+      await alice.page.mouse.move(p.x, p.y, { steps: 2 });
+      await alice.page.mouse.dblclick(p.x, p.y);
+      const r = await settleEdit();
+      step({ name: "D11 a click on a free wire end starts a wire there", ok: tool0 === "" && st.tool === "wire" && st.drawing === true && r.converged && r.seq === seq0 + 1, tool0, st, ...r });
+      await alice.page.keyboard.press("Escape");
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // D12 R during a move turns the moving symbol (eeschema's move loop), the click drops it
+    {
+      // A symbol a click at its centre takes alone (T8's): M there moves it without the clarification menu
+      const t = target ?? (await fresh(shared))[0];
+      const angleOf = async (kiid) => {
+        const s = await stateOf(alice, kiid);
+        const text = s.state ? Buffer.from(s.state, "base64").toString("utf8") : "";
+        return /\(lib_id "[^"]*"\)\s*\(at [-\d.]+ [-\d.]+ (\d+)\)/.exec(text)?.[1] ?? null;
+      };
+      const before = await angleOf(t.kiid);
+      const c = await client(centre(t).x, centre(t).y);
+      await alice.page.mouse.move(c.x, c.y);
+      await alice.page.waitForTimeout(150);
+      await alice.page.keyboard.press("m");
+      await alice.page.waitForTimeout(300);
+      const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+      await alice.page.mouse.move(c.x + 5080000 * k, c.y, { steps: 3 });
+      await alice.page.keyboard.press("r");
+      await alice.page.waitForTimeout(300);
+      await alice.page.mouse.move(c.x + 7620000 * k, c.y, { steps: 2 });
+      await alice.page.mouse.click(c.x + 7620000 * k, c.y);
+      const r = await settleEdit();
+      const after = await angleOf(t.kiid);
+      step({ name: "D12 R during a move turns the moving symbol; a click drops it", ok: r.converged && before !== null && after !== null && before !== after, before, after, ops: await lastOps(), ...r });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    {
+      const c = await settle();
+      step({ name: "D13 everything converged byte-identically after the drawing", ok: c.converged, ...c });
+    }
+  }
+
   // T9 phone width
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
@@ -500,6 +793,39 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     await page.screenshot({ path: join(out, `${renderer}-phone.png`) });
     step({ name: "T9 phone width: a tap selects", ok: s.includes(t.kiid) && !overflow, selected: s, overflow });
+    // D14 phone: the Wire tool from the toolbar, taps for the points, Finish from the hint line
+    {
+      const G = 1270000;
+      const all2 = await items(alice, shared);
+      const x = Math.round((Math.min(...all2.map((i) => i.bbox[0])) + 6 * G) / G) * G;
+      const y = Math.round((Math.max(...all2.map((i) => i.bbox[1] + i.bbox[3])) + 20 * G) / G) * G;
+      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
+      await page.waitForTimeout(400);
+      const seq0 = (await serverSheets()).seq;
+      const toolbar = await page.locator("#sch-draw").boundingBox();
+      await page.locator('#sch-draw [data-tool="wire"]').tap();
+      await page.waitForTimeout(300);
+      const tapAt = async (wx, wy) => {
+        const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [wx, wy]);
+        await page.touchscreen.tap(q.x, q.y);
+        await page.waitForTimeout(500);
+      };
+      await tapAt(x - 4 * G, y);
+      await tapAt(x + 4 * G, y);
+      const drawing = await page.evaluate(() => window.kicadweb.project.drawing.state.drawing);
+      await page.locator("#sch-draw-hint button", { hasText: "Finish" }).tap();
+      await page.waitForTimeout(300);
+      for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
+      const r = await converge([alice, bob], "D14");
+      const ops = await page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      await page.screenshot({ path: join(out, `${renderer}-phone-draw.png`) });
+      step({
+        name: "D14 phone width: the Wire tool, taps for the corners, Finish",
+        ok: !!toolbar && toolbar.width <= 390 && drawing === true && r.converged && r.seq === seq0 + 1 && ops.includes("add SCH_LINE") && !overflow2,
+        drawing, ops, overflow: overflow2, ...r,
+      });
+    }
     await ctx.close();
   }
 

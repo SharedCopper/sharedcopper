@@ -6,6 +6,7 @@
 
 #include "sch_edit_script.h"
 #include "sch_collab.h"
+#include "sch_drawing.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 
@@ -13,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <map>
 #include <vector>
 
@@ -71,14 +73,10 @@ json inverse( int aCopy, const json& aOps )
 }
 
 
-/// Show the sheet that holds the item (the first sheet showing its file), select the item with the
-/// selection tool and return the point to act at (the item's position) and the selection, or null.
-json showAndSelect( int aCopy, int aViewer, const json& aKiids )
+/// Show the sheet that holds the item (the first sheet showing its file), zoomed in on it; the item
+/// ({"kiid", "x", "y", "bbox", ...}) or null.
+json showItem( int aCopy, int aViewer, const std::string& kiid )
 {
-    if( !aKiids.is_array() || aKiids.empty() )
-        return json();
-
-    std::string kiid = aKiids[0].get<std::string>();
     json        items = json::parse( KICADWEB::SchListItems( aCopy, "", 0 ) );
     json        item;
 
@@ -106,6 +104,21 @@ json showAndSelect( int aCopy, int aViewer, const json& aKiids )
     const double nmPerPixel = 25400;
     KICADWEB::SchViewerSetViewport( aViewer, item["x"].get<double>() - 800 * nmPerPixel,
                                     item["y"].get<double>() - 500 * nmPerPixel, nmPerPixel );
+    return item;
+}
+
+
+/// Show the item's sheet, select the item with the selection tool and return the point to act at
+/// (the item's position) and the selection, or null.
+json showAndSelect( int aCopy, int aViewer, const json& aKiids )
+{
+    if( !aKiids.is_array() || aKiids.empty() )
+        return json();
+
+    json item = showItem( aCopy, aViewer, aKiids[0].get<std::string>() );
+
+    if( item.is_null() )
+        return json();
 
     json sel = json::parse( KICADWEB::SchSelectionSet( aCopy, aKiids.dump() ) );
 
@@ -133,6 +146,99 @@ std::string pick( int aCopy, const json& aPick )
     }
 
     return "";
+}
+
+/// The "draw" step: a drawing tool on the picked item's sheet (see sch_edit_script.h).
+json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
+{
+    json item = showItem( aCopy, aViewer, aKiid );
+
+    if( item.is_null() )
+        return { { "ok", false }, { "error", "no item " + aKiid } };
+
+    const double grid = 1270000;   // 50 mil
+    double       x = item["x"].get<double>(), y = item["y"].get<double>();
+
+    if( aStep.value( "at", "pos" ) == "mid" )
+    {
+        json b = item["bbox"];
+        x = b[0].get<double>() + b[2].get<double>() / 2;
+        y = b[1].get<double>() + b[3].get<double>() / 2;
+    }
+
+    x = std::round( x / grid ) * grid;
+    y = std::round( y / grid ) * grid;
+
+    std::vector<std::pair<double, double>> pts;
+
+    for( const json& c : aStep.value( "clicks", json::array( { json::array( { 0, 0 } ) } ) ) )
+        pts.emplace_back( x + c[0].get<double>(), y + c[1].get<double>() );
+
+    std::string tool = aStep.value( "tool", "" );
+    std::string end = aStep.value( "end", "click" );
+    json        state = json::parse( KICADWEB::SchDrawTool( aCopy, tool ) );
+
+    if( !state.value( "ok", false ) )
+        return state;
+
+    json r = json::parse( KICADWEB::SchDrawBegin( aCopy, pts[0].first, pts[0].second, true,
+                                                  aStep.contains( "props" ) ? aStep["props"].dump() : "" ) );
+    json log = json::array( { r } );
+
+    if( r.value( "needProps", false ) || !r.value( "ok", false ) )
+    {
+        KICADWEB::SchDrawTool( aCopy, "" );
+        return { { "ok", false }, { "error", "could not start: " + r.dump() } };
+    }
+
+    for( const json& tr : aStep.value( "transform", json::array() ) )
+    {
+        bool rotate = tr[0].get<std::string>() == "rotate";
+        log.push_back( json::parse( KICADWEB::SchDrawTransform( aCopy, rotate, tr[1].get<bool>() ) ) );
+    }
+
+    bool twoClick = r.value( "placing", false );
+    bool lines = r.value( "drawing", false );
+
+    for( size_t i = 1; i < pts.size() || ( twoClick && i == 1 ); ++i )
+    {
+        auto [px, py] = i < pts.size() ? pts[i] : pts[0];
+        bool last = i + 1 >= pts.size();
+
+        // Halfway there, then there, as a pointer moves
+        auto [qx, qy] = pts[i - 1];
+        KICADWEB::SchDrawMotion( aCopy, ( px + qx ) / 2, ( py + qy ) / 2, true );
+        KICADWEB::SchDrawMotion( aCopy, px, py, true );
+
+        if( lines && last && end == "finish" )
+            break;
+
+        r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, false ) );
+        log.push_back( r );
+
+        if( lines && last && end == "double" && r.value( "drawing", false ) )
+        {
+            r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, true ) );
+            log.push_back( r );
+        }
+    }
+
+    if( lines && end == "finish" )
+    {
+        r = json::parse( KICADWEB::SchDrawFinish( aCopy ) );
+        log.push_back( r );
+    }
+
+    bool stillDrawing = r.value( "drawing", false ) || r.value( "placing", false );
+    KICADWEB::SchDrawTool( aCopy, "" );
+
+    json out = { { "ok", !stillDrawing && r.value( "ok", false ) }, { "ops", r.value( "ops", json::array() ) },
+                 { "draw", log } };
+
+    if( stillDrawing )
+        out["error"] = "the drawing did not end";
+
+    return out;
 }
 
 } // namespace
@@ -224,9 +330,18 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
 
             if( result.value( "ok", false ) )
             {
-                // Two intermediate steps, as a pointer would, then the drop
+                // Two intermediate steps, as a pointer would, then the drop; R pressed halfway
                 double dx = step.value( "dx", 0.0 ), dy = step.value( "dy", 0.0 );
                 SchMoveTo( me, x + dx / 2, y + dy / 2, true );
+
+                for( int i = 0; i < step.value( "rotate", 0 ); ++i )
+                {
+                    json r = json::parse( SchEditRotate( me, false, x + dx / 2, y + dy / 2 ) );
+
+                    if( !r.value( "moving", false ) )
+                        out["rotateError"] = "rotate during the move did not keep moving";
+                }
+
                 SchMoveTo( me, x + dx, y + dy, true );
                 stage = "moveEnd";
                 result = json::parse( SchMoveEnd( me ) );
@@ -246,6 +361,11 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         {
             stage = "mirror";
             result = json::parse( SchEditMirror( me, step.value( "vertical", false ), x, y ) );
+        }
+        else if( what == "draw" )
+        {
+            stage = "draw";
+            result = draw( me, viewers[by], kiid, step );
         }
         else if( what == "clicks" )
         {

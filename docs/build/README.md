@@ -62,10 +62,11 @@ bash scripts/compare/m8-all.sh         # the M8 tests and every suite before the
 ```
 
 Collaborative schematic editing (M9, results: [m9-results.md](m9-results.md); design: the
-"Schematics" section of [collab-protocol.md](../design/collab-protocol.md); KiCad patches 0046–0051): a
+"Schematics" section of [collab-protocol.md](../design/collab-protocol.md); KiCad patches 0046â€“0052): a
 project's sheet hierarchy is one collaborative document; edits are ops captured from eeschema's own
 `SCH_COMMIT` (`core-harness/src/sch_collab.h`), made by eeschema's own selection, move and edit tools
-driven one UI event per call (`core-harness/src/sch_selection.h`):
+driven one UI event per call (`core-harness/src/sch_selection.h`), and its drawing tools (wires, buses,
+labels, junctions, no-connect flags, bus entries, text: `core-harness/src/sch_drawing.h`):
 
 ```bash
 bash scripts/sch-collab/smoke.sh       # core level, native and wasm: item state fidelity of both encodings on the
@@ -253,7 +254,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `app/` | The web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), headless tests (`test/run.mjs`, `test/collab.mjs`) |
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
-| `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_edit_script.cpp`: the three-copy edit script |
+| `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |

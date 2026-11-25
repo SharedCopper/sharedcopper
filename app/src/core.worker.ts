@@ -192,6 +192,17 @@ interface KiCadCore {
   schEditRotate(sch: number, clockwise: boolean, x: number, y: number): string;
   schEditMirror(sch: number, vertical: boolean, x: number, y: number): string;
   schEditDeleteSelection(sch: number, x: number, y: number): string;
+  schDrawTool(sch: number, tool: string): string;
+  schDrawConfigure(sch: number, json: string): string;
+  schDrawState(sch: number): string;
+  schDrawBegin(sch: number, x: number, y: number, snap: boolean, props: string): string;
+  schDrawMotion(sch: number, x: number, y: number, snap: boolean): void;
+  schDrawClick(sch: number, x: number, y: number, snap: boolean, double: boolean): string;
+  schDrawFinish(sch: number): string;
+  schDrawUndoSegment(sch: number): string;
+  schDrawPosture(sch: number): string;
+  schDrawCancel(sch: number): string;
+  schDrawTransform(sch: number, rotate: boolean, ccwOrVertical: boolean): string;
 }
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
@@ -612,6 +623,33 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schedit.v1.Delete"({ x, y }) {
     return schEdit((c, s) => c.schEditDeleteSelection(s, x, y));
+  },
+  "kicadweb.schdraw.v1.Tool"({ tool }) {
+    return schEdit((c, s) => c.schDrawTool(s, tool));
+  },
+  "kicadweb.schdraw.v1.Configure"(settings) {
+    return schEdit((c, s) => c.schDrawConfigure(s, JSON.stringify(settings)));
+  },
+  "kicadweb.schdraw.v1.Begin"({ x, y, snap, props }) {
+    return schEdit((c, s) => c.schDrawBegin(s, x, y, snap, props ? JSON.stringify(props) : ""));
+  },
+  "kicadweb.schdraw.v1.Click"({ x, y, snap, double }) {
+    return schEdit((c, s) => c.schDrawClick(s, x, y, snap, double));
+  },
+  "kicadweb.schdraw.v1.Finish"() {
+    return schEdit((c, s) => c.schDrawFinish(s));
+  },
+  "kicadweb.schdraw.v1.UndoSegment"() {
+    return schEdit((c, s) => c.schDrawUndoSegment(s));
+  },
+  "kicadweb.schdraw.v1.Posture"() {
+    return schEdit((c, s) => c.schDrawPosture(s));
+  },
+  "kicadweb.schdraw.v1.Cancel"() {
+    return schEdit((c, s) => c.schDrawCancel(s));
+  },
+  "kicadweb.schdraw.v1.Transform"({ rotate, ccwOrVertical }) {
+    return schEdit((c, s) => c.schDrawTransform(s, rotate, ccwOrVertical));
   },
 
   "kicadweb.collab.v1.Fingerprint"({ kiid }) {
@@ -1135,6 +1173,16 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     const { x, y, snap } = payload as { x: number; y: number; snap: boolean };
     try {
       need().schMoveTo(needSch(), x, y, snap);
+      scheduleFrame(surfaces.sch);
+    } catch (e) {
+      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+    }
+    return;
+  }
+  if (type === "kicadweb.schdraw.v1.Motion") {
+    const { x, y, snap } = payload as { x: number; y: number; snap: boolean };
+    try {
+      need().schDrawMotion(needSch(), x, y, snap);
       scheduleFrame(surfaces.sch);
     } catch (e) {
       emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });

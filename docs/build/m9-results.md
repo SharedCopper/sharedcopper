@@ -145,3 +145,52 @@ symbol from it), and view changes while the schematic attaches no longer overwri
 ### Size
 
 `kicad-web-core.wasm` 46.51 → 47.32 MiB raw (+0.81), 9.02 → 9.17 MiB brotli (+0.15).
+
+## Increment 3: wires, buses, labels, junctions, no-connect flags
+
+eeschema's own drawing tools run in the core one UI event per call, as the selection tools of
+increment 2: `SCH_LINE_WIRE_BUS_TOOL` (wires, buses, graphic lines) and `SCH_DRAWING_TOOLS` (no-connect
+flags, junctions, wire-to-bus entries, local, global and hierarchical labels, net class directives,
+text) (`core-harness/src/sch_drawing.h`; KiCad patch 0052 splits their loops into steps a host drives).
+Where the corners go in each line mode, where a wire ends (a pin, a junction, a label, another wire),
+which junctions appear and which wires are broken or merged are eeschema's code, and what a wire chain
+stages travels as one op group. A label takes its name from the wire's driving label as eeschema's
+does, or from the app's label dialog (text, shape, net class) where eeschema opens its own. R, X and Y
+now also turn items while they move (the edit tool on the move's commit, as eeschema's move loop
+passes those keys on). Checkout `~/build/KiCadWeb-563fe3c3`, the series through 0052.
+
+### Core (`scripts/sch-collab/smoke.sh`)
+
+The three-copy script gained 17 steps through the drawing tools on each project: a wire ended on
+another wire's middle (eeschema's junction and the broken wire: five ops on video, pic_programmer and
+multichannel_mixer; on complex_hierarchy the new wire merged with the one it met), wires ended by a
+double click and by End, a bus, a local label turned before the click, global, hierarchical and net
+class labels with shapes, a no-connect flag placed and removed by a second click, a junction refused
+where nothing joins, text, graphic lines, a bus entry turned before the click, a move with R pressed
+halfway (the symbol's angle 0 → 90), undo and redo of them. Every step converged on all four projects
+(39/39, 36/36, 39/39, 39/39), and native and wasm made the same ops (50, 66, 83, 154) and the same files.
+Fidelity and the apply path as before.
+
+The first run crashed in both builds as a wire was started (`RuntimeError: table index is out of
+bounds` in wasm, a segfault natively): the corner computation looks for a sheet pin at the wire's start
+through the edit frame's screen (`getSheetPin`), which the core has none of; 0052 now uses the tool's
+frameless screen there too.
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+D1–D14 on top of increment 2's steps: W from the pointer with clicks for corners and a double click to
+end; a wire ending on a wire's middle (junction added, wire broken); L with the label dialog, R before
+the click; Ctrl+L with the Output shape; H; Q placing and removing a flag; J refused where nothing joins
+and placed at a T; B ended with End; the Bus Entry tool from the toolbar, turned first; T; a click on a
+free wire end starting a wire (eeschema's automatic start); R during a move; everything converged
+byte-identically; and at phone width (390 px, touch) the Wire tool from the toolbar, taps for the
+corners and Finish from the hint line, with no horizontal scrolling. The KiCad 10.0.8 round trip of the
+edited project: re-saved at the same file version (20260306), ERC 83 violations, exit 0.
+
+The test's first runs found two problems, fixed: Enter on a shape chip of the label dialog "clicked"
+the chip instead of submitting (Enter now submits from anywhere in the dialog), and the checks read the
+server's files before the edit had reached it (they now wait for the server's seq).
+
+### Size
+
+`kicad-web-core.wasm` 47.32 → 47.36 MiB raw (+0.04), 9.17 → 9.18 MiB brotli (+0.01).
