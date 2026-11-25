@@ -834,11 +834,47 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 ### B track: beyond parity (what neither KiCad nor PCBJam has)
 - B1. History from the op log: timeline of named and automatic versions, who changed what (per item
   and per sheet), restore or branch from any seq, visual diff between two versions of the board and
-  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface). — in progress: minimum version (checkpoints, authors, history API, history panel; UI approved by the user 2026-11-25), branch `worktree-agent-a5e69be5d00bff5fb` (2026-11-25)
+  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface). — minimum version done
+  2026-11-25 (UI approved by the user 2026-11-25: "yes, we should do this"; branch
+  `worktree-agent-a5e69be5d00bff5fb`); results: [docs/build/b1-results.md](../docs/build/b1-results.md).
+  - Done: the journal, checkpoints and version names behind `JournalStore` / `CheckpointStore` /
+    `VersionNameStore` (`server/src/journal.ts`; file backend, the DO SQLite tables they map to in its
+    header), sessions that read the journal on demand (a window of 2048 recent groups in memory),
+    a permanent checkpoint every `CHECKPOINT_EVERY` (200) groups, authors and summaries on every
+    group, the history API (pages, names, restore ops) for boards and schematics, and the board
+    page's History panel (list, read-only preview in place, names, restore as one undoable group).
+    Data dirs from before B1 open unchanged (tested: the old server code's data dir, upgraded).
+  - Decisions (Claude, 2026-11-25): restore is computed by the server (the items the journal says
+    changed since, set back to their state then) and applied by the restoring client as one commit and
+    one group of its own, so it is sequenced, broadcast and undone like any edit and nothing is
+    rewritten; one commit, because KiCad's commit gives tracks the net of the pads they end up on and
+    one op at a time could leave a track on a net it never had. Preview loads the version's canonical
+    save as a second board in the page's core and draws it on the same canvas. Version names are
+    shared and editable by anyone (no accounts yet). Seq 0, the upload, is a version too.
+  - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
+    project page needs a second schematic in the core and its sheet navigation on it); per-item
+    history ("who changed this footprint", from the journal's kiids); branch from a seq; visual diff
+    between two versions; the restore is exact but for ISSUES.md's rectangle corner order (ops) and
+    item order in KiCad's lists.
+  - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
+    version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
+    confirm and "Compare with now", DRC after each. — in progress, branch
+    `worktree-agent-a110dbe7b3d2de8f8` (2026-11-25; takes over a cancelled thread that left no commits)
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
-  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] **Needs yes**.
+  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] User said yes
+  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
+  remote question is open until the user picks):
+  - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
+    the primitive every later step calls. — in progress, branch `worktree-agent-a5400aa7787045f3e`
+    (2026-11-25; background agent of the main SharedCopper thread).
+  - B3b. SharedCopper as a git remote, Overleaf's git-bridge model: `git clone/pull/push` over smart
+    HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
+    only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
+    ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
+    (accounts plan phase 2); LAN-only until then, like upload.
+  - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI

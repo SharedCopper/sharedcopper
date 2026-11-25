@@ -6,22 +6,28 @@
 //     meta.json                 name, title, who uploaded it and when, the uploaded file's format
 //     upload.kicad_pcb          the file as uploaded (never modified)
 //     upload.kicad_pro          its project, if one was uploaded
-//     base.kicad_pcb            the canonical save at seq 0: every rebuild starts from it
+//     base.kicad_pcb            the canonical save at seq 0 (checkpoint 0)
 //     journal.jsonl             one line per accepted op group (seq 1..n): the source of truth
+//     journal.idx               the journal's line offsets (B1; rebuilt when missing)
+//     checkpoints/<seq>.kicad_pcb   permanent canonical saves every CHECKPOINT_EVERY groups (B1):
+//                               any seq is rebuilt from the nearest one at or below it
 //     snapshot.json             {seq, file}: the newest snapshot
 //     snapshot-<seq>.kicad_pcb  the canonical save at that seq (start-up shortcut only)
+//     names.json                named versions (B1)
 //
-// A document opens (into the server's core) on first use and stays open. A snapshot is written
-// when a document has changed and either enough groups or enough time have passed, and for every
-// changed document at shutdown, so a restart replays at most a short journal tail. Every write
-// that replaces a file goes through a temporary file and a rename. A deleted board's directory moves
-// to the trash (trash.ts), its open document closed.
+// (journal.ts has the storage seam these files are one backend of.) A document opens (into the
+// server's core) on first use and stays open. A snapshot is written when a document has changed and
+// either enough groups or enough time have passed, and for every changed document at shutdown, so a
+// restart replays at most a short journal tail. Every write that replaces a file goes through a
+// temporary file and a rename. A deleted board's directory moves to the trash (trash.ts), its open
+// document closed.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
+import { fileDocStorage } from "./journal.ts";
 import { DocSession } from "./session.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
@@ -50,6 +56,8 @@ export interface StoreOptions {
   snapshotEvery: number;
   /** ...or when a changed document has had no snapshot for this long (ms). */
   snapshotIntervalMs: number;
+  /** A permanent checkpoint every this many groups (history rebuilds start from them). */
+  checkpointEvery: number;
   /** Where deleted boards go. */
   trash: Trash;
   log?: (msg: string) => void;
@@ -171,28 +179,21 @@ export class BoardStore {
     const meta = this.meta(id);
     const t0 = performance.now();
     const pro = existsSync(join(d, "upload.kicad_pro")) ? readFileSync(join(d, "upload.kicad_pro")) : null;
-    const journalPath = join(d, "journal.jsonl");
-    const entries = DocSession.readJournal(journalPath);
-    let snapshot: { seq: number; data: Uint8Array } | undefined;
-    if (existsSync(join(d, "snapshot.json"))) {
-      const { seq, file } = JSON.parse(readFileSync(join(d, "snapshot.json"), "utf8")) as { seq: number; file: string };
-      if (existsSync(join(d, file))) snapshot = { seq, data: readFileSync(join(d, file)) };
-    }
+    const log = (msg: string) => this.log(`board ${id}: ${msg}`);
     const session = new DocSession({
       core: this.opts.core,
       id,
       name: meta.name,
       pro,
       jobs: this.opts.jobs,
-      base: readFileSync(join(d, "base.kicad_pcb")),
-      entries,
-      snapshot,
-      journalPath,
+      storage: fileDocStorage(d, { ext: ".kicad_pcb", baseFile: "base.kicad_pcb", log }),
+      checkpointEvery: this.opts.checkpointEvery,
       seqOf: (doc) => this.seqOf(doc),
+      log,
     });
     this.open.set(id, session);
     this.snapshotAt.set(id, Date.now());
-    const from = snapshot && entries.some((e) => e.seq === snapshot.seq) ? `snapshot at seq ${snapshot.seq}` : "base";
+    const from = session.startedFrom ? `save at seq ${session.startedFrom}` : "base";
     this.log(`board ${id} (${meta.name}) opened at seq ${session.seq} from ${from} + journal in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
   }
@@ -239,14 +240,7 @@ export class BoardStore {
   }
 
   private writeSnapshot(id: string, s: DocSession) {
-    const snap = s.takeSnapshot();
-    if (!snap) return;
-    const d = this.boardDir(id);
-    const file = `snapshot-${snap.seq}.kicad_pcb`;
-    writeAtomic(join(d, file), snap.data);
-    writeAtomic(join(d, "snapshot.json"), JSON.stringify({ seq: snap.seq, file, at: Date.now() }));
-    for (const f of readdirSync(d)) if (/^snapshot-\d+\.kicad_pcb$/.test(f) && f !== file) unlinkSync(join(d, f));
-    this.snapshotAt.set(id, Date.now());
+    if (s.writeSnapshot()) this.snapshotAt.set(id, Date.now());
   }
 
   /** Snapshot the documents that are due (or, with @a all, every changed one). */

@@ -59,7 +59,12 @@ each update as a single edit that everyone sees and can undo in one step. Board 
 schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
 and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
 footprints; and apply all assignments as a single edit. Decoupling links appear on the schematic too:
-click a capacitor, then the pin it decouples, to link them.
+click a capacitor, then the pin it decouples, to link them. Board history (B1,
+[results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
+with who changed what and when. Open any version read-only (only you see it) while everyone keeps
+editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The
+server keeps a permanent checkpoint every 200 edits, so an old version rebuilds in a fraction of a
+second.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

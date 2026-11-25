@@ -1101,6 +1101,13 @@ export interface Requests {
   ];
   "kicadweb.board.v1.Close": [{ board: number }, Record<string, never>];
   /**
+   * History (B1): load a version of the board (its canonical save at that seq) beside the live board,
+   * without making it the board edits and collaboration go to. Attach the board surface to it to show
+   * it; free it with CloseVersion once the live board is shown again.
+   */
+  "kicadweb.board.v1.OpenVersion": [{ name: string; pcb: ArrayBuffer; pro?: ArrayBuffer }, { board: number; loadMs: number }];
+  "kicadweb.board.v1.CloseVersion": [{ board: number }, Record<string, never>];
+  /**
    * Draw the board at this size (device pixels) with the renderer asked for (default "cairo"), into a
    * canvas the Worker owns; every frame comes back as a Frame event carrying its image. WebGPU falls
    * back to Cairo when the browser has none or the GPU canvas fails (`fallback` says why). A viewer
@@ -1154,8 +1161,9 @@ export interface Requests {
   "kicadweb.sch.v1.DecouplingLinks": [Record<string, never>, { links: SchDecouplingLink[] }];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
-   *  order (what every copy of a shared document saves). */
-  "kicadweb.board.v1.Save": [Record<string, never>, { data: ArrayBuffer }];
+   *  order (what every copy of a shared document saves). `board`: another board the core has loaded
+   *  (a version from the history), instead of the live one. */
+  "kicadweb.board.v1.Save": [{ board?: number }, { data: ArrayBuffer }];
   "kicadweb.board.v1.List": [{ class: string; limit?: number }, { items: ListedItem[] }];
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */

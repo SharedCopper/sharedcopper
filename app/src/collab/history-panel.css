@@ -1,0 +1,231 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The History panel (right dock) and the bar over a version shown from it (history-panel.ts). */
+
+.history-panel:not(.collapsed) {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* It is the board's history: on a project page, shown with the board (as the other board panels) */
+body.project:not(.showing-board) #history-panel {
+  display: none;
+}
+
+.history-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.history-list,
+.history-sublist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.history-sublist {
+  margin: 2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.history-row {
+  display: grid;
+  justify-content: stretch;
+  justify-items: stretch;
+  align-items: start;
+  gap: 2px;
+  width: 100%;
+  white-space: normal;
+  padding: 6px 8px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  font-weight: 400;
+}
+
+.history-row:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.history-row[aria-current="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.history-row:focus-visible,
+.history-expand:focus-visible,
+.history-time-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.history-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-author {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-time {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.history-summary {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.history-seq {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.history-name,
+.history-bar-name {
+  justify-self: start;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  font-size: 11px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.history-expand {
+  margin: 0 0 2px 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-strong);
+}
+
+.history-more {
+  font-size: 11.5px;
+}
+
+/* ---- The bar over the canvas while a version is shown */
+
+/* The canvas shows a version, not the live board: framed, and the editing panels dimmed (inert) */
+.stage.history-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+}
+
+#collab-tools[inert],
+#collab-panel[inert] {
+  opacity: 0.5;
+}
+
+.history-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  user-select: text;
+}
+
+.history-bar[hidden] {
+  display: none;
+}
+
+.history-bar-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.history-time-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.history-time-btn:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent-strong);
+}
+
+.history-bar-note {
+  color: var(--muted);
+}
+
+.history-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-bar-question {
+  font-size: 12px;
+  max-width: 34em;
+}
+
+.history-name-input {
+  width: 14em;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .history-bar {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: none;
+  }
+
+  .history-panel:not(.collapsed) {
+    max-height: none;
+  }
+}

@@ -3,7 +3,7 @@
 // Page wiring for a collaborative session (`/?doc=<id>&name=<you>`): connect, open the server's
 // snapshot of the board, wire the tools (Select, Route, Zone, Place Footprint), the universal
 // Properties Inspector, the Right-Click Context Menu, the Change Footprint dialog, presence
-// overlay, DRC, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
+// overlay, DRC, the History panel, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
 import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
@@ -13,6 +13,7 @@ import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
+import { HistoryPanel } from "./history-panel";
 import { PropertiesInspector } from "./inspector";
 import { PopupMenu } from "./menu";
 import { BrowserViewStateStore, ViewStateController } from "../viewstate";
@@ -844,6 +845,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("collab-panel").hidden = false;
   $("selection-panel").hidden = false;
   $("display-panel").hidden = false;
+  $("history-panel").hidden = false;
   for (const el of document.querySelectorAll<HTMLElement>(".collab-only")) el.hidden = false;
 
   $("undo").addEventListener("click", () => void session.undo());
@@ -854,10 +856,44 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
 
+  // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
+  // inspector and the editing keys are off until the page is back on the live board
+  const history = new HistoryPanel({
+    client: page.client,
+    session,
+    view,
+    stage: page.stage,
+    root: $("history-body"),
+    doc,
+    name: welcome.name,
+    // Its own copy: the one above went to the Worker with the board
+    pro: welcome.pro ? fromB64(welcome.pro).buffer : undefined,
+    user: name,
+    colorFor,
+    status: page.status,
+    setReadOnly(on) {
+      if (on && toolName !== "select") setTool("select");
+      if (on) void tool.cancel();
+      contextMenu.close();
+      $("collab-tools").inert = on;
+      $("collab-panel").inert = on;
+      page.stage.classList.toggle("history-preview", on);
+      view.tool = on ? null : tool;
+    },
+  });
+
   // ---- Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
+    if (history.previewing !== null) {
+      // Viewing a version: nothing edits; Esc goes back to the live board
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void history.backToLive();
+      }
+      return;
+    }
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen) return;
     if (picking) {
       if (e.key === "Escape") {
@@ -955,11 +991,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => viewState.patch(s));
   await display.init();
   const panels = new CollapsiblePanels(
-    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel"].map((id) => $(id)),
-    (id, collapsed) => viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } }),
+    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel"].map((id) => $(id)),
+    (id, collapsed) => {
+      viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
+      if (id === "history-panel" && !collapsed) void history.open();
+    },
   );
-  // The Display panel starts collapsed (the layer list needs the room) until the user opens it
-  panels.apply({ "display-panel": true, ...saved.collapsed });
+  // The Display and History panels start collapsed (the layer list needs the room) until the user
+  // opens them; the history loads when its panel opens
+  const collapsed = { "display-panel": true, "history-panel": true, ...saved.collapsed };
+  panels.apply(collapsed);
+  if (!collapsed["history-panel"]) void history.open();
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
   if (saved.activeLayer) {
@@ -1032,10 +1074,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     viewState,
     display,
     panels,
+    history,
     candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {
       const { data } = await page.client.request("kicadweb.board.v1.Save", {});
+      return sha256(data);
+    },
+    /** The board the canvas draws: the live one, or the version the History panel shows. */
+    async shownBoardHash() {
+      const { data } = await page.client.request("kicadweb.board.v1.Save", { board: view.shownBoard });
       return sha256(data);
     },
     async serverHash() {

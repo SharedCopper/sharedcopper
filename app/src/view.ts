@@ -175,6 +175,28 @@ export class BoardView {
     return p;
   }
 
+  /** The board this view draws: the live document, or a version shown from its history. */
+  get shownBoard() {
+    return this.board;
+  }
+
+  /**
+   * Draw another board the core has loaded (a version from the board's history, then the live board
+   * again) in this view, with the same renderer, camera, layer toggles and highlight. The board drawn
+   * before stays loaded: the caller owns it.
+   */
+  showBoard(board: number): Promise<RendererInfo> {
+    const run = async () => {
+      if (this.switching) await this.switching.catch(() => undefined);
+      this.board = board;
+      await this.attachViewer(this.rendererInfo.renderer);
+      return this.rendererInfo;
+    };
+    const p = run();
+    this.switching = p;
+    return p;
+  }
+
   private async attachViewer(renderer: Renderer) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };

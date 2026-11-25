@@ -136,6 +136,39 @@ export interface ErcResult {
   ms: number;
 }
 
+/** A version someone named (B1). */
+export interface VersionName {
+  seq: number;
+  name: string;
+  by: string;
+  at: number;
+}
+
+/** One version in a document's history (GET /api/boards/<id>/history). */
+export interface VersionInfo {
+  seq: number;
+  /** ms since the epoch */
+  at: number;
+  /** The author's name at the time; null for groups from before B1 (then show clientId). */
+  author: string | null;
+  clientId: string;
+  ops: number;
+  summary: string;
+  source?: OpSource;
+  name?: string;
+}
+
+/** A page of a document's history, newest first. */
+export interface HistoryPage {
+  doc: string;
+  seq: number;
+  versions: VersionInfo[];
+  /** `before` for the next (older) page; null when this page reaches the start. */
+  next: number | null;
+  names: VersionName[];
+  checkpointEvery: number;
+}
+
 /** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>). */
 export interface DeletedDoc {
   kind: "board" | "project";
@@ -158,7 +191,8 @@ export interface ResumeFrom {
 }
 
 /** The state of another document an op group was computed from: Update PCB from Schematic's
- *  group on the board names the schematic ("sch:<project id>") and its seq. */
+ *  group on the board names the schematic ("sch:<project id>") and its seq. A restore names the
+ *  document itself, the seq it restores, and what: "Restore" (B1). */
 export interface OpSource {
   doc: string;
   seq: number;
@@ -225,6 +259,11 @@ export type ServerMessage =
       merged?: string[];
       /** The other document's state the group was computed from, as the client sent it. */
       source?: OpSource;
+      /** History (B1): who made it (their name at the time, or the server job), when (ms since
+       *  the epoch), and what it did ("Moved 3 footprints"). */
+      author?: string;
+      at?: number;
+      summary?: string;
     }
   | { t: "reject"; gid: string; seq: number; error: string }
   | ({ t: "presence"; clientId: string } & PresenceState)
@@ -244,6 +283,8 @@ export type ServerMessage =
       error?: string;
     }
   | { t: "saved"; rid: string; seq: number; data: string }
+  /** The document's named versions changed (B1): all of them, newest first. */
+  | { t: "names"; names: VersionName[] }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   /**
    * The document was deleted (now, or before this hello): `what` is the board, or the project that

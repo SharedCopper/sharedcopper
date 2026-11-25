@@ -16,8 +16,11 @@
 //    it gets the current state of what changed since and which of its unacknowledged groups were
 //    already sequenced, instead of the whole board; a group's gid is sequenced at most once
 //  - a deleted document tells its clients (`deleted`) and closes their sockets with CLOSE_DELETED
+//  - history (B1): the journal, checkpoints and version names live behind DocStorage (journal.ts)
+//    and are read on demand; the session keeps only a window of recent groups in memory. Any seq is
+//    rebuilt from the nearest checkpoint at or below it. A restore is the target seq's state applied
+//    as one new group by the client that asked, so it is sequenced, broadcast and undone like any edit
 
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { WebSocket } from "ws";
 import type {
   ApplyOp,
@@ -26,20 +29,30 @@ import type {
   ClientMessage,
   DrcResult,
   ErcResult,
-  OpSource,
   Peer,
   PresenceState,
   ResumeFrom,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
+import { FILL_AUTHOR, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner } from "./jobs.ts";
+import { checkpointAtOrBelow, type DocStorage, type JournalEntry, type VersionName } from "./journal.ts";
 import { BoardModel, SchematicModel, type DocModel } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
+
+export type { JournalEntry } from "./journal.ts";
 
 /** The WebSocket close code for a deleted document (the client stops reconnecting). The client's
  *  copy is in app/src/collab/session.ts (the protocol module is shared as types only). */
 export const CLOSE_DELETED = 4410;
+
+/** Groups kept in memory for the concurrency rule, resent-gid checks and resumes; older ones are
+ *  read from the journal when needed. */
+const RECENT_GROUPS = 2048;
+
+/** The longest version name. */
+export const MAX_NAME = 100;
 
 interface Client {
   ws: WebSocket;
@@ -47,16 +60,12 @@ interface Client {
   presence: PresenceState;
 }
 
-export interface JournalEntry {
+/** A group in the recent window: who changed which items. */
+interface RecentGroup {
   seq: number;
   gid: string;
   clientId: string;
-  baseSeq: number;
-  at: number;
-  ops: ApplyOp[];
-  /** Another document's state the group was computed from (Update PCB from Schematic: the
-   *  project's schematic and its seq), as the client named it. */
-  source?: OpSource;
+  kiids: string[];
 }
 
 const b64 = (u8: Uint8Array) => Buffer.from(u8).toString("base64");
@@ -82,17 +91,19 @@ export class DocSession {
   private readonly h: number;
   readonly pro: Uint8Array | null;
   private readonly clients = new Set<Client>();
-  /** Per KIID: which client changed it at which seq (for the concurrency test). */
-  private readonly history = new Map<string, { seq: number; clientId: string }[]>();
-  private readonly journalPath: string | null;
   private readonly seqOf: (doc: string) => number | undefined;
-  /** The board as saved right after loading (seq 0) and every accepted group since: any past seq
-   *  can be rebuilt from them (save(seq)). Loading a save is deterministic (every item has a KIID);
+  /** The journal (every accepted group since seq 0), the checkpoints any past seq is rebuilt from
+   *  (save(seq)) and the version names. Loading a save is deterministic (every item has a KIID);
    *  loading the original file may not be (items without UUIDs get random ones). */
-  private readonly base: Uint8Array;
-  private readonly entries: JournalEntry[] = [];
-  /** The gid of every sequenced group: a group resent after a reconnect is applied once. */
-  private readonly gids = new Set<string>();
+  private readonly storage: DocStorage;
+  /** A permanent checkpoint every this many groups. */
+  readonly checkpointEvery: number;
+  /** The newest groups (seq > recentFrom), oldest first; older ones are read from the journal. */
+  private readonly recent: RecentGroup[] = [];
+  private recentFrom = 0;
+  /** The gid of the group at seq (null at 0). */
+  private lastGid: string | null = null;
+  private readonly log: (msg: string) => void;
   private readonly jobs: JobRunner;
   lastDrc: DrcResult | undefined;
   /** A schematic: the last ERC job's report. */
@@ -100,6 +111,8 @@ export class DocSession {
   readonly stats = { groups: 0, rejected: 0, merged: 0, applyMs: [] as number[] };
   /** The seq of the last snapshot written (or started from). */
   private snapshotSeq = 0;
+  /** The seq the document was opened from (its newest snapshot or checkpoint). */
+  readonly startedFrom: number;
   /** When the last group was accepted (ms since the epoch), or 0. */
   lastChange = 0;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
@@ -114,17 +127,14 @@ export class DocSession {
     name: string;
     pro: Uint8Array | null;
     jobs: JobRunner;
-    /** The canonical save at seq 0; every rebuild starts from it. */
-    base: Uint8Array;
-    /** The accepted groups so far (seq 1..n, in order), replayed onto the board at start. */
-    entries?: JournalEntry[];
-    /** A canonical save at a later seq to start from instead of replaying everything from base. */
-    snapshot?: { seq: number; data: Uint8Array };
-    /** Where accepted groups are appended (one JSON line each), if anywhere. */
-    journalPath?: string | null;
+    /** The journal, checkpoints (seq 0: the canonical save every rebuild can start from) and names. */
+    storage: DocStorage;
+    /** A permanent checkpoint every this many groups (default 200). */
+    checkpointEvery?: number;
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
+    log?: (msg: string) => void;
   }) {
     this.seqOf = opts.seqOf ?? (() => undefined);
     this.core = opts.core;
@@ -133,23 +143,35 @@ export class DocSession {
     this.name = opts.name;
     this.jobs = opts.jobs;
     this.pro = opts.pro;
-    this.base = opts.base;
-    this.journalPath = opts.journalPath ?? null;
+    this.storage = opts.storage;
+    this.checkpointEvery = Math.max(1, Math.floor(opts.checkpointEvery ?? 200));
+    this.log = opts.log ?? console.log;
 
-    const entries = opts.entries ?? [];
-    const snap = opts.snapshot && entries.some((e) => e.seq === opts.snapshot!.seq) ? opts.snapshot : undefined;
-    this.h = this.model.load(snap ? snap.data : this.base, this.name);
-    for (const e of entries) {
-      if (!snap || e.seq > snap.seq) {
-        const r = JSON.parse(this.model.apply(this.h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
-        if (!r.ok) throw new Error(`${this.id}: journal replay failed at seq ${e.seq}: ${r.error}`);
-      }
-      this.seq = e.seq;
-      this.entries.push(e);
-      this.gids.add(e.gid);
-      for (const op of e.ops) this.noteHistory(op.kiid, e.seq, e.clientId);
+    // Start from the newest save the journal reaches (the start-up snapshot, else the newest
+    // checkpoint), then replay the groups after it
+    const { journal, checkpoints } = this.storage;
+    const last = journal.last;
+    const snap = checkpoints.latest();
+    const cp = checkpointAtOrBelow(checkpoints.seqs(), last);
+    const start = snap && snap.seq <= last && snap.seq >= cp ? { seq: snap.seq, data: snap.data() } : { seq: cp, data: checkpoints.read(cp) };
+    this.h = this.model.load(start.data, this.name);
+    this.seq = start.seq;
+    try {
+      this.replay(this.h, start.seq, last, (e) => {
+        this.seq = e.seq;
+        this.lastGid = e.gid;
+      });
+    } catch (e) {
+      this.model.free(this.h);
+      throw e;
     }
-    this.snapshotSeq = snap ? snap.seq : 0;
+    if (start.seq === last && last > 0) this.lastGid = journal.get(last)?.gid ?? null;
+    // Opened from a snapshot that falls on a checkpoint's seq: it is that checkpoint
+    if (start.seq > 0 && start.seq % this.checkpointEvery === 0 && !checkpoints.seqs().includes(start.seq))
+      this.keepCheckpoint(start.seq, () => start.data);
+    this.recentFrom = this.seq;
+    this.snapshotSeq = start.seq;
+    this.startedFrom = start.seq;
   }
 
   /** The canonical save of a board file as first loaded: the seq-0 base of a new document. */
@@ -162,24 +184,48 @@ export class DocSession {
     }
   }
 
-  /** The accepted groups in a journal file. A restart marker (a run without resume) begins a new
-   *  history; a torn last line (a crash mid-append) is dropped. */
-  static readJournal(path: string): JournalEntry[] {
-    if (!existsSync(path)) return [];
-    const entries: JournalEntry[] = [];
-    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
-    lines.forEach((line, i) => {
-      let e: JournalEntry | { restart: number };
-      try {
-        e = JSON.parse(line);
-      } catch (err) {
-        if (i === lines.length - 1) return; // torn write at a crash
-        throw new Error(`${path}: line ${i + 1}: ${err}`);
-      }
-      if (!("seq" in e)) entries.length = 0;
-      else entries.push(e);
-    });
-    return entries;
+  /**
+   * Apply the journal's groups after @a from up to @a to onto @a h, calling @a each after each one.
+   * A checkpoint is kept at every multiple of checkpointEvery that has none yet, so documents from
+   * before checkpoints get theirs the first time a rebuild passes there.
+   */
+  private replay(h: number, from: number, to: number, each?: (e: JournalEntry) => void) {
+    const have = new Set(this.storage.checkpoints.seqs());
+    for (const e of this.storage.journal.range(from, to)) {
+      const r = JSON.parse(this.model.apply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+      if (!r.ok) throw new Error(`${this.id}: journal replay failed at seq ${e.seq}: ${r.error}`);
+      each?.(e);
+      if (e.seq % this.checkpointEvery === 0 && !have.has(e.seq)) this.keepCheckpoint(e.seq, () => this.model.save(h));
+    }
+  }
+
+  private keepCheckpoint(seq: number, save: () => Uint8Array) {
+    try {
+      this.storage.checkpoints.write(seq, save());
+    } catch (e) {
+      this.log(`${this.id}: checkpoint at seq ${seq} failed: ${e}`);
+    }
+  }
+
+  /** The document at @a seq in a new handle (the caller frees it): the nearest save at or below it,
+   *  then the journal from there. */
+  private rebuild(seq: number) {
+    const cps = this.storage.checkpoints;
+    const snap = cps.latest();
+    let from = checkpointAtOrBelow(cps.seqs(), seq);
+    let data: Uint8Array;
+    if (snap && snap.seq <= seq && snap.seq > from) {
+      from = snap.seq;
+      data = snap.data();
+    } else data = cps.read(from);
+    const h = this.model.load(data, `${this.name}-at-${seq}`);
+    try {
+      this.replay(h, from, seq);
+    } catch (e) {
+      this.model.free(h);
+      throw e;
+    }
+    return h;
   }
 
   /** The board as KiCad's formatter writes it now, if it changed since the last snapshot. */
@@ -188,6 +234,14 @@ export class DocSession {
     const snap = { seq: this.seq, data: this.model.save(this.h) };
     this.snapshotSeq = snap.seq;
     return snap;
+  }
+
+  /** Write the start-up snapshot if the document changed since the last one (false: it had not). */
+  writeSnapshot() {
+    const snap = this.takeSnapshot();
+    if (!snap) return false;
+    this.storage.checkpoints.writeLatest(snap.seq, snap.data);
+    return true;
   }
 
   get groupsSinceSnapshot() {
@@ -247,10 +301,20 @@ export class DocSession {
     this.model.free(this.h);
   }
 
-  private noteHistory(kiid: string, seq: number, clientId: string) {
-    let h = this.history.get(kiid);
-    if (!h) this.history.set(kiid, (h = []));
-    h.push({ seq, clientId });
+  /** The groups after @a after (up to the current seq), from the recent window and the journal. */
+  private *groupsAfter(after: number): Iterable<RecentGroup> {
+    if (after < this.recentFrom)
+      for (const e of this.storage.journal.range(after, this.recentFrom))
+        yield { seq: e.seq, gid: e.gid, clientId: e.clientId, kiids: e.ops.map((o) => o.kiid) };
+    for (const g of this.recent) if (g.seq > after) yield g;
+  }
+
+  /** The gid of the group at @a seq (null at 0). */
+  private gidAt(seq: number): string | null | undefined {
+    if (seq === 0) return null;
+    if (seq === this.seq) return this.lastGid;
+    if (seq > this.recentFrom) return this.recent[seq - this.recentFrom - 1]?.gid;
+    return this.storage.journal.get(seq)?.gid;
   }
 
   private send(c: Client, msg: ServerMessage) {
@@ -283,7 +347,7 @@ export class DocSession {
       doc: this.id,
       seq: this.seq,
       kind: this.model.kind,
-      gid: this.entryAt(this.seq)?.gid ?? null,
+      gid: this.lastGid,
       revision: opts.revision,
       board: resume ? undefined : b64(this.model.save(this.h)),
       resume,
@@ -300,22 +364,22 @@ export class DocSession {
     return c;
   }
 
-  private entryAt(seq: number): JournalEntry | undefined {
-    const e = this.entries[seq - 1];
-    return e?.seq === seq ? e : this.entries.find((x) => x.seq === seq);
-  }
-
   /** Is @a r a point in this document's history (the same group at the same seq)? */
   private resumable(r: ResumeFrom) {
     if (!Number.isInteger(r.seq) || r.seq < 0 || r.seq > this.seq || !Array.isArray(r.pending)) return false;
-    return r.seq === 0 ? r.gid === null : this.entryAt(r.seq)?.gid === r.gid;
+    return this.gidAt(r.seq) === r.gid;
   }
 
   /** What a client at @a r needs to be at the current seq. */
   private catchUp(r: ResumeFrom) {
+    const changed = new Set<string>();
+    const sequenced = new Set<string>();
+    for (const g of this.groupsAfter(r.seq)) {
+      sequenced.add(g.gid);
+      for (const k of g.kiids) changed.add(k);
+    }
     const items: CanonicalOp[] = [];
-    for (const [kiid, h] of this.history) {
-      if (!h.length || h[h.length - 1].seq <= r.seq) continue;
+    for (const kiid of changed) {
       const now = this.model.stateOf(this.h, kiid);
       items.push(
         now
@@ -323,7 +387,7 @@ export class DocSession {
           : { kind: "remove", kiid },
       );
     }
-    return { accepted: r.pending.filter((g) => this.gids.has(g)), items };
+    return { accepted: r.pending.filter((g) => sequenced.has(g)), items };
   }
 
   leave(c: Client) {
@@ -358,16 +422,16 @@ export class DocSession {
     }
   }
 
-  /** Translate a client's captured ops into what the server applies (see the rules at the top). */
-  private plan(clientId: string, baseSeq: number, ops: CapturedOp[]) {
+  /** Translate a client's captured ops into what the server applies (see the rules at the top).
+   *  @a others: the items another client changed after the group's baseSeq. */
+  private plan(ops: CapturedOp[], others: Set<string>) {
     const merged: string[] = [];
     const apply: ApplyOp[] = ops.map((op): ApplyOp => {
       if (op.kind === "remove") return { kind: "remove", kiid: op.kiid };
       if (!op.after) throw new Error(`${op.kind} ${op.kiid} without an after-state`);
       if (op.kind === "add")
         return { kind: "add", kiid: op.kiid, state: op.after, ...(op.parent ? { parent: op.parent } : {}), ...(op.files ? { files: op.files } : {}) };
-      const concurrent = (this.history.get(op.kiid) ?? []).some((h) => h.seq > baseSeq && h.clientId !== clientId);
-      if (concurrent && op.complete && op.props?.length) {
+      if (others.has(op.kiid) && op.complete && op.props?.length) {
         merged.push(op.kiid);
         return { kind: "props", kiid: op.kiid, state: op.after, props: op.props };
       }
@@ -377,43 +441,53 @@ export class DocSession {
   }
 
   private applyGroup(c: Client, msg: Extract<ClientMessage, { t: "ops" }>) {
-    // Resent after a reconnect, but already sequenced (the resume told the client so)
-    if (this.gids.has(msg.gid)) return;
     const t0 = performance.now();
-    // A group computed from another document's state can only name a state that document has had
+    const baseSeq = Number.isInteger(msg.baseSeq) ? Math.max(0, Math.min(msg.baseSeq, this.seq)) : this.seq;
+    // What others changed since the group's base (the concurrency rule), and whether it was already
+    // sequenced (resent after a reconnect: the resume told the client so)
+    const others = new Set<string>();
+    for (const g of this.groupsAfter(baseSeq)) {
+      if (g.gid === msg.gid) return;
+      if (g.clientId !== c.peer.clientId) for (const k of g.kiids) others.add(k);
+    }
+    const reject = (error: string) => {
+      this.stats.rejected++;
+      this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error });
+    };
+    // A group computed from another document's state can only name a state that document has had;
+    // a restore names one of this document's own seqs
     if (msg.source) {
-      const now = this.seqOf(msg.source.doc);
-      if (now !== undefined && msg.source.seq > now) {
-        this.stats.rejected++;
-        return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: `${msg.source.doc} has no seq ${msg.source.seq} yet` });
-      }
+      const now = msg.source.doc === this.id ? this.seq : this.seqOf(msg.source.doc);
+      if (!Number.isInteger(msg.source.seq) || msg.source.seq < 0) return reject(`bad source seq ${msg.source.seq}`);
+      if (now !== undefined && msg.source.seq > now) return reject(`${msg.source.doc} has no seq ${msg.source.seq} yet`);
     }
     let planned: ReturnType<DocSession["plan"]>;
     try {
-      planned = this.plan(c.peer.clientId, msg.baseSeq, msg.ops);
+      planned = this.plan(msg.ops, others);
     } catch (e) {
-      this.stats.rejected++;
-      return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: String(e) });
+      return reject(String(e));
     }
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(planned.apply), true)) as {
       ok: boolean;
       error?: string;
       ops?: CapturedOp[];
     };
-    if (!r.ok) {
-      this.stats.rejected++;
-      return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: r.error ?? "rejected" });
-    }
-    const seq = ++this.seq;
+    if (!r.ok) return reject(r.error ?? "rejected");
+    const seq = this.seq + 1;
     const canonical = canonicalOps(r.ops ?? []);
-    for (const o of canonical) this.noteHistory(o.kiid, seq, c.peer.clientId);
-    const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
+    const entry: JournalEntry = {
+      seq,
+      gid: msg.gid,
+      clientId: c.peer.clientId,
+      author: c.peer.name,
+      baseSeq: msg.baseSeq,
+      at: Date.now(),
+      ops: planned.apply,
+      summary: summaryOf(this.id, msg.ops, { source: msg.source }),
+    };
     if (msg.source) entry.source = msg.source;
-    this.entries.push(entry);
-    this.gids.add(entry.gid);
-    if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
+    this.record(entry, canonical);
     const applyMs = performance.now() - t0;
-    this.stats.groups++;
     this.stats.merged += planned.merged.length;
     this.stats.applyMs.push(applyMs);
     this.broadcast({
@@ -427,7 +501,27 @@ export class DocSession {
       applyMs,
       merged: planned.merged.length ? planned.merged : undefined,
       source: msg.source,
+      author: entry.author,
+      at: entry.at,
+      summary: entry.summary,
     });
+    this.checkpointDue();
+  }
+
+  /** An accepted group: journaled, in the recent window, the document at its seq. */
+  private record(entry: JournalEntry, canonical: CanonicalOp[]) {
+    this.storage.journal.append(entry);
+    this.seq = entry.seq;
+    this.lastGid = entry.gid;
+    this.lastChange = entry.at;
+    this.recent.push({ seq: entry.seq, gid: entry.gid, clientId: entry.clientId, kiids: canonical.map((o) => o.kiid) });
+    if (this.recent.length > RECENT_GROUPS) this.recentFrom = this.recent.shift()!.seq;
+    this.stats.groups++;
+  }
+
+  /** A permanent checkpoint at every multiple of checkpointEvery (after the group is broadcast). */
+  private checkpointDue() {
+    if (this.seq % this.checkpointEvery === 0) this.keepCheckpoint(this.seq, () => this.model.save(this.h));
   }
 
   /** Full DRC as a job pinned to the current seq, on a job worker; the result goes to everyone. */
@@ -475,7 +569,7 @@ export class DocSession {
         if (this.closed) return; // deleted meanwhile
         if (this.seq !== seq) continue; // someone edited the board meanwhile: fill the newer one
         const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
-        const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops) : { ok: true as const, seq };
+        const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops, FILL_AUTHOR) : { ok: true as const, seq };
         if (!applied.ok) throw new Error(applied.error);
         this.broadcast({ t: "job", jid, kind: "fill", status: "done", by, seq: applied.seq, fill: { seq, zones: r.zones, changed: ops.length, ms: r.ms } });
         return;
@@ -487,20 +581,39 @@ export class DocSession {
     this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
   }
 
-  /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group. */
-  private applyServerGroup(gid: string, ops: ApplyOp[]): { ok: true; seq: number } | { ok: false; error: string } {
+  /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group,
+   *  labelled @a author in the history. */
+  private applyServerGroup(gid: string, ops: ApplyOp[], author: string): { ok: true; seq: number } | { ok: false; error: string } {
     const t0 = performance.now();
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
     if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
-    const seq = ++this.seq;
+    const seq = this.seq + 1;
     const canonical = canonicalOps(r.ops ?? []);
-    for (const o of canonical) this.noteHistory(o.kiid, seq, "server");
-    const entry: JournalEntry = { seq, gid, clientId: "server", baseSeq: seq - 1, at: Date.now(), ops };
-    this.entries.push(entry);
-    this.gids.add(entry.gid);
-    if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
-    this.stats.groups++;
-    this.broadcast({ t: "ops", seq, gid, clientId: "server", baseSeq: seq - 1, ops: canonical, sentAt: Date.now(), applyMs: performance.now() - t0 });
+    const entry: JournalEntry = {
+      seq,
+      gid,
+      clientId: "server",
+      author,
+      baseSeq: seq - 1,
+      at: Date.now(),
+      ops,
+      summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-") }),
+    };
+    this.record(entry, canonical);
+    this.broadcast({
+      t: "ops",
+      seq,
+      gid,
+      clientId: "server",
+      baseSeq: seq - 1,
+      ops: canonical,
+      sentAt: Date.now(),
+      applyMs: performance.now() - t0,
+      author,
+      at: entry.at,
+      summary: entry.summary,
+    });
+    this.checkpointDue();
     return { ok: true, seq };
   }
 
@@ -509,17 +622,102 @@ export class DocSession {
     if (this.closed) throw new Error(`${this.id} is closed`);
     if (seq === this.seq) return { seq, data: this.model.save(this.h) };
     if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
-    // Rebuild: the seq-0 save plus the groups up to seq, on a scratch copy
-    const h = this.model.load(this.base, `${this.name}-at-${seq}`);
+    const h = this.rebuild(seq);
     try {
-      for (const e of this.entries) {
-        if (e.seq > seq) break;
-        const r = JSON.parse(this.model.apply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
-        if (!r.ok) throw new Error(`replay failed at seq ${e.seq}: ${r.error}`);
-      }
       return { seq, data: this.model.save(h) };
     } finally {
       this.model.free(h);
+    }
+  }
+
+  // ---- History (B1)
+
+  /**
+   * A page of the history, newest first: the versions before @a before (default: all, from the
+   * current seq), at most @a limit; `next` is the `before` of the following page (null: this page
+   * reaches seq 1). Every named version comes with each page.
+   */
+  history(before?: number, limit = 50) {
+    const top = before === undefined || !Number.isFinite(before) ? this.seq : Math.max(0, Math.min(this.seq, Math.floor(before) - 1));
+    const n = Math.max(1, Math.min(500, Math.floor(limit) || 50));
+    const from = Math.max(0, top - n);
+    const named = this.storage.names.list();
+    const byName = new Map(named.map((v) => [v.seq, v]));
+    const versions: VersionInfo[] = [];
+    for (const e of this.storage.journal.range(from, top)) versions.push(versionOf(this.id, e, byName));
+    versions.reverse();
+    return { doc: this.id, seq: this.seq, versions, next: from > 0 ? from + 1 : null, names: named, checkpointEvery: this.checkpointEvery };
+  }
+
+  names(): VersionName[] {
+    return this.storage.names.list();
+  }
+
+  /** Name (or rename) version @a seq; everyone with the document open gets the new list. */
+  nameVersion(seq: number, name: string, by: string) {
+    if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw Object.assign(new Error(`no seq ${seq} (document at ${this.seq})`), { status: 400 });
+    const clean = name.replace(/\s+/g, " ").trim();
+    if (!clean) throw Object.assign(new Error("a version name cannot be empty"), { status: 400 });
+    if (clean.length > MAX_NAME) throw Object.assign(new Error(`a version name has at most ${MAX_NAME} characters`), { status: 400 });
+    const v: VersionName = { seq, name: clean, by: by.trim().slice(0, 64) || "someone", at: Date.now() };
+    this.storage.names.set(v);
+    this.broadcast({ t: "names", names: this.names() });
+    return v;
+  }
+
+  /** Remove version @a seq's name; false if it had none. */
+  unnameVersion(seq: number) {
+    const removed = this.storage.names.remove(seq);
+    if (removed) this.broadcast({ t: "names", names: this.names() });
+    return removed;
+  }
+
+  /**
+   * What restoring version @a target takes: the ops that set every item changed since then back to
+   * its state at @a target, against the document now (@a seq in the answer). Only items the journal
+   * says changed after @a target can differ. The client applies them as one group of its own
+   * (source: {doc, seq: target, what: "Restore"}), in one commit: KiCad's commit gives tracks the net
+   * of the pads they end up on, so applying them one at a time could leave a track on a net it never
+   * had at @a target.
+   */
+  restoreOps(target: number): { seq: number; target: number; ops: ApplyOp[] } {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    if (!Number.isInteger(target) || target < 0 || target > this.seq)
+      throw Object.assign(new Error(`no seq ${target} (document at ${this.seq})`), { status: 400 });
+    if (target === this.seq) return { seq: this.seq, target, ops: [] };
+    const changed = new Set<string>();
+    for (const g of this.groupsAfter(target)) for (const k of g.kiids) changed.add(k);
+    const then = this.rebuild(target);
+    let scratch = 0;
+    try {
+      const opFor = (kiid: string, now: ReturnType<DocModel["stateOf"]>): ApplyOp | null => {
+        const state = this.model.stateOf(then, kiid);
+        if ((now?.state ?? null) === (state?.state ?? null)) return null;
+        if (!state) return { kind: "remove", kiid };
+        if (!now) return { kind: "add", kiid, state: state.state, ...(state.parent ? { parent: state.parent } : {}), ...(state.files ? { files: state.files } : {}) };
+        return { kind: "modify", kiid, state: state.state };
+      };
+      let ops = [...changed].flatMap((kiid) => opFor(kiid, this.model.stateOf(this.h, kiid)) ?? []);
+      // A schematic sheet's add or remove carries its files, and with them the items in them: the
+      // sheets go first, and an item a sheet already brings back (or takes away) is left out
+      if (ops.some((o) => "files" in o || this.model.stateOf(this.h, o.kiid)?.files)) {
+        const sheets = ops.filter((o) => "files" in o || this.model.stateOf(this.h, o.kiid)?.files);
+        scratch = this.model.load(this.model.save(this.h), `${this.name}-restore`);
+        const r = JSON.parse(this.model.apply(scratch, JSON.stringify(sheets), false)) as { ok: boolean; error?: string };
+        if (!r.ok) throw new Error(`restoring version ${target}: ${r.error}`);
+        const kept = new Set(sheets.map((o) => o.kiid));
+        ops = [...sheets, ...ops.filter((o) => !kept.has(o.kiid) && opFor(o.kiid, this.model.stateOf(scratch, o.kiid)))];
+        this.model.free(scratch);
+        scratch = 0;
+      }
+      // The ops must apply as one commit to the document as it is
+      scratch = this.model.load(this.model.save(this.h), `${this.name}-restore`);
+      const r = JSON.parse(this.model.apply(scratch, JSON.stringify(ops), false)) as { ok: boolean; error?: string };
+      if (!r.ok) throw new Error(`restoring version ${target}: ${r.error}`);
+      return { seq: this.seq, target, ops };
+    } finally {
+      this.model.free(then);
+      if (scratch) this.model.free(scratch);
     }
   }
 

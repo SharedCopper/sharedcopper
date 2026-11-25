@@ -26,6 +26,7 @@ Environment (all optional; the image sets the paths):
 | `DATA_DIR` | `/data` | Board store |
 | `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
 | `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
+| `CHECKPOINT_EVERY` | `200` | Keep a permanent save of each board and schematic every this many edits: the history panel rebuilds an old version from the nearest one at or below it (about 0.6 MB each for a 600 KB board). A whole number, at least 1; anything else stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
@@ -227,7 +228,16 @@ M9 get their `sch/` the first time they open); the project's board is a board li
 journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest
 snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
 clean stop (`SIGTERM`) snapshots everything; after a crash (`SIGKILL`) the journal replays the
-edits since the last snapshot, and a torn last line is dropped.
+edits since the last snapshot, and a torn last line is cut off the file.
+
+History (B1) adds, per board and per schematic (`sch/`): `journal.idx` (the byte offset of each
+journal line, so the server reads old edits on demand instead of holding the whole journal in
+memory), `checkpoints/<seq>.kicad_pcb` (`.json` for a schematic: a permanent save every
+`CHECKPOINT_EVERY` edits) and `names.json` (named versions). The journal's format is unchanged:
+a data dir from before B1 opens as it is, `journal.idx` is built from the journal on first open
+(rebuilt whenever it is missing or behind), and checkpoints are kept the first time a rebuild of an
+old version passes their seq. `journal.idx` and `checkpoints/` can be deleted while the server is stopped (or
+left out of a backup): they are rebuilt from the journal.
 
 A delete moves, never removes: `/data/trash/<UTC time>-<kind>-<id>/` (e.g.
 `20261125T213045Z-project-0a1b2c3d4e`) holds `deleted.json` (when, and what) and the directories as

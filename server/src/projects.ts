@@ -13,8 +13,10 @@
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
 //                        increment 6) as KiCad saved it when the document was made (seq 0)
-//       journal.jsonl    one line per accepted op group
+//       journal.jsonl    one line per accepted op group (journal.idx: its line offsets)
+//       checkpoints/<seq>.json   permanent saves every CHECKPOINT_EVERY groups (B1 history)
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
+//       names.json       named versions (B1)
 //
 // The board is a document of the board store (store.ts: boards/<id>/, its own op journal), so every
 // board tool works on it unchanged and a board uploaded alone is the same thing without a project.
@@ -27,11 +29,12 @@
 // and closes both documents.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import type { KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
+import { fileDocStorage } from "./journal.ts";
 import { decodeSheets, encodeSheets, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import type { BoardStore } from "./store.ts";
@@ -185,6 +188,7 @@ export class ProjectStore {
   private readonly snapshotAt = new Map<string, number>();
   private readonly snapshotEvery: number;
   private readonly snapshotIntervalMs: number;
+  private readonly checkpointEvery: number;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
@@ -194,6 +198,8 @@ export class ProjectStore {
     jobs: JobRunner;
     snapshotEvery: number;
     snapshotIntervalMs: number;
+    /** A permanent checkpoint every this many groups (history rebuilds start from them). */
+    checkpointEvery: number;
     /** Where deleted projects go (with their boards). */
     trash: Trash;
     log?: (msg: string) => void;
@@ -205,6 +211,7 @@ export class ProjectStore {
     this.log = opts.log ?? console.log;
     this.snapshotEvery = opts.snapshotEvery;
     this.snapshotIntervalMs = opts.snapshotIntervalMs;
+    this.checkpointEvery = opts.checkpointEvery;
     this.dir = join(opts.dataDir, "projects");
     mkdirSync(this.dir, { recursive: true });
     this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
@@ -392,13 +399,7 @@ export class ProjectStore {
       const first = roundTrip(encodeSheets({}), true);
       writeAtomic(join(d, "base.json"), roundTrip(first, false));
     }
-    const journalPath = join(d, "journal.jsonl");
-    const entries = DocSession.readJournal(journalPath);
-    let snapshot: { seq: number; data: Uint8Array } | undefined;
-    if (existsSync(join(d, "snapshot.json"))) {
-      const { seq, file } = JSON.parse(readFileSync(join(d, "snapshot.json"), "utf8")) as { seq: number; file: string };
-      if (existsSync(join(d, file))) snapshot = { seq, data: readFileSync(join(d, file)) };
-    }
+    const log = (msg: string) => this.log(`schematic of project ${id}: ${msg}`);
     const session = new DocSession({
       core: this.core,
       model,
@@ -406,10 +407,9 @@ export class ProjectStore {
       name: meta.name,
       pro: null,
       jobs: this.jobs,
-      base: readFileSync(join(d, "base.json")),
-      entries,
-      snapshot,
-      journalPath,
+      storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", log }),
+      checkpointEvery: this.checkpointEvery,
+      log,
     });
     this.open.set(id, session);
     this.snapshotAt.set(id, Date.now());
@@ -448,14 +448,7 @@ export class ProjectStore {
   }
 
   private writeSnapshot(id: string, s: DocSession) {
-    const snap = s.takeSnapshot();
-    if (!snap) return;
-    const d = join(this.projectDir(id), "sch");
-    const file = `snapshot-${snap.seq}.json`;
-    writeAtomic(join(d, file), snap.data);
-    writeAtomic(join(d, "snapshot.json"), JSON.stringify({ seq: snap.seq, file, at: Date.now() }));
-    for (const f of readdirSync(d)) if (/^snapshot-\d+\.json$/.test(f) && f !== file) unlinkSync(join(d, f));
-    this.snapshotAt.set(id, Date.now());
+    if (s.writeSnapshot()) this.snapshotAt.set(id, Date.now());
   }
 
   /** Snapshot the schematic documents that are due (or, with @a all, every changed one). */
