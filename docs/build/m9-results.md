@@ -355,3 +355,15 @@ the test's exclusion still excluded (`excluded=1`; `MIN_ERC_EXCLUDED` in
 ### Size
 
 `kicad-web-core.wasm` 47.80 → 47.93 MiB raw (+0.13), 9.26 → 9.29 MiB brotli (+0.03).
+
+### With it: M/G's clarification menu, De Morgan in the chooser
+
+M or G over a spot where items overlap opens eeschema's clarification menu (as a click does) and the
+item picked moves or drags (`SchMoveChoose()`); before, nothing happened. The chooser offers a symbol's
+body styles beside its units (De Morgan's Standard and Alternate), previewed and placed. Core: the
+edit script's `moveChoose` looks for the first item position where M asks, picks a candidate and moves
+it, then drags another (found on complex_hierarchy and pic_programmer, where it picked a symbol and its
+value field; none within 400 items on the other two), and places a 74LS00 with its Alternate body: every
+step converged, native == wasm. Browsers: M1 (the menu at an ambiguous spot, the item picked moves) and
+S8 (Standard / Alternate offered, the preview changes, `(body_style 2)` saved), 61/61 on Cairo and WebGPU;
+the KiCad 10.0.8 round trip loads and re-saves the file with it.

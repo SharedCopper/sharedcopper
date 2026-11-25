@@ -385,7 +385,10 @@ Increments 5 and 6 — in progress, branch `worktree-agent-af6883f5e959b755a` (w
 rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
 each snapshot rbuild sends checked out there; increment 6 builds and tests in the second checkout
 `~/build/KiCadWeb-m9inc2` meanwhile, a plain copy that each snapshot is rsynced into by content). Sentinel
-disk at the start: 1.8T, 79G free (96%).
+disk at the start: 1.8T, 79G free (96%). Removed: `~/build/KiCadWeb-aee40103` (78 MB, the rbuild checkout of
+a throwaway worktree used once to typecheck increment 5's merge; `git worktree remove` on the bare
+repo). 63G free (97%) on 2026-11-25 2:15 AM PST; `~/build/KiCadWeb-m9inc2` (23G) is this thread's and
+can go once M9 is merged.
 
 Decisions (increment 5, Claude, 2026-11-24, from the source at the pinned commit):
 - **Frameless splits** (patches 0054–0056, as M6's `*_ops`): annotation's three frame methods become
@@ -458,10 +461,9 @@ Notes for whoever picks them up, from reading the pinned source:
   (`sync_sheet_pin/`, left out of the core by 0036) need their own host steps.
 - ERC: `SchErc` (M7) already runs eeschema's ERC on a copy; the server job can follow the board's DRC
   job (`server/src/jobs.ts`), markers as the board's overlay does.
-Left open: M/G where a click is ambiguous does nothing (eeschema opens its clarification menu and moves
-the item picked); the Properties panel shows one item (eeschema's shows what a multi-selection has in
-common); fields' positions, fonts and justification are not editable yet; symbol body styles (De
-Morgan) are not offered in the chooser.
+Left open: the Properties panel shows one item (eeschema's shows what a multi-selection has in common);
+fields' positions, fonts and justification are not editable yet. (M/G's clarification menu and De Morgan
+body styles in the chooser were done with increment 6.)
 
 Decisions (increment 6, Claude, 2026-11-25):
 - **ERC runs in the browser and on the server**, both eeschema's `ERC_TESTER` with the project's
@@ -484,13 +486,28 @@ Decisions (increment 6, Claude, 2026-11-25):
 - **The ERC panel** sits in the dock: Run ERC (in the browser) / Run on Server, severity chips (Errors,
   Warnings, Excluded), violations grouped by severity, a click goes to the marker (switching sheet,
   selecting its items), Exclude with an optional comment inline, Remove Exclusion.
+- **Two of increment 5's open items** went in with it: M/G over an ambiguous spot opens eeschema's
+  clarification menu and moves the item picked (`SchMoveChoose()`: the move begun again with the choice
+  its RequestSelection() asked for; before, nothing moved), and the chooser offers a symbol's body styles
+  (De Morgan's Standard / Alternate, KiCad's `GetBodyStyleDescription()` names) beside its units. Not
+  done: a multi-selection in the Properties panel and editing fields' position, font and justification
+  (each needs its own core work; left for M10).
 
 Steps (increment 6: ERC):
 1. [x] Core `sch_erc` (run, report, show a server report, exclude), the exclusions item in ops and the
        save, `.kicad_pro` downgrade; edit script +10 steps (native == wasm, all converged)
 2. [x] Server job and `lastErc`; app ERC panel, markers, go-to; e2e E1–E7; KiCad 10.0.8 round trip sees
        the exclusion (`excluded=1`)
-3. [ ] Every suite, docs, Gemini 4 Neon review, merge — current
+3. [x] M/G clarification menu, De Morgan in the chooser: edit script `moveChoose` (found an ambiguous
+       spot on 2 of 4 projects, skipped on the others) and a 74LS00 placed Alternate; e2e M1, S8 (61/61
+       on Cairo and WebGPU)
+4. [ ] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `807b99d`, started 2026-11-25 2:15 AM
+       PST (10:15Z)), docs, Gemini 4 Neon review, merge — current
+   Gemini 4 Neon review (two rounds): the ERC panel's "revision" for seq, "outdated" for stale, "in the
+   browser", "No violations match these filters.", "Server ERC failed", "Could not run ERC on the
+   server: not connected", "That violation is no longer in the schematic. Run ERC again."; the README's
+   "(saved in the project, as in KiCad)" and the usage paragraph split into sentences. "Body style" with
+   Standard / Alternate (KiCad's names) and M/G needing no new wording: fine as they were.
 
 
 ## Roadmap after M9

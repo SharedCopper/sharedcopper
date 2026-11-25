@@ -55,7 +55,7 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   drag from empty paper draws a selection box, a long press (or a click eeschema can't decide)
   opens its clarification menu, and the Selection Filter chips leave kinds of items out. A drag on
   an item drags it with its wires following; M moves and G drags the selection (or what is under
-  the pointer) with the pointer until a click; R rotates (Shift+R the other way), X and Y mirror,
+  the pointer, asking with the clarification menu where items overlap) with the pointer until a click; R rotates (Shift+R the other way), X and Y mirror,
   Delete deletes, Ctrl+Z / Ctrl+Y undo and redo your own edits, Esc cancels a move or clears the
   selection; R, X and Y also turn items while they move. Drawing, from the toolbar over the sheet or
   with eeschema's keys where the pointer is: W wires, B buses, I graphic lines (each click a corner, a
@@ -67,7 +67,7 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   wire there. Esc drops what is in progress, then the tool. On a phone the hint line under the toolbar
   has Finish, Undo Segment and Cancel. Symbols: A (or the Symbol tool) opens eeschema's chooser over
   KiCad's official symbol libraries (served at `/symlib/`, pinned in `symlib.lock`): search, a preview,
-  the unit, Keep Symbol and Place All Units; the symbol follows the pointer (R, X and Y turn it) and a
+  the unit, the body style (De Morgan's Standard or Alternate), Keep Symbol and Place All Units; the symbol follows the pointer (R, X and Y turn it) and a
   click places it, annotated; P is the same for power symbols. With one item selected, the Properties
   panel (right dock) shows its properties and fields: edit a value and press Enter, switch yes/no
   settings, pick a choice, change or hide a field, add a field. Ctrl+C / Ctrl+X copy or cut the
@@ -78,11 +78,12 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   (scope, order, numbering, keep or reset) and its messages. S (or the Hierarchical Sheet tool) draws a
   sheet: two clicks, then the sheet's name and file (a new file, or one of the project's, linked after a
   confirmation); Sync Sheet Pins lists each sheet's pins and its file's hierarchical labels and makes
-  them match. Electrical Rules Checker (the same row) opens the ERC panel: Run ERC checks this page's
-  copy at once, Run on Server checks the shared document as a job (its result reaches everyone); the
-  panel lists violations by severity (chips filter them), a click goes to the marker on its sheet, and
-  Exclude… (with a comment) or Remove Exclusion changes the project's exclusions for everyone, saved in
-  the `.kicad_pro` as KiCad saves them. A result says when the schematic has changed since it ran.
+  them match. Electrical Rules Checker (the same row) opens the ERC panel. Run ERC checks locally in
+  the browser; Run on Server checks the shared document as a job (its result reaches everyone). The
+  panel lists violations by severity (chips filter them); clicking one jumps to its marker on the
+  sheet, and Exclude… (with a comment) or Remove Exclusion updates the project's exclusions for
+  everyone, saved in the `.kicad_pro` as in KiCad. The panel notes when the schematic has changed
+  since the last run.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
