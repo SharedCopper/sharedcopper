@@ -315,3 +315,10 @@ and K5 counting symbols when the clipboard held K2's wire.
 ### Size
 
 `kicad-web-core.wasm` 47.48 → 47.80 MiB raw (+0.32), 9.22 → 9.26 MiB brotli (+0.04).
+
+### Every existing suite
+
+`scripts/compare/m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on the increment's tree, 2026-11-25
+12:05–2:04 AM PST (08:05–10:04Z): 26 of 27 green in the run, image and deploy test included. The
+board selection test's S3 (Shift+box, `"shiftAdds":false`) failed on Cairo and passed on a rerun alone:
+the flake ISSUES.md records for WebGPU, nothing this increment changes.

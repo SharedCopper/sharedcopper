@@ -434,8 +434,15 @@ Steps (increment 5: copy/paste, annotate, sheets):
 2. [x] App: clipboard keys and paste event, edit actions (Cut, Copy, Paste, Duplicate, Annotate, Sync),
        the Annotate and Sync Sheet Pins panels, the sheet tool and dialog, the Sheets panel following the
        hierarchy; e2e K1–K6, N1–N2, H1–H4 (52/52 on Cairo and WebGPU), KiCad 10.0.8 round trip (ERC exit 0)
-3. [ ] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `7bb9bc4`, started 2026-11-25 12:05 AM
-       PST (08:05Z)), docs, Gemini 4 Neon review, merge — current
+3. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `7bb9bc4`, 2026-11-25 12:05–2:04 AM
+       PST (08:05–10:04Z)): 26 of 27 green at once; the selection test's S3 (`"shiftAdds":false`, the
+       board's Shift+box, nothing this increment touches) failed on Cairo and passed on its rerun alone
+       (ISSUES.md's flaky selection test, seen on WebGPU before). Docs, merge
+   Gemini 4 Neon review: took "cut, copy, paste, and duplicate" (the toolbar's order), "Click to place
+   the first corner" / "the opposite corner" for the sheet tool, "a sheet file from this project", "The
+   sheet file must be inside the project folder.", "No items changed", "Could not annotate: <reason>",
+   "Remove Sheet Pin" (not a symbol's pin), "Copied within this page only: the browser blocked clipboard
+   access".
 Notes for whoever picks them up, from reading the pinned source:
 - Annotate: `SCH_EDIT_FRAME::AnnotateSymbols()` (`eeschema/annotate.cpp`) needs the frame only for its
   current sheet, the selection tool's selection, `SetSheetNumberAndCount()` (forwards to `SCHEMATIC`),
@@ -823,6 +830,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       ftp.gnu.org entry, another thread's); its rerun succeeded)
 - [x] M9 increment 4 (symbols from the pinned libraries, the chooser, power symbols, the Properties
       panel): merged into master after every suite passed
+- [x] M9 increment 5 (copy and paste, Annotate, hierarchical sheets, Sync Sheet Pins): merged into
+      master after every suite passed (selection's S3 on its rerun)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
