@@ -742,6 +742,44 @@ Findings (M6):
   size makes the test's pixel drags move the footprint by another distance. Not an M6 change.
 - The Display panel pushed the layer list down to two visible rows at 900 px; it now starts collapsed.
 
+### Bug fixes 2026-11-24
+User, on the live ESP-XB2 head board: "selecting and dragging traces, the dragged trace dissapears" and
+"when rotating parts while dragging, the ratsnets break". Worktree `.claude/worktrees/agent-a731dc0e927ae333a`,
+sentinel checkout `~/build/KiCadWeb-6945c008`. Reproduced on test copies only (the XB2 head test copy, and a
+read-only download of the live board at seq 540 for the first bug).
+1. [x] **A selected track was drawn nowhere on WebGPU** (Cairo was fine). Cause: the selection hides its
+   items in the board and draws them in its overlay group (pcbnew's look); the GPU canvas keeps what its
+   overlay target drew until that target is dirty (`GAL_MODERN` persistent targets), and selecting an
+   item that is only on cached layers (a track; a footprint has overlay layers too) left it clean, so
+   the frame hid the track in the cached scene and kept the old overlay. Proof: on the live copy, Intel
+   UHD and SwiftShader, the clicked USB_DN track vanished; any later full redraw (a layer toggled,
+   `select.v1.Brighten`) showed it; the view's layer-visibility cache matched the layers throughout.
+   Fix (`core-harness/src/selection.cpp`): every selection step updates the selection group, as
+   `PCB_SELECTION_TOOL::updateSelection()` does. The drag itself was always drawn (preview on the overlay).
+2. [x] **R / F during a footprint drag broke its ratsnest and split the move.** Cause: R and F ran their
+   own commit (`edit.v1.Rotate`/`Flip`, about the box centre) in the middle of the drag: 3 op groups per
+   drag, and the drag's moving ratsnest kept the pad positions from before the turn
+   (`CONNECTIVITY_DATA::Move()` only translates). Fix: as pcbnew's `EDIT_TOOL::Rotate`/`Flip` while
+   `doMoveSelection` runs, the select tool sends `edit.v1.DragRotate`/`DragFlip`: the core turns or flips
+   the dragged items about the cursor (several flipped items: their box centre) inside the drag's commit
+   and rebuilds the moving ratsnest from where the pads are now
+   (`BOARD_INSPECTION_TOOL::UpdateLocalRatsnest( VECTOR2I() )`). R/F during a router drag are ignored.
+3. [x] Tests (fail before, pass after; layout, selection and the M2 collab test on Cairo and WebGPU):
+   - layout test R5s (new; Bob reloads, so the tracks are part of what loads, then clicks one) and R6
+     (selected, during the drag, after the drop), drawn over a shot with the Tracks layer hidden
+     (`app/test/stage-pixels.mjs`): WebGPU before 3/33 points drawn, after 33/33; Cairo drawn either
+     way (42/43 before, 33/33 after).
+   - selection test S17 (new, first on the fresh page, vme-wren): WebGPU before 15/281, after 275/281.
+   - layout test B1t (new): R then F mid-drag on J1. Before (both renderers): 8 of 10 ratsnest lines
+     off the pads after R and after F, 3 op groups (`[Orientation]`, `[Layer]`, the move). After: 0 off,
+     one group `[Layer, Orientation, Position X, Position Y]`, one Ctrl+Z restores the board.
+   - M2 collab test green on both (final hash `037e421b6eb044c8`, kicad-cli re-save identical).
+   - The layout and selection tests take `RENDERER=webgpu` now; before, both ran on Cairo only (no
+     WebGPU flags, so the page fell back). On WebGPU the selection test fails one gesture step about
+     every other run, a different one each time, before the fix too (ISSUES.md); a rerun after the fix
+     was green. Rebased onto M9 drawing (`fe540ff`) and run again: all green (the WebGPU layout test
+     on a rerun, after one such flake in B3), KiCad 10.0.8 round trip clean.
+
 ## Findings / gotchas
 
 - No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,
