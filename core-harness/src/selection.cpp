@@ -295,6 +295,13 @@ json reply( STATE& s )
 {
     syncKiids( s );
 
+    // PCB_SELECTION_TOOL::updateSelection(): the selection's group is drawn again. The selection
+    // hides its items in the board and draws them on the overlay; the GPU canvas keeps what its
+    // overlay drew until that target is dirty, and selecting an item only on cached layers (a
+    // track) leaves it clean, so the track was drawn nowhere until something else redrew it.
+    if( s.view )
+        s.view->Update( &s.tool->GetSelection() );
+
     json j;
     j["ok"] = true;
     j["selection"] = json::array();
