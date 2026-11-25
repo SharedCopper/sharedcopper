@@ -214,6 +214,20 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - **Properties** (the Properties panel, `core-harness/src/sch_properties.h`): a property set by KiCad's
   name, or a field's text, visibility or a new field, is a `modify` of the top-level item (a symbol or
   sheet for their fields), one group per change, merged per property on the server as any modify.
+- **Clipboard, annotation, sheets** (increment 5: KiCad patches 0054–0056,
+  `core-harness/src/sch_clipboard.h`, `sch_hierarchy.h`): a paste or duplicate is one group made by
+  eeschema's paste code (new KIIDs, annotation, pasted sheets linked to their files) and the move that
+  follows the pointer until the click; the session holds incoming groups meanwhile, as for a move. What a
+  paste changes in sheet files the schematic already has (a shared sheet's new instances, pruned ones) is
+  in the group. Annotate and Clear Annotation are one group each; a new sheet (with eeschema's
+  annotation) is one; each Sync Sheet Pins action is one.
+- **Sheet files** travel with sheet ops: a sheet's `add` (captured, planned, broadcast, inverted) carries
+  `files`, `{"<path in the project>": base64 of the file as KiCad saves it}`, for every file under the
+  sheet that the hierarchy did not have before the edit; its `remove` carries the files that leave with it
+  (so the inverse `add` brings them back). Ops of items inside carried files are left out of the group:
+  the files hold them. A copy that gets a sheet whose file it already has keeps its own; else it parses
+  the carried file (sub-sheets the same way), else makes an empty file. A sheet's StateOf carries its
+  whole subtree, for a reconnecting client's catch-up.
 - **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
   moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies

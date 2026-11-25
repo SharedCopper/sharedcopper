@@ -70,8 +70,15 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   the unit, Keep Symbol and Place All Units; the symbol follows the pointer (R, X and Y turn it) and a
   click places it, annotated; P is the same for power symbols. With one item selected, the Properties
   panel (right dock) shows its properties and fields: edit a value and press Enter, switch yes/no
-  settings, pick a choice, change or hide a field, add a field. Everyone's pointer, selection and moves in progress show on the
-  sheet they are on.
+  settings, pick a choice, change or hide a field, add a field. Ctrl+C / Ctrl+X copy or cut the
+  selection (or what is under the pointer) to the system clipboard in KiCad's own format, Ctrl+V pastes
+  it (from another sheet, another project or desktop KiCad) and Ctrl+D duplicates: what is pasted
+  follows the pointer until a click drops it (Esc drops the paste); the edit actions after the drawing
+  tools do the same on a phone. Annotate Schematic (the same row) opens a panel with KiCad's options
+  (scope, order, numbering, keep or reset) and its messages. S (or the Hierarchical Sheet tool) draws a
+  sheet: two clicks, then the sheet's name and file (a new file, or one of the project's, linked after a
+  confirmation); Sync Sheet Pins lists each sheet's pins and its file's hierarchical labels and makes
+  them match. Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
   previous / next page, Alt+← / Alt+→ back and forward, Home fits, wheel zooms, a middle or right

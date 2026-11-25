@@ -383,7 +383,59 @@ Steps (increment 4: symbols from libraries + properties):
 Increments 5 and 6 — in progress, branch `worktree-agent-af6883f5e959b755a` (worktree
 `.claude/worktrees/agent-af6883f5e959b755a`, off `ac973b4`; KiCad clone in its `upstream/kicad`, `web`
 rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
-each snapshot rbuild sends checked out there). Sentinel disk at the start: 1.8T, 79G free (96%).
+each snapshot rbuild sends checked out there; increment 6 builds and tests in the second checkout
+`~/build/KiCadWeb-m9inc2` meanwhile, a plain copy that each snapshot is rsynced into by content). Sentinel
+disk at the start: 1.8T, 79G free (96%).
+
+Decisions (increment 5, Claude, 2026-11-24, from the source at the pinned commit):
+- **Frameless splits** (patches 0054–0056, as M6's `*_ops`): annotation's three frame methods become
+  `AnnotateSchematicSymbols()` / `DeleteSchematicAnnotation()` / `CheckSchematicAnnotation()`
+  (`annotate_ops.h`) taking the schematic (its current sheet) and the selection tool; the clipboard is
+  `SCH_PASTE_OPS` (`tools/sch_paste_ops.{h,cpp}`): `doCopy()`'s text and `Paste()`'s work before the
+  move, the frame's part a `SCH_PASTE_HOST` of callbacks (add to screen, load / init a sheet file,
+  annotate, errors, confirm, select, Paste Special); Draw Sheet gets `HostSheetBegin/Motion/Place/Cancel`
+  and `InitSheet()`'s body is `InitSheetScreen()`. `SCH_EDITOR_CONTROL` is not registered in the core
+  (simulator, frame): the core is the paste's host.
+- The paste now **stages what it changes in existing sheet files** (a shared sheet's new instances, the
+  instances it prunes) and hands out **new KIIDs in KIID order**, with or without a frame: otherwise the
+  pasting copy diverged and native/wasm got different KIIDs (Findings).
+- **Sheet files are op payload**: an `add` of a sheet carries `files` (path → base64 of the file as KiCad
+  saves it) for every file under it the hierarchy did not have before the edit (the capturing commit
+  notes the hierarchy's files when it is made), a `remove` the files that left with it; ops of items in
+  those files are dropped from the group. Apply parses a carried file into the new screen (its
+  sub-sheets resolved the same way: hierarchy, carried files, else an empty file). StateOf of a sheet
+  carries its whole subtree for a catch-up. Chosen over keeping orphaned screens around: a late joiner
+  or a server restart would not have them.
+- **Clipboard in the browser**: Ctrl+C / Ctrl+X write KiCad's text with `navigator.clipboard.write` of a
+  `ClipboardItem` whose blob is a promise (inside the key's activation, as Safari needs), else
+  `writeText`; Ctrl+V is the browser's `paste` event (no permission prompt; the page's keydown only stops
+  the board's handlers); the toolbar's Paste reads `navigator.clipboard.readText()`, else this page's
+  last copy. A copied sheet's files are remembered with the copy, so cut and paste of a sheet keeps its
+  contents (eeschema's undo buffer keeps the screen alive; ours frees it).
+- **Paste and Duplicate** start the move tool on the paste's commit (`SchMoveBeginCommit`): the items
+  follow the pointer before the click as eeschema's; the session holds others' edits as for a move.
+- **Annotate**: an inline panel in the dock with the Annotate dialog's choices and defaults (scope,
+  sub-sheets, X/Y order, first free / sheet × 100 / × 1000 and the start number, keep or reset,
+  regroup units) and eeschema's messages; repair timestamps on, as the dialog's Annotate. The choices
+  are not written back to the project (its `.kicad_pro` is not part of the document).
+- **Sheets**: S or the toolbar draws a sheet; the second click opens the sheet dialog (name, file, page;
+  the project's sheet files as chips); a file the hierarchy has needs eeschema's "Link to this file?"
+  (an inline Link button). Files outside the project folder are refused (the document's files are the
+  project's). Files on disk are never read: the document is the truth.
+- **Sync Sheet Pins**: the dialog's lists (`PANEL_SYNC_SHEET_PINS::UpdateForms()`: labels de-duplicated
+  by name, matched by name and shape; labels taken in KIID order before the de-duplication) and actions:
+  Use Label Name / Use Pin Name, Remove Label / Remove Pin, Add Sheet Pin (eeschema's
+  `AutoPlaceSheetPins()` for the label) and Add Label (the hierarchical label tool on the sheet, the pin
+  as its template, as the dialog starts it).
+
+Steps (increment 5: copy/paste, annotate, sheets):
+1. [x] Patches 0054 (annotate), 0055 (paste ops), 0056 (draw sheet); core `sch_clipboard`, `sch_hierarchy`,
+       the sheet tool, sheet files on sheet ops; edit script +26 steps (native == wasm, all converged)
+2. [x] App: clipboard keys and paste event, edit actions (Cut, Copy, Paste, Duplicate, Annotate, Sync),
+       the Annotate and Sync Sheet Pins panels, the sheet tool and dialog, the Sheets panel following the
+       hierarchy; e2e K1–K6, N1–N2, H1–H4 (52/52 on Cairo and WebGPU), KiCad 10.0.8 round trip (ERC exit 0)
+3. [ ] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `7bb9bc4`, started 2026-11-25 12:05 AM
+       PST (08:05Z)), docs, Gemini 4 Neon review, merge — current
 Notes for whoever picks them up, from reading the pinned source:
 - Annotate: `SCH_EDIT_FRAME::AnnotateSymbols()` (`eeschema/annotate.cpp`) needs the frame only for its
   current sheet, the selection tool's selection, `SetSheetNumberAndCount()` (forwards to `SCHEMATIC`),
@@ -725,6 +777,27 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - A click at a symbol's box centre can be ambiguous (symbol and field): in eeschema M there opens the
   clarification menu; the app's M (increment 2) only moves when the hover selection is unambiguous
   (open: M/G on an ambiguous point do nothing). D12 uses T8's symbol (one a click takes alone).
+- Increment 5, first build: the harness could not include `dialogs/dialog_paste_special.h` (`fatal
+  error: 'dialog_paste_special_base.h' file not found`: the core's include path has no `common/dialogs`):
+  `sch_paste_ops.h` declares `enum class PASTE_MODE;` and only the `.cpp` includes the dialog header.
+  Then `use of undeclared identifier 'traceSchPaste'`: the trace mask moved with the code.
+- First smoke: every copy converged until a sheet was pasted onto the root (`ampli_ht.kicad_sch: a!s=b`):
+  `updatePastedSheet()` gives a shared sheet's symbols new instances with `AddHierarchicalReference()`
+  outside the commit, and the paste prunes orphaned instances across the schematic the same way. 0055
+  stages those items first. Native and wasm also differed in annotation's messages only by order (the
+  R-tree walk): the script sorts them.
+- `wxString::Format()` of a non-ASCII value comes out empty in wasm: "Updated 100µF from C1 to C6." was
+  "" (pic_programmer). musl's wide-character conversion in the "C" locale refuses non-ASCII; glibc's
+  did not. The core sets `LC_CTYPE` to "C.UTF-8" at start (`headless_app.cpp`).
+- `rbuild` snapshots are commits with a fixed date (2000-01-01): `git archive` of one into a plain copy
+  gives every file that mtime and ninja rebuilds nothing (the second checkout's first harness had none of
+  the new steps: `unknown step copyPaste`). The second checkout is synced with `rsync -c` from an unpacked
+  snapshot, so changed files get the time now. Sorting `refs/rbuild/<id>` by creator date picks an
+  arbitrary snapshot for the same reason: pass the sha rbuild prints.
+- e2e: clicks to drop a paste at 20 grid steps from the item were 1,000 px off the canvas at the test's
+  1 mil a pixel (the click never reached the page, the paste stayed in hand): drops are 4–6 grid steps
+  away. A cut wire pasted into another project can merge with a wire there: K5 checks the paste's group,
+  not a count.
 
 ## Progress
 
@@ -769,5 +842,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   Run them detached on sentinel and wait remotely.
 - Don't `rbuild` (which syncs the sources) while a detached job on that checkout is still running: it
   builds and tests from the same files.
+- Don't unpack an rbuild snapshot into a build checkout with plain `git archive | tar`: its files get the
+  snapshot's fixed 2000 date and nothing rebuilds. Check out (`git checkout`) or `rsync -c` from an
+  unpacked copy.
+- Don't let a paste (or anything a tool does) change items of an existing sheet file outside the commit:
+  stage them first, or the editing copy diverges from everyone else.
 - Don't compare anti-aliased schematic plots pixel by nearest colour: read pixels as a colour laid over
   the background or a symbol's fill at some coverage (`app/src/testing.ts` compareSheet).

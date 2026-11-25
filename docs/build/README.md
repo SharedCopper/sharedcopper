@@ -62,7 +62,7 @@ bash scripts/compare/m8-all.sh         # the M8 tests and every suite before the
 ```
 
 Collaborative schematic editing (M9, results: [m9-results.md](m9-results.md); design: the
-"Schematics" section of [collab-protocol.md](../design/collab-protocol.md); KiCad patches 0046–0052): a
+"Schematics" section of [collab-protocol.md](../design/collab-protocol.md); KiCad patches 0046–0056): a
 project's sheet hierarchy is one collaborative document; edits are ops captured from eeschema's own
 `SCH_COMMIT` (`core-harness/src/sch_collab.h`), made by eeschema's own selection, move and edit tools
 driven one UI event per call (`core-harness/src/sch_selection.h`), and its drawing tools (wires, buses,
@@ -87,7 +87,10 @@ bash scripts/symlib/fetch.sh           # KiCad's symbol libraries (symlib.lock) 
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel
-is KiCad's property system (`core-harness/src/sch_properties.h`).
+is KiCad's property system (`core-harness/src/sch_properties.h`). Copy, cut, paste and duplicate are
+eeschema's paste code without its frame (`core-harness/src/sch_clipboard.h`, KiCad patch 0055), annotation
+and Sync Sheet Pins are in `core-harness/src/sch_hierarchy.h` (patch 0054), and hierarchical sheets are
+the drawing tools' "sheet" tool (patch 0056).
 
 The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
 (see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,

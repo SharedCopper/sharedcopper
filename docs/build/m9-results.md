@@ -260,3 +260,58 @@ precompressed index, the image 1.12 GB.
 
 All 27 green on the increment's tree (`scripts/compare/m9-all.sh` in `~/build/KiCadWeb-563fe3c3`),
 2026-11-24 8:03–9:41 PM PST (04:03–05:41Z), the service image built with its new `symlib` stage.
+
+## Increment 5: copy and paste, annotation, hierarchical sheets
+
+eeschema's own code without its frame (KiCad patches 0054–0056): annotation
+(`AnnotateSchematicSymbols()`, `DeleteSchematicAnnotation()`, `CheckSchematicAnnotation()`: the edit
+frame's methods call them), the clipboard (`SCH_PASTE_OPS`: `doCopy()`'s text and `Paste()`'s work
+before the move, with what the frame did in a `SCH_PASTE_HOST`), and Draw Sheet's steps
+(`HostSheet*`, `InitSheetScreen()`). In the core: `sch_clipboard.h` (Copy, Cut, Paste, Duplicate; the
+paste follows the pointer as the move tool's and a click drops it), `sch_hierarchy.h` (Annotate with
+the dialog's options, Clear Annotation, Sync Sheet Pins' lists and actions) and the "sheet" drawing
+tool with the sheet dialog's checks.
+
+Two things the paste did outside its commit are staged now (patch 0055, with or without a frame): the
+instances it gives a shared sheet's symbols and sheets, and those it prunes. Without that the copy
+that pasted a sheet differed from the others (`ampli_ht.kicad_sch: a!s=b`, the first run). New KIIDs
+are handed out in KIID order, not the R-tree's, so both builds give the same ones.
+
+**Sheet files travel with sheet ops**: a sheet's `add` carries the files it brings that the hierarchy
+did not have (`files`: path → the file as KiCad saves it), its `remove` the files that leave with it,
+and ops of items in those files are left out (the files hold them). A new sheet, a sheet pasted with
+its contents and an undone delete arrive whole on every copy; a late joiner's catch-up gets them from
+the sheet's state.
+
+### Core (`scripts/sch-collab/smoke.sh`)
+
+26 more steps on each project: copy and paste on the same sheet and onto another, duplicate, cut and
+paste (a wire, a sheet with its file), Annotate (reset, by Y), Clear Annotation, Annotate again, undo; a
+sheet with a new file, a sheet linked to a file the hierarchy has (its symbols' instances for the new
+path), a sheet pasted (a shared file), Sync Sheet Pins (a pin for a new label, Use Pin Name, Remove Pin,
+Remove Label), undo and redo. Every step converged on all four projects (74/74, 71/71, 74/74, 74/74),
+and native and wasm made the same ops (450, 415, 497, 1,426) and the same files.
+
+One native/wasm difference on the way was not ours: annotation's message "Updated 100µF from C1 to
+C6." came out empty in wasm. musl cannot convert a non-ASCII character in the "C" locale, through
+which wx formats text; the core now runs with `LC_CTYPE` "C.UTF-8".
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+K1–K6, N1–N2 and H1–H4 on top of increment 4's steps: Ctrl+C puts KiCad's clipboard text on the
+system clipboard and Ctrl+V on another sheet pastes it, following the pointer until a click; Ctrl+X
+cuts a wire and Ctrl+V pastes it; Ctrl+D duplicates; Esc drops a paste in progress; the clipboard
+pastes into another project; at phone width, Duplicate from the edit actions and a tap. The Annotate
+panel (Reset Existing, Sort by Y) renumbers, lists eeschema's messages and undoes in one step; Clear
+Annotation and Annotate again. S draws a sheet (two clicks, the sheet dialog, a new file: Bob's sheet
+tree lists it); a sheet linked to a file the project has, after eeschema's question (the inline Link
+button); Sync Sheet Pins lists a new hierarchical label and adds its pin; Bob deletes the new sheet
+(its file goes) and undoes it (the sheet and its file come back, label included). 52/52 on both
+renderers; the KiCad 10.0.8 round trip: three sheet files re-saved at the same file version, ERC exit 0.
+
+The test's first runs found test errors only: drop clicks 1,000 px off the canvas at 1 mil a pixel,
+and K5 counting symbols when the clipboard held K2's wire.
+
+### Size
+
+`kicad-web-core.wasm` 47.48 → 47.80 MiB raw (+0.32), 9.22 → 9.26 MiB brotli (+0.04).
