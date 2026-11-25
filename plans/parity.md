@@ -817,7 +817,18 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
-  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] **Needs yes**.
+  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] User said yes
+  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
+  remote question is open until the user picks):
+  - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
+    the primitive every later step calls. In progress (background agent of the main SharedCopper
+    thread).
+  - B3b. SharedCopper as a git remote, Overleaf's git-bridge model: `git clone/pull/push` over smart
+    HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
+    only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
+    ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
+    (accounts plan phase 2); LAN-only until then, like upload.
+  - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
