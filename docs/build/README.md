@@ -119,6 +119,20 @@ bash scripts/cvpcb-test.sh cairo webgpu   # two browsers: the panel, filters, pr
                                        # width, and the KiCad 10.0.8 round trip of the sheets (ERC)
 ```
 
+History (B1, results: [b1-results.md](b1-results.md); design: "History" in
+[collab-protocol.md](../design/collab-protocol.md)): the journal, checkpoints and version names behind a
+storage seam (`server/src/journal.ts`), the history API, and the board page's History panel:
+
+```bash
+bash scripts/history-test.sh           # store level (server/test/history-bench.ts, Node + the wasm core): 6000 groups
+                                       # written by the server code before B1, open time, memory and old-version
+                                       # rebuilds before and after, the upgrade, checkpoint rebuild == replay from base
+                                       # at 202 seqs, paging, names across a restart, restore; then two headless
+                                       # Chromium pages on Cairo and WebGPU: the panel, preview isolation, naming,
+                                       # restore on both pages, one Ctrl+Z -> build/history/
+bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel

@@ -415,7 +415,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     return historyApi(req, res, doc, parts.slice(4), query, {
       at: meta?.createdAt ?? started,
       by: meta?.uploadedBy ?? null,
-      what: "uploaded the board",
+      what: "Uploaded board",
     });
   }
 
@@ -530,7 +530,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     return historyApi(req, res, projects.schSession(id)!, parts.slice(5), query, {
       at: meta.createdAt,
       by: meta.uploadedBy ?? null,
-      what: "uploaded the project",
+      what: "Uploaded project",
     });
 
   if (what === "schematic") {

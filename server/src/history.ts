@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A document's history as people read it (B1): one version per accepted op group, with who made it,
-// when, and a short summary of what it did ("moved 3 footprints", "routed 2 tracks"), derived from
+// when, and a short summary of what it did ("Moved 3 footprints and routed 2 tracks"), derived from
 // the group's ops. The summary is computed once, when the group is accepted, from the ops the client
 // captured (they carry KiCad's class name and the properties that changed); groups journaled before
 // B1 get one derived from the journaled ops (the item type read from each state, no property list).
@@ -12,7 +12,7 @@ import type { JournalEntry, VersionName } from "./journal.ts";
 export type { VersionInfo } from "../../app/src/collab/protocol.ts";
 
 /** The author of groups the server makes itself (a fill job's result). */
-export const FILL_AUTHOR = "Server (zone fill)";
+export const FILL_AUTHOR = "Automatic";
 
 /** A noun for each kind of item: KiCad class names (captured ops) and IPC-API message names
  *  (journaled states). [singular, plural] */
@@ -120,9 +120,10 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string) {
   return "edited";
 }
 
-/** "moved 3 footprints, routed 2 tracks" (the two biggest kinds of change, then "+N more"). */
+/** "Moved 3 footprints, routed 2 tracks, and 1 other edit" (the two biggest kinds of change, then
+ *  how many other edits; sentence case, the Oxford comma). */
 export function summarize(ops: { kind: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
-  if (!ops.length) return "no changes";
+  if (!ops.length) return "No changes";
   const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
   ops.forEach((op, i) => {
     const type = op.type || typeOfState(op.state ?? op.after);
@@ -138,17 +139,24 @@ export function summarize(ops: { kind: string; type?: string; props?: string[]; 
   const parts = [...counts.values()].sort((a, b) => b.n - a.n || a.first - b.first);
   const phrase = (p: (typeof parts)[number]) =>
     p.nouns[0] === "ERC exclusion list" ? "changed ERC exclusions" : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
-  const shown = parts.slice(0, 2).map(phrase).join(", ");
+  const shown = parts.slice(0, 2).map(phrase);
   const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);
-  return rest ? `${shown} +${rest} more` : shown;
+  if (rest) shown.push(`${rest} other edit${rest === 1 ? "" : "s"}`);
+  const text = shown.length < 3 ? shown.join(" and ") : `${shown.slice(0, -1).join(", ")}, and ${shown[shown.length - 1]}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** "Restored version 12", with the version's name when it has one: "Restored version 12 (Rev A)". */
+export const restoredText = (seq: number, name?: string) => `Restored version ${seq}${name ? ` (${name})` : ""}`;
 
 /** The summary of an accepted group: what restored or computed it, then what its ops did. */
 export function summaryOf(doc: string, captured: CapturedOp[] | ApplyOp[], opts: { source?: OpSource; fill?: boolean }) {
-  const s = summarize(captured as { kind: string }[], { fill: opts.fill });
   const src = opts.source;
-  if (src && src.doc === doc && src.what === "Restore") return `restored version ${src.seq} (${s})`;
-  if (src) return `${src.what}: ${s}`;
+  if (src && src.doc === doc && src.what === "Restore") return restoredText(src.seq);
+  const s = summarize(captured as { kind: string }[], { fill: opts.fill });
+  if (src) return `${src.what}: ${lowerFirst(s)}`;
   return s;
 }
 
@@ -165,6 +173,7 @@ export function versionOf(doc: string, e: JournalEntry, names: Map<number, Versi
     summary: e.summary ?? summaryOf(doc, e.ops, { source: e.source, fill }),
   };
   if (e.source) v.source = e.source;
+  if (e.source?.doc === doc && e.source.what === "Restore") v.summary = restoredText(e.source.seq, names.get(e.source.seq)?.name);
   const n = names.get(e.seq);
   if (n) v.name = n.name;
   return v;

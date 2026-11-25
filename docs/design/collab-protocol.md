@@ -58,8 +58,9 @@ edit of its footprint (as KiCad's own undo stack treats it).
   per item). Otherwise (no concurrent change) the item is replaced by `after`.
 - The broadcast carries the **canonical result**: each item as the server holds it after the
   apply. Every client sets its copy to that state, so all converge on the server's board.
-- **Journal**: one JSON line per accepted group (seq, client, baseSeq, the ops as applied) in
-  `<journal>/<doc>.jsonl`; `--resume` replays it onto the loaded board at start-up.
+- **Journal**: one JSON line per accepted group (seq, gid, clientId, author, baseSeq, at, the ops as
+  applied, source, summary) in `<journal>/<doc>.jsonl`; `--resume` replays it onto the loaded board at
+  start-up. The session reads it on demand (History, below).
 - **Groups computed from another document** (M10: Update PCB from Schematic) carry `source: {doc,
   seq, what}`, e.g. `{"doc": "sch:<project>", "seq": 42, "what": "Update PCB from Schematic"}`: the
   board group was computed from the project's schematic exactly as the server held it at seq 42 (the
@@ -282,6 +283,53 @@ seq; the report lists each violation with its marker's protobuf, which clients t
 eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`). A
 native compute worker can take the same job messages later.
 
+## History (B1)
+
+Every accepted group is a version of the document: its seq, when, who (the peer's display name at
+the time, `author`; "Automatic" for a fill job's group; groups journaled before B1 have none
+and the list shows their clientId) and what it did (`summary`, from the client's captured ops: KiCad's
+class names and changed properties, e.g. "Moved 3 footprints, routed 2 tracks, and 1 other edit"; groups from before B1
+get one from their journaled ops). The ops broadcast carries `author`, `at` and `summary`, so open
+History panels add versions as they happen.
+
+- **Storage seam** (`server/src/journal.ts`): `JournalStore` (append, get, range), `CheckpointStore`
+  (permanent saves by seq, seq 0 the base, plus the start-up snapshot) and `VersionNameStore`. The
+  backend today is files in the document's directory (`journal.jsonl` unchanged, `journal.idx` with
+  each line's offset, `checkpoints/<seq>.<ext>`, `names.json`; layout in `docs/deploy.md`); the methods
+  are one indexed statement each on the planned Durable Object's SQLite tables (`journal`,
+  `checkpoints`, `names`; `plans/accounts-hosting-parts.md`). Nothing holds a document's history in
+  memory: the session keeps the newest 2048 groups (who changed which items, their gids) for the
+  concurrency rule, resent groups and resumes, and reads older ones from the journal when a client's
+  `baseSeq` or resume point is older.
+- **Checkpoints**: a permanent canonical save every `CHECKPOINT_EVERY` (200) groups, at multiples of it.
+  Any seq is rebuilt from the nearest checkpoint (or the start-up snapshot) at or below it, so a
+  rebuild replays fewer than 200 groups. Documents from before B1 get their checkpoints the first
+  time a rebuild passes there. A rebuild equals replay from the base byte for byte (tested).
+- **Named versions**: any user can name, rename or unname any seq (`PUT`/`DELETE
+  .../history/names/<seq>`); everyone with the document open gets the new list (`names`).
+- **Preview** is the client's alone: it loads the canonical save at that seq
+  (`/api/boards/<id>/download?format=native&seq=N`) as a second board in its core and draws it instead
+  of the live board, read-only (tools, editing keys and the inspector off). The live board keeps
+  applying everyone's groups underneath, this client's unacknowledged groups stay pending, and nothing
+  goes over `/collab`.
+- **Restore** is an edit like any other. The server answers `GET .../history/<seq>/restore` with the
+  ops that set every item changed after that seq (the journal says which) back to its state then,
+  checked to apply to the document as one commit, and the seq they were computed at. The client
+  applies them in **one** commit (KiCad's commit gives tracks the net of the pads they end up on, so
+  one op at a time could leave a track on a net it never had), captures the group and sends it with
+  `source: {doc: <itself>, seq: N, what: "Restore"}`; if the document moved on meanwhile (or its own
+  edits are still pending) it asks again. The server checks the source seq exists, sequences,
+  journals and broadcasts the group as any other, and lists it as "Restored version N" (with N's name, if it has one). Nothing is
+  rewritten, and one Ctrl+Z (the client's undo of its own group) takes it back. What comes back
+  differs from version N only where items round-trip imperfectly through ops anyway (ISSUES.md:
+  rectangle corners in rotated footprints) and in the order items sit in KiCad's lists.
+
+HTTP (a project's schematic: the same under `/api/projects/<id>/schematic/history`):
+`GET /api/boards/<id>/history?before=<seq>&limit=<n>` (a page of versions, newest first, `next` for the
+older page, every named version; the last page ends with seq 0, the upload);
+`GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
+`PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path.
+
 ## Wire messages (JSON over one WebSocket, `/collab`)
 
 `doc` is a board's id or `sch:<project id>`; `welcome.kind` says which (`board` carries the
@@ -290,7 +338,7 @@ Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, bas
 `presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
 Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc | lastErc}`
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
-applyMs, merged}`, `reject {gid, error}`, `presence`, `peer {join|leave}`,
+applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `reject {gid, error}`, `presence`, `peer {join|leave}`,
 `job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410).
 
 ## Runtime: Node, not Bun

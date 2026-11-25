@@ -58,7 +58,11 @@ run KiCad's own update code with KiCad's dialog options, preview changes in KiCa
 each update as a single edit that everyone sees and can undo in one step. Board history records which
 schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
 and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
-footprints; and apply all assignments as a single edit.
+footprints; and apply all assignments as a single edit. Board history (B1,
+[results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
+with who changed what and when; open any version read-only while everyone keeps editing, name it,
+or restore it as a new change that everyone sees and that you can undo. The server keeps a permanent
+checkpoint every 200 edits, so any old version rebuilds in a fraction of a second.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

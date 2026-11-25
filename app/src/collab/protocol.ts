@@ -260,7 +260,7 @@ export type ServerMessage =
       /** The other document's state the group was computed from, as the client sent it. */
       source?: OpSource;
       /** History (B1): who made it (their name at the time, or the server job), when (ms since
-       *  the epoch), and what it did ("moved 3 footprints"). */
+       *  the epoch), and what it did ("Moved 3 footprints"). */
       author?: string;
       at?: number;
       summary?: string;

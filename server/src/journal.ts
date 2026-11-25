@@ -40,7 +40,7 @@ export interface JournalEntry {
   seq: number;
   gid: string;
   clientId: string;
-  /** Who made it: the peer's display name at the time, or "Server (zone fill)" for a job's group.
+  /** Who made it: the peer's display name at the time, or "Automatic" for a job's group.
    *  Absent in entries written before B1 (the history shows the clientId). */
   author?: string;
   baseSeq: number;
@@ -49,7 +49,7 @@ export interface JournalEntry {
   /** Another document's state the group was computed from (Update PCB from Schematic: the
    *  project's schematic and its seq), or this document's own earlier seq (a restore). */
   source?: OpSource;
-  /** What the group did, from its captured ops ("moved 3 footprints"). Absent before B1: the
+  /** What the group did, from its captured ops ("Moved 3 footprints"). Absent before B1: the
    *  history derives it from the ops then (history.ts). */
   summary?: string;
 }

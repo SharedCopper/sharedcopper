@@ -15,6 +15,8 @@
 //    the server sends what changed since, and which of the groups sent before the drop it already
 //    has; the rest are resent in order. Nothing is sent until that resume is applied.
 //  - a deleted document (`deleted`, or a close with CLOSE_DELETED) ends the session: no reconnect
+//  - history (B1): every sequenced group is a version (onVersion); named versions arrive as `names`;
+//    a restore is a version's state applied here in one commit and sent as this client's own group
 //
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
@@ -36,6 +38,8 @@ import type {
   Peer,
   PresenceState,
   ServerMessage,
+  VersionInfo,
+  VersionName,
 } from "./protocol";
 
 /** What a page whose board (or project) was deleted says. (Here, not in delete-doc.ts: this module
@@ -170,6 +174,9 @@ export class CollabSession {
   readonly rejected: { gid: string; error: string }[] = [];
   /** The ops of this client's last local commit (tests). */
   lastOps: CapturedOp[] = [];
+  /** The document's named versions, newest first, as the server last sent them (B1). */
+  names: VersionName[] = [];
+  private readonly versionListeners = new Set<(v: VersionInfo) => void>();
 
   private ws: WebSocket | null = null;
   private url = "";
@@ -376,6 +383,12 @@ export class CollabSession {
     });
   }
 
+  /** Every group the server sequences from now on, as a version of the history (B1). */
+  onVersion(l: (v: VersionInfo) => void) {
+    this.versionListeners.add(l);
+    return () => this.versionListeners.delete(l);
+  }
+
   onChange(l: Listener) {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
@@ -558,6 +571,24 @@ export class CollabSession {
     });
   }
 
+  /**
+   * Restore a version (B1): @a ops, what the server says brings the document from seq @a at back to
+   * version @a target (GET .../history/<target>/restore), applied in one commit and sent as one group
+   * of this client's, so everyone gets it and one undo takes it back. "stale" when the document moved
+   * on since @a at, or edits of this client are still on their way: ask the server again.
+   */
+  restore(target: number, at: number, ops: ApplyOp[]): Promise<{ ok: true; ops: number } | { ok: false; stale?: boolean; error: string }> {
+    return this.run(async () => {
+      if (!this.connected) return { ok: false as const, error: "not connected to the server" };
+      if (this.serverSeq !== at || this.pending.length) return { ok: false as const, stale: true, error: "the document changed meanwhile" };
+      if (!ops.length) return { ok: true as const, ops: 0 };
+      const r = await this.core.request(this.api.apply, { ops, capture: true });
+      if (!r.ok) return { ok: false as const, error: r.error ?? "the restore did not apply" };
+      this.commitLocal(r.ops, "edit", { doc: this.doc, seq: target, what: "Restore" });
+      return { ok: true as const, ops: r.ops.length };
+    });
+  }
+
   /** Resolves when everything queued so far has been applied and nothing of ours is pending. */
   async settled(timeoutMs = 10000) {
     const t = performance.now();
@@ -646,6 +677,10 @@ export class CollabSession {
       case "deleted":
         this.gone(msg.what);
         return;
+      case "names":
+        this.names = msg.names;
+        this.changed();
+        return;
       case "error":
         this.note(`server error: ${msg.error}`);
         if (this.connected) return;
@@ -660,6 +695,18 @@ export class CollabSession {
         this.dropped(`server: ${msg.error}`);
         return;
       case "ops":
+        for (const l of this.versionListeners)
+          l({
+            seq: msg.seq,
+            at: msg.at ?? Date.now(),
+            author: msg.author ?? null,
+            clientId: msg.clientId,
+            ops: msg.ops.length,
+            summary: msg.summary ?? "",
+            ...(msg.source ? { source: msg.source } : {}),
+          });
+        void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));
+        return;
       case "reject":
         void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));
         return;

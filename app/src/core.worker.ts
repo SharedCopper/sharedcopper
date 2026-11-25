@@ -260,6 +260,8 @@ const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
 let board = 0;
+/** The board the board surface draws: the live one, or a version from its history (B1). */
+let boardShown = 0;
 /** The open schematic (a project's sheet hierarchy), drawn on the "sch" surface. */
 let sch = 0;
 let frameCount = 0;
@@ -580,8 +582,24 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.board.v1.Save"() {
-    const data = need().collabSave(needBoard());
+  "kicadweb.board.v1.OpenVersion"({ name, pcb, pro }) {
+    const c = need();
+    const t = performance.now();
+    const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
+    const b = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    return { board: b, loadMs: performance.now() - t };
+  },
+
+  "kicadweb.board.v1.CloseVersion"({ board: b }) {
+    // Never the live board, nor the one the canvas draws: the page shows the live board again first
+    if (b === board) throw new Error("CloseVersion: that is the live board");
+    if (surfaces.board.viewer && b === boardShown) throw new Error("CloseVersion: the canvas still shows that board");
+    need().freeBoard(b);
+    return {};
+  },
+
+  "kicadweb.board.v1.Save"({ board: b }) {
+    const data = need().collabSave(b || needBoard());
     return { data: data.slice().buffer };
   },
 
@@ -1100,6 +1118,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const c = need();
     const s = surfaceOf(p);
     const doc = s.id === "sch" ? needSch() : b;
+    if (s.id === "board") boardShown = b;
     // A new viewer for the document already shown keeps the view as the UI left it
     const previous = s.viewer ? camera(s) : null;
     if (s.viewer) c.viewerFree(s.viewer);
