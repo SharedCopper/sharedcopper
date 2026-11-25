@@ -498,7 +498,7 @@ export class SheetDialog {
     const filesLabel = document.createElement("span");
     filesLabel.id = "sch-sheet-files-label";
     filesLabel.className = "dlg-note";
-    filesLabel.textContent = "Or use a sheet file of this project:";
+    filesLabel.textContent = "Or use a sheet file from this project:";
     this.files = document.createElement("div");
     this.files.className = "chips";
     this.files.setAttribute("role", "group");

@@ -209,7 +209,7 @@ export class SheetPinsPanel {
         if (pin) void this.ui.placeLabel(s.path, pin.name, pin.shape as SchLabelShape);
       }),
       button("Remove Label", !!this.label && !this.pin, () => void this.act({ action: "removeLabel", label: this.label })),
-      button("Remove Pin", !!this.pin && !this.label, () => void this.act({ action: "removePin", pin: this.pin })),
+      button("Remove Sheet Pin", !!this.pin && !this.label, () => void this.act({ action: "removePin", pin: this.pin })),
     );
 
     const file = note(`File: ${s.file}`);

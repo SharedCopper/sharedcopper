@@ -519,7 +519,7 @@ bool checkSheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, const json& aProps, wx
     // A sheet file can only be in the project's directory or below it (the document's files)
     if( relativeName( aSch, aAbsolute ).rfind( "../", 0 ) == 0 )
     {
-        *aError = "A sheet's file must be in the project's folder.";
+        *aError = "The sheet file must be inside the project folder.";
         return false;
     }
 

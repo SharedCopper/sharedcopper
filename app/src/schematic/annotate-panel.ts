@@ -184,10 +184,10 @@ export class AnnotatePanel {
     this.lastMessages = messages;
     const changed = r.ok ? r.ops.length : 0;
     this.status.textContent = !r.ok
-      ? `Not annotated: ${r.error ?? "refused"}`
+      ? `Could not annotate: ${r.error ?? "refused"}`
       : changed
         ? `${changed} item${changed === 1 ? "" : "s"} changed`
-        : "Nothing to change";
+        : "No items changed";
     this.messages.replaceChildren(
       ...messages.map((m) => {
         const li = document.createElement("li");

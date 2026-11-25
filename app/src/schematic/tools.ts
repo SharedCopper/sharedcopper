@@ -286,7 +286,7 @@ export class SchematicTools implements ToolHandler {
     const fallback = () =>
       void text
         .then((t) => (t === null ? undefined : navigator.clipboard?.writeText(t)))
-        .catch(() => this.events.onMessage?.("Copied to this page only: the browser did not allow the clipboard"));
+        .catch(() => this.events.onMessage?.("Copied within this page only: the browser blocked clipboard access"));
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
         navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(fallback);
