@@ -1106,7 +1106,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       merged into master after every suite passed (`2e812f9`, `ab80628`); CI "Build image" run 45655935093
       succeeded
 - [x] M10 increment b (Assign Footprints, CvPcb's model; patches 0064–0066): merged into master after every
-      suite passed (`c6abd08`, `59c065f`, the exchange CLI fix `3456239`)
+      suite passed (`c6abd08`, `59c065f`, the exchange CLI fix `3456239`, results `265a5c3`); CI "Build image"
+      run 45693883078 failed fetching KiCad (`curl 56 Recv failure: Connection reset by peer`), its rerun
+      succeeded
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
