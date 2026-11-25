@@ -14,6 +14,7 @@
 //    backoff, and at once when the tab comes back or the network does) and resumes where it was:
 //    the server sends what changed since, and which of the groups sent before the drop it already
 //    has; the rest are resent in order. Nothing is sent until that resume is applied.
+//  - a deleted document (`deleted`, or a close with CLOSE_DELETED) ends the session: no reconnect
 //
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
@@ -29,6 +30,7 @@ import type {
   CanonicalOp,
   CapturedOp,
   ClientMessage,
+  DeletedDoc,
   DrcResult,
   Peer,
   PresenceState,
@@ -36,6 +38,12 @@ import type {
 } from "./protocol";
 
 type Welcome = Extract<ServerMessage, { t: "welcome" }>;
+
+/** The server closes a deleted document's sockets with this code (server/src/session.ts CLOSE_DELETED). */
+export const CLOSE_DELETED = 4410;
+
+/** connect() fails with this when the document was deleted: its message is what the page shows. */
+export class DocumentDeletedError extends Error {}
 
 /** Heartbeat period, and how long a ping may go unanswered before the socket counts as dead. */
 const PING_EVERY_MS = 15_000;
@@ -134,6 +142,12 @@ export class CollabSession {
    * document is not the one this page has, so it cannot catch up).
    */
   reloadReason: "updated" | "reset" | null = null;
+  /**
+   * Set when the document was deleted on the server, with what was deleted (the board, or the
+   * project that took it; null when only the close code said so). The session is over: it never
+   * reconnects.
+   */
+  deleted: { what: DeletedDoc | null } | null = null;
   /** The server build this page started with. */
   private revision: string | null = null;
   peers = new Map<string, RemotePeer>();
@@ -233,8 +247,36 @@ export class CollabSession {
       this.receive(JSON.parse(String(e.data)) as ServerMessage);
     };
     ws.onclose = (e) => {
-      if (this.ws === ws) this.dropped(`closed (${e.code}${e.reason ? ` ${e.reason}` : ""})`);
+      if (this.ws !== ws) return;
+      if (e.code === CLOSE_DELETED) this.gone(null);
+      else this.dropped(`closed (${e.code}${e.reason ? ` ${e.reason}` : ""})`);
     };
+  }
+
+  /** The document was deleted: let go of the socket, stop reconnecting, fail a connect in progress. */
+  private gone(what: DeletedDoc | null) {
+    if (this.deleted) {
+      this.deleted.what ??= what;
+      return;
+    }
+    this.deleted = { what };
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.release();
+    this.connected = false;
+    this.lastError = "deleted";
+    this.note(`${what ? `${what.kind} ${what.id}` : this.doc} was deleted on the server`);
+    if (this.welcomeReject) {
+      this.welcomeReject(new DocumentDeletedError(this.deletedText()));
+      this.welcomeResolve = this.welcomeReject = null;
+    }
+    this.changed();
+  }
+
+  /** "This board was deleted" (or the project that took it), for the page. */
+  deletedText() {
+    const kind = this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : "board");
+    return `This ${kind} was deleted`;
   }
 
   /** Let go of the socket (closing it if it isn't), without reacting to anything it still does. */
@@ -248,6 +290,7 @@ export class CollabSession {
 
   /** The socket is gone (or given up on): show it and schedule a reconnect, backing off. */
   private dropped(why: string) {
+    if (this.deleted) return;
     this.release();
     this.connected = false;
     this.lastError = why;
@@ -257,12 +300,12 @@ export class CollabSession {
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
-      if (!this.ws && !this.offline) this.open();
+      if (!this.ws && !this.offline && !this.deleted) this.open();
     }, ms);
   }
 
   private reconnectNow() {
-    if (this.ws || !this.url || this.offline || this.reloadReason === "reset") return;
+    if (this.ws || !this.url || this.offline || this.deleted || this.reloadReason === "reset") return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.retries = 0;
@@ -306,10 +349,15 @@ export class CollabSession {
   /**
    * When this page can't continue (reloadReason), reload it: after a server update once the edits
    * made here are on the server, after a reset at once. The view comes back from the view-state store.
+   * When its document was deleted, say so and stay (a reload would only fail).
    */
   reloadWhenNeeded(status: (text: string) => void) {
     let reloading = false;
     this.onChange(async () => {
+      if (this.deleted) {
+        status(this.deletedText());
+        return;
+      }
       if (!this.reloadReason || reloading) return;
       reloading = true;
       status(this.reloadReason === "updated" ? "SharedCopper was updated: reloading…" : "This document was reset on the server: reloading…");
@@ -572,6 +620,9 @@ export class CollabSession {
       case "pong":
         this.waiters.get(msg.rid)?.(msg);
         this.waiters.delete(msg.rid);
+        return;
+      case "deleted":
+        this.gone(msg.what);
         return;
       case "error":
         this.note(`server error: ${msg.error}`);

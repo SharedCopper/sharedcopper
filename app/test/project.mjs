@@ -21,6 +21,13 @@
 //   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap
 //   P12 download the project as a zip: every schematic file and the board as the server holds them
 //   P13 a board uploaded alone opens as before, with no schematic
+//   P14 DELETE that board while a page has it open: the page says "This board was deleted" and opens no
+//       new socket, the board 404s and leaves the list and /healthz, its directory is in <data>/trash
+//   P15 DELETE a project's board: 409 naming the project
+//   P16 DELETE a project (pic_programmer) while its page is open: its board and schematic go with it
+//   P17 DELETE unknown ids, a bad id, and the same ids again: 404
+//   P18 restart the server: still deleted, the other project still there, and a page opened on the
+//       deleted board says so and does not retry
 // Run once per renderer (--renderer cairo | webgpu).
 //
 //   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
@@ -68,24 +75,37 @@ await writeFile(zipPath, zipSync(Object.fromEntries(Object.entries(zipFiles).map
 const folderPath = join(out, "pic_programmer");
 await cp(join(demos, "pic_programmer"), folderPath, { recursive: true });
 
-const server = spawn(
-  process.execPath,
-  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
-  { stdio: ["ignore", "pipe", "pipe"] },
-);
 const serverLog = [];
-server.stdout.on("data", (d) => serverLog.push(String(d)));
-server.stderr.on("data", (d) => serverLog.push(String(d)));
-await new Promise((resolve, reject) => {
-  const t = setInterval(() => {
-    if (serverLog.join("").includes("listening on")) {
-      clearInterval(t);
-      resolve();
-    }
-  }, 50);
-  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
-  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
-});
+/** Start the document server on the data dir (again, for P18's restart); resolves once it listens. */
+async function startServer() {
+  const proc = spawn(
+    process.execPath,
+    [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const from = serverLog.length;
+  proc.stdout.on("data", (d) => serverLog.push(String(d)));
+  proc.stderr.on("data", (d) => serverLog.push(String(d)));
+  await new Promise((resolve, reject) => {
+    const t = setInterval(() => {
+      if (serverLog.slice(from).join("").includes("listening on")) {
+        clearInterval(t);
+        resolve();
+      }
+    }, 50);
+    proc.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+    setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+  });
+  return proc;
+}
+/** SIGTERM (the server snapshots and exits), and wait for it to be gone. */
+async function stopServer(proc) {
+  if (proc.exitCode !== null) return;
+  const exited = new Promise((resolve) => proc.once("exit", resolve));
+  proc.kill("SIGTERM");
+  await exited;
+}
+let server = await startServer();
 const base = `http://127.0.0.1:${port}`;
 
 const result = { renderer, steps: [] };
@@ -450,6 +470,172 @@ try {
       files: names.length,
       schematics: sch,
       same,
+    });
+  }
+
+  // ---- P14 .. P18 deleting boards and projects (DELETE /api/boards/<id>, /api/projects/<id>)
+  const api = async (method, path) => {
+    const res = await fetch(`${base}${path}`, { method });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  const health = async () => (await api("GET", "/healthz")).body;
+  const listed = async () => ({
+    boards: (await api("GET", "/api/boards")).body.map((b) => b.id),
+    projects: (await api("GET", "/api/projects")).body.map((p) => p.id),
+  });
+  const exists = (p) => stat(p).then(() => true, () => false);
+  /** A page open on @a path, counting the WebSockets it opens to /collab. */
+  async function livePage(path, ready) {
+    const { ctx, page } = await newPage();
+    const sockets = { n: 0 };
+    page.on("websocket", (ws) => ws.url().includes("/collab") && sockets.n++);
+    await page.goto(`${base}${path}`);
+    await ready(page);
+    return { ctx, page, sockets };
+  }
+  /** The page says @a text in its status bar, and opens no new socket for 3 s (several retry periods). */
+  async function endedQuietly(page, sockets, text) {
+    await page.waitForFunction((t) => document.getElementById("status").textContent === t, text, { timeout: 15000 }).catch(() => {});
+    const status = await page.evaluate(() => document.getElementById("status").textContent);
+    const before = sockets.n;
+    await page.waitForTimeout(3000);
+    return { status, socketsBefore: before, socketsAfter: sockets.n, ok: status === text && sockets.n === before };
+  }
+  const trashFolder = /^\d{8}T\d{6}Z-(board|project)-[a-z0-9]+$/;
+  const healthBefore = await health();
+  const projectBoard = (await api("GET", `/api/projects/${projectId}`)).body.board;
+  const folderBoard = (await api("GET", `/api/projects/${folderId}`)).body.board;
+
+  // P14 a board alone, deleted while a page has it open
+  {
+    const { ctx, page, sockets } = await livePage(`/b/${boardAloneId}?name=Dora&renderer=${renderer}`, (p) =>
+      p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 }),
+    );
+    const r = await api("DELETE", `/api/boards/${boardAloneId}`);
+    const ended = await endedQuietly(page, sockets, "This board was deleted");
+    const notice = await page.evaluate(() => window.kicadweb.collab.session.deleted);
+    await shot(page, "board-deleted");
+    await ctx.close();
+    const folder = r.body?.trash ?? "";
+    const trashed = join(dataDir, "trash", folder);
+    const files = {
+      meta: await exists(join(trashed, "boards", boardAloneId, "meta.json")),
+      upload: await exists(join(trashed, "boards", boardAloneId, "upload.kicad_pcb")),
+      record: await exists(join(trashed, "deleted.json")),
+      gone: !(await exists(join(dataDir, "boards", boardAloneId))),
+    };
+    const after = { info: (await api("GET", `/api/boards/${boardAloneId}`)).status, download: (await api("GET", `/api/boards/${boardAloneId}/download?format=native`)).status };
+    const l = await listed();
+    const h = await health();
+    step({
+      name: "P14 delete a board alone: the open page is told and stops, the board 404s, its files are in the trash",
+      ok: r.status === 200 && r.body.deleted.length === 1 && r.body.deleted[0].kind === "board" && r.body.deleted[0].id === boardAloneId &&
+        r.body.deleted[0].name === "video" && trashFolder.test(folder) && folder.endsWith(`-board-${boardAloneId}`) &&
+        ended.ok && notice?.what?.id === boardAloneId && Object.values(files).every(Boolean) &&
+        after.info === 404 && after.download === 404 && !l.boards.includes(boardAloneId) && h.boards === healthBefore.boards - 1,
+      response: r,
+      ended,
+      notice,
+      files,
+      after,
+      health: { before: healthBefore.boards, after: h.boards },
+    });
+  }
+
+  // P15 a project's board cannot be deleted on its own
+  {
+    const r = await api("DELETE", `/api/boards/${projectBoard}`);
+    const still = (await api("GET", `/api/boards/${projectBoard}`)).status;
+    step({
+      name: "P15 delete a project's board: 409 naming the project",
+      ok: r.status === 409 && r.body.project?.id === projectId && r.body.error.includes(projectId) && r.body.error.includes("Complex hierarchy demo") && still === 200,
+      response: r,
+      still,
+    });
+  }
+
+  // P16 a project, deleted while its page is open: its board and schematic go with it
+  {
+    const { ctx, page, sockets } = await livePage(`/p/${folderId}?name=Erin&renderer=${renderer}`, async (p) => {
+      await projectReady(p);
+      await p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+    });
+    const r = await api("DELETE", `/api/projects/${folderId}`);
+    const ended = await endedQuietly(page, sockets, "This project was deleted");
+    await shot(page, "project-deleted");
+    await ctx.close();
+    const folder = r.body?.trash ?? "";
+    const trashed = join(dataDir, "trash", folder);
+    const files = {
+      project: await exists(join(trashed, "projects", folderId, "meta.json")),
+      schematic: await exists(join(trashed, "projects", folderId, "sch", "base.json")),
+      board: await exists(join(trashed, "boards", folderBoard, "meta.json")),
+      projectGone: !(await exists(join(dataDir, "projects", folderId))),
+      boardGone: !(await exists(join(dataDir, "boards", folderBoard))),
+    };
+    const after = {
+      project: (await api("GET", `/api/projects/${folderId}`)).status,
+      schematic: (await api("GET", `/api/projects/${folderId}/schematic`)).status,
+      board: (await api("GET", `/api/boards/${folderBoard}`)).status,
+    };
+    const l = await listed();
+    const h = await health();
+    step({
+      name: "P16 delete a project with its page open: board and schematic go with it, the page is told and stops",
+      ok: r.status === 200 && r.body.deleted.map((d) => `${d.kind}:${d.id}`).join() === `project:${folderId},board:${folderBoard}` &&
+        r.body.deleted[0].name === "pic_programmer" && trashFolder.test(folder) && folder.endsWith(`-project-${folderId}`) && ended.ok &&
+        Object.values(files).every(Boolean) && Object.values(after).every((s) => s === 404) &&
+        !l.projects.includes(folderId) && !l.boards.includes(folderBoard) &&
+        h.projects === healthBefore.projects - 1 && h.boards === healthBefore.boards - 2,
+      response: r,
+      ended,
+      files,
+      after,
+      health: { before: [healthBefore.projects, healthBefore.boards], after: [h.projects, h.boards] },
+    });
+  }
+
+  // P17 unknown ids, and deleting twice
+  {
+    const r = {
+      board: (await api("DELETE", "/api/boards/zzzzzz999")).status,
+      project: (await api("DELETE", "/api/projects/zzzzzz999")).status,
+      badId: (await api("DELETE", "/api/boards/NOT.AN.ID")).status,
+      boardAgain: (await api("DELETE", `/api/boards/${boardAloneId}`)).status,
+      projectAgain: (await api("DELETE", `/api/projects/${folderId}`)).status,
+    };
+    step({ name: "P17 delete an unknown id: 404", ok: Object.values(r).every((s) => s === 404), ...r });
+  }
+
+  // P18 a restart: still deleted; a page opened on a deleted board is told so and does not retry
+  {
+    await stopServer(server);
+    server = await startServer();
+    const l = await listed();
+    const h = await health();
+    const status = {
+      board: (await api("GET", `/api/boards/${boardAloneId}`)).status,
+      project: (await api("GET", `/api/projects/${folderId}`)).status,
+      projectBoard: (await api("GET", `/api/boards/${folderBoard}`)).status,
+      kept: (await api("GET", `/api/projects/${projectId}`)).status,
+    };
+    const { ctx, page, sockets } = await livePage(`/b/${boardAloneId}?name=Dora&renderer=${renderer}`, (p) =>
+      p.waitForFunction(() => /deleted/.test(document.getElementById("status").textContent), null, { timeout: 180000 }),
+    );
+    const before = sockets.n;
+    await page.waitForTimeout(3000);
+    const pageStatus = await page.evaluate(() => document.getElementById("status").textContent);
+    await ctx.close();
+    step({
+      name: "P18 after a restart: still deleted, the rest still there, a page on the deleted board stops",
+      ok: status.board === 404 && status.project === 404 && status.projectBoard === 404 && status.kept === 200 &&
+        l.boards.join() === projectBoard && l.projects.join() === projectId && h.boards === 1 && h.projects === 1 &&
+        pageStatus === "This board was deleted" && before === 1 && sockets.n === 1,
+      status,
+      listed: l,
+      health: h,
+      pageStatus,
+      sockets: { before, after: sockets.n },
     });
   }
 } catch (e) {

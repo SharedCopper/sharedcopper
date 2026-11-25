@@ -101,6 +101,14 @@ export interface DrcResult {
   ms: number;
 }
 
+/** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>). */
+export interface DeletedDoc {
+  kind: "board" | "project";
+  id: string;
+  name: string;
+  title: string | null;
+}
+
 // ---- client -> server
 
 /**
@@ -187,4 +195,9 @@ export type ServerMessage =
     }
   | { t: "saved"; rid: string; seq: number; data: string }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
+  /**
+   * The document was deleted (now, or before this hello): `what` is the board, or the project that
+   * took it with it. The server then closes the socket with code 4410; the client must not reconnect.
+   */
+  | { t: "deleted"; doc: string; what: DeletedDoc }
   | { t: "error"; error: string };

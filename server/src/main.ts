@@ -30,11 +30,14 @@
 //
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
 // GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
-// GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N].
+// GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
+// DELETE /api/boards/<id> (409 for a project's board: delete the project).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded);
-// GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document).
+// GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document);
+// DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
+// answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
@@ -45,14 +48,15 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientMessage, Peer } from "../../app/src/collab/protocol.ts";
+import type { ClientMessage, Peer, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
-import { DocSession } from "./session.ts";
+import { CLOSE_DELETED, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
 import { decodeSheets } from "./model.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
 import { BoardStore } from "./store.ts";
+import { Trash, type TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
   options: {
@@ -110,11 +114,12 @@ const core = await loadCore(coreOptions);
 const jobs = new JobRunner(coreOptions);
 jobs.warm();
 
-const store = cfg.dataDir
-  ? new BoardStore({ dataDir: resolve(cfg.dataDir), core, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+const trash = cfg.dataDir ? new Trash(resolve(cfg.dataDir)) : null;
+const store = trash
+  ? new BoardStore({ dataDir: resolve(cfg.dataDir!), core, jobs, trash, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
   : null;
-const projects = store
-  ? new ProjectStore({ dataDir: resolve(cfg.dataDir!), core, boards: store, jobs, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+const projects = store && trash
+  ? new ProjectStore({ dataDir: resolve(cfg.dataDir!), core, boards: store, jobs, trash, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
   : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
@@ -141,6 +146,10 @@ for (const spec of values.doc) {
 /** A document by id: a board, or a project's schematic ("sch:<project id>"). */
 const session = (id: string) =>
   fileDocs.get(id) ?? (id.startsWith(SCH_DOC_PREFIX) ? projects?.schSession(id.slice(SCH_DOC_PREFIX.length)) : store?.session(id)) ?? null;
+/** What took a document that is in the trash (the board, or its project), if it is. */
+const deletedDoc = (id: string) =>
+  (id.startsWith(SCH_DOC_PREFIX) ? trash?.find("project", id.slice(SCH_DOC_PREFIX.length)) : trash?.find("board", id))?.deleted[0] ?? null;
+const deletedBody = (e: TrashEntry) => ({ deleted: e.deleted, trash: e.folder });
 console.log(
   `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
     (store ? `data ${resolve(cfg.dataDir!)}` : "no data dir") +
@@ -281,6 +290,20 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   }
 
   const id = parts[2] ?? "";
+  if (req.method === "DELETE") {
+    if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
+    if (fileDocs.has(id)) return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
+    if (!store?.has(id)) return json(res, 404, { error: "no such board" });
+    const project = store.meta(id).project;
+    if (project && projects?.has(project)) {
+      const p = projects.meta(project);
+      return json(res, 409, {
+        error: `board ${id} belongs to project "${p.title || p.name}" (${p.id}): delete the project instead`,
+        project: { id: p.id, name: p.name, title: p.title ?? null },
+      });
+    }
+    return json(res, 200, deletedBody(store.remove(id)));
+  }
   const doc = session(id);
   if (!doc) return json(res, 404, { error: "no such board" });
   const what = parts[3] ?? "";
@@ -383,6 +406,10 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   const id = parts[2] ?? "";
   if (!projects.has(id)) return json(res, 404, { error: "no such project" });
+  if (req.method === "DELETE") {
+    if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, deletedBody(projects.remove(id)));
+  }
   const meta = projects.meta(id);
   const what = parts[3] ?? "";
 
@@ -557,7 +584,13 @@ wss.on("connection", (ws: WebSocket) => {
       } catch (e) {
         return ws.send(JSON.stringify({ t: "error", error: `cannot open ${msg.doc}: ${e}` }));
       }
-      if (!doc) return ws.send(JSON.stringify({ t: "error", error: `no document ${msg.doc}` }));
+      if (!doc) {
+        // A page still open on a deleted document (it missed the notice): tell it, so it stops
+        const what = deletedDoc(String(msg.doc));
+        if (!what) return ws.send(JSON.stringify({ t: "error", error: `no document ${msg.doc}` }));
+        ws.send(JSON.stringify({ t: "deleted", doc: msg.doc, what } satisfies ServerMessage));
+        return ws.close(CLOSE_DELETED, "document deleted");
+      }
       const peer: Peer = {
         clientId: String(msg.clientId).slice(0, 64),
         name: String(msg.name).slice(0, 64),

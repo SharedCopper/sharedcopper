@@ -15,6 +15,7 @@
 //  - a client that reconnects says where it was (hello.resume): if that point is in this history,
 //    it gets the current state of what changed since and which of its unacknowledged groups were
 //    already sequenced, instead of the whole board; a group's gid is sequenced at most once
+//  - a deleted document tells its clients (`deleted`) and closes their sockets with CLOSE_DELETED
 
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { WebSocket } from "ws";
@@ -32,6 +33,11 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
 import { BoardModel, type DocModel } from "./model.ts";
+import type { DeletedItem } from "./trash.ts";
+
+/** The WebSocket close code for a deleted document (the client stops reconnecting). The client's
+ *  copy is in app/src/collab/session.ts (the protocol module is shared as types only). */
+export const CLOSE_DELETED = 4410;
 
 interface Client {
   ws: WebSocket;
@@ -88,6 +94,8 @@ export class DocSession {
   private snapshotSeq = 0;
   /** When the last group was accepted (ms since the epoch), or 0. */
   lastChange = 0;
+  /** Closed or deleted: the document is freed; late messages and job results are dropped. */
+  private closed = false;
 
   constructor(opts: {
     core: KiCadCore;
@@ -206,7 +214,23 @@ export class DocSession {
 
   /** Close: free the board (the session must not be used afterwards). */
   close() {
-    for (const c of this.clients) c.ws.close(1001, "document closed");
+    this.end(1001, "document closed");
+  }
+
+  /**
+   * The document was deleted (its files are in the trash): every client is told so (@a what: the
+   * board, or the project that took it), its socket closed with CLOSE_DELETED so the page stops
+   * reconnecting, and the document freed.
+   */
+  deleted(what: DeletedItem) {
+    for (const c of this.clients) this.send(c, { t: "deleted", doc: this.id, what });
+    this.end(CLOSE_DELETED, "document deleted");
+  }
+
+  private end(code: number, reason: string) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const c of this.clients) c.ws.close(code, reason);
     this.clients.clear();
     this.model.free(this.h);
   }
@@ -232,6 +256,7 @@ export class DocSession {
    * the same clientId still open (a socket that died without closing) is replaced.
    */
   join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null }): Client {
+    if (this.closed) throw new Error(`${this.id} is closed`);
     for (const old of this.clients) {
       if (old.peer.clientId !== peer.clientId) continue;
       this.clients.delete(old);
@@ -294,6 +319,8 @@ export class DocSession {
   }
 
   handle(c: Client, msg: ClientMessage) {
+    // A message that crossed the deletion on the wire: its socket is closing
+    if (this.closed) return;
     switch (msg.t) {
       case "ops":
         return this.applyGroup(c, msg);
@@ -406,6 +433,7 @@ export class DocSession {
       this.broadcast({ t: "job", jid, kind: "fill", status: "running", by, seq });
       try {
         const r = await this.jobs.fill({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
+        if (this.closed) return; // deleted meanwhile
         if (this.seq !== seq) continue; // someone edited the board meanwhile: fill the newer one
         const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
         const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops) : { ok: true as const, seq };
@@ -439,6 +467,7 @@ export class DocSession {
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */
   save(seq = this.seq): { seq: number; data: Uint8Array } {
+    if (this.closed) throw new Error(`${this.id} is closed`);
     if (seq === this.seq) return { seq, data: this.model.save(this.h) };
     if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
     // Rebuild: the seq-0 save plus the groups up to seq, on a scratch copy

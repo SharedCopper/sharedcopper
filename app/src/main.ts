@@ -11,6 +11,7 @@ import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
+import { DocumentDeletedError } from "./collab/session";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 
@@ -509,6 +510,19 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   await showProject(info, await resolveName(params), board);
 }
 
+/**
+ * The page could not open its document: say why, once the core has started (its "Ready" would
+ * otherwise replace the message when the failure comes first, e.g. a deleted board).
+ */
+function failed(err: unknown, what: string) {
+  const text = err instanceof DocumentDeletedError ? err.message : `${what}: ${err}`;
+  // (A core that failed to start keeps its own message: that is the cause)
+  void ready.then(
+    () => status(text),
+    () => {},
+  );
+}
+
 /** The project a board document came with, if any. */
 async function boardProject(doc: string): Promise<ProjectInfo | null> {
   const meta = await fetchJson<{ project?: string }>(`/api/boards/${encodeURIComponent(doc)}`).catch(() => null);
@@ -524,9 +538,9 @@ if (projectPath) {
     } else {
       await showProject(info, await resolveName(params), null);
     }
-  })().catch((err) => status(`Failed to load project: ${err}`));
+  })().catch((err) => failed(err, "Failed to load project"));
 } else if (params.get("doc")) {
-  void startBoard(null).catch((err) => status(`Collaboration failed: ${err}`));
+  void startBoard(null).catch((err) => failed(err, "Collaboration failed"));
 } else if (boardParam) {
   void openUrl(boardParam).catch((err) => status(String(err)));
 }
