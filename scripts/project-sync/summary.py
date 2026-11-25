@@ -52,6 +52,12 @@ for name in names:
             if s.get("do") == "sch":
                 sch = s.get("sch", {})
                 extra = f" sch steps {sum(1 for x in sch.get('steps', []) if x.get('converged'))}/{len(sch.get('steps', []))} converged"
+            elif s.get("do") == "cvpcbSymbols":
+                extra = f" symbols={len(res.get('symbols', []))} footprints={res.get('footprints')} unknown={sum(1 for x in res.get('symbols', []) if not x.get('known'))}"
+            elif s.get("do") == "cvpcbFootprints":
+                extra = f" {res.get('request', {}).get('ref', '-')} total={res.get('total')} first={(res.get('footprints') or [[None, None]])[0][:2]}"
+            elif s.get("do") == "assign":
+                extra = f" {[(a['ref'], a['fpid']) for a in res.get('assignments', [])]}"
             if side == "native":
                 print(f"    {i:2} {s.get('by')} {s.get('do'):<10} dry={res.get('dryRun', '')!s:<5} ops={ops:<4} report={sev}{extra}{flag}")
             elif flag:

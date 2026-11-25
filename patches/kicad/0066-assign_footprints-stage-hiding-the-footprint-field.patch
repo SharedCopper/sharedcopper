@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 09:45:25 -0800
+Subject: [PATCH] assign_footprints: stage hiding the footprint field
+
+AssignFootprints() hid an empty, visible Footprint field before staging
+the symbol, so the commit's copy of the symbol already had it hidden:
+undo did not show the field again, and when the footprint stayed empty
+the field was hidden outside any commit. Stage the symbol first, then
+hide the field.
+---
+ eeschema/tools/assign_footprints.cpp | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/eeschema/tools/assign_footprints.cpp b/eeschema/tools/assign_footprints.cpp
+index 4b660a7eb913c1b9bf19f435b5da71bb184017e6..8d73938a6a4399407cf3a0ff732474a5de8a925b 100644
+--- a/eeschema/tools/assign_footprints.cpp
++++ b/eeschema/tools/assign_footprints.cpp
+@@ -100,15 +100,20 @@ bool SCH_EDITOR_CONTROL::AssignFootprints( SCHEMATIC& aSchematic, SCH_COMMIT& aC
+                     wxString        oldfp = refs[ii].GetFootprint();
+                     SCH_FIELD*      footprintField = symbol->GetField( FIELD_T::FOOTPRINT );
+ 
+-                    if( oldfp.IsEmpty() && footprintField->IsVisible() )
+-                        footprintField->SetVisible( false );
++                    // A first assignment hides the field; stage that with the assignment so
++                    // the commit (and its undo) has it
++                    bool hide = oldfp.IsEmpty() && footprintField->IsVisible();
+ 
+-                    if( oldfp != footprint )
++                    if( oldfp != footprint || hide )
+                     {
+                         isChanged = true;
+                         SCH_SCREEN* screen = refs[ii].GetSheetPath().LastScreen();
+ 
+                         aCommit.Modify( symbol, screen, RECURSE_MODE::NO_RECURSE );
++
++                        if( hide )
++                            footprintField->SetVisible( false );
++
+                         footprintField->SetText( footprint );
+                     }
+                 }

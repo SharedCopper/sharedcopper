@@ -145,7 +145,9 @@ COPY server/scripts server/scripts
 # The server imports the wire protocol's types from the app; Node strips type-only imports, the
 # file is here for readers and tools.
 COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
-RUN node server/scripts/precompress.mjs core fonts web \
+# Assign Footprints' list of the official libraries (fp-info.json): KiCad's reader in this core
+RUN node server/scripts/fp-info.mjs core fplib \
+ && node server/scripts/precompress.mjs core fonts web fplib/fp-info.json \
  && mkdir -p /data && chown node:node /data
 
 # The source offer the pages link to (/source): this commit of this repository

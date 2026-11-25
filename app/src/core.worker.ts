@@ -44,6 +44,8 @@ import type {
   SheetInfo,
   Surface,
   SymbolPlace,
+  CvpcbFootprintList,
+  CvpcbSymbols,
   UpdatePcbOptions,
   UpdatePcbResult,
   UpdateSchematicOptions,
@@ -145,6 +147,11 @@ interface KiCadCore {
   projectUpdateSchematicDefaults(): string;
   projectUpdateSchematic(sch: number, board: number, optsJson: string, dryRun: boolean): string;
   projectRelinkFootprints(board: number, sch: number, libRoot: string): string;
+  cvpcbSetFootprintInfo(json: string): string;
+  cvpcbSymbols(sch: number, libRoot: string, allowDuplicateSheetNames: boolean): string;
+  cvpcbFootprints(sch: number, requestJson: string): string;
+  cvpcbAssign(sch: number, requestJson: string): string;
+  cvpcbLibraryDir(sch: number, libRoot: string, nickname: string): string;
   footprintInfo(board: number, kiidOrRef: string): string;
   footprintLibId(board: number, kiid: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
@@ -247,6 +254,8 @@ const symlibDir = (lib: string) => `/symlib/${lib}.kicad_symdir`;
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
 const fplibs = new Map<string, number>();
 const FPLIB_ROOT = "/fplib";
+/** Footprints of the official libraries' info the core has (Assign Footprints), once loaded. */
+let fpInfoCount: number | null = null;
 const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
@@ -735,6 +744,30 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.project.v1.RelinkFootprints"() {
     const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), FPLIB_ROOT));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  async "kicadweb.cvpcb.v1.Load"({ url }) {
+    if (fpInfoCount !== null) return { count: fpInfoCount, cached: true };
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`footprint info: HTTP ${res.status}`);
+    const r = JSON.parse(need().cvpcbSetFootprintInfo(await res.text())) as { ok: boolean; error?: string; count?: number };
+    if (!r.ok) throw new Error(`footprint info: ${r.error}`);
+    fpInfoCount = r.count ?? 0;
+    return { count: fpInfoCount, cached: false };
+  },
+  "kicadweb.cvpcb.v1.Symbols"({ allowDuplicateSheetNames }) {
+    return JSON.parse(need().cvpcbSymbols(needSch(), FPLIB_ROOT, !!allowDuplicateSheetNames)) as CvpcbSymbols;
+  },
+  "kicadweb.cvpcb.v1.Footprints"(req) {
+    return JSON.parse(need().cvpcbFootprints(needSch(), JSON.stringify(req))) as CvpcbFootprintList;
+  },
+  "kicadweb.cvpcb.v1.Preview"({ lib, name, project }) {
+    // A project library is in the project's folder; an official one was fetched (fplib Ensure)
+    const dir = project ? need().cvpcbLibraryDir(needSch(), FPLIB_ROOT, lib) : libDir(lib);
+    return { preview: JSON.parse(need().footprintPreview(dir, name)) };
+  },
+  "kicadweb.cvpcb.v1.Assign"({ assignments }) {
+    const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.cvpcbAssign(s, JSON.stringify({ assignments })));
     return { ...r, ops: r.ops ?? [] };
   },
   "kicadweb.schsheet.v1.Pins"({ path }) {

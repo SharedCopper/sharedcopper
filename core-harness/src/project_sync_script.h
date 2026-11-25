@@ -14,6 +14,9 @@
  *   {"do": "updateSch", "by", "options"?, "dryRun"?}      ProjectUpdateSchematic
  *   {"do": "boardSet", "by", "ref", "values"}             a footprint's properties (EditSetProps)
  *   {"do": "boardDelete", "by", "ref"}                    a footprint deleted
+ *   {"do": "cvpcbSymbols", "by"}                          cvpcb.h CvpcbSymbols (nothing changes)
+ *   {"do": "cvpcbFootprints", "by", "index"?, "request"}  CvpcbFootprints for the index-th symbol
+ *   {"do": "assign", "by", "assignments": [{"ref" | "index", "fpid" | "first": request}]}   CvpcbAssign
  *   {"do": "undo", "by"}                                  the client's last group(s) inverted
  * ]}
  * Output: per step the report, the ops, the server's canonical ops, the copies' fingerprints and

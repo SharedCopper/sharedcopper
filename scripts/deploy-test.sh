@@ -67,6 +67,12 @@ for x in 'cross-origin-opener-policy: same-origin' 'cross-origin-embedder-policy
   grep -qi "^$x" <<<"$hdr" || die "missing header: $x"
 done
 note "core: $(grep -i '^content-length' <<<"$hdr") (brotli), COOP/COEP/CORP present"
+# Assign Footprints' footprint info, made when the image was built (server/scripts/fp-info.mjs)
+hdr=$(h -H "Accept-Encoding: br, gzip" "$base/fplib/fp-info.json")
+grep -qi '^content-encoding: br' <<<"$hdr" || die "fplib/fp-info.json not served brotli-compressed"
+fpinfo=$(curl -s "$base/fplib/fp-info.json" | python3 -c 'import json,sys; j=json.load(sys.stdin); print(len(j["footprints"]), sum(1 for r in j["footprints"] if r[4] > 0))')
+[ "${fpinfo%% *}" -gt 10000 ] || die "fplib/fp-info.json has ${fpinfo%% *} footprints"
+note "fp-info.json: $(grep -i '^content-length' <<<"$hdr") (brotli), footprints and those with numbered pads: $fpinfo"
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code -H "Host: evil.example" "$base/")" = 421 ] || die "Host guard did not refuse evil.example"
 [ "$(code -H "Host: $host" "$base/")" = 200 ] || die "allowed host refused"

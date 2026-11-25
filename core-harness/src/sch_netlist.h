@@ -11,6 +11,8 @@
 
 #include <string>
 
+#include <wx/string.h>
+
 class PROJECT;
 
 namespace KICADWEB
@@ -19,8 +21,10 @@ namespace KICADWEB
 /// NETLIST_EXPORTER_KICAD's netlist (GNL_ALL | GNL_OPT_KICAD), after ReadyToNetlist()'s checks:
 /// {"ok": true, "netlist": text} or {"ok": false, "error", "annotation": true} (not fully
 /// annotated), {"ok": false, "error", "duplicateSheetNames": n} (unless @a aAllowDuplicateSheetNames,
-/// the answer to KiCad's "Error: duplicate sheet names. Continue?").
-std::string SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames );
+/// the answer to KiCad's "Error: duplicate sheet names. Continue?"). @a aNotAnnotatedMessage replaces
+/// Update PCB's message when not annotated (CvPcb's: "Assigning footprints requires ...").
+std::string SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames,
+                              const wxString& aNotAnnotatedMessage = wxEmptyString );
 
 /// The Update Schematic from PCB dialog's options as eeschema starts them
 /// (EESCHEMA_SETTINGS::DIALOG_UPDATE_FROM_PCB): {"relink", "processFootprints", "processValues",
@@ -33,6 +37,10 @@ std::string SchUpdateFromPcbDefaults();
 /// "report": [{"severity", "text"}], "changes": n, "ops"}.
 std::string SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
                               bool aDryRun );
+
+/// eeschema's side of CvPcb's Apply (MAIL_ASSIGN_FOOTPRINTS): SCH_EDITOR_CONTROL::AssignFootprints()
+/// on CvPcb's netlist (NETLIST::FormatCvpcbNetlist()), one op group. {"ok", "ops", "changed"}.
+std::string SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist );
 
 /// The schematic's project (its folder holds the project's library tables).
 PROJECT* SchProject( int aSch );

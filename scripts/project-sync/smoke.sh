@@ -8,12 +8,14 @@
 # projects' own libraries come from their fp-lib-table.
 #
 #   scripts/project-sync/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
+# STEPS (another steps file), OUT (another output directory) and KICAD_WEB_FPINFO (the official
+# libraries' footprint info for Assign Footprints' steps, scripts/cvpcb/smoke.sh) may be set.
 # Output: build/project-sync/ (sync-<side>-<project>.json, .copyN.kicad_pcb / .sch.json, summary.txt)
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 
 SRC=$BUILD/src/kicad
-OUT=$BUILD/project-sync
+OUT=${OUT:-$BUILD/project-sync}
 NATIVE=$BUILD/native/core/extra/core-harness/core-harness
 WASM=$BUILD/wasm/kicad/extra/core-harness/core-harness.js
 STEPS=${STEPS:-$ROOT/scripts/project-sync/steps.json}
@@ -84,8 +86,8 @@ for pcb in "${projects[@]}"; do
     done
     KICAD_CONFIG_HOME=$(config_dir "$side-$name")
     case $side in
-      native) CMD=(in_image native env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$side" "$NATIVE") ;;
-      wasm)   CMD=(in_image emsdk env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$side" node "$WASM") ;;
+      native) CMD=(in_image native env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$side" "KICAD_WEB_FPINFO=${KICAD_WEB_FPINFO:-}" "$NATIVE") ;;
+      wasm)   CMD=(in_image emsdk env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$side" "KICAD_WEB_FPINFO=${KICAD_WEB_FPINFO:-}" node "$WASM") ;;
     esac
     if ! "${CMD[@]}" project sync "$STEPS" "$OUT/sync-$side-$name.json" "$LIBROOT" "${boards[@]}" >>"$OUT/log.txt" 2>&1; then
       log "sync: $side failed on $name (log.txt)"

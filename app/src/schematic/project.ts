@@ -21,6 +21,7 @@ import { AnnotatePanel } from "./annotate-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
+import { FootprintsPanel } from "./footprints-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
@@ -267,6 +268,11 @@ export async function openProject(opts: {
   };
   const updatePcb = new UpdatePcbPanel(updateDeps, panelHost("sch-update-pcb"));
   const updateSch = new UpdateSchematicPanel(updateDeps, panelHost("sch-update-sch"));
+  // eeschema's Assign Footprints (CvPcb)
+  const footprints = new FootprintsPanel(
+    { core: client, schematic: session, annotate: () => void annotatePanel.show(), onMessage: opts.status },
+    panelHost("sch-cvpcb"),
+  );
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -277,6 +283,7 @@ export async function openProject(opts: {
     erc: () => void ercPanel.toggle(),
     updatePcb: () => void updatePcb.toggle(),
     updateSch: () => void updateSch.toggle(),
+    assignFootprints: () => void footprints.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -295,6 +302,8 @@ export async function openProject(opts: {
     sheetsSeq = session.serverSeq;
     void client.request("kicadweb.sch.v1.Sheets", {}).then(({ sheets }) => pane.updateSheets(sheets));
     void sheetPins.refresh();
+    // (someone's edit may change a symbol's footprint, reference or value: CvPcb's list follows)
+    void footprints.refresh();
     // (an exclusion someone changed: the markers' state follows the document's exclusion set)
     void ercPanel.refresh();
   });
@@ -506,6 +515,8 @@ export async function openProject(opts: {
     /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB. */
     updatePcb,
     updateSch,
+    /** eeschema's Assign Footprints (CvPcb). */
+    footprints,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */

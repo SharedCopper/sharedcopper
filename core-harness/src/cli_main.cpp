@@ -33,6 +33,7 @@
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
 
+#include "cvpcb.h"
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
@@ -45,6 +46,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -52,6 +54,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <wx/string.h>
 
@@ -64,7 +67,8 @@ static int usage()
                      "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
                      "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
                      "sch edit SCRIPT OUT A S B | "
-                     "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb\n" );
+                     "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb | "
+                     "fplib info LIBROOT OUT.json VERSION\n" );
     return 2;
 }
 
@@ -267,6 +271,21 @@ int main( int argc, char** argv )
             }
         }
 
+        // Assign Footprints' list of the official libraries (fp-info.json, `fplib info`)
+        if( const char* info = getenv( "KICAD_WEB_FPINFO" ); info && *info )
+        {
+            std::ifstream      fin( info, std::ios::binary );
+            std::ostringstream text;
+            text << fin.rdbuf();
+            nlohmann::json r = nlohmann::json::parse( KICADWEB::CvpcbSetFootprintInfo( text.str() ) );
+
+            if( !r.value( "ok", false ) )
+            {
+                fprintf( stderr, "footprint info %s: %s\n", info, r.value( "error", "" ).c_str() );
+                return 1;
+            }
+        }
+
         std::ifstream      in( argv[3], std::ios::binary );
         std::ostringstream script;
         script << in.rdbuf();
@@ -284,6 +303,41 @@ int main( int argc, char** argv )
             KICADWEB::UpgradeSave( boards[i], wxString::FromUTF8( base + ".kicad_pcb" ), &err, true );
             std::ofstream( base + ".sch.json", std::ios::binary ) << KICADWEB::SchCollabSave( schs[i] );
         }
+    }
+    else if( cmd == "fplib" && argc == 6 && !strcmp( argv[2], "info" ) )
+    {
+        // fplib info <root of .pretty folders> <out.json> <version>: FOOTPRINT_INFO_IMPL::load()'s
+        // fields of every footprint (what Assign Footprints filters), libraries in name order
+        namespace fs = std::filesystem;
+        std::vector<std::string> libs;
+
+        for( const fs::directory_entry& e : fs::directory_iterator( argv[3] ) )
+        {
+            if( e.is_directory() && e.path().extension() == ".pretty" )
+                libs.push_back( e.path().stem().string() );
+        }
+
+        std::sort( libs.begin(), libs.end() );
+        nlohmann::json rows = nlohmann::json::array();
+
+        for( const std::string& lib : libs )
+        {
+            nlohmann::json r = nlohmann::json::parse(
+                    KICADWEB::FootprintInfoRows( ( fs::path( argv[3] ) / ( lib + ".pretty" ) ).string() ) );
+
+            if( !r.value( "ok", false ) )
+            {
+                fprintf( stderr, "%s: %s\n", lib.c_str(), r.value( "error", "" ).c_str() );
+                return 1;
+            }
+
+            for( nlohmann::json& fp : r["footprints"] )
+                rows.push_back( { lib, fp[0], fp[1], fp[2], fp[3] } );
+        }
+
+        std::ofstream( argv[4], std::ios::binary )
+                << nlohmann::json{ { "version", argv[5] }, { "footprints", rows } }.dump();
+        result = nlohmann::json{ { "ok", true }, { "libraries", libs.size() }, { "footprints", rows.size() } }.dump();
     }
     else if( cmd == "sch" && argc >= 4 )
     {

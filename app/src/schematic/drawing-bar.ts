@@ -106,6 +106,8 @@ const EDIT_ICONS: Record<string, string> = {
   // eeschema's update_pcb_from_sch and update_sch_from_pcb: a board and an arrow between the two
   updatePcb: `<rect x="7.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M9.5 8h3M9.5 11h3"/><path d="M1.5 4.5h5M5 3l1.5 1.5L5 6"/>`,
   updateSch: `<rect x="1.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M3.5 8h3M3.5 11h3"/><path d="M14.5 4.5h-5M11 3 9.5 4.5 11 6"/>`,
+  // eeschema's icon_cvpcb: a footprint (body and pads)
+  assignFootprints: `<rect x="4.5" y="3.5" width="7" height="9" rx="0.5"/><path d="M2 5.5h2.5M2 8h2.5M2 10.5h2.5M11.5 5.5H14M11.5 8H14M11.5 10.5H14"/>`,
 };
 
 export interface EditActions {
@@ -118,6 +120,7 @@ export interface EditActions {
   erc(): void;
   updatePcb(): void;
   updateSch(): void;
+  assignFootprints(): void;
 }
 
 /**
@@ -143,6 +146,7 @@ export class EditBar {
       ["erc", "Electrical Rules Checker", ""],
       ["updatePcb", "Update PCB from Schematic", "F8"],
       ["updateSch", "Update Schematic from PCB", ""],
+      ["assignFootprints", "Assign Footprints", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

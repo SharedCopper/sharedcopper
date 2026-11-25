@@ -17,7 +17,8 @@
 //   FONTS_DIR / --fonts                        the pinned font set
 //   APP_DIR / --app                            the built web app (app/dist)
 //   FPLIB_DIR / --fplib                        KiCad's footprint libraries, bundled (scripts/fplib/),
-//                                              served at /fplib/ (index.json, libs/<Library>.json)
+//                                              served at /fplib/ (index.json, libs/<Library>.json,
+//                                              fp-info.json: server/scripts/fp-info.mjs)
 //   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)

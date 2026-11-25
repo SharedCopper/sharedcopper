@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 09:44:50 -0800
+Subject: [PATCH] cvpcb: set up the footprint list filter without the list box
+
+FOOTPRINTS_LISTBOX::SetFootprints() turned CvPcb's filter options (the
+symbol's footprint filters, its pin count, the selected library, the
+search text) into FOOTPRINT_FILTER criteria inside the list box. Move
+that into SetUpCvpcbFootprintFilter() (cvpcb/cvpcb_filter.cpp, no UI),
+with the filter flags beside it, so a host without the CvPcb frame can
+filter the footprint list the same way. The web core builds it in.
+---
+ cvpcb/CMakeLists.txt         |  1 +
+ cvpcb/cvpcb_filter.cpp       | 48 ++++++++++++++++++++++++++++++++
+ cvpcb/cvpcb_filter.h         | 53 ++++++++++++++++++++++++++++++++++++
+ cvpcb/footprints_listbox.cpp | 20 ++------------
+ cvpcb/listboxes.h            |  9 +++---
+ pcbnew/CMakeLists.txt        |  2 ++
+ 6 files changed, 111 insertions(+), 22 deletions(-)
+ create mode 100644 cvpcb/cvpcb_filter.cpp
+ create mode 100644 cvpcb/cvpcb_filter.h
+
+diff --git a/cvpcb/CMakeLists.txt b/cvpcb/CMakeLists.txt
+index f7b714ecfed23f699cd44281a508ba6825599ed4..9e29d1c47ad814b461ac1a5565abfbebb0fa5221 100644
+--- a/cvpcb/CMakeLists.txt
++++ b/cvpcb/CMakeLists.txt
+@@ -29,6 +29,7 @@ set( CVPCB_SRCS
+     ${CMAKE_SOURCE_DIR}/pcbnew/board_stackup_manager/stackup_predefined_prms.cpp
+     ${CMAKE_SOURCE_DIR}/pcbnew/footprint_info_impl.cpp
+     auto_associate.cpp
++    cvpcb_filter.cpp
+     symbols_listbox.cpp
+     display_footprints_frame.cpp
+     footprints_listbox.cpp
+diff --git a/cvpcb/cvpcb_filter.cpp b/cvpcb/cvpcb_filter.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f998354d139070ca37726b3483dfb881be64e379
+--- /dev/null
++++ b/cvpcb/cvpcb_filter.cpp
+@@ -0,0 +1,48 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "cvpcb_filter.h"
++
++#include <footprint_filter.h>
++#include <netlist_reader/pcb_netlist.h>
++#include <wx/log.h>
++
++
++void SetUpCvpcbFootprintFilter( FOOTPRINT_FILTER& aFilter, const wxString& aLibName,
++                                COMPONENT* aComponent, const wxString& aFootPrintFilterPattern,
++                                int aFilterType )
++{
++    if( aFilterType & CVPCB_FILTERING_BY_COMPONENT_FP_FILTERS && aComponent )
++        aFilter.FilterByFootprintFilters( aComponent->GetFootprintFilters() );
++
++    if( aFilterType & CVPCB_FILTERING_BY_PIN_COUNT && aComponent )
++    {
++        int pc = aComponent->GetPinCount();
++        wxLogTrace( "CVPCB_PINCOUNT",
++                    wxT( "FOOTPRINTS_LISTBOX::SetFootprints: ref='%s' pinCount filter=%d" ),
++                    aComponent->GetReference(), pc );
++        aFilter.FilterByPinCount( pc );
++    }
++
++    if( aFilterType & CVPCB_FILTERING_BY_LIBRARY )
++        aFilter.FilterByLibrary( aLibName );
++
++    if( !aFootPrintFilterPattern.IsEmpty() )
++        aFilter.FilterByTextPattern( aFootPrintFilterPattern );
++}
+diff --git a/cvpcb/cvpcb_filter.h b/cvpcb/cvpcb_filter.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5585885275e0035abd5ce00282f2c370930bd86b
+--- /dev/null
++++ b/cvpcb/cvpcb_filter.h
+@@ -0,0 +1,53 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef CVPCB_FILTER_H
++#define CVPCB_FILTER_H
++
++#include <wx/string.h>
++
++class COMPONENT;
++class FOOTPRINT_FILTER;
++
++/**
++ * CvPcb's footprint list filter criteria. The filter type is a bitwise OR of these flags,
++ * and only footprints matching all selected filter types are shown.
++ */
++enum CVPCB_FP_FILTER_T : int
++{
++    CVPCB_UNFILTERED_FP_LIST                = 0,
++    CVPCB_FILTERING_BY_COMPONENT_FP_FILTERS = 0x0001,
++    CVPCB_FILTERING_BY_PIN_COUNT            = 0x0002,
++    CVPCB_FILTERING_BY_LIBRARY              = 0x0004
++};
++
++/**
++ * Set up \a aFilter the way CvPcb's footprint list filters for a symbol, without the list box.
++ *
++ * @param aFilter is the filter to set up (its list already set).
++ * @param aLibName is the name of the selected library.  Can be wxEmptyString.
++ * @param aComponent is the #COMPONENT used by the filtering criteria.  Can be NULL.
++ * @param aFootPrintFilterPattern is the filter used to filter list by names.
++ * @param aFilterType is a combination of #CVPCB_FP_FILTER_T flags.
++ */
++void SetUpCvpcbFootprintFilter( FOOTPRINT_FILTER& aFilter, const wxString& aLibName,
++                                COMPONENT* aComponent, const wxString& aFootPrintFilterPattern,
++                                int aFilterType );
++
++#endif // CVPCB_FILTER_H
+diff --git a/cvpcb/footprints_listbox.cpp b/cvpcb/footprints_listbox.cpp
+index 90b847b5127709bf0a642066fcdb34843d4ea302..b0ae65b5487f69287acc940027cc518fc275e37b 100644
+--- a/cvpcb/footprints_listbox.cpp
++++ b/cvpcb/footprints_listbox.cpp
+@@ -24,6 +24,7 @@
+ #include <wx/log.h>
+ #include <wx/wupdlock.h>
+ 
++#include <cvpcb_filter.h>
+ #include <cvpcb_id.h>
+ #include <cvpcb_mainframe.h>
+ #include <tools/cvpcb_actions.h>
+@@ -123,24 +124,7 @@ void FOOTPRINTS_LISTBOX::SetFootprints( FOOTPRINT_LIST& aList, const wxString& a
+     wxString        oldSelection;
+ 
+     FOOTPRINT_FILTER filter( aList );
+-
+-    if( aFilterType & FILTERING_BY_COMPONENT_FP_FILTERS && aComponent )
+-        filter.FilterByFootprintFilters( aComponent->GetFootprintFilters() );
+-
+-    if( aFilterType & FILTERING_BY_PIN_COUNT && aComponent )
+-    {
+-        int pc = aComponent->GetPinCount();
+-        wxLogTrace( "CVPCB_PINCOUNT",
+-                    wxT( "FOOTPRINTS_LISTBOX::SetFootprints: ref='%s' pinCount filter=%d" ),
+-                    aComponent->GetReference(), pc );
+-        filter.FilterByPinCount( pc );
+-    }
+-
+-    if( aFilterType & FILTERING_BY_LIBRARY )
+-        filter.FilterByLibrary( aLibName );
+-
+-    if( !aFootPrintFilterPattern.IsEmpty() )
+-        filter.FilterByTextPattern( aFootPrintFilterPattern );
++    SetUpCvpcbFootprintFilter( filter, aLibName, aComponent, aFootPrintFilterPattern, aFilterType );
+ 
+     if( GetSelection() >= 0 && GetSelection() < (int)m_footprintList.GetCount() )
+         oldSelection = m_footprintList[ GetSelection() ];
+diff --git a/cvpcb/listboxes.h b/cvpcb/listboxes.h
+index 7c3b1d1ae4e4e2a4b0b0726e25de4d5ba9dd0143..3602573d1ccaf8ebf82def1fe9bd5cb7055fe7eb 100644
+--- a/cvpcb/listboxes.h
++++ b/cvpcb/listboxes.h
+@@ -21,6 +21,7 @@
+ #define LISTBOXES_H
+ 
+ #include <wx/listctrl.h>
++#include <cvpcb_filter.h>
+ #include <footprint_filter.h>
+ #include <memory>
+ 
+@@ -93,10 +94,10 @@ public:
+      */
+     enum FP_FILTER_T: int
+     {
+-        UNFILTERED_FP_LIST                = 0,
+-        FILTERING_BY_COMPONENT_FP_FILTERS = 0x0001,
+-        FILTERING_BY_PIN_COUNT            = 0x0002,
+-        FILTERING_BY_LIBRARY              = 0x0004
++        UNFILTERED_FP_LIST                = CVPCB_UNFILTERED_FP_LIST,
++        FILTERING_BY_COMPONENT_FP_FILTERS = CVPCB_FILTERING_BY_COMPONENT_FP_FILTERS,
++        FILTERING_BY_PIN_COUNT            = CVPCB_FILTERING_BY_PIN_COUNT,
++        FILTERING_BY_LIBRARY              = CVPCB_FILTERING_BY_LIBRARY
+     };
+ 
+     FOOTPRINTS_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id );
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 0f57f01072ce19a4c0ec3d67062005b428f56ef7..e6283ce750d127cf936549d3a4c20c51da258344 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -787,6 +787,8 @@ if( KICAD_WEB_CORE )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
+     # Update PCB from Schematic spreads the new footprints with the autorouter's spreader (no UI)
+     list( APPEND PCBNEW_SRCS autorouter/spread_footprints.cpp )
++    # Assign Footprints (CvPcb's model) filters the footprint list as CvPcb's list box does
++    list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_filter.cpp )
+ 
+     # Model-matrix math the ODB++ exporter shares with the 3D viewer (which is not built).
+     list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/3d-viewer/3d_math.cpp )

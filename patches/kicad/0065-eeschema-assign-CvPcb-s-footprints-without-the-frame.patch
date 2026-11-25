@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 09:45:15 -0800
+Subject: [PATCH] eeschema: assign CvPcb's footprints without the frame
+
+SCH_EDITOR_CONTROL::AssignFootprints() (MAIL_ASSIGN_FOOTPRINTS) read
+CvPcb's assignments into a commit of the frame's and pushed it. Split the
+schematic change into a static AssignFootprints( SCHEMATIC&, SCH_COMMIT&,
+payload ) that stages into the caller's commit, so a host without the
+frame can apply CvPcb's assignments as one commit.
+---
+ eeschema/tools/assign_footprints.cpp | 24 ++++++++++++++++--------
+ eeschema/tools/sch_editor_control.h  | 12 ++++++++++++
+ 2 files changed, 28 insertions(+), 8 deletions(-)
+
+diff --git a/eeschema/tools/assign_footprints.cpp b/eeschema/tools/assign_footprints.cpp
+index 7d5c090de0f9d95c4a3c6443c236c05d9c3f2ef4..4b660a7eb913c1b9bf19f435b5da71bb184017e6 100644
+--- a/eeschema/tools/assign_footprints.cpp
++++ b/eeschema/tools/assign_footprints.cpp
+@@ -40,13 +40,25 @@
+ 
+ 
+ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfReferences )
++{
++    SCH_COMMIT commit( m_frame );
++
++    if( AssignFootprints( m_frame->Schematic(), commit, aChangedSetOfReferences ) )
++    {
++        m_frame->SyncView();
++        commit.Push( wxS( "Assign Footprints" ) );
++    }
++}
++
++
++bool SCH_EDITOR_CONTROL::AssignFootprints( SCHEMATIC& aSchematic, SCH_COMMIT& aCommit,
++                                           const std::string& aChangedSetOfReferences )
+ {
+     // Build a flat list of symbols in schematic:
+     SCH_REFERENCE_LIST refs;
+-    SCH_COMMIT         commit( m_frame );
+     bool               isChanged = false;
+ 
+-    m_frame->Schematic().Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER );
++    aSchematic.Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER );
+ 
+     DSNLEXER lexer( aChangedSetOfReferences, From_UTF8( __func__ ) );
+     PTREE    doc;
+@@ -96,7 +108,7 @@ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfRefer
+                         isChanged = true;
+                         SCH_SCREEN* screen = refs[ii].GetSheetPath().LastScreen();
+ 
+-                        commit.Modify( symbol, screen, RECURSE_MODE::NO_RECURSE );
++                        aCommit.Modify( symbol, screen, RECURSE_MODE::NO_RECURSE );
+                         footprintField->SetText( footprint );
+                     }
+                 }
+@@ -109,11 +121,7 @@ void SCH_EDITOR_CONTROL::AssignFootprints( const std::string& aChangedSetOfRefer
+         THROW_IO_ERROR( ex.what() );
+     }
+ 
+-    if( isChanged )
+-    {
+-        m_frame->SyncView();
+-        commit.Push( wxS( "Assign Footprints" ) );
+-    }
++    return isChanged;
+ }
+ 
+ 
+diff --git a/eeschema/tools/sch_editor_control.h b/eeschema/tools/sch_editor_control.h
+index 669f94618d41b50c8e8fbd21133f6f2dce5ef492..caeac5ff626393ee28817f30a6fdbf6e918a9c44 100644
+--- a/eeschema/tools/sch_editor_control.h
++++ b/eeschema/tools/sch_editor_control.h
+@@ -29,6 +29,8 @@
+ class SCH_EDIT_FRAME;
+ class SCH_SCREEN;
+ class LIB_SYMBOL;
++class SCHEMATIC;
++class SCH_COMMIT;
+ 
+ /**
+  * Handle actions specific to the schematic editor.
+@@ -183,6 +185,16 @@ public:
+ 
+     void AssignFootprints( const std::string& aChangedSetOfReferences );
+ 
++    /**
++     * What AssignFootprints() does to the schematic, without the frame: CvPcb's footprint
++     * assignments (MAIL_ASSIGN_FOOTPRINTS's payload) staged into  aCommit.
++     *
++     * @return true if any footprint field changed.
++     * @throw IO_ERROR if the payload cannot be read.
++     */
++    static bool AssignFootprints( SCHEMATIC& aSchematic, SCH_COMMIT& aCommit,
++                                  const std::string& aChangedSetOfReferences );
++
+     /**
+      * Find a symbol in the schematic and an item in this symbol and select it.
+      *

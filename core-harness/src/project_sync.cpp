@@ -5,6 +5,7 @@
  */
 
 #include "project_sync.h"
+#include "project_libs.h"
 #include "capture.h"
 #include "footprints.h"
 #include "harness.h"
@@ -17,6 +18,7 @@
 #include <board_commit.h>
 #include <component_classes/component_class_manager.h>
 #include <footprint.h>
+#include <env_vars.h>
 #include <libraries/library_manager.h>
 #include <libraries/library_table.h>
 #include <netlist_reader/board_netlist_updater.h>
@@ -57,95 +59,6 @@ json updatePcbDefaults()
     return { { "relink", false },         { "deleteExtraFootprints", false }, { "replaceFootprints", true },
              { "transferGroups", false }, { "overrideLocks", false },         { "updateFields", true },
              { "removeExtraFields", false } };
-}
-
-
-/// Where library footprints come from: the project's footprint library table first (as KiCad's
-/// project table hides a global library of the same name), then the official libraries' root.
-class LIBRARY_SOURCE
-{
-public:
-    LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot ) :
-            m_project( aProject ),
-            m_libRoot( aLibRoot )
-    {
-        if( !aProject )
-            return;
-
-        wxFileName path( aProject->GetProjectPath(), wxS( "fp-lib-table" ) );
-
-        if( !path.FileExists() )
-            return;
-
-        LIBRARY_TABLE table( path, LIBRARY_TABLE_SCOPE::PROJECT );
-
-        for( const LIBRARY_TABLE_ROW& row : table.Rows() )
-        {
-            if( !row.Disabled() )
-                m_project_rows[row.Nickname()] = utf8( LIBRARY_MANAGER::ExpandURI( row.URI(), *aProject ) );
-        }
-    }
-
-    bool InProject( const wxString& aNickname ) const { return m_project_rows.count( aNickname ) > 0; }
-
-    std::string Dir( const wxString& aNickname ) const
-    {
-        auto it = m_project_rows.find( aNickname );
-        return it != m_project_rows.end() ? it->second : m_libRoot + "/" + utf8( aNickname ) + ".pretty";
-    }
-
-    bool Available( const wxString& aNickname ) const { return wxFileName::DirExists( wxString::FromUTF8( Dir( aNickname ) ) ); }
-
-    /// A library footprint as LoadFootprintFromProject() gives it: new UUIDs, the library's
-    /// nickname, no nets, made ready for @a aBoard. nullptr if there is none.
-    FOOTPRINT* Load( BOARD* aBoard, const LIB_ID& aId ) const
-    {
-        if( aId.GetLibNickname().empty() || aId.GetLibItemName().empty() )
-            return nullptr;
-
-        std::string                why;
-        std::unique_ptr<FOOTPRINT> fp = KICADWEB::LoadLibraryFootprint( Dir( aId.GetLibNickname() ),
-                                                                         utf8( aId.GetLibItemName() ), &why );
-
-        if( !fp )
-            return nullptr;
-
-        LIB_ID id = fp->GetFPID();
-        id.SetLibNickname( aId.GetLibNickname() );
-        fp->SetFPID( id );
-        fp->SetParent( nullptr );
-        fp->SetParentGroup( nullptr );
-        PrepareLibraryFootprint( aBoard, fp.get() );
-        return fp.release();
-    }
-
-private:
-    PROJECT*                          m_project;
-    std::string                       m_libRoot;
-    std::map<wxString, std::string>   m_project_rows;
-};
-
-
-/// The schematic's netlist as pcbnew reads it (FetchNetlistFromSchematic()), or the error reply.
-std::optional<json> readNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist )
-{
-    json nl = json::parse( KICADWEB::SchNetlistForPcb( aSch, aAllowDuplicateSheetNames ) );
-
-    if( !nl.value( "ok", false ) )
-        return nl;
-
-    try
-    {
-        KICAD_NETLIST_READER reader( new STRING_LINE_READER( nl["netlist"].get<std::string>(), _( "Eeschema netlist" ) ),
-                                     &aNetlist );
-        reader.LoadNetlist();
-    }
-    catch( const IO_ERROR& e )
-    {
-        return errorReply( "the schematic's netlist could not be read: " + utf8( e.What() ) );
-    }
-
-    return std::nullopt;
 }
 
 
@@ -226,10 +139,10 @@ std::string KICADWEB::ProjectFootprintLibs( int aSch, const std::string& aLibRoo
 {
     NETLIST netlist;
 
-    if( std::optional<json> err = readNetlist( aSch, true, netlist ) )
+    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, true, netlist ) )
         return err->dump();
 
-    LIBRARY_SOURCE     source( SchProject( aSch ), aLibRoot );
+    KICADWEB::LIBRARY_SOURCE     source( SchProject( aSch ), aLibRoot );
     std::set<wxString> nicknames;
 
     for( unsigned i = 0; i < netlist.GetCount(); i++ )
@@ -269,7 +182,7 @@ std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string&
     // BOARD_EDITOR_CONTROL::UpdatePCBFromSchematic(): the schematic's netlist, then the dialog
     NETLIST netlist;
 
-    if( std::optional<json> err = readNetlist( aSch, o.value( "allowDuplicateSheetNames", false ), netlist ) )
+    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, o.value( "allowDuplicateSheetNames", false ), netlist ) )
         return err->dump();
 
     // DIALOG_UPDATE_PCB: sorted by reference; DIALOG_UPDATE_PCB::PerformUpdate()'s settings
@@ -280,7 +193,7 @@ std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string&
     netlist.SetFindByTimeStamp( !relink );
     netlist.SetReplaceFootprints( replace );
 
-    LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
+    KICADWEB::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
     REPORT_COLLECTOR reporter;
     int              errors = 0, warnings = 0, newFootprints = 0;
     json             added = json::array();
@@ -360,10 +273,10 @@ std::string KICADWEB::ProjectRelinkFootprints( int aBoard, int aSch, const std::
     // nothing replaced or deleted, then OnNetlistChanged()
     NETLIST netlist;
 
-    if( std::optional<json> err = readNetlist( aSch, true, netlist ) )
+    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, true, netlist ) )
         return err->dump();
 
-    LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
+    KICADWEB::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
     REPORT_COLLECTOR reporter;
 
     json ops = runUpdater( aBoard, false,
@@ -381,4 +294,102 @@ std::string KICADWEB::ProjectRelinkFootprints( int aBoard, int aSch, const std::
                            } );
 
     return json( { { "ok", true }, { "report", reporter.Json() }, { "ops", ops } } ).dump();
+}
+
+
+std::optional<json> KICADWEB::ReadSchematicNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist,
+                                                    const wxString& aNotAnnotatedMessage )
+{
+    json nl = json::parse( KICADWEB::SchNetlistForPcb( aSch, aAllowDuplicateSheetNames, aNotAnnotatedMessage ) );
+
+    if( !nl.value( "ok", false ) )
+        return nl;
+
+    try
+    {
+        KICAD_NETLIST_READER reader( new STRING_LINE_READER( nl["netlist"].get<std::string>(), _( "Eeschema netlist" ) ),
+                                     &aNetlist );
+        reader.LoadNetlist();
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorReply( "the schematic's netlist could not be read: " + utf8( e.What() ) );
+    }
+
+    return std::nullopt;
+}
+
+
+KICADWEB::LIBRARY_SOURCE::LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot ) :
+        m_libRoot( aLibRoot )
+{
+    if( !aProject )
+        return;
+
+    wxFileName path( aProject->GetProjectPath(), wxS( "fp-lib-table" ) );
+
+    if( !path.FileExists() )
+        return;
+
+    LIBRARY_TABLE table( path, LIBRARY_TABLE_SCOPE::PROJECT );
+
+    // The official libraries live at the root here, as at KICAD10_FOOTPRINT_DIR on the desktop: a
+    // project row naming one of them through that variable is that official library
+    const wxString officialVar = wxS( "${" ) + ENV_VAR::GetVersionedEnvVarName( wxS( "FOOTPRINT_DIR" ) ) + wxS( "}" );
+
+    for( const LIBRARY_TABLE_ROW& row : table.Rows() )
+    {
+        if( row.Disabled() )
+            continue;
+
+        wxString uri = row.URI();
+
+        if( uri.StartsWith( officialVar ) )
+        {
+            wxString rest = uri.Mid( officialVar.length() );
+
+            if( rest == wxS( "/" ) + row.Nickname() + wxS( ".pretty" ) )
+                continue; // the official library of that name
+
+            uri = wxString::FromUTF8( m_libRoot ) + rest;
+        }
+
+        m_project_rows[row.Nickname()] = utf8( LIBRARY_MANAGER::ExpandURI( uri, *aProject ) );
+        m_project_uris[row.Nickname()] = utf8( row.URI() );
+    }
+}
+
+
+std::string KICADWEB::LIBRARY_SOURCE::Dir( const wxString& aNickname ) const
+{
+    auto it = m_project_rows.find( aNickname );
+    return it != m_project_rows.end() ? it->second : m_libRoot + "/" + utf8( aNickname ) + ".pretty";
+}
+
+
+bool KICADWEB::LIBRARY_SOURCE::Available( const wxString& aNickname ) const
+{
+    return wxFileName::DirExists( wxString::FromUTF8( Dir( aNickname ) ) );
+}
+
+
+FOOTPRINT* KICADWEB::LIBRARY_SOURCE::Load( BOARD* aBoard, const LIB_ID& aId ) const
+{
+    if( aId.GetLibNickname().empty() || aId.GetLibItemName().empty() )
+        return nullptr;
+
+    std::string                why;
+    std::unique_ptr<FOOTPRINT> fp = KICADWEB::LoadLibraryFootprint( Dir( aId.GetLibNickname() ),
+                                                                     utf8( aId.GetLibItemName() ), &why );
+
+    if( !fp )
+        return nullptr;
+
+    LIB_ID id = fp->GetFPID();
+    id.SetLibNickname( aId.GetLibNickname() );
+    fp->SetFPID( id );
+    fp->SetParent( nullptr );
+    fp->SetParentGroup( nullptr );
+    PrepareLibraryFootprint( aBoard, fp.get() );
+    return fp.release();
 }

@@ -105,6 +105,7 @@ add_dependencies( core_harness_sch eeschema_kiface_objects )
 add_library( core_harness_common STATIC
     src/basics.cpp
     src/collab.cpp
+    src/cvpcb.cpp
     src/decoupling.cpp
     src/footprints.cpp
     src/harness.cpp

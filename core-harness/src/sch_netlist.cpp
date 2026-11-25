@@ -19,6 +19,7 @@
 #include <sch_reference_list.h>
 #include <sch_sheet_path.h>
 #include <schematic.h>
+#include <tools/sch_editor_control.h>
 
 #include <nlohmann/json.hpp>
 
@@ -53,7 +54,8 @@ json backAnnotateDefaults()
 } // namespace
 
 
-std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames )
+std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames,
+                                         const wxString& aNotAnnotatedMessage )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -70,7 +72,9 @@ std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames
                                  {
                                  } ) )
     {
-        json j = errorReply( utf8( _( "Updating PCB requires a fully annotated schematic." ) ) );
+        json j = errorReply( utf8( aNotAnnotatedMessage.IsEmpty()
+                                           ? _( "Updating PCB requires a fully annotated schematic." )
+                                           : aNotAnnotatedMessage ) );
         j["annotation"] = true;
         return j.dump();
     }
@@ -163,6 +167,38 @@ std::string KICADWEB::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist
         j["error"] = "nothing to update";
 
     return j.dump();
+}
+
+
+std::string KICADWEB::SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+    bool                        changed = false;
+
+    try
+    {
+        changed = SCH_EDITOR_CONTROL::AssignFootprints( *sch, *commit, aCvpcbNetlist );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorReply( utf8( e.What() ) ).dump();
+    }
+
+    json ops = json::array();
+
+    if( changed && !commit->Empty() )
+    {
+        // (SCH_EDITOR_CONTROL::AssignFootprints() then syncs the frame's view: the viewers refresh)
+        ops = SchPushCaptured( aSch, *commit, wxS( "Assign Footprints" ) );
+        SchViewerRefresh( aSch );
+    }
+
+    return json( { { "ok", true }, { "ops", ops }, { "changed", changed } } ).dump();
 }
 
 

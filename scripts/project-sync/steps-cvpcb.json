@@ -1,0 +1,26 @@
+{
+  "steps": [
+    { "do": "cvpcbSymbols", "by": "a" },
+    { "do": "cvpcbFootprints", "by": "a", "index": 0, "request": { "filters": { "fpFilters": false, "pinCount": false, "library": false }, "limit": 20 } },
+    { "do": "cvpcbFootprints", "by": "a", "index": 0, "request": { "filters": { "fpFilters": true, "pinCount": false, "library": false } } },
+    { "do": "cvpcbFootprints", "by": "a", "index": 0, "request": { "filters": { "fpFilters": true, "pinCount": true, "library": false } } },
+    { "do": "cvpcbFootprints", "by": "b", "index": 1, "request": { "filters": { "fpFilters": false, "pinCount": true, "library": false }, "limit": 50 } },
+    { "do": "cvpcbFootprints", "by": "b", "index": 2, "request": { "filters": { "fpFilters": false, "pinCount": false, "library": true }, "library": "Resistor_SMD", "pattern": "0603 handsolder" } },
+    { "do": "cvpcbFootprints", "by": "b", "request": { "filters": { "fpFilters": true, "pinCount": true, "library": false }, "pattern": "sot-23" } },
+    { "do": "assign", "by": "b", "assignments": [
+      { "index": 0, "first": [ { "filters": { "fpFilters": true, "pinCount": true } }, { "filters": { "fpFilters": true } }, { "filters": { "pinCount": true } } ] },
+      { "index": 1, "fpid": "Resistor_SMD:R_0603_1608Metric" }
+    ] },
+    { "do": "cvpcbSymbols", "by": "a" },
+    { "do": "undo", "by": "b" },
+    { "do": "assign", "by": "a", "assignments": [ { "index": 2, "fpid": "" } ] },
+    { "do": "assign", "by": "a", "assignments": [
+      { "index": 1, "fpid": "Resistor_SMD:R_0805_2012Metric" },
+      { "index": 2, "fpid": "Resistor_SMD:R_0603_1608Metric" },
+      { "index": 3, "first": [ { "filters": { "fpFilters": true, "pinCount": true } }, { "filters": { "pinCount": true } } ] }
+    ] },
+    { "do": "updatePcb", "by": "b", "dryRun": true },
+    { "do": "updatePcb", "by": "b" },
+    { "do": "cvpcbSymbols", "by": "b" }
+  ]
+}

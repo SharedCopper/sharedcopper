@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// eeschema's Assign Footprints (CvPcb) as a panel in the project page's dock, on CvPcb's own model in
+// the core (core-harness/src/cvpcb.h): the symbol list as CvPcb shows it (reference, value, footprint;
+// a warning when the footprint is not in any library), the footprint list filtered by CvPcb's own
+// filter (the symbol's footprint filters, its pin count, the selected library, the search text), the
+// footprint viewer, and the assignments: picked here first (CvPcb's list), then applied to the
+// schematic together as one edit, as CvPcb's Apply does (one undo step for everyone).
+//
+// The footprint list is the official libraries' (their footprint info, fp-info.json, made with KiCad's
+// own reader when the server image is built) plus the project's own libraries (its fp-lib-table).
+
+import type { CoreClient } from "../client";
+import { Switch } from "../collab/controls";
+import { drawPreview, FootprintLibrary } from "../collab/footprints";
+import type { CollabSession } from "../collab/session";
+import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview } from "../protocol";
+
+/** Rows the footprint list shows at once (CvPcb's list is virtual; this one grows on request). */
+const PAGE = 300;
+const FILTERS_KEY = "sharedcopper.cvpcb.filters";
+
+function readFilters(): CvpcbFilters {
+  // CvPcb keeps its filter toggles in its settings (filter_footprint; none at first)
+  try {
+    const v = JSON.parse(localStorage.getItem(FILTERS_KEY) ?? "null") as Partial<CvpcbFilters> | null;
+    if (v) return { fpFilters: !!v.fpFilters, pinCount: !!v.pinCount, library: !!v.library };
+  } catch {
+    // no storage: the defaults
+  }
+  return { fpFilters: false, pinCount: false, library: false };
+}
+
+function saveFilters(f: CvpcbFilters) {
+  try {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify(f));
+  } catch {
+    // no storage: kept for this page only
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) {
+  const e = document.createElement(tag);
+  e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** A single-choice list (ARIA listbox) with arrow keys, as the dock's other lists. */
+class ListBox<T> {
+  readonly el: HTMLDivElement;
+  private items: T[] = [];
+  active = -1;
+
+  constructor(
+    id: string,
+    label: string,
+    private readonly render: (item: T, row: HTMLDivElement) => void,
+    private readonly onSelect: (item: T, index: number) => void,
+    private readonly onActivate?: (item: T) => void,
+  ) {
+    this.el = el("div", "cv-list");
+    this.el.id = id;
+    this.el.setAttribute("role", "listbox");
+    this.el.setAttribute("aria-label", label);
+    this.el.tabIndex = 0;
+    this.el.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : e.key === "PageDown" ? 10 : e.key === "PageUp" ? -10 : 0;
+      if (step && this.items.length) {
+        e.preventDefault();
+        this.select(Math.max(0, Math.min(this.items.length - 1, (this.active < 0 ? -1 : this.active) + step)));
+      } else if ((e.key === "Home" || e.key === "End") && this.items.length) {
+        e.preventDefault();
+        this.select(e.key === "Home" ? 0 : this.items.length - 1);
+      } else if (e.key === "Enter" && this.active >= 0 && this.onActivate) {
+        e.preventDefault();
+        this.onActivate(this.items[this.active]);
+      }
+    });
+  }
+
+  get selected(): T | undefined {
+    return this.items[this.active];
+  }
+
+  set(items: T[], keep?: (item: T) => boolean) {
+    this.items = items;
+    this.el.replaceChildren(
+      ...items.map((item, i) => {
+        const row = el("div", "cv-option");
+        row.id = `${this.el.id}-${i}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", "false");
+        this.render(item, row);
+        row.addEventListener("click", () => this.select(i));
+        if (this.onActivate) row.addEventListener("dblclick", () => this.onActivate!(item));
+        return row;
+      }),
+    );
+    const again = keep ? items.findIndex(keep) : -1;
+    this.active = -1;
+    if (again >= 0) this.mark(again);
+    else this.el.removeAttribute("aria-activedescendant");
+  }
+
+  /** Show @a i as selected without telling anyone. */
+  mark(i: number) {
+    this.active = i;
+    for (const [j, o] of [...this.el.children].entries()) o.setAttribute("aria-selected", String(j === i));
+    const row = this.el.children[i] as HTMLElement | undefined;
+    if (row) {
+      this.el.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  select(i: number) {
+    if (!this.items[i]) return;
+    this.mark(i);
+    this.onSelect(this.items[i], i);
+  }
+
+  /** Re-render one row (its item changed). */
+  update(i: number, item: T) {
+    this.items[i] = item;
+    const row = this.el.children[i] as HTMLDivElement | undefined;
+    if (!row) return;
+    row.replaceChildren();
+    this.render(item, row);
+  }
+}
+
+export interface FootprintsPanelDeps {
+  core: CoreClient;
+  /** The project's schematic session. */
+  schematic: CollabSession;
+  /** Open the Annotate panel (KiCad asks for annotation first). */
+  annotate(): void;
+  onMessage(text: string): void;
+}
+
+type FootprintRow = [string, string, number, string];
+
+/** eeschema's Assign Footprints (CvPcb). */
+export class FootprintsPanel {
+  private readonly status: HTMLDivElement;
+  private readonly confirm: HTMLDivElement;
+  private readonly symbols: ListBox<CvpcbSymbol>;
+  private readonly libraries: ListBox<{ nickname: string; project: boolean; pinned: boolean }>;
+  private readonly footprints: ListBox<FootprintRow>;
+  private readonly search: HTMLInputElement;
+  private readonly count: HTMLSpanElement;
+  private readonly more: HTMLButtonElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly info: HTMLDivElement;
+  private readonly symbolFilters: HTMLDivElement;
+  private readonly byFilters: Switch;
+  private readonly byPins: Switch;
+  private readonly byLibrary: Switch;
+  readonly assignButton: HTMLButtonElement;
+  readonly clearButton: HTMLButtonElement;
+  readonly applyButton: HTMLButtonElement;
+  readonly revertButton: HTMLButtonElement;
+  private readonly fplib: FootprintLibrary;
+  private allowDuplicateSheetNames = false;
+  /** Assignments picked and not applied yet (CvPcb's list until Apply): reference -> footprint id. */
+  readonly pending = new Map<string, string>();
+  /** The last symbol list and footprint list (tests read them). */
+  list: CvpcbSymbols | null = null;
+  shownFootprints: CvpcbFootprintList | null = null;
+  preview: FootprintPreview | null = null;
+  private projectLibs = new Set<string>();
+  private limit = PAGE;
+  private listSeq = 0;
+  private previewSeq = 0;
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly deps: FootprintsPanelDeps,
+    private readonly host: HTMLElement,
+  ) {
+    this.fplib = new FootprintLibrary(deps.core, new URL("/fplib/", location.href).href);
+    host.setAttribute("aria-labelledby", "sch-cvpcb-title");
+    const head = el("div", "panel-head");
+    const h = el("h3", "", "Assign Footprints");
+    h.id = "sch-cvpcb-title";
+    const close = el("button", "icon-btn");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close Assign Footprints");
+    close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    close.addEventListener("click", () => this.hide());
+    head.append(h, close);
+
+    this.status = el("div", "dlg-note");
+    this.status.setAttribute("role", "status");
+    this.confirm = el("div", "dlg-note");
+    this.confirm.hidden = true;
+
+    // ---- Symbols (CvPcb's middle list)
+    this.symbols = new ListBox<CvpcbSymbol>(
+      "sch-cvpcb-symbols",
+      "Symbols",
+      (s, row) => this.renderSymbol(s, row),
+      () => this.onSymbol(),
+      () => this.assign(),
+    );
+    this.symbolFilters = el("div", "cv-sym-filters");
+
+    // ---- Filters (CvPcb's toolbar toggles and search text)
+    const f = readFilters();
+    const changed = () => {
+      saveFilters(this.filters());
+      this.limit = PAGE;
+      void this.refreshFootprints();
+    };
+    this.byFilters = new Switch("Use symbol footprint filters", f.fpFilters, changed);
+    this.byPins = new Switch("Filter by pin count", f.pinCount, changed);
+    this.byLibrary = new Switch("Filter by library", f.library, changed);
+    this.search = document.createElement("input");
+    this.search.type = "search";
+    this.search.className = "cv-search";
+    this.search.spellcheck = false;
+    this.search.autocomplete = "off";
+    this.search.placeholder = "Filter footprints";
+    this.search.setAttribute("aria-label", "Filter footprint list");
+    this.search.addEventListener("input", () => {
+      if (this.searchTimer) clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => {
+        this.limit = PAGE;
+        void this.refreshFootprints();
+      }, 150);
+    });
+    this.search.addEventListener("keydown", (e) => e.stopPropagation());
+
+    // ---- Libraries (CvPcb's left list)
+    this.libraries = new ListBox(
+      "sch-cvpcb-libraries",
+      "Footprint libraries",
+      (l, row) => {
+        row.append(el("span", "cv-name", `${l.pinned ? "★ " : ""}${l.nickname}`));
+        if (l.project) row.append(el("span", "cv-tag", "Project"));
+      },
+      () => {
+        if (this.byLibrary.get()) {
+          this.limit = PAGE;
+          void this.refreshFootprints();
+        }
+      },
+    );
+
+    // ---- Footprints (CvPcb's right list) and the footprint viewer
+    this.footprints = new ListBox<FootprintRow>(
+      "sch-cvpcb-footprints",
+      "Footprints",
+      ([lib, name, pads], row) => {
+        row.append(el("span", "cv-name", `${lib}:${name}`), el("span", "cv-meta", `${pads} pad${pads === 1 ? "" : "s"}`));
+      },
+      (fp) => void this.showPreview(fp),
+      () => this.assign(),
+    );
+    this.count = el("span", "cv-count");
+    this.count.setAttribute("aria-live", "polite");
+    this.more = el("button", "", "Show More");
+    this.more.type = "button";
+    this.more.hidden = true;
+    this.more.addEventListener("click", () => {
+      this.limit += PAGE;
+      void this.refreshFootprints();
+    });
+    this.canvas = el("canvas", "cv-preview");
+    this.canvas.width = 240;
+    this.canvas.height = 180;
+    this.canvas.setAttribute("role", "img");
+    this.canvas.setAttribute("aria-label", "Footprint preview");
+    this.info = el("div", "cv-info");
+
+    // ---- Actions
+    this.assignButton = el("button", "", "Assign Footprint");
+    this.assignButton.type = "button";
+    this.assignButton.addEventListener("click", () => this.assign());
+    this.clearButton = el("button", "", "Delete Footprint Assignment");
+    this.clearButton.type = "button";
+    this.clearButton.addEventListener("click", () => this.assign(""));
+    this.applyButton = el("button", "primary-btn", "Apply");
+    this.applyButton.type = "button";
+    this.applyButton.addEventListener("click", () => void this.apply());
+    this.revertButton = el("button", "", "Discard Changes");
+    this.revertButton.type = "button";
+    this.revertButton.addEventListener("click", () => {
+      this.pending.clear();
+      this.renderSymbols();
+    });
+    const pick = el("div", "dlg-actions cv-actions");
+    pick.append(this.assignButton, this.clearButton);
+    const save = el("div", "dlg-actions cv-actions");
+    save.append(this.revertButton, this.applyButton);
+
+    const group = (label: string, ...children: HTMLElement[]) => {
+      const g = el("div", "panel-group");
+      g.append(el("div", "props-group", label), ...children);
+      return g;
+    };
+    const fpHead = el("div", "cv-fp-head");
+    fpHead.append(this.count, this.more);
+    const viewer = el("div", "cv-viewer");
+    viewer.append(this.canvas, this.info);
+
+    host.append(
+      head,
+      this.status,
+      this.confirm,
+      group("Symbols", this.symbols.el, this.symbolFilters),
+      group("Filters", this.byFilters.el, this.byPins.el, this.byLibrary.el, this.search),
+      group("Libraries", this.libraries.el),
+      group("Footprints", this.footprints.el, fpHead),
+      viewer,
+      pick,
+      save,
+    );
+    host.hidden = true;
+    this.syncButtons();
+  }
+
+  get shown() {
+    return !this.host.hidden;
+  }
+
+  async show() {
+    this.allowDuplicateSheetNames = false;
+    this.host.hidden = false;
+    this.host.scrollIntoView({ block: "nearest" });
+    await this.refresh();
+    this.symbols.el.focus();
+  }
+
+  hide() {
+    this.host.hidden = true;
+  }
+
+  toggle() {
+    return this.shown ? this.hide() : this.show();
+  }
+
+  filters(): CvpcbFilters {
+    return { fpFilters: this.byFilters.get(), pinCount: this.byPins.get(), library: this.byLibrary.get() };
+  }
+
+  /** The symbol list again (the schematic changed, or the panel opened), then the footprint list. */
+  async refresh() {
+    if (this.host.hidden) return;
+    this.status.textContent = "Loading…";
+    try {
+      await this.deps.core.request("kicadweb.cvpcb.v1.Load", { url: new URL("fp-info.json", this.fplib.base).href });
+    } catch (e) {
+      this.status.textContent = `Footprint libraries unavailable: ${String(e)}`;
+      return;
+    }
+    const r = await this.deps.core.request("kicadweb.cvpcb.v1.Symbols", { allowDuplicateSheetNames: this.allowDuplicateSheetNames });
+    this.list = r;
+    if (!r.ok) return this.refused(r);
+    this.confirm.hidden = true;
+    this.status.textContent = r.libraryErrors?.length ? r.libraryErrors.map((e) => `${e.library}: ${e.error}`).join("; ") : "";
+    this.projectLibs = new Set((r.libraries ?? []).filter((l) => l.project).map((l) => l.nickname));
+    const lib = this.libraries.selected?.nickname;
+    this.libraries.set(r.libraries ?? [], (l) => l.nickname === lib);
+    // A symbol someone else removed loses its pending assignment
+    const refs = new Set((r.symbols ?? []).map((s) => s.ref));
+    for (const ref of [...this.pending.keys()]) if (!refs.has(ref)) this.pending.delete(ref);
+    const sel = this.symbols.selected?.ref;
+    this.renderSymbols(sel);
+    if (!this.symbols.selected && r.symbols?.length) {
+      // CvPcb selects the first symbol without a footprint
+      const first = r.symbols.findIndex((s) => !s.fpid);
+      this.symbols.mark(first >= 0 ? first : 0);
+    }
+    this.onSymbol();
+  }
+
+  private refused(r: CvpcbSymbols) {
+    this.confirm.replaceChildren();
+    this.confirm.hidden = true;
+    this.status.textContent = r.error ?? "Could not read the schematic";
+    if (r.annotation) {
+      const b = el("button", "", "Annotate…");
+      b.type = "button";
+      b.addEventListener("click", () => this.deps.annotate());
+      this.confirm.append(b);
+      this.confirm.hidden = false;
+    } else if (r.duplicateSheetNames) {
+      const b = el("button", "", "Continue Anyway");
+      b.type = "button";
+      b.addEventListener("click", () => {
+        this.allowDuplicateSheetNames = true;
+        void this.refresh();
+      });
+      this.confirm.append(b);
+      this.confirm.hidden = false;
+    }
+    this.symbols.set([]);
+    this.footprints.set([]);
+    this.syncButtons();
+  }
+
+  /** What a symbol's footprint is in this list: the pending one if picked, else the schematic's. */
+  footprintOf(s: CvpcbSymbol) {
+    return this.pending.has(s.ref) ? this.pending.get(s.ref)! : s.fpid;
+  }
+
+  private renderSymbol(s: CvpcbSymbol, row: HTMLDivElement) {
+    const fp = this.footprintOf(s);
+    const pending = this.pending.has(s.ref);
+    row.classList.toggle("cv-pending", pending);
+    row.classList.toggle("cv-warn", !pending && !s.known);
+    row.append(el("span", "cv-name", `${s.ref} – ${s.value}`), el("span", "cv-meta", fp || "No footprint"));
+    if (pending) row.append(el("span", "cv-tag", "Not applied"));
+    else if (!s.known) row.append(el("span", "cv-tag", "Not in any library"));
+  }
+
+  private renderSymbols(keepRef = this.symbols.selected?.ref) {
+    this.symbols.set(this.list?.symbols ?? [], (s) => s.ref === keepRef);
+    this.syncButtons();
+  }
+
+  private onSymbol() {
+    const s = this.symbols.selected;
+    this.symbolFilters.replaceChildren();
+    if (s) {
+      const text = [
+        s.filters.length ? `Footprint filters: ${s.filters.join(", ")}` : "No footprint filters",
+        `${s.pinCount} pin${s.pinCount === 1 ? "" : "s"}`,
+      ].join(" · ");
+      this.symbolFilters.textContent = text;
+    }
+    this.limit = PAGE;
+    this.syncButtons();
+    void this.refreshFootprints();
+  }
+
+  /** CvPcb's footprint list for the selected symbol with the filters as set. */
+  async refreshFootprints() {
+    if (!this.list?.ok) return;
+    const mine = ++this.listSeq;
+    const s = this.symbols.selected;
+    const r = await this.deps.core.request("kicadweb.cvpcb.v1.Footprints", {
+      ref: s?.ref,
+      filters: this.filters(),
+      library: this.libraries.selected?.nickname ?? "",
+      pattern: this.search.value,
+      limit: this.limit,
+    });
+    if (mine !== this.listSeq) return;
+    this.shownFootprints = r;
+    if (!r.ok) {
+      this.count.textContent = r.error ?? "";
+      this.footprints.set([]);
+      return;
+    }
+    const rows = r.footprints ?? [];
+    // The symbol's current footprint stays selected when the list has it (CvPcb's SetSelectedFootprint)
+    const want = s ? this.footprintOf(s) : "";
+    const keep = this.footprints.selected;
+    this.footprints.set(rows, ([lib, name]) => (want ? `${lib}:${name}` === want : !!keep && keep[0] === lib && keep[1] === name));
+    const total = r.total ?? 0;
+    this.count.textContent = rows.length < total ? `${rows.length} of ${total.toLocaleString("en-US")} footprints` : `${total.toLocaleString("en-US")} footprint${total === 1 ? "" : "s"}`;
+    this.more.hidden = rows.length >= total;
+    if (this.footprints.selected) await this.showPreview(this.footprints.selected);
+    else this.drawPreview(null);
+    this.syncButtons();
+  }
+
+  private async showPreview([lib, name, pads, descr]: FootprintRow) {
+    const mine = ++this.previewSeq;
+    this.syncButtons();
+    try {
+      const project = this.projectLibs.has(lib);
+      if (!project) await this.fplib.ensure(lib);
+      const r = await this.deps.core.request("kicadweb.cvpcb.v1.Preview", { lib, name, project });
+      if (mine !== this.previewSeq) return;
+      this.drawPreview(r.preview);
+      this.info.replaceChildren(
+        ...[`${lib}:${name}`, descr, `${pads} pad${pads === 1 ? "" : "s"}`]
+          .filter(Boolean)
+          .map((t) => el("div", "", t)),
+      );
+    } catch (e) {
+      if (mine !== this.previewSeq) return;
+      this.drawPreview(null);
+      this.info.textContent = String(e);
+    }
+  }
+
+  private drawPreview(p: FootprintPreview | null) {
+    this.preview = p;
+    drawPreview(this.canvas, p);
+    if (!p) this.info.replaceChildren();
+  }
+
+  private syncButtons() {
+    const s = this.symbols.selected;
+    this.assignButton.disabled = !s || !this.footprints.selected;
+    this.clearButton.disabled = !s || !this.footprintOf(s);
+    this.applyButton.disabled = this.pending.size === 0;
+    this.revertButton.disabled = this.pending.size === 0;
+    this.applyButton.textContent = this.pending.size ? `Apply (${this.pending.size})` : "Apply";
+  }
+
+  /** CvPcb's Assign Footprint (Enter, double click): the selected footprint to the selected symbol;
+   *  @a fpid "" is Delete Footprint Assignment. Then the next symbol, as CvPcb moves on. */
+  assign(fpid?: string) {
+    const s = this.symbols.selected;
+    if (!s) return;
+    const fp = this.footprints.selected;
+    const id = fpid ?? (fp ? `${fp[0]}:${fp[1]}` : null);
+    if (id === null) return;
+    if (id === s.fpid) this.pending.delete(s.ref);
+    else this.pending.set(s.ref, id);
+    const i = this.symbols.active;
+    this.symbols.update(i, s);
+    this.symbols.mark(i);
+    if (fpid === undefined && i + 1 < (this.list?.symbols?.length ?? 0)) this.symbols.select(i + 1);
+    else this.syncButtons();
+  }
+
+  /** CvPcb's Apply: every picked assignment in one edit of the schematic. */
+  async apply(): Promise<EditResult & { changed?: boolean }> {
+    if (!this.pending.size) return { ok: true, ops: [], changed: false };
+    const assignments = [...this.pending].map(([ref, fpid]) => ({ ref, fpid }));
+    this.applyButton.disabled = true;
+    this.status.textContent = "Applying…";
+    const r = (await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.cvpcb.v1.Assign", { assignments }))) as EditResult & {
+      changed?: boolean;
+    };
+    if (!r.ok) {
+      this.status.textContent = `Could not apply footprint changes: ${r.error ?? "refused"}`;
+      this.syncButtons();
+      return r;
+    }
+    this.pending.clear();
+    const n = assignments.length;
+    const done = n === 1 ? "Applied footprint change to 1 symbol." : `Applied footprint changes to ${n} symbols.`;
+    this.status.textContent = done;
+    this.deps.onMessage(done);
+    await this.refresh();
+    this.status.textContent = done;
+    return r;
+  }
+}

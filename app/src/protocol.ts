@@ -642,6 +642,55 @@ export interface UpdateSchematicResult extends EditResult {
   report?: ReportLine[];
 }
 
+/** A symbol in Assign Footprints' list (CvPcb's, core-harness/src/cvpcb.h). */
+export interface CvpcbSymbol {
+  ref: string;
+  value: string;
+  /** "Library:Footprint", or "" when none is assigned. */
+  fpid: string;
+  /** The library symbol's footprint filters (ki_fp_filters). */
+  filters: string[];
+  pinCount: number;
+  /** False when the footprint list does not have the assigned footprint (CvPcb's warning). */
+  known: boolean;
+}
+
+export interface CvpcbSymbols {
+  ok: boolean;
+  error?: string;
+  /** Not fully annotated (KiCad: "Assigning footprints requires a fully annotated schematic."). */
+  annotation?: boolean;
+  duplicateSheetNames?: number;
+  symbols?: CvpcbSymbol[];
+  libraries?: { nickname: string; project: boolean; pinned: boolean }[];
+  /** Footprints in the list (the official libraries and the project's). */
+  footprints?: number;
+  libraryErrors?: { library: string; error: string }[];
+}
+
+/** CvPcb's filter toggles. */
+export interface CvpcbFilters {
+  fpFilters: boolean;
+  pinCount: boolean;
+  library: boolean;
+}
+
+export interface CvpcbFootprintRequest {
+  ref?: string;
+  filters: CvpcbFilters;
+  library?: string;
+  pattern?: string;
+  limit?: number;
+}
+
+export interface CvpcbFootprintList {
+  ok: boolean;
+  error?: string;
+  total?: number;
+  /** [library, name, numbered pad count, description] */
+  footprints?: [string, string, number, string][];
+}
+
 /** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
 export interface RoutePreview {
   /** Polylines: points as [x0, y0, x1, y1, ...] nm. */
@@ -1164,6 +1213,14 @@ export interface Requests {
   "kicadweb.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
   /** Re-linking's step on the board after Update Schematic from PCB (MAIL_PCB_UPDATE_LINKS). */
   "kicadweb.project.v1.RelinkFootprints": [Record<string, never>, EditResult & { report?: ReportLine[] }];
+  /** Assign Footprints (CvPcb's model, core-harness/src/cvpcb.h): the official libraries' footprint
+   *  info (fp-info.json) into the core once, the symbol list, the filtered footprint list, a
+   *  footprint's preview (from the project's library or the official one) and Apply (one op group). */
+  "kicadweb.cvpcb.v1.Load": [{ url: string }, { count: number; cached: boolean }];
+  "kicadweb.cvpcb.v1.Symbols": [{ allowDuplicateSheetNames?: boolean }, CvpcbSymbols];
+  "kicadweb.cvpcb.v1.Footprints": [CvpcbFootprintRequest, CvpcbFootprintList];
+  "kicadweb.cvpcb.v1.Preview": [{ lib: string; name: string; project: boolean }, { preview: FootprintPreview }];
+  "kicadweb.cvpcb.v1.Assign": [{ assignments: { ref: string; fpid: string }[] }, EditResult & { changed?: boolean }];
   /** eeschema's Sync Sheet Pins: every sheet's lists (or one sheet's), and the dialog's actions. */
   "kicadweb.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
   "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];

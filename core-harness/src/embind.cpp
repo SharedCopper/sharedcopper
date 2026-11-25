@@ -111,6 +111,10 @@
  *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
  *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
  *
+ * Assign Footprints (cvpcb.h; CvPcb's model): footprintInfoRows(libDir), cvpcbSetFootprintInfo(json),
+ *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
+ *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname)
+ *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  *
@@ -136,6 +140,7 @@
 #include "basics.h"
 #include "placement.h"
 #include "collab.h"
+#include "cvpcb.h"
 #include "decoupling.h"
 #include "footprints.h"
 #include "project_sync.h"
@@ -771,6 +776,13 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "projectUpdateSchematicDefaults", &KICADWEB::ProjectUpdateSchematicDefaults );
     emscripten::function( "projectUpdateSchematic", &KICADWEB::ProjectUpdateSchematic );
     emscripten::function( "projectRelinkFootprints", &KICADWEB::ProjectRelinkFootprints );
+    // Assign Footprints (cvpcb.h)
+    emscripten::function( "footprintInfoRows", &KICADWEB::FootprintInfoRows );
+    emscripten::function( "cvpcbSetFootprintInfo", &KICADWEB::CvpcbSetFootprintInfo );
+    emscripten::function( "cvpcbSymbols", &KICADWEB::CvpcbSymbols );
+    emscripten::function( "cvpcbFootprints", &KICADWEB::CvpcbFootprints );
+    emscripten::function( "cvpcbAssign", &KICADWEB::CvpcbAssign );
+    emscripten::function( "cvpcbLibraryDir", &KICADWEB::CvpcbLibraryDir );
     emscripten::function( "footprintInfo", &KICADWEB::FootprintInfo );
     emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
 

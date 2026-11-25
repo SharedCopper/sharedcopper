@@ -6,6 +6,7 @@
 
 #include "project_sync_script.h"
 #include "collab.h"
+#include "cvpcb.h"
 #include "harness.h"
 #include "project_sync.h"
 #include "sch_collab.h"
@@ -372,6 +373,81 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                         made.push_back( { false, relink["ops"] } );
                 }
             }
+        }
+        else if( what == "cvpcbSymbols" || what == "cvpcbFootprints" )
+        {
+            // CvPcb's lists (nothing changes): what native and wasm must agree on
+            json r = json::parse( CvpcbSymbols( aSchs[me], aLibRoot, true ) );
+
+            if( r.value( "ok", false ) && what == "cvpcbFootprints" )
+            {
+                json req = step.value( "request", json::object() );
+
+                if( step.contains( "index" ) && step["index"].get<size_t>() < r["symbols"].size() )
+                    req["ref"] = r["symbols"][step["index"].get<size_t>()]["ref"];
+
+                r = json::parse( CvpcbFootprints( aSchs[me], req.dump() ) );
+                r["request"] = req;
+            }
+
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+        }
+        else if( what == "assign" )
+        {
+            // Assign Footprints' Apply: each assignment names a symbol by reference or by its place in
+            // CvPcb's list, and its footprint by id or as the first of the symbol's filtered list
+            json syms = json::parse( CvpcbSymbols( aSchs[me], aLibRoot, true ) );
+            json assignments = json::array();
+            std::string why;
+
+            for( const json& a : step.value( "assignments", json::array() ) )
+            {
+                std::string ref = a.value( "ref", std::string() );
+
+                if( a.contains( "index" ) && syms.value( "ok", false ) && a["index"].get<size_t>() < syms["symbols"].size() )
+                    ref = syms["symbols"][a["index"].get<size_t>()]["ref"];
+
+                std::string fpid = a.value( "fpid", std::string() );
+
+                if( a.contains( "first" ) )
+                {
+                    // the first footprint of the first of these filtered lists that has one
+                    json tries = a["first"].is_array() ? a["first"] : json::array( { a["first"] } );
+
+                    for( json req : tries )
+                    {
+                        req["ref"] = ref;
+                        json list = json::parse( CvpcbFootprints( aSchs[me], req.dump() ) );
+
+                        if( list.value( "ok", false ) && !list["footprints"].empty() )
+                        {
+                            fpid = list["footprints"][0][0].get<std::string>() + ":"
+                                   + list["footprints"][0][1].get<std::string>();
+                            break;
+                        }
+                    }
+
+                    if( fpid.empty() )
+                    {
+                        why = "no footprint for " + ref;
+                        break;
+                    }
+                }
+
+                assignments.push_back( { { "ref", ref }, { "fpid", fpid } } );
+            }
+
+            json r = why.empty() ? json::parse( CvpcbAssign( aSchs[me], json{ { "assignments", assignments } }.dump() ) )
+                                 : json{ { "ok", false }, { "error", why } };
+            r["assignments"] = assignments;
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+
+            if( stepOk && r.contains( "ops" ) && !r["ops"].empty() )
+                made.push_back( { true, r["ops"] } );
         }
         else if( what == "boardSet" || what == "boardDelete" )
         {
