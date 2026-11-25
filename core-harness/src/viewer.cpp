@@ -1253,6 +1253,9 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
 
     // Items replaced by a commit (a footprint is replaced as a whole) are selected again
     SelectionAfterCommit( aBoardHandle );
+
+    // The project's schematic draws the links the board resolves (sch_decoupling.h)
+    SchDecouplingBoardChanged( aBoardHandle );
 }
 
 

@@ -58,6 +58,12 @@ for name in names:
                 extra = f" {res.get('request', {}).get('ref', '-')} total={res.get('total')} first={(res.get('footprints') or [[None, None]])[0][:2]}"
             elif s.get("do") == "assign":
                 extra = f" {[(a['ref'], a['fpid']) for a in res.get('assignments', [])]}"
+            elif s.get("do") == "decouplingLinks":
+                links = res.get("links", [])
+                extra = f" same={s.get('linksSame')} " + " ".join(
+                    f"{x['capRef']}->{x.get('partRef') or '?'}:{x.get('pin') or '-'}[{x['source'][0]}/{x['how']}{'/!' if x.get('problem') else ''}]" for x in links)[:400]
+            elif s.get("do") in ("decouplingSet", "boardFields"):
+                extra = f" {s.get('ref')}={s.get('claim', '')!r}"
             if side == "native":
                 print(f"    {i:2} {s.get('by')} {s.get('do'):<10} dry={res.get('dryRun', '')!s:<5} ops={ops:<4} report={sev}{extra}{flag}")
             elif flag:

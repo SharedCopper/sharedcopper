@@ -20,12 +20,11 @@
 #ifndef KICADWEB_DECOUPLING_H
 #define KICADWEB_DECOUPLING_H
 
-#include <eda_item.h>
-#include <gal/color4d.h>
-#include <layer_ids.h>
-#include <math/box2.h>
-#include <math/vector2d.h>
+#include "decoupling_common.h"
 
+#include <eda_item.h>
+
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,27 +35,6 @@ class PAD;
 
 namespace KICADWEB
 {
-/// The footprint (and symbol) field that names the part a capacitor decouples.
-inline constexpr const char* DECOUPLES_FIELD = "Decouples";
-
-/// Below this a capacitor sits next to one pin (100 nF and such); at or above it is bulk.
-inline constexpr double SMALL_CAP_FARADS = 1e-6;
-
-/// The view layer the links draw on: a UI layer, which every canvas keeps on its overlay
-/// (RATSNEST_VIEW_ITEM::LOCAL_LAYER is LAYER_UI_START + 2).
-inline constexpr int DECOUPLING_LAYER = static_cast<int>( LAYER_UI_START ) + 3;
-
-/// The links' colour (no theme has one): amber, apart from the ratsnest's grey and the copper colours.
-inline const KIGFX::COLOR4D DECOUPLING_COLOR( 1.0, 0.62, 0.10, 0.85 );
-
-/// What a source says about one footprint: the part it decouples, by reference, and a pad number
-/// (empty: any of the part's supply pads).
-struct DECOUPLING_CLAIM
-{
-    wxString part;
-    wxString pad;
-};
-
 /// The seam: which part does a capacitor belong to?
 class DECOUPLING_SOURCE
 {
@@ -78,7 +56,30 @@ public:
     std::string                     Name() const override { return "field"; }
 
     /// "U1", "U1:7", " U1 : 7 " -> claim; "" -> none.
-    static std::optional<DECOUPLING_CLAIM> Parse( const wxString& aText );
+    static std::optional<DECOUPLING_CLAIM> Parse( const wxString& aText ) { return ParseDecouplingClaim( aText ); }
+};
+
+/// The schematic's backend: the capacitor symbols' own "Decouples" fields, by reference (what the
+/// schematic's overlay shows, sch_decoupling.h). A capacitor whose symbol says nothing falls back to
+/// @a aFallback (the footprint's field), so a footprint-only claim still counts.
+class REFERENCE_DECOUPLING_SOURCE : public DECOUPLING_SOURCE
+{
+public:
+    REFERENCE_DECOUPLING_SOURCE( std::map<wxString, wxString> aClaims, const DECOUPLING_SOURCE* aFallback ) :
+            m_claims( std::move( aClaims ) ),
+            m_fallback( aFallback )
+    {
+    }
+
+    std::optional<DECOUPLING_CLAIM> ClaimOf( const FOOTPRINT& aFootprint ) const override;
+    std::string                     Name() const override { return "symbol"; }
+
+    /// Whether the capacitor with this reference has a claim of its own here (not the fallback's).
+    bool Claims( const wxString& aReference ) const;
+
+private:
+    std::map<wxString, wxString> m_claims;
+    const DECOUPLING_SOURCE*     m_fallback;
 };
 
 /// How a link's end was chosen.
@@ -101,12 +102,6 @@ struct DECOUPLING_LINK
     wxString         claim;             ///< the claim as written
     std::string      problem;           ///< why the link is not what the claim asked, or ""
 };
-
-/// Whether a net is a ground by its name (GND, AGND, GNDA, PGND, VSS, 0V, ...).
-bool IsGroundNetName( const wxString& aNetName );
-
-/// The capacitance a value field states ("100n", "0.1uF", "4u7", "10µF 25V"), in farads.
-std::optional<double> ParseCapacitance( const wxString& aValue );
 
 /// Every link on the board, from @a aSource.
 std::vector<DECOUPLING_LINK> DecouplingLinks( const BOARD& aBoard, const DECOUPLING_SOURCE& aSource );
@@ -151,6 +146,11 @@ std::string DecouplingCandidates( int aBoard );
 /// [{"kiid", "fields": {name: text | null (remove)}}]. Mandatory fields (Reference, Value, ...) are
 /// refused. {"ok", "error"?, "ops"}.
 std::string EditSetFields( int aBoard, const std::string& aChangesJson );
+
+/// The schematic's overlay (sch_decoupling.h) on a project's board too: the board resolves the
+/// schematic's claims (REFERENCE_DECOUPLING_SOURCE over the footprint field) as it resolves its own,
+/// so a claim without a pin ends at the pin the board's link ends at. @a aBoard 0 detaches.
+void ProjectDecouplingAttach( int aSch, int aBoard );
 } // namespace KICADWEB
 
 #endif

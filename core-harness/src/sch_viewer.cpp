@@ -15,6 +15,7 @@
 
 #include "sch_viewer.h"
 #include "buffer_gal.h"
+#include "sch_decoupling.h"
 #include "sch_selection.h"
 #include "gpu_canvas.h"
 #include "schematic.h"
@@ -115,6 +116,10 @@ struct SCH_VIEWER
 
     std::unique_ptr<SCH_PAINTER> painter;
     std::unique_ptr<SCH_VIEW>    view;
+
+    /// The decoupling links on the sheet shown (sch_decoupling.h), on their own overlay layer
+    std::unique_ptr<KICADWEB::SCH_DECOUPLING_VIEW_ITEM> decoupling;
+    bool                                                showDecoupling = true;
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
     wxString       highlightNet;   ///< eeschema's highlighted connection
@@ -341,6 +346,13 @@ void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
     }
 
     aViewer.view->SetLayerVisible( LAYER_DRAWINGSHEET, aViewer.showSheet );
+
+    if( aViewer.decoupling )
+    {
+        aViewer.decoupling->Invalidate();
+        aViewer.view->Add( aViewer.decoupling.get() );
+        aViewer.view->SetLayerVisible( KICADWEB::DECOUPLING_LAYER, aViewer.showDecoupling );
+    }
 
     // Items of a shared sheet were drawn for another instance: VIEW::Clear() dropped their cached
     // drawing (KiCad patch 0033), so they are drawn again with this instance's references
@@ -665,6 +677,11 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 
     ApplySchGalLayerOrder( v->view.get() );
     ApplySchGalLayerDeps( v->view.get(), v->retained(), v->retained() );
+
+    // The decoupling links: an overlay over the sheet, as the selection's
+    v->view->SetLayerOrder( KICADWEB::DECOUPLING_LAYER, 0 );
+    v->view->SetLayerTarget( KICADWEB::DECOUPLING_LAYER, KIGFX::TARGET_OVERLAY );
+    v->view->SetLayerDisplayOnly( KICADWEB::DECOUPLING_LAYER );
     v->view->UpdateAllLayersOrder();
 
     applyRenderSettings( *v );
@@ -684,6 +701,7 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 
     int handle = g_nextViewer++;
     SCH_VIEWER& ref = *v;
+    ref.decoupling = std::make_unique<KICADWEB::SCH_DECOUPLING_VIEW_ITEM>( aSchHandle, &ref.sheet );
     g_viewers[handle] = std::move( v );
 
     displaySheet( ref, sheets[0] );
@@ -740,6 +758,10 @@ void KICADWEB::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
         if( v->schHandle == aSchHandle && v->view )
         {
             v->view->Remove( aItem );
+
+            // The links point at items: worked out again without it
+            if( v->decoupling )
+                v->decoupling->Invalidate();
         }
     }
 }
@@ -750,7 +772,30 @@ void KICADWEB::SchViewerRefresh( int aSchHandle )
     for( auto& [handle, v] : g_viewers )
     {
         if( v->schHandle == aSchHandle && v->view )
+        {
+            // The links follow items as they move
+            if( v->decoupling )
+            {
+                v->decoupling->Invalidate();
+                v->view->Update( v->decoupling.get() );
+            }
+
             v->view->MarkDirty();
+        }
+    }
+}
+
+
+void KICADWEB::SchViewerDecouplingChanged( int aSchHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->schHandle == aSchHandle && v->view && v->decoupling )
+        {
+            v->decoupling->Invalidate();
+            v->view->Update( v->decoupling.get() );
+            v->view->MarkDirty();
+        }
     }
 }
 
@@ -1229,6 +1274,12 @@ void KICADWEB::SchViewerConfigure( int aViewer, const std::string& aJson )
     {
         v->showSheet = j["drawingSheet"].get<bool>();
         v->view->SetLayerVisible( LAYER_DRAWINGSHEET, v->showSheet );
+    }
+
+    if( j.contains( "decoupling" ) && j["decoupling"].is_boolean() )
+    {
+        v->showDecoupling = j["decoupling"].get<bool>();
+        v->view->SetLayerVisible( KICADWEB::DECOUPLING_LAYER, v->showDecoupling );
     }
 
     // What items draw changed (print mode): draw them again, keeping the camera
