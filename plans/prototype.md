@@ -137,7 +137,8 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
        conflict cases pass, byte-identical saves, kicad-cli re-save identical
 8. [x] Docs: `docs/build/m2-results.md`, `docs/design/collab-protocol.md`, READMEs, 2 images
 9. [ ] Follow-ups (not blocking): ISSUES.md entries (API serializer gaps, groups as ops, late-joiner
-       track order); drag-start latency; footprint commit ~65 ms; reconnect/resync; settings ops
+       track order); drag-start latency; footprint commit ~65 ms; settings ops (reconnect/resync: done,
+       `plans/collab-reconnect.md`)
 
 ### D2: local copy on noook  — dropped 2026-11-23 (user: "i don't think we need this"; server stopped, script removed)
 User: "get this deployed to sentinel and locally" (UI overhaul `91804a4` + WebGPU default `ac4e963`).

@@ -10,6 +10,10 @@
 //  - a rejected group is rolled back to the last server-confirmed state of its items
 //  - undo/redo cover this client's own groups only, as inverse ops against the current state
 //  - presence (cursor, selection, drag preview) and job results are relayed by the server
+//  - the connection heals itself: a heartbeat finds a dead socket, the session reconnects (with
+//    backoff, and at once when the tab comes back or the network does) and resumes where it was:
+//    the server sends what changed since, and which of the groups sent before the drop it already
+//    has; the rest are resent in order. Nothing is sent until that resume is applied.
 //
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
@@ -30,6 +34,15 @@ import type {
   PresenceState,
   ServerMessage,
 } from "./protocol";
+
+type Welcome = Extract<ServerMessage, { t: "welcome" }>;
+
+/** Heartbeat period, and how long a ping may go unanswered before the socket counts as dead. */
+const PING_EVERY_MS = 15_000;
+const PING_TIMEOUT_MS = 10_000;
+/** Reconnect backoff: first retry, ceiling. */
+const RETRY_FIRST_MS = 500;
+const RETRY_MAX_MS = 10_000;
 
 interface PendingGroup {
   gid: string;
@@ -103,7 +116,20 @@ export class CollabSession {
   readonly name: string;
   readonly color: string;
   serverSeq = 0;
+  /** The gid of the group at serverSeq (null at seq 0): with the seq, where a resume starts. */
+  private serverGid: string | null = null;
+  /** Joined and up to date with the server (the welcome applied); edits are sent only then. */
   connected = false;
+  /** Why the connection is down, for the status bar. */
+  lastError: string | null = null;
+  /**
+   * The page must reload: "updated" (the server runs a different build than the one this page
+   * started with; reload once nothing is pending) or "reset" (the server's history of this
+   * document is not the one this page has, so it cannot catch up).
+   */
+  reloadReason: "updated" | "reset" | null = null;
+  /** The server build this page started with. */
+  private revision: string | null = null;
   peers = new Map<string, RemotePeer>();
   drc: DrcResult | null = null;
   job: JobState | null = null;
@@ -114,6 +140,16 @@ export class CollabSession {
   readonly rejected: { gid: string; error: string }[] = [];
 
   private ws: WebSocket | null = null;
+  private url = "";
+  private welcomed = false;
+  private retries = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private openedAt = 0;
+  /** Last message from the server, and when the outstanding heartbeat ping went out (0: none). */
+  private lastRx = 0;
+  private pingAt = 0;
+  /** This client's presence as last sent, to restore it after a reconnect. */
+  private readonly myPresence: PresenceState = {};
   private readonly core: CoreClient;
   private queue: Promise<unknown> = Promise.resolve();
   private pending: PendingGroup[] = [];
@@ -128,7 +164,10 @@ export class CollabSession {
   /** Test hook: hold outgoing op groups (to make two clients' edits concurrent on purpose). */
   private holding = false;
   private held: ClientMessage[] = [];
-  private welcomeResolve: ((w: Extract<ServerMessage, { t: "welcome" }>) => void) | null = null;
+  /** Test hook: no reconnecting (setOffline). */
+  private offline = false;
+  private welcomeResolve: ((w: Welcome) => void) | null = null;
+  private welcomeReject: ((e: Error) => void) | null = null;
   private readonly waiters = new Map<string, (m: ServerMessage) => void>();
 
   constructor(core: CoreClient, opts: { doc: string; name: string; color: string; kind?: "board" | "schematic" }) {
@@ -140,22 +179,130 @@ export class CollabSession {
     this.color = opts.color;
   }
 
-  /** Connect and wait for the server's snapshot of the document. */
-  connect(url: string): Promise<Extract<ServerMessage, { t: "welcome" }>> {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
-      this.ws = ws;
+  /**
+   * Connect and wait for the server's snapshot of the document. From then on the session keeps
+   * itself connected (see the top of the file). Rejects if the server refuses the document.
+   */
+  connect(url: string): Promise<Welcome> {
+    this.url = url;
+    const p = new Promise<Welcome>((resolve, reject) => {
       this.welcomeResolve = resolve;
-      ws.onopen = () => {
-        this.connected = true;
-        this.sendNow({ t: "hello", doc: this.doc, clientId: this.clientId, name: this.name, color: this.color });
-      };
-      ws.onerror = () => reject(new Error(`cannot connect to ${url}`));
-      ws.onclose = () => {
-        this.connected = false;
-        this.changed();
-      };
-      ws.onmessage = (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage);
+      this.welcomeReject = reject;
+    });
+    setInterval(() => this.heartbeat(), PING_EVERY_MS);
+    // Back from sleep, a hidden tab or a network change: check (or reconnect) now, not at the next tick
+    const wake = () => (this.ws ? this.probe() : this.reconnectNow());
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && wake());
+    this.open();
+    return p;
+  }
+
+  private open() {
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+    this.openedAt = Date.now();
+    this.pingAt = 0;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.lastRx = Date.now();
+      this.sendNow({
+        t: "hello",
+        doc: this.doc,
+        clientId: this.clientId,
+        name: this.name,
+        color: this.color,
+        resume: this.welcomed ? { seq: this.serverSeq, gid: this.serverGid, pending: this.pending.map((g) => g.gid) } : undefined,
+      });
+    };
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
+      this.lastRx = Date.now();
+      this.receive(JSON.parse(String(e.data)) as ServerMessage);
+    };
+    ws.onclose = (e) => {
+      if (this.ws === ws) this.dropped(`closed (${e.code}${e.reason ? ` ${e.reason}` : ""})`);
+    };
+  }
+
+  /** Let go of the socket (closing it if it isn't), without reacting to anything it still does. */
+  private release() {
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return;
+    ws.onclose = ws.onmessage = ws.onopen = null;
+    if (ws.readyState !== WebSocket.CLOSED) ws.close();
+  }
+
+  /** The socket is gone (or given up on): show it and schedule a reconnect, backing off. */
+  private dropped(why: string) {
+    this.release();
+    this.connected = false;
+    this.lastError = why;
+    this.note(`connection lost: ${why}`);
+    this.changed();
+    const ms = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** this.retries++) * (0.75 + Math.random() * 0.5);
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.ws && !this.offline) this.open();
+    }, ms);
+  }
+
+  private reconnectNow() {
+    if (this.ws || !this.url || this.offline || this.reloadReason === "reset") return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retries = 0;
+    this.open();
+  }
+
+  /** Ping now and give up on the socket if nothing comes back soon. */
+  private probe() {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!this.pingAt || this.lastRx >= this.pingAt) {
+      this.pingAt = Date.now();
+      this.sendNow({ t: "ping", rid: uid(), sentAt: this.pingAt });
+    }
+    setTimeout(() => this.heartbeat(), PING_TIMEOUT_MS);
+  }
+
+  /**
+   * Every PING_EVERY_MS (or later: background tabs throttle timers): a socket that has not answered
+   * the previous ping within PING_TIMEOUT_MS, or never opened, is dead; otherwise ping again.
+   * Judged by the outstanding ping, not by the time since the last message, so a throttled tab
+   * is not mistaken for a dead connection.
+   */
+  private heartbeat() {
+    const ws = this.ws;
+    if (!ws) return;
+    const now = Date.now();
+    if (ws.readyState === WebSocket.CONNECTING) {
+      if (now - this.openedAt > PING_EVERY_MS + PING_TIMEOUT_MS) this.dropped("connecting timed out");
+      return;
+    }
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (this.pingAt && this.lastRx < this.pingAt) {
+      if (now - this.pingAt >= PING_TIMEOUT_MS) this.dropped("no reply to ping");
+      return;
+    }
+    this.pingAt = now;
+    this.sendNow({ t: "ping", rid: uid(), sentAt: now });
+  }
+
+  /**
+   * When this page can't continue (reloadReason), reload it: after a server update once the edits
+   * made here are on the server, after a reset at once. The view comes back from the view-state store.
+   */
+  reloadWhenNeeded(status: (text: string) => void) {
+    let reloading = false;
+    this.onChange(async () => {
+      if (!this.reloadReason || reloading) return;
+      reloading = true;
+      status(this.reloadReason === "updated" ? "SharedCopper was updated: reloading…" : "This document was reset on the server: reloading…");
+      if (this.reloadReason === "updated") await this.settled(60_000);
+      location.reload();
     });
   }
 
@@ -177,8 +324,11 @@ export class CollabSession {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  private send(msg: ClientMessage) {
-    if (this.holding && msg.t === "ops") this.held.push(msg);
+  /** An op group: sent only while up to date with the server; otherwise it stays pending and the
+   *  resume after the reconnect sends it, in order. */
+  private send(msg: Extract<ClientMessage, { t: "ops" }>) {
+    if (!this.connected) return;
+    if (this.holding) this.held.push(msg);
     else this.sendNow(msg);
   }
 
@@ -295,20 +445,32 @@ export class CollabSession {
   // Presence, jobs, saves
 
   presence(state: PresenceState) {
-    this.sendNow({ t: "presence", ...state });
+    Object.assign(this.myPresence, state);
+    if (this.connected) this.sendNow({ t: "presence", ...state });
+  }
+
+  /** Start a job on the server; false (and nothing sent) while not connected. */
+  private startJob(kind: "drc" | "fill") {
+    if (!this.connected) {
+      this.note(`${kind} not started: not connected`);
+      return false;
+    }
+    this.sendNow({ t: "job", jid: uid(), kind });
+    return true;
   }
 
   runDrc() {
-    this.sendNow({ t: "job", jid: uid(), kind: "drc" });
+    return this.startJob("drc");
   }
 
   /** Fill every zone as a job on the server; the fills arrive as an op group from the server. */
   fillOnServer() {
-    this.sendNow({ t: "job", jid: uid(), kind: "fill" });
+    return this.startJob("fill");
   }
 
   /** The board as the server holds it now (KiCad's formatter), with its seq. */
   serverSave(): Promise<{ seq: number; data: Uint8Array }> {
+    if (!this.connected) return Promise.reject(new Error("not connected to the server"));
     const rid = uid();
     return new Promise((resolve) => {
       this.waiters.set(rid, (m) => {
@@ -338,17 +500,33 @@ export class CollabSession {
     }
   }
 
+  /** Test hook: go offline (drop the connection and stay down) until called with false. */
+  setOffline(on: boolean) {
+    this.offline = on;
+    if (on) this.dropped("offline (test)");
+    else this.reconnectNow();
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Server messages
 
   private receive(msg: ServerMessage) {
     switch (msg.t) {
       case "welcome":
+        if (this.welcomed) {
+          // A reconnect: catch up in turn with everything else that touches the core
+          void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));
+          return;
+        }
+        this.welcomed = true;
         this.serverSeq = msg.seq;
+        this.serverGid = msg.gid;
+        this.revision = msg.revision;
         this.drc = msg.lastDrc ?? null;
-        for (const p of msg.peers) this.peers.set(p.clientId, { ...p, presence: msg.presence[p.clientId] ?? {} });
+        this.setPeers(msg);
+        this.live();
         this.welcomeResolve?.(msg);
-        this.welcomeResolve = null;
+        this.welcomeResolve = this.welcomeReject = null;
         this.changed();
         return;
       case "presence": {
@@ -382,6 +560,16 @@ export class CollabSession {
         return;
       case "error":
         this.note(`server error: ${msg.error}`);
+        if (this.connected) return;
+        if (this.welcomeReject) {
+          // Refused before the first welcome (no such document): fail the connect
+          this.welcomeReject(new Error(msg.error));
+          this.welcomeResolve = this.welcomeReject = null;
+          this.release();
+          return;
+        }
+        // Refused on a reconnect: show it and keep trying
+        this.dropped(`server: ${msg.error}`);
         return;
       case "ops":
       case "reject":
@@ -393,7 +581,64 @@ export class CollabSession {
   private async handle(msg: ServerMessage) {
     if (msg.t === "ops") await this.applyServerOps(msg);
     else if (msg.t === "reject") await this.rejectGroup(msg.gid, msg.error);
+    else if (msg.t === "welcome") await this.resume(msg);
     this.changed();
+  }
+
+  private setPeers(msg: Welcome) {
+    this.peers.clear();
+    for (const p of msg.peers) this.peers.set(p.clientId, { ...p, presence: msg.presence[p.clientId] ?? {} });
+  }
+
+  /** Up to date with the server: edits flow again. */
+  private live() {
+    this.connected = true;
+    this.lastError = null;
+    this.retries = 0;
+  }
+
+  /**
+   * The welcome after a reconnect: apply what changed while this client was away, forget the
+   * groups the server already had, resend the rest (in order, with their original baseSeq, so
+   * concurrent edits merge as they would have), and restore this client's presence.
+   */
+  private async resume(msg: Welcome) {
+    if (msg.revision && this.revision && msg.revision !== this.revision && !this.reloadReason) {
+      this.reloadReason = "updated";
+      this.note(`server updated (${this.revision.slice(0, 12)} -> ${msg.revision.slice(0, 12)}): reloading once settled`);
+    }
+    if (!msg.resume) {
+      // The server's history of this document is not the one this page has (its data was reset)
+      this.reloadReason = "reset";
+      this.lastError = "the document was reset on the server";
+      this.note(`cannot resume at seq ${this.serverSeq} (server at ${msg.seq}): reloading`);
+      clearTimeout(this.retryTimer);
+      this.release();
+      return;
+    }
+    const accepted = new Set(msg.resume.accepted);
+    this.pending = this.pending.filter((g) => !accepted.has(g.gid));
+    for (const op of msg.resume.items) {
+      const state = op.kind === "remove" ? null : (op.state ?? null);
+      if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
+      await this.setTo(op.kiid, state, op.parent);
+      await this.reapplyPending(op.kiid);
+    }
+    this.forgetSettled();
+    this.note(
+      `resumed at seq ${msg.seq} (was ${this.serverSeq}): ${msg.resume.items.length} item(s) updated, ` +
+        `${accepted.size} group(s) already sequenced, ${this.pending.length} resent`,
+    );
+    this.serverSeq = msg.seq;
+    this.serverGid = msg.gid;
+    this.drc = msg.lastDrc ?? this.drc;
+    // A job still running reports to this connection too; one that finished meanwhile is in the welcome
+    if (this.job?.status === "running") this.job = null;
+    if (this.fillJob?.status === "running") this.fillJob = null;
+    this.setPeers(msg);
+    this.live();
+    for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt });
+    if (Object.keys(this.myPresence).length) this.sendNow({ t: "presence", ...this.myPresence });
   }
 
   /** Pending ops (in order) that touch @a kiid. */
@@ -440,6 +685,7 @@ export class CollabSession {
       if (i >= 0) this.pending.splice(i, 1);
     }
     this.serverSeq = msg.seq;
+    this.serverGid = msg.gid;
 
     const direct: ApplyOp[] = [];
     const rebase: CanonicalOp[] = [];

@@ -12,6 +12,9 @@
 //  - the broadcast carries the canonical result (the item as the server holds it after applying),
 //    so every client converges on the server's state
 //  - presence is relayed, never journaled
+//  - a client that reconnects says where it was (hello.resume): if that point is in this history,
+//    it gets the current state of what changed since and which of its unacknowledged groups were
+//    already sequenced, instead of the whole board; a group's gid is sequenced at most once
 
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { WebSocket } from "ws";
@@ -23,6 +26,7 @@ import type {
   DrcResult,
   Peer,
   PresenceState,
+  ResumeFrom,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
@@ -69,6 +73,8 @@ export class DocSession {
    *  loading the original file may not be (items without UUIDs get random ones). */
   private readonly base: Uint8Array;
   private readonly entries: JournalEntry[] = [];
+  /** The gid of every sequenced group: a group resent after a reconnect is applied once. */
+  private readonly gids = new Set<string>();
   private readonly jobs: JobRunner;
   lastDrc: DrcResult | undefined;
   readonly stats = { groups: 0, rejected: 0, merged: 0, applyMs: [] as number[] };
@@ -114,6 +120,7 @@ export class DocSession {
       }
       this.seq = e.seq;
       this.entries.push(e);
+      this.gids.add(e.gid);
       for (const op of e.ops) this.noteHistory(op.kiid, e.seq, e.clientId);
     }
     this.snapshotSeq = snap ? snap.seq : 0;
@@ -213,16 +220,30 @@ export class DocSession {
     for (const c of this.clients) if (c !== except && c.ws.readyState === c.ws.OPEN) c.ws.send(text);
   }
 
-  join(ws: WebSocket, peer: Peer): Client {
+  /**
+   * A client says hello. @a resume: where a reconnecting client was; if that point is in this
+   * history the welcome brings it up to date instead of carrying the whole board. A connection of
+   * the same clientId still open (a socket that died without closing) is replaced.
+   */
+  join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null }): Client {
+    for (const old of this.clients) {
+      if (old.peer.clientId !== peer.clientId) continue;
+      this.clients.delete(old);
+      old.ws.close(4000, "replaced by a new connection");
+    }
     const c: Client = { ws, peer, presence: {} };
     const presence: Record<string, PresenceState> = {};
     for (const o of this.clients) presence[o.peer.clientId] = o.presence;
+    const resume = opts.resume && this.resumable(opts.resume) ? this.catchUp(opts.resume) : undefined;
     this.send(c, {
       t: "welcome",
       doc: this.id,
       seq: this.seq,
       kind: this.model.kind,
-      board: b64(this.model.save(this.h)),
+      gid: this.entryAt(this.seq)?.gid ?? null,
+      revision: opts.revision,
+      board: resume ? undefined : b64(this.model.save(this.h)),
+      resume,
       pro: this.pro ? b64(this.pro) : undefined,
       name: this.name,
       you: peer,
@@ -233,6 +254,28 @@ export class DocSession {
     this.clients.add(c);
     this.broadcast({ t: "peer", event: "join", peer }, c);
     return c;
+  }
+
+  private entryAt(seq: number): JournalEntry | undefined {
+    const e = this.entries[seq - 1];
+    return e?.seq === seq ? e : this.entries.find((x) => x.seq === seq);
+  }
+
+  /** Is @a r a point in this document's history (the same group at the same seq)? */
+  private resumable(r: ResumeFrom) {
+    if (!Number.isInteger(r.seq) || r.seq < 0 || r.seq > this.seq || !Array.isArray(r.pending)) return false;
+    return r.seq === 0 ? r.gid === null : this.entryAt(r.seq)?.gid === r.gid;
+  }
+
+  /** What a client at @a r needs to be at the current seq. */
+  private catchUp(r: ResumeFrom) {
+    const items: CanonicalOp[] = [];
+    for (const [kiid, h] of this.history) {
+      if (!h.length || h[h.length - 1].seq <= r.seq) continue;
+      const now = this.model.stateOf(this.h, kiid);
+      items.push(now ? { kind: "modify", kiid, state: now.state, ...(now.parent ? { parent: now.parent } : {}) } : { kind: "remove", kiid });
+    }
+    return { accepted: r.pending.filter((g) => this.gids.has(g)), items };
   }
 
   leave(c: Client) {
@@ -281,6 +324,8 @@ export class DocSession {
   }
 
   private applyGroup(c: Client, msg: Extract<ClientMessage, { t: "ops" }>) {
+    // Resent after a reconnect, but already sequenced (the resume told the client so)
+    if (this.gids.has(msg.gid)) return;
     const t0 = performance.now();
     let planned: ReturnType<DocSession["plan"]>;
     try {
@@ -303,6 +348,7 @@ export class DocSession {
     for (const o of canonical) this.noteHistory(o.kiid, seq, c.peer.clientId);
     const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
     this.entries.push(entry);
+    this.gids.add(entry.gid);
     if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
     const applyMs = performance.now() - t0;
     this.stats.groups++;
@@ -373,6 +419,7 @@ export class DocSession {
     for (const o of canonical) this.noteHistory(o.kiid, seq, "server");
     const entry: JournalEntry = { seq, gid, clientId: "server", baseSeq: seq - 1, at: Date.now(), ops };
     this.entries.push(entry);
+    this.gids.add(entry.gid);
     if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
     this.stats.groups++;
     this.broadcast({ t: "ops", seq, gid, clientId: "server", baseSeq: seq - 1, ops: canonical, sentAt: Date.now(), applyMs: performance.now() - t0 });
