@@ -56,7 +56,9 @@ they happen. Downloads include the live schematic files, in KiCad 10.0 format by
 [results](docs/build/m10-results.md)): Update PCB from Schematic (F8) and Update Schematic from PCB
 run KiCad's own update code with KiCad's dialog options, preview changes in KiCad's report, and apply
 each update as a single edit that everyone sees and can undo in one step. Board history records which
-schematic revision each PCB update came from.
+schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
+and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
+footprints; and apply all assignments as a single edit.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

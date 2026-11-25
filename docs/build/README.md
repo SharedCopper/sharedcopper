@@ -102,6 +102,22 @@ bash scripts/project-sync-test.sh cairo webgpu   # two browsers: the panels, F8,
 bash scripts/compare/m10-all.sh        # the M10 tests and every suite before them, then the image + deploy test
 ```
 
+Assign Footprints (M10 b; KiCad patches 0064–0066) is CvPcb's model without its frame
+(`core-harness/src/cvpcb.h`): CvPcb's symbol list from eeschema's netlist, KiCad's `FOOTPRINT_FILTER` set up
+as CvPcb's list box does, over a footprint list of `FOOTPRINT_INFO`s (the official libraries' from
+`fp-info.json`, which `server/scripts/fp-info.mjs` makes with the wasm core when the image is built; the
+project's own libraries read in place), and CvPcb's Apply through `SCH_EDITOR_CONTROL::AssignFootprints()`
+as one op group:
+
+```bash
+bash scripts/cvpcb/smoke.sh            # fp-info.json from the wasm core == `core-harness fplib info` (native) on
+                                       # every official footprint; then the project-sync smoke with
+                                       # scripts/project-sync/steps-cvpcb.json (lists, filters, assignments,
+                                       # undo, Update PCB after), native == wasm -> build/cvpcb/summary.txt
+bash scripts/cvpcb-test.sh cairo webgpu   # two browsers: the panel, filters, preview, Apply, undo, phone
+                                       # width, and the KiCad 10.0.8 round trip of the sheets (ERC)
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel
@@ -287,7 +303,8 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
 | `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
-| `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`) |
+| `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`); `project_libs.h`: the netlist and library lookup they share with Assign Footprints |
+| `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |

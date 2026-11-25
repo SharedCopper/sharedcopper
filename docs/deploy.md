@@ -90,6 +90,11 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   the board and selected. Board history records which schematic revision each update came from. Update
   Schematic from PCB (the same row) brings reference designators, values, footprint assignments, net
   names, attributes, and other fields changed on the board back into the schematic the same way.
+  Assign Footprints (the same row) works like KiCad's CvPcb, listing each symbol with its current
+  footprint alongside every footprint in the official and project libraries. Filter footprints by the
+  symbol's footprint filters or pin count, by library, or by search text; select a footprint to preview
+  it. Assign Footprint (or a double-click) stages the assignment, and Apply writes all pending changes
+  to the schematic as a single edit (one undo step) for everyone.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

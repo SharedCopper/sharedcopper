@@ -66,6 +66,11 @@ edit of its footprint (as KiCad's own undo stack treats it).
   page sends it only once its own schematic edits are acknowledged, and takes the netlist inside the
   schematic session's queue). The server rejects a source seq that document has not reached, journals
   `source` with the group and broadcasts it; replay and undo treat the group as any other.
+- **Assign Footprints** (M10 b) keeps the footprints a user picks in the page until Apply, as CvPcb
+  keeps them until it hands them to eeschema; Apply is one schematic op group (every symbol whose
+  Footprint field changes, all instances of a reused sheet's symbol), so it undoes in one step. The
+  footprint list is read-only data (`/fplib/fp-info.json` and the project's libraries): nothing about it
+  travels as ops.
 - **Saves are canonical**: every copy saves with `CTL_TRACKS_IN_RELOAD_ORDER` (KiCad patch 0023):
   tracks are written in the order a reload would number their nets, not by in-memory net code,
   so copies loaded at different times (and `kicad-cli` re-saving the file) write the same bytes.

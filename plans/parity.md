@@ -623,15 +623,53 @@ Steps (increment a):
    opens the panel) and "Continue Anyway", and "haven't synced yet". Kept "Infos" (KiCad's report panel's
    own chip) and KiCad's messages verbatim.
 
-Where to resume (next: increment b, then h → c → g → d → e → f): b is cvpcb's model in the core.
-From the pinned source: cvpcb's filtering is `FOOTPRINT_FILTER` (`include/footprint_filter.h`, GUI-free:
-the symbol's `ki_fp_filters` patterns, pin count, library; `common/footprint_filter.cpp`) applied by `FOOTPRINTS_LISTBOX::SetFootprints`
-(`cvpcb/footprints_listbox.cpp`, GUI: its filtering loop is the part to split out; cvpcb's automatic
-association is `cvpcb/auto_associate.cpp`); the assignment itself
-is the symbol's Footprint field (`SchEditSetField`, one op group for a batch as cvpcb's Apply/Save does);
-the footprint index is the server's `/fplib/index.json` (the page's `FootprintLibrary`) plus project
-libraries, the preview `FootprintPreview()` (`core-harness/src/footprints.h`). Keep using
-`~/build/m10-run.sh <sha> [command]` on `~/build/KiCadWeb-563fe3c3` and `scripts/compare/m10-all.sh`.
+Increments b → h → c → g → d → e → f run in worktree `.claude/worktrees/agent-a3cd405b88e9fe785` (branch
+`worktree-agent-a3cd405b88e9fe785`, off `4667248`), KiCad clone in its `upstream/kicad` (cloned from the main
+checkout's, `web` rebuilt from `patches/kicad/`), built and tested in the same sentinel checkout through
+`~/build/m10-run.sh <sha> [command]` (the sha `rbuild -- 'git rev-parse HEAD'` prints). Sentinel disk at the
+start: 1.8T, 74G free (96%).
+
+Decisions (increment b, Claude, 2026-11-25, from the source at the pinned commit):
+- **CvPcb's model** in the core (`core-harness/src/cvpcb.h`), no frame: the symbols are what eeschema sends
+  CvPcb (`sendNetlistToCvpcb()`: `NETLIST_EXPORTER_KICAD`, `GNL_ALL | GNL_OPT_KICAD`, after
+  `ReadyToNetlist()` with CvPcb's own "Assigning footprints requires a fully annotated schematic.") read
+  by `KICAD_NETLIST_READER` as `readSchematicNetlist()` does ("$noname" cleared, sorted by reference), each
+  with its footprint filters and pin count (the libpart's pins). `project_libs.h` now holds what Update
+  PCB and Assign Footprints share (`ReadSchematicNetlist()`, `LIBRARY_SOURCE`).
+- **Filters**: KiCad's `FOOTPRINT_FILTER` set up by `SetUpCvpcbFootprintFilter()`, the part of
+  `FOOTPRINTS_LISTBOX::SetFootprints()` that turns CvPcb's toggles into criteria, split out of the list
+  box (patch 0064, `cvpcb/cvpcb_filter.cpp`, built into the core). The toggles keep CvPcb's labels and
+  start off (`filter_footprint` = 0 in `cvpcb_settings.cpp`); the page remembers them (localStorage),
+  as CvPcb keeps them in its settings.
+- **The footprint list** is a `FOOTPRINT_LIST` of `FOOTPRINT_INFO`s with what `FOOTPRINT_INFO_IMPL::load()`
+  fills (description, keywords, `GetNumberedPadCount()`), sorted by KiCad's `operator<`. KiCad 10 loads
+  every library footprint to get them (it dropped the fp-info-cache file); a page cannot fetch ~150
+  libraries for that, and the bundle index's pad count is not KiCad's (numbered pads only, no NPTH,
+  "A1_B12" counts twice). So the official libraries' info is computed once by KiCad's reader:
+  `FootprintInfoRows()` in the wasm core run by `server/scripts/fp-info.mjs` in the image's runtime
+  stage (after the core; `fplib/fp-info.json`, precompressed), the page loads it into the core once
+  (`kicadweb.cvpcb.v1.Load`). The project's own libraries (its `fp-lib-table`) are read in place each time
+  the symbol list is read; a project library hides an official one of the same name. Libraries are
+  listed as `BuildLibrariesList()` does (pinned first, `StrNumCmp` order).
+- **Assignments** stay in the page until Apply (CvPcb's list until "Apply, Save Schematic & Continue";
+  no save here, the server keeps the document): Apply formats CvPcb's netlist
+  (`NETLIST::FormatCvpcbNetlist()`) and gives it to `SCH_EDITOR_CONTROL::AssignFootprints()` split from
+  the frame (patch 0065), one capturing commit, one op group. Patch 0066 stages hiding the field.
+- **The footprint viewer** is the chooser's `FootprintPreview()` (polygons per layer class), from the
+  project's library folder or the official one the page fetches.
+- Left out: CvPcb's automatic association (`.equ` files; needs the project's equivalence files and a
+  frameless split of `AutomaticFootprintMatching()`), the legacy footprint id conversion and the `.cmp`
+  conflict dialog (pre-KiCad-5 files), "Save to Schematic and File".
+
+Steps (increment b):
+1. [x] Patches 0064–0066; core `cvpcb`, `project_libs.h`, `core-harness fplib info`, script steps, Embind;
+       `server/scripts/fp-info.mjs`, the image's runtime stage
+2. [ ] Smoke (`scripts/cvpcb/smoke.sh`: fp-info native == wasm; steps-cvpcb.json on 4 projects)
+3. [ ] App: protocol, worker, `app/src/schematic/footprints-panel.ts`, the edit action; e2e C1–C7
+       (`scripts/cvpcb-test.sh`, Cairo and WebGPU), KiCad 10.0.8 round trip
+4. [ ] Every suite (`scripts/compare/m10-all.sh`, now 32); docs; Gemini 4 Neon review; merge
+
+Where to resume: increment b in progress (above). Then h → c → g → d → e → f.
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
