@@ -380,7 +380,10 @@ Steps (increment 4: symbols from libraries + properties):
    symbols placeholder with power examples, "or" in the placeholders, "Choose a symbol first",
    "22,911", "Change not applied: <reason>", "Show" for a field's visibility (KiCad's column name),
    "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
-Increments 5 and 6: not started (the session that did 3 and 4 stopped at a merged increment 4).
+Increments 5 and 6 — in progress, branch `worktree-agent-af6883f5e959b755a` (worktree
+`.claude/worktrees/agent-af6883f5e959b755a`, off `ac973b4`; KiCad clone in its `upstream/kicad`, `web`
+rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
+each snapshot rbuild sends checked out there). Sentinel disk at the start: 1.8T, 79G free (96%).
 Notes for whoever picks them up, from reading the pinned source:
 - Annotate: `SCH_EDIT_FRAME::AnnotateSymbols()` (`eeschema/annotate.cpp`) needs the frame only for its
   current sheet, the selection tool's selection, `SetSheetNumberAndCount()` (forwards to `SCHEMATIC`),
