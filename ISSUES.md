@@ -89,15 +89,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** any of those tests; a step whose `ok` expression short-circuits on `undefined` or `null`.
 - **Why it matters:** a broken feature can show as green.
 
-## Collab test "a deploy: pages reload by themselves" failed once on WebGPU
-
-- **What:** `app/test/collab.mjs` (WebGPU run, `scripts/compare/m9-all.sh collab-webgpu`) failed
-  "a deploy: pages reload by themselves, the edit made meanwhile kept" once on 2026-11-24
-  ~5:00 PM PST (01:00Z) after M9 increment 2 merged with `a530b5f`; the immediate rerun passed, and
-  the Cairo run passed both times. The log has no detail beyond the FAIL line.
-- **Repro:** rerun `scripts/compare/m9-all.sh collab-webgpu` until it fails.
-- **Why it matters:** a flaky reconnect check hides real reconnect failures.
-
 ## The source offer leans on third-party hosts for the code we serve
 
 - **What:** `/source` points at our commit, but that commit names the rest of the corresponding
