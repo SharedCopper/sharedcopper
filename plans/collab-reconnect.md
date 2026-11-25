@@ -55,4 +55,8 @@ until it was refreshed by hand. Make a refresh never necessary.
       offline 103 ms; silent drop found in 28.7 s, healed 29.5 s; restart back in 3.5 s;
       deploy reload 5.3 s.
 - [x] docs: collab-protocol.md "Connection loss and resume"
-- [ ] deploy, check `/healthz` revision
+- [x] rebased onto M9, both suites green on sentinel; on origin as `a530b5f`, `7872e7b`, `839402f`
+- [x] image built from `a2d71a7` (CI run 45530620971, success)
+- [ ] deploy: waiting on the ops repo's Renovate bump; `/healthz` still `4726538` at
+      2026-11-24 6:29 PM PST (02:29Z). Tabs opened before the deploy run the old code and need one
+      last refresh; from then on, never.

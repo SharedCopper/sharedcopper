@@ -3,6 +3,14 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## Image build fails when ftp.gnu.org is unreachable
+
+- **What:** CI "Build image" run 45523352347 (`7429044`, 2026-11-24 5:52 PM PST (01:52Z)) failed in
+  the `fonts` stage: `curl: (28) Failed to connect to ftp.gnu.org port 443 after 132774 ms`, four
+  tries, then `error: freefont-ttf-20120503.zip: sha256 mismatch ()`. The next run (`f1e1104`) passed.
+- **Repro:** `scripts/fonts.sh` while ftp.gnu.org is down or slow.
+- **Why it matters:** every deploy depends on one host that isn't ours being up.
+
 ## DRC marker position differs between wasm and native on two boards
 
 - **What:** violation *counts* match, but on `api_kitchen_sink` (1 marker) and `tinytapeout-demo`
