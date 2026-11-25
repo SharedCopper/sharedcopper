@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress, branch `worktree-agent-a8110184424c9cb60` (2026-11-25)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b → h → c → g → d → e → f in progress, branch `worktree-agent-a3cd405b88e9fe785` (2026-11-25)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
