@@ -4,7 +4,8 @@
 # and a dense corpus board (KiCad's vme-wren demo). Nothing opens on any screen.
 #
 #   scripts/selection-test.sh [board.kicad_pcb ...]
-# Output: build/selection/e2e/<board>/ (results.json, screenshots)
+#   env: RENDERER=webgpu draws both clients with KiCad's GPU canvas on WebGPU (default cairo)
+# Output: build/selection/e2e/<board>/ or build/selection/e2e-<renderer>/<board>/ (results.json, screenshots)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
@@ -20,12 +21,12 @@ FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 status=0
 for board in "${boards[@]}"; do
   [ -f "$board" ] || die "missing $board"
-  OUT=$BUILD/selection/e2e/$(basename "$board" .kicad_pcb)
+  OUT=$BUILD/selection/e2e${RENDERER:+-$RENDERER}/$(basename "$board" .kicad_pcb)
   rm -rf "$OUT"
   mkdir -p "$OUT"
   log "selection test on $(basename "$board")"
   in_image playwright node "$ROOT/app/test/selection.mjs" --server "$ROOT/server/src/main.ts" \
     --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
-    --board "$board" --out "$OUT" || status=1
+    --board "$board" --out "$OUT" --renderer "${RENDERER:-cairo}" || status=1
 done
 exit "$status"

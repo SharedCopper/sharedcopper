@@ -343,6 +343,8 @@ export interface ListedItem {
   kiid: string;
   class: string;
   ref?: string;
+  /** Pads: their footprint. */
+  parent?: string;
   x: number;
   y: number;
   bbox: [number, number, number, number];

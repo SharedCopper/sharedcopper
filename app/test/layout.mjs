@@ -10,7 +10,8 @@
 //   - a route with a via (V) that changes layer, finished with a double click
 //   - a route in shove mode; a route abandoned with Escape (no change)
 //   - Bob moves a footprint while Alice routes (his op waits until her route is committed)
-//   - Alice drags a track with the router (drag 45°) in the select tool
+//   - Alice drags a track with the router (drag 45°) in the select tool; on her screen the track
+//     stays drawn: selected, then where the router has it during the drag, and after the drop
 //   - Alice undoes the drag and a route (per-user undo)
 // Zones (app/src/collab/zone.ts):
 //   - Alice draws a GND zone on B.Cu with the zone tool (Z); Bob sees the outline being drawn
@@ -23,16 +24,21 @@
 //   - grid: a 0.5 mm grid, a footprint dragged with the mouse lands on it
 //   - while a footprint with unrouted pads is dragged, its ratsnest follows it and its nets are
 //     highlighted; after the drop both are back to normal
+//   - R and F while a footprint is dragged turn and flip it in the drag (pcbnew's move): its ratsnest
+//     keeps ending on its pads, and the drop is one change that one Ctrl+Z undoes
 //   - R rotates, F flips the selected footprint; a box drag selects; Ctrl+C / Ctrl+V pastes a copy
 //     at the pointer; a track's width set in the track panel; Ctrl+Z undoes the paste
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
 //
 //   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
-//                   --out <dir> [--only route]
+//                   --out <dir> [--renderer cairo|webgpu]
 import { spawn } from "node:child_process";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
+
+import { drawnOver, shown, stageShot, stageShotWithout } from "./stage-pixels.mjs";
+import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -43,6 +49,7 @@ const opt = (name, dflt) => {
 };
 const out = opt("out");
 const board = opt("board");
+const renderer = opt("renderer", "cairo");
 const port = Number(opt("port", "8766"));
 await mkdir(out, { recursive: true });
 
@@ -74,8 +81,9 @@ await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 
-const result = { board: stem, steps: [], timings: {} };
-const browser = await chromium.launch({ headless: true });
+const result = { board: stem, renderer, steps: [], timings: {} };
+// WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
+const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
 result.browser = `chromium ${browser.version()}`;
 
 async function openClient(name) {
@@ -84,8 +92,10 @@ async function openClient(name) {
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-  await page.goto(`${base}/?doc=demo&name=${name}`);
+  await page.goto(`${base}/?doc=demo&name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return { name, page, logs };
 }
 
@@ -292,12 +302,52 @@ try {
       heldAtAlice, final, start: other.x, ...c });
   }
 
+  // ---- R5s: Bob opens the board again (the tracks are now part of what loads) and clicks one: the
+  // selection hides it in the board and draws it on top, so it must stay drawn
+  {
+    await B.page.reload();
+    await B.page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+    await B.page.evaluate(() => document.activeElement?.blur());
+    const tracks = (await ev(B, () => window.kicadweb.collab.list("PCB_TRACK")))
+      .filter((t) => Math.max(t.bbox[2], t.bbox[3]) > 800_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]));
+    let checked = null;
+    for (const key of ["PageUp", "PageDown"]) {
+      await B.page.keyboard.press(key);
+      await B.page.waitForTimeout(100);
+      for (const t of tracks) {
+        const [bx, by, bw, bh] = t.bbox;
+        await zoomTo(B, bx + bw / 2, by + bh / 2, 12);
+        const p = await toClient(B, bx + bw / 2, by + bh / 2);
+        const hit = await B.page.evaluate(async (p) => {
+          const st = document.getElementById("stage").getBoundingClientRect();
+          return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+        }, p);
+        if (hit?.top !== t.kiid) continue;
+        await B.page.mouse.move(p.x, p.y);
+        const under = await stageShotWithout(B.page, "Tracks");
+        await B.page.mouse.click(p.x, p.y);
+        await waitIn(B, (k) => window.kicadweb.collab.tool.selection.includes(k), t.kiid, 5000);
+        await B.page.waitForTimeout(300);
+        const selected = await stageShot(B.page);
+        await shot(B, "r5s-track-selected");
+        const centre = bw > bh ? [bx, by + bh / 2, bx + bw, by + bh / 2] : [bx + bw / 2, by, bx + bw / 2, by + bh];
+        checked = { track: t.kiid, drawn: await drawnOver(B.page, under, selected, [{ pts: centre }]) };
+        await B.page.keyboard.press("Escape");
+        break;
+      }
+      if (checked) break;
+    }
+    step({ name: "R5s Bob reopens the board and clicks a track: it stays drawn when selected", ok: !!checked && shown(checked.drawn),
+      tracks: tracks.length, ...checked });
+  }
+
   // ---- R6: Alice drags a track with the router (select tool, drag 45°)
   let draggedTrack = null;
   {
     await A.page.keyboard.press("Escape"); // back to the select tool
     const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK")))
-      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 800_000)
+      // Horizontal or vertical ones, so the box of where the track was is the track
+      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 800_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]))
       .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
     let done = false;
     const misses = [];
@@ -325,24 +375,42 @@ try {
       await zoomTo(B, cx, cy, 12);
       const before = await converged("before R6");
       // pcbnew's default left drag ("drag selected"): click the track first, then drag it
+      await A.page.mouse.move(p.x, p.y);
+      const under = await stageShotWithout(A.page, "Tracks");
       await A.page.mouse.click(p.x, p.y);
       await waitIn(A, (k) => window.kicadweb.collab.tool.selection.includes(k), t.kiid, 5000);
       await A.page.mouse.move(p.x, p.y);
+      await A.page.waitForTimeout(300);
+      const shotBefore = await stageShot(A.page);
       await A.page.mouse.down();
       const horizontal = t.bbox[2] > t.bbox[3];
       for (let i = 1; i <= 12; i++) await A.page.mouse.move(p.x + (horizontal ? 0 : i * 3), p.y + (horizontal ? i * 3 : 0));
-      await A.page.waitForTimeout(200);
+      await A.page.waitForTimeout(300);
+      // What Alice sees while she drags: the track where the router has it now (pcbnew keeps it drawn)
+      const preview = await ev(A, () => window.kicadweb.collab.tool.routerDragState?.preview ?? null);
+      const shotDuring = await stageShot(A.page);
       await shot(A, "r6-dragging");
       await shot(B, "r6-dragging");
       await A.page.mouse.up();
       await settle();
+      await A.page.waitForTimeout(300);
+      const shotAfter = await stageShot(A.page);
       const after = await converged("R6");
       draggedTrack = t.kiid;
       const log = (await ev(A, () => window.kicadweb.collab.session.log)).slice(-2);
       // The router re-creates the dragged segments (adds), a plain move would modify the track
       const byRouter = log.some((l) => / add PCB_TRACK /.test(l));
-      step({ name: "R6 Alice drags a track with the router (drag 45°)", ok: after.hash !== before.hash && byRouter, track: t.kiid,
-        byRouter, ...after, log });
+      // Drawn over the board without its tracks: the selected track (selection hides it in the board
+      // and draws it on top), then where the router has it during the drag, and after the drop
+      const tracksNow = preview?.tracks ?? [];
+      const [bx, by, bw, bh] = t.bbox;
+      const centre = horizontal ? [bx, by + bh / 2, bx + bw, by + bh / 2] : [bx + bw / 2, by, bx + bw / 2, by + bh];
+      const selected = await drawnOver(A.page, under, shotBefore, [{ pts: centre }]);
+      const during = tracksNow.length ? await drawnOver(A.page, under, shotDuring, tracksNow) : null;
+      const dropped = tracksNow.length ? await drawnOver(A.page, under, shotAfter, tracksNow) : null;
+      step({ name: "R6 Alice drags a track with the router (drag 45°); it stays drawn when selected, while dragged and after the drop",
+        ok: after.hash !== before.hash && byRouter && shown(selected) && shown(during, 0.4) && shown(dropped, 0.4), track: t.kiid,
+        byRouter, previewTracks: tracksNow.length, drawnSelected: selected, drawnDuring: during, drawnAfter: dropped, ...after, log });
       done = true;
       break;
     }
@@ -612,6 +680,81 @@ try {
           && done.lines.length === 0 && same(done.highlight, idle.highlight),
         footprint: fp, net: edge.netName, lines: [mid1.lines.length, mid2.lines.length], highlight: [idle.highlight, mid1.highlight, done.highlight],
         ...(await converged("B1r")) });
+    }
+  }
+
+  // ---- B1t: R and F while dragging a footprint, as in pcbnew's move: the footprint turns and flips
+  // where it is dragged, its ratsnest keeps ending on its pads, and the drop is one change (one undo)
+  {
+    await A.page.keyboard.press("Escape");
+    const unlocked = new Set((await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked).map((f) => f.kiid));
+    const edge = (await ratsnest(A)).find((e) => e.aType === "PAD" && e.net > 0 && unlocked.has(e.aTop) && e.aTop !== e.bTop);
+    if (!edge) {
+      step({ name: "B1t R and F while dragging a footprint", ok: false, note: "no unrouted pad on an unlocked footprint" });
+    } else {
+      const fp = edge.aTop;
+      const start = await converged("before B1t");
+      const before = await ev(A, (k) => window.kicadweb.collab.info(k), fp);
+      await zoomTo(A, before.x, before.y, 15);
+      // Grab it by a pad (not one of its texts, which a press there would move alone)
+      const grab = await ev(A, async (k) => {
+        const api = window.kicadweb.collab;
+        const st = document.getElementById("stage").getBoundingClientRect();
+        for (const pad of (await api.list("PAD")).filter((p) => p.parent === k)) {
+          const p = api.toClient(pad.x, pad.y);
+          if (p.x < st.left + 5 || p.y < st.top + 5 || p.x > st.right - 5 || p.y > st.bottom - 5) continue;
+          const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
+          if (h && h.top === k) return p;
+        }
+        return null;
+      }, fp);
+      // Every local ratsnest line ends on one of the dragged footprint's pads, where they are now
+      const linesOnPads = async () => {
+        const f = await ev(A, () => window.kicadweb.collab.moveFeedback());
+        const pads = (await ev(A, () => window.kicadweb.collab.list("PAD"))).filter((p) => p.parent === fp);
+        const onPad = (q) => pads.some((p) => Math.hypot(p.x - q[0], p.y - q[1]) <= 2000);
+        const off = f.lines.filter((l) => !onPad(l.a) && !onPad(l.b));
+        return { lines: f.lines.length, off: off.length, example: off[0] ?? null };
+      };
+      const otherSide = before.layer === "B.Cu" ? "F.Cu" : "B.Cu";
+      // The footprint selected (a click on a pad may take the pad), then dragged by its pad
+      await ev(A, (k) => window.kicadweb.collab.select([k]), fp);
+      await waitIn(A, (k) => window.kicadweb.collab.tool.selection.includes(k), fp, 5000);
+      await A.page.mouse.move(grab.x, grab.y);
+      await A.page.mouse.down();
+      for (let i = 1; i <= 5; i++) await A.page.mouse.move(grab.x + i * 8, grab.y + i * 6);
+      await waitIn(A, () => window.kicadweb.collab.moveFeedback().then((f) => f.lines.length > 0), null, 5000).catch(() => {});
+      const moving = await linesOnPads();
+      const o0 = before.orientation;
+      await A.page.keyboard.press("r");
+      await waitIn(A, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation !== o), [fp, o0], 5000).catch(() => {});
+      const rotatedAt = await ev(A, (k) => window.kicadweb.collab.info(k), fp);
+      for (let i = 6; i <= 10; i++) await A.page.mouse.move(grab.x + i * 8, grab.y + i * 6);
+      await waitIn(A, (p) => window.kicadweb.collab.info(p[0]).then((n) => n.x !== p[1] || n.y !== p[2]), [fp, rotatedAt.x, rotatedAt.y], 5000).catch(() => {});
+      await A.page.waitForTimeout(100);
+      const rotated = { ...(await linesOnPads()), orientation: (await ev(A, (k) => window.kicadweb.collab.info(k), fp)).orientation };
+      await shot(A, "b1t-rotated");
+      await A.page.keyboard.press("f");
+      await waitIn(A, ([k, l]) => window.kicadweb.collab.info(k).then((i) => i.layer === l), [fp, otherSide], 5000).catch(() => {});
+      const flippedAt = await ev(A, (k) => window.kicadweb.collab.info(k), fp);
+      for (let i = 11; i <= 14; i++) await A.page.mouse.move(grab.x + i * 8, grab.y + i * 6);
+      await waitIn(A, (p) => window.kicadweb.collab.info(p[0]).then((n) => n.x !== p[1] || n.y !== p[2]), [fp, flippedAt.x, flippedAt.y], 5000).catch(() => {});
+      await A.page.waitForTimeout(100);
+      const flipped = { ...(await linesOnPads()), layer: (await ev(A, (k) => window.kicadweb.collab.info(k), fp)).layer };
+      await shot(A, "b1t-flipped");
+      await A.page.mouse.up();
+      await waitIn(B, ([k, l]) => window.kicadweb.collab.info(k).then((i) => i.layer === l), [fp, otherSide], 8000).catch(() => {});
+      const dropped = await converged("B1t");
+      const atBob = await ev(B, (k) => window.kicadweb.collab.info(k), fp);
+      const log = (await ev(A, () => window.kicadweb.collab.session.log)).slice(-3);
+      await A.page.keyboard.press("Control+z");
+      const undone = await converged("B1t undo");
+      const good = (s) => s.lines > 0 && s.off === 0;
+      step({ name: "B1t R and F while dragging a footprint: it turns and flips in the drag, the ratsnest stays on its pads, one undo step",
+        ok: good(moving) && good(rotated) && good(flipped) && ((rotated.orientation - o0 + 360) % 360) === 90 && flipped.layer === otherSide
+          && atBob.layer === otherSide && dropped.converged && undone.hash === start.hash,
+        footprint: fp, ref: before.reference, moving, rotated, flipped, orientation: [o0, rotated.orientation, atBob.orientation],
+        undoneToStart: undone.hash === start.hash, log, ...undone });
     }
   }
 

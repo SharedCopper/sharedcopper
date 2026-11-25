@@ -14,6 +14,7 @@ import type {
   FilterCategory,
   HitItem,
   ItemInfo,
+  RouterState,
   SelectionAction,
   SelectionChoice,
   SelectionResult,
@@ -94,6 +95,8 @@ export class SelectMoveTool implements ToolHandler {
   pointer: Point = { x: 0, y: 0 };
   /** The clarification menu (tests read its labels). */
   readonly menu: PopupMenu;
+  /** The router's state after the last move of a track drag (its preview), null outside one. */
+  routerDragState: RouterState | null = null;
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
   private longPress: ReturnType<typeof setTimeout> | null = null;
@@ -278,6 +281,7 @@ export class SelectMoveTool implements ToolHandler {
       this.rdrag = null;
       rd.moves.clear();
       await rd.moves.flush();
+      this.routerDragState = null;
       if (await rd.began) {
         await this.session.endDrag(async () => {
           const r = await this.core.request("kicadweb.router.v1.DragEnd", { x: world.x, y: world.y });
@@ -602,6 +606,7 @@ export class SelectMoveTool implements ToolHandler {
     const moves = new MoveQueue(async (p) => {
       if (!(await began)) return;
       const r = await this.core.request("kicadweb.router.v1.DragMove", p);
+      this.routerDragState = r.state ?? null;
       const now = performance.now();
       if (now - this.lastPresence > 30) {
         this.lastPresence = now;

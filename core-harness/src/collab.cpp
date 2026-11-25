@@ -1387,6 +1387,12 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
     if( aClass == "ZONE" )
         items.insert( items.end(), board->Zones().begin(), board->Zones().end() );
 
+    if( aClass == "PAD" )
+    {
+        for( FOOTPRINT* fp : board->Footprints() )
+            items.insert( items.end(), fp->Pads().begin(), fp->Pads().end() );
+    }
+
     json out = json::array();
 
     for( BOARD_ITEM* item : items )
@@ -1405,6 +1411,9 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
 
         if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( item ) )
             j["ref"] = utf8( fp->GetReference() );
+
+        if( item->Type() == PCB_PAD_T && item->GetParentFootprint() )
+            j["parent"] = kiidStr( item->GetParentFootprint()->m_Uuid );
 
         out.push_back( j );
     }

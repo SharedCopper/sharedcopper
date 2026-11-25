@@ -140,6 +140,7 @@ bash scripts/fplib/fetch.sh            # KiCad's footprint libraries (fplib.lock
                                        # build/fplib/<version>/ (index.json, libs/<Library>.json)
 bash scripts/layout-test.sh            # server + two headless Chromium clients: the layout tools by mouse
                                        # and keyboard, convergence, then the KiCad 10.0.8 round trip
+                                       # (RENDERER=webgpu: both clients on the GPU canvas)
 bash scripts/router/fiber-spike.sh     # approach (a) measured: Emscripten fibers + Asyncify on the core
 ```
 
@@ -151,6 +152,7 @@ bash scripts/selection/smoke.sh        # core-level: KiCad's selection tool, scr
                                        # answers, pcbnew's expected ones; a click grid over vme-wren
 bash scripts/selection-test.sh         # server + two headless Chromium clients: clicks, modifiers, box,
                                        # long press menu, filter chips, drag preference, phone width
+                                       # (RENDERER=webgpu: both clients on the GPU canvas)
 bash scripts/zoom-test.sh              # headless Chromium, Cairo and WebGPU: rapid wheel zooms on XB2 head
                                        # and vme-wren; every composited frame at the zoom asked for
 bash scripts/gpu-test.sh               # headless Chromium, WebGPU vs Cairo on XB2 head and pic_programmer:
