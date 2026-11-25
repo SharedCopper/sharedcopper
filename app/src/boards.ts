@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The board and project list page (/): upload a board or a whole KiCad project (a folder, or its
-// zip), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project.
+// zip), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project,
+// delete one (confirmed inline in its row; a project's board goes with its project).
+
+import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 
 interface BoardRow {
   id: string;
@@ -113,6 +116,82 @@ function peers(clients: { name: string; color: string }[]) {
   return now;
 }
 
+// ---- delete: the row's Delete turns its actions into "Delete <name>? This removes it for everyone."
+
+const listStatus = $("list-status");
+/** Rows with a confirm open or a delete under way ("board:<id>"): the periodic refresh waits for them. */
+const busyRows = new Set<string>();
+/** Why the server refused a row's delete, shown in the row (until it goes, or the next try). */
+const rowErrors = new Map<string, string>();
+
+/** The actions' Delete for a board or project @a row, and the error of its last try. */
+function addDelete(target: DeleteTarget, row: HTMLElement, actions: HTMLElement) {
+  const { kind, id, name } = target;
+  const key = `${kind}:${id}`;
+  const button = Object.assign(document.createElement("button"), { type: "button", className: "link-btn danger", textContent: "Delete" });
+  button.setAttribute("aria-label", `Delete ${name}`);
+  actions.append(button);
+  const error = Object.assign(document.createElement("div"), { className: "row-error", textContent: rowErrors.get(key) ?? "" });
+  error.setAttribute("role", "alert");
+  actions.after(error);
+
+  button.addEventListener("click", () => {
+    busyRows.add(key);
+    error.textContent = "";
+    rowErrors.delete(key);
+    const before = [...actions.childNodes];
+    const confirm = Object.assign(document.createElement("div"), { className: "confirm" });
+    confirm.setAttribute("role", "group");
+    confirm.setAttribute("aria-label", `Delete ${name}`);
+    const text = Object.assign(document.createElement("span"), { className: "confirm-text", textContent: deletePrompt(target) });
+    const yes = Object.assign(document.createElement("button"), { type: "button", className: "danger-btn", textContent: "Delete" });
+    const no = Object.assign(document.createElement("button"), { type: "button", className: "quiet-btn", textContent: "Cancel" });
+    const buttons = Object.assign(document.createElement("span"), { className: "confirm-buttons" });
+    buttons.append(yes, no);
+    confirm.append(text, buttons);
+    actions.classList.add("confirming");
+    actions.replaceChildren(confirm);
+    no.focus();
+
+    const restore = () => {
+      actions.classList.remove("confirming");
+      actions.replaceChildren(...before);
+      busyRows.delete(key);
+    };
+    const cancel = () => {
+      restore();
+      button.focus();
+    };
+    no.addEventListener("click", cancel);
+    confirm.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !yes.disabled) {
+        e.preventDefault();
+        cancel();
+      }
+    });
+    yes.addEventListener("click", async () => {
+      yes.disabled = no.disabled = true;
+      yes.textContent = "Deleting…";
+      try {
+        await deleteDocument(kind, id);
+      } catch (err) {
+        restore();
+        const why = deleteFailure(name, err);
+        rowErrors.set(key, why);
+        error.textContent = why;
+        button.focus();
+        return;
+      }
+      busyRows.delete(key);
+      const list = row.parentElement;
+      row.remove();
+      listStatus.textContent = deletedStatus(name);
+      // The list's "nothing here" line, once the last row went
+      if (list && !list.children.length && !busyRows.size) void refresh().catch((e) => (listStatus.textContent = `Could not reload the list: ${e}`));
+    });
+  });
+}
+
 function renderProjects(projects: ProjectRow[]) {
   const host = $("projects");
   // The list refreshes every few seconds: keep the sheet lists the user opened open
@@ -125,6 +204,7 @@ function renderProjects(projects: ProjectRow[]) {
     ...projects.map((p) => {
       const card = Object.assign(document.createElement("article"), { className: "project" });
       card.setAttribute("aria-label", p.title || p.name);
+      card.dataset.projectCard = p.id;
       const head = Object.assign(document.createElement("div"), { className: "project-head" });
       const title = Object.assign(document.createElement("h2"), { className: "project-title" });
       title.append(plainLink(p.title || p.name, `/p/${p.id}`));
@@ -150,6 +230,7 @@ function renderProjects(projects: ProjectRow[]) {
         plainLink("Zip (Nightly)", `${api}?format=native`, true),
       );
       head.append(title, actions);
+      addDelete({ kind: "project", id: p.id, name: p.title || p.name, hasBoard: !!p.board }, card, actions);
       const now = peers(p.clients);
       now.className = "project-peers";
 
@@ -183,6 +264,10 @@ async function refresh() {
     fetch("/api/boards").then((r) => r.json() as Promise<BoardRow[]>),
     fetch("/api/projects").then((r) => (r.ok ? (r.json() as Promise<ProjectRow[]>) : [])),
   ]);
+  // Not while a row asks to confirm a delete, or is deleting: this would rebuild it
+  if (busyRows.size) return;
+  const ids = new Set([...boards.map((b) => `board:${b.id}`), ...projects.map((p) => `project:${p.id}`)]);
+  for (const key of rowErrors.keys()) if (!ids.has(key)) rowErrors.delete(key);
   renderProjects(projects);
   const body = $("boards");
   const alone = boards.filter((b) => !b.project);
@@ -198,21 +283,24 @@ async function refresh() {
       if (b.title) nameTd.append(Object.assign(document.createElement("div"), { className: "muted small", textContent: `${b.name}.kicad_pcb` }));
       const added = when(b.createdAt);
       const changed = when(b.lastChange);
-      const actions = document.createElement("td");
-      actions.className = "actions";
+      const actionsTd = Object.assign(document.createElement("td"), { className: "actions-cell" });
+      const actions = Object.assign(document.createElement("span"), { className: "actions" });
+      actionsTd.append(actions);
       const api = `/api/boards/${b.id}/download`;
       actions.append(
         link("Open", `/b/${b.id}`, "Open the live board"),
         link("KiCad 10", `${api}?format=kicad10`, "Download for KiCad 10.0", true),
         link("Native", `${api}?format=native`, "Download in KiCad nightly's format", true),
       );
+      addDelete({ kind: "board", id: b.id, name: b.title || b.name }, tr, actions);
+      tr.dataset.board = b.id;
       tr.append(
         nameTd,
         cell(`${added.text}${b.uploadedBy ? ` · ${b.uploadedBy}` : ""}`, added.title),
         cell(b.seq === null && !b.lastChange ? "no edits" : changed.text, changed.title),
         cell(format(b)),
         peers(b.clients),
-        actions,
+        actionsTd,
       );
       return tr;
     }),

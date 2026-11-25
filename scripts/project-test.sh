@@ -3,8 +3,8 @@
 # in the Playwright image, Cairo then WebGPU (SwiftShader). Uploads KiCad's complex_hierarchy demo as a
 # zip and pic_programmer as a folder, then sheet navigation, item info, net highlight, cross-probing
 # both ways, view state across a reload, phone width, the project zip download, a board uploaded
-# alone, and deleting boards and projects (open pages told, files in the trash, still deleted after a
-# server restart). Nothing opens on any screen.
+# alone, and deleting boards and projects from the list page and the editor's menu (inline confirm,
+# open pages told, files in the trash, still deleted after a server restart). Nothing opens on any screen.
 #
 #   scripts/project-test.sh [cairo|webgpu ...]    (default: both)
 # Output: build/project-test/<renderer>/ (results-<renderer>.json, screenshots, the server's data dir)

@@ -57,7 +57,8 @@ bash scripts/sch-view-test.sh          # every sheet drawn by the app's Cairo an
                                        # per colour class, and WebGPU vs Cairo -> build/viewer/sch-summary.md
 bash scripts/project-test.sh           # server + headless Chromium, Cairo and WebGPU: project upload (zip and
                                        # folder), sheets, navigation, cross-probing, view state, phone, download,
-                                       # deleting boards and projects (open pages, trash, restart)
+                                       # deleting boards and projects from the list and the editor's menu
+                                       # (inline confirm, open pages, trash, restart)
 bash scripts/compare/m8-all.sh         # the M8 tests and every suite before them, then the image + deploy test
                                        # (detached: setsid nohup; build/logs/m8-all.status)
 ```

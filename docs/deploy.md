@@ -200,11 +200,13 @@ schematic document's sheet files now, or rebuilt at an earlier seq: `{seq, files
 `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`. A project's schematic is the
 collaborative document `sch:<id>` on `/collab`.
 
-Deleting (no UI yet, and no auth: the same Host check as the other routes): `DELETE /api/boards/<id>`
+Deleting: in the app, each row of the board list has Delete (a project's board goes with its project, so
+it has none of its own), confirmed inline in the row; the editor has Delete board… or Delete project… in
+its ⋯ menu, confirmed in a dialog. No auth yet: the same Host check as the other routes. `DELETE /api/boards/<id>`
 and `DELETE /api/projects/<id>` (the project's board and schematic go with it) answer
 `200 {"deleted": [{"kind": "project"|"board", "id", "name", "title"}], "trash": "<folder>"}` (a project
 first, then its board). A board that belongs to a project answers `409` naming the project; an unknown id
-`404`. Pages open on it say "This board was deleted" (or project) and stop; the id then 404s everywhere and
+`404`. Pages open on it say "This board was deleted. An admin can restore it." (or project), with a link back to the list, and stop; the id then 404s everywhere and
 leaves the lists and the `/healthz` counts.
 
 ## Storage and restarts

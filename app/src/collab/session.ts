@@ -37,6 +37,7 @@ import type {
   PresenceState,
   ServerMessage,
 } from "./protocol";
+import { deletedNotice } from "./delete-doc";
 
 type Welcome = Extract<ServerMessage, { t: "welcome" }>;
 
@@ -279,10 +280,9 @@ export class CollabSession {
     this.changed();
   }
 
-  /** "This board was deleted" (or the project that took it), for the page. */
+  /** "This board was deleted. …" (or the project that took it), for the page. */
   deletedText() {
-    const kind = this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : "board");
-    return `This ${kind} was deleted`;
+    return deletedNotice(this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : "board"));
   }
 
   /** Let go of the socket (closing it if it isn't), without reacting to anything it still does. */
@@ -355,13 +355,14 @@ export class CollabSession {
   /**
    * When this page can't continue (reloadReason), reload it: after a server update once the edits
    * made here are on the server, after a reset at once. The view comes back from the view-state store.
-   * When its document was deleted, say so and stay (a reload would only fail).
+   * When its document was deleted, say so (through @a deleted, the page's notice) and stay (a reload
+   * would only fail).
    */
-  reloadWhenNeeded(status: (text: string) => void) {
+  reloadWhenNeeded(status: (text: string) => void, deleted: (text: string) => void = status) {
     let reloading = false;
     this.onChange(async () => {
       if (this.deleted) {
-        status(this.deletedText());
+        deleted(this.deletedText());
         return;
       }
       if (!this.reloadReason || reloading) return;

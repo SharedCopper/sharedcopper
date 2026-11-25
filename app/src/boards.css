@@ -6,6 +6,9 @@
   --muted: #5d6675;
   --border: #d8dee8;
   --accent: #c96428;
+  --danger: #d13838;
+  /* White text on it reads in both themes */
+  --danger-strong: #c42b2b;
   color-scheme: light dark;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -18,6 +21,7 @@
     --muted: #8f98a8;
     --border: #2c323e;
     --accent: #e07b39;
+    --danger: #f05a5a;
   }
 }
 
@@ -245,8 +249,89 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-.actions a + a {
+.actions a + a,
+.actions a + .link-btn {
   margin-left: 10px;
+}
+
+/* A button that reads as one of the row's links (Delete) */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.link-btn.danger {
+  color: var(--danger);
+}
+
+.danger-btn {
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
+}
+
+.quiet-btn {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* The row's inline "Delete <name>? This removes it for everyone." */
+.actions.confirming {
+  white-space: normal;
+  display: block;
+  min-width: 220px;
+  max-width: 360px;
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+}
+
+.confirm-text {
+  overflow-wrap: anywhere;
+}
+
+.confirm-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.confirm button {
+  padding: 3px 12px;
+}
+
+.row-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.row-error:empty {
+  display: none;
+}
+
+.list-status {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.list-status:empty {
+  display: none;
 }
 
 .peer {
@@ -278,6 +363,15 @@ summary:focus-visible {
   .boards td {
     border: 0;
     padding: 2px 4px;
+  }
+
+  /* A row's delete confirm and its error take the row's width */
+  .boards td.actions-cell:has(.confirming, .row-error:not(:empty)) {
+    grid-column: 1 / -1;
+  }
+
+  .actions.confirming {
+    max-width: none;
   }
 
   .you {

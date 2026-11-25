@@ -100,7 +100,7 @@ test("a deleted message while connected ends the session, without reconnecting",
   expect(FakeSocket.all.length).toBe(1);
   expect(s.connected).toBe(false);
   expect(s.deleted?.what).toEqual(what);
-  expect(statusText).toBe("This board was deleted");
+  expect(statusText).toBe("This board was deleted. An admin can restore it.");
 });
 
 test("the close code alone ends the session", async () => {
@@ -109,7 +109,7 @@ test("the close code alone ends the session", async () => {
   await sleep(RETRY_WINDOW_MS);
   expect(FakeSocket.all.length).toBe(1);
   expect(s.deleted).toEqual({ what: null });
-  expect(s.deletedText()).toBe("This board was deleted");
+  expect(s.deletedText()).toBe("This board was deleted. An admin can restore it.");
 });
 
 test("a reconnect answered with deleted stops there", async () => {
@@ -132,7 +132,7 @@ test("a first hello answered with deleted fails the connect", async () => {
   const p = s.connect("ws://test/collab");
   await sleep(0);
   FakeSocket.all[0].receive({ t: "deleted", doc: "abc123", what });
-  await expect(p).rejects.toThrow("This board was deleted");
+  await expect(p).rejects.toThrow("This board was deleted. An admin can restore it.");
   await sleep(RETRY_WINDOW_MS);
   expect(FakeSocket.all.length).toBe(1);
 });
@@ -140,8 +140,8 @@ test("a first hello answered with deleted fails the connect", async () => {
 test("a project's documents say the project was deleted", async () => {
   const { s, ws } = await connected("sch:abc123", "schematic");
   ws.receive({ t: "deleted", doc: "sch:abc123", what: { kind: "project", id: "abc123", name: "demo", title: "Demo" } });
-  expect(s.deletedText()).toBe("This project was deleted");
+  expect(s.deletedText()).toBe("This project was deleted. An admin can restore it.");
   const closeOnly = await connected("sch:def456", "schematic");
   closeOnly.ws.drop(CLOSE_DELETED);
-  expect(closeOnly.s.deletedText()).toBe("This project was deleted");
+  expect(closeOnly.s.deletedText()).toBe("This project was deleted. An admin can restore it.");
 });

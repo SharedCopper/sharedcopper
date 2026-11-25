@@ -77,6 +77,8 @@ export async function openProject(opts: {
   board: BoardSide | null;
   renderer: Renderer;
   status(text: string): void;
+  /** The project is gone: the page's notice ("This project was deleted"). */
+  deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
 }) {
@@ -104,7 +106,7 @@ export async function openProject(opts: {
   const welcome = await session.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
   if (!welcome.board) throw new Error("the server's first welcome has no schematic");
   const sheetsB64 = welcome.board;
-  session.reloadWhenNeeded(opts.status);
+  session.reloadWhenNeeded(opts.status, opts.deleted);
   // Loaded inside the session's queue: the edits that follow the welcome apply after it
   const opened = await session.exclusive(async () => {
     const enc = new TextEncoder();

@@ -1690,6 +1690,31 @@ body.project:not(.showing-board) #selection-panel {
   gap: 8px;
 }
 
+/* Delete board / Delete project */
+.delete-dialog {
+  width: min(380px, 94vw);
+}
+
+.dlg-question {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* (One red in both themes: white text on the dark theme's lighter --danger is too faint) */
+.danger-btn {
+  background: #c42b2b;
+  border-color: #c42b2b;
+  color: #fff;
+  font-weight: 550;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: #a82121;
+  border-color: #a82121;
+  color: #fff;
+}
+
 .entry {
   display: grid;
   gap: 3px;
@@ -1810,6 +1835,13 @@ body.project:not(.showing-board) #selection-panel {
 
 .status-source:hover {
   color: var(--text);
+}
+
+/* After the page's document was deleted: back to the list */
+.status-back {
+  flex: none;
+  color: var(--accent);
+  font-weight: 550;
 }
 
 /* ---- Context & Clarification Popup Menus ---- */

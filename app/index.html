@@ -98,6 +98,10 @@
           </select>
         </span>
 
+        <button id="doc-menu-btn" type="button" class="icon-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" hidden>
+          <svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>
+        </button>
+
         <div class="settings-wrap">
           <button id="settings-btn" type="button" class="icon-btn" aria-expanded="false" aria-controls="settings-popover" title="Display, session &amp; diagnostics" aria-label="Settings">
             <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"/></svg>
@@ -450,6 +454,7 @@
       <span id="cursor" class="cursor-readout mono" aria-live="off"></span>
       <span id="pick" class="pick-readout"></span>
       <span id="status" class="status">Starting KiCad…</span>
+      <a id="status-back" class="status-back" href="/" hidden>All boards</a>
       <span id="tool-hints" class="tool-hints"></span>
       <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
     </footer>

@@ -61,6 +61,8 @@ export interface CollabPage {
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
   status(text: string): void;
+  /** The document is gone: show @a text ("This board was deleted") as the page's notice, for good. */
+  deleted(text: string): void;
   /** Tint these layers (board layer names) in the layer list: where the selection is. */
   markSelectedLayers(names: Iterable<string>): void;
   /** Highlight the active copper layer in the layer list. */
@@ -760,7 +762,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
 
   let seenSeq = session.serverSeq;
-  session.reloadWhenNeeded(page.status);
+  session.reloadWhenNeeded(page.status, page.deleted);
   const render = () => {
     if (session.serverSeq !== seenSeq) void updateUnrouted();
     const pending = session.pendingCount;

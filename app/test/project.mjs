@@ -21,13 +21,21 @@
 //   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap
 //   P12 download the project as a zip: every schematic file and the board as the server holds them
 //   P13 a board uploaded alone opens as before, with no schematic
-//   P14 DELETE that board while a page has it open: the page says "This board was deleted" and opens no
-//       new socket, the board 404s and leaves the list and /healthz, its directory is in <data>/trash
+//   P14 delete that board from the list page while a page has it open: the row's Delete asks inline
+//       ('Delete "video"? This removes it for everyone.'), which a list refresh keeps, Cancel and Esc
+//       back out; then Delete: the row goes, 'Deleted "video". …'; the open page says "This board was
+//       deleted. An admin can restore it." and opens no new socket, the board 404s and leaves /healthz, its directory is in
+//       <data>/trash. A project's board has no row (and no Delete) of its own
 //   P15 DELETE a project's board: 409 naming the project
-//   P16 DELETE a project (pic_programmer) while its page is open: its board and schematic go with it
+//   P16 delete a project (pic_programmer) from the list page while its page is open: its board and
+//       schematic go with it
 //   P17 DELETE unknown ids, a bad id, and the same ids again: 404
 //   P18 restart the server: still deleted, the other project still there, and a page opened on the
 //       deleted board says so and does not retry
+//   P19 the list page's Delete on a board deleted meanwhile: the row says it was already deleted
+//   P20 the editor's menu: "Delete project…" on a project's page; "Delete board…" on a board alone, its
+//       dialog (Esc cancels), then Delete board with a second page open on the board: both pages say
+//       "This board was deleted. …" with a link back to the list
 // Run once per renderer (--renderer cairo | webgpu).
 //
 //   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
@@ -501,18 +509,66 @@ try {
     await page.waitForTimeout(3000);
     return { status, socketsBefore: before, socketsAfter: sockets.n, ok: status === text && sockets.n === before };
   }
+  /** The deleted notice's link back to the list (its href), or null while hidden. */
+  const backLink = (page) => page.evaluate(() => {
+    const a = document.getElementById("status-back");
+    return a && !a.hidden ? a.getAttribute("href") : null;
+  });
   const trashFolder = /^\d{8}T\d{6}Z-(board|project)-[a-z0-9]+$/;
   const healthBefore = await health();
   const projectBoard = (await api("GET", `/api/projects/${projectId}`)).body.board;
   const folderBoard = (await api("GET", `/api/projects/${folderId}`)).body.board;
 
-  // P14 a board alone, deleted while a page has it open
+  /** The list page's inline confirm in @a row: its text and the focused control, or null when closed. */
+  const confirmState = (row) =>
+    row.evaluate((el) => {
+      const c = el.querySelector(".confirm");
+      return c ? { text: c.querySelector(".confirm-text")?.textContent, focused: document.activeElement?.textContent, buttons: [...c.querySelectorAll("button")].map((b) => b.textContent) } : null;
+    });
+  /**
+   * Delete @a row's item from the list page (@a list): Delete, then the confirm's Delete. Resolves with
+   * the server's answer and the page's status line once the row is gone.
+   */
+  async function deleteFromList(list, row) {
+    await row.locator("button.link-btn.danger").click();
+    const [res] = await Promise.all([
+      list.waitForResponse((r) => r.request().method() === "DELETE", { timeout: 60000 }),
+      row.locator(".confirm button.danger-btn").click(),
+    ]);
+    const answer = { status: res.status(), body: await res.json().catch(() => null) };
+    const gone = await row.waitFor({ state: "detached", timeout: 15000 }).then(() => true, () => false);
+    return { r: answer, gone, listStatus: await list.textContent("#list-status") };
+  }
+
+  // P14 a board alone, deleted from the list page while a page has it open
   {
     const { ctx, page, sockets } = await livePage(`/b/${boardAloneId}?name=Dora&renderer=${renderer}`, (p) =>
       p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 }),
     );
-    const r = await api("DELETE", `/api/boards/${boardAloneId}`);
-    const ended = await endedQuietly(page, sockets, "This board was deleted");
+    const { ctx: listCtx, page: list } = await newPage();
+    await list.goto(`${base}/`);
+    const row = list.locator(`#boards tr[data-board="${boardAloneId}"]`);
+    await row.waitFor({ timeout: 30000 });
+    const ui = {
+      projectBoardRow: await list.locator(`#boards tr[data-board="${projectBoard}"]`).count(),
+      projectDeletes: await list.locator(`[data-project-card="${projectId}"] button.link-btn.danger`).allTextContents(),
+    };
+    await row.locator("button.link-btn.danger").click();
+    ui.asked = await confirmState(row);
+    await shot(list, "list-confirm");
+    // The list refreshes every 10 s: an open confirm stays
+    await list.waitForTimeout(10500);
+    ui.afterRefresh = await confirmState(row);
+    await row.locator(".confirm button.quiet-btn").click();
+    ui.cancelled = { confirm: await confirmState(row), focused: await list.evaluate(() => document.activeElement?.textContent), still: (await api("GET", `/api/boards/${boardAloneId}`)).status };
+    await row.locator("button.link-btn.danger").click();
+    await list.keyboard.press("Escape");
+    ui.escaped = { confirm: await confirmState(row), still: (await api("GET", `/api/boards/${boardAloneId}`)).status };
+    const { r, gone, listStatus } = await deleteFromList(list, row);
+    ui.gone = gone;
+    ui.listStatus = listStatus;
+    await listCtx.close();
+    const ended = await endedQuietly(page, sockets, "This board was deleted. An admin can restore it.");
     const notice = await page.evaluate(() => window.kicadweb.collab.session.deleted);
     await shot(page, "board-deleted");
     await ctx.close();
@@ -527,13 +583,19 @@ try {
     const after = { info: (await api("GET", `/api/boards/${boardAloneId}`)).status, download: (await api("GET", `/api/boards/${boardAloneId}/download?format=native`)).status };
     const l = await listed();
     const h = await health();
+    const asked = 'Delete "video"? This removes it for everyone.';
     step({
-      name: "P14 delete a board alone: the open page is told and stops, the board 404s, its files are in the trash",
-      ok: r.status === 200 && r.body.deleted.length === 1 && r.body.deleted[0].kind === "board" && r.body.deleted[0].id === boardAloneId &&
+      name: "P14 delete a board alone from the list (inline confirm, Cancel, Esc): the row goes, the open page is told and stops, the board 404s, its files are in the trash",
+      ok: ui.projectBoardRow === 0 && ui.projectDeletes.join() === "Delete" &&
+        ui.asked?.text === asked && ui.asked.focused === "Cancel" && ui.asked.buttons.join() === "Delete,Cancel" && ui.afterRefresh?.text === asked &&
+        ui.cancelled.confirm === null && ui.cancelled.focused === "Delete" && ui.cancelled.still === 200 &&
+        ui.escaped.confirm === null && ui.escaped.still === 200 && ui.gone && ui.listStatus === 'Deleted "video". An admin can restore it.' &&
+        r.status === 200 && r.body.deleted.length === 1 && r.body.deleted[0].kind === "board" && r.body.deleted[0].id === boardAloneId &&
         r.body.deleted[0].name === "video" && trashFolder.test(folder) && folder.endsWith(`-board-${boardAloneId}`) &&
         ended.ok && notice?.what?.id === boardAloneId && Object.values(files).every(Boolean) &&
         after.info === 404 && after.download === 404 && !l.boards.includes(boardAloneId) && h.boards === healthBefore.boards - 1,
       response: r,
+      ui,
       ended,
       notice,
       files,
@@ -554,14 +616,24 @@ try {
     });
   }
 
-  // P16 a project, deleted while its page is open: its board and schematic go with it
+  // P16 a project, deleted from the list page while its page is open: its board and schematic go with it
   {
     const { ctx, page, sockets } = await livePage(`/p/${folderId}?name=Erin&renderer=${renderer}`, async (p) => {
       await projectReady(p);
       await p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
     });
-    const r = await api("DELETE", `/api/projects/${folderId}`);
-    const ended = await endedQuietly(page, sockets, "This project was deleted");
+    const { ctx: listCtx, page: list } = await newPage();
+    await list.goto(`${base}/`);
+    const row = list.locator(`[data-project-card="${folderId}"]`);
+    await row.waitFor({ timeout: 30000 });
+    await row.locator("button.link-btn.danger").click();
+    const ui = { asked: await confirmState(row) };
+    await row.locator(".confirm button.quiet-btn").click();
+    ui.cancelled = await confirmState(row);
+    const { r, gone, listStatus } = await deleteFromList(list, row);
+    Object.assign(ui, { gone, listStatus, kept: await list.locator(`[data-project-card="${projectId}"]`).count() });
+    await listCtx.close();
+    const ended = await endedQuietly(page, sockets, "This project was deleted. An admin can restore it.");
     await shot(page, "project-deleted");
     await ctx.close();
     const folder = r.body?.trash ?? "";
@@ -581,13 +653,15 @@ try {
     const l = await listed();
     const h = await health();
     step({
-      name: "P16 delete a project with its page open: board and schematic go with it, the page is told and stops",
-      ok: r.status === 200 && r.body.deleted.map((d) => `${d.kind}:${d.id}`).join() === `project:${folderId},board:${folderBoard}` &&
+      name: "P16 delete a project from the list with its page open: board and schematic go with it, the page is told and stops",
+      ok: ui.asked?.text === 'Delete "pic_programmer" with its board and schematic? This removes them for everyone.' && ui.cancelled === null && ui.gone &&
+        ui.listStatus === 'Deleted "pic_programmer". An admin can restore it.' && ui.kept === 1 && r.status === 200 && r.body.deleted.map((d) => `${d.kind}:${d.id}`).join() === `project:${folderId},board:${folderBoard}` &&
         r.body.deleted[0].name === "pic_programmer" && trashFolder.test(folder) && folder.endsWith(`-project-${folderId}`) && ended.ok &&
         Object.values(files).every(Boolean) && Object.values(after).every((s) => s === 404) &&
         !l.projects.includes(folderId) && !l.boards.includes(folderBoard) &&
         h.projects === healthBefore.projects - 1 && h.boards === healthBefore.boards - 2,
       response: r,
+      ui,
       ended,
       files,
       after,
@@ -625,17 +699,128 @@ try {
     const before = sockets.n;
     await page.waitForTimeout(3000);
     const pageStatus = await page.evaluate(() => document.getElementById("status").textContent);
+    const back = await backLink(page);
     await ctx.close();
     step({
       name: "P18 after a restart: still deleted, the rest still there, a page on the deleted board stops",
       ok: status.board === 404 && status.project === 404 && status.projectBoard === 404 && status.kept === 200 &&
         l.boards.join() === projectBoard && l.projects.join() === projectId && h.boards === 1 && h.projects === 1 &&
-        pageStatus === "This board was deleted" && before === 1 && sockets.n === 1,
+        pageStatus === "This board was deleted. An admin can restore it." && back === "/" && before === 1 && sockets.n === 1,
       status,
       listed: l,
       health: h,
       pageStatus,
+      back,
       sockets: { before, after: sockets.n },
+    });
+  }
+
+  /** A board alone, uploaded through the API (the video demo); its id. */
+  async function uploadBoard(title) {
+    const form = new FormData();
+    form.append("pcb", new Blob([await readFile(join(demos, "video", "video.kicad_pcb"))]), "video.kicad_pcb");
+    form.append("pro", new Blob([await readFile(join(demos, "video", "video.kicad_pro"))]), "video.kicad_pro");
+    form.append("title", title);
+    const res = await fetch(`${base}/api/boards`, { method: "POST", body: form });
+    const body = await res.json();
+    if (!res.ok) throw new Error(`upload: ${res.status} ${JSON.stringify(body)}`);
+    return body.id;
+  }
+
+  // P19 the list's Delete on a board someone deleted meanwhile: the server's 404 in the row
+  {
+    const id = await uploadBoard("Gone meanwhile");
+    const { ctx, page: list } = await newPage();
+    await list.goto(`${base}/`);
+    const row = list.locator(`#boards tr[data-board="${id}"]`);
+    await row.waitFor({ timeout: 30000 });
+    const behind = (await api("DELETE", `/api/boards/${id}`)).status;
+    await row.locator("button.link-btn.danger").click();
+    const [res] = await Promise.all([
+      list.waitForResponse((r) => r.request().method() === "DELETE", { timeout: 60000 }),
+      row.locator(".confirm button.danger-btn").click(),
+    ]);
+    await row.locator(".row-error:not(:empty)").waitFor({ timeout: 15000 }).catch(() => {});
+    const s = {
+      behind,
+      status: res.status(),
+      error: await row.locator(".row-error").textContent(),
+      confirm: await confirmState(row),
+      listStatus: await list.textContent("#list-status"),
+    };
+    await shot(list, "list-error");
+    await ctx.close();
+    step({
+      name: "P19 list: a delete the server refuses shows its reason in the row",
+      ok: behind === 200 && s.status === 404 && s.error === '"Gone meanwhile" was already deleted.' && s.confirm === null && s.listStatus === "",
+      ...s,
+    });
+  }
+
+  // P20 the editor's menu: Delete project… on a project's page; Delete board… with a second page open
+  {
+    const menuLabels = (page) => page.evaluate(() => [...document.querySelectorAll(".popup-menu [role=menuitem]")].map((b) => b.dataset.label));
+    const dialogState = (page) =>
+      page.evaluate(() => {
+        const d = document.getElementById("delete-doc-dialog");
+        return d && { open: d.open, title: d.querySelector("h3")?.textContent, text: d.querySelector(".dlg-question")?.textContent, ok: d.querySelector("button.danger-btn")?.textContent, focused: document.activeElement?.textContent };
+      });
+    // A project's page offers the project (its board goes with it), and Esc closes the menu
+    const { ctx: pCtx, page: p } = await livePage(`/p/${projectId}?name=Alice&renderer=${renderer}`, async (pg) => {
+      await projectReady(pg);
+      await pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+    });
+    await p.click("#doc-menu-btn");
+    const projectMenu = await menuLabels(p);
+    await p.keyboard.press("Escape");
+    const projectMenuClosed = (await menuLabels(p)).length === 0;
+    await pCtx.close();
+
+    const id = await uploadBoard("Menu board");
+    const connected = (pg) => pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+    const a = await livePage(`/b/${id}?name=Alice&renderer=${renderer}`, connected);
+    const b = await livePage(`/b/${id}?name=Bob&renderer=${renderer}`, connected);
+    await a.page.click("#doc-menu-btn");
+    const boardMenu = await menuLabels(a.page);
+    await a.page.click(".popup-menu [role=menuitem]");
+    const asked = await dialogState(a.page);
+    await shot(a.page, "editor-delete-dialog");
+    await a.page.keyboard.press("Escape");
+    const escaped = { dialog: await dialogState(a.page), still: (await api("GET", `/api/boards/${id}`)).status };
+    await a.page.click("#doc-menu-btn");
+    await a.page.click(".popup-menu [role=menuitem]");
+    const [res] = await Promise.all([
+      a.page.waitForResponse((r) => r.request().method() === "DELETE", { timeout: 60000 }),
+      a.page.click("#delete-doc-dialog button.danger-btn"),
+    ]);
+    const endedA = await endedQuietly(a.page, a.sockets, "This board was deleted. An admin can restore it.");
+    const endedB = await endedQuietly(b.page, b.sockets, "This board was deleted. An admin can restore it.");
+    const s = {
+      projectMenu,
+      projectMenuClosed,
+      boardMenu,
+      asked,
+      escaped,
+      status: res.status(),
+      dialogAfter: await dialogState(a.page),
+      backA: await backLink(a.page),
+      backB: await backLink(b.page),
+      menuButtonA: await a.page.locator("#doc-menu-btn").isVisible(),
+      endedA,
+      endedB,
+      after: (await api("GET", `/api/boards/${id}`)).status,
+    };
+    await shot(b.page, "editor-deleted-other-page");
+    await a.ctx.close();
+    await b.ctx.close();
+    step({
+      name: "P20 editor menu: Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
+      ok: projectMenu.join() === "Delete project…" && projectMenuClosed && boardMenu.join() === "Delete board…" &&
+        asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
+        asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
+        escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
+        s.backA === "/" && s.backB === "/" && !s.menuButtonA && endedA.ok && endedB.ok && s.after === 404,
+      ...s,
     });
   }
 } catch (e) {

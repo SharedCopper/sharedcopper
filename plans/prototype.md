@@ -782,7 +782,8 @@ read-only download of the live board at seq 540 for the first bug).
 
 ### Delete boards and projects (2026-11-25)
 Asked for so stale copies of a design can be removed from the live server (the deletions themselves are
-done separately, by hand, after the deploy). No UI button (needs the user's yes); no auth yet (LAN-only,
+done separately, by hand, after the deploy). UI added after the user's yes ("Delete button on app is
+good", item 6); no auth yet (LAN-only,
 the same Host check as upload). Docs: `docs/deploy.md` (API, trash, restore), `collab-protocol.md`
 ("Deleted documents").
 1. [x] `DELETE /api/boards/<id>`, `DELETE /api/projects/<id>` (with its board and schematic): `200
@@ -800,6 +801,15 @@ the same Host check as upload). Docs: `docs/deploy.md` (API, trash, restore), `c
    - Found by P18: a page opened on a deleted board showed "This board was deleted", then the core's
      "Ready" replaced it (the failure came first). Fix: the page's failure message waits for the core.
 5. [x] Merged to master; deploying is separate (ops repo).
+6. [x] Delete in the app: each list row has Delete (a project deletes whole; its board has no row of its
+   own), confirmed inline in the row (Esc cancels; the 10 s list refresh waits while a row asks), errors
+   shown in the row; the editor's ⋯ menu (new, next to Export: there was no menu with Download) has Delete
+   board… / Delete project…, confirmed in a dialog (`collab/delete-doc.ts`, `DialogShell` moved to
+   `collab/dialog-shell.ts`). Open pages say "This board was deleted. An admin can restore it." with an
+   "All boards" link. Copy reviewed by Gemini 4 Neon (quoted names, what a project takes with it, 404/409
+   wording). `project.mjs` P14/P16 now delete through the list, P19 (404 in the row), P20 (editor menu,
+   second page told): 20/20 on Cairo and WebGPU, collab test 23/23 (kicad-cli re-save identical), sentinel
+   checkout `~/build/KiCadWeb-455c0448` (core copied from `…-563fe3c3`), 2026-11-25 10:15 AM PST (18:15Z).
 
 ## Findings / gotchas
 

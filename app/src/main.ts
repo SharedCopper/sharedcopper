@@ -12,6 +12,8 @@ import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
+import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
+import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 
@@ -52,6 +54,13 @@ const ready = client
 
 function status(text: string) {
   statusEl.textContent = text;
+}
+
+/** The page's document is gone ("This board was deleted"): say so, with a link back to the list, for good. */
+function deletedNotice(text: string) {
+  status(text);
+  $("status-back").hidden = false;
+  $<HTMLButtonElement>("doc-menu-btn").hidden = true;
 }
 
 // ---- Settings popover
@@ -457,6 +466,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     board,
     renderer: wantedRenderer,
     status,
+    deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
@@ -477,6 +487,7 @@ const collabPage: CollabPage = {
   viewHooks,
   openBoard,
   status,
+  deleted: deletedNotice,
   markSelectedLayers,
   markActiveLayer,
   setLayerActivator: (fn) => (onActivateLayer = fn),
@@ -494,7 +505,14 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
-  const info = projectInfo ?? (await boardProject(params.get("doc")!));
+  let info = projectInfo;
+  if (!info) {
+    // /b/<id>: a board alone deletes on its own; a project's board only with its project
+    const doc = params.get("doc")!;
+    const meta = await fetchJson<{ project?: string; name?: string; title?: string }>(`/api/boards/${encodeURIComponent(doc)}`);
+    info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
+    offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
+  }
   if (!info) return;
   const board: BoardSide = {
     view: api.view,
@@ -516,23 +534,62 @@ async function startBoard(projectInfo: ProjectInfo | null) {
  * otherwise replace the message when the failure comes first, e.g. a deleted board).
  */
 function failed(err: unknown, what: string) {
-  const text = err instanceof DocumentDeletedError ? err.message : `${what}: ${err}`;
   // (A core that failed to start keeps its own message: that is the cause)
   void ready.then(
-    () => status(text),
+    () => (err instanceof DocumentDeletedError ? deletedNotice(err.message) : status(`${what}: ${err}`)),
     () => {},
   );
 }
 
-/** The project a board document came with, if any. */
-async function boardProject(doc: string): Promise<ProjectInfo | null> {
-  const meta = await fetchJson<{ project?: string }>(`/api/boards/${encodeURIComponent(doc)}`).catch(() => null);
-  return meta?.project ? fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
+// ---- The page's document menu (⋯ in the toolbar): Delete board… or Delete project…
+const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
+const docMenu = new PopupMenu(document.body);
+let deleteDialog: DeleteDialog | null = null;
+
+const projectTarget = (info: ProjectInfo): DeleteTarget => ({ kind: "project", id: info.id, name: info.title || info.name, hasBoard: !!info.board });
+
+/** The page's document can be deleted from its menu: @a target (a project's board goes with its project). */
+function offerDelete(target: DeleteTarget) {
+  if (deleteDialog) return;
+  deleteDialog = new DeleteDialog(target, deletedNotice);
+  docMenuBtn.hidden = false;
 }
+
+function openDocMenu() {
+  const dialog = deleteDialog;
+  if (!dialog) return;
+  const r = docMenuBtn.getBoundingClientRect();
+  docMenuBtn.setAttribute("aria-expanded", "true");
+  const done = () => docMenuBtn.setAttribute("aria-expanded", "false");
+  docMenu.open({
+    at: { x: r.right, y: r.bottom + 2 },
+    label: "More actions",
+    returnFocus: docMenuBtn,
+    items: [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }],
+    onChoose: () => {
+      done();
+      dialog.open();
+    },
+    onCancel: done,
+  });
+}
+
+docMenuBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (docMenu.isOpen) docMenu.cancel();
+  else openDocMenu();
+});
+docMenuBtn.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    openDocMenu();
+  }
+});
 
 if (projectPath) {
   void (async () => {
     const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(decodeURIComponent(projectPath[1]))}`);
+    offerDelete(projectTarget(info));
     if (info.board) {
       params.set("doc", info.board);
       await startBoard(info);

@@ -121,11 +121,12 @@ A page left open must never need a manual refresh (`plans/collab-reconnect.md`).
 
 ## Deleted documents
 
-`DELETE /api/boards/<id>` or `/api/projects/<id>` (a project takes its board and schematic with it)
+`DELETE /api/boards/<id>` or `/api/projects/<id>` (a project takes its board and schematic with it; the
+app sends it from the board list's Delete or the editor's Delete board… / Delete project…)
 moves the files to the trash (`server/src/trash.ts`) and unloads the open documents. Each client gets
 `deleted {doc, what: {kind, id, name, title}}` (`what`: the board, or the project that took it), then
 its socket closes with code **4410** (`document deleted`). The client stops for good: no reconnect, and
-the page says "This board was deleted" (or "This project was deleted"). Either signal alone ends the
+the page says "This board was deleted. An admin can restore it." (or project) with a link back to the list. Either signal alone ends the
 session. A hello naming a document in the trash (a page that was offline at the time, or opened later)
 gets the same `deleted` and close, never "no document", so a page left open cannot loop on reconnects.
 Edits pending at that moment are dropped with the document.
