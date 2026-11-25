@@ -25,17 +25,17 @@ const ICONS: Record<string, string> = {
 };
 
 const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
-  wire: ["Click to start a wire", "Click to add a corner; double-click, End, or a pin, wire, or label finishes it"],
-  bus: ["Click to start a bus", "Click to add a corner; double-click, End, or a bus finishes it"],
-  lines: ["Click to start a line", "Click to add a corner; double-click or End finishes it"],
+  wire: ["Click to start a wire", "Click to add a corner; to finish, double-click, press End, or click a pin, wire, or label"],
+  bus: ["Click to start a bus", "Click to add a corner; to finish, double-click, press End, or click a bus"],
+  lines: ["Click to start a line", "Click to add a corner; double-click or press End to finish"],
   busEntry: ["Click to place a bus entry (R rotates, X and Y mirror)", ""],
   noConnect: ["Click a pin to flag it as not connected (click again to remove)", ""],
   junction: ["Click where wires or pins meet to place a junction", ""],
-  label: ["Click to place a label", "Click to place it (R rotates)"],
-  globalLabel: ["Click to place a global label", "Click to place it (R rotates)"],
-  hierLabel: ["Click to place a hierarchical label", "Click to place it (R rotates)"],
-  classLabel: ["Click to place a net class directive", "Click to place it (R rotates)"],
-  text: ["Click to place text", "Click to place it (R rotates)"],
+  label: ["Click to add a label", "Click to place (R rotates)"],
+  globalLabel: ["Click to add a global label", "Click to place (R rotates)"],
+  hierLabel: ["Click to add a hierarchical label", "Click to place (R rotates)"],
+  classLabel: ["Click to add a net class directive", "Click to place (R rotates)"],
+  text: ["Click to add text", "Click to place (R rotates)"],
 };
 
 let tipIds = 0;
@@ -116,7 +116,9 @@ export class DrawingBar {
       b.setAttribute("aria-pressed", String(t.tool === ""));
       b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ICONS[t.tool]}</svg>`;
       b.addEventListener("click", () => void this.drawing.setTool(t.tool));
-      attachTooltip(b, t.key ? `${t.label} (${t.key})` : t.label, tipHost);
+      // Ctrl is Cmd on a Mac (the page reads either)
+      const key = /Mac|iPhone|iPad/.test(navigator.platform) ? t.key.replace("Ctrl+", "Cmd+") : t.key;
+      attachTooltip(b, key ? `${t.label} (${key})` : t.label, tipHost);
       this.buttons.set(t.tool, b);
       bar.append(b);
     }

@@ -322,6 +322,12 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
 4. [x] Smoke (native == wasm, all converged), e2e D1–D14 on Cairo and WebGPU (33/33 each), KiCad 10.0.8
        round trip (ERC 83, exit 0), docs
 5. [ ] Every suite (`m9-all.sh`), README + UI copy after a Gemini 4 Neon review, merge
+   Gemini 4 Neon review: took its hint wording (the finishing actions as a parallel list, "Click to add
+   a label" before the dialog, "Click to place (R rotates)" while placing), "cannot" in the page's own
+   dialog errors, its README clause (lines and net class directives listed, "hotkeys"), and Cmd for
+   Ctrl in tooltips on a Mac. Kept "Line mode" with Free, 90°, 45° (KiCad's names and order; it
+   proposed "Angle" and 90°/45°/Free) and KiCad's own messages verbatim in the core ("Label can not be
+   empty."); no net class required for a directive (KiCad allows an empty one).
 
 ## Roadmap after M9
 

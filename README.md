@@ -41,9 +41,9 @@ its footprint on the board, or highlight a net on either side to highlight it on
 schematic editing (M9, in progress, [results](docs/build/m9-results.md)): a project's schematic is a
 live shared document that everyone with the project link edits together, using KiCad's own eeschema
 tools in the browser. Select with a click, a box, or a long press (with KiCad's clarification menu and
-selection filter); move, drag with connected wires, rotate, mirror, and delete; draw wires and buses,
-and place labels, junctions, no-connect flags, bus entries, and text with KiCad's own drawing tools and
-keys (junctions appear and wires break or merge as they do in KiCad); undo and redo your own edits; and
+selection filter); move, drag with connected wires, rotate, mirror, and delete; draw wires, buses, and
+lines, and place labels, net class directives, junctions, no-connect flags, bus entries, and text using
+eeschema's hotkeys (junctions are added and wires break or merge automatically); undo and redo your own edits; and
 see everyone else's cursors, selections, and moves as they happen. Downloads include the live
 schematic files, in KiCad 10.0 format by default. Library symbols and editing properties come next
 ([parity plan](plans/parity.md)).

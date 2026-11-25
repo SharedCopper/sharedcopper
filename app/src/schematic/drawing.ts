@@ -329,7 +329,7 @@ export class LabelDialog {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (this.tool !== "classLabel" && !this.text.value.trim()) {
-        this.error.textContent = this.tool === "text" ? "Text can not be empty." : "Label can not be empty.";
+        this.error.textContent = this.tool === "text" ? "Text cannot be empty." : "Label cannot be empty.";
         this.text.focus();
         return;
       }
