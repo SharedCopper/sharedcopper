@@ -20,8 +20,17 @@ then selected with the move's reference point) into SCH_PASTE_OPS
 a screen, loading or initialising a sheet file, annotating the
 selection, errors and confirmations, selecting, Paste Special's mode) is
 a SCH_PASTE_HOST the caller fills.  SCH_EDITOR_CONTROL::Paste() fills it
-from the frame, then runs the move and pushes or reverts as before.  No
-behaviour change with a frame.
+from the frame, then runs the move and pushes or reverts as before.
+
+Two changes in what the paste does, with or without a frame:
+- What it changes in items of sheet files the schematic already had (the
+  new instances it gives a shared sheet's symbols and sheets, the
+  instances it prunes) is staged in the paste's commit, so undo and the
+  commit see it; before, those items changed outside the commit.
+- The pasted items and a pasted sheet's items get their new KIIDs in KIID
+  order, and pasted sheets of the same name are taken in KIID order: the
+  order no longer depends on the R-tree's (or on the standard library's
+  sort), so two builds give the same KIIDs.
 
 Assisted-by: Claude Code
 ---
