@@ -7,6 +7,7 @@
 // broadcast, presence) are the same for both (docs/design/collab-protocol.md).
 
 import type { KiCadCore } from "./core.ts";
+import { typeOfState } from "./history.ts";
 
 export type DocKind = "board" | "schematic";
 
@@ -20,8 +21,41 @@ export interface DocModel {
   apply(h: number, opsJson: string, capture: boolean): string;
   /** One item as the core holds it now (its parent sheet, for a schematic item), or null if absent. */
   stateOf(h: number, kiid: string): { state: string; parent?: string; files?: Record<string, string> } | null;
+  /**
+   * What tells two copies of an item apart (history, B1b): "" if absent. A board item's is KiCad's
+   * s-expression of it, hashed: its protobuf state cannot be compared across separately loaded copies
+   * (some footprint sub-items get a new UUID on every load).
+   */
+  fingerprint(h: number, kiid: string): string;
+  /** The item as the history shows it: KiCad class, a label, its bounding box and net (boards). */
+  info(h: number, kiid: string): ItemSummary | null;
   free(h: number): void;
 }
+
+/** An item as the history lists it (DiffItem's fields). */
+export interface ItemSummary {
+  type: string;
+  label: string;
+  /** KiCad's GetBoundingBox(), nm (boards). */
+  bbox?: [number, number, number, number];
+  net?: string;
+}
+
+/** The core's itemInfo (core-harness/src/collab.cpp ItemInfo), as far as the history reads it. */
+interface CoreItemInfo {
+  type: string;
+  class: string;
+  reference?: string;
+  net?: string;
+  layer?: string;
+  bbox: [number, number, number, number];
+}
+
+const labelOf = (i: CoreItemInfo) => {
+  if (i.class === "FOOTPRINT") return i.reference || "Footprint";
+  if (i.class === "ZONE") return `Zone${i.net ? ` · ${i.net}` : ""}${i.layer ? ` · ${i.layer}` : ""}`;
+  return `${i.type}${i.net ? ` · ${i.net}` : ""}`;
+};
 
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
 export class BoardModel implements DocModel {
@@ -48,6 +82,16 @@ export class BoardModel implements DocModel {
 
   stateOf(h: number, kiid: string) {
     return JSON.parse(this.core.collabStateOf(h, kiid)) as { state: string } | null;
+  }
+
+  fingerprint(h: number, kiid: string) {
+    return this.core.collabFingerprint(h, kiid);
+  }
+
+  info(h: number, kiid: string): ItemSummary | null {
+    const i = JSON.parse(this.core.itemInfo(h, kiid)) as CoreItemInfo | null;
+    if (!i) return null;
+    return { type: i.class, label: labelOf(i), bbox: i.bbox, ...(i.net !== undefined ? { net: i.net } : {}) };
   }
 
   free(h: number) {
@@ -107,6 +151,19 @@ export class SchematicModel implements DocModel {
 
   stateOf(h: number, kiid: string) {
     return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; parent: string; files?: Record<string, string> } | null;
+  }
+
+  /** The item's state (the core has no fingerprint for schematic items; symbols' s-expression states
+   *  and the protobuf of the rest compare across loads, as sch-collab's smoke test checks). */
+  fingerprint(h: number, kiid: string) {
+    return this.stateOf(h, kiid)?.state ?? "";
+  }
+
+  info(h: number, kiid: string): ItemSummary | null {
+    const s = this.stateOf(h, kiid);
+    if (!s) return null;
+    const type = typeOfState(s.state);
+    return { type, label: type };
   }
 
   free(h: number) {

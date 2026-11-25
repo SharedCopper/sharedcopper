@@ -140,6 +140,14 @@ std::string ViewerGrid( int aViewer );
 /// The active layer (pcbnew's SetActiveLayer for the canvas): drawn on top with what belongs to it.
 void ViewerSetActiveLayer( int aViewer, int aLayer );
 
+/// The history's visual diff (B1b) on this viewer's canvas, as KiCad's diff viewer draws one
+/// (KICAD_DIFF::RenderSceneToOverlay with DIFF_COLOR_THEME's colours: green added, red removed, amber
+/// changed, magenta conflict, as KiCad's diff canvas draws them): @a aJson {"added", "changed", "conflict",
+/// "removed": [KIIDs]}. The viewer's board is the board after; @a aBefore is the board before: removed
+/// items are drawn from it as ghosts (their KiCad shapes), and changed items' old shapes outlined.
+/// @a aBefore 0 clears it. {"ok", "shapes", "bbox"?: [x, y, w, h]} (nm).
+std::string ViewerShowDiff( int aViewer, int aBefore, const std::string& aJson );
+
 /// The viewer showing a board (0 if none).
 int ViewerOfBoard( int aBoardHandle );
 } // namespace KICADWEB

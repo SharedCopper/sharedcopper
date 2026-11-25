@@ -447,8 +447,9 @@ export class CollabSession {
    * Record a local commit (ops the core captured) and send it. @a origin "edit" clears the redo
    * stack, as any editor does.
    */
-  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource) {
-    if (!ops.length) return;
+  /** Send @a ops as one group (pending until the echo); returns its gid. */
+  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource): string | undefined {
+    if (!ops.length) return undefined;
     this.lastOps = ops;
     for (const op of ops) {
       if (!this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, op.kind === "add" ? null : (op.before ?? null));
@@ -464,6 +465,7 @@ export class CollabSession {
     this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
+    return group.gid;
   }
 
   /** Run a core edit that returns captured ops, and commit them. */
@@ -577,15 +579,30 @@ export class CollabSession {
    * of this client's, so everyone gets it and one undo takes it back. "stale" when the document moved
    * on since @a at, or edits of this client are still on their way: ask the server again.
    */
-  restore(target: number, at: number, ops: ApplyOp[]): Promise<{ ok: true; ops: number } | { ok: false; stale?: boolean; error: string }> {
+  restore(target: number, at: number, ops: ApplyOp[]) {
+    return this.applyHistory({ doc: this.doc, seq: target, what: "Restore" }, at, ops);
+  }
+
+  /**
+   * Apply what the server planned for a history operation (B1, B1b: a restore of all of a version, an
+   * area or a selection, a revert, a replay): @a ops, computed against seq @a at, in one commit, sent
+   * as one group of this client's with @a source, so everyone gets it and one undo takes it back.
+   * "stale" when the document moved on since @a at, or edits of this client are still on their way:
+   * plan again. `gid`: the group sent (its seq arrives with the echo).
+   */
+  applyHistory(
+    source: OpSource,
+    at: number,
+    ops: ApplyOp[],
+  ): Promise<{ ok: true; ops: number; gid?: string } | { ok: false; stale?: boolean; error: string }> {
     return this.run(async () => {
       if (!this.connected) return { ok: false as const, error: "not connected to the server" };
       if (this.serverSeq !== at || this.pending.length) return { ok: false as const, stale: true, error: "the document changed meanwhile" };
       if (!ops.length) return { ok: true as const, ops: 0 };
       const r = await this.core.request(this.api.apply, { ops, capture: true });
-      if (!r.ok) return { ok: false as const, error: r.error ?? "the restore did not apply" };
-      this.commitLocal(r.ops, "edit", { doc: this.doc, seq: target, what: "Restore" });
-      return { ok: true as const, ops: r.ops.length };
+      if (!r.ok) return { ok: false as const, error: r.error ?? `the ${source.what.toLowerCase()} did not apply` };
+      const gid = this.commitLocal(r.ops, "edit", { ...source, doc: this.doc });
+      return { ok: true as const, ops: r.ops.length, gid };
     });
   }
 

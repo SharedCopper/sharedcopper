@@ -39,7 +39,10 @@
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
 // ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
 // which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
-// name or rename a version); DELETE /api/boards/<id>/history/names/<seq>. A version's board is
+// name or rename a version); DELETE /api/boards/<id>/history/names/<seq>; POST
+// /api/boards/<id>/history/plan (B1b: JSON PlanRequest, restore an area or items, revert, replay,
+// compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
+// (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
@@ -57,7 +60,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientMessage, Peer, ServerMessage } from "../../app/src/collab/protocol.ts";
+import type { ClientMessage, Peer, PlanRequest, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
@@ -301,13 +304,13 @@ async function readUpload(req: IncomingMessage) {
   };
 }
 
-/** A small JSON request body (at most 64 KB). */
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** A small JSON request body (at most @a maxKB, default 64 KB). */
+async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > 64 * 1024) throw bad(413, "request body larger than 64 KB");
+    if (size > maxKB * 1024) throw bad(413, `request body larger than ${maxKB} KB`);
     chunks.push(c as Buffer);
   }
   try {
@@ -363,6 +366,18 @@ async function historyApi(
   if (rest.length === 2 && rest[1] === "restore") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     return json(res, 200, doc.restoreOps(seqArg(rest[0])));
+  }
+  // B1b: restore an area or items, revert, replay, compare (a selection's KIIDs fit in 1 MB)
+  if (rest.length === 1 && rest[0] === "plan") {
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, doc.planHistory((await readJson(req, 1024)) as unknown as PlanRequest));
+  }
+  if (rest.length === 3 && rest[0] === "plans" && rest[2] === "board") {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const data = doc.planBoard(rest[1]);
+    if (!data) return json(res, 404, { error: "no such plan (plans are kept a few minutes): plan again" });
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, "Cache-Control": "no-store" });
+    return void res.end(data);
   }
   return json(res, 404, { error: "unknown endpoint" });
 }

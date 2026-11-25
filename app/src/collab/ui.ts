@@ -749,6 +749,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       await display.setNetHidden(net, hidden);
       page.status(`Net ${net} ${hidden ? "hidden in" : "shown in"} the ratsnest`);
     },
+    // (history and panels are made below; the menu calls this later)
+    restoreToVersion: (what) => void history.pickVersion(what),
   });
 
   // ---- Presence & Session rendering
@@ -880,14 +882,22 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       page.stage.classList.toggle("history-preview", on);
       view.tool = on ? null : tool;
     },
+    focusMarkers(markers) {
+      overlay.focus = markers;
+      overlay.draw();
+    },
+    reveal() {
+      panels.set("history-panel", false);
+      viewState.patch({ collapsed: { ...viewState.state.collapsed, "history-panel": false } });
+    },
   });
 
   // ---- Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
-    if (history.previewing !== null) {
-      // Viewing a version: nothing edits; Esc goes back to the live board
+    if (history.active) {
+      // Viewing a version or a diff: nothing edits; Esc goes back to the live board
       if (e.key === "Escape") {
         e.preventDefault();
         void history.backToLive();
@@ -1096,6 +1106,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     list: (cls: string, limit = 0) => page.client.request("kicadweb.board.v1.List", { class: cls, limit }).then((r) => r.items),
     info: (kiid: string) => page.client.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
+    fingerprint: (kiid: string) => page.client.request("kicadweb.collab.v1.Fingerprint", { kiid }).then((r) => r.fp),
+    overlay,
     placementBoxes: (kiids: string[]) => page.client.request("kicadweb.edit.v1.PlacementBoxes", { kiids }).then((r) => r.items),
     relativeInfo: (kiids: string[], reference: RelativeReference) =>
       page.client.request("kicadweb.edit.v1.PositionRelativeInfo", { kiids, reference }),

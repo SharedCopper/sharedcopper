@@ -7,7 +7,7 @@
 // frame lands.
 
 import type { BoardView } from "../view";
-import type { PresenceState } from "./protocol";
+import type { DrcMarker, PresenceState } from "./protocol";
 import type { CollabSession } from "./session";
 
 export class Overlay {
@@ -18,6 +18,8 @@ export class Overlay {
   private queued = false;
   /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
   readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
+  /** DRC markers a history operation left (B1b), drawn ringed over the rest. */
+  focus: DrcMarker[] = [];
 
   /** Which peers' presence to draw (a schematic: only those on the sheet shown). */
   private readonly shows: (p: PresenceState) => boolean;
@@ -62,24 +64,36 @@ export class Overlay {
     };
 
     // DRC markers (shared job results)
+    const marker = (m: DrcMarker, stale: boolean) => {
+      const p = this.view.worldToCss(m.x, m.y);
+      if (!p) return null;
+      const color = stale ? "#8a8a8a" : m.severity === "error" ? "#ff3b30" : "#ffb020";
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 7);
+      ctx.lineTo(p.x + 6, p.y + 5);
+      ctx.lineTo(p.x - 6, p.y + 5);
+      ctx.closePath();
+      ctx.fillStyle = color + (stale ? "90" : "d0");
+      ctx.fill();
+      ctx.strokeStyle = "#000000a0";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      return p;
+    };
     const drc = this.session.drc;
     if (drc) {
       const stale = drc.seq < this.session.serverSeq;
-      for (const m of drc.markers) {
-        const p = this.view.worldToCss(m.x, m.y);
-        if (!p) continue;
-        const color = stale ? "#8a8a8a" : m.severity === "error" ? "#ff3b30" : "#ffb020";
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - 7);
-        ctx.lineTo(p.x + 6, p.y + 5);
-        ctx.lineTo(p.x - 6, p.y + 5);
-        ctx.closePath();
-        ctx.fillStyle = color + (stale ? "90" : "d0");
-        ctx.fill();
-        ctx.strokeStyle = "#000000a0";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
+      for (const m of drc.markers) marker(m, stale);
+    }
+    // What a history operation left (its DRC report): the same markers, ringed, unconnected items too
+    for (const m of this.focus) {
+      const p = marker(m, false);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 1, 11, 0, Math.PI * 2);
+      ctx.strokeStyle = "#ffffffd0";
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
 
     for (const peer of this.session.peers.values()) {

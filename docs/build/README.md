@@ -131,7 +131,12 @@ bash scripts/history-test.sh           # store level (server/test/history-bench.
                                        # Chromium pages on Cairo and WebGPU: the panel, preview isolation, naming,
                                        # restore on both pages, one Ctrl+Z; a project's schematic history
                                        # (API, restore through the page's session, undo) -> build/history/
-bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh bench     # one part: bench, ops, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh ops       # B1b (results: b1b-results.md): area and selection restore, revert and
+                                       # replay with conflicts, the diff == what the group changed, DRC after a
+                                       # partial restore (server/test/history-ops.ts); plan timings on the bench's
+                                       # 6000-group board and vme-wren. Needs bench's data first; the browser
+                                       # steps then drive the same operations through the History panel
 ```
 
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's

@@ -18,9 +18,16 @@
 #include "selection.h"
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <netinfo.h>
 #include <connectivity/connectivity_data.h>
+#include <diff_merge/diff_renderer_gal.h>
+#include <diff_merge/diff_scene.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
+#include <geometry/shape_poly_set.h>
+#include <pad.h>
+#include <view/view_overlay.h>
+#include <zone.h>
 #include <footprint.h>
 #include <gal/gal_display_options.h>
 #include <layer_ids.h>
@@ -105,6 +112,9 @@ struct VIEWER
 
     /// Which part each bypass capacitor belongs to (decoupling.h), on its own overlay layer
     std::unique_ptr<KICADWEB::DECOUPLING_VIEW_ITEM> decoupling;
+
+    /// The history's visual diff (ViewerShowDiff), or null
+    std::shared_ptr<KIGFX::VIEW_OVERLAY> diff;
     COLOR_SETTINGS*                     colors = nullptr;
     COLOR4D                             background;
     bool                                customBackground = false;
@@ -1473,4 +1483,244 @@ int KICADWEB::ViewerOfBoard( int aBoardHandle )
     }
 
     return 0;
+}
+
+
+namespace
+{
+/// A board's top-level item by KIID string, or null.
+BOARD_ITEM* topItem( BOARD* aBoard, const std::string& aKiid )
+{
+    if( !aBoard )
+        return nullptr;
+
+    BOARD_ITEM* item = aBoard->ResolveItem( KIID( aKiid ), true );
+
+    if( !item || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T || item->GetParentFootprint() )
+        return nullptr;
+
+    return item;
+}
+
+
+/// An item's outline as KiCad draws it, on the board's layers it is on (BOARD_ITEM::
+/// TransformShapeToPolygon; a zone's outline; a footprint's pads and graphic shapes). Empty for kinds
+/// that have no polygon (the diff then draws their bounding box).
+SHAPE_POLY_SET itemShape( BOARD* aBoard, BOARD_ITEM* aItem )
+{
+    SHAPE_POLY_SET poly;
+    const int      maxError = aBoard->GetDesignSettings().m_MaxError;
+    const LSET     enabled = aBoard->GetEnabledLayers();
+
+    auto add = [&]( BOARD_ITEM* aPart )
+    {
+        switch( aPart->Type() )
+        {
+        case PCB_ZONE_T: poly.Append( *static_cast<ZONE*>( aPart )->Outline() ); return;
+        case PCB_TRACE_T:
+        case PCB_ARC_T:
+        case PCB_VIA_T:
+        case PCB_PAD_T:
+        case PCB_SHAPE_T:
+        case PCB_TEXT_T:
+        case PCB_TEXTBOX_T:
+        case PCB_DIM_ALIGNED_T:
+        case PCB_DIM_LEADER_T:
+        case PCB_DIM_CENTER_T:
+        case PCB_DIM_RADIAL_T:
+        case PCB_DIM_ORTHOGONAL_T:
+            for( PCB_LAYER_ID layer : aPart->GetLayerSet().Seq() )
+            {
+                if( enabled.Contains( layer ) )
+                    aPart->TransformShapeToPolygon( poly, layer, 0, maxError, ERROR_INSIDE );
+            }
+
+            return;
+        default: return;
+        }
+    };
+
+    if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( aItem ) )
+    {
+        for( PAD* pad : fp->Pads() )
+            add( pad );
+
+        for( BOARD_ITEM* g : fp->GraphicalItems() )
+        {
+            if( g->Type() == PCB_SHAPE_T )
+                add( g );
+        }
+    }
+    else
+    {
+        add( aItem );
+    }
+
+    poly.Simplify();
+    return poly;
+}
+
+
+KICAD_DIFF::SCENE_SHAPE::PolygonList polygonList( const SHAPE_POLY_SET& aPoly )
+{
+    KICAD_DIFF::SCENE_SHAPE::PolygonList out;
+
+    for( int i = 0; i < aPoly.OutlineCount(); ++i )
+    {
+        std::vector<std::vector<VECTOR2I>> polygon;
+        polygon.push_back( aPoly.COutline( i ).CPoints() );
+
+        for( int h = 0; h < aPoly.HoleCount( i ); ++h )
+            polygon.push_back( aPoly.CHole( i, h ).CPoints() );
+
+        out.push_back( std::move( polygon ) );
+    }
+
+    return out;
+}
+
+
+/// A ghost: the item's shape filled faintly (@a aFill alpha, 0: not filled) and outlined, in @a aColor.
+void addGhost( KICAD_DIFF::DOCUMENT_GEOMETRY& aGeometry, const SHAPE_POLY_SET& aShape, const COLOR4D& aColor,
+               double aFill, double aStroke )
+{
+    for( int i = 0; i < aShape.OutlineCount(); ++i )
+    {
+        KICAD_DIFF::DOCUMENT_POLYGON fill;
+        fill.outline = aShape.COutline( i ).CPoints();
+        fill.filled = true;
+        fill.color = aColor.WithAlpha( aFill );
+
+        KICAD_DIFF::DOCUMENT_POLYGON outline = fill;
+        outline.filled = false;
+        outline.color = aColor.WithAlpha( aStroke );
+
+        if( aFill > 0 )
+            aGeometry.polygons.push_back( std::move( fill ) );
+
+        aGeometry.polygons.push_back( std::move( outline ) );
+    }
+}
+} // namespace
+
+
+std::string KICADWEB::ViewerShowDiff( int aViewer, int aBefore, const std::string& aJson )
+{
+    VIEWER* v = viewer( aViewer );
+
+    if( !v )
+        return R"({"ok":false,"error":"bad viewer handle"})";
+
+    if( v->diff )
+    {
+        v->view->Remove( v->diff.get() );
+        v->diff.reset();
+        v->view->MarkDirty();
+    }
+
+    nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+
+    if( !aBefore || !j.is_object() )
+        return R"({"ok":true,"shapes":0})";
+
+    BOARD* before = GetBoard( aBefore );
+    BOARD* after = v->board;
+
+    if( !before )
+        return R"({"ok":false,"error":"bad board handle"})";
+
+    // KiCad's diff colours as its diff canvas draws them (DIFF_COLOR_THEME's defaults): over a board's
+    // own colours the saturated ones read better than ForText's brightened ones (tried: those wash out
+    // to grey over a filled zone)
+    const KICAD_DIFF::DIFF_COLOR_THEME theme;
+
+    KICAD_DIFF::DIFF_SCENE scene;
+    int                    shapes = 0;
+    bool                   first = true;
+
+    auto list = [&]( const char* aKey )
+    {
+        std::vector<std::string> kiids;
+
+        if( j.contains( aKey ) && j[aKey].is_array() )
+        {
+            for( const nlohmann::json& k : j[aKey] )
+            {
+                if( k.is_string() )
+                    kiids.push_back( k.get<std::string>() );
+            }
+        }
+
+        return kiids;
+    };
+
+    auto shapeOf = [&]( BOARD* aBoard, BOARD_ITEM* aItem, const COLOR4D& aColor )
+    {
+        KICAD_DIFF::SCENE_SHAPE s;
+        s.bbox = aItem->GetBoundingBox();
+        s.color = aColor;
+        s.changeId.push_back( aItem->m_Uuid );
+
+        // A footprint is its bounding box, as KiCad's diff viewer draws it; the rest their shapes
+        if( aItem->Type() != PCB_FOOTPRINT_T )
+            s.polygons = polygonList( itemShape( aBoard, aItem ) );
+
+        if( first )
+            scene.documentBBox = s.bbox;
+        else
+            scene.documentBBox.Merge( s.bbox );
+
+        first = false;
+        shapes++;
+        return s;
+    };
+
+    for( const std::string& k : list( "added" ) )
+    {
+        if( BOARD_ITEM* item = topItem( after, k ) )
+            scene.addedShapes.push_back( shapeOf( after, item, theme.added ) );
+    }
+
+    for( const std::string& k : list( "changed" ) )
+    {
+        if( BOARD_ITEM* item = topItem( after, k ) )
+            scene.modifiedShapes.push_back( shapeOf( after, item, theme.modified ) );
+
+        // Where it was: its old shape, outlined
+        if( BOARD_ITEM* old = topItem( before, k ) )
+            addGhost( scene.referenceGeometry, itemShape( before, old ), theme.modified, 0.0, 0.7 );
+    }
+
+    for( const std::string& k : list( "conflict" ) )
+    {
+        if( BOARD_ITEM* item = topItem( after, k ) )
+            scene.conflictShapes.push_back( shapeOf( after, item, theme.conflict ) );
+        else if( BOARD_ITEM* old = topItem( before, k ) )
+            scene.conflictShapes.push_back( shapeOf( before, old, theme.conflict ) );
+    }
+
+    // Removed items are not on the board shown: their ghosts, from the board before
+    for( const std::string& k : list( "removed" ) )
+    {
+        if( BOARD_ITEM* old = topItem( before, k ) )
+        {
+            scene.removedShapes.push_back( shapeOf( before, old, theme.removed ) );
+            addGhost( scene.referenceGeometry, itemShape( before, old ), theme.removed, 0.3, 0.9 );
+        }
+    }
+
+    v->diff = v->view->MakeOverlay();
+    KICAD_DIFF::RenderSceneToOverlay( *v->diff, scene );
+    v->view->Update( v->diff.get() );
+    v->view->MarkDirty();
+
+    nlohmann::json r = { { "ok", true }, { "shapes", shapes } };
+
+    if( shapes )
+    {
+        const BOX2I& bb = scene.documentBBox;
+        r["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
+    }
+
+    return r.dump();
 }

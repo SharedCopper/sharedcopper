@@ -7,10 +7,14 @@
 #  - browser (app/test/history.mjs, server + two headless Chromium pages per renderer): the History
 #    panel, preview isolation while the other page keeps editing, restore on both, one Ctrl+Z undoes it;
 #    then a project's schematic history (complex_hierarchy from the KiCad demos): API, restore, undo
+#  - B1b operations (server/test/history-ops.ts, Node + the wasm core): area and selection restore,
+#    revert with a conflict, replay with a conflict (skip and take), the diff == what the group changed,
+#    DRC after a partial restore (a dangling track); plan timings on the bench's 6000-group board and on
+#    vme-wren. The browser steps drive the same operations through the History panel on both pages.
 #
-#   scripts/history-test.sh [bench] [cairo] [webgpu]     (default: all three)
-#   env: HISTORY_GROUPS (6000), HISTORY_EVERY (200)
-# Output: build/history/ (bench/results.json, <renderer>/results.json and screenshots)
+#   scripts/history-test.sh [bench] [ops] [cairo] [webgpu]     (default: all four; ops after bench)
+#   env: HISTORY_GROUPS (6000), HISTORY_EVERY (200), HISTORY_VME_GROUPS (300)
+# Output: build/history/ (bench/results.json, ops/results.json, <renderer>/results.json and screenshots)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
@@ -19,7 +23,7 @@ LEGACY_REV=af316d05da055a6b7f7a834ffb6d2241de4bb03b
 board=$BUILD/compare/runs/pic_programmer/oracle/drc/pic_programmer.kicad_pcb
 [ -f "$board" ] || die "missing $board (run scripts/compare/m0-suite.sh first)"
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(bench cairo webgpu)
+[ ${#steps[@]} -gt 0 ] || steps=(bench ops cairo webgpu)
 OUT=$BUILD/history
 mkdir -p "$OUT"
 
@@ -47,14 +51,27 @@ for step in "${steps[@]}"; do
         --fonts "$FONTS" --board "$board" --legacy "$legacy/server/src" --out "$OUT/bench" \
         --groups "${HISTORY_GROUPS:-6000}" --every "${HISTORY_EVERY:-200}" || status=1
       ;;
+    ops)
+      [ -d "$OUT/bench/after-data" ] || die "missing $OUT/bench/after-data (run the bench step first)"
+      vme=$BUILD/src/kicad/demos/vme-wren/vme-wren.kicad_pcb
+      [ -f "$vme" ] || die "missing $vme"
+      rm -rf "$OUT/ops"
+      log "B1b history operations and plan timings"
+      in_image playwright node "$ROOT/server/test/history-ops.ts" --core "$BUILD/wasm/kicad/extra/core-harness" \
+        --fonts "$FONTS" --board "$board" --out "$OUT/ops" --groups-data "$OUT/bench/after-data" \
+        --vme "$vme" --vme-groups "${HISTORY_VME_GROUPS:-300}" || status=1
+      ;;
     cairo | webgpu)
+      # The dangling-track pair the ops step found on this board
+      [ -f "$OUT/ops/results.json" ] || die "missing $OUT/ops/results.json (run the ops step first)"
       rm -rf "$OUT/$step"
       log "History panel test ($step)"
       in_image playwright node "$ROOT/app/test/history.mjs" --server "$ROOT/server/src/main.ts" \
         --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
-        --board "$board" --out "$OUT/$step" --renderer "$step" --demos "$BUILD/src/kicad/demos" || status=1
+        --board "$board" --out "$OUT/$step" --renderer "$step" --demos "$BUILD/src/kicad/demos" \
+        --ops "$OUT/ops/results.json" --vme "$BUILD/src/kicad/demos/vme-wren/vme-wren.kicad_pcb" || status=1
       ;;
-    *) die "unknown step $step (bench, cairo, webgpu)" ;;
+    *) die "unknown step $step (bench, ops, cairo, webgpu)" ;;
   esac
 done
 exit "$status"

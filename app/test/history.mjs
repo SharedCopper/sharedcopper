@@ -170,7 +170,7 @@ try {
   // ---- the panel
   await A.page.click("#history-panel .panel-toggle");
   await waitIn(A, () => document.querySelectorAll("#history-body .history-row").length >= 4);
-  const rows = await ev(A, () => [...document.querySelectorAll("#history-body > .history-list > li > .history-row")].map((b) => ({ seq: Number(b.dataset.seq), text: b.innerText, label: b.getAttribute("aria-label") })));
+  const rows = await ev(A, () => [...document.querySelectorAll("#history-body > .history-list > li > .history-row-line > .history-row")].map((b) => ({ seq: Number(b.dataset.seq), text: b.innerText, label: b.getAttribute("aria-label") })));
   result.rows = rows;
   const head = rows[0];
   step({
@@ -326,6 +326,12 @@ try {
   await shot(A, "preview-bar-phone");
   await A.page.click(".history-bar button:has-text('Back to live')");
   await waitIn(A, () => document.querySelector(".history-bar").hidden);
+  await A.page.setViewportSize({ width: 1280, height: 800 });
+
+  // ---- B1b: area restore, revert, replay, compare, DRC after
+  await historyOps(fps.slice(6).map((f) => f.kiid));
+
+  if (opt("vme")) await vmeTiming();
 
   // ---- a project's schematic history (API + the project page's session; its panel is a follow-up)
   if (opt("demos")) await schematicHistory();
@@ -333,6 +339,369 @@ try {
   result.error = String(e.stack || e);
   console.error(result.error);
   for (const c of [A, B]) await shot(c, `error-${c.name}`).catch(() => {});
+}
+
+/** POST .../history/plan from the test itself (what the server says, to check the page against). */
+async function apiPlan(req, docId = id) {
+  const res = await fetch(`${base}/api/boards/${docId}/history/plan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+  if (!res.ok) throw new Error(`plan ${JSON.stringify(req)}: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+function diffSet(p) {
+  return p.diff.map((d) => `${d.change}:${d.kiid}`).sort();
+}
+function same(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+/** Are these items now as they were at version @a seq? (the server's compare, on just them) */
+async function asAt(seq, kiids) {
+  return (await apiPlan({ mode: "compare", seq, kiids })).diff.length === 0;
+}
+/**
+ * A footprint's place as the page's core sees it (position, orientation, side, box, value): what a restore
+ * brings back. Its fingerprint is not compared: a rotated footprint's rectangles come back from an op
+ * with their corners in another order (ISSUES.md, "Protobuf round trip"), same geometry.
+ */
+async function placeOf(kiids) {
+  return JSON.stringify(
+    await ev(A, async (ks) => Promise.all(ks.map(async (k) => {
+      const i = await window.kicadweb.collab.info(k);
+      return i && [i.x, i.y, i.orientation, i.layer, i.bbox, i.value];
+    })), kiids),
+  );
+}
+function boxesMeet(a, b) {
+  return a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3];
+}
+
+/** Wait for the panel's plan to be on screen (diff drawn, bar asking). */
+async function planShown(c, timeout = 90000) {
+  await waitIn(c, () => {
+    const h = window.kicadweb.collab.history;
+    const bar = document.querySelector(".history-bar");
+    return h.planView?.plan && h.lastDiff && bar && !bar.hidden && !bar.innerText.includes("Calculating");
+  }, null, timeout);
+  return ev(c, () => {
+    const h = window.kicadweb.collab.history;
+    return { plan: h.planView.plan, diff: h.lastDiff, bar: document.querySelector(".history-bar").innerText, panel: document.querySelector(".history-changes")?.innerText ?? "" };
+  });
+}
+/** Confirm the plan on screen from the bar; the group is sequenced and both pages converge. */
+async function confirmPlan(label) {
+  const seqBefore = await serverSeq();
+  await A.page.click(".history-bar .primary-btn");
+  await waitIn(A, () => document.querySelector(".history-bar").hidden, null, 60000);
+  const c = await converged(label);
+  return { ...c, ok: c.ok && c.seq === seqBefore + 1, seqBefore };
+}
+/** One Ctrl+Z on Alice's page; both converge. */
+async function undoOnce(label) {
+  const seqBefore = await serverSeq();
+  await A.page.click("#stage", { position: { x: 30, y: 300 } });
+  await A.page.keyboard.press("Escape");
+  await A.page.keyboard.press("Control+z");
+  await waitIn(A, (s) => window.kicadweb.collab.session.serverSeq >= s, seqBefore + 1, 20000);
+  return converged(label);
+}
+/** Open a version row's menu and choose @a label; false if the row is folded into a group. */
+async function rowMenu(seq, label) {
+  const more = A.page.locator(`#history-body .history-row-menu[aria-label="More actions for version ${seq}"]`);
+  if (!(await more.count())) return false;
+  await more.click();
+  await A.page.locator(`.popup-menu [role="menuitem"][data-label="${label}"]`).click();
+  return true;
+}
+/** Wait for the DRC report the panel shows after the operation whose group is at @a seq (or later). */
+async function reportShown(c, seq) {
+  await waitIn(c, (s) => {
+    const r = window.kicadweb.collab.history.report;
+    return r && !r.running && r.seq >= s;
+  }, seq, 180000);
+  return ev(c, () => {
+    const r = window.kicadweb.collab.history.report;
+    return { ...r, text: document.querySelector(".history-report")?.innerText ?? "", focus: window.kicadweb.collab.overlay.focus.length };
+  });
+}
+/** Center the canvas on a box [x, y, w, h] (nm), about @a px CSS pixels across (once its viewer is up). */
+async function viewBox(c, b, px = 360) {
+  for (let i = 0; ; i++) {
+    try {
+      return await ev(c, ([b, px]) => {
+        const r = document.getElementById("stage").getBoundingClientRect();
+        const nm = Math.max(b[2], b[3], 1e5) / px;
+        return window.kicadweb.collab.view.setViewport(b[0] + b[2] / 2 - (r.width / 2) * nm, b[1] + b[3] / 2 - (r.height / 2) * nm, nm);
+      }, [b, px]);
+    } catch (e) {
+      if (i >= 20 || !/no board viewer attached/.test(String(e))) throw e;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+}
+
+/**
+ * B1b through the page: an area restore from a box selection and the canvas's menu (a part moved out
+ * comes back, a deleted track is recreated, a pasted track goes, a part moved elsewhere stays), with
+ * its diff and confirm, converged on both pages, the diff == what the group changed, one Ctrl+Z; a
+ * revert with a conflicting later edit (skipped, reported); a replay after a restore with a conflict
+ * (skipped, then taken); Compare with live; DRC after a partial restore that leaves a track dangling.
+ */
+async function historyOps(spare) {
+  const mm = 1_000_000;
+  const infos = {};
+  for (const k of spare) infos[k] = await ev(A, (k) => window.kicadweb.collab.info(k), k);
+  const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK"))).filter((t) => t.class === "PCB_TRACK" && !t.locked);
+  const F = spare.find((k) => tracks.some((t) => boxesMeet(t.bbox, infos[k].bbox)));
+  const fb = infos[F].bbox;
+  const area = [fb[0] - 1 * mm, fb[1] - 1 * mm, fb[2] + 2 * mm, fb[3] + 2 * mm];
+  const D = tracks.find((t) => boxesMeet(t.bbox, area)).kiid;
+  const far = [area[0] - 25 * mm, area[1] - 25 * mm, area[2] + 50 * mm, area[3] + 50 * mm];
+  const G = spare.find((k) => k !== F && !boxesMeet(infos[k].bbox, far));
+  const other = tracks.find((t) => !boxesMeet(t.bbox, far)).kiid;
+  const rest = spare.filter((k) => k !== F && k !== G);
+  await converged("before the area edits");
+  const N = await serverSeq();
+  const [placeF, placeG] = [await placeOf([F]), await placeOf([G])];
+
+  // ---- area restore. The edits: Bob deletes D, Alice moves F out of the area and pastes a track into it, Bob moves G
+  await ev(B, (k) => window.kicadweb.collab.remove([k]), D);
+  await moveBy(A, F, area[2] + 10 * mm, 0);
+  const pasted = await ev(A, async ([k, x, y]) => {
+    const c = window.kicadweb.collab;
+    const copy = await c.client.request("kicadweb.edit.v1.Copy", { kiids: [k] });
+    return c.session.edit(() => c.client.request("kicadweb.edit.v1.Paste", { text: copy.text, x, y }));
+  }, [other, fb[0] + fb[2] / 2, fb[1] + fb[3] / 2]);
+  const X = pasted.kiids?.[0];
+  await moveBy(B, G, 0, 5 * mm);
+  step({ ...(await converged("area edits")), name: "B1b area restore: the edits (D deleted, F moved out, X pasted in, G moved) converge", note: `N=${N} F=${F.slice(-8)} D=${D.slice(-8)} X=${X?.slice(-8)} G=${G.slice(-8)}` });
+
+  // The box, dragged by mouse from an empty point to an empty point around F's old place
+  await ev(A, () => window.kicadweb.collab.setTool("select"));
+  await viewBox(A, area);
+  const empty = async (x, y) => !(await ev(A, ([x, y]) => window.kicadweb.collab.candidates(x, y), [x, y])).length;
+  let [x0, y0, x1, y1] = [area[0], area[1], area[0] + area[2], area[1] + area[3]];
+  for (let i = 0; i < 20 && !(await empty(x0, y0)); i++) [x0, y0] = [x0 - 0.3 * mm, y0 - 0.3 * mm];
+  for (let i = 0; i < 20 && !(await empty(x1, y1)); i++) [x1, y1] = [x1 + 0.3 * mm, y1 + 0.3 * mm];
+  const p0 = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [x0, y0]);
+  const p1 = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [x1, y1]);
+  await A.page.mouse.move(p0.x, p0.y);
+  await A.page.mouse.down();
+  for (let i = 1; i <= 12; i++) await A.page.mouse.move(p0.x + ((p1.x - p0.x) * i) / 12, p0.y + ((p1.y - p0.y) * i) / 12);
+  await A.page.mouse.up();
+  await waitIn(A, () => !!window.kicadweb.collab.tool.lastArea);
+  const boxed = await ev(A, () => window.kicadweb.collab.tool.lastArea);
+  // Right-click inside the box (on pic_programmer that is on the ground zone, or a part)
+  const at = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+  const before = { lastArea: boxed, selection: await ev(A, () => window.kicadweb.collab.tool.selection), emptyAt: [await empty(x0, y0), await empty(x1, y1)] };
+  await A.page.mouse.click(at.x, at.y, { button: "right" });
+  await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen);
+  const menuLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+  if (!menuLabels.includes("Restore Area to Version…")) {
+    step({ name: "B1b: the canvas menu after a box selection offers Restore Area to Version…", ok: false, note: JSON.stringify({ before, after: await ev(A, () => ({ lastArea: window.kicadweb.collab.tool.lastArea, selection: window.kicadweb.collab.tool.selection })), menuLabels }) });
+    throw new Error("no Restore Area to Version… in the canvas menu");
+  }
+  await A.page.locator('.popup-menu [role="menuitem"][data-label="Restore Area to Version…"]').click();
+  await waitIn(A, () => document.querySelector(".history-mode")?.innerText.includes("restore the area"));
+  step({ name: "B1b: a box selection, then right-click > Restore Area to Version… asks for a version in the panel", ok: menuLabels.includes("Restore Area to Version…") && !!boxed, note: menuLabels.join(" | ") });
+  await A.page.locator(`#history-body .history-row[data-seq="${N}"]`).click();
+  const shown = await planShown(A);
+  const p = shown.plan;
+  const byKiid = new Map(p.diff.map((d) => [d.kiid, d.change]));
+  step({
+    name: "B1b area restore plan: F changed (comes back), D added (recreated), X removed (deleted), G untouched",
+    ok: byKiid.get(F) === "changed" && byKiid.get(D) === "added" && byKiid.get(X) === "removed" && !byKiid.has(G),
+    note: `${p.diff.map((d) => `${d.change} ${d.label}`).join(", ")}; plan ${p.ms} ms, diff drawn in ${shown.diff.ms.toFixed(1)} ms (${shown.diff.shapes} shapes)`,
+  });
+  const counts = await ev(A, () => Object.fromEntries([...document.querySelectorAll(".history-counts li")].map((li) => [li.className.replace("diff-", ""), li.querySelector("strong").innerText])));
+  step({
+    name: "B1b diff view: the panel's counts are the plan's; the bar asks; the diff is on the canvas",
+    ok: counts.added === `Added: ${p.counts.added}` && counts.removed === `Removed: ${p.counts.removed}` && counts.changed === `Changed: ${p.counts.changed}` && /Restore this area to version/.test(shown.bar) && shown.diff.shapes >= 3,
+    note: `${JSON.stringify(counts)} | ${shown.bar.replace(/\s+/g, " ")}`,
+  });
+  result.areaRestore = { planMs: p.ms, diffMs: shown.diff.ms, shapes: shown.diff.shapes, counts: p.counts };
+  await A.page.click(".history-bar button:has-text('Zoom to changes')");
+  await new Promise((r) => setTimeout(r, 400));
+  await shot(A, "area-restore-confirm");
+  await A.page.locator("#history-panel").screenshot({ path: join(out, "area-restore-panel.png") });
+  const fileBeforeArea = await fileAt();
+  const cr = await confirmPlan("area restore");
+  step({ ...cr, name: "B1b area restore: one new group, both pages and the server converge" });
+  step({
+    name: "B1b area restore applied: F and D as at version N, X gone on both pages, G still moved",
+    ok: (await placeOf([F])) === placeF && (await asAt(N, [D])) && (await placeOf([G])) !== placeG && (await ev(A, (k) => window.kicadweb.collab.info(k), X)) === null && (await ev(B, (k) => window.kicadweb.collab.info(k), X)) === null,
+  });
+  const actual = await apiPlan({ mode: "compare", seq: cr.seqBefore });
+  step({ name: "B1b: the diff's counts match what the group changed (compare with the version before it)", ok: same(diffSet(actual), diffSet(p)), note: `plan ${diffSet(p).length}, actual ${diffSet(actual).length}` });
+  const top = (await (await fetch(`${base}/api/boards/${id}/history?limit=1`)).json()).versions[0];
+  step({ name: "B1b area restore: listed as Alice's 'Restored an area to version N'", ok: top.author === "Alice" && top.summary.startsWith(`Restored an area to version ${N}`), note: top.summary });
+  const rep1 = await reportShown(A, cr.seq);
+  step({ name: "B1b: DRC runs after the operation; the panel says what it found where it changed things", ok: /DRC — Restored an area/.test(rep1.text) && rep1.seq >= cr.seq, note: rep1.text.replace(/\s+/g, " ") });
+  const cu = await undoOnce("undo area restore");
+  step({ ...cu, name: "B1b: one Ctrl+Z undoes the area restore; both converge on the board from before", ok: cu.ok && sameItems(await fileAt(), fileBeforeArea) });
+  await ev(A, () => window.kicadweb.collab.history.dismissReport());
+
+  // ---- revert with a conflicting later edit
+  {
+    const [F1, F2] = rest.slice(0, 2);
+    const placeF1 = await placeOf([F1]);
+    await ev(A, ([a, b]) => window.kicadweb.collab.moveBy([a, b], 0, 3_000_000), [F1, F2]);
+    await converged("revert: Alice's edit");
+    const k = await serverSeq();
+    await moveBy(B, F2, 2 * mm, 0);
+    await converged("revert: Bob's later edit");
+    const later = await serverSeq();
+    const placeF2 = await placeOf([F2]);
+    if (!(await rowMenu(k, "Revert this version's changes…"))) await ev(A, (k) => window.kicadweb.collab.history.plan({ mode: "revert", seqs: [k] }), k);
+    const sr = await planShown(A);
+    const c = sr.plan.conflicts[0];
+    step({
+      name: "B1b revert: the item a later version changed is flagged and skipped (who, which version), the other goes back",
+      ok: same(diffSet(sr.plan), [`changed:${F1}`]) && sr.plan.conflicts.length === 1 && c.kiid === F2 && c.by?.seq === later && c.by.author === "Bob" && /1 skipped/.test(sr.bar) && /Changed later in version \d+ by Bob, \d+:\d\d (AM|PM)/.test(sr.panel),
+      note: `${sr.bar.replace(/\s+/g, " ")} | ${sr.panel.replace(/\s+/g, " ")}`,
+    });
+    await shot(A, "revert-confirm");
+    const rc = await confirmPlan("revert");
+    step({ ...rc, name: "B1b revert: one group, converged; F1 as before the version, F2 keeps Bob's edit", ok: rc.ok && (await placeOf([F1])) === placeF1 && (await placeOf([F2])) === placeF2 });
+    await reportShown(A, rc.seq);
+    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+  }
+
+  // ---- replay after a restore, with a conflict: skip, undo, then take
+  {
+    const [F3, F4] = rest.slice(2, 4);
+    await converged("replay: start");
+    const B0 = await serverSeq();
+    const [p0F3, p0F4] = [await placeOf([F3]), await placeOf([F4])];
+    await moveBy(A, F3, 1 * mm, 1 * mm);
+    await converged("replay v1");
+    const v1 = await serverSeq();
+    await setValue(B, F3, "BOB-REPLAY");
+    await converged("replay v2");
+    await ev(A, ([a, b]) => window.kicadweb.collab.moveBy([a, b], 2_000_000, 0), [F3, F4]);
+    await converged("replay v3");
+    const v3 = await serverSeq();
+    const [p3F3, p3F4] = [await placeOf([F3]), await placeOf([F4])];
+    // Alice restores all of B0
+    await ev(A, (s) => window.kicadweb.collab.history.plan({ mode: "restore", seq: s }), B0);
+    await planShown(A);
+    const rr = await confirmPlan("replay: the restore");
+    await reportShown(A, rr.seq);
+    // Replay v1 and v3, from the rows: v1's menu, then v3's row
+    if (!(await rowMenu(v1, "Choose versions to replay…"))) await ev(A, (s) => window.kicadweb.collab.history.startReplay(s), v1);
+    const row3 = A.page.locator(`#history-body .history-row[data-seq="${v3}"]`);
+    if (await row3.count()) await row3.click();
+    else await ev(A, (s) => (window.kicadweb.collab.history.choosing.seqs.add(s), window.kicadweb.collab.history.render()), v3);
+    const go = await ev(A, () => document.querySelector('[data-focus="replay-go"]')?.innerText);
+    await A.page.click('[data-focus="replay-go"]');
+    const sp = await planShown(A);
+    const c = sp.plan.conflicts.find((x) => x.kiid === F3);
+    step({
+      name: "B1b replay: an unselected version between the chosen ones is reported as a conflict, with Keep live and Apply replay",
+      ok: go === "Preview replay (2)" && c?.reason === "between" && c.by?.author === "Bob" && diffSet(sp.plan).includes(`changed:${F4}`) && !diffSet(sp.plan).includes(`changed:${F3}`) && (await ev(A, (k) => !!document.querySelector(`[data-focus="take-${k}"]`), F3)),
+      note: `${sp.bar.replace(/\s+/g, " ")} | ${sp.panel.replace(/\s+/g, " ")}`,
+    });
+    await shot(A, "replay-conflict");
+    const rs = await confirmPlan("replay (skip)");
+    step({ ...rs, name: "B1b replay (skip): one group, converged; F4 as after v3, F3 left as restored", ok: rs.ok && (await placeOf([F4])) === p3F4 && (await placeOf([F3])) === p0F3 });
+    await reportShown(A, rs.seq);
+    const ru = await undoOnce("undo replay");
+    step({ ...ru, name: "B1b replay: one Ctrl+Z undoes it", ok: ru.ok && (await placeOf([F4])) === p0F4 && (await placeOf([F3])) === p0F3 });
+    await ev(A, ([a, b]) => window.kicadweb.collab.history.plan({ mode: "replay", seqs: [a, b] }), [v1, v3]);
+    await planShown(A);
+    await A.page.click(`[data-focus="take-${F3}"]`);
+    await waitIn(A, (k) => window.kicadweb.collab.history.planView?.plan?.conflicts.find((x) => x.kiid === k)?.taken === true && !window.kicadweb.collab.history.busy, F3, 60000);
+    const st = await planShown(A);
+    step({ name: "B1b replay (take): Apply replay plans it again with the item in", ok: [F3, F4].every((k) => diffSet(st.plan).includes(`changed:${k}`)), note: diffSet(st.plan).join(", ") });
+    const rt = await confirmPlan("replay (take)");
+    step({ ...rt, name: "B1b replay (take): converged; F3 and F4 as after v3", ok: rt.ok && (await placeOf([F3])) === p3F3 && (await placeOf([F4])) === p3F4 });
+    await reportShown(A, rt.seq);
+    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+  }
+
+  // ---- Compare with live, from a version row
+  {
+    const vs = (await (await fetch(`${base}/api/boards/${id}/history?limit=50`)).json()).versions;
+    const target = vs.find((v) => v.seq > 0 && v.seq <= N - 2) ?? vs[vs.length - 1];
+    if (!(await rowMenu(target.seq, "Compare with live"))) await ev(A, (s) => window.kicadweb.collab.history.plan({ mode: "compare", seq: s }), target.seq);
+    const sc = await planShown(A);
+    const api = await apiPlan({ mode: "compare", seq: target.seq });
+    step({
+      name: "B1b Compare with live: the live board with the diff since that version; counts are the server's",
+      ok: same(sc.plan.counts, api.counts) && same(diffSet(sc.plan), diffSet(api)) && /Changes from version \d+ to live/.test(sc.bar) && (await ev(A, () => window.kicadweb.collab.view.shownBoard === window.kicadweb.collab.history["liveBoard"])),
+      note: `${JSON.stringify(api.counts)}; diff drawn in ${sc.diff.ms.toFixed(1)} ms`,
+    });
+    result.compare = { planMs: sc.plan.ms, diffMs: sc.diff.ms, shapes: sc.diff.shapes, counts: sc.plan.counts };
+    await A.page.click(".history-bar button:has-text('Zoom to changes')");
+    await new Promise((r) => setTimeout(r, 400));
+    await shot(A, "compare-diff");
+    await A.page.click(".history-bar button:has-text('Back to live')");
+    await waitIn(A, () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert);
+  }
+
+  // ---- DRC after a partial restore that leaves a track dangling (the tracks the store test found)
+  if (opt("ops")) {
+    const ops = JSON.parse(await readFile(opt("ops"), "utf8"));
+    const pr = ops.partialRestoreDrc;
+    if (!pr?.T) throw new Error(`no partialRestoreDrc in ${opt("ops")}`);
+    await converged("dangling: start");
+    const N2 = await serverSeq();
+    await ev(B, (k) => window.kicadweb.collab.remove(k), [pr.T, pr.T2]);
+    await converged("dangling: Bob deletes the two tracks");
+    await ev(A, (a) => window.kicadweb.collab.history.pickVersion({ area: a }), pr.area);
+    await A.page.locator(`#history-body .history-row[data-seq="${N2}"]`).click();
+    const sd = await planShown(A);
+    step({ name: "B1b partial restore: only the track in the area comes back", ok: same(diffSet(sd.plan), [`added:${pr.T}`]), note: diffSet(sd.plan).join(", ") });
+    const dc = await confirmPlan("partial restore");
+    const rep = await reportShown(A, dc.seq);
+    step({
+      ...dc,
+      name: "B1b DRC after the partial restore: the panel reports the dangling track it created, ringed on the canvas",
+      ok: dc.ok && rep.dangling.some((m) => m.items.includes(pr.T)) && rep.focus >= 1 && /dangling/.test(rep.text),
+      note: rep.text.replace(/\s+/g, " "),
+    });
+    // The dangling track and what is around it, a few millimetres across
+    const m = rep.dangling.find((d) => d.items.includes(pr.T)) ?? { x: pr.area[0], y: pr.area[1] };
+    await viewBox(A, [m.x - 4_000_000, m.y - 4_000_000, 8_000_000, 8_000_000], 500);
+    await new Promise((r) => setTimeout(r, 400));
+    await shot(A, "drc-after");
+    await A.page.locator("#history-panel").screenshot({ path: join(out, "drc-after-panel.png") });
+    await undoOnce("undo partial restore");
+    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+  }
+}
+
+/** End-to-end times on a bigger board (vme-wren): plan + result board + diff drawn, for Compare with
+ *  now and an area restore after some edits. */
+async function vmeTiming() {
+  const form = new FormData();
+  form.set("pcb", new Blob([await readFile(opt("vme"))]), "vme-wren.kicad_pcb");
+  const vpro = opt("vme").replace(/\.kicad_pcb$/, ".kicad_pro");
+  if (existsSync(vpro)) form.set("pro", new Blob([await readFile(vpro)]), "vme-wren.kicad_pro");
+  const { id: vid } = await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const page = await ctx.newPage();
+  const C = { name: "Carol-vme", page, logs: [] };
+  await page.goto(`${base}/b/${vid}?name=Carol&renderer=${renderer}`);
+  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+  const vfps = (await ev(C, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
+  for (let i = 0; i < 40; i++) await ev(C, ([k, d]) => window.kicadweb.collab.moveBy([k], d, d), [vfps[(i * 37) % vfps.length].kiid, (i % 2 ? 1 : -1) * 254000]);
+  await ev(C, () => window.kicadweb.collab.session.settled(30000));
+  const xs = vfps.map((f) => f.bbox[0]);
+  const ys = vfps.map((f) => f.bbox[1]);
+  const quarter = [Math.min(...xs), Math.min(...ys), (Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2];
+  const timing = {};
+  for (const [label, req] of [
+    ["compare with version 0", { mode: "compare", seq: 0 }],
+    ["area restore (a quarter of the board) to version 0", { mode: "restore", seq: 0, area: quarter }],
+  ]) {
+    const t0 = Date.now();
+    await ev(C, (r) => window.kicadweb.collab.history.plan(r), req);
+    const s = await planShown(C, 180000);
+    timing[label] = { endToEndMs: Date.now() - t0, planMs: s.plan.ms, diffMs: +s.diff.ms.toFixed(1), shapes: s.diff.shapes, items: s.plan.diff.length };
+    await ev(C, () => window.kicadweb.collab.history.backToLive());
+  }
+  result.vmeTiming = timing;
+  step({ name: "B1b on vme-wren: compare and area restore timed end to end (plan, result board, diff drawn)", ok: Object.keys(timing).length === 2, note: JSON.stringify(timing) });
+  await ctx.close();
 }
 
 async function schematicHistory() {

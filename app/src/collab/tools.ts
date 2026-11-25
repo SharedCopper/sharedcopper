@@ -103,6 +103,11 @@ export class SelectMoveTool implements ToolHandler {
   zoneEditor: ZoneEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
   box: SelectionBox | null = null;
+  /**
+   * The last box selection's area [x, y, w, h] (world nm), until the next press, Esc or a selection made
+   * another way: what "Restore Area to Version…" restores (history, B1b).
+   */
+  lastArea: Box | null = null;
   /** Last pointer position (world), where Ctrl+V pastes and keyboard actions find a hover item. */
   pointer: Point = { x: 0, y: 0 };
   /** The clarification menu (tests read its labels). */
@@ -143,6 +148,7 @@ export class SelectMoveTool implements ToolHandler {
 
   press(world: Point, css: Point, e: PointerEvent): Promise<boolean> {
     this.heldMods = modsOf(e);
+    this.lastArea = null;
     this.stopLongPress();
     this.handleDrag = this.zoneEditor?.handleAt(css) ?? null;
     // The second press of a double click is not a click of its own (wx reports a double click)
@@ -333,9 +339,11 @@ export class SelectMoveTool implements ToolHandler {
       moves.clear();
       await moves.flush();
     }
+    const from = this.box?.from ?? _from;
     this.box = null;
     this.callbacks.onBox?.();
     this.setSelection(await this.core.request("kicadweb.select.v1.AreaEnd", { x: to.x, y: to.y }));
+    this.lastArea = [Math.min(from.x, to.x), Math.min(from.y, to.y), Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
   }
 
   // ---- Keyboard and panel actions
@@ -343,6 +351,7 @@ export class SelectMoveTool implements ToolHandler {
   /** Esc: the selection, else the net highlight (pcbnew's default). */
   async cancel() {
     this.menu.cancel();
+    this.lastArea = null;
     const r = await this.core.request("kicadweb.select.v1.Cancel", {});
     if (r.cleared === "highlight" && this.view.highlightedNet) await this.view.highlightNet(0);
     this.setSelection(r);
@@ -350,6 +359,7 @@ export class SelectMoveTool implements ToolHandler {
 
   /** Replace the selection (a paste, a placed footprint, test hooks). */
   async select(kiids: string[]) {
+    this.lastArea = null;
     this.setSelection(await this.core.request("kicadweb.select.v1.Set", { kiids }));
   }
 

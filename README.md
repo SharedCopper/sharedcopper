@@ -63,7 +63,12 @@ footprints; and apply all assignments as a single edit. Board history (B1,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
 editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The
 server keeps a permanent checkpoint every 200 edits, so an old version rebuilds in a fraction of a
-second.
+second. You can also restore only a box-selected area or the selected items to a version, revert one
+version's changes (items changed later are skipped and listed), replay changes from chosen versions
+(for each conflict, keep the live item or apply the replay), and compare any version with the live
+board ([results](docs/build/b1b-results.md)). Each one previews its changes on the canvas first, in
+KiCad's diff colours with removed items as ghosts, then runs DRC to show what it left unconnected or
+dangling.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
