@@ -16,7 +16,8 @@ import type { ZoneDrawTool } from "./zone";
 
 type Point = { x: number; y: number };
 
-const IC = {
+/** The menus' icons (the page's document menu uses `del` too). */
+export const IC = {
   props: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="var(--panel)"/><circle cx="10.5" cy="8" r="1.5" fill="var(--panel)"/><circle cx="6.5" cy="12" r="1.5" fill="var(--panel)"/></svg>`,
   rotCCW: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 6.5A5 5 0 1 1 4.8 11.5"/><path d="M3.5 3v3.5H7"/></svg>`,
   rotCW: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12.5 6.5A5 5 0 1 0 11.2 11.5"/><path d="M12.5 3v3.5H9"/></svg>`,

@@ -13,6 +13,7 @@ import type { CursorReadout } from "../coords";
 import { Entry, fieldset, row, Segmented, Switch } from "./controls";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
+import { DialogShell } from "./dialog-shell";
 
 type Point = { x: number; y: number };
 
@@ -27,75 +28,6 @@ export interface PlacementDialogDeps {
   status(text: string): void;
   /** Let the user click an item or a point on the canvas (Esc cancels). */
   pick(kind: "item" | "point", prompt: string): Promise<Picked>;
-}
-
-/** A modal dialog shell in the page's look: a form, an inline error line, Cancel and OK. */
-class DialogShell {
-  readonly dialog: HTMLDialogElement;
-  readonly form: HTMLFormElement;
-  readonly body: HTMLDivElement;
-  readonly error: HTMLDivElement;
-  readonly ok: HTMLButtonElement;
-  private busy = false;
-
-  constructor(id: string, title: string, okLabel: string, private readonly submit: () => Promise<boolean>) {
-    this.dialog = document.createElement("dialog");
-    this.dialog.id = id;
-    this.dialog.className = "place-dialog";
-    this.dialog.setAttribute("aria-labelledby", `${id}-title`);
-    this.form = document.createElement("form");
-    this.form.method = "dialog";
-    const head = document.createElement("div");
-    head.className = "dialog-head";
-    const h = document.createElement("h3");
-    h.id = `${id}-title`;
-    h.textContent = title;
-    head.append(h);
-    this.body = document.createElement("div");
-    this.body.className = "dlg-stack";
-    this.error = document.createElement("div");
-    this.error.className = "dlg-error";
-    this.error.setAttribute("role", "alert");
-    const actions = document.createElement("div");
-    actions.className = "dlg-actions";
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => this.dialog.close("cancel"));
-    this.ok = document.createElement("button");
-    this.ok.type = "submit";
-    this.ok.className = "primary-btn";
-    this.ok.textContent = okLabel;
-    actions.append(cancel, this.ok);
-    this.form.append(head, this.body, this.error, actions);
-    this.dialog.append(this.form);
-    this.form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      if (this.busy) return;
-      this.busy = true;
-      this.error.textContent = "";
-      void this.submit()
-        .then((done) => {
-          if (done) this.dialog.close("ok");
-        })
-        .catch((err) => (this.error.textContent = String(err)))
-        .finally(() => (this.busy = false));
-    });
-    // Keep the page's shortcuts away from the dialog
-    this.dialog.addEventListener("keydown", (e) => e.stopPropagation());
-    document.body.append(this.dialog);
-  }
-
-  open() {
-    this.error.textContent = "";
-    if (!this.dialog.open) this.dialog.showModal();
-    (this.body.querySelector("input:not(:disabled), button") as HTMLElement | null)?.focus();
-  }
-
-  /** Resolves with the dialog's return value when it closes. */
-  closed() {
-    return new Promise<string>((resolve) => this.dialog.addEventListener("close", () => resolve(this.dialog.returnValue), { once: true }));
-  }
 }
 
 /** Polar <-> Cartesian with KiCad's own functions (DIALOG_MOVE_EXACT::ToPolarDeg, FromPolar). */
