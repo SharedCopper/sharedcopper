@@ -1,0 +1,19 @@
+{
+  "steps": [
+    { "do": "updatePcb", "by": "a" },
+    { "do": "decouplingLinks", "by": "a" },
+    { "do": "decouplingSet", "by": "a", "candidate": 0 },
+    { "do": "decouplingLinks", "by": "b" },
+    { "do": "decouplingSet", "by": "b", "candidate": 1, "pin": true },
+    { "do": "decouplingSet", "by": "a", "candidate": 2, "pin": "bad" },
+    { "do": "decouplingLinks", "by": "a" },
+    { "do": "boardFields", "by": "b", "candidate": 3 },
+    { "do": "decouplingLinks", "by": "a" },
+    { "do": "undo", "by": "a" },
+    { "do": "decouplingLinks", "by": "b" },
+    { "do": "updatePcb", "by": "a" },
+    { "do": "decouplingLinks", "by": "b" },
+    { "do": "decouplingSet", "by": "b", "candidate": 0, "clear": true },
+    { "do": "decouplingLinks", "by": "a" }
+  ]
+}

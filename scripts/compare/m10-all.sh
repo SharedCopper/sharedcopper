@@ -31,6 +31,8 @@ step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/f
 step project-sync bash "$S/project-sync-test.sh" cairo webgpu
 step cvpcb-smoke bash "$S/cvpcb/smoke.sh"
 step cvpcb bash "$S/cvpcb-test.sh" cairo webgpu
+step sch-decoupling-smoke bash "$S/sch-decoupling/smoke.sh"
+step sch-decoupling bash "$S/sch-decoupling-test.sh" cairo webgpu
 # M9
 step sch-collab-smoke bash "$S/sch-collab/smoke.sh"
 step sch-collab bash "$S/sch-collab-test.sh" cairo webgpu

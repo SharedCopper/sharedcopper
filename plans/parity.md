@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b → h → c → g → d → e → f in progress, branch `worktree-agent-a3cd405b88e9fe785` (2026-11-25)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c → g → d → e → f not started (see "Where to resume" below)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -674,27 +674,73 @@ Steps (increment b):
        exchange, project, collab and cvpcb green. Docs; Gemini 4 Neon review (took its README and usage
        rewrites, "Could not apply footprint changes", "Applied footprint changes to N symbols."); merged
 
-Where to resume (next: increment h, then c → g → d → e → f). h is the decoupling links on the schematic
-(`plans/decoupling-links.md`). Recommended design, from the source (Claude, 2026-11-25; not started):
-- Core `core-harness/src/sch_decoupling.{h,cpp}` in `core_harness_common` (it needs the board and the
-  schematic of the project, both in the page's core, as `project_sync.cpp` does): a view item drawn on
-  the schematic viewer (`sch_viewer.cpp`: add it in `displaySheet()`, update it in `SchViewerAfterEdit()`
-  and `SchViewerRefresh()`, on a GAL UI layer `SCH_VIEW` draws; check which `LAYER_UI_START + n` its
-  constructor sets up), dashed, `DECOUPLING_COLOR`, toggled through `SchViewerConfigure({"decoupling"})`
-  like the board's object layer "Decoupling links".
-- Claims: the capacitor symbol's own "Decouples" field (a second `DECOUPLING_SOURCE` backend, by
-  reference), else the board footprint's (`FIELD_DECOUPLING_SOURCE`) when the project has a board. The
-  end: the field's pin number on the part's symbol (the unit holding that pin); without one, the pad
-  the board's link resolved (`DecouplingLinks()`), as a pin number; without a board, the part's pins on
-  the capacitor's non-ground net (the connection graph), nearest. Draw a link only when both ends are on
-  the sheet shown; list the others in the panel with a "go to" (as the ERC panel's).
-- Setting it from the schematic (pick the capacitor, then the pin; the page's two-click tool over
-  `SchViewerHitTest`, Esc cancels): the capacitor symbol's "Decouples" = "U1:7" through `SchEditSetField`
-  (one schematic op group). The board gets it with Update PCB ("Update footprint fields from symbols"),
-  KiCad's own direction; the footprint field stays the board's source of truth. Smoke: steps in
-  `sch_edit_script` (field set, list, converged, native == wasm); e2e like `app/test/decoupling.mjs`.
+Increments h → c → g → d → e → f run in worktree `.claude/worktrees/agent-a8733a52f5d736a33` (branch
+`worktree-agent-a8733a52f5d736a33`, off `93a2612`), KiCad clone in its `upstream/kicad` (cloned from the main
+checkout's, `web` rebuilt from `patches/kicad/` with `git am`), built and tested in the same sentinel
+checkout through `~/build/m10-run.sh <sha> [command]`. Sentinel disk at the start: 1.8T, 65G free (97%).
+
+Decisions (increment h, Claude, 2026-11-25, as the design recommended; no KiCad patch):
+- **Two halves** across the two header sets: `core-harness/src/sch_decoupling.{h,cpp}` in
+  `core_harness_sch` (eeschema's headers: the view item, the links list) and the board's side in
+  `decoupling.cpp` (pcbnew's). What both use moved to `decoupling_common.{h,cpp}` (built with the
+  schematic's harness, common headers only): the claim parser, ground names, capacitance, the dashes, and
+  the plain-data hand-over (`SCH_DECOUPLING_BOARD_LINK`, `SchDecouplingSetBoard()`).
+- **Claims**: the capacitor symbol's own field first (the seam's second backend,
+  `REFERENCE_DECOUPLING_SOURCE`: claims by reference, the footprint field as fallback), else the
+  footprint's. The board resolves the schematic's claims as its own (`ProjectDecouplingAttach()`, which the
+  worker calls whenever a project's schematic and board are both open), so a claim without a pin ends where
+  the board's link ends (one-to-one matching of small caps included); where the board lacks the part or the
+  pin, the schematic's own resolution: the named pin (on the unit that has it, the capacitor's sheet
+  first), else the part's pin on the capacitor's non-ground net nearest the capacitor (eeschema's
+  connection graph). Units in hierarchy order, by KIID within a sheet (no R-tree order).
+- **The overlay** is `SCH_DECOUPLING_VIEW_ITEM` on `DECOUPLING_LAYER` (`LAYER_UI_START + 3`, the board's),
+  `TARGET_OVERLAY` and display-only in the schematic viewer, re-added in `displaySheet()`; the links are
+  cached and worked out again after edits, item removals, tool steps (`SchViewerRefresh`) and board
+  commits (`ViewerAfterCommit` → `SchDecouplingBoardChanged`). On by default (as the board's); the page's
+  switch sets `SchViewerConfigure({"decoupling"})` and remembers it (localStorage).
+- **The panel** (`app/src/schematic/decoupling-panel.ts`, the edit actions' Decoupling Links): the switch,
+  every link (cap → part pin, net, how the pin was chosen, the problem in red, where the claim is
+  written), a row shows the capacitor's sheet with both ends in view and selects the capacitor; Remove
+  clears a symbol's claim. **The pick tool** (`SchematicTools.picker`: clicks go to it, Esc cancels, no
+  selection meanwhile): a capacitor, then a pin (`U1:7`) or the part (`U1`), set as the symbol's field
+  through `SchEditSetField` (one op group). The board gets it with Update PCB, KiCad's own direction.
+
+Steps (increment h):
+1. [x] Core: `sch_decoupling`, `decoupling_common`, the reference backend, the viewer's item and switch,
+       Embind (`schDecouplingLinks`, `projectDecouplingAttach`), script steps (`decouplingLinks`,
+       `decouplingSet`, `boardFields`)
+2. [x] Smoke (`scripts/sch-decoupling/smoke.sh`, steps-decoupling.json on 4 projects): 15/15 converged each,
+       every copy lists the same links, native == wasm
+3. [x] App: protocol, worker, panel, pick tool; e2e L1–L8 (`scripts/sch-decoupling-test.sh`, 9/9 on Cairo
+       and WebGPU); KiCad 10.0.8 round trip (sheets 20260306, ERC exit 0)
+4. [x] Every suite (`m10-all.sh`, now 34, on `64bb9c1`, 2026-11-25 1:38–3:32 PM PST (21:38–23:32Z)): 33 of 34
+       green at once; sch-collab's T3 box drag on WebGPU (`"selected":0`), green on the rerun (ISSUES.md's
+       flake). Docs, merge. **Not done: the Gemini 4 Neon review** of the README sentence, the
+       docs/deploy.md paragraph and the panel's strings: the `public-facing-review` skill is not installed
+       in this session (`Unknown skill: public-facing-review`); the copy is merged as written, for review.
+
+Where to resume (next: increment c, then g → d → e → f). c is the Symbol Fields Table and BOM export.
+From the source at the pinned commit (Claude, 2026-11-25; not started):
+- The table's model is GUI-free and already in the core's source set:
+  `eeschema/symbol_fields_data_model.{h,cpp}` (`SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL`, over a
+  `SCH_REFERENCE_LIST` from `sch->Hierarchy().GetSymbols( list, SYMBOL_FILTER_NON_POWER, false )`; base
+  `FIELDS_TABLE_DATA_MODEL_BASE : WX_GRID_TABLE_BASE` in `include/fields_table_data_model.h`):
+  `AddColumn`, grouping and sorting, `SetValue( row, col, text )`, `RebuildRows()`, and
+  `ApplyData( SCH_COMMIT&, TEMPLATES& )`, which `DIALOG_SYMBOL_FIELDS_TABLE::TransferDataFromWindow()` calls
+  with one commit: give it a capturing commit (as cvpcb's Apply) and the whole table edit is one op group.
+- BOM export is `EESCHEMA_JOBS_HANDLER::JobExportBom()` (`eeschema_jobs_handler.cpp`:621, the same model
+  with the preset's columns, `${QUANTITY}`, `${ITEM_NUMBER}`, `${DNP}`, `${EXCLUDE_FROM_BOM}`…), but the core
+  leaves `eeschema_jobs_handler.cpp` out (patch 0036): split it into a frameless function as patch 0046 did
+  for the downgrade job, run it in the page and as a server job (as ERC's), download the CSV. The legacy
+  generator formats (`bom_plugins.cpp`, xsltproc/Python scripts) need a runner: the XML netlist
+  (`NETLIST_EXPORTER_XML`) as the download, the scripts left out unless the user says otherwise.
+- Presets: the built-ins (`include/settings/bom_settings.h`: `BOM_PRESET::BuiltInPresets()`,
+  `BOM_FMT_PRESET::CSV()` …) and the user's (`FIELDS_TABLE_BOM_SETTINGS`, `m_BomPresets` / `m_BomSettings`,
+  saved by `common/dialogs/dialog_fields_table.cpp`:520; check whether they live in the project file
+  (then a preset change is a project-settings edit, as ERC's exclusions) or in the app's settings (then
+  per user, in the page).
 Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
-`setsid -f`) and `scripts/compare/m10-all.sh` (32 suites).
+`setsid -f`) and `scripts/compare/m10-all.sh` (34 suites).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -817,7 +863,18 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
-  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] **Needs yes**.
+  op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] User said yes
+  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
+  remote question is open until the user picks):
+  - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
+    the primitive every later step calls. — in progress, branch `worktree-agent-a5400aa7787045f3e`
+    (2026-11-25; background agent of the main SharedCopper thread).
+  - B3b. SharedCopper as a git remote, Overleaf's git-bridge model: `git clone/pull/push` over smart
+    HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
+    only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
+    ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
+    (accounts plan phase 2); LAN-only until then, like upload.
+  - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
@@ -1094,6 +1151,13 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - The collaborative save (`schCollabSave`, the server's snapshots) is KiCad's s-expression without line
   breaks, with two spaces after `property` (`(property  "Reference" "R201" (at ...`): test helpers must not
   look for the pretty-printed layout.
+- M10 h: a `Decouples` field on a symbol of a sheet used twice is the same field in both instances (KiCad
+  keeps only references per instance): complex_hierarchy's C203/C303 claim "U301", `C203->U301:-[part, "Shares
+  no supply net with U301"]`, `C303->U301:5[matched]`. Left as KiCad's model has it; the panel shows the
+  other instance's problem.
+- M10 h: the wasm core and native harness built on the first try but for `decoupling.cpp:328:53: error: use
+  of undeclared identifier 'Parse'` (the reference backend called the field backend's static); the smoke
+  then passed at once, as did the browser test.
 - Two runs on the one sentinel checkout overlapped (a new snapshot checked out under a running browser
   test): `~/build/m10-run.sh` now takes a lock. Waiting with `pgrep -f "<pattern>"` inside `ssh` matches
   the waiting shell itself: wait on the status file instead.
@@ -1134,6 +1198,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       suite passed (`c6abd08`, `59c065f`, the exchange CLI fix `3456239`, results `265a5c3`); CI "Build image"
       run 45693883078 failed fetching KiCad (`curl 56 Recv failure: Connection reset by peer`), its rerun
       succeeded
+- [x] M10 increment h (decoupling links on the schematic; no KiCad patch): merged into master after every
+      suite passed (sch-collab's T3 on its rerun)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

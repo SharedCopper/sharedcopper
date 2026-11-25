@@ -41,6 +41,7 @@ import type {
   SchErcReport,
   SchHit,
   SchSheetPinLists,
+  SchDecouplingLink,
   SheetInfo,
   Surface,
   SymbolPlace,
@@ -109,6 +110,8 @@ interface KiCadCore {
   listDecouplingLinks(board: number): string;
   decouplingCandidates(board: number): string;
   editSetFields(board: number, changesJson: string): string;
+  schDecouplingLinks(sch: number): string;
+  projectDecouplingAttach(sch: number, board: number): void;
   viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
   viewerSetActiveLayer(viewer: number, layer: number): void;
   routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
@@ -370,7 +373,14 @@ function needSch(): number {
 function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
   const r = JSON.parse(fn(need(), needBoard())) as T;
   scheduleFrame(surfaces.board);
+  // The schematic draws the decoupling links the board resolves (the core marks it after a commit)
+  if (surfaces.sch.viewer) scheduleFrame(surfaces.sch);
   return r;
+}
+
+/** A project's schematic and board are both open: the schematic's decoupling links use the board's. */
+function attachDecoupling() {
+  if (sch) need().projectDecouplingAttach(sch, board);
 }
 
 /** A schematic edit: the core shows the sheet again after a commit, the canvas draws it. */
@@ -575,6 +585,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
     board = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    attachDecoupling();
     return { board, loadMs: performance.now() - t, stats: JSON.parse(c.stats(board)) as BoardStats };
   },
 
@@ -586,6 +597,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     c.freeBoard(b); // frees its viewers too
     resetSurface(surfaces.board);
     if (b === board) board = 0;
+    attachDecoupling();
     return {};
   },
 
@@ -913,6 +925,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.board.v1.DecouplingLinks"() {
     return { links: JSON.parse(need().listDecouplingLinks(needBoard())) };
+  },
+
+  "kicadweb.sch.v1.DecouplingLinks"() {
+    return { links: JSON.parse(need().schDecouplingLinks(needSch())) as SchDecouplingLink[] };
   },
 
   "kicadweb.board.v1.DecouplingCandidates"() {
@@ -1303,6 +1319,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const bytes: Record<string, Uint8Array> = {};
     for (const [path, data] of Object.entries(files)) bytes[path] = new Uint8Array(data);
     sch = c.schLoad(bytes, root);
+    attachDecoupling();
     return { sch, sheets: JSON.parse(c.schSheets(sch)) as SheetInfo[], loadMs: performance.now() - t };
   },
 

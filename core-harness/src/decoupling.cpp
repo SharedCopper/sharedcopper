@@ -306,113 +306,6 @@ bool isMandatoryName( const wxString& aName )
 } // namespace
 
 
-bool KICADWEB::IsGroundNetName( const wxString& aNetName )
-{
-    wxString name = aNetName.AfterLast( '/' ).Upper();
-
-    return name.Contains( wxS( "GND" ) ) || name.Contains( wxS( "GROUND" ) ) || name.StartsWith( wxS( "VSS" ) )
-           || name == wxS( "0V" );
-}
-
-
-std::optional<double> KICADWEB::ParseCapacitance( const wxString& aValue )
-{
-    // Micro signs as "u", lower case: "4µ7F" -> "4u7f"
-    std::string s;
-
-    for( wxUniChar c : aValue )
-    {
-        if( c == 0x00B5 || c == 0x03BC )
-            s += 'u';
-        else if( c.IsAscii() )
-            s += static_cast<char>( std::tolower( static_cast<unsigned char>( c.GetValue() ) ) );
-        else
-            s += ' ';
-    }
-
-    size_t i = s.find_first_not_of( ' ' );
-
-    if( i == std::string::npos || !std::isdigit( static_cast<unsigned char>( s[i] ) ) )
-        return std::nullopt;
-
-    auto multiplier = []( char c ) -> double
-    {
-        switch( c )
-        {
-        case 'p': return 1e-12;
-        case 'n': return 1e-9;
-        case 'u': return 1e-6;
-        case 'm': return 1e-3;
-        default: return 0;
-        }
-    };
-
-    std::string number;
-
-    for( ; i < s.size() && ( std::isdigit( static_cast<unsigned char>( s[i] ) ) || s[i] == '.' || s[i] == ',' ); ++i )
-        number += s[i] == ',' ? '.' : s[i];
-
-    while( i < s.size() && s[i] == ' ' )
-        ++i;
-
-    double scale = i < s.size() ? multiplier( s[i] ) : 0;
-
-    if( scale > 0 )
-    {
-        ++i;
-
-        // RKM code: the multiplier stands for the decimal point ("4u7", "1n0")
-        if( number.find( '.' ) == std::string::npos )
-        {
-            std::string fraction;
-
-            while( i < s.size() && std::isdigit( static_cast<unsigned char>( s[i] ) ) )
-                fraction += s[i++];
-
-            if( !fraction.empty() )
-                number += "." + fraction;
-        }
-    }
-    else if( i < s.size() && s[i] == 'f' )
-    {
-        scale = 1;   // farads, written out ("1F")
-    }
-    else
-    {
-        return std::nullopt;   // a bare number says nothing about the unit
-    }
-
-    char*  end = nullptr;
-    double v = std::strtod( number.c_str(), &end );
-
-    if( !end || *end || number.empty() )
-        return std::nullopt;
-
-    return v * scale;
-}
-
-
-std::optional<KICADWEB::DECOUPLING_CLAIM> KICADWEB::FIELD_DECOUPLING_SOURCE::Parse( const wxString& aText )
-{
-    wxString text = aText;
-    text.Trim( true ).Trim( false );
-
-    if( text.IsEmpty() )
-        return std::nullopt;
-
-    DECOUPLING_CLAIM claim;
-    claim.part = text.BeforeFirst( ':' ).Trim( true ).Trim( false );
-
-    if( text.Contains( wxS( ":" ) ) )
-        claim.pad = text.AfterFirst( ':' ).Trim( true ).Trim( false );
-
-    if( claim.part.IsEmpty() )
-        return std::nullopt;
-
-    return claim;
-}
-
-
 std::optional<KICADWEB::DECOUPLING_CLAIM>
 KICADWEB::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 {
@@ -422,6 +315,28 @@ KICADWEB::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
         return std::nullopt;
 
     return Parse( field->GetText() );
+}
+
+
+std::optional<KICADWEB::DECOUPLING_CLAIM>
+KICADWEB::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
+{
+    auto it = m_claims.find( aFootprint.GetReference() );
+
+    if( it != m_claims.end() )
+    {
+        if( std::optional<DECOUPLING_CLAIM> claim = ParseDecouplingClaim( it->second ) )
+            return claim;
+    }
+
+    return m_fallback ? m_fallback->ClaimOf( aFootprint ) : std::nullopt;
+}
+
+
+bool KICADWEB::REFERENCE_DECOUPLING_SOURCE::Claims( const wxString& aReference ) const
+{
+    auto it = m_claims.find( aReference );
+    return it != m_claims.end() && ParseDecouplingClaim( it->second ).has_value();
 }
 
 
@@ -585,7 +500,6 @@ void KICADWEB::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) 
     const double            px = 1.0 / gal->GetWorldScale();    // world units per pixel
 
     const bool    darkBackground = rs->GetBackgroundColor().GetBrightness() < 0.5;
-    const COLOR4D problemColor( 0.95, 0.25, 0.25, 0.9 );
 
     BOX2D viewport = aView->GetViewport();
     viewport.Inflate( 10 * px );
@@ -593,12 +507,12 @@ void KICADWEB::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) 
     gal->SetIsFill( false );
     gal->SetIsStroke( true );
 
-    constexpr double DASH = 8, GAP = 5, RING = 5;   // pixels
+    constexpr double RING = 5;   // pixels
 
     for( const DECOUPLING_LINK& link : links )
     {
         const bool selected = link.cap->IsSelected() || ( link.part && link.part->IsSelected() );
-        COLOR4D    color = link.problem.empty() ? DECOUPLING_COLOR : problemColor;
+        COLOR4D    color = link.problem.empty() ? DECOUPLING_COLOR : DECOUPLING_PROBLEM_COLOR;
 
         if( !darkBackground )
             color = color.Darkened( 0.25 );
@@ -622,49 +536,7 @@ void KICADWEB::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) 
         if( !viewport.Intersects( bounds ) )
             continue;
 
-        VECTOR2D span = b - a;
-        double   length = span.EuclideanNorm();
-
-        if( length > 0 )
-        {
-            VECTOR2D dir = span / length;
-
-            // Dashes along the part of the line in view only (a long line zoomed far in has millions)
-            double t0 = 0, t1 = length;
-            auto   clip = [&]( double p, double q ) -> bool
-            {
-                if( p == 0 )
-                    return q >= 0;
-
-                double r = q / p;
-
-                if( p < 0 )
-                    t0 = std::max( t0, r );
-                else
-                    t1 = std::min( t1, r );
-
-                return t0 <= t1;
-            };
-
-            const double vx0 = viewport.GetLeft(), vx1 = viewport.GetRight();
-            const double vy0 = viewport.GetTop(), vy1 = viewport.GetBottom();
-
-            if( clip( -dir.x, a.x - vx0 ) && clip( dir.x, vx1 - a.x ) && clip( -dir.y, a.y - vy0 )
-                && clip( dir.y, vy1 - a.y ) )
-            {
-                const double period = ( DASH + GAP ) * px;
-                double       t = std::floor( t0 / period ) * period;    // dashes stay put as the view pans
-
-                for( ; t < t1; t += period )
-                {
-                    double s = std::max( t, t0 );
-                    double e = std::min( t + DASH * px, t1 );
-
-                    if( e > s )
-                        gal->DrawLine( a + dir * s, a + dir * e );
-                }
-            }
-        }
+        DrawDecouplingDashes( gal, viewport, a, b, px );
 
         if( link.pad )
             gal->DrawCircle( b, RING * px );
@@ -912,4 +784,45 @@ std::string KICADWEB::EditSetFields( int aBoard, const std::string& aChangesJson
             wxS( "Edit fields" ) );
 
     return r.dump();
+}
+
+
+void KICADWEB::ProjectDecouplingAttach( int aSch, int aBoard )
+{
+    if( !aBoard )
+    {
+        SchDecouplingSetBoard( aSch, 0, nullptr );
+        return;
+    }
+
+    SchDecouplingSetBoard( aSch, aBoard,
+            [aBoard]( const std::map<wxString, wxString>& aSymbolClaims )
+                    -> std::optional<std::vector<SCH_DECOUPLING_BOARD_LINK>>
+            {
+                BOARD* board = GetBoard( aBoard );
+
+                if( !board )
+                    return std::nullopt;
+
+                FIELD_DECOUPLING_SOURCE     footprints;
+                REFERENCE_DECOUPLING_SOURCE source( aSymbolClaims, &footprints );
+
+                std::vector<SCH_DECOUPLING_BOARD_LINK> out;
+
+                for( const DECOUPLING_LINK& link : DecouplingLinks( *board, source ) )
+                {
+                    SCH_DECOUPLING_BOARD_LINK l;
+                    l.capRef = link.cap->GetReference();
+                    l.claim = link.claim;
+                    l.fromSymbol = source.Claims( l.capRef );
+                    l.partOnBoard = link.part != nullptr;
+                    l.partRef = link.part ? link.part->GetReference() : ParseDecouplingClaim( link.claim )->part;
+                    l.pin = link.pad ? link.pad->GetNumber() : wxString();
+                    l.how = pinName( link.pin );
+                    l.problem = link.problem;
+                    out.push_back( std::move( l ) );
+                }
+
+                return out;
+            } );
 }

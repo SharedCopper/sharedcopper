@@ -72,6 +72,12 @@ edit of its footprint (as KiCad's own undo stack treats it).
   Footprint field changes, all instances of a reused sheet's symbol), so it undoes in one step. The
   footprint list is read-only data (`/fplib/fp-info.json` and the project's libraries): nothing about it
   travels as ops.
+- **Decoupling links on the schematic** (M10 h) are derived, never sent: each page works them out from
+  its own copies of the schematic and the board (the capacitor symbol's `Decouples` field, else the
+  footprint's, ended where the board's link ends). The only edit is the field itself: the pick tool sets
+  the capacitor symbol's field as one schematic op group, as the Properties panel would; the board takes
+  it with Update PCB ("Update footprint fields from symbols"), so the footprint field stays the board's
+  source. Copies that hold the same documents list the same links (the smoke checks it).
 - **Saves are canonical**: every copy saves with `CTL_TRACKS_IN_RELOAD_ORDER` (KiCad patch 0023):
   tracks are written in the order a reload would number their nets, not by in-memory net code,
   so copies loaded at different times (and `kicad-cli` re-saving the file) write the same bytes.

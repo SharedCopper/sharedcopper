@@ -17,6 +17,11 @@
  *   {"do": "cvpcbSymbols", "by"}                          cvpcb.h CvpcbSymbols (nothing changes)
  *   {"do": "cvpcbFootprints", "by", "index"?, "request"}  CvpcbFootprints for the index-th symbol
  *   {"do": "assign", "by", "assignments": [{"ref" | "index", "fpid" | "first": request}]}   CvpcbAssign
+ *   {"do": "decouplingLinks", "by"}                       sch_decoupling.h's links (every copy's must agree)
+ *   {"do": "decouplingSet", "by", "ref", "claim"}         a symbol's "Decouples" field (SchEditSetField), or
+ *   {"do": "decouplingSet", "by", "candidate": n, "pin"?: bool | "bad", "clear"?}   for the n-th of the
+ *                                                         board's DecouplingCandidates and its first part
+ *   {"do": "boardFields", "by", "ref" | "candidate", "fields"?}   footprint fields (EditSetFields)
  *   {"do": "undo", "by"}                                  the client's last group(s) inverted
  * ]}
  * Output: per step the report, the ops, the server's canonical ops, the copies' fingerprints and

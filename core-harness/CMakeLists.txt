@@ -64,6 +64,8 @@ add_library( core_harness_sch STATIC
     src/schematic.cpp
     src/sch_clipboard.cpp
     src/sch_collab.cpp
+    src/sch_decoupling.cpp
+    src/decoupling_common.cpp
     src/sch_drawing.cpp
     src/sch_edit_script.cpp
     src/sch_erc.cpp
