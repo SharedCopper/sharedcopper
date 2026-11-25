@@ -8,10 +8,15 @@
 #ifndef KICADWEB_BASICS_H
 #define KICADWEB_BASICS_H
 
+#include <core/mirror.h>
+
 #include <string>
 
 namespace KICADWEB
 {
+/// The flip direction of the editor settings (pcbnew's m_FlipDirection).
+FLIP_DIRECTION FlipDirectionOf( int aBoard );
+
 /// Rotate items (JSON array of KIIDs: top-level items, footprint fields and texts) by @a aDegrees
 /// (counter-clockwise, KiCad's sense) about a lone item's position, else the selection's centre (on
 /// the grid).

@@ -17,13 +17,17 @@
 //   S12 the edit tools' selection: R on a pad rotates its footprint, Delete on a pad selects its footprint
 //   S13 phone width: the panel wraps, the menu stays on screen
 //   S14 the layer list tints the layers the selected items are on
+//   S17 a clicked track stays drawn (selection hides it in the board and draws it on top)
 // After every edit the boards of Alice, Bob and the server must be byte-identical.
 //
 //   node selection.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
+//                      [--renderer cairo|webgpu]
 import { spawn } from "node:child_process";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
+import { drawnOver, shown, stageShot, stageShotWithout } from "./stage-pixels.mjs";
+import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -34,6 +38,7 @@ const opt = (name, dflt) => {
 };
 const out = opt("out");
 const board = opt("board");
+const renderer = opt("renderer", "cairo");
 const port = Number(opt("port", "8767"));
 await mkdir(out, { recursive: true });
 
@@ -64,8 +69,9 @@ await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 
-const result = { board: stem, steps: [] };
-const browser = await chromium.launch({ headless: true });
+const result = { board: stem, renderer, steps: [] };
+// WebGPU in headless Chromium: SwiftShader (webgpu-flags.mjs)
+const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
 result.browser = `chromium ${browser.version()}`;
 
 async function openClient(name) {
@@ -74,8 +80,10 @@ async function openClient(name) {
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-  await page.goto(`${base}/?doc=demo&name=${name}`);
+  await page.goto(`${base}/?doc=demo&name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return { name, page, logs };
 }
 
@@ -195,6 +203,40 @@ async function longPress(c, p) {
 }
 
 try {
+  // ---- S17 a clicked track stays drawn: selected, it is hidden in the board and drawn on top. First,
+  // on the fresh page: later steps leave the GPU canvas's overlay to be redrawn anyway, which hid the bug.
+  {
+    await A.page.keyboard.press("Escape");
+    const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK")))
+      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 1_000_000 && Math.max(t.bbox[2], t.bbox[3]) > 4 * Math.min(t.bbox[2], t.bbox[3]))
+      .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
+    let checked = null;
+    for (const t of tracks.slice(0, 20)) {
+      const [bx, by, bw, bh] = t.bbox;
+      const horizontal = bw > bh;
+      await zoomTo(A, bx + bw / 2, by + bh / 2, (Math.max(bw, bh) / 1e6) * 1.6);
+      const p = await toClient(A, { x: bx + bw / 2, y: by + bh / 2 });
+      const hit = await A.page.evaluate(async (p) => {
+        const st = document.getElementById("stage").getBoundingClientRect();
+        return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+      }, p);
+      if (hit?.top !== t.kiid) continue;
+      await A.page.mouse.move(p.x, p.y);
+      const under = await stageShotWithout(A.page, "Tracks");
+      await A.page.mouse.click(p.x, p.y);
+      await selectionIs(A, [t.kiid]);
+      await A.page.waitForTimeout(300);
+      const selectedShot = await stageShot(A.page);
+      await shot(A, "s17-track-selected");
+      const centre = horizontal ? [bx, by + bh / 2, bx + bw, by + bh / 2] : [bx + bw / 2, by, bx + bw / 2, by + bh];
+      checked = { track: t.kiid, drawn: await drawnOver(A.page, under, selectedShot, [{ pts: centre }]) };
+      await A.page.keyboard.press("Escape");
+      break;
+    }
+    if (!tracks.length) step({ name: "S17 a clicked track stays drawn (no long straight track on this board)", ok: true, note: "no track" });
+    else step({ name: "S17 a clicked track stays drawn when selected", ok: !!checked && shown(checked.drawn), ...checked });
+  }
+
   const fps = (await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
   // A footprint with a pad, a body and a reference to click on (at a zoom where they are clickable)
   let F = null, F2 = null;

@@ -75,6 +75,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the view after toggling an object layer isn't the view before; the hover-preview
   test has to compare against a toggled frame instead of the original.
 
+## The selection test is flaky on WebGPU (SwiftShader)
+
+- **What:** `RENDERER=webgpu bash scripts/selection-test.sh` fails one gesture step on the XB2 head copy
+  about every other run, a different one each time: S13 (`"fit":null`), S3 (`"shiftAdds":false`), S9
+  (`"anyMoved":false`); the next run passes. Cairo runs and vme-wren's gesture steps passed every time
+  (2026-11-24, `~/build/KiCadWeb-6945c008`, 5 WebGPU runs). The layout test's box drag did it once
+  too (B3 `"selected":0` on WebGPU, green on the rerun).
+- **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
+- **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
+
 ## Core asserts in the browser console
 
 - **What:** opening vme-wren or the ESP-XB2 head in the app logs KiCad asserts as console errors on

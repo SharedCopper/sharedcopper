@@ -38,6 +38,14 @@ std::string CollabFingerprint( int aBoard, const std::string& aKiid );
 /// the view follow live), then end (commit; returns the ops) or cancel.
 std::string EditDragBegin( int aBoard, const std::string& aKiidsJson );
 void        EditDragMove( int aBoard, double aDx, double aDy );
+
+/// R and F during the drag, as in pcbnew's move: the dragged items turn by @a aDegrees
+/// (counter-clockwise) about the move's reference point (@a aX, @a aY: the cursor, nm), or flip
+/// about it (several items: about the centre of their box), within the drag's commit; the moving
+/// ratsnest is computed again. {"ok", "bbox"} (the items' box less the drag's offset) or an error.
+std::string EditDragRotate( int aBoard, double aDegrees, double aX, double aY );
+std::string EditDragFlip( int aBoard, double aX, double aY );
+
 std::string EditDragEnd( int aBoard );
 void        EditDragCancel( int aBoard );
 
@@ -54,7 +62,8 @@ std::string EditSetProps( int aBoard, const std::string& aKiid, const std::strin
 std::string ItemInfo( int aBoard, const std::string& aKiid );
 
 /// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC", "ZONE"; "" for
-/// all but zones), at most @a aLimit (0: no limit): [{"kiid","class","ref"?,"x","y","bbox","locked"}].
+/// all but zones), or every footprint's pads ("PAD", with their footprint as "parent"), at most
+/// @a aLimit (0: no limit): [{"kiid","class","ref"?,"parent"?,"x","y","bbox","locked"}].
 std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 
 /// Unrouted connections (the ratsnest's edges), at most @a aLimit (0: all): [{"net","netName",

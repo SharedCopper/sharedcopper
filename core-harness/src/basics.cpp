@@ -130,16 +130,16 @@ VECTOR2I pivotOf( int aBoard, const std::vector<BOARD_ITEM*>& aItems )
     return VECTOR2I( KiROUND( c.x ), KiROUND( c.y ) );
 }
 
+} // namespace
 
-FLIP_DIRECTION flipDirection( int aBoard )
+
+FLIP_DIRECTION KICADWEB::FlipDirectionOf( int aBoard )
 {
-    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( KICADWEB::GetToolManager( aBoard )->GetSettings() ) )
+    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( GetToolManager( aBoard )->GetSettings() ) )
         return cfg->m_FlipDirection;
 
     return FLIP_DIRECTION::LEFT_RIGHT;
 }
-
-} // namespace
 
 
 std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, double aDegrees )
@@ -185,7 +185,7 @@ std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
         return errorJson( "flip: " + err ).dump();
 
     VECTOR2I       pivot = pivotOf( aBoard, items );
-    FLIP_DIRECTION dir = flipDirection( aBoard );
+    FLIP_DIRECTION dir = KICADWEB::FlipDirectionOf( aBoard );
 
     return KICADWEB::PushEdit(
                    aBoard,

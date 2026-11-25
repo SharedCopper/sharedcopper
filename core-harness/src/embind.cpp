@@ -77,6 +77,7 @@
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
  *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm), editDragEnd(h) -> ops, editDragCancel(h)
+ *   editDragRotate(h, degrees, xNm, yNm), editDragFlip(h, xNm, yNm) -> {"ok","bbox"} (R / F mid-drag)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
  *   itemInfo(h, kiid) -> JSON|"null"; listItems(h, class, limit) -> JSON
  *   listRatsnest(h, limit), listLocalRatsnest(h) (the lines of what is being dragged) -> JSON
@@ -687,6 +688,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "collabFingerprint", &KICADWEB::CollabFingerprint );
     emscripten::function( "editDragBegin", &KICADWEB::EditDragBegin );
     emscripten::function( "editDragMove", &KICADWEB::EditDragMove );
+    emscripten::function( "editDragRotate", &KICADWEB::EditDragRotate );
+    emscripten::function( "editDragFlip", &KICADWEB::EditDragFlip );
     emscripten::function( "editDragEnd", &KICADWEB::EditDragEnd );
     emscripten::function( "editDragCancel", &KICADWEB::EditDragCancel );
     emscripten::function( "editDelete", &KICADWEB::EditDelete );
