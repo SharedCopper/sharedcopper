@@ -37,7 +37,10 @@ import type {
   PresenceState,
   ServerMessage,
 } from "./protocol";
-import { deletedNotice } from "./delete-doc";
+
+/** What a page whose board (or project) was deleted says. (Here, not in delete-doc.ts: this module
+ *  runs under Node too, in the exchange CLI, and keeps to type-only imports.) */
+export const deletedNotice = (kind: "board" | "project") => `This ${kind} was deleted. An admin can restore it.`;
 
 type Welcome = Extract<ServerMessage, { t: "welcome" }>;
 

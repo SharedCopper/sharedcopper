@@ -7,11 +7,9 @@
 
 import type { DeletedDoc } from "./protocol";
 import { DialogShell } from "./dialog-shell";
+import { deletedNotice } from "./session";
 
 export type DeletableKind = "board" | "project";
-
-/** What a page whose board (or project) was deleted says (collab/session.ts). */
-export const deletedNotice = (kind: DeletableKind) => `This ${kind} was deleted. An admin can restore it.`;
 
 /** What a page offers to delete: the board, or the project it belongs to. */
 export interface DeleteTarget {
