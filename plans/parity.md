@@ -1026,7 +1026,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       master after every suite passed (selection's S3 on its rerun): `9344917`; CI "Build image" run
       45592842010 succeeded (the claim push's, 45562406974, too)
 - [x] M10 increment a (Update PCB from Schematic, Update Schematic from PCB; patches 0057–0063):
-      merged into master after every suite passed
+      merged into master after every suite passed (`2e812f9`, `ab80628`); CI "Build image" run 45655935093
+      succeeded
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
