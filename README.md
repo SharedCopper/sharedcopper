@@ -58,7 +58,8 @@ run KiCad's own update code with KiCad's dialog options, preview changes in KiCa
 each update as a single edit that everyone sees and can undo in one step. Board history records which
 schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
 and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
-footprints; and apply all assignments as a single edit.
+footprints; and apply all assignments as a single edit. Decoupling links appear on the schematic too:
+click a capacitor, then the pin it decouples, to link them.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

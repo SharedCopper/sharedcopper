@@ -95,6 +95,14 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   symbol's footprint filters or pin count, by library, or by search text; select a footprint to preview
   it. Assign Footprint (or a double-click) stages the assignment, and Apply writes all pending changes
   to the schematic as a single edit (one undo step) for everyone.
+  Decoupling Links (the same row) draws the board's amber dashed lines from each bypass capacitor to
+  the pin it decouples on the schematic too, and lists every link; a link whose ends are on different
+  sheets is listed but not drawn, and clicking a row shows its capacitor. Show on schematic hides or
+  shows the lines. To link a capacitor, click Link a Capacitor…, click the capacitor, then click the
+  pin it decouples (or the part, for its nearest supply pin); Esc cancels. This sets the capacitor's
+  Decouples field as a single edit; Update PCB copies it to the board. Without a pin in the field, the
+  link ends at the pin the board picks, or, before the part is on the board, at the part's nearest pin
+  on the capacitor's supply net.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

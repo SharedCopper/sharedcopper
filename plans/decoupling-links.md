@@ -43,6 +43,14 @@ the schematic. Asked 2026-11-24 ("C2 for U1 or U2 on the shared VCC bus").
 - [x] Deployed: ops `a5a07457` (hand pin bump, user: "deploy now please"), Server Deploys green;
       `/healthz` reported `b0d054f` on 2026-11-24 1:29 AM PST (09:29Z)
 
+- [x] Schematic overlay (M10 h, `plans/parity.md`): the links drawn on the schematic too
+      (`core-harness/src/sch_decoupling.{h,cpp}`), a second backend of the seam by reference
+      (`REFERENCE_DECOUPLING_SOURCE`: the symbols' fields first, the footprints' as fallback), the shared
+      parts moved to `decoupling_common.{h,cpp}`; the Decoupling Links panel with the overlay switch and
+      the pick tool (capacitor, then pin or part: the symbol's field, one op group); smoke
+      `scripts/sch-decoupling/smoke.sh`, e2e `scripts/sch-decoupling-test.sh`
+      ([m10-results](../docs/build/m10-results.md))
+
 ## Findings
 
 - Pin positions: library symbols are Y up; sheet point = symbol at + rotate(mirror(x, -y)), the
@@ -56,10 +64,15 @@ the schematic. Asked 2026-11-24 ("C2 for U1 or U2 on the shared VCC bus").
 - `pushEdit` was copied in basics.cpp, footprints.cpp and placement.cpp: now one `PushEdit` in
   capture.h / collab.cpp, used by decoupling.cpp too.
 
+- A symbol on a sheet used twice has one set of fields for every instance (KiCad keeps only the
+  reference per instance), so its `Decouples` names the same part in each: complex_hierarchy's C203 and
+  C303 are one symbol, and "U301" is right for one instance and "shares no supply net" for the other.
+  A part inside the reused sheet has another reference in each instance, so such a claim fits one
+  instance only (the panel shows the other's problem). Left as KiCad's field model has it.
+
 ## Open questions
 
-1. A schematic layer showing the links (user's idea; user, 2026-11-24: do it "when we get there"):
-   scheduled as `plans/parity.md` M10 item h, after M9's editing tools, so it lands on the editor.
+(none: the schematic layer, the user's idea of 2026-11-24, is done as M10 h)
 
 ## Not to do
 
