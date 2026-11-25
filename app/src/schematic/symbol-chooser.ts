@@ -103,6 +103,7 @@ export class SymbolChooser {
   private active = -1;
   private preview: SymbolPreview | null = null;
   private unit = 1;
+  private bodyStyle = 1;
   private power = false;
   private imageUrl = "";
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -268,12 +269,13 @@ export class SymbolChooser {
     const h = this.hits[i];
     if (!h) return;
     this.unit = 1;
+    this.bodyStyle = 1;
     await this.load(h.lib, h.name);
   }
 
   private async load(lib: string, name: string) {
     try {
-      const p = await this.library.preview(lib, name, this.unit, 1);
+      const p = await this.library.preview(lib, name, this.unit, this.bodyStyle);
       const h = this.hits[this.active];
       if (!h || h.lib !== lib || h.name !== name) return; // another one picked meanwhile
       this.showPreview(p);
@@ -303,6 +305,16 @@ export class SymbolChooser {
       units.el.classList.add("compact", "wrap");
       this.unitRow.append(units.el);
     }
+    // De Morgan (or the symbol's own body styles): which body is placed
+    if (p?.ok && p.bodyStyles > 1) {
+      const options: [string, string][] = p.bodyStyleNames.map((n, k) => [String(k + 1), n || String(k + 1)]);
+      const styles = new Segmented<string>("Body style", options, String(this.bodyStyle), (v) => {
+        this.bodyStyle = Number(v);
+        void this.load(p.lib, p.name);
+      });
+      styles.el.classList.add("compact", "wrap");
+      this.unitRow.append(styles.el);
+    }
     this.allUnits.el.hidden = !(p?.ok && p.units > 1);
   }
 
@@ -313,7 +325,7 @@ export class SymbolChooser {
     const p = this.preview;
     if (this.dialog.returnValue !== "place" || !p?.ok) return r(null);
     void this.library.ensure(p.lib).then(
-      (libPath) => r({ libPath, lib: p.lib, name: p.name, unit: this.unit, bodyStyle: 1, keep: this.keep.get(), allUnits: p.units > 1 && this.allUnits.get() }),
+      (libPath) => r({ libPath, lib: p.lib, name: p.name, unit: this.unit, bodyStyle: this.bodyStyle, keep: this.keep.get(), allUnits: p.units > 1 && this.allUnits.get() }),
       () => r(null),
     );
   }

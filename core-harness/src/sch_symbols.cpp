@@ -125,6 +125,12 @@ std::string KICADWEB::SchLibSymbolPreview( const std::string& aLibPath, const st
     for( int u = 1; u <= sym->GetUnitCount(); ++u )
         j["unitNames"].push_back( utf8( sym->GetUnitDisplayName( u, true ) ) );
 
+    // De Morgan's "Standard" / "Alternate", or the symbol's own body style names
+    j["bodyStyleNames"] = json::array();
+
+    for( int b = 1; b <= sym->GetBodyStyleCount(); ++b )
+        j["bodyStyleNames"].push_back( utf8( sym->GetBodyStyleDescription( b, true ) ) );
+
     int unit = std::max( 1, std::min( aUnit, sym->GetUnitCount() ) );
     int bodyStyle = std::max( 1, std::min( aBodyStyle, std::max( 1, sym->GetBodyStyleCount() ) ) );
 

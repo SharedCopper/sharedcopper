@@ -85,6 +85,10 @@
     {"by": "a", "do": "redo"},
     {"by": "b", "do": "erc"},
     {"by": "b", "do": "ercExclude", "index": 1, "exclude": false},
-    {"by": "a", "do": "ercShow"}
+    {"by": "a", "do": "ercShow"},
+    {"by": "b", "do": "draw", "tool": "symbol", "pick": {"class": "SCH_SYMBOL", "index": 3}, "clicks": [[-15240000, -10160000]], "props": {"lib": "74xx", "name": "74LS00", "bodyStyle": 2, "allUnits": false}},
+    {"by": "b", "do": "moveChoose", "choose": 1, "dx": 1270000, "dy": 0},
+    {"by": "a", "do": "moveChoose", "drag": true, "choose": 0, "dx": 0, "dy": 1270000},
+    {"by": "b", "do": "undo"}
   ]
 }

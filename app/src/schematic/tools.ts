@@ -253,6 +253,26 @@ export class SchematicTools implements ToolHandler {
     return began;
   }
 
+  /**
+   * M / G: the move or drag of the selection or the item under the pointer. Where that item is
+   * ambiguous, eeschema's clarification menu first (nothing moves meanwhile), then the move of the
+   * item picked, as the move tool's RequestSelection() does.
+   */
+  moveKey(drag: boolean, at: Point, choice?: { choice: string; more: boolean }) {
+    let pending: SchSelectionResult["pending"];
+    void this.beginMove(drag, at, "key", async () => {
+      const r = await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y, ...choice });
+      if (r.ok) return r;
+      // Nothing under the pointer is no message (eeschema's M on empty space does nothing)
+      pending = r.pending;
+      return { ...r, error: undefined };
+    }).then((began) => {
+      if (began || !pending) return;
+      const css = this.view.worldToCss(at.x, at.y) ?? { x: 0, y: 0 };
+      this.clarify(pending, css, !!choice?.more, (id, more) => this.moveKey(drag, at, { choice: id, more }));
+    });
+  }
+
   // ---- The clipboard (eeschema's Copy, Cut, Paste, Duplicate: core-harness/src/sch_clipboard.h)
 
   /**
@@ -414,7 +434,7 @@ export class SchematicTools implements ToolHandler {
     switch (k) {
       case "m":
       case "g":
-        this.beginMove(k === "g", at, "key");
+        this.moveKey(k === "g", at);
         return true;
       case "r":
         void this.edit(() => this.core.request("kicadweb.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y }));
@@ -494,6 +514,25 @@ export class SchematicTools implements ToolHandler {
     at: Point,
     more: boolean,
   ) {
+    this.clarify(pending, at, more, (choice, showMore) => {
+      void this.core.request("kicadweb.schselect.v1.Choose", { ...replay, choice, more: showMore }).then((r) => {
+        if (r.pending) {
+          this.showMenu(r.pending, replay, at, true);
+          return;
+        }
+        this.publish(r);
+        if (replay.kind === "click") this.events.onClick?.({ x: replay.x, y: replay.y }, at);
+      });
+    });
+  }
+
+  /** The menu itself; @a choose gets a candidate's KIID, "all", or "" with more for the full list. */
+  private clarify(
+    pending: NonNullable<SchSelectionResult["pending"]>,
+    at: Point,
+    more: boolean,
+    choose: (choice: string, more: boolean) => void,
+  ) {
     const items: MenuItem[] = pending.candidates.map((c, i) => ({ id: c.kiid, label: c.text, key: i < 9 ? String(i + 1) : undefined }));
     items.push("separator", { id: "all", label: "Select All", key: "A" });
     if (pending.more && !more) items.push({ id: "more", label: "Show More Choices…", key: "M" });
@@ -501,17 +540,7 @@ export class SchematicTools implements ToolHandler {
       at,
       label: "Clarify selection",
       items,
-      onChoose: (id) => {
-        const choice: SchSelectionChoice = { ...replay, choice: id === "more" ? "" : id, more: more || id === "more" };
-        void this.core.request("kicadweb.schselect.v1.Choose", choice).then((r) => {
-          if (r.pending) {
-            this.showMenu(r.pending, replay, at, true);
-            return;
-          }
-          this.publish(r);
-          if (replay.kind === "click") this.events.onClick?.({ x: replay.x, y: replay.y }, at);
-        });
-      },
+      onChoose: (id) => choose(id === "more" ? "" : id, more || id === "more"),
     });
   }
 

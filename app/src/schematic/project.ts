@@ -496,6 +496,13 @@ export async function openProject(opts: {
     },
     /** What a long press at (x, y) nm would offer (eeschema's clarification candidates). */
     probeDisambiguate: (x: number, y: number) => client.request("kicadweb.schselect.v1.Disambiguate", { x, y, mods: 0 }),
+    /** What M at (x, y) nm with nothing selected would do: move (cancelled at once) or ask (`pending`). */
+    probeMove: async (x: number, y: number) => {
+      await client.request("kicadweb.schselect.v1.Cancel", {});
+      const r = await client.request("kicadweb.schedit.v1.MoveBegin", { drag: false, x, y });
+      if (r.ok) await client.request("kicadweb.schedit.v1.MoveCancel", {});
+      return r;
+    },
     rotate: async (kiids: string[], clockwise = false) => {
       const at = await showAndSelect(kiids);
       return tools.edit(() => client.request("kicadweb.schedit.v1.Rotate", { clockwise, x: at.x, y: at.y }));

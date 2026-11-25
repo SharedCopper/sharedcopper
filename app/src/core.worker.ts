@@ -191,6 +191,7 @@ interface KiCadCore {
   schSelectionSet(sch: number, kiidsJson: string): string;
   schSelectionGet(sch: number): string;
   schMoveBegin(sch: number, drag: boolean, x: number, y: number): string;
+  schMoveChoose(sch: number, drag: boolean, x: number, y: number, choice: string, more: boolean): string;
   schMoveTo(sch: number, x: number, y: number, snap: boolean): void;
   schMoveEnd(sch: number): string;
   schMoveCancel(sch: number): void;
@@ -631,8 +632,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.schselect.v1.Get"() {
     return schEdit((c, s) => c.schSelectionGet(s));
   },
-  "kicadweb.schedit.v1.MoveBegin"({ drag, x, y }) {
-    return schEdit((c, s) => c.schMoveBegin(s, drag, x, y));
+  "kicadweb.schedit.v1.MoveBegin"({ drag, x, y, choice, more }) {
+    return schEdit((c, s) =>
+      choice === undefined ? c.schMoveBegin(s, drag, x, y) : c.schMoveChoose(s, drag, x, y, choice, !!more),
+    );
   },
   "kicadweb.schedit.v1.MoveEnd"() {
     return schEdit((c, s) => c.schMoveEnd(s));

@@ -34,11 +34,12 @@
 //   D7  J refuses a junction where nothing joins, places one where wires meet
 //   D8  B draws a bus, End finishes it; D9 the Bus Entry tool (R before the click); D10 T text
 //   D11 a click on a free wire end starts a wire there; D12 R during a move turns the symbol
+//   M1  M where the item under the pointer is ambiguous: the clarification menu, the item picked moves
 //   D13 everything converged; D14 phone width: the Wire tool, taps, Finish from the hint line
 // Then symbols from the pinned libraries and the Properties panel (increment 4):
 //   S1  A opens eeschema's chooser (search, preview); the symbol follows the pointer, R turns it, a
 //       click places it annotated; S2 P offers power symbols only; S3 Place All Units places LM358's
-//       units one click each; S7 at phone width; S4 the Properties panel sets a symbol's value, Do not Populate, its
+//       units one click each; S8 De Morgan's Alternate body style; S7 at phone width; S4 the Properties panel sets a symbol's value, Do not Populate, its
 //       footprint field and a new field; S5 a label's text and a global label's shape; S6 Ctrl+Z undoes
 // Then the clipboard, annotation and sheets (increment 5):
 //   K1  Ctrl+C on a symbol, Ctrl+V on another sheet: KiCad's clipboard text on the system clipboard,
@@ -777,6 +778,53 @@ try {
       await alice.page.keyboard.press("Escape");
     }
 
+    // M1 M where what is under the pointer is ambiguous: eeschema's clarification menu (the move
+    // tool's RequestSelection()), then the item picked moves
+    {
+      await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+      await alice.page.waitForTimeout(400);
+      const found = await alice.page.evaluate(async (file) => {
+        const pr = window.kicadweb.project;
+        const box = document.getElementById("sch-canvas").getBoundingClientRect();
+        for (const it of (await pr.items(file)).slice(0, 300)) {
+          // on the canvas, where the pointer can be
+          const c = pr.toClient(it.x, it.y);
+          if (!c || c.x < box.left + 20 || c.y < box.top + 20 || c.x > box.right - 20 || c.y > box.bottom - 20) continue;
+          const r = await pr.probeMove(it.x, it.y);
+          if (r.pending?.candidates?.length >= 2) return { x: it.x, y: it.y, candidates: r.pending.candidates };
+        }
+        return null;
+      }, shared);
+      await alice.page.keyboard.press("Escape");
+      if (!found) step({ name: "M1 M where the item is ambiguous: the clarification menu", ok: false, error: "no item position where M asks" });
+      else {
+        const seq0 = await seqNow();
+        const c = await client(found.x, found.y);
+        await alice.page.mouse.move(c.x, c.y);
+        await alice.page.waitForTimeout(150);
+        await alice.page.keyboard.press("m");
+        await alice.page.waitForTimeout(400);
+        const menu = await alice.page.evaluate(() => {
+          const m = window.kicadweb.project.tools.menu;
+          return { open: m.isOpen, labels: m.labels };
+        });
+        await alice.page.keyboard.press("1");
+        await alice.page.waitForTimeout(400);
+        const moving = await alice.page.evaluate(() => window.kicadweb.project.tools.selection);
+        const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+        await alice.page.mouse.move(c.x + 5080000 * k, c.y, { steps: 3 });
+        await alice.page.mouse.click(c.x + 5080000 * k, c.y);
+        const r = await settleEdit();
+        const ops = await lastOps();
+        step({
+          name: "M1 M where the item is ambiguous opens the clarification menu; the item picked moves",
+          ok: menu.open && menu.labels.length >= 2 && moving.length >= 1 && r.converged && r.seq === seq0 + 1 && ops.length > 0,
+          menu, moving, picked: found.candidates[0], ops, ...r,
+        });
+        await alice.page.keyboard.press("Escape");
+      }
+    }
+
     {
       const c = await settle();
       step({ name: "D13 everything converged byte-identically after the drawing", ok: c.converged, ...c });
@@ -902,6 +950,39 @@ try {
       });
       await alice.page.keyboard.press("Escape");
       await alice.page.waitForTimeout(200);
+    }
+
+    // S8 De Morgan: the chooser offers 74LS00's body styles; Alternate is previewed and placed
+    {
+      // past S3's units, in the same free row
+      const at = { x: freeX + 96 * G, y: freeY };
+      const re = /\(lib_id "74xx:74LS00"\)[\s\S]{0,200}?\(body_style 2\)/g;
+      const before = await countIn(re);
+      await hover(at.x, at.y);
+      await alice.page.click('#sch-draw [data-tool="symbol"]');
+      await alice.page.waitForTimeout(200);
+      await clickAt(at.x, at.y);
+      await pickSymbol("74xx", "74LS00");
+      const styles = alice.page.locator('#sch-symbol-chooser [role=radiogroup][aria-label="Body style"]');
+      const offered = (await styles.count()) === 1 ? await styles.locator("[role=radio]").allTextContents() : [];
+      const svg0 = await alice.page.evaluate(() => document.querySelector("#sch-symbol-chooser img")?.src ?? "");
+      if (offered.length) await styles.locator("[role=radio]", { hasText: "Alternate" }).click();
+      await alice.page.waitForTimeout(600);
+      const svg1 = await alice.page.evaluate(() => document.querySelector("#sch-symbol-chooser img")?.src ?? "");
+      await placeButton();
+      await alice.page.waitForTimeout(400);
+      const seq0 = await seqNow();
+      await clickAt(at.x, at.y);
+      // 74LS00 has more units: the tool offers the next one (incoming groups held meanwhile); Esc ends it
+      await alice.page.waitForTimeout(300);
+      await alice.page.keyboard.press("Escape");
+      const r = await settleEdit();
+      const after = await countIn(re);
+      step({
+        name: "S8 De Morgan: the chooser offers Standard and Alternate; the Alternate body is placed",
+        ok: offered.join(",") === "Standard,Alternate" && svg1 !== svg0 && after === before + 1 && r.converged && r.seq === seq0 + 1,
+        offered, previewChanged: svg1 !== svg0, before, after, ...r,
+      });
     }
 
     // S4 the Properties panel: a symbol's Value, Do not Populate, its Footprint field, a new field

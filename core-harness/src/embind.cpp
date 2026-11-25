@@ -69,7 +69,8 @@
  *   schSelectionConfigure(sch, json), schSelectionClick/Disambiguate/DoubleClick/DragStart(sch, x, y,
  *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
  *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch) -> JSON;
- *   schMoveBegin(sch, drag, x, y), schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
+ *   schMoveBegin(sch, drag, x, y), schMoveChoose(sch, drag, x, y, choice, more) (after a "pending"),
+ *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
  *   schEditDeleteSelection(sch, x, y) -> ops
  *
@@ -636,6 +637,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schSelectionSet", &KICADWEB::SchSelectionSet );
     emscripten::function( "schSelectionGet", &KICADWEB::SchSelectionGet );
     emscripten::function( "schMoveBegin", &KICADWEB::SchMoveBegin );
+    emscripten::function( "schMoveChoose", &KICADWEB::SchMoveChoose );
     emscripten::function( "schMoveTo", &KICADWEB::SchMoveTo );
     emscripten::function( "schMoveEnd", &KICADWEB::SchMoveEnd );
     emscripten::function( "schMoveCancel", &KICADWEB::SchMoveCancel );

@@ -100,6 +100,11 @@ std::string SchSelectionGet( int aSch );
 /// ops: what moved, the wires that followed or were added, junctions, clean-up) or is cancelled.
 std::string SchMoveBegin( int aSch, bool aDrag, double aX, double aY );
 
+/// SchMoveBegin() where what is under the pointer was ambiguous (its reply had "pending": eeschema's
+/// clarification menu): again, with the user's choice (a candidate's KIID, "all", or "" with @a aMore
+/// for the full list, which replies "pending" again). The item chosen is selected and moves.
+std::string SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice, bool aMore );
+
 /// A move of new items @a aCommit holds and the selection tool has selected, with the selection's
 /// reference point set (a paste: sch_clipboard.h): they jump to the pointer and follow it; the
 /// commit becomes the move's (pushed by SchMoveEnd(), reverted by SchMoveCancel()).

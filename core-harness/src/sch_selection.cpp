@@ -804,9 +804,12 @@ std::string KICADWEB::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
         return noViewer();
 
     SchMoveCancel( aSch );
+    s->pending.reset();
     s->controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
     s->moveCommit = SchMakeCaptureCommit( aSch );
 
+    // The move tool's RequestSelection() asks the clarify handler where the item under the pointer
+    // is ambiguous: without a choice it notes the candidates ("pending") and nothing moves
     if( !s->move->HostBegin( s->moveCommit.get(), aDrag ) )
     {
         s->moveCommit.reset();
@@ -819,6 +822,22 @@ std::string KICADWEB::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
     json j = reply( *s );
     j["items"] = j["selection"];
     return j.dump();
+}
+
+
+std::string KICADWEB::SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice,
+                                     bool aMore )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    SchMoveCancel( aSch );
+    s->choice = CHOICE{ aChoice, aMore };
+    std::string r = SchMoveBegin( aSch, aDrag, aX, aY );
+    s->choice.reset();
+    return r;
 }
 
 

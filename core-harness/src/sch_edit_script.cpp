@@ -481,6 +481,67 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
                 result = json::parse( SchMoveEnd( me ) );
             }
         }
+        else if( what == "moveChoose" )
+        {
+            // M (or G) with nothing selected where the item under the pointer is ambiguous: the first
+            // item position (in the list's order) where the move tool asks eeschema's clarification
+            // menu, then the move of the candidate the step names
+            stage = "moveChoose";
+            const bool drag = step.value( "drag", false );
+            json       found;
+            int        tried = 0;
+
+            for( const json& item : json::parse( SchListItems( me, "", 0 ) ) )
+            {
+                if( ++tried > step.value( "limit", 400 ) )
+                    break;
+
+                if( showItem( me, viewers[by], item.value( "kiid", "" ) ).is_null() )
+                    continue;
+
+                double px = item["x"].get<double>(), py = item["y"].get<double>();
+                SchSelectionCancel( me );
+                json r = json::parse( SchMoveBegin( me, drag, px, py ) );
+
+                if( r.value( "ok", false ) )
+                {
+                    SchMoveCancel( me );
+                    continue;
+                }
+
+                if( r.contains( "pending" ) && r["pending"]["candidates"].size() >= 2 )
+                {
+                    found = { { "x", px }, { "y", py }, { "candidates", r["pending"]["candidates"] } };
+                    break;
+                }
+            }
+
+            SchSelectionCancel( me );
+
+            if( found.is_null() )
+            {
+                out["skipped"] = true;
+                out["tried"] = tried;
+                steps.push_back( out );
+                return;
+            }
+
+            out["at"] = found;
+            const json& cands = found["candidates"];
+            size_t      index = std::min<size_t>( step.value( "choose", 0 ), cands.size() - 1 );
+            double      x = found["x"].get<double>(), y = found["y"].get<double>();
+            result = json::parse( SchMoveChoose( me, drag, x, y, cands[index].value( "kiid", "" ), false ) );
+            out["chosen"] = result["selection"];
+
+            if( result.value( "ok", false ) )
+            {
+                double dx = step.value( "dx", 0.0 ), dy = step.value( "dy", 0.0 );
+                SchMoveTo( me, x + dx / 2, y + dy / 2, true );
+                SchMoveTo( me, x + dx, y + dy, true );
+                stage = "moveEnd";
+                result = json::parse( SchMoveEnd( me ) );
+            }
+        }
         else if( what == "delete" )
         {
             stage = "delete";

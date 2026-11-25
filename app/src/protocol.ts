@@ -792,6 +792,8 @@ export interface SymbolPreview {
   units: number;
   unitNames: string[];
   bodyStyles: number;
+  /** De Morgan's "Standard" / "Alternate", or the symbol's own body style names. */
+  bodyStyleNames: string[];
   power: boolean;
   pins: number;
   /** eeschema's SVG plot of the unit and body style asked for. */
@@ -1058,7 +1060,13 @@ export interface Requests {
   "kicadweb.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
   "kicadweb.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
   "kicadweb.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
-  "kicadweb.schedit.v1.MoveBegin": [{ drag: boolean; x: number; y: number }, SchSelectionResult & { items?: string[] }];
+  /** M / G; where the item under the pointer is ambiguous the reply has `pending` (eeschema's
+   *  clarification menu) and nothing moves: again with `choice` (a candidate's KIID, "all", or ""
+   *  with `more`), as kicadweb.schselect.v1.Choose. */
+  "kicadweb.schedit.v1.MoveBegin": [
+    { drag: boolean; x: number; y: number; choice?: string; more?: boolean },
+    SchSelectionResult & { items?: string[]; error?: string },
+  ];
   "kicadweb.schedit.v1.MoveEnd": [Record<string, never>, EditResult & SchSelectionResult];
   "kicadweb.schedit.v1.MoveCancel": [Record<string, never>, Record<string, never>];
   "kicadweb.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];

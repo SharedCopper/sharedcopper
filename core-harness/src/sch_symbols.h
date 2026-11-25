@@ -25,7 +25,8 @@ const LIB_SYMBOL* SchLibSymbol( const std::string& aLibPath, const std::string& 
                                 std::string* aError );
 
 /// What the chooser shows of a symbol: {"ok", "lib", "name", "description", "keywords", "value",
-/// "footprint", "datasheet", "units", "unitNames": [...], "bodyStyles", "power", "pins", "svg"} (the
+/// "footprint", "datasheet", "units", "unitNames": [...], "bodyStyles", "bodyStyleNames": [...] (De
+/// Morgan's "Standard" / "Alternate" or the symbol's own names), "power", "pins", "svg"} (the
 /// unit and body style drawn by eeschema's SVG plotter, PlotSymbolToSVG()).
 std::string SchLibSymbolPreview( const std::string& aLibPath, const std::string& aLib, const std::string& aName,
                                  int aUnit, int aBodyStyle );
