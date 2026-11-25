@@ -108,6 +108,17 @@ A page left open must never need a manual refresh (`plans/collab-reconnect.md`).
   page reloads itself; after a deploy only once its pending edits are on the server. The view
   (viewport, layers, panels) comes back from this browser's view-state store.
 
+## Deleted documents
+
+`DELETE /api/boards/<id>` or `/api/projects/<id>` (a project takes its board and schematic with it)
+moves the files to the trash (`server/src/trash.ts`) and unloads the open documents. Each client gets
+`deleted {doc, what: {kind, id, name, title}}` (`what`: the board, or the project that took it), then
+its socket closes with code **4410** (`document deleted`). The client stops for good: no reconnect, and
+the page says "This board was deleted" (or "This project was deleted"). Either signal alone ends the
+session. A hello naming a document in the trash (a page that was offline at the time, or opened later)
+gets the same `deleted` and close, never "no document", so a page left open cannot loop on reconnects.
+Edits pending at that moment are dropped with the document.
+
 ## Undo (per user)
 
 Each client undoes **only its own** groups, as new ops against the current state:
@@ -245,7 +256,7 @@ Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, bas
 Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc}`
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
 applyMs, merged}`, `reject {gid, error}`, `presence`, `peer {join|leave}`,
-`job {jid, status, seq, result}`, `saved {rid, seq, data}`.
+`job {jid, status, seq, result}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410).
 
 ## Runtime: Node, not Bun
 

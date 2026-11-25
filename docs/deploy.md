@@ -12,7 +12,7 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 | | |
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
-| Volume | `/data`: uploaded projects and boards, op journals, snapshots. Owned by the image's `node` user (uid 1000) |
+| Volume | `/data`: uploaded projects and boards, op journals, snapshots, the trash of deleted ones. Owned by the image's `node` user (uid 1000) |
 | Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…}`; the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
@@ -176,6 +176,13 @@ schematic document's sheet files now, or rebuilt at an earlier seq: `{seq, files
 `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`. A project's schematic is the
 collaborative document `sch:<id>` on `/collab`.
 
+Deleting (no UI yet, and no auth: the same Host check as the other routes): `DELETE /api/boards/<id>`
+and `DELETE /api/projects/<id>` (the project's board and schematic go with it) answer
+`200 {"deleted": [{"kind": "project"|"board", "id", "name", "title"}], "trash": "<folder>"}` (a project
+first, then its board). A board that belongs to a project answers `409` naming the project; an unknown id
+`404`. Pages open on it say "This board was deleted" (or project) and stop; the id then 404s everywhere and
+leaves the lists and the `/healthz` counts.
+
 ## Storage and restarts
 
 Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
@@ -187,6 +194,19 @@ journal (`journal.jsonl`, one line per accepted edit, the source of truth) and t
 snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
 clean stop (`SIGTERM`) snapshots everything; after a crash (`SIGKILL`) the journal replays the
 edits since the last snapshot, and a torn last line is dropped.
+
+A delete moves, never removes: `/data/trash/<UTC time>-<kind>-<id>/` (e.g.
+`20261125T213045Z-project-0a1b2c3d4e`) holds `deleted.json` (when, and what) and the directories as
+they were, at their paths in `/data` (`projects/<id>/`, `boards/<id>/`). To restore one, move them
+back, remove the emptied folder, and restart the container:
+
+```bash
+t=/data/trash/20261125T213045Z-project-0a1b2c3d4e
+for d in "$t"/projects/* "$t"/boards/*; do [ -e "$d" ] && mv "$d" "/data/${d#"$t"/}"; done
+rm "$t/deleted.json" && rmdir "$t"/* "$t"
+```
+
+Nothing empties the trash; remove a folder from it by hand to free its space for good.
 
 ## Verified (2026-11-21, on sentinel)
 

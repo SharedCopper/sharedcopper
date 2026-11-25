@@ -14,7 +14,8 @@
 // A document opens (into the server's core) on first use and stays open. A snapshot is written
 // when a document has changed and either enough groups or enough time have passed, and for every
 // changed document at shutdown, so a restart replays at most a short journal tail. Every write
-// that replaces a file goes through a temporary file and a rename.
+// that replaces a file goes through a temporary file and a rename. A deleted board's directory moves
+// to the trash (trash.ts), its open document closed.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ import { join } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
 import { DocSession } from "./session.ts";
+import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
 export interface BoardMeta {
   id: string;
@@ -48,6 +50,8 @@ export interface StoreOptions {
   snapshotEvery: number;
   /** ...or when a changed document has had no snapshot for this long (ms). */
   snapshotIntervalMs: number;
+  /** Where deleted boards go. */
+  trash: Trash;
   log?: (msg: string) => void;
 }
 
@@ -186,6 +190,47 @@ export class BoardStore {
     const from = snapshot && entries.some((e) => e.seq === snapshot.seq) ? `snapshot at seq ${snapshot.seq}` : "base";
     this.log(`board ${id} (${meta.name}) opened at seq ${session.seq} from ${from} + journal in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
+  }
+
+  /** The board as a deleted item names it. */
+  item(id: string): DeletedItem {
+    const meta = this.meta(id);
+    return { kind: "board", id, name: meta.name, title: meta.title ?? null };
+  }
+
+  /** The board's directory relative to the data dir (for the trash). */
+  relDir(id: string) {
+    this.boardDir(id);
+    return join("boards", id);
+  }
+
+  /** Before the board's directory moves: a snapshot of its open document's unsnapshotted edits. */
+  flush(id: string) {
+    const s = this.open.get(id);
+    if (!s?.groupsSinceSnapshot) return;
+    try {
+      this.writeSnapshot(id, s);
+    } catch (e) {
+      this.log(`board ${id}: snapshot failed: ${e}`);
+    }
+  }
+
+  /** After the board's directory moved: close its open document, telling its clients @a what was deleted. */
+  unload(id: string, what: DeletedItem) {
+    const s = this.open.get(id);
+    this.open.delete(id);
+    this.snapshotAt.delete(id);
+    s?.deleted(what);
+  }
+
+  /** Delete a board (not one of a project's: the caller checks): into the trash, its document closed. */
+  remove(id: string): TrashEntry {
+    const what = this.item(id);
+    this.flush(id);
+    const entry = this.opts.trash.move([what], [this.relDir(id)]);
+    this.unload(id, what);
+    this.log(`board ${id} (${what.name}) deleted: trash/${entry.folder}`);
+    return entry;
   }
 
   private writeSnapshot(id: string, s: DocSession) {

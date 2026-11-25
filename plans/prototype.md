@@ -780,6 +780,27 @@ read-only download of the live board at seq 540 for the first bug).
      was green. Rebased onto M9 drawing (`fe540ff`) and run again: all green (the WebGPU layout test
      on a rerun, after one such flake in B3), KiCad 10.0.8 round trip clean.
 
+### Delete boards and projects (2026-11-25)
+Asked for so stale copies of a design can be removed from the live server (the deletions themselves are
+done separately, by hand, after the deploy). No UI button (needs the user's yes); no auth yet (LAN-only,
+the same Host check as upload). Docs: `docs/deploy.md` (API, trash, restore), `collab-protocol.md`
+("Deleted documents").
+1. [x] `DELETE /api/boards/<id>`, `DELETE /api/projects/<id>` (with its board and schematic): `200
+   {deleted: [{kind, id, name, title}], trash}`; a project's board alone is `409` naming the project; unknown
+   ids `404`. Files move, never removed: `<data>/trash/<UTC>-<kind>-<id>/` mirrors the data dir plus
+   `deleted.json` (`server/src/trash.ts`); unsnapshotted edits are snapshotted first.
+2. [x] Open documents unloaded; their clients get `deleted {doc, what}`, then close code 4410. A hello for a
+   document in the trash (index read at start) gets the same, so a page that missed it cannot loop.
+3. [x] Client: the session ends for good on either signal (no reconnect); the page says "This board was
+   deleted" / "This project was deleted". Unit test `app/test/unit/collab-deleted.test.ts` (fake socket).
+4. [x] Browser test: `app/test/project.mjs` P14–P18 (board with a page open, 409, project with its page
+   open, unknown ids, restart): 18/18 on Cairo and on WebGPU, sentinel, 2026-11-25 ~12:55 AM PST (08:55Z);
+   collab test 23/23 (kicad-cli re-save identical), schematic collab test 40/40 (Cairo). Core reused from
+   checkout `~/build/KiCadWeb-563fe3c3` (no core change here; same Embind exports).
+   - Found by P18: a page opened on a deleted board showed "This board was deleted", then the core's
+     "Ready" replaced it (the failure came first). Fix: the page's failure message waits for the core.
+5. [x] Merged to master; deploying is separate (ops repo).
+
 ## Findings / gotchas
 
 - No wx-free build at first: model headers (`property.h`, `rc_item.h`, `color4d.h`,
