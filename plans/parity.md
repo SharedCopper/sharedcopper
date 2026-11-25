@@ -810,6 +810,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     history ("who changed this footprint", from the journal's kiids); branch from a seq; visual diff
     between two versions; the restore is exact but for ISSUES.md's rectangle corner order (ops) and
     item order in KiCad's lists.
+  - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
+    version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
+    confirm and "Compare with now", DRC after each. — in progress, branch
+    `worktree-agent-a110dbe7b3d2de8f8` (2026-11-25; takes over a cancelled thread that left no commits)
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
