@@ -79,7 +79,15 @@ bash scripts/sch-collab-test.sh cairo webgpu   # server + headless Chromium page
                                        # sheet files, the tools by mouse, touch and keys; then the KiCad 10.0 download through KiCad 10.0.8
                                        # (scripts/compare/sch-v10-check.sh)
 bash scripts/compare/m9-all.sh         # the M9 tests and every suite before them, then the image + deploy test
+bash scripts/symlib/fetch.sh           # KiCad's symbol libraries (symlib.lock) bundled for the server:
+                                       # build/symlib/<version>/ (index.json, libs/<Library>.json), read
+                                       # from the archive in place; the smoke and the browser test use it
 ```
+
+Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
+s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
+preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel
+is KiCad's property system (`core-harness/src/sch_properties.h`).
 
 The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
 (see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,

@@ -329,6 +329,57 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
    proposed "Angle" and 90°/45°/Free) and KiCad's own messages verbatim in the core ("Label can not be
    empty."); no net class required for a directive (KiCad allows an empty one).
 
+Decisions (increment 4, Claude, 2026-11-24, from the source at the pinned commit):
+- **Symbol libraries**: `symlib.lock` pins kicad-symbols 10.0.8 (223 libraries as `.kicad_symdir`, one
+  file per symbol: KiCad 10's form; 22,911 symbols); `scripts/symlib/{fetch.sh,bundle.mjs}` bundle one
+  JSON per library plus a search index (library, name, description, keywords, units, power, value,
+  footprint) and KiCad's `sym-lib-table`, reading the archive in place (no unpacked tree to delete);
+  Dockerfile stage `symlib`, served at `/symlib/` (`SYMLIB_DIR`/`--symlib`) as `/fplib/` is. The
+  Worker writes a library once into the core's filesystem as a `.kicad_symdir`; KiCad's s-expression
+  plugin loads the symbol (`core-harness/src/sch_symbols.h`), flattened as eeschema loads it to place.
+  Per library, as the footprints (the largest, MCU_ST_STM32H7, is 20 MB raw, 1.1 MB gzip).
+- **Chooser** (`app/src/schematic/symbol-chooser.ts`): search over the index (every word in
+  library:name, description or keywords, best first), a custom listbox, the preview as eeschema's own
+  SVG plot of the unit (`PlotSymbolToSVG`, the symbol editor's Export SVG) shown as an image, units as
+  a segmented control, Keep Symbol and Place All Units (off, as `PICKED_SYMBOL`'s defaults), the
+  licence line. P is the same chooser filtered by the power flag, as eeschema's.
+- **Placement**: patch 0053 gives `SCH_DRAWING_TOOLS` `HostSymbol*`, `PlaceSymbol()`'s steps after the
+  chooser (power-symbol preference, annotation of every instance of the sheet, autoplaced fields,
+  the connectable grid, wires trimmed and junctions added at the click, the next unit or another copy
+  in hand). Each click is one commit; while units follow, each click's group goes out at once and the
+  session holds others' edits again for the next. R/X/Y before the click are the edit tool's on the
+  item in hand (re-selected first: others' edits re-select by KIID, which an item in hand does not
+  survive).
+- **Properties panel** (`core-harness/src/sch_properties.h`, `app/src/schematic/inspector.ts`):
+  KiCad's property system for the item's type, as KiCad's Properties panel lists them (available,
+  not hidden, KiCad's group and display order: the raw list comes from a hash map whose order differs
+  native vs wasm), and a symbol's or sheet's fields (text, shown, add a field); a field, pin or sheet
+  pin shows its symbol or sheet. Writes are `SchEditSetProps` (by KiCad's property names) and
+  `SchEditSetField` (the Reference field per sheet path, as the symbol dialog), one op group each.
+  Booleans are switches, up to five choices a segmented control, more a menu button, lengths in mm.
+  It stands in for the symbol, field, label and sheet properties dialogs patch 0049 leaves out.
+
+Steps (increment 4: symbols from libraries + properties):
+1. [x] `symlib.lock`, `scripts/symlib/{fetch.sh,bundle.mjs}`, Dockerfile stage, server `/symlib/`
+2. [x] Patch 0053 (`HostSymbol*`); core `sch_symbols.{h,cpp}` (load, SVG preview, library writer),
+       `sch_properties.{h,cpp}` (list in KiCad's order, set field), the "symbol"/"power" tools in
+       `sch_drawing.cpp`; edit script: place and field steps (9 more steps)
+3. [x] App: `symbol-chooser.ts` (index search, listbox, SVG preview, units, Keep Symbol, Place All
+       Units, licence line), A/P and the toolbar, `inspector.ts` (Properties panel)
+4. [x] Smoke (native == wasm, 48/45/48/48 converged), e2e S1–S7 on Cairo and WebGPU (40/40 each), KiCad
+       10.0.8 round trip (ERC 114, exit 0), docs
+5. [ ] Gemini 4 Neon review of the new copy, every suite, merge
+   Gemini 4 Neon review: took "auto-annotate" vs "batch annotation" in the README (the two read as a
+   contradiction), "a symbol chooser" (ours, not eeschema's dialog), "the Properties panel", a power
+   symbols placeholder with power examples, "or" in the placeholders, "Choose a symbol first",
+   "22,911", "Change not applied: <reason>", "Show" for a field's visibility (KiCad's column name),
+   "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
+Left open: M/G where a click is ambiguous does nothing (eeschema opens its clarification menu and moves
+the item picked); the Properties panel shows one item (eeschema's shows what a multi-selection has in
+common); fields' positions, fonts and justification are not editable yet; symbol body styles (De
+Morgan) are not offered in the chooser.
+
+
 ## Roadmap after M9
 
 Same approach throughout: KiCad's own code in the core (frameless splits as KiCad patches), the UI in

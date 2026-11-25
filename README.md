@@ -43,10 +43,12 @@ live shared document that everyone with the project link edits together, using K
 tools in the browser. Select with a click, a box, or a long press (with KiCad's clarification menu and
 selection filter); move, drag with connected wires, rotate, mirror, and delete; draw wires, buses, and
 lines, and place labels, net class directives, junctions, no-connect flags, bus entries, and text using
-eeschema's hotkeys (junctions are added and wires break or merge automatically); undo and redo your own edits; and
-see everyone else's cursors, selections, and moves as they happen. Downloads include the live
-schematic files, in KiCad 10.0 format by default. Library symbols and editing properties come next
-([parity plan](plans/parity.md)).
+eeschema's hotkeys (junctions are added and wires break or merge automatically); place and
+auto-annotate symbols and power symbols from KiCad's official libraries with a symbol chooser (search,
+preview, and every unit of a multi-unit part); edit item properties and symbol fields in the
+Properties panel; undo and redo your own edits; and see everyone else's cursors, selections, and moves as they
+happen. Downloads include the live schematic files, in KiCad 10.0 format by default. Copy and paste,
+batch annotation, sheets, and ERC come next ([parity plan](plans/parity.md)).
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

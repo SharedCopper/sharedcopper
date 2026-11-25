@@ -194,3 +194,56 @@ server's files before the edit had reached it (they now wait for the server's se
 ### Size
 
 `kicad-web-core.wasm` 47.32 → 47.36 MiB raw (+0.04), 9.17 → 9.18 MiB brotli (+0.01).
+
+## Increment 4: symbols from the libraries, the Properties panel
+
+KiCad's official symbol libraries at a pinned release (`symlib.lock`: kicad-symbols 10.0.8, 223
+libraries, 22,911 symbols) are bundled per library with a search index (`scripts/symlib/`) and served
+at `/symlib/`; the browser writes a library into the core's filesystem once, as a `.kicad_symdir`, and
+KiCad's own library plugin loads the symbol (`core-harness/src/sch_symbols.h`). eeschema's chooser
+(A; P for power symbols) searches the index and previews the unit with eeschema's own SVG plot of it;
+the pick is placed with `PlaceSymbol()`'s own steps (KiCad patch 0053): annotated on every instance of
+the sheet, fields autoplaced, R/X/Y before the click, wires trimmed and junctions added at the click,
+then the next unit or another copy in hand. The Properties panel lists an item's properties as
+KiCad's Properties panel does (KiCad's property system, its group and display order) plus a symbol's
+or sheet's fields, and every change is one op group; it stands in for the properties dialogs the core
+leaves out. Built and tested in the second checkout `~/build/KiCadWeb-m9inc2`.
+
+### Core (`scripts/sch-collab/smoke.sh`)
+
+The three-copy script gained nine steps: Device:R placed and turned before the click (annotated R49
+on video, at 90°), power:GND (`#PWR01`), LM358 with Place All Units (three clicks, units 1, 2 and 3 of
+one reference), a symbol's Footprint field, a new MPN field, Do not Populate set by its property name,
+undo and redo. Every step converged on all four projects (48/48, 45/45, 48/48, 48/48), and native and
+wasm made the same ops (61, 77, 94, 165) and the same files; the Properties panel's list for each edited
+symbol is the same in both builds.
+
+Found on the way: the Properties panel's list came out in another order natively than in wasm (the
+same 22 properties): KiCad's property manager keeps them in a hash map. They are now in KiCad's group
+and display order, as its panel shows them. The script sent only the last click's group of a
+multi-unit placement to the server (copies diverged after LM358): it sends every click's.
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+S1–S7 on top of increment 3's steps: A opens the chooser (search "Device:R resistor", the preview
+drawn), the symbol follows the pointer, R turns it, a click places it annotated; P lists power symbols
+only and places GND; the Symbol tool with Place All Units places LM358's three units one click each;
+the Properties panel sets a symbol's value, Do not Populate, its Footprint field and a new field;
+a global label's shape and a label's text from the panel; Ctrl+Z undoes a panel edit in one step; at
+phone width (390 px, touch) the Symbol tool, the chooser fitting the screen, a tap placing a capacitor.
+40/40 on both renderers; the KiCad 10.0.8 round trip of the edited project: re-saved at the same file
+version, ERC 114 violations, exit 0.
+
+The first browser runs found: each click of a multi-unit placement was committed in the core but only
+the last one's group was sent (Alice had three units, the server one): every click's group now goes
+out as it is made, and the session holds others' edits again for the next unit; R before the click
+could reach an item other than the one in hand once others' edits had re-selected by KIID (the item
+in hand is selected again first); the chooser kept the last search. Test fixes: the Properties panel
+is read once it shows the item selected; the phone tap's symbol is one whose centre is not a pin end
+(there eeschema starts a wire, correctly).
+
+### Size
+
+`kicad-web-core.wasm` 47.36 → 47.48 MiB raw (+0.12), 9.18 → 9.22 MiB brotli (+0.04). The symbol
+libraries are not in the core: 303 MB of bundles on the server (the largest library, MCU_ST_STM32H7,
+20 MB raw, 1.1 MB gzip), fetched one library at a time.

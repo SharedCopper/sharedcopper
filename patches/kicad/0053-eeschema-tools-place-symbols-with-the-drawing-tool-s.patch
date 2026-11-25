@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 18:10:42 -0800
+Subject: [PATCH] eeschema tools: place symbols with the drawing tool's steps
+ without a frame
+
+A host with no edit frame and no event loop could not place a symbol
+with eeschema's own PlaceSymbol(): the loop waits for events, opens the
+symbol chooser and pushes its own commit.
+
+Add SCH_DRAWING_TOOLS::HostSymbolBegin/Motion/Refresh/Place/Cancel:
+PlaceSymbol()'s steps after the chooser for a symbol the host picked
+(the power symbol preference, annotation of every instance of the sheet,
+autoplaced fields, the symbol following the pointer on the connectable
+grid), the click staging the symbol with the wires it trims and the
+junctions it needs into the host's commit, then the next unit or another
+copy in hand as PlaceSymbol() steps to it.  No behaviour change with a
+frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_drawing_tools.cpp | 244 +++++++++++++++++++++++++++
+ eeschema/tools/sch_drawing_tools.h   |  36 ++++
+ 2 files changed, 280 insertions(+)
+
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index 00952dee165134b81a093a71ac9bd38f5d141722..75cc77fbc5978a2b8f36807abf9f5360ab648d1e 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -50,6 +50,7 @@
+ #include <view/view_controls.h>
+ #include <view/view.h>
+ #include <sch_symbol.h>
++#include <sch_reference_list.h>
+ #include <sch_no_connect.h>
+ #include <sch_group.h>
+ #include <sch_line.h>
+@@ -3688,6 +3689,249 @@ SCH_ITEM* SCH_DRAWING_TOOLS::HostTwoClickItem() const
+ }
+ 
+ 
++SCH_SYMBOL* SCH_DRAWING_TOOLS::HostSymbolBegin( const LIB_SYMBOL& aLibSymbol, const PICKED_SYMBOL& aPicked,
++                                                const VECTOR2I& aPos )
++{
++    HostSymbolCancel();
++
++    SCHEMATIC& schematic = toolSchematic();
++    auto       host = std::make_unique<HOST_SYMBOL>();
++
++    host->keepSymbol = aPicked.KeepSymbol;
++    host->placeAllUnits = aPicked.PlaceAllUnits;
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    // PlaceSymbol(): every instance of this sheet, to annotate the symbol on all copies, and every
++    // reference in the schematic, to avoid duplicates
++    host->hierarchy = schematic.Hierarchy();
++    host->newInstances = host->hierarchy.FindAllSheetsForScreen( toolSheet().LastScreen() );
++    host->newInstances.SortByPageNumbers();
++    host->hierarchy.GetSymbols( host->existingRefs, SYMBOL_FILTER_ALL );
++    host->existingRefs.SortByReferenceOnly();
++
++    toolClearSelection();
++
++    VECTOR2I    cursorPos = host->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_CONNECTABLE );
++    LIB_SYMBOL  libSymbol( aLibSymbol );
++    EESCHEMA_SETTINGS* cfg = toolSettings();
++
++    // PlaceSymbol(): only power symbols convert between power symbol types
++    if( libSymbol.IsPower() && !libSymbol.IsLocalPower()
++        && cfg->m_Drawing.new_power_symbols == POWER_SYMBOLS::LOCAL )
++    {
++        libSymbol.SetLocalPower();
++        wxString keywords = libSymbol.GetKeyWords();
++
++        if( keywords.Contains( wxT( "global power" ) ) )
++        {
++            keywords.Replace( wxT( "global power" ), wxT( "local power" ) );
++            libSymbol.SetKeyWords( keywords );
++        }
++
++        wxString desc = libSymbol.GetDescription();
++
++        if( desc.Contains( wxT( "global label" ) ) )
++        {
++            desc.Replace( wxT( "global label" ), wxT( "local label" ) );
++            libSymbol.SetDescription( desc );
++        }
++    }
++    else if( libSymbol.IsPower() && !libSymbol.IsGlobalPower()
++             && cfg->m_Drawing.new_power_symbols == POWER_SYMBOLS::GLOBAL )
++    {
++        libSymbol.SetGlobalPower();
++    }
++
++    SCH_SHEET_PATH sheet = toolSheet();
++    SCH_SYMBOL*    symbol = new SCH_SYMBOL( libSymbol, &sheet, aPicked, cursorPos, &schematic );
++
++    host->cursorPos = cursorPos;
++    m_hostSymbol = std::move( host );
++    hostSymbolAdd( symbol, true, true );
++    return symbol;
++}
++
++
++void SCH_DRAWING_TOOLS::hostSymbolAdd( SCH_SYMBOL* aSymbol, bool aAnnotate, bool aAutoplace )
++{
++    HOST_SYMBOL& host = *m_hostSymbol;
++    host.symbol = aSymbol;
++
++    // PlaceSymbol()'s addSymbol()
++    toolClearSelection();
++    m_selectionTool->AddItemToSel( aSymbol, true /*quiet mode*/ );
++    aSymbol->SetFlags( IS_NEW | IS_MOVING );
++    m_view->ClearPreview();
++    m_view->AddToPreview( aSymbol, false );   // Add, but not give ownership
++    aSymbol->SetFlags( IS_MOVING );
++
++    // ... its annotate()
++    if( aAnnotate )
++    {
++        EESCHEMA_SETTINGS* cfg = toolSettings();
++
++        if( !host.newInstances.empty()
++            && ( cfg->m_AnnotatePanel.automatic || SCH_REFERENCE( aSymbol, host.newInstances[0] ).AlwaysAnnotate() ) )
++        {
++            AnnotateNewSymbol( aSymbol, host.newInstances, host.existingRefs, toolSchematic().Settings(),
++                               &host.hierarchy );
++        }
++
++        toolSheet().UpdateAllScreenReferences();
++    }
++
++    // Update the list of references for the next symbol placement
++    SCH_REFERENCE placedSymbolReference( aSymbol, toolSheet() );
++    host.existingRefs.AddItem( placedSymbolReference );
++    host.existingRefs.SortByReferenceOnly();
++
++    if( aAutoplace && toolSettings()->m_AutoplaceFields.enable )
++    {
++        // Not placed yet, so pass a nullptr screen reference
++        aSymbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
++    }
++
++    HostSymbolRefresh();
++}
++
++
++void SCH_DRAWING_TOOLS::HostSymbolMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostSymbol || !m_hostSymbol->symbol )
++        return;
++
++    // PlaceSymbol()'s loop: the cursor on the connectable grid
++    m_hostSymbol->grid->SetSnap( aSnap );
++    m_hostSymbol->cursorPos = m_hostSymbol->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_CONNECTABLE );
++    getViewControls()->ForceCursorPosition( true, m_hostSymbol->cursorPos );
++    HostSymbolRefresh();
++}
++
++
++void SCH_DRAWING_TOOLS::HostSymbolRefresh()
++{
++    if( !m_hostSymbol || !m_hostSymbol->symbol )
++        return;
++
++    // PlaceSymbol()'s motion and refreshPreview
++    SCH_SYMBOL* symbol = m_hostSymbol->symbol;
++    symbol->SetPosition( m_hostSymbol->cursorPos );
++    m_view->ClearPreview();
++    m_view->AddToPreview( symbol, false );   // Add, but not give ownership
++}
++
++
++SCH_SYMBOL* SCH_DRAWING_TOOLS::HostSymbolPlace( SCH_COMMIT* aCommit )
++{
++    if( !m_hostSymbol || !m_hostSymbol->symbol )
++        return nullptr;
++
++    HOST_SYMBOL& host = *m_hostSymbol;
++    SCH_SYMBOL*  symbol = host.symbol;
++    SCH_SCREEN*  screen = toolScreen();
++
++    // PlaceSymbol()'s click with a symbol
++    m_view->ClearPreview();
++    toolAddToScreen( symbol, screen );
++
++    if( toolSettings()->m_AutoplaceFields.enable )
++        symbol->AutoplaceFields( screen, AUTOPLACE_AUTO );
++
++    if( m_frame )
++        m_frame->SaveCopyForRepeatItem( symbol );
++
++    aCommit->Added( symbol, screen );
++
++    SCH_LINE_WIRE_BUS_TOOL* lwbTool = m_toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>();
++    lwbTool->TrimOverLappingWires( aCommit, &m_selectionTool->GetSelection() );
++    lwbTool->AddJunctionsIfNeeded( aCommit, &m_selectionTool->GetSelection() );
++
++    SCH_SYMBOL* nextSymbol = nullptr;
++
++    if( host.keepSymbol || host.placeAllUnits )
++    {
++        SCH_REFERENCE currentReference( symbol, toolSheet() );
++        SCHEMATIC&    schematic = toolSchematic();
++
++        if( host.placeAllUnits )
++        {
++            const wxString currentRefStr = currentReference.GetRef();
++            const bool     isUnannotated = !currentRefStr.IsEmpty() && currentRefStr.Last() == '?';
++            const LIB_ID   symLibId = symbol->GetLibId();
++
++            auto unitOccupied =
++                    [&]( int aUnit ) -> bool
++                    {
++                        // The next unit copies every instance, so each must be free once composed
++                        if( !isUnannotated )
++                        {
++                            for( const SCH_SHEET_PATH& instance : host.newInstances )
++                            {
++                                SCH_REFERENCE candidate( symbol, instance );
++                                candidate.SetUnit( aUnit );
++
++                                if( schematic.Contains( candidate ) )
++                                    return true;
++                            }
++
++                            return false;
++                        }
++
++                        return IsUnannotatedUnitOccupied( host.existingRefs, currentRefStr, symLibId, aUnit );
++                    };
++
++            while( currentReference.GetUnit() <= symbol->GetUnitCount()
++                   && unitOccupied( currentReference.GetUnit() ) )
++            {
++                currentReference.SetUnit( currentReference.GetUnit() + 1 );
++            }
++
++            if( currentReference.GetUnit() > symbol->GetUnitCount() )
++                currentReference.SetUnit( 1 );
++        }
++
++        // We are either stepping to the next unit or next symbol
++        if( host.keepSymbol || currentReference.GetUnit() > 1 )
++        {
++            nextSymbol = static_cast<SCH_SYMBOL*>( symbol->Duplicate( IGNORE_PARENT_GROUP ) );
++            nextSymbol->SetUnit( currentReference.GetUnit() );
++            nextSymbol->SetUnitSelection( currentReference.GetUnit() );
++        }
++    }
++
++    host.symbol = nullptr;
++
++    if( nextSymbol )
++        hostSymbolAdd( nextSymbol, nextSymbol->GetUnit() == 1, false );
++    else
++        m_hostSymbol.reset();
++
++    getViewControls()->ForceCursorPosition( false );
++    return nextSymbol;
++}
++
++
++void SCH_DRAWING_TOOLS::HostSymbolCancel()
++{
++    if( !m_hostSymbol )
++        return;
++
++    // PlaceSymbol()'s cleanup
++    toolClearSelection();
++    m_view->ClearPreview();
++    getViewControls()->ForceCursorPosition( false );
++    delete m_hostSymbol->symbol;
++    m_hostSymbol.reset();
++}
++
++
++SCH_SYMBOL* SCH_DRAWING_TOOLS::HostSymbol() const
++{
++    return m_hostSymbol ? m_hostSymbol->symbol : nullptr;
++}
++
++
+ void SCH_DRAWING_TOOLS::setTransitions()
+ {
+ #ifndef KICAD_WEB_CORE
+diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
+index 153c6a8624511821098317af2fc6a5b9e185e78f..1d870f4b3a3e6dcc637b5b9c452f7f30ea03c22e 100644
+--- a/eeschema/tools/sch_drawing_tools.h
++++ b/eeschema/tools/sch_drawing_tools.h
+@@ -25,6 +25,8 @@
+ #include <tools/sch_tool_base.h>
+ #include <sch_base_frame.h>
+ #include <sch_label.h>
++#include <sch_reference_list.h>
++#include <sch_screen.h>
+ #include <status_popup.h>
+ #include <sync_sheet_pin/dialog_sync_sheet_pins.h>
+ #include <tools/ee_grid_helper.h>
+@@ -32,6 +34,7 @@
+ #include <memory>
+ 
+ class SCH_SYMBOL;
++class LIB_SYMBOL;
+ class SCH_BUS_WIRE_ENTRY;
+ class SCH_EDIT_FRAME;
+ class SCH_SELECTION_TOOL;
+@@ -107,7 +110,27 @@ public:
+     void      HostTwoClickCancel();
+     SCH_ITEM* HostTwoClickItem() const;
+ 
++    /// PlaceSymbol() after the chooser: @a aLibSymbol (the library's, flattened) as @a aPicked
++    /// chose it (unit, body style, keep the symbol, place all units) follows the pointer from
++    /// @a aPos, annotated and its fields placed as eeschema does; the power symbol preference
++    /// applies. The symbol in hand.
++    SCH_SYMBOL* HostSymbolBegin( const LIB_SYMBOL& aLibSymbol, const PICKED_SYMBOL& aPicked,
++                                 const VECTOR2I& aPos );
++    void        HostSymbolMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// Redraw the symbol where it is (after a rotate or mirror of it).
++    void        HostSymbolRefresh();
++
++    /// The click: the symbol placed (staged into @a aCommit, with the wires it trims and the
++    /// junctions it needs); then the next one in hand (its next unit, or another copy when the
++    /// symbol is kept), or null when placing is done.
++    SCH_SYMBOL* HostSymbolPlace( SCH_COMMIT* aCommit );
++    void        HostSymbolCancel();
++    SCH_SYMBOL* HostSymbol() const;
++
+ private:
++    void hostSymbolAdd( SCH_SYMBOL* aSymbol, bool aAnnotate, bool aAutoplace );
++
+     enum class SINGLE_CLICK
+     {
+         NONE,
+@@ -195,8 +218,21 @@ private:
+         std::unique_ptr<EE_GRID_HELPER> grid;
+     };
+ 
++    struct HOST_SYMBOL
++    {
++        SCH_SYMBOL*                     symbol = nullptr;
++        bool                            keepSymbol = false;
++        bool                            placeAllUnits = false;
++        SCH_SHEET_LIST                  hierarchy;
++        SCH_SHEET_LIST                  newInstances;
++        SCH_REFERENCE_LIST              existingRefs;
++        VECTOR2I                        cursorPos;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
+     std::unique_ptr<HOST_SINGLE>    m_hostSingle;
+     std::unique_ptr<HOST_TWO_CLICK> m_hostTwoClick;
++    std::unique_ptr<HOST_SYMBOL>    m_hostSymbol;
+ };
+ 
+ #endif /* SCH_DRAWING_TOOLS_H */

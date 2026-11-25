@@ -7,7 +7,9 @@
 #include "sch_edit_script.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_properties.h"
 #include "sch_selection.h"
+#include "sch_symbols.h"
 #include "sch_viewer.h"
 
 #include <kiid.h>
@@ -15,7 +17,10 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <vector>
 
 using json = nlohmann::json;
@@ -148,6 +153,38 @@ std::string pick( int aCopy, const json& aPick )
     return "";
 }
 
+/// A library of the pinned set (KICAD_WEB_SYMLIB: scripts/symlib/'s bundle) written once as a
+/// .kicad_symdir under KICAD_WEB_SYMLIB_ROOT, as the browser's Worker writes it into its filesystem.
+std::string symlibPath( const std::string& aLib, std::string* aError )
+{
+    static std::map<std::string, std::string> written;
+
+    if( written.count( aLib ) )
+        return written[aLib];
+
+    const char* bundles = std::getenv( "KICAD_WEB_SYMLIB" );
+    const char* root = std::getenv( "KICAD_WEB_SYMLIB_ROOT" );
+
+    if( !bundles || !root )
+    {
+        *aError = "KICAD_WEB_SYMLIB and KICAD_WEB_SYMLIB_ROOT name the symbol libraries";
+        return "";
+    }
+
+    std::ifstream     in( std::string( bundles ) + "/libs/" + aLib + ".json", std::ios::binary );
+    std::stringstream text;
+    text << in.rdbuf();
+    std::string path = KICADWEB::SchWriteSymbolLibrary( root, aLib, text.str() );
+
+    if( path.empty() )
+        *aError = "could not write library " + aLib;
+    else
+        written[aLib] = path;
+
+    return path;
+}
+
+
 /// The "draw" step: a drawing tool on the picked item's sheet (see sch_edit_script.h).
 json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 {
@@ -176,14 +213,38 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 
     std::string tool = aStep.value( "tool", "" );
     std::string end = aStep.value( "end", "click" );
-    json        state = json::parse( KICADWEB::SchDrawTool( aCopy, tool ) );
+    json        props = aStep.value( "props", json() );
+
+    if( tool == "symbol" || tool == "power" )
+    {
+        // The chooser's pick: a symbol of the pinned libraries
+        std::string error;
+        std::string path = symlibPath( props.value( "lib", "" ), &error );
+
+        if( path.empty() )
+            return { { "ok", false }, { "error", error } };
+
+        props["libPath"] = path;
+    }
+
+    json state = json::parse( KICADWEB::SchDrawTool( aCopy, tool ) );
 
     if( !state.value( "ok", false ) )
         return state;
 
     json r = json::parse( KICADWEB::SchDrawBegin( aCopy, pts[0].first, pts[0].second, true,
-                                                  aStep.contains( "props" ) ? aStep["props"].dump() : "" ) );
+                                                  props.is_null() ? "" : props.dump() ) );
     json log = json::array( { r } );
+
+    // Every commit the step pushed (a placement of several units is a group per click): one group
+    // for the server, as the edits arrive there one after another
+    json allOps = json::array();
+    auto collect = [&]( const json& aResult )
+    {
+        for( const json& op : aResult.value( "ops", json::array() ) )
+            allOps.push_back( op );
+    };
+    collect( r );
 
     if( r.value( "needProps", false ) || !r.value( "ok", false ) )
     {
@@ -215,11 +276,13 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 
         r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, false ) );
         log.push_back( r );
+        collect( r );
 
         if( lines && last && end == "double" && r.value( "drawing", false ) )
         {
             r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, true ) );
             log.push_back( r );
+            collect( r );
         }
     }
 
@@ -227,13 +290,13 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
     {
         r = json::parse( KICADWEB::SchDrawFinish( aCopy ) );
         log.push_back( r );
+        collect( r );
     }
 
     bool stillDrawing = r.value( "drawing", false ) || r.value( "placing", false );
     KICADWEB::SchDrawTool( aCopy, "" );
 
-    json out = { { "ok", !stillDrawing && r.value( "ok", false ) }, { "ops", r.value( "ops", json::array() ) },
-                 { "draw", log } };
+    json out = { { "ok", !stillDrawing && r.value( "ok", false ) }, { "ops", allOps }, { "draw", log } };
 
     if( stillDrawing )
         out["error"] = "the drawing did not end";
@@ -403,6 +466,14 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         {
             stage = "set";
             result = json::parse( SchEditSetProps( me, kiid, step.value( "values", json::object() ).dump() ) );
+        }
+        else if( what == "field" )
+        {
+            stage = "field";
+            result = json::parse( SchEditSetField( me, kiid, step.value( "values", json::object() ).dump() ) );
+
+            // The inspector's list for the item, compared native vs wasm
+            out["properties"] = json::parse( SchItemProperties( me, kiid ) );
         }
         else if( what == "undo" || what == "redo" )
         {

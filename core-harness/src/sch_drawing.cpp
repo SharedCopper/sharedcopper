@@ -13,14 +13,17 @@
 #include "sch_drawing.h"
 #include "sch_collab.h"
 #include "sch_selection.h"
+#include "sch_symbols.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
 #include <eeschema_settings.h>
 #include <pgm_base.h>
 #include <sch_commit.h>
+#include <lib_symbol.h>
 #include <sch_label.h>
 #include <sch_line.h>
+#include <sch_symbol.h>
 #include <sch_screen.h>
 #include <sch_sheet_path.h>
 #include <sch_text.h>
@@ -70,7 +73,9 @@ enum class TOOL
     GLOBAL_LABEL,
     HIER_LABEL,
     CLASS_LABEL,
-    TEXT
+    TEXT,
+    SYMBOL,
+    POWER
 };
 
 
@@ -89,6 +94,8 @@ const std::map<std::string, TOOL>& toolNames()
         { "hierLabel", TOOL::HIER_LABEL },
         { "classLabel", TOOL::CLASS_LABEL },
         { "text", TOOL::TEXT },
+        { "symbol", TOOL::SYMBOL },
+        { "power", TOOL::POWER },
     };
     return names;
 }
@@ -115,6 +122,12 @@ bool isLines( TOOL t )
 bool isSingle( TOOL t )
 {
     return t == TOOL::NO_CONNECT || t == TOOL::JUNCTION || t == TOOL::BUS_ENTRY;
+}
+
+
+bool isSymbol( TOOL t )
+{
+    return t == TOOL::SYMBOL || t == TOOL::POWER;
 }
 
 
@@ -215,7 +228,15 @@ json stateJson( int aSch )
     j["ok"] = t.wire != nullptr;
     j["tool"] = nameOf( st.tool );
     j["drawing"] = t.wire && t.wire->HostDrawing();
-    j["placing"] = t.draw && t.draw->HostTwoClickItem() != nullptr;
+    j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr );
+
+    if( t.draw && t.draw->HostSymbol() )
+    {
+        SCH_SYMBOL* s = t.draw->HostSymbol();
+        j["symbol"] = { { "libId", std::string( s->GetLibId().Format().c_str() ) },
+                        { "reference", utf8( s->GetRef( &s->Schematic()->CurrentSheet() ) ) },
+                        { "unit", s->GetUnit() } };
+    }
     j["lineMode"] = lineModeName( cfg ? cfg->m_Drawing.line_mode : LINE_MODE::LINE_MODE_90 );
 
     if( !t.wire )
@@ -371,6 +392,12 @@ bool dropInProgress( int aSch, STATE& st, const KICADWEB::SCH_TOOL_SET& t )
         dropped = true;
     }
 
+    if( t.draw && t.draw->HostSymbol() )
+    {
+        t.draw->HostSymbolCancel();
+        dropped = true;
+    }
+
     if( dropped )
         KICADWEB::SchViewerRefresh( aSch );
 
@@ -517,6 +544,41 @@ std::string KICADWEB::SchDrawBegin( int aSch, double aX, double aY, bool aSnap, 
     if( isSingle( st.tool ) )
         return SchDrawClick( aSch, aX, aY, aSnap, false );
 
+    if( isSymbol( st.tool ) )
+    {
+        // PlaceSymbol() once the chooser has picked: {"libPath", "lib", "name", "unit", "bodyStyle",
+        // "keep", "allUnits"}
+        if( !props.is_object() )
+        {
+            json j = stateJson( aSch );
+            j["needProps"] = true;   // the chooser first
+            return j.dump();
+        }
+
+        std::string       err;
+        const LIB_SYMBOL* lib = SchLibSymbol( props.value( "libPath", "" ), props.value( "lib", "" ),
+                                              props.value( "name", "" ), &err );
+
+        if( !lib )
+        {
+            json j = stateJson( aSch );
+            j["ok"] = false;
+            j["error"] = err;
+            return j.dump();
+        }
+
+        PICKED_SYMBOL picked;
+        picked.LibId = lib->GetLibId();
+        picked.Unit = std::max( 1, props.value( "unit", 1 ) );
+        picked.BodyStyle = std::max( 1, props.value( "bodyStyle", 1 ) );
+        picked.KeepSymbol = props.value( "keep", false );
+        picked.PlaceAllUnits = props.value( "allUnits", true );
+
+        t.draw->HostSymbolBegin( *lib, picked, toIU( aX, aY ) );
+        SchViewerRefresh( aSch );
+        return stateJson( aSch ).dump();
+    }
+
     json j = stateJson( aSch );
     j["ok"] = false;
     j["error"] = "no drawing tool is active";
@@ -540,6 +602,8 @@ void KICADWEB::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
         t.draw->HostTwoClickMotion( toIU( aX, aY ), aSnap );
     else if( isSingle( st.tool ) )
         t.draw->HostSingleMotion( toIU( aX, aY ), aSnap );
+    else if( isSymbol( st.tool ) && t.draw->HostSymbol() )
+        t.draw->HostSymbolMotion( toIU( aX, aY ), aSnap );
     else
         return;
 
@@ -587,6 +651,27 @@ std::string KICADWEB::SchDrawClick( int aSch, double aX, double aY, bool aSnap, 
         std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
         t.draw->HostTwoClickPlace( commit.get() );
         json ops = SchPushCaptured( aSch, *commit, wxS( "Add Label" ) );
+        json j = stateJson( aSch );
+        j["ops"] = ops;
+        return j.dump();
+    }
+
+    if( isSymbol( st.tool ) )
+    {
+        if( !t.draw->HostSymbol() )
+            return stateJson( aSch ).dump();   // the chooser first (the page opens it)
+
+        // The click places it (and takes the next unit, or another copy, in hand)
+        t.draw->HostSymbolMotion( toIU( aX, aY ), aSnap );
+
+        // PlaceSymbol() trims wires and adds junctions for the selection: the symbol in hand
+        t.sel->ClearSelection( true );
+        t.sel->AddItemToSel( t.draw->HostSymbol(), true );
+
+        std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+        t.draw->HostSymbolPlace( commit.get() );
+        json ops = SchPushCaptured( aSch, *commit, wxS( "Place Symbol" ) );
+        SchViewerRefresh( aSch );
         json j = stateJson( aSch );
         j["ops"] = ops;
         return j.dump();
@@ -709,10 +794,16 @@ std::string KICADWEB::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVerti
     {
         t.draw->HostSingleTransform( aRotate, aCCWOrVertical );
     }
-    else if( t.draw->HostTwoClickItem() )
+    else if( t.draw->HostTwoClickItem() || t.draw->HostSymbol() )
     {
         // TwoClickPlace() passes rotate and mirror to the edit tool, which turns the selected item
         // (it is moving, so nothing is staged), then refreshes its preview
+        // The item in hand is the selection (others' edits applied meanwhile reselect by KIID, which
+        // an item not yet in the sheet does not survive)
+        SCH_ITEM* inHand = t.draw->HostTwoClickItem() ? t.draw->HostTwoClickItem() : t.draw->HostSymbol();
+        t.sel->ClearSelection( true );
+        t.sel->AddItemToSel( inHand, true );
+
         SCH_COMMIT scratch( SchToolManager( aSch ) );
         TOOL_EVENT evt = aRotate ? ( aCCWOrVertical ? SCH_ACTIONS::rotateCCW : SCH_ACTIONS::rotateCW ).MakeEvent()
                                  : ( aCCWOrVertical ? SCH_ACTIONS::mirrorV : SCH_ACTIONS::mirrorH ).MakeEvent();
@@ -724,6 +815,7 @@ std::string KICADWEB::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVerti
             t.edit->Mirror( evt );
 
         t.draw->HostTwoClickRefresh();
+        t.draw->HostSymbolRefresh();
     }
 
     SchViewerRefresh( aSch );

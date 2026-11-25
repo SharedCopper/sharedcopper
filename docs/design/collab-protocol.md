@@ -206,6 +206,14 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   ends, so it is one op group; a label is an `add` when the click places it. While a chain or a label is
   in progress the client holds back incoming groups (as during a drag): what is being drawn is not in the
   sheet yet. Nothing in progress travels; collaborators see the pointer.
+- **Symbols from the libraries** (KiCad patch 0053, `core-harness/src/sch_symbols.h`): a placed symbol
+  is an `add` whose state is the symbol with its library definition (the s-expression state), so
+  collaborators need no library; eeschema's annotation, trimmed wires and added junctions travel in the
+  same group. With several units placed in turn, each click is its own group: it is sent at once, and
+  incoming groups are held again until the next click or Esc.
+- **Properties** (the Properties panel, `core-harness/src/sch_properties.h`): a property set by KiCad's
+  name, or a field's text, visibility or a new field, is a `modify` of the top-level item (a symbol or
+  sheet for their fields), one group per change, merged per property on the server as any modify.
 - **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
   moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies

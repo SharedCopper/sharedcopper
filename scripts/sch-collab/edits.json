@@ -40,6 +40,15 @@
     {"by": "a", "do": "move", "pick": {"class": "SCH_SYMBOL", "index": 15}, "dx": 5080000, "dy": 2540000, "rotate": 1},
     {"by": "a", "do": "undo"},
     {"by": "b", "do": "undo"},
+    {"by": "a", "do": "redo"},
+    {"by": "a", "do": "draw", "tool": "symbol", "pick": {"class": "SCH_SYMBOL", "index": 3}, "clicks": [[10160000, 10160000], [12700000, 10160000]], "props": {"lib": "Device", "name": "R", "allUnits": false}, "transform": [["rotate", true]]},
+    {"by": "b", "do": "draw", "tool": "power", "pick": {"class": "SCH_SYMBOL", "index": 4}, "clicks": [[-10160000, 10160000]], "props": {"lib": "power", "name": "GND", "allUnits": false}},
+    {"by": "a", "do": "draw", "tool": "symbol", "pick": {"class": "SCH_SYMBOL", "index": 5}, "clicks": [[15240000, -10160000], [15240000, -10160000], [25400000, -10160000], [35560000, -10160000]], "props": {"lib": "Amplifier_Operational", "name": "LM358", "allUnits": true}, "transform": [["mirror", true]]},
+    {"by": "b", "do": "field", "pick": {"class": "SCH_SYMBOL", "index": 2}, "values": {"name": "Footprint", "text": "Resistor_SMD:R_0603_1608Metric"}},
+    {"by": "a", "do": "field", "pick": {"class": "SCH_SYMBOL", "index": 1}, "values": {"name": "MPN", "text": "M9-123", "visible": true}},
+    {"by": "b", "do": "set", "pick": {"class": "SCH_SYMBOL", "index": 6}, "values": {"Do not Populate": true}},
+    {"by": "a", "do": "undo"},
+    {"by": "b", "do": "undo"},
     {"by": "a", "do": "redo"}
   ]
 }

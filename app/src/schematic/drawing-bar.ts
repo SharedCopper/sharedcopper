@@ -22,6 +22,8 @@ const ICONS: Record<string, string> = {
   hierLabel: `<path d="M2 8l3.5-3H14v6H5.5z"/>`,
   text: `<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>`,
   lines: `<path d="M2 12 14 4" stroke-dasharray="2.2 1.8"/>`,
+  symbol: `<path d="M4 3.5v9l8-4.5z"/><path d="M1.5 8H4M12 8h2.5"/>`,
+  power: `<path d="M8 14V6M4.5 6h7"/><path d="M8 2.5 5.5 6M8 2.5 10.5 6"/>`,
 };
 
 const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
@@ -36,6 +38,8 @@ const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
   hierLabel: ["Click to add a hierarchical label", "Click to place (R rotates)"],
   classLabel: ["Click to add a net class directive", "Click to place (R rotates)"],
   text: ["Click to add text", "Click to place (R rotates)"],
+  symbol: ["Click to choose a symbol", "Click to place (R rotates, X and Y mirror)"],
+  power: ["Click to choose a power symbol", "Click to place (R rotates, X and Y mirror)"],
 };
 
 let tipIds = 0;

@@ -49,6 +49,8 @@ const DRAW_KEYS: Record<string, SchDrawToolName> = {
   l: "label",
   h: "hierLabel",
   t: "text",
+  a: "symbol",
+  p: "power",
 };
 
 export class SchematicTools implements ToolHandler {

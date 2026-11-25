@@ -2257,3 +2257,150 @@ dialog::backdrop {
     min-height: 30px;
   }
 }
+
+/* The schematic's Properties panel (eeschema's, in the right dock) */
+.sch-props {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sch-props[hidden] {
+  display: none;
+}
+
+.props-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.props-group {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.props-row {
+  display: grid;
+  grid-template-columns: minmax(6em, 38%) 1fr;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.props-row.props-field {
+  grid-template-columns: minmax(6em, 30%) 1fr auto;
+}
+
+.props-row.props-add {
+  grid-template-columns: 1fr 1fr auto;
+}
+
+.props-row.props-switch {
+  grid-template-columns: 1fr;
+}
+
+.props-label {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.props-entry input {
+  width: 100%;
+  min-width: 0;
+}
+
+.props-menu-btn {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmented.wrap {
+  flex-wrap: wrap;
+}
+
+/* eeschema's symbol chooser */
+.sym-list {
+  flex: 1 1 50%;
+  min-width: 0;
+  max-height: min(52vh, 440px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.sym-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sym-option {
+  display: grid;
+  gap: 1px;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sym-option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.sym-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sym-descr {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.sym-side {
+  flex: 1 1 50%;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sym-preview {
+  width: 100%;
+  height: 220px;
+  object-fit: contain;
+  background: #f5f4ef;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sym-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.sym-options [hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .sym-chooser .fp-body {
+    flex-direction: column;
+  }
+
+  .sym-list {
+    max-height: 32vh;
+  }
+
+  .sym-preview {
+    height: 150px;
+  }
+}

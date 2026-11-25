@@ -19,6 +19,8 @@ import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
 import { DrawingBar } from "./drawing-bar";
 import { SchematicFilterPanel } from "./filter-panel";
+import { SchematicInspector } from "./inspector";
+import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
@@ -152,6 +154,7 @@ export async function openProject(opts: {
     patch({ viewports: { ...viewports } });
   };
   let drawingBar: DrawingBar | null = null;
+  let inspector: SchematicInspector | null = null;
   const pane = new SchematicPane(
     client,
     $("sch-canvas"),
@@ -169,7 +172,11 @@ export async function openProject(opts: {
         saveViewport();
         overlay?.draw();
       },
-      onSelection: (r) => presence({ selection: r.selection, boxes: r.boxes ?? [] }),
+      onSelection: (r) => {
+        presence({ selection: r.selection, boxes: r.boxes ?? [] });
+        // The Properties panel shows one selected item (eeschema's shows the selection's common ones)
+        void inspector?.show(r.selection.length === 1 ? r.selection[0] : "");
+      },
       onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
       onMoving: (from, to) => {
         const boxes = pane.tools?.boxes ?? [];
@@ -194,6 +201,18 @@ export async function openProject(opts: {
   const tools = pane.enableEditing(session, $("sch-stage"));
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
+  // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
+  const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
+  const chooser = new SymbolChooser(symbols);
+  tools.drawing.chooseSymbol = (power) => chooser.choose(power);
+  // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
+  inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status);
+  let inspectedSeq = session.serverSeq;
+  session.onChange(() => {
+    if (session.serverSeq === inspectedSeq) return;
+    inspectedSeq = session.serverSeq;
+    void inspector?.refresh();
+  });
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
   const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
@@ -375,6 +394,11 @@ export async function openProject(opts: {
     tools,
     /** eeschema's drawing tools on this page (drawing.ts): setTool, click, key, and the label dialog. */
     drawing: tools.drawing,
+    /** eeschema's symbol chooser and the symbol libraries' index. */
+    chooser,
+    symbols,
+    /** The Properties panel of the selected item. */
+    inspector,
     drawState: () => client.request("kicadweb.schdraw.v1.Configure", {}),
     filterPanel,
     /**

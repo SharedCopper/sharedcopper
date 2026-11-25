@@ -17,7 +17,7 @@ import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import { Segmented } from "../collab/controls";
 import { MoveQueue } from "../collab/route";
-import type { SchDrawResult, SchDrawToolName, SchLabelProps, SchLabelShape } from "../protocol";
+import type { SchDrawResult, SchDrawToolName, SchLabelProps, SchLabelShape, SchSymbolPick } from "../protocol";
 
 type Point = { x: number; y: number };
 
@@ -41,9 +41,12 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
   { tool: "hierLabel", label: "Hierarchical Label", key: "H" },
   { tool: "text", label: "Text", key: "T" },
   { tool: "lines", label: "Lines", key: "I" },
+  { tool: "symbol", label: "Symbol", key: "A" },
+  { tool: "power", label: "Power Symbol", key: "P" },
 ];
 
-const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text"];
+/** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
+const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text", "symbol", "power"];
 
 export class SchematicDrawing {
   state: SchDrawResult = { ok: true, tool: "", drawing: false, placing: false, lineMode: "90" };
@@ -51,6 +54,8 @@ export class SchematicDrawing {
   pointer: Point = { x: 0, y: 0 };
   /** The label dialog (tests fill it in). */
   readonly dialog: LabelDialog;
+  /** eeschema's symbol chooser (power symbols only for P): the pick, or null (the page sets it). */
+  chooseSymbol: ((power: boolean) => Promise<SchSymbolPick | null>) | null = null;
   /** The session holds back others' edits while a line chain or a label is in progress. */
   private held = false;
   private readonly motions: MoveQueue;
@@ -188,9 +193,9 @@ export class SchematicDrawing {
 
   // ---- Internals
 
-  private async begin(at: Point, snap: boolean, props?: SchLabelProps) {
+  private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick) {
     // In the session's queue: others' edits wait from here until the chain or the label is done
-    const start = async (p: Point, q?: SchLabelProps) => {
+    const start = async (p: Point, q?: SchLabelProps | SchSymbolPick) => {
       let r!: SchDrawResult;
       await this.session.beginDrag(async () => {
         r = await this.core.request("kicadweb.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
@@ -200,14 +205,23 @@ export class SchematicDrawing {
       return r;
     };
     let r = await start(at, props);
-    if (r.needProps) {
+    const tool = this.state.tool;
+    if (r.needProps && (tool === "symbol" || tool === "power")) {
+      // eeschema's symbol chooser first; then the symbol follows the pointer
+      const pick = (await this.chooseSymbol?.(tool === "power")) ?? null;
+      if (!pick) {
+        this.publish(r);
+        return;
+      }
+      r = await start(at, pick);
+    } else if (r.needProps) {
       // eeschema's label (or text) dialog first; then the label follows the pointer
-      const entered = await this.dialog.ask(this.state.tool, r.defaults ?? {});
+      const entered = await this.dialog.ask(tool, r.defaults ?? {});
       if (!entered) {
         this.publish(r);
         return;
       }
-      r = await start(at, { ...entered, source: props?.source });
+      r = await start(at, { ...entered, source: props && "source" in props ? props.source : undefined });
       if (r.message && !r.placing) this.events.onMessage?.(r.message);
     }
     this.publish(r);
@@ -218,7 +232,15 @@ export class SchematicDrawing {
   private async after(r: SchDrawResult) {
     this.publish(r);
     if (r.message) this.events.onMessage?.(r.message);
-    if (r.drawing || r.placing) return;
+    if (r.drawing || r.placing) {
+      // A placement that goes on (the next unit, another copy): this click's commit goes out now,
+      // and others' edits wait again for the next one
+      if (this.held && r.ops?.length) {
+        await this.session.endDrag(async () => ({ ok: r.ok, error: r.error, ops: r.ops ?? [] }));
+        await this.session.beginDrag(async () => ({ ok: true }));
+      }
+      return;
+    }
     if (this.held) {
       this.held = false;
       await this.session.endDrag(async () => ({ ok: r.ok, error: r.error, ops: r.ops ?? [] }));

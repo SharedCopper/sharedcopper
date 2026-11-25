@@ -203,7 +203,14 @@ interface KiCadCore {
   schDrawPosture(sch: number): string;
   schDrawCancel(sch: number): string;
   schDrawTransform(sch: number, rotate: boolean, ccwOrVertical: boolean): string;
+  schLibSymbolPreview(libPath: string, lib: string, name: string, unit: number, bodyStyle: number): string;
+  schItemProperties(sch: number, kiid: string): string;
+  schEditSetField(sch: number, kiid: string, json: string): string;
 }
+
+/** Symbol libraries already written into the virtual FS (/symlib/<lib>.kicad_symdir, KiCad 10's form). */
+const symlibs = new Map<string, number>();
+const symlibDir = (lib: string) => `/symlib/${lib}.kicad_symdir`;
 
 /** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
 const fplibs = new Map<string, number>();
@@ -813,6 +820,28 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     for (const name of names) c.FS.writeFile(`${libDir(lib)}/${name}.kicad_mod`, bundle.footprints[name]);
     fplibs.set(lib, names.length);
     return { count: names.length, cached: false };
+  },
+  async "kicadweb.symlib.v1.Ensure"({ url, lib }) {
+    const c = need();
+    const have = symlibs.get(lib);
+    if (have !== undefined) return { count: have, path: symlibDir(lib), cached: true };
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`library ${lib}: HTTP ${res.status}`);
+    const bundle = (await res.json()) as { symbols: Record<string, string> };
+    c.FS.mkdirTree(symlibDir(lib));
+    const names = Object.keys(bundle.symbols);
+    for (const name of names) c.FS.writeFile(`${symlibDir(lib)}/${name}.kicad_sym`, bundle.symbols[name]);
+    symlibs.set(lib, names.length);
+    return { count: names.length, path: symlibDir(lib), cached: false };
+  },
+  "kicadweb.symlib.v1.Preview"({ lib, name, unit, bodyStyle }) {
+    return { preview: JSON.parse(need().schLibSymbolPreview(symlibDir(lib), lib, name, unit ?? 1, bodyStyle ?? 1)) };
+  },
+  "kicadweb.schprops.v1.Get"({ kiid }) {
+    return JSON.parse(need().schItemProperties(needSch(), kiid));
+  },
+  "kicadweb.schedit.v1.SetField"({ kiid, field }) {
+    return schEdit((c, s) => c.schEditSetField(s, kiid, JSON.stringify(field)));
   },
   "kicadweb.fplib.v1.Preview"({ lib, name }) {
     return { preview: JSON.parse(need().footprintPreview(libDir(lib), name)) };

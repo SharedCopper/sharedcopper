@@ -29,6 +29,7 @@ Environment (all optional; the image sets the paths):
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
+| `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: kicad-symbols 10.0.8), served at `/symlib/` |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both it answers `503` and the server logs a warning at startup |
 
 The reverse proxy must pass WebSocket upgrades on `/collab` and must not strip the
@@ -64,7 +65,12 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   then it follows the pointer: R turns it, X and Y mirror it, a click places it), Q no-connect flags (Q
   again removes one), J junctions, Z wire-to-bus entries. A click on a free pin or wire end starts a
   wire there. Esc drops what is in progress, then the tool. On a phone the hint line under the toolbar
-  has Finish, Undo Segment and Cancel. Everyone's pointer, selection and moves in progress show on the
+  has Finish, Undo Segment and Cancel. Symbols: A (or the Symbol tool) opens eeschema's chooser over
+  KiCad's official symbol libraries (served at `/symlib/`, pinned in `symlib.lock`): search, a preview,
+  the unit, Keep Symbol and Place All Units; the symbol follows the pointer (R, X and Y turn it) and a
+  click places it, annotated; P is the same for power symbols. With one item selected, the Properties
+  panel (right dock) shows its properties and fields: edit a value and press Enter, switch yes/no
+  settings, pick a choice, change or hide a field, add a field. Everyone's pointer, selection and moves in progress show on the
   sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

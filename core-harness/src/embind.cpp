@@ -135,6 +135,8 @@
 #include "router.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_properties.h"
+#include "sch_symbols.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -647,6 +649,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schDrawPosture", &KICADWEB::SchDrawPosture );
     emscripten::function( "schDrawCancel", &KICADWEB::SchDrawCancel );
     emscripten::function( "schDrawTransform", &KICADWEB::SchDrawTransform );
+    emscripten::function( "schLibSymbolPreview", &KICADWEB::SchLibSymbolPreview );
+    emscripten::function( "schItemProperties", &KICADWEB::SchItemProperties );
+    emscripten::function( "schEditSetField", &KICADWEB::SchEditSetField );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );

@@ -7,7 +7,8 @@
 #     sheets removed and added back): the sheet files must save as before.
 #  2. Scripted collaborative edits (scripts/sch-collab/edits.json) on a few hierarchies: three copies
 #     (client a, server, client b), the native and the wasm harness (`core-harness sch edit`): every
-#     step converges, and native == wasm (ops, canonical results, fingerprints, final files).
+#     step converges, and native == wasm (ops, canonical results, fingerprints, final files). Symbols
+#     placed by the script come from the pinned symbol libraries (symlib.lock, scripts/symlib/fetch.sh).
 #
 #   scripts/sch-collab/smoke.sh [root.kicad_sch ...]    (paths relative to the KiCad tree)
 # Output: build/sch-collab/ (fidelity-<side>-<project>.json, edit-<side>-<project>.json, summary.txt)
@@ -28,6 +29,7 @@ EDIT_PROJECTS=${EDIT_PROJECTS:-"demos/complex_hierarchy/complex_hierarchy.kicad_
 for f in "$NATIVE" "$WASM" "$EDITS"; do [ -e "$f" ] || die "missing $f"; done
 rm -rf "$OUT"
 mkdir -p "$OUT"
+SYMLIB=$(bash "$ROOT/scripts/symlib/fetch.sh" | tail -1)
 export LC_ALL=C TZ=UTC
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 export KICAD_WEB_FONT_DIRS=$FONTS
@@ -45,8 +47,8 @@ config_dir() { # name -> fresh KICAD_CONFIG_HOME
 
 side_cmd() { # side -> the harness command (array in CMD)
   case $1 in
-    native) CMD=(in_image native env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "$NATIVE") ;;
-    wasm)   CMD=(in_image emsdk env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" node "$WASM") ;;
+    native) CMD=(in_image native env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$1" "$NATIVE") ;;
+    wasm)   CMD=(in_image emsdk env "KICAD_CONFIG_HOME=$KICAD_CONFIG_HOME" "KICAD_WEB_SYMLIB=$SYMLIB" "KICAD_WEB_SYMLIB_ROOT=$OUT/symlib-fs-$1" node "$WASM") ;;
   esac
 }
 

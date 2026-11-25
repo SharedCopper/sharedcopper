@@ -147,7 +147,9 @@ export type SchDrawToolName =
   | "globalLabel"
   | "hierLabel"
   | "classLabel"
-  | "text";
+  | "text"
+  | "symbol"
+  | "power";
 
 export type SchLabelShape = "input" | "output" | "bidirectional" | "tristate" | "passive" | "dot" | "round" | "diamond" | "rectangle";
 
@@ -158,6 +160,19 @@ export interface SchLabelProps {
   netclass?: string;
   /** A line chain started from a line's end continues that line (its KIID). */
   source?: string;
+}
+
+/** The symbol chooser's pick (the "symbol" and "power" tools). */
+export interface SchSymbolPick {
+  libPath: string;
+  lib: string;
+  name: string;
+  unit?: number;
+  bodyStyle?: number;
+  /** Place another copy after each click (eeschema's "Keep symbol"). */
+  keep?: boolean;
+  /** Place every unit of a multi-unit symbol in turn. */
+  allUnits?: boolean;
 }
 
 /** The drawing tools' state after a step; `ops` when a commit was pushed. */
@@ -177,6 +192,8 @@ export interface SchDrawResult {
   needProps?: boolean;
   defaults?: SchLabelProps & { class?: string };
   undone?: boolean;
+  /** The symbol in hand (symbol tools). */
+  symbol?: { libId: string; reference: string; unit: number };
 }
 
 export interface SchSelectionChoice {
@@ -679,6 +696,56 @@ export interface ZoneDrawState {
 }
 
 /** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
+/** The symbol libraries' search index (scripts/symlib/bundle.mjs). */
+export interface SymIndex {
+  version: string;
+  source: string;
+  license: string;
+  libs: { name: string; count: number }[];
+  /** [library, symbol, description, keywords, units, power, value, footprint] */
+  symbols: [string, string, string, string, number, boolean, string, string][];
+}
+
+/** A library symbol as the chooser shows it (core-harness/src/sch_symbols.h). */
+export interface SymbolPreview {
+  ok: boolean;
+  error?: string;
+  lib: string;
+  name: string;
+  description: string;
+  keywords: string;
+  value: string;
+  footprint: string;
+  datasheet: string;
+  units: number;
+  unitNames: string[];
+  bodyStyles: number;
+  power: boolean;
+  pins: number;
+  /** eeschema's SVG plot of the unit and body style asked for. */
+  svg: string;
+}
+
+/** An item's properties as eeschema's Properties panel lists them (core-harness/src/sch_properties.h). */
+export interface SchProperty {
+  name: string;
+  group: string;
+  type: "string" | "int" | "double" | "bool" | "enum" | "distance" | "angle";
+  value: string | number | boolean;
+  writeable: boolean;
+  choices?: { label: string; value: number }[];
+}
+
+export interface SchProperties {
+  ok: boolean;
+  error?: string;
+  kiid: string;
+  class: string;
+  description: string;
+  properties: SchProperty[];
+  fields?: { name: string; text: string; visible: boolean; mandatory: boolean }[];
+}
+
 export interface FpIndex {
   version: string;
   source: string;
@@ -927,7 +994,7 @@ export interface Requests {
   "kicadweb.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
-  "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps }, SchDrawResult];
+  "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];
   "kicadweb.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
   "kicadweb.schdraw.v1.Finish": [Record<string, never>, SchDrawResult];
   "kicadweb.schdraw.v1.UndoSegment": [Record<string, never>, SchDrawResult];
@@ -1047,6 +1114,10 @@ export interface Requests {
 
   /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */
   "kicadweb.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
+  "kicadweb.symlib.v1.Ensure": [{ url: string; lib: string }, { count: number; path: string; cached: boolean }];
+  "kicadweb.symlib.v1.Preview": [{ lib: string; name: string; unit?: number; bodyStyle?: number }, { preview: SymbolPreview }];
+  "kicadweb.schprops.v1.Get": [{ kiid: string }, SchProperties];
+  "kicadweb.schedit.v1.SetField": [{ kiid: string; field: { name: string; text?: string; visible?: boolean } }, EditResult];
   "kicadweb.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
   "kicadweb.edit.v1.AddFootprint": [
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },

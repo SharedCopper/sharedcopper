@@ -18,6 +18,8 @@
 //   APP_DIR / --app                            the built web app (app/dist)
 //   FPLIB_DIR / --fplib                        KiCad's footprint libraries, bundled (scripts/fplib/),
 //                                              served at /fplib/ (index.json, libs/<Library>.json)
+//   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
+//                                              served at /symlib/ (index.json, libs/<Library>.json)
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
@@ -58,6 +60,7 @@ const { values } = parseArgs({
     fonts: { type: "string" },
     app: { type: "string" },
     fplib: { type: "string" },
+    symlib: { type: "string" },
     port: { type: "string" },
     host: { type: "string" },
     data: { type: "string" },
@@ -75,6 +78,7 @@ const cfg = {
   fontsDir: values.fonts ?? env.FONTS_DIR,
   appDir: values.app ?? env.APP_DIR,
   fplibDir: values.fplib ?? env.FPLIB_DIR,
+  symlibDir: values.symlib ?? env.SYMLIB_DIR,
   dataDir: values.data ?? env.DATA_DIR,
   allowedHosts: (values["allowed-hosts"] ?? env.ALLOWED_HOSTS ?? "")
     .split(",")
@@ -156,7 +160,7 @@ const types: Record<string, string> = {
   ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
   ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
-  // The footprint libraries' licence (fplib/LICENSE.md): shown in the browser as text, not downloaded
+  // The libraries' licence (fplib/ and symlib/LICENSE.md): shown in the browser as text, not downloaded
   ".md": "text/plain; charset=utf-8",
 };
 
@@ -466,6 +470,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
   if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
   if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"))) return;
+  if (parts[0] === "symlib" && cfg.symlibDir && sendFile(req, res, resolve(cfg.symlibDir), parts.slice(1).join("/"))) return;
   if (parts[0] === "fonts" && coreOptions.fontsDir) {
     if (parts[1] === "manifest.json")
       return json(res, 200, readdirSync(coreOptions.fontsDir).filter((f) => /\.(ttf|otf)$/i.test(f)));

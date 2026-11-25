@@ -101,6 +101,17 @@ RUN bash scripts/fplib/fetch.sh >/tmp/fplib-dir \
  && mv "$(tail -1 /tmp/fplib-dir)" /out-fplib && rm -rf build .cache /tmp/fplib-dir \
  && node server/scripts/precompress.mjs /out-fplib
 
+# ---- symlib: KiCad's official symbol libraries (symlib.lock), the same way (scripts/symlib/)
+FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS symlib
+ENV ROOT=/src
+WORKDIR /src
+COPY symlib.lock symlib.lock
+COPY scripts/lib scripts/lib
+COPY scripts/fplib/download.mjs scripts/fplib/download.mjs
+COPY scripts/symlib scripts/symlib
+COPY server/scripts/precompress.mjs server/scripts/precompress.mjs
+RUN bash scripts/symlib/fetch.sh >/tmp/symlib-dir  && mv "$(tail -1 /tmp/symlib-dir)" /out-symlib && rm -rf build .cache /tmp/symlib-dir  && node server/scripts/precompress.mjs /out-symlib
+
 # ---- web: build the app; typecheck the app and the server (the server imports the app's types)
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS web
 WORKDIR /src
@@ -125,6 +136,7 @@ WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts
 COPY --from=fplib /out-fplib fplib
+COPY --from=symlib /out-symlib symlib
 COPY --from=web /src/app/dist web
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
@@ -146,7 +158,7 @@ ENV NODE_ENV=production \
     CORE_DIR=/app/core \
     FONTS_DIR=/app/fonts \
     APP_DIR=/app/web \
-    FPLIB_DIR=/app/fplib \
+    FPLIB_DIR=/app/fplib     SYMLIB_DIR=/app/symlib \
     SHAREDCOPPER_REVISION=${GIT_SHA} \
     SHAREDCOPPER_SOURCE=${SOURCE_URL}
 LABEL org.opencontainers.image.title="SharedCopper" \

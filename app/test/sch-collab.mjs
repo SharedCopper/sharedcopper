@@ -35,6 +35,11 @@
 //   D8  B draws a bus, End finishes it; D9 the Bus Entry tool (R before the click); D10 T text
 //   D11 a click on a free wire end starts a wire there; D12 R during a move turns the symbol
 //   D13 everything converged; D14 phone width: the Wire tool, taps, Finish from the hint line
+// Then symbols from the pinned libraries and the Properties panel (increment 4):
+//   S1  A opens eeschema's chooser (search, preview); the symbol follows the pointer, R turns it, a
+//       click places it annotated; S2 P offers power symbols only; S3 Place All Units places LM358's
+//       units one click each; S7 at phone width; S4 the Properties panel sets a symbol's value, Do not Populate, its
+//       footprint field and a new field; S5 a label's text and a global label's shape; S6 Ctrl+Z undoes
 //
 //   node sch-collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8774]
@@ -77,7 +82,7 @@ async function walk(dir) {
 
 const server = spawn(
   process.execPath,
-  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir],
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -758,6 +763,187 @@ try {
       const c = await settle();
       step({ name: "D13 everything converged byte-identically after the drawing", ok: c.converged, ...c });
     }
+
+    // ---- S1..S7 symbols from the pinned libraries (eeschema's chooser), the Properties panel
+    const chooserOpen = () => alice.page.waitForSelector("#sch-symbol-chooser[open]", { timeout: 15000 });
+    const pickSymbol = async (lib, name) => {
+      await chooserOpen();
+      await alice.page.evaluate(([l, n]) => window.kicadweb.project.chooser.pick(l, n), [lib, name]);
+      await alice.page.waitForTimeout(300);
+    };
+    const placeButton = async () => {
+      await alice.page.click("#sch-symbol-chooser button[type=submit]");
+      // The symbol is in hand once the core has it (the chooser closes first)
+      await alice.page.waitForFunction(() => window.kicadweb.project.drawing.state.placing, null, { timeout: 15000 });
+    };
+    const countIn = async (re) => count(await fileNow(), re);
+    /** The server's file once it matches (the last edit may still be on its way), within 10 s. */
+    const fileMatching = async (re) => {
+      let text = await fileNow();
+      for (const t0 = Date.now(); !re.test(text) && Date.now() - t0 < 10000; text = await fileNow()) await new Promise((res) => setTimeout(res, 150));
+      return text;
+    };
+    /** Select an item and wait for the Properties panel to show it. */
+    const inspect = async (kiid) => {
+      await alice.page.evaluate((k) => window.kicadweb.project.tools.select([k]), kiid);
+      await alice.page.waitForFunction((k) => window.kicadweb.project.inspector.shown?.kiid === k, kiid, { timeout: 10000 });
+    };
+
+    // S1 A: the chooser (search, preview), R before the click, a click places an annotated R
+    {
+      const at = { x: freeX + 40 * G, y: freeY };
+      const before = await countIn(/\(lib_id "Device:R"\)/g);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("a");
+      await chooserOpen();
+      await alice.page.fill("#sch-symbol-chooser input[type=search]", "Device:R resistor");
+      await alice.page.waitForTimeout(400);
+      const listed = await alice.page.evaluate(() => [...document.querySelectorAll("#sch-symbol-chooser [role=option] .sym-name")].slice(0, 5).map((e) => e.textContent));
+      await pickSymbol("Device", "R");
+      const preview = await alice.page.evaluate(() => {
+        const img = document.querySelector("#sch-symbol-chooser .sym-preview");
+        return { src: img?.getAttribute("src")?.slice(0, 5), w: img?.naturalWidth ?? 0 };
+      });
+      await placeButton();
+      await alice.page.waitForTimeout(400);
+      const placing = (await drawState()).placing;
+      await alice.page.keyboard.press("r");
+      await alice.page.waitForTimeout(200);
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      const text = await fileNow();
+      const ops = await lastOps();
+      // A symbol in a shared sheet file keeps each placement's reference in its instances
+      const annotated = /\(lib_id "Device:R"\)[\s\S]*?\(reference "R\d+"\)/.test(text);
+      step({
+        name: "S1 A opens the chooser; the symbol follows the pointer, R turns it, a click places it (annotated)",
+        ok: listed.includes("Device:R") && preview.src === "blob:" && preview.w > 0 && placing === true && r.converged &&
+          (await countIn(/\(lib_id "Device:R"\)/g)) === before + 1 && annotated && ops.some((o) => o.kind === "add" && o.type === "SCH_SYMBOL"),
+        listed, preview, ops, placing, annotated, ...r,
+      });
+      // The tool goes back to the chooser on the next click, as eeschema's: Esc ends it
+      await alice.page.keyboard.press("Escape");
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(200);
+    }
+
+    // S2 P: power symbols only, GND placed
+    {
+      const at = { x: freeX + 44 * G, y: freeY + 8 * G };
+      const before = await countIn(/\(lib_id "power:GND"\)/g);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("p");
+      await chooserOpen();
+      await alice.page.fill("#sch-symbol-chooser input[type=search]", "GND");
+      await alice.page.waitForTimeout(400);
+      // eeschema's P filters by the power flag (most power symbols are in the power library, not all)
+      const onlyPower = await alice.page.evaluate(() => {
+        const listed = [...window.kicadweb.project.chooser.list.querySelectorAll(".sym-name")].map((e) => e.textContent);
+        const power = new Set(window.kicadweb.project.symbols.index.symbols.filter((s) => s[5]).map((s) => `${s[0]}:${s[1]}`));
+        return listed.length > 0 && listed.every((n) => power.has(n)) && listed.includes("power:GND");
+      });
+      await pickSymbol("power", "GND");
+      await placeButton();
+      await alice.page.waitForTimeout(400);
+      await clickAt(at.x, at.y);
+      const r = await settleEdit();
+      step({ name: "S2 P offers power symbols only; GND placed", ok: onlyPower && r.converged && (await countIn(/\(lib_id "power:GND"\)/g)) === before + 1, onlyPower, ...r });
+      await alice.page.keyboard.press("Escape");
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(200);
+    }
+
+    // S3 a multi-unit symbol with Place All Units: each click places the next unit
+    {
+      const at = { x: freeX + 52 * G, y: freeY };
+      const before = await countIn(/\(lib_id "Amplifier_Operational:LM358"\)/g);
+      await hover(at.x, at.y);
+      await alice.page.click('#sch-draw [data-tool="symbol"]');
+      await alice.page.waitForTimeout(200);
+      await clickAt(at.x, at.y);
+      await pickSymbol("Amplifier_Operational", "LM358");
+      const units = await alice.page.evaluate(() => document.querySelectorAll("#sch-symbol-chooser .sym-units [role=radio]").length);
+      await alice.page.click('#sch-symbol-chooser .sym-options [role=switch]:nth-of-type(2)');
+      await placeButton();
+      await alice.page.waitForTimeout(400);
+      const seq0 = await seqNow();
+      const placedUnits = [];
+      for (let u = 0; u < units; u++) {
+        const st = await drawState();
+        placedUnits.push(st.symbol?.unit ?? null);
+        await clickAt(at.x + u * 12 * G, at.y);
+        await alice.page.waitForTimeout(300);
+      }
+      const r = await settleEdit();
+      const after = await countIn(/\(lib_id "Amplifier_Operational:LM358"\)/g);
+      const st = await drawState();
+      step({
+        name: "S3 Place All Units: each click places the next unit of LM358",
+        ok: units >= 2 && after === before + units && placedUnits.join(",") === Array.from({ length: units }, (_, i) => i + 1).join(",") && st.placing === false && r.converged && r.seq >= seq0 + units,
+        units, placedUnits, before, after, ...r,
+      });
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(200);
+    }
+
+    // S4 the Properties panel: a symbol's Value, Do not Populate, its Footprint field, a new field
+    {
+      const t = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL").find((i) => i.kiid);
+      await inspect(t.kiid);
+      const valueInput = alice.page.locator("#sch-props .props-row", { hasText: "Value" }).first().locator("input");
+      await valueInput.fill("S4_VALUE");
+      await valueInput.press("Enter");
+      let r = await settleEdit();
+      const valueSet = (await fileNow()).includes('"S4_VALUE"');
+      const dnp0 = await countIn(/\(dnp yes\)/g);
+      await alice.page.locator("#sch-props [role=switch]", { hasText: "Do not Populate" }).click();
+      r = await settleEdit();
+      const dnp = (await countIn(/\(dnp yes\)/g)) === dnp0 + 1;
+      const fp = alice.page.locator("#sch-props .props-field", { hasText: "Footprint" }).locator("input");
+      await fp.fill("Resistor_SMD:R_0603_1608Metric");
+      await fp.press("Enter");
+      r = await settleEdit();
+      const fpSet = (await fileNow()).includes('"Resistor_SMD:R_0603_1608Metric"');
+      await alice.page.fill('#sch-props input[aria-label="New field name"]', "MPN");
+      await alice.page.fill('#sch-props input[aria-label="New field value"]', "S4-MPN-1");
+      await alice.page.locator("#sch-props button", { hasText: "Add Field" }).click();
+      r = await settleEdit();
+      const added = /\(property\s+"MPN"\s+"S4-MPN-1"/.test(await fileMatching(/"S4-MPN-1"/));
+      const bobSees = (await bob.page.evaluate(() => window.kicadweb.project.save()))[shared]?.includes('"S4-MPN-1"');
+      step({ name: "S4 the Properties panel sets a symbol's value, Do not Populate, its footprint, and a new field", ok: valueSet && dnp && fpSet && added && bobSees === true && r.converged, valueSet, dnp, fpSet, added, bobSees, ...r });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // S5 a label's text and a global label's shape from the panel
+    {
+      const all = await items(alice, shared);
+      const glabel = all.find((i) => i.class === "SCH_GLOBALLABEL");
+      let shapeSet = false;
+      if (glabel) {
+        await inspect(glabel.kiid);
+        const shapes = alice.page.locator("#sch-props .props-row", { hasText: "Shape" }).first();
+        await shapes.locator("[role=radio]", { hasText: "Input" }).click();
+        await settleEdit();
+        shapeSet = /\(global_label "D4_OUT"\s*\(shape input\)/.test(await fileNow());
+      }
+      const label = all.find((i) => i.class === "SCH_LABEL");
+      await inspect(label.kiid);
+      const names = await alice.page.evaluate(() => window.kicadweb.project.inspector.shown?.properties.map((p) => p.name) ?? []);
+      const textInput = alice.page.locator("#sch-props .props-row", { hasText: /^Text/ }).first().locator("input");
+      await textInput.fill("S5_NET");
+      await textInput.press("Enter");
+      const r = await settleEdit();
+      const renamed = (await fileMatching(/\(label "S5_NET"/)).includes('(label "S5_NET"');
+      step({ name: "S5 a label's text and a global label's shape from the Properties panel", ok: shapeSet && renamed && r.converged, shapeSet, renamed, names, ...r });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // S6 Ctrl+Z undoes the panel's edit in one step
+    {
+      await alice.page.keyboard.press("Control+z");
+      const r = await settleEdit();
+      step({ name: "S6 Ctrl+Z undoes a Properties edit in one step", ok: r.converged && !(await fileNow()).includes('(label "S5_NET"'), ...r });
+    }
   }
 
   // T9 phone width
@@ -772,7 +958,8 @@ try {
     await page.waitForTimeout(500);
     await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
     await page.waitForTimeout(500);
-    const t = (await fresh(shared))[0];
+    // T8's symbol (a click at its centre takes it alone: not a pin end, where eeschema starts a wire)
+    const t = target ?? (await fresh(shared)).find((s) => sharedItems.some((i) => i.kiid === s.kiid));
     const p = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [centre(t).x, centre(t).y]);
     await page.touchscreen.tap(p.x, p.y);
     await page.waitForTimeout(600);
@@ -792,7 +979,9 @@ try {
     const s = await page.evaluate(() => window.kicadweb.project.tools.selection);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     await page.screenshot({ path: join(out, `${renderer}-phone.png`) });
-    step({ name: "T9 phone width: a tap selects", ok: s.includes(t.kiid) && !overflow, selected: s, overflow });
+    // A tap on a symbol's field selects the field; the Properties panel then shows its symbol
+    const inspected = await page.evaluate(() => window.kicadweb.project.inspector.shown?.kiid ?? null);
+    step({ name: "T9 phone width: a tap selects", ok: (s.includes(t.kiid) || (s.length === 1 && inspected === t.kiid)) && !overflow, selected: s, inspected, overflow });
     // D14 phone: the Wire tool from the toolbar, taps for the points, Finish from the hint line
     {
       const G = 1270000;
@@ -824,6 +1013,38 @@ try {
         name: "D14 phone width: the Wire tool, taps for the corners, Finish",
         ok: !!toolbar && toolbar.width <= 390 && drawing === true && r.converged && r.seq === seq0 + 1 && ops.includes("add SCH_LINE") && !overflow2,
         drawing, ops, overflow: overflow2, ...r,
+      });
+    }
+    // S7 phone: the Symbol tool from the toolbar, the chooser fits the screen, a tap places
+    {
+      const G = 1270000;
+      const all2 = await items(alice, shared);
+      const x = Math.round((Math.min(...all2.map((i) => i.bbox[0])) + 6 * G) / G) * G;
+      const y = Math.round((Math.max(...all2.map((i) => i.bbox[1] + i.bbox[3])) + 30 * G) / G) * G;
+      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
+      await page.waitForTimeout(400);
+      const seq0 = (await serverSheets()).seq;
+      await page.locator('#sch-draw [data-tool="symbol"]').tap();
+      await page.waitForTimeout(300);
+      const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+      await page.touchscreen.tap(q.x, q.y);
+      await page.waitForSelector("#sch-symbol-chooser[open]", { timeout: 15000 });
+      const box = await page.locator("#sch-symbol-chooser").boundingBox();
+      await page.evaluate(() => window.kicadweb.project.chooser.pick("Device", "C"));
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(out, `${renderer}-phone-chooser.png`) });
+      await page.locator("#sch-symbol-chooser button[type=submit]").tap();
+      await page.waitForFunction(() => window.kicadweb.project.drawing.state.placing, null, { timeout: 15000 });
+      await page.touchscreen.tap(q.x, q.y);
+      await page.waitForTimeout(400);
+      for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
+      const r = await converge([alice, bob], "S7");
+      const ops = await page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      const overflow3 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      step({
+        name: "S7 phone width: the Symbol tool, the chooser fits, a tap places the symbol",
+        ok: !!box && box.x >= 0 && box.x + box.width <= 391 && r.converged && r.seq === seq0 + 1 && ops.includes("add SCH_SYMBOL") && !overflow3,
+        box, ops, overflow: overflow3, ...r,
       });
     }
     await ctx.close();
