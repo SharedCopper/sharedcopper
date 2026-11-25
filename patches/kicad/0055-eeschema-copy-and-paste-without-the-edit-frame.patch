@@ -1,0 +1,2654 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 22:47:25 -0800
+Subject: [PATCH] eeschema: copy and paste without the edit frame
+
+A host with no schematic edit frame (a headless core whose UI runs
+elsewhere) could not copy, cut, paste or duplicate with eeschema's own
+code: SCH_EDITOR_CONTROL's doCopy() and Paste() read the frame's current
+sheet, project, settings and screen, load pasted sheets through it,
+annotate through it, ask through its dialogs and select through tool
+actions that only run with the editor's event loop.
+
+Move doCopy()'s clipboard text (the selection as KiCad's clipboard
+format, the copied sheets' screens noted) and Paste()'s work before the
+move (the clipboard parsed, new KIIDs, pasted sheets linked to their
+files, uniquely named and numbered, symbols annotated as the paste mode
+says, instances pruned, the items added to the current sheet and staged,
+then selected with the move's reference point) into SCH_PASTE_OPS
+(tools/sch_paste_ops.{h,cpp}).  What it needs from the editor (adding to
+a screen, loading or initialising a sheet file, annotating the
+selection, errors and confirmations, selecting, Paste Special's mode) is
+a SCH_PASTE_HOST the caller fills.  SCH_EDITOR_CONTROL::Paste() fills it
+from the frame, then runs the move and pushes or reverts as before.  No
+behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt               |    1 +
+ eeschema/tools/sch_editor_control.cpp | 1122 ++--------------------
+ eeschema/tools/sch_editor_control.h   |   19 -
+ eeschema/tools/sch_paste_ops.cpp      | 1233 +++++++++++++++++++++++++
+ eeschema/tools/sch_paste_ops.h        |  133 +++
+ 5 files changed, 1421 insertions(+), 1087 deletions(-)
+ create mode 100644 eeschema/tools/sch_paste_ops.cpp
+ create mode 100644 eeschema/tools/sch_paste_ops.h
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index 9aa381bdb268cbf3b74d522f9a309065709a43c6..fc720fb2be52d01dce46b370f895a6f9b4313ae1 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -587,6 +587,7 @@ set( EESCHEMA_SRCS
+     tools/sch_edit_table_tool.cpp
+     tools/sch_edit_tool.cpp
+     tools/sch_editor_control.cpp
++    tools/sch_paste_ops.cpp
+     tools/sch_editor_conditions.cpp
+     tools/sch_find_replace_tool.cpp
+     tools/sch_group_tool.cpp
+diff --git a/eeschema/tools/sch_editor_control.cpp b/eeschema/tools/sch_editor_control.cpp
+index a7b0521e82612f86ec863061c19a3931b5daa27a..22eff8c32d8f2ea6d6a4b98ebfdc144cbf125e54 100644
+--- a/eeschema/tools/sch_editor_control.cpp
++++ b/eeschema/tools/sch_editor_control.cpp
+@@ -23,6 +23,7 @@
+ #include <advanced_config.h>
+ #include <symbol_edit_frame.h>
+ #include "tools/sch_editor_control.h"
++#include "tools/sch_paste_ops.h"
+ 
+ #include <algorithm>
+ #include <unordered_set>
+@@ -114,13 +115,6 @@
+ #include <gal/gal_print.h>
+ #include <gal/cairo/cairo_print.h>
+ 
+-/**
+- * Flag to enable schematic paste debugging output.
+- *
+- * @ingroup trace_env_vars
+- */
+-static const wxChar traceSchPaste[] = wxT( "KICAD_SCH_PASTE" );
+-
+ namespace
+ {
+ constexpr int clipboardMaxBitmapSize = 4096;
+@@ -1909,48 +1903,8 @@ bool SCH_EDITOR_CONTROL::doCopy( bool aUseDuplicateClipboard )
+     if( aUseDuplicateClipboard )
+         m_duplicateIsHoverSelection = selection.IsHover();
+ 
+-    selection.SetScreen( m_frame->GetScreen() );
+-    m_supplementaryClipboard.clear();
+-
+-    for( EDA_ITEM* item : selection.GetItems() )
+-    {
+-        if( item->Type() == SCH_SHEET_T )
+-        {
+-            SCH_SHEET* sheet = (SCH_SHEET*) item;
+-            m_supplementaryClipboard[sheet->GetFileName()] = sheet->GetScreen();
+-        }
+-        else if( item->Type() == SCH_FIELD_T && selection.IsHover() )
+-        {
+-            // Most of the time the user is trying to duplicate the parent symbol
+-            // and the field text is in it
+-            selection.Add( item->GetParent() );
+-        }
+-        else if( item->Type() == SCH_MARKER_T )
+-        {
+-            // Don't let the markers be copied
+-            selection.Remove( item );
+-        }
+-        else if( item->Type() == SCH_GROUP_T )
+-        {
+-            // Groups need to have all their items selected
+-            static_cast<SCH_ITEM*>( item )->RunOnChildren(
+-                    [&]( EDA_ITEM* aChild )
+-                    {
+-                        selection.Add( aChild );
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-        }
+-    }
+-
+-    bool               result = true;
+-    STRING_FORMATTER   formatter;
+-    SCH_IO_KICAD_SEXPR plugin;
+-    SCH_SHEET_PATH     selPath = m_frame->GetCurrentSheet();
+-
+-    plugin.Format( &selection, &selPath, schematic, &formatter, true );
+-
+-    std::string prettyData = formatter.GetString();
+-    KICAD_FORMAT::Prettify( prettyData, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
++    bool        result = true;
++    std::string prettyData = SCH_PASTE_OPS::FormatSelection( selection, schematic, m_supplementaryClipboard );
+ 
+     if( !aUseDuplicateClipboard )
+     {
+@@ -2023,18 +1977,6 @@ bool SCH_EDITOR_CONTROL::doCopy( bool aUseDuplicateClipboard )
+ }
+ 
+ 
+-bool SCH_EDITOR_CONTROL::searchSupplementaryClipboard( const wxString& aSheetFilename, SCH_SCREEN** aScreen )
+-{
+-    if( m_supplementaryClipboard.count( aSheetFilename ) > 0 )
+-    {
+-        *aScreen = m_supplementaryClipboard[aSheetFilename];
+-        return true;
+-    }
+-
+-    return false;
+-}
+-
+-
+ int SCH_EDITOR_CONTROL::Duplicate( const TOOL_EVENT& aEvent )
+ {
+     doCopy( true ); // Use the local clipboard
+@@ -2094,189 +2036,11 @@ int SCH_EDITOR_CONTROL::CopyAsText( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-void SCH_EDITOR_CONTROL::updatePastedSymbol( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPastePath,
+-                                             const KIID_PATH& aClipPath, bool aForceKeepAnnotations )
+-{
+-    wxCHECK( m_frame && aSymbol, /* void */ );
+-
+-    SCH_SYMBOL_INSTANCE newInstance;
+-    bool                instanceFound = false;
+-    KIID_PATH           pasteLookupPath = aClipPath;
+-
+-    m_pastedSymbols.insert( aSymbol );
+-
+-    for( const SCH_SYMBOL_INSTANCE& tmp : aSymbol->GetInstances() )
+-    {
+-        if( ( tmp.m_Path.empty() && aClipPath.empty() ) || ( !aClipPath.empty() && tmp.m_Path.EndsWith( aClipPath ) ) )
+-        {
+-            newInstance = tmp;
+-            instanceFound = true;
+-
+-            wxLogTrace( traceSchPaste, wxS( "Pasting found symbol instance with reference %s, unit %d:\n"
+-                                            "\tClipboard path: %s\n"
+-                                            "\tSymbol UUID: %s." ),
+-                        tmp.m_Reference,
+-                        tmp.m_Unit,
+-                        aClipPath.AsString(),
+-                        aSymbol->m_Uuid.AsString() );
+-
+-            break;
+-        }
+-    }
+-
+-    // The pasted symbol look up paths include the symbol UUID.
+-    pasteLookupPath.push_back( aSymbol->m_Uuid );
+-
+-    if( !instanceFound )
+-    {
+-        wxLogTrace( traceSchPaste, wxS( "Clipboard symbol instance **not** found:\n\tClipboard path: %s\n"
+-                                        "\tSymbol UUID: %s." ),
+-                    aClipPath.AsString(),
+-                    aSymbol->m_Uuid.AsString() );
+-
+-        // Some legacy versions saved value fields escaped.  While we still do in the symbol
+-        // editor, we don't anymore in the schematic, so be sure to unescape them.
+-        SCH_FIELD* valueField = aSymbol->GetField( FIELD_T::VALUE );
+-        valueField->SetText( UnescapeString( valueField->GetText() ) );
+-
+-        // Pasted from notepad or an older instance of eeschema.  Use the values in the fields
+-        // instead.
+-        newInstance.m_Reference = aSymbol->GetField( FIELD_T::REFERENCE )->GetText();
+-        newInstance.m_Unit = aSymbol->GetUnit();
+-    }
+-
+-    newInstance.m_Path = aPastePath.Path();
+-    newInstance.m_ProjectName = m_frame->Prj().GetProjectName();
+-
+-    aSymbol->AddHierarchicalReference( newInstance );
+-
+-    if( !aForceKeepAnnotations )
+-        aSymbol->ClearAnnotation( &aPastePath, false );
+-
+-    // We might clear annotations but always leave the original unit number from the paste.
+-    aSymbol->SetUnit( newInstance.m_Unit );
+-}
+-
+-
+-SCH_SHEET_PATH SCH_EDITOR_CONTROL::updatePastedSheet( SCH_SHEET* aSheet, const SCH_SHEET_PATH& aPastePath,
+-                                                      const KIID_PATH& aClipPath, bool aForceKeepAnnotations,
+-                                                      SCH_SHEET_LIST* aPastedSheets, std::map<SCH_SHEET_PATH,
+-                                                      SCH_REFERENCE_LIST>& aPastedSymbols )
+-{
+-    wxCHECK( aSheet && aPastedSheets, aPastePath );
+-
+-    SCH_SHEET_PATH sheetPath = aPastePath;
+-    sheetPath.push_back( aSheet );
+-
+-    aPastedSheets->push_back( sheetPath );
+-
+-    if( aSheet->GetScreen() == nullptr )
+-        return sheetPath; // We can only really set the page number but not load any items
+-
+-    bool isSharedPath = sheetPath.IsSharedPath();
+-
+-    for( SCH_ITEM* item : aSheet->GetScreen()->Items() )
+-    {
+-        if( item->IsConnectable() )
+-            item->SetConnectivityDirty();
+-
+-        if( item->Type() == SCH_SYMBOL_T )
+-        {
+-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+-
+-            wxCHECK2( symbol, continue );
+-
+-            // Only do this once if the symbol is shared across multiple sheets.
+-            if( !m_pastedSymbols.count( symbol ) )
+-            {
+-                if( !isSharedPath )
+-                    const_cast<KIID&>( symbol->m_Uuid ) = KIID();
+-
+-                for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
+-                {
+-                    // Only update the UUID if the symbol is not in a shared sheet.
+-                    if( !isSharedPath )
+-                        const_cast<KIID&>( pin->m_Uuid ) = KIID();
+-
+-                    pin->SetConnectivityDirty();
+-                }
+-            }
+-
+-            updatePastedSymbol( symbol, sheetPath, aClipPath, aForceKeepAnnotations );
+-        }
+-        else if( item->Type() == SCH_SHEET_T )
+-        {
+-            SCH_SHEET* subsheet = static_cast<SCH_SHEET*>( item );
+-
+-            wxCHECK2( subsheet, continue );
+-
+-            // Make sure pins get a new UUID and set the dirty connectivity flag.
+-            if( !aPastedSheets->ContainsSheet( subsheet ) )
+-            {
+-                if( !isSharedPath )
+-                    const_cast<KIID&>( subsheet->m_Uuid ) = KIID();
+-
+-                for( SCH_SHEET_PIN* pin : subsheet->GetPins() )
+-                {
+-                    if( !isSharedPath )
+-                        const_cast<KIID&>( pin->m_Uuid ) = KIID();
+-
+-                    pin->SetConnectivityDirty();
+-                }
+-            }
+-
+-            KIID_PATH newClipPath = aClipPath;
+-            newClipPath.push_back( subsheet->m_Uuid );
+-
+-            updatePastedSheet( subsheet, sheetPath, newClipPath, aForceKeepAnnotations, aPastedSheets, aPastedSymbols );
+-        }
+-    }
+-
+-    sheetPath.GetSymbols( aPastedSymbols[aPastePath], SYMBOL_FILTER_ALL );
+-
+-    return sheetPath;
+-}
+-
+-
+-void SCH_EDITOR_CONTROL::prunePastedSymbolInstances()
+-{
+-    wxCHECK( m_frame, /* void */ );
+-
+-    for( SCH_SYMBOL* symbol : m_pastedSymbols )
+-    {
+-        wxCHECK2( symbol, continue );
+-
+-        PrunePastedSymbolInstances( symbol, m_frame->Schematic() );
+-    }
+-}
+-
+-
+ const LIB_SYMBOL* SCH_EDITOR_CONTROL::ChoosePasteLibSymbol( const SCH_SCREEN* aClipboardScreen,
+                                                             const SCH_SCREEN* aDestScreen,
+                                                             const wxString&   aLibSymbolName )
+ {
+-    // The clipboard's cached library symbol is a matched pair with the pasted instance, so it
+-    // must win over the destination's same-named cache. Pasting from the destination cache would
+-    // silently remap the instance to a different definition and drop in-place edits such as
+-    // renumbered pins (issue 21401) or a changed power type (issue 22162). Fall back to the
+-    // destination cache only when the clipboard carries no copy.
+-    if( aClipboardScreen )
+-    {
+-        auto clipIt = aClipboardScreen->GetLibSymbols().find( aLibSymbolName );
+-
+-        if( clipIt != aClipboardScreen->GetLibSymbols().end() )
+-            return clipIt->second;
+-    }
+-
+-    if( aDestScreen )
+-    {
+-        auto destIt = aDestScreen->GetLibSymbols().find( aLibSymbolName );
+-
+-        if( destIt != aDestScreen->GetLibSymbols().end() )
+-            return destIt->second;
+-    }
+-
+-    return nullptr;
++    return SCH_PASTE_OPS::ChoosePasteLibSymbol( aClipboardScreen, aDestScreen, aLibSymbolName );
+ }
+ 
+ 
+@@ -2290,11 +2054,8 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
+-    std::string         content;
+-    VECTOR2I            eventPos;
+-
+-    SCH_SHEET tempSheet;
++    std::string content;
++    VECTOR2I    eventPos;
+ 
+     // Priority for paste:
+     // 1. application/kicad format (handled by GetClipboardUTF8 which checks this first)
+@@ -2324,839 +2085,64 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
+     if( aEvent.IsAction( &ACTIONS::duplicate ) )
+         eventPos = getViewControls()->GetCursorPosition( false );
+ 
+-    STRING_LINE_READER reader( content, "Clipboard" );
+-    SCH_IO_KICAD_SEXPR plugin;
+-
+-    // Screen object on heap is owned by the sheet.
+-    SCH_SCREEN* tempScreen = new SCH_SCREEN( &m_frame->Schematic() );
+-    tempSheet.SetScreen( tempScreen );
+-
+-    try
+-    {
+-        plugin.LoadContent( reader, &tempSheet );
+-    }
+-    catch( IO_ERROR& )
+-    {
+-        // If it wasn't schematic content, paste as a text object
+-        {
+-            if( content.size() > static_cast<size_t>( ADVANCED_CFG::GetCfg().m_MaxPastedTextLength ) )
+-            {
+-                int result = IsOK( m_frame, _( "Pasting a long text text string may be very slow.  "
+-                                               "Do you want to continue?" ) );
+-                if( !result )
+-                    return 0;
+-            }
+-
+-            SCH_TEXT* text_item = new SCH_TEXT( VECTOR2I( 0, 0 ), content );
+-            tempScreen->Append( text_item );
+-        }
+-    }
+-
+-    SELECTION& currentSelection = selTool->GetSelection();
+-
+-    bool hasTableCells = false;
+-
+-    for( EDA_ITEM* item : currentSelection )
+-    {
+-        if( item->Type() == SCH_TABLECELL_T )
+-        {
+-            hasTableCells = true;
+-            break;
+-        }
+-    }
+-
+-    if( hasTableCells )
+-    {
+-        SCH_TABLE* clipboardTable = nullptr;
+-
+-        for( SCH_ITEM* item : tempScreen->Items() )
+-        {
+-            if( item->Type() == SCH_TABLE_T )
++    SCH_PASTE_HOST host;
++    host.annotateAutomatic = m_frame->eeconfig()->m_AnnotatePanel.automatic;
++    host.addToScreen = [this]( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
++                       {
++                           m_frame->AddToScreen( aItem, aScreen );
++                       };
++    host.loadSheetFromFile = [this]( SCH_SHEET* aSheet, SCH_SHEET_PATH* aParent, const wxString& aFileName )
++                             {
++                                 return m_frame->LoadSheetFromFile( aSheet, aParent, aFileName );
++                             };
++    host.initSheet = [this]( SCH_SHEET* aSheet, const wxString& aFileName )
++                     {
++                         m_frame->InitSheet( aSheet, aFileName );
++                     };
++    host.annotateSelection =
++            [this]( SCH_COMMIT* aCommit )
+             {
+-                clipboardTable = static_cast<SCH_TABLE*>( item );
+-                break;
+-            }
+-        }
+-
+-        if( clipboardTable )
+-        {
+-            SCH_EDIT_TABLE_TOOL* tableEditTool = m_toolMgr->GetTool<SCH_EDIT_TABLE_TOOL>();
++                SCHEMATIC_SETTINGS& schematicSettings = m_frame->Schematic().Settings();
+ 
+-            if( tableEditTool )
+-            {
+-                wxString errorMsg;
+-
+-                if( !tableEditTool->validatePasteIntoSelection( currentSelection, errorMsg ) )
+-                {
+-                    DisplayError( m_frame, errorMsg );
+-                    return 0;
+-                }
+-
+-                SCH_COMMIT commit( m_toolMgr );
+-
+-                if( tableEditTool->pasteCellsIntoSelection( currentSelection, clipboardTable, commit ) )
+-                {
+-                    commit.Push( _( "Paste Cells" ) );
+-                    return 0;
+-                }
+-                else
+-                {
+-                    DisplayError( m_frame, _( "Failed to paste cells" ) );
+-                    return 0;
+-                }
+-            }
+-        }
+-    }
+-
+-    m_pastedSymbols.clear();
+-
+-    tempScreen->MigrateSimModels();
+-
+-    bool                annotateAutomatic = m_frame->eeconfig()->m_AnnotatePanel.automatic;
+-    SCHEMATIC_SETTINGS& schematicSettings = m_frame->Schematic().Settings();
+-    int                 annotateStartNum = schematicSettings.m_AnnotateStartNum;
+-
+-    PASTE_MODE pasteMode = annotateAutomatic ? PASTE_MODE::UNIQUE_ANNOTATIONS : PASTE_MODE::REMOVE_ANNOTATIONS;
+-    bool       forceRemoveAnnotations = false;
+-
+-    if( aEvent.IsAction( &ACTIONS::pasteSpecial ) )
+-    {
+-        PASTE_MODE           defaultPasteMode = pasteMode;
+-        DIALOG_PASTE_SPECIAL dlg( m_frame, &pasteMode );
+-
+-        if( dlg.ShowModal() == wxID_CANCEL )
+-            return 0;
+-
+-        // We have to distinguish if removing was explicit
+-        forceRemoveAnnotations = pasteMode == PASTE_MODE::REMOVE_ANNOTATIONS && pasteMode != defaultPasteMode;
+-    }
+-
+-    bool forceKeepAnnotations = pasteMode != PASTE_MODE::REMOVE_ANNOTATIONS;
+-
+-    // SCH_SEXP_PLUGIN added the items to the paste screen, but not to the view or anything
+-    // else.  Pull them back out to start with.
+-    SCH_COMMIT             commit( m_toolMgr );
+-    EDA_ITEMS              loadedItems;
+-    std::vector<SCH_ITEM*> sortedLoadedItems;
+-    bool                   sheetsPasted = false;
+-    SCH_SHEET_LIST         hierarchy = m_frame->Schematic().Hierarchy();
+-    SCH_SHEET_PATH&        pasteRoot = m_frame->GetCurrentSheet();
+-    wxFileName             destFn = pasteRoot.Last()->GetFileName();
+-
+-    if( destFn.IsRelative() )
+-        destFn.MakeAbsolute( m_frame->Prj().GetProjectPath() );
+-
+-    // List of paths in the hierarchy that refer to the destination sheet of the paste
+-    SCH_SHEET_LIST sheetPathsForScreen = hierarchy.FindAllSheetsForScreen( pasteRoot.LastScreen() );
+-    sheetPathsForScreen.SortByPageNumbers();
+-
+-    // Build a list of screens from the current design (to avoid loading sheets that already exist)
+-    std::map<wxString, SCH_SCREEN*> loadedScreens;
+-
+-    for( const SCH_SHEET_PATH& item : hierarchy )
+-    {
+-        if( item.LastScreen() )
+-            loadedScreens[item.Last()->GetFileName()] = item.LastScreen();
+-    }
+-
+-    // Get set of sheet names in the current schematic to prevent duplicate sheet names on paste.
+-    std::set<wxString> existingSheetNames = pasteRoot.LastScreen()->GetSheetNames();
+-    std::set<wxString> existingSuffixes;
+-    std::set<wxString> composedSuffixes;
+-
+-    for( const SCH_SHEET_PATH& path : hierarchy )
+-    {
+-        const SCH_SHEET* sheet = path.Last();
+-
+-        composedSuffixes.insert( m_frame->Schematic().GetRefSuffix( path ) );
+-
+-        if( const SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX ) )
+-        {
+-            SCH_SHEET_PATH parentPath = path;
+-            parentPath.pop_back();
+-
+-            existingSuffixes.insert( suffixField->GetText() );
+-            existingSuffixes.insert( sheet->GetRefSuffix( parentPath ) );
+-        }
+-    }
+-
+-    // Build symbol list for reannotation of duplicates
+-    SCH_REFERENCE_LIST existingRefs;
+-    hierarchy.GetSymbols( existingRefs, SYMBOL_FILTER_ALL );
+-    existingRefs.SortByReferenceOnly();
+-
+-    std::set<wxString> existingRefsSet;
+-
+-    for( const SCH_REFERENCE& ref : existingRefs )
+-        existingRefsSet.insert( ref.GetRef() );
+-
+-    // Build UUID map for fetching last-resolved-properties
+-    std::unordered_map<KIID, EDA_ITEM*> itemMap;
+-    hierarchy.FillItemMap( itemMap );
+-
+-    // Keep track of pasted sheets and symbols for the different paths to the hierarchy.
+-    std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST> pastedSymbols;
+-    std::map<SCH_SHEET_PATH, SCH_SHEET_LIST>     pastedSheets;
+-
+-    for( SCH_ITEM* item : tempScreen->Items() )
+-    {
+-        if( item->Type() == SCH_SHEET_T )
+-            sortedLoadedItems.push_back( item );
+-        else
+-            loadedItems.push_back( item );
+-    }
+-
+-    sort( sortedLoadedItems.begin(), sortedLoadedItems.end(),
+-          []( SCH_ITEM* firstItem, SCH_ITEM* secondItem )
+-          {
+-              SCH_SHEET* firstSheet = static_cast<SCH_SHEET*>( firstItem );
+-              SCH_SHEET* secondSheet = static_cast<SCH_SHEET*>( secondItem );
+-              return StrNumCmp( firstSheet->GetName(), secondSheet->GetName(), CMP_T::CASE_SENSITIVE ) < 0;
+-          } );
+-
+-
+-    for( SCH_ITEM* item : sortedLoadedItems )
+-    {
+-        loadedItems.push_back( item );
+-
+-        if( item->Type() == SCH_SHEET_T )
+-        {
+-            SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item );
+-            wxFileName srcFn = sheet->GetFileName();
+-
+-            if( srcFn.IsRelative() )
+-                srcFn.MakeAbsolute( m_frame->Prj().GetProjectPath() );
+-
+-            SCH_SHEET_LIST sheetHierarchy( sheet );
+-
+-            if( hierarchy.TestForRecursion( sheetHierarchy, destFn.GetFullPath( wxPATH_UNIX ) ) )
+-            {
+-                auto msg = wxString::Format( _( "The pasted sheet '%s'\n"
+-                                                "was dropped because the destination already has "
+-                                                "the sheet or one of its subsheets as a parent." ),
+-                                             sheet->GetFileName() );
+-                DisplayError( m_frame, msg );
+-                loadedItems.pop_back();
+-            }
+-        }
+-    }
+-
+-    // Remove the references from our temporary screen to prevent freeing on the DTOR
+-    tempScreen->Clear( false );
+-
+-    for( EDA_ITEM* item : loadedItems )
+-    {
+-        KIID_PATH clipPath( wxT( "/" ) ); // clipboard is at root
+-
+-        SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
+-
+-        wxCHECK2( schItem, continue );
+-
+-        if( schItem->IsConnectable() )
+-            schItem->SetConnectivityDirty();
+-
+-        // Clear lock state on paste to match PCB editor behavior
+-        schItem->SetLocked( false );
+-
+-        if( item->Type() == SCH_SYMBOL_T )
+-        {
+-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+-
+-            SCH_SCREEN* currentScreen = m_frame->GetScreen();
+-
+-            wxCHECK2( currentScreen, continue );
+-
+-            const LIB_SYMBOL* source = ChoosePasteLibSymbol( tempScreen, currentScreen,
+-                                                             symbol->GetSchSymbolLibraryName() );
+-
+-            if( source )
+-                symbol->SetLibSymbol( new LIB_SYMBOL( *source ) );
+-
+-            for( const LIB_ID& alternate : symbol->GetVariantSymbolOverrides() )
+-            {
+-                wxString key = alternate.Format().wx_str();
+-                auto     it = tempScreen->GetLibSymbols().find( key );
+-
+-                if( it != tempScreen->GetLibSymbols().end() && it->second
+-                    && !currentScreen->GetLibSymbols().contains( key ) )
+-                    currentScreen->AddLibSymbol( key, it->second->Flatten() );
+-            }
+-
+-            // If the symbol is already in the schematic we have to always keep the annotations. The exception
+-            // is if the user has chosen to remove them.
+-            for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
+-            {
+-                if( !existingRefsSet.contains( instance.m_Reference ) )
+-                {
+-                    forceKeepAnnotations = !forceRemoveAnnotations;
+-                    break;
+-                }
+-            }
+-
+-            for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+-                updatePastedSymbol( symbol, sheetPath, clipPath, forceKeepAnnotations );
+-
+-            // Most modes will need new KIIDs for the symbol and its pins.  However, if we are pasting
+-            // unique annotations, we need to check if the symbol is not already in the hierarchy.  If we
+-            // don't already have a copy of the symbol, we just keep the existing KIID data as it is likely
+-            // the same symbol being moved around the schematic.
+-            bool needsNewKiid = ( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS );
+-
+-            for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
+-            {
+-                if( existingRefsSet.contains( instance.m_Reference ) )
+-                {
+-                    needsNewKiid = true;
+-                    break;
+-                }
+-            }
+-
+-            if( needsNewKiid )
+-            {
+-                // Assign a new KIID
+-                const_cast<KIID&>( item->m_Uuid ) = KIID();
+-
+-                // Make sure pins get a new UUID
+-                for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
+-                {
+-                    const_cast<KIID&>( pin->m_Uuid ) = KIID();
+-                    pin->SetConnectivityDirty();
+-                }
+-
+-                for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+-                {
+-                    // Ignore symbols from a non-existant library.
+-                    if( source )
+-                    {
+-                        SCH_REFERENCE schReference( symbol, sheetPath );
+-                        schReference.SetSheetNumber( sheetPath.GetPageNumberAsInt() );
+-                        pastedSymbols[sheetPath].AddItem( schReference );
+-                    }
+-                }
+-            }
+-        }
+-        else if( item->Type() == SCH_SHEET_T )
+-        {
+-            SCH_SHEET* sheet = (SCH_SHEET*) item;
+-            SCH_FIELD* nameField = sheet->GetField( FIELD_T::SHEET_NAME );
+-            wxString   baseName = nameField->GetText();
+-            wxString   candidateName = baseName;
+-            wxString   number;
+-
+-            while( !baseName.IsEmpty() && wxIsdigit( baseName.Last() ) )
+-            {
+-                number = baseName.Last() + number;
+-                baseName.RemoveLast();
+-            }
+-
+-            // Update hierarchy to include any other sheets we already added, avoiding
+-            // duplicate sheet names
+-            hierarchy = m_frame->Schematic().Hierarchy();
+-
+-            int uniquifier = std::max( 0, wxAtoi( number ) ) + 1;
+-
+-            while( existingSheetNames.count( candidateName ) )
+-                candidateName = wxString::Format( wxT( "%s%d" ), baseName, uniquifier++ );
+-
+-            nameField->SetText( candidateName );
+-            existingSheetNames.emplace( candidateName );
+-
+-            wxFileName  fn = sheet->GetFileName();
+-            SCH_SCREEN* existingScreen = nullptr;
+-
+-            sheet->SetParent( pasteRoot.Last() );
+-            sheet->SetScreen( nullptr );
+-
+-            if( !fn.IsAbsolute() )
+-            {
+-                wxFileName currentSheetFileName = pasteRoot.LastScreen()->GetFileName();
+-                fn.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS, currentSheetFileName.GetPath() );
+-            }
+-
+-            // Try to find the screen for the pasted sheet by several means
+-            if( !m_frame->Schematic().Root().SearchHierarchy( fn.GetFullPath( wxPATH_UNIX ), &existingScreen ) )
+-            {
+-                if( loadedScreens.count( sheet->GetFileName() ) > 0 )
+-                    existingScreen = loadedScreens.at( sheet->GetFileName() );
+-                else
+-                    searchSupplementaryClipboard( sheet->GetFileName(), &existingScreen );
+-            }
+-
+-            if( existingScreen )
+-            {
+-                sheet->SetScreen( existingScreen );
+-            }
+-            else
+-            {
+-                if( !m_frame->LoadSheetFromFile( sheet, &pasteRoot, fn.GetFullPath() ) )
+-                    m_frame->InitSheet( sheet, sheet->GetFileName() );
+-            }
+-
+-            sheetsPasted = true;
+-
+-            // The non-const GetField would add a suffix field to every pasted sheet
+-            if( std::as_const( *sheet ).GetField( FIELD_T::SHEET_REF_SUFFIX ) )
+-            {
+-                SCH_FIELD*     suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
+-                wxString       pastedSuffix = suffixField->GetText();
+-                SCH_SHEET_LIST subtree( sheet );
+-
+-                // Suffixes concatenate, so the sheet or any child below it can compose to one in use
+-                auto composedBelowPaste =
+-                        [&]()
+-                        {
+-                            std::vector<wxString> composed;
+-
+-                            for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
+-                            {
+-                                for( const SCH_SHEET_PATH& subPath : subtree )
+-                                {
+-                                    SCH_SHEET_PATH fullPath = parentPath;
+-
+-                                    for( size_t ii = 0; ii < subPath.size(); ++ii )
+-                                        fullPath.push_back( subPath.at( ii ) );
+-
+-                                    composed.push_back( fullPath.ComposeRefSuffix() );
+-                                }
+-                            }
+-
+-                            return composed;
+-                        };
+-
+-                auto resolvesTaken =
+-                        [&]( const wxString& aCandidate )
++                m_frame->AnnotateSymbols( aCommit, ANNOTATE_SELECTION,
++                                          static_cast<ANNOTATE_ORDER_T>( schematicSettings.m_AnnotateSortOrder ),
++                                          static_cast<ANNOTATE_ALGO_T>( schematicSettings.m_AnnotateMethod ), true,
++                                          schematicSettings.m_AnnotateStartNum, false, false, false,
++                                          NULL_REPORTER::GetInstance() );
++            };
++    host.displayError = [this]( const wxString& aMessage )
+                         {
+-                            suffixField->SetText( aCandidate );
+-
+-                            for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
+-                            {
+-                                if( existingSuffixes.contains( sheet->GetRefSuffix( parentPath ) ) )
+-                                    return true;
+-                            }
+-
+-                            for( const wxString& composed : composedBelowPaste() )
+-                            {
+-                                if( composedSuffixes.contains( composed ) )
+-                                    return true;
+-                            }
+-
+-                            return false;
++                            DisplayError( m_frame, aMessage );
+                         };
++    host.confirm = [this]( const wxString& aMessage )
++                   {
++                       return IsOK( m_frame, aMessage );
++                   };
++    host.clearSelection = [this]()
++                          {
++                              m_toolMgr->RunAction( ACTIONS::selectionClear );
++                          };
++    host.selectItems = [this]( EDA_ITEMS* aItems )
++                       {
++                           m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, aItems );
++                       };
+ 
+-                if( m_frame->Schematic().Settings().m_IncrementPastedSuffix )
+-                    pastedSuffix = SCH_SHEET::NextRefSuffix( pastedSuffix, existingSuffixes, resolvesTaken );
+-
+-                suffixField->SetText( pastedSuffix );
+-                existingSuffixes.insert( pastedSuffix );
+-
+-                for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
+-                    existingSuffixes.insert( sheet->GetRefSuffix( parentPath ) );
+-
+-                for( const wxString& composed : composedBelowPaste() )
+-                    composedSuffixes.insert( composed );
+-            }
+-
+-            // Push it to the clipboard path while it still has its old KIID
+-            clipPath.push_back( sheet->m_Uuid );
+-
+-            // Assign a new KIID to the pasted sheet
+-            const_cast<KIID&>( sheet->m_Uuid ) = KIID();
+-
+-            // Make sure pins get a new UUID
+-            for( SCH_SHEET_PIN* pin : sheet->GetPins() )
+-            {
+-                const_cast<KIID&>( pin->m_Uuid ) = KIID();
+-                pin->SetConnectivityDirty();
+-            }
+-
+-            // Once we have our new KIID we can update all pasted instances. This will either
+-            // reset the annotations or copy "kept" annotations from the supplementary clipboard.
+-            for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+-            {
+-                SCH_SHEET_PATH subPath = updatePastedSheet( sheet, sheetPath, clipPath,
+-                                                            ( forceKeepAnnotations && annotateAutomatic ),
+-                                                            &pastedSheets[sheetPath], pastedSymbols );
+-            }
+-        }
+-        else
+-        {
+-            SCH_ITEM* srcItem = dynamic_cast<SCH_ITEM*>( itemMap[item->m_Uuid] );
+-            SCH_ITEM* destItem = dynamic_cast<SCH_ITEM*>( item );
+-
+-            // Everything gets a new KIID
+-            const_cast<KIID&>( item->m_Uuid ) = KIID();
+-
+-            if( srcItem && destItem )
+-            {
+-                destItem->SetConnectivityDirty( true );
+-                destItem->SetLastResolvedState( srcItem );
+-            }
+-
+-            // Pasted named groups need a unique name, the multichannel tool matches groups by name.
+-            if( item->Type() == SCH_GROUP_T )
+-            {
+-                SCH_GROUP* group = static_cast<SCH_GROUP*>( item );
+-
+-                if( !group->GetName().IsEmpty() )
+-                    group->SetName( UniqueGroupName( m_frame->GetScreen(), group->GetName() ) );
+-            }
+-        }
+-
+-        // Lines need both ends selected for a move after paste so the whole line moves.
+-        if( item->Type() == SCH_LINE_T )
+-            item->SetFlags( STARTPOINT | ENDPOINT );
+-
+-        item->SetFlags( IS_NEW | IS_PASTED | IS_MOVING );
+-
+-        if( !m_frame->GetScreen()->CheckIfOnDrawList( (SCH_ITEM*) item ) )  // don't want a loop!
+-            m_frame->AddToScreen( item, m_frame->GetScreen() );
+-
+-        commit.Added( (SCH_ITEM*) item, m_frame->GetScreen() );
+-
+-        // Start out hidden so the pasted items aren't "ghosted" in their original location
+-        // before being moved to the current location.
+-        getView()->Hide( item, true );
+-    }
+-
+-    if( sheetsPasted )
+-    {
+-        // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
+-        m_frame->Schematic().RefreshHierarchy();
+-
+-        // Update sheet instance page and virtual page numbers to ensure annotation works correctly.
+-        for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+-        {
+-            for( SCH_SHEET_PATH& pastedSheet : pastedSheets[sheetPath] )
+-            {
+-                // Find next free string page number for the sheet instance.
+-                int      page = 1;
+-                wxString pageNum = wxString::Format( "%d", page );
+-
+-                while( hierarchy.PageNumberExists( pageNum ) )
+-                    pageNum = wxString::Format( "%d", ++page );
+-
+-                int virtualPageNumber = page;
+-
+-                // The virtual page and sheet instance page numbers do not necessarily track. Increment by one
+-                // to ensure the annotation sheet paths all have unique virtual page numbers.
+-                if( page == hierarchy.GetLastVirtualPageNumber() )
+-                    virtualPageNumber = hierarchy.GetLastVirtualPageNumber() + 1;
+-
+-                pastedSheet.SetVirtualPageNumber( virtualPageNumber );
+-
+-                SCH_SHEET_INSTANCE sheetInstance;
+-
+-                sheetInstance.m_Path = pastedSheet.Path();
+-
+-                // Don't include the actual sheet in the instance path.
+-                sheetInstance.m_Path.pop_back();
+-                sheetInstance.m_PageNumber = pageNum;
+-                sheetInstance.m_ProjectName = m_frame->Prj().GetProjectName();
+-
+-                SCH_SHEET* sheet = pastedSheet.Last();
+-
+-                wxCHECK2( sheet, continue );
+-
+-                sheet->AddInstance( sheetInstance );
+-                hierarchy.push_back( pastedSheet );
+-
+-                // Remove all pasted sheet instance data that is not part of the current project.
+-                std::vector<KIID_PATH> instancesToRemove;
+-
+-                for( const SCH_SHEET_INSTANCE& instance : sheet->GetInstances() )
+-                {
+-                    if( !hierarchy.HasPath( instance.m_Path ) )
+-                        instancesToRemove.push_back( instance.m_Path );
+-                }
+-
+-                for( const KIID_PATH& instancePath : instancesToRemove )
+-                    sheet->RemoveInstance( instancePath );
+-
+-                // The sheet paths for the annotation code where copied in updatePastedSheets() when the virtual
+-                // page number was still 1.  Set the virtual page number in the copied sheet paths.
+-                for( auto&[path, refs] : pastedSymbols )
+-                {
+-                    for( SCH_REFERENCE& ref : refs )
+-                    {
+-                        if( ref.GetSheetPath() == pastedSheet )
+-                        {
+-                            ref.GetSheetPath().SetVirtualPageNumber( virtualPageNumber );
+-                            ref.SetSheetNumber( virtualPageNumber );
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-
+-        m_frame->SetSheetNumberAndCount();
+-
+-        // Get a version with correct sheet numbers since we've pasted sheets,
+-        // we'll need this when annotating next
+-        hierarchy = m_frame->Schematic().Hierarchy();
+-    }
+-
+-    std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST> annotatedSymbols;
+-
+-    // Update the list of symbol instances that satisfy the annotation criteria.
+-    for( const SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
+-    {
+-        for( size_t i = 0; i < pastedSymbols[sheetPath].GetCount(); i++ )
+-        {
+-            if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[sheetPath][i].AlwaysAnnotate() )
+-                annotatedSymbols[sheetPath].AddItem( pastedSymbols[sheetPath][i] );
+-        }
+-
+-        for( const SCH_SHEET_PATH& pastedSheetPath : pastedSheets[sheetPath] )
+-        {
+-            for( size_t i = 0; i < pastedSymbols[pastedSheetPath].GetCount(); i++ )
+-            {
+-                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[pastedSheetPath][i].AlwaysAnnotate() )
+-                    annotatedSymbols[pastedSheetPath].AddItem( pastedSymbols[pastedSheetPath][i] );
+-            }
+-        }
+-    }
+-
+-    if( !annotatedSymbols.empty() )
+-    {
+-        ANNOTATE_ORDER_T annotateOrder = static_cast<ANNOTATE_ORDER_T>( schematicSettings.m_AnnotateSortOrder );
+-        ANNOTATE_ALGO_T  annotateAlgo  = static_cast<ANNOTATE_ALGO_T>( schematicSettings.m_AnnotateMethod );
+-
+-        for( SCH_SHEET_PATH& path : sheetPathsForScreen )
+-        {
+-            annotatedSymbols[path].SortByReferenceOnly();
+-            annotatedSymbols[path].SetRefDesTracker( schematicSettings.m_refDesTracker );
+-
+-            if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS )
+-            {
+-                annotatedSymbols[path].ReannotateDuplicates( existingRefs, annotateAlgo );
+-            }
+-            else
+-            {
+-                annotatedSymbols[path].ReannotateByOptions( annotateOrder, annotateAlgo, annotateStartNum,
+-                                                            existingRefs, false, &hierarchy );
+-            }
+-
+-            annotatedSymbols[path].UpdateAnnotation();
+-
+-            // Update existing refs for next iteration
+-            for( size_t i = 0; i < annotatedSymbols[path].GetCount(); i++ )
+-                existingRefs.AddItem( annotatedSymbols[path][i] );
+-
+-            for( const SCH_SHEET_PATH& pastedSheetPath : pastedSheets[path] )
+-            {
+-                annotatedSymbols[pastedSheetPath].SortByReferenceOnly();
+-                annotatedSymbols[pastedSheetPath].SetRefDesTracker( schematicSettings.m_refDesTracker );
+-
+-                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS )
+-                {
+-                    annotatedSymbols[pastedSheetPath].ReannotateDuplicates( existingRefs, annotateAlgo );
+-                }
+-                else
+-                {
+-                    annotatedSymbols[pastedSheetPath].ReannotateByOptions( annotateOrder, annotateAlgo,
+-                                                                           annotateStartNum, existingRefs,
+-                                                                           false, &hierarchy );
+-                }
+-
+-                annotatedSymbols[pastedSheetPath].UpdateAnnotation();
+-
+-                // Update existing refs for next iteration
+-                for( size_t i = 0; i < annotatedSymbols[pastedSheetPath].GetCount(); i++ )
+-                    existingRefs.AddItem( annotatedSymbols[pastedSheetPath][i] );
+-            }
+-        }
+-    }
+-
+-    m_frame->GetCurrentSheet().UpdateAllScreenReferences();
+-
+-    // The copy operation creates instance paths that are not valid for the current project or
+-    // saved as part of another project.  Prune them now so they do not accumulate in the saved
+-    // schematic file.
+-    prunePastedSymbolInstances();
+-
+-    SCH_SHEET_LIST sheets = m_frame->Schematic().Hierarchy();
+-    SCH_SCREENS    allScreens( m_frame->Schematic().Root() );
+-
+-    allScreens.PruneOrphanedSymbolInstances( m_frame->Prj().GetProjectName(), sheets );
+-    allScreens.PruneOrphanedSheetInstances( m_frame->Prj().GetProjectName(), sheets );
+-
+-    // Unique paste needs the full annotator to share reused-sheet bases while keeping composed refs whole.
+-    // Keep-existing paste must retain its references even when they duplicate existing symbols.
+-    // Annotation resets the tools, so run it before the move setup.
+-    if( schematicSettings.m_AnnotateReusedSheetSuffixes && pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS
+-        && !loadedItems.empty() )
+-    {
+-        SCH_GROUP* enteredGroup = selTool->GetEnteredGroup();
+-
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
+-        m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &loadedItems );
+-        m_frame->AnnotateSymbols( &commit, ANNOTATE_SELECTION,
+-                                  static_cast<ANNOTATE_ORDER_T>( schematicSettings.m_AnnotateSortOrder ),
+-                                  static_cast<ANNOTATE_ALGO_T>( schematicSettings.m_AnnotateMethod ), true,
+-                                  schematicSettings.m_AnnotateStartNum, false, false, false,
+-                                  NULL_REPORTER::GetInstance() );
+-
+-        // The reset also leaves the entered group, which the pasted items must join
+-        if( enteredGroup && !selTool->GetEnteredGroup() )
+-        {
+-            selTool->ClearSelection();
+-            selTool->AddItemToSel( enteredGroup );
+-            selTool->EnterGroup();
+-        }
+-    }
+-
+-    // Now clear the previous selection, select the pasted items, and fire up the "move" tool.
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
+-
+-    // If the item has a parent group, it will be part of the loadedItems, and will handle
+-    // the move action. Iterate backwards to avoid invalidating the iterator.
+-    for( int i = loadedItems.size() - 1; i >= 0; i-- )
++    if( aEvent.IsAction( &ACTIONS::pasteSpecial ) )
+     {
+-        EDA_ITEM* item = loadedItems[i];
+-
+-        if( item->GetParentGroup() )
+-        {
+-            loadedItems.erase( loadedItems.begin() + i );
+-            // These were hidden before because they would be added to the move preview,
+-            // but now they need to be shown as a preview so they appear to move when
+-            // the group moves.
+-            getView()->SetVisible( item );
+-            getView()->AddToPreview( item, false );
+-        }
++        host.pasteSpecial = [this]( PASTE_MODE& aMode )
++                            {
++                                DIALOG_PASTE_SPECIAL dlg( m_frame, &aMode );
++                                return dlg.ShowModal() != wxID_CANCEL;
++                            };
+     }
+ 
+-    m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &loadedItems );
++    SCH_PASTE_OPS paste( m_toolMgr, m_frame->Schematic(), std::move( host ) );
++    SCH_COMMIT    commit( m_toolMgr );
++    bool          sheetsPasted = false;
+ 
+-    SCH_SELECTION& selection = selTool->GetSelection();
+-
+-    if( !selection.Empty() )
++    if( paste.Load( content, aEvent.IsAction( &ACTIONS::duplicate ), eventPos, m_duplicateIsHoverSelection,
++                    m_supplementaryClipboard, commit, sheetsPasted ) )
+     {
+-        if( aEvent.IsAction( &ACTIONS::duplicate ) )
+-        {
+-            int closest_dist = INT_MAX;
+-
+-            auto processPt =
+-                    [&]( const VECTOR2I& pt )
+-                    {
+-                        int dist = ( eventPos - pt ).EuclideanNorm();
+-
+-                        if( dist < closest_dist )
+-                        {
+-                            selection.SetReferencePoint( pt );
+-                            closest_dist = dist;
+-                        }
+-                    };
+-
+-            std::vector<SCH_ITEM*> anchorCandidates = FlattenGroups( selection.Items() );
+-
+-            // Prefer connection points (which should remain on grid)
+-            for( EDA_ITEM* item : anchorCandidates )
+-            {
+-                SCH_ITEM* sch_item = dynamic_cast<SCH_ITEM*>( item );
+-                SCH_PIN*  pin = dynamic_cast<SCH_PIN*>( item );
+-
+-                if( sch_item && sch_item->IsConnectable() )
+-                {
+-                    for( const VECTOR2I& pt : sch_item->GetConnectionPoints() )
+-                        processPt( pt );
+-                }
+-                else if( pin )
+-                {
+-                    processPt( pin->GetPosition() );
+-                }
+-
+-                // Symbols need to have their center point added since often users are trying to
+-                // move parts from their center.
+-                if( dynamic_cast<SCH_SYMBOL*>( item ) )
+-                    processPt( item->GetPosition() );
+-            }
+-
+-            // Only process other points if we didn't find any connection points
+-            if( closest_dist == INT_MAX )
+-            {
+-                for( EDA_ITEM* item : anchorCandidates )
+-                {
+-                    switch( item->Type() )
+-                    {
+-                    // A group's position is its bounding box centre, which is off grid
+-                    case SCH_GROUP_T: break;
+-
+-                    case SCH_LINE_T:
+-                        processPt( static_cast<SCH_LINE*>( item )->GetStartPoint() );
+-                        processPt( static_cast<SCH_LINE*>( item )->GetEndPoint() );
+-                        break;
+-
+-                    case SCH_SHAPE_T:
+-                    {
+-                        SCH_SHAPE* shape = static_cast<SCH_SHAPE*>( item );
+-
+-                        switch( shape->GetShape() )
+-                        {
+-                        case SHAPE_T::RECTANGLE:
+-                            for( const VECTOR2I& pt : shape->GetRectCorners() )
+-                                processPt( pt );
+-
+-                            break;
+-
+-                        case SHAPE_T::CIRCLE:
+-                            processPt( shape->GetCenter() );
+-                            break;
+-
+-                        case SHAPE_T::POLY:
+-                            for( int ii = 0; ii < shape->GetPolyShape().TotalVertices(); ++ii )
+-                                processPt( shape->GetPolyShape().CVertex( ii ) );
+-
+-                            break;
+-
+-                        default:
+-                            processPt( shape->GetStart() );
+-                            processPt( shape->GetEnd() );
+-                            break;
+-                        }
+-
+-                        break;
+-                    }
+-
+-                    default:
+-                        processPt( item->GetPosition() );
+-                        break;
+-                    }
+-                }
+-            }
+-
+-            selection.SetIsHover( m_duplicateIsHoverSelection );
+-        }
+-        // We want to the first non-group item in the selection to be the reference point.
+-        else if( selection.GetTopLeftItem()->Type() == SCH_GROUP_T )
+-        {
+-            SCH_GROUP* group = static_cast<SCH_GROUP*>( selection.GetTopLeftItem() );
+-
+-            bool      found = false;
+-            SCH_ITEM* item = nullptr;
+-
+-            group->RunOnChildren(
+-                    [&]( SCH_ITEM* schItem )
+-                    {
+-                        if( !found && schItem->Type() != SCH_GROUP_T )
+-                        {
+-                            item = schItem;
+-                            found = true;
+-                        }
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-
+-            if( found )
+-                selection.SetReferencePoint( item->GetPosition() );
+-            else
+-                selection.SetReferencePoint( group->GetPosition() );
+-        }
+-        else
+-        {
+-            SCH_ITEM* item = static_cast<SCH_ITEM*>( selection.GetTopLeftItem() );
+-
+-            selection.SetReferencePoint( item->GetPosition() );
+-        }
+-
+         if( m_toolMgr->RunSynchronousAction( SCH_ACTIONS::move, &commit ) )
+         {
+             // Pushing the commit will update the connectivity.
+diff --git a/eeschema/tools/sch_editor_control.h b/eeschema/tools/sch_editor_control.h
+index 20db2e0efa2edc8fa2a73468d7c98c139e29e693..669f94618d41b50c8e8fbd21133f6f2dce5ef492 100644
+--- a/eeschema/tools/sch_editor_control.h
++++ b/eeschema/tools/sch_editor_control.h
+@@ -220,25 +220,8 @@ private:
+ 
+     bool rescueProject( RESCUER& aRescuer, bool aRunningOnDemand );
+ 
+-    bool searchSupplementaryClipboard( const wxString& aSheetFilename, SCH_SCREEN** aScreen );
+-
+     void doCrossProbeSchToPcb( const TOOL_EVENT& aEvent, bool aForce );
+ 
+-    void updatePastedSymbol( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPastePath,
+-                             const KIID_PATH& aClipPath, bool aForceKeepAnnotations );
+-
+-    SCH_SHEET_PATH updatePastedSheet( SCH_SHEET* aSheet, const SCH_SHEET_PATH& aPastePath,
+-                                      const KIID_PATH& aClipPath, bool aForceKeepAnnotations,
+-                                      SCH_SHEET_LIST* aPastedSheets,
+-                                      std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST>& aPastedSymbols );
+-
+-    /**
+-     * Reconcile every pasted symbol's instances against the current project.
+-     *
+-     * @see PrunePastedSymbolInstances() for the rules and for when it is safe to call this.
+-     */
+-    void prunePastedSymbolInstances();
+-
+     /**
+      * Read the footprint info from each line in the stuff file by reference designator.
+      *
+@@ -277,8 +260,6 @@ private:
+     // A map of sheet filename --> screens for the clipboard contents.  We use these to hook up
+     // cut/paste operations for unsaved sheet content.
+     std::map<wxString, SCH_SCREEN*>          m_supplementaryClipboard;
+-
+-    std::set<SCH_SYMBOL*>                    m_pastedSymbols;
+ };
+ 
+ 
+diff --git a/eeschema/tools/sch_paste_ops.cpp b/eeschema/tools/sch_paste_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9fd30dffd29dd791f67e3559fe8b0d93d34b99c6
+--- /dev/null
++++ b/eeschema/tools/sch_paste_ops.cpp
+@@ -0,0 +1,1233 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "tools/sch_paste_ops.h"
++
++#include <advanced_config.h>
++#include <dialogs/dialog_paste_special.h>
++#include <io/kicad/kicad_io_utils.h>
++#include <project.h>
++#include <richio.h>
++#include <sch_bitmap.h>
++#include <sch_commit.h>
++#include <sch_group.h>
++#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
++#include <sch_label.h>
++#include <sch_line.h>
++#include <sch_pin.h>
++#include <sch_screen.h>
++#include <sch_shape.h>
++#include <sch_sheet.h>
++#include <sch_sheet_pin.h>
++#include <sch_symbol.h>
++#include <sch_table.h>
++#include <schematic.h>
++#include <string_utils.h>
++#include <tool/tool_manager.h>
++#include <tools/sch_edit_table_tool.h>
++#include <tools/sch_selection.h>
++#include <tools/sch_selection_tool.h>
++#include <tools/sch_tool_utils.h>
++#include <trace_helpers.h>
++#include <view/view.h>
++#include <wx/log.h>
++
++/**
++ * Flag to enable schematic paste debugging output.
++ *
++ * @ingroup trace_env_vars
++ */
++static const wxChar traceSchPaste[] = wxT( "KICAD_SCH_PASTE" );
++
++
++SCH_PASTE_OPS::SCH_PASTE_OPS( TOOL_MANAGER* aToolMgr, SCHEMATIC& aSchematic, SCH_PASTE_HOST aHost ) :
++        m_toolMgr( aToolMgr ),
++        m_schematic( aSchematic ),
++        m_host( std::move( aHost ) )
++{
++}
++
++
++std::string SCH_PASTE_OPS::FormatSelection( SCH_SELECTION& aSelection, SCHEMATIC& aSchematic,
++                                            std::map<wxString, SCH_SCREEN*>& aSupplementary )
++{
++    aSelection.SetScreen( aSchematic.CurrentSheet().LastScreen() );
++    aSupplementary.clear();
++
++    for( EDA_ITEM* item : aSelection.GetItems() )
++    {
++        if( item->Type() == SCH_SHEET_T )
++        {
++            SCH_SHEET* sheet = (SCH_SHEET*) item;
++            aSupplementary[sheet->GetFileName()] = sheet->GetScreen();
++        }
++        else if( item->Type() == SCH_FIELD_T && aSelection.IsHover() )
++        {
++            // Most of the time the user is trying to duplicate the parent symbol
++            // and the field text is in it
++            aSelection.Add( item->GetParent() );
++        }
++        else if( item->Type() == SCH_MARKER_T )
++        {
++            // Don't let the markers be copied
++            aSelection.Remove( item );
++        }
++        else if( item->Type() == SCH_GROUP_T )
++        {
++            // Groups need to have all their items selected
++            static_cast<SCH_ITEM*>( item )->RunOnChildren(
++                    [&]( EDA_ITEM* aChild )
++                    {
++                        aSelection.Add( aChild );
++                    },
++                    RECURSE_MODE::RECURSE );
++        }
++    }
++
++    STRING_FORMATTER   formatter;
++    SCH_IO_KICAD_SEXPR plugin;
++    SCH_SHEET_PATH     selPath = aSchematic.CurrentSheet();
++
++    plugin.Format( &aSelection, &selPath, aSchematic, &formatter, true );
++
++    std::string prettyData = formatter.GetString();
++    KICAD_FORMAT::Prettify( prettyData, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
++    return prettyData;
++}
++
++
++void SCH_PASTE_OPS::updatePastedSymbol( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPastePath,
++                                        const KIID_PATH& aClipPath, bool aForceKeepAnnotations )
++{
++    wxCHECK( aSymbol, /* void */ );
++
++    SCH_SYMBOL_INSTANCE newInstance;
++    bool                instanceFound = false;
++    KIID_PATH           pasteLookupPath = aClipPath;
++
++    m_pastedSymbols.insert( aSymbol );
++
++    for( const SCH_SYMBOL_INSTANCE& tmp : aSymbol->GetInstances() )
++    {
++        if( ( tmp.m_Path.empty() && aClipPath.empty() ) || ( !aClipPath.empty() && tmp.m_Path.EndsWith( aClipPath ) ) )
++        {
++            newInstance = tmp;
++            instanceFound = true;
++
++            wxLogTrace( traceSchPaste, wxS( "Pasting found symbol instance with reference %s, unit %d:\n"
++                                            "\tClipboard path: %s\n"
++                                            "\tSymbol UUID: %s." ),
++                        tmp.m_Reference,
++                        tmp.m_Unit,
++                        aClipPath.AsString(),
++                        aSymbol->m_Uuid.AsString() );
++
++            break;
++        }
++    }
++
++    // The pasted symbol look up paths include the symbol UUID.
++    pasteLookupPath.push_back( aSymbol->m_Uuid );
++
++    if( !instanceFound )
++    {
++        wxLogTrace( traceSchPaste, wxS( "Clipboard symbol instance **not** found:\n\tClipboard path: %s\n"
++                                        "\tSymbol UUID: %s." ),
++                    aClipPath.AsString(),
++                    aSymbol->m_Uuid.AsString() );
++
++        // Some legacy versions saved value fields escaped.  While we still do in the symbol
++        // editor, we don't anymore in the schematic, so be sure to unescape them.
++        SCH_FIELD* valueField = aSymbol->GetField( FIELD_T::VALUE );
++        valueField->SetText( UnescapeString( valueField->GetText() ) );
++
++        // Pasted from notepad or an older instance of eeschema.  Use the values in the fields
++        // instead.
++        newInstance.m_Reference = aSymbol->GetField( FIELD_T::REFERENCE )->GetText();
++        newInstance.m_Unit = aSymbol->GetUnit();
++    }
++
++    newInstance.m_Path = aPastePath.Path();
++    newInstance.m_ProjectName = m_schematic.Project().GetProjectName();
++
++    aSymbol->AddHierarchicalReference( newInstance );
++
++    if( !aForceKeepAnnotations )
++        aSymbol->ClearAnnotation( &aPastePath, false );
++
++    // We might clear annotations but always leave the original unit number from the paste.
++    aSymbol->SetUnit( newInstance.m_Unit );
++}
++
++
++SCH_SHEET_PATH SCH_PASTE_OPS::updatePastedSheet( SCH_SHEET* aSheet, const SCH_SHEET_PATH& aPastePath,
++                                                      const KIID_PATH& aClipPath, bool aForceKeepAnnotations,
++                                                      SCH_SHEET_LIST* aPastedSheets, std::map<SCH_SHEET_PATH,
++                                                      SCH_REFERENCE_LIST>& aPastedSymbols, SCH_COMMIT* aStage )
++{
++    wxCHECK( aSheet && aPastedSheets, aPastePath );
++
++    SCH_SHEET_PATH sheetPath = aPastePath;
++    sheetPath.push_back( aSheet );
++
++    aPastedSheets->push_back( sheetPath );
++
++    if( aSheet->GetScreen() == nullptr )
++        return sheetPath; // We can only really set the page number but not load any items
++
++    bool isSharedPath = sheetPath.IsSharedPath();
++
++    // In KIID order: new KIIDs are handed out in this order, which must not depend on the R-tree's
++    std::vector<SCH_ITEM*> screenItems;
++
++    for( SCH_ITEM* item : aSheet->GetScreen()->Items() )
++        screenItems.push_back( item );
++
++    std::sort( screenItems.begin(), screenItems.end(),
++               []( const SCH_ITEM* a, const SCH_ITEM* b )
++               {
++                   return a->m_Uuid < b->m_Uuid;
++               } );
++
++    // A sheet file the schematic already has: what the paste changes in it (the new instances of
++    // its symbols and sheets) is staged, so the commit holds it
++    if( aStage )
++    {
++        for( SCH_ITEM* item : screenItems )
++        {
++            if( item->Type() == SCH_SYMBOL_T || item->Type() == SCH_SHEET_T )
++                aStage->Modify( item, aSheet->GetScreen() );
++        }
++    }
++
++    for( SCH_ITEM* item : screenItems )
++    {
++        if( item->IsConnectable() )
++            item->SetConnectivityDirty();
++
++        if( item->Type() == SCH_SYMBOL_T )
++        {
++            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
++
++            wxCHECK2( symbol, continue );
++
++            // Only do this once if the symbol is shared across multiple sheets.
++            if( !m_pastedSymbols.count( symbol ) )
++            {
++                if( !isSharedPath )
++                    const_cast<KIID&>( symbol->m_Uuid ) = KIID();
++
++                for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
++                {
++                    // Only update the UUID if the symbol is not in a shared sheet.
++                    if( !isSharedPath )
++                        const_cast<KIID&>( pin->m_Uuid ) = KIID();
++
++                    pin->SetConnectivityDirty();
++                }
++            }
++
++            updatePastedSymbol( symbol, sheetPath, aClipPath, aForceKeepAnnotations );
++        }
++        else if( item->Type() == SCH_SHEET_T )
++        {
++            SCH_SHEET* subsheet = static_cast<SCH_SHEET*>( item );
++
++            wxCHECK2( subsheet, continue );
++
++            // Make sure pins get a new UUID and set the dirty connectivity flag.
++            if( !aPastedSheets->ContainsSheet( subsheet ) )
++            {
++                if( !isSharedPath )
++                    const_cast<KIID&>( subsheet->m_Uuid ) = KIID();
++
++                for( SCH_SHEET_PIN* pin : subsheet->GetPins() )
++                {
++                    if( !isSharedPath )
++                        const_cast<KIID&>( pin->m_Uuid ) = KIID();
++
++                    pin->SetConnectivityDirty();
++                }
++            }
++
++            KIID_PATH newClipPath = aClipPath;
++            newClipPath.push_back( subsheet->m_Uuid );
++
++            updatePastedSheet( subsheet, sheetPath, newClipPath, aForceKeepAnnotations, aPastedSheets, aPastedSymbols,
++                               aStage );
++        }
++    }
++
++    sheetPath.GetSymbols( aPastedSymbols[aPastePath], SYMBOL_FILTER_ALL );
++
++    return sheetPath;
++}
++
++
++void SCH_PASTE_OPS::prunePastedSymbolInstances()
++{
++    for( SCH_SYMBOL* symbol : m_pastedSymbols )
++    {
++        wxCHECK2( symbol, continue );
++
++        PrunePastedSymbolInstances( symbol, m_schematic );
++    }
++}
++
++
++const LIB_SYMBOL* SCH_PASTE_OPS::ChoosePasteLibSymbol( const SCH_SCREEN* aClipboardScreen,
++                                                            const SCH_SCREEN* aDestScreen,
++                                                            const wxString&   aLibSymbolName )
++{
++    // The clipboard's cached library symbol is a matched pair with the pasted instance, so it
++    // must win over the destination's same-named cache. Pasting from the destination cache would
++    // silently remap the instance to a different definition and drop in-place edits such as
++    // renumbered pins (issue 21401) or a changed power type (issue 22162). Fall back to the
++    // destination cache only when the clipboard carries no copy.
++    if( aClipboardScreen )
++    {
++        auto clipIt = aClipboardScreen->GetLibSymbols().find( aLibSymbolName );
++
++        if( clipIt != aClipboardScreen->GetLibSymbols().end() )
++            return clipIt->second;
++    }
++
++    if( aDestScreen )
++    {
++        auto destIt = aDestScreen->GetLibSymbols().find( aLibSymbolName );
++
++        if( destIt != aDestScreen->GetLibSymbols().end() )
++            return destIt->second;
++    }
++
++    return nullptr;
++}
++
++
++bool SCH_PASTE_OPS::Load( const std::string& aContent, bool aIsDuplicate, const VECTOR2I& aEventPos,
++                          bool aDuplicateIsHover, const std::map<wxString, SCH_SCREEN*>& aSupplementary,
++                          SCH_COMMIT& commit, bool& aSheetsPasted )
++{
++    SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
++    const std::string&  content = aContent;
++    const VECTOR2I&     eventPos = aEventPos;
++
++    SCH_SHEET tempSheet;
++
++    aSheetsPasted = false;
++
++    auto searchSupplementaryClipboard =
++            [&]( const wxString& aSheetFilename, SCH_SCREEN** aScreen )
++            {
++                auto it = aSupplementary.find( aSheetFilename );
++
++                if( it == aSupplementary.end() )
++                    return false;
++
++                *aScreen = it->second;
++                return true;
++            };
++
++    STRING_LINE_READER reader( content, "Clipboard" );
++    SCH_IO_KICAD_SEXPR plugin;
++
++    // Screen object on heap is owned by the sheet.
++    SCH_SCREEN* tempScreen = new SCH_SCREEN( &m_schematic );
++    tempSheet.SetScreen( tempScreen );
++
++    try
++    {
++        plugin.LoadContent( reader, &tempSheet );
++    }
++    catch( IO_ERROR& )
++    {
++        // If it wasn't schematic content, paste as a text object
++        {
++            if( content.size() > static_cast<size_t>( ADVANCED_CFG::GetCfg().m_MaxPastedTextLength ) )
++            {
++                int result = m_host.confirm( _( "Pasting a long text text string may be very slow.  "
++                                                "Do you want to continue?" ) );
++                if( !result )
++                    return false;
++            }
++
++            SCH_TEXT* text_item = new SCH_TEXT( VECTOR2I( 0, 0 ), content );
++            tempScreen->Append( text_item );
++        }
++    }
++
++    SELECTION& currentSelection = selTool->GetSelection();
++
++    bool hasTableCells = false;
++
++    for( EDA_ITEM* item : currentSelection )
++    {
++        if( item->Type() == SCH_TABLECELL_T )
++        {
++            hasTableCells = true;
++            break;
++        }
++    }
++
++    if( hasTableCells )
++    {
++        SCH_TABLE* clipboardTable = nullptr;
++
++        for( SCH_ITEM* item : tempScreen->Items() )
++        {
++            if( item->Type() == SCH_TABLE_T )
++            {
++                clipboardTable = static_cast<SCH_TABLE*>( item );
++                break;
++            }
++        }
++
++        if( clipboardTable )
++        {
++            SCH_EDIT_TABLE_TOOL* tableEditTool = m_toolMgr->GetTool<SCH_EDIT_TABLE_TOOL>();
++
++            if( tableEditTool )
++            {
++                wxString errorMsg;
++
++                if( !tableEditTool->validatePasteIntoSelection( currentSelection, errorMsg ) )
++                {
++                    m_host.displayError( errorMsg );
++                    return false;
++                }
++
++                SCH_COMMIT cellsCommit( m_toolMgr );
++
++                if( tableEditTool->pasteCellsIntoSelection( currentSelection, clipboardTable, cellsCommit ) )
++                {
++                    cellsCommit.Push( _( "Paste Cells" ) );
++                    return false;
++                }
++                else
++                {
++                    m_host.displayError( _( "Failed to paste cells" ) );
++                    return false;
++                }
++            }
++        }
++    }
++
++    m_pastedSymbols.clear();
++
++    tempScreen->MigrateSimModels();
++
++    bool                annotateAutomatic = m_host.annotateAutomatic;
++    SCHEMATIC_SETTINGS& schematicSettings = m_schematic.Settings();
++    int                 annotateStartNum = schematicSettings.m_AnnotateStartNum;
++
++    PASTE_MODE pasteMode = annotateAutomatic ? PASTE_MODE::UNIQUE_ANNOTATIONS : PASTE_MODE::REMOVE_ANNOTATIONS;
++    bool       forceRemoveAnnotations = false;
++
++    if( m_host.pasteSpecial )
++    {
++        PASTE_MODE defaultPasteMode = pasteMode;
++
++        if( !m_host.pasteSpecial( pasteMode ) )
++            return false;
++
++        // We have to distinguish if removing was explicit
++        forceRemoveAnnotations = pasteMode == PASTE_MODE::REMOVE_ANNOTATIONS && pasteMode != defaultPasteMode;
++    }
++
++    bool forceKeepAnnotations = pasteMode != PASTE_MODE::REMOVE_ANNOTATIONS;
++
++    // SCH_SEXP_PLUGIN added the items to the paste screen, but not to the view or anything
++    // else.  Pull them back out to start with.
++    EDA_ITEMS              loadedItems;
++    std::vector<SCH_ITEM*> sortedLoadedItems;
++    bool&                  sheetsPasted = aSheetsPasted;
++    SCH_SHEET_LIST         hierarchy = m_schematic.Hierarchy();
++    SCH_SHEET_PATH&        pasteRoot = m_schematic.CurrentSheet();
++    wxFileName             destFn = pasteRoot.Last()->GetFileName();
++
++    if( destFn.IsRelative() )
++        destFn.MakeAbsolute( m_schematic.Project().GetProjectPath() );
++
++    // List of paths in the hierarchy that refer to the destination sheet of the paste
++    SCH_SHEET_LIST sheetPathsForScreen = hierarchy.FindAllSheetsForScreen( pasteRoot.LastScreen() );
++    sheetPathsForScreen.SortByPageNumbers();
++
++    // Build a list of screens from the current design (to avoid loading sheets that already exist)
++    std::map<wxString, SCH_SCREEN*> loadedScreens;
++
++    for( const SCH_SHEET_PATH& item : hierarchy )
++    {
++        if( item.LastScreen() )
++            loadedScreens[item.Last()->GetFileName()] = item.LastScreen();
++    }
++
++    // Get set of sheet names in the current schematic to prevent duplicate sheet names on paste.
++    std::set<wxString> existingSheetNames = pasteRoot.LastScreen()->GetSheetNames();
++    std::set<wxString> existingSuffixes;
++    std::set<wxString> composedSuffixes;
++
++    for( const SCH_SHEET_PATH& path : hierarchy )
++    {
++        const SCH_SHEET* sheet = path.Last();
++
++        composedSuffixes.insert( m_schematic.GetRefSuffix( path ) );
++
++        if( const SCH_FIELD* suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX ) )
++        {
++            SCH_SHEET_PATH parentPath = path;
++            parentPath.pop_back();
++
++            existingSuffixes.insert( suffixField->GetText() );
++            existingSuffixes.insert( sheet->GetRefSuffix( parentPath ) );
++        }
++    }
++
++    // Build symbol list for reannotation of duplicates
++    SCH_REFERENCE_LIST existingRefs;
++    hierarchy.GetSymbols( existingRefs, SYMBOL_FILTER_ALL );
++    existingRefs.SortByReferenceOnly();
++
++    std::set<wxString> existingRefsSet;
++
++    for( const SCH_REFERENCE& ref : existingRefs )
++        existingRefsSet.insert( ref.GetRef() );
++
++    // Build UUID map for fetching last-resolved-properties
++    std::unordered_map<KIID, EDA_ITEM*> itemMap;
++    hierarchy.FillItemMap( itemMap );
++
++    // Keep track of pasted sheets and symbols for the different paths to the hierarchy.
++    std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST> pastedSymbols;
++    std::map<SCH_SHEET_PATH, SCH_SHEET_LIST>     pastedSheets;
++
++    for( SCH_ITEM* item : tempScreen->Items() )
++    {
++        if( item->Type() == SCH_SHEET_T )
++            sortedLoadedItems.push_back( item );
++        else
++            loadedItems.push_back( item );
++    }
++
++    // In the clipboard's KIID order: the pasted items get their new KIIDs in this order, which must
++    // not depend on the R-tree's
++    std::sort( loadedItems.begin(), loadedItems.end(),
++               []( const EDA_ITEM* a, const EDA_ITEM* b )
++               {
++                   return a->m_Uuid < b->m_Uuid;
++               } );
++
++    sort( sortedLoadedItems.begin(), sortedLoadedItems.end(),
++          []( SCH_ITEM* firstItem, SCH_ITEM* secondItem )
++          {
++              SCH_SHEET* firstSheet = static_cast<SCH_SHEET*>( firstItem );
++              SCH_SHEET* secondSheet = static_cast<SCH_SHEET*>( secondItem );
++              int        cmp = StrNumCmp( firstSheet->GetName(), secondSheet->GetName(), CMP_T::CASE_SENSITIVE );
++              return cmp != 0 ? cmp < 0 : firstSheet->m_Uuid < secondSheet->m_Uuid;
++          } );
++
++
++    for( SCH_ITEM* item : sortedLoadedItems )
++    {
++        loadedItems.push_back( item );
++
++        if( item->Type() == SCH_SHEET_T )
++        {
++            SCH_SHEET* sheet = static_cast<SCH_SHEET*>( item );
++            wxFileName srcFn = sheet->GetFileName();
++
++            if( srcFn.IsRelative() )
++                srcFn.MakeAbsolute( m_schematic.Project().GetProjectPath() );
++
++            SCH_SHEET_LIST sheetHierarchy( sheet );
++
++            if( hierarchy.TestForRecursion( sheetHierarchy, destFn.GetFullPath( wxPATH_UNIX ) ) )
++            {
++                auto msg = wxString::Format( _( "The pasted sheet '%s'\n"
++                                                "was dropped because the destination already has "
++                                                "the sheet or one of its subsheets as a parent." ),
++                                             sheet->GetFileName() );
++                m_host.displayError( msg );
++                loadedItems.pop_back();
++            }
++        }
++    }
++
++    // Remove the references from our temporary screen to prevent freeing on the DTOR
++    tempScreen->Clear( false );
++
++    for( EDA_ITEM* item : loadedItems )
++    {
++        KIID_PATH clipPath( wxT( "/" ) ); // clipboard is at root
++
++        SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
++
++        wxCHECK2( schItem, continue );
++
++        if( schItem->IsConnectable() )
++            schItem->SetConnectivityDirty();
++
++        // Clear lock state on paste to match PCB editor behavior
++        schItem->SetLocked( false );
++
++        if( item->Type() == SCH_SYMBOL_T )
++        {
++            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
++
++            SCH_SCREEN* currentScreen = m_schematic.CurrentSheet().LastScreen();
++
++            wxCHECK2( currentScreen, continue );
++
++            const LIB_SYMBOL* source = ChoosePasteLibSymbol( tempScreen, currentScreen,
++                                                             symbol->GetSchSymbolLibraryName() );
++
++            if( source )
++                symbol->SetLibSymbol( new LIB_SYMBOL( *source ) );
++
++            for( const LIB_ID& alternate : symbol->GetVariantSymbolOverrides() )
++            {
++                wxString key = alternate.Format().wx_str();
++                auto     it = tempScreen->GetLibSymbols().find( key );
++
++                if( it != tempScreen->GetLibSymbols().end() && it->second
++                    && !currentScreen->GetLibSymbols().contains( key ) )
++                    currentScreen->AddLibSymbol( key, it->second->Flatten() );
++            }
++
++            // If the symbol is already in the schematic we have to always keep the annotations. The exception
++            // is if the user has chosen to remove them.
++            for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
++            {
++                if( !existingRefsSet.contains( instance.m_Reference ) )
++                {
++                    forceKeepAnnotations = !forceRemoveAnnotations;
++                    break;
++                }
++            }
++
++            for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
++                updatePastedSymbol( symbol, sheetPath, clipPath, forceKeepAnnotations );
++
++            // Most modes will need new KIIDs for the symbol and its pins.  However, if we are pasting
++            // unique annotations, we need to check if the symbol is not already in the hierarchy.  If we
++            // don't already have a copy of the symbol, we just keep the existing KIID data as it is likely
++            // the same symbol being moved around the schematic.
++            bool needsNewKiid = ( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS );
++
++            for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
++            {
++                if( existingRefsSet.contains( instance.m_Reference ) )
++                {
++                    needsNewKiid = true;
++                    break;
++                }
++            }
++
++            if( needsNewKiid )
++            {
++                // Assign a new KIID
++                const_cast<KIID&>( item->m_Uuid ) = KIID();
++
++                // Make sure pins get a new UUID
++                for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
++                {
++                    const_cast<KIID&>( pin->m_Uuid ) = KIID();
++                    pin->SetConnectivityDirty();
++                }
++
++                for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
++                {
++                    // Ignore symbols from a non-existant library.
++                    if( source )
++                    {
++                        SCH_REFERENCE schReference( symbol, sheetPath );
++                        schReference.SetSheetNumber( sheetPath.GetPageNumberAsInt() );
++                        pastedSymbols[sheetPath].AddItem( schReference );
++                    }
++                }
++            }
++        }
++        else if( item->Type() == SCH_SHEET_T )
++        {
++            SCH_SHEET* sheet = (SCH_SHEET*) item;
++            SCH_FIELD* nameField = sheet->GetField( FIELD_T::SHEET_NAME );
++            wxString   baseName = nameField->GetText();
++            wxString   candidateName = baseName;
++            wxString   number;
++
++            while( !baseName.IsEmpty() && wxIsdigit( baseName.Last() ) )
++            {
++                number = baseName.Last() + number;
++                baseName.RemoveLast();
++            }
++
++            // Update hierarchy to include any other sheets we already added, avoiding
++            // duplicate sheet names
++            hierarchy = m_schematic.Hierarchy();
++
++            int uniquifier = std::max( 0, wxAtoi( number ) ) + 1;
++
++            while( existingSheetNames.count( candidateName ) )
++                candidateName = wxString::Format( wxT( "%s%d" ), baseName, uniquifier++ );
++
++            nameField->SetText( candidateName );
++            existingSheetNames.emplace( candidateName );
++
++            wxFileName  fn = sheet->GetFileName();
++            SCH_SCREEN* existingScreen = nullptr;
++
++            sheet->SetParent( pasteRoot.Last() );
++            sheet->SetScreen( nullptr );
++
++            if( !fn.IsAbsolute() )
++            {
++                wxFileName currentSheetFileName = pasteRoot.LastScreen()->GetFileName();
++                fn.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS, currentSheetFileName.GetPath() );
++            }
++
++            // Try to find the screen for the pasted sheet by several means
++            if( !m_schematic.Root().SearchHierarchy( fn.GetFullPath( wxPATH_UNIX ), &existingScreen ) )
++            {
++                if( loadedScreens.count( sheet->GetFileName() ) > 0 )
++                    existingScreen = loadedScreens.at( sheet->GetFileName() );
++                else
++                    searchSupplementaryClipboard( sheet->GetFileName(), &existingScreen );
++            }
++
++            if( existingScreen )
++            {
++                sheet->SetScreen( existingScreen );
++            }
++            else
++            {
++                if( !m_host.loadSheetFromFile( sheet, &pasteRoot, fn.GetFullPath() ) )
++                    m_host.initSheet( sheet, sheet->GetFileName() );
++            }
++
++            sheetsPasted = true;
++
++            // The non-const GetField would add a suffix field to every pasted sheet
++            if( std::as_const( *sheet ).GetField( FIELD_T::SHEET_REF_SUFFIX ) )
++            {
++                SCH_FIELD*     suffixField = sheet->GetField( FIELD_T::SHEET_REF_SUFFIX );
++                wxString       pastedSuffix = suffixField->GetText();
++                SCH_SHEET_LIST subtree( sheet );
++
++                // Suffixes concatenate, so the sheet or any child below it can compose to one in use
++                auto composedBelowPaste =
++                        [&]()
++                        {
++                            std::vector<wxString> composed;
++
++                            for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
++                            {
++                                for( const SCH_SHEET_PATH& subPath : subtree )
++                                {
++                                    SCH_SHEET_PATH fullPath = parentPath;
++
++                                    for( size_t ii = 0; ii < subPath.size(); ++ii )
++                                        fullPath.push_back( subPath.at( ii ) );
++
++                                    composed.push_back( fullPath.ComposeRefSuffix() );
++                                }
++                            }
++
++                            return composed;
++                        };
++
++                auto resolvesTaken =
++                        [&]( const wxString& aCandidate )
++                        {
++                            suffixField->SetText( aCandidate );
++
++                            for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
++                            {
++                                if( existingSuffixes.contains( sheet->GetRefSuffix( parentPath ) ) )
++                                    return true;
++                            }
++
++                            for( const wxString& composed : composedBelowPaste() )
++                            {
++                                if( composedSuffixes.contains( composed ) )
++                                    return true;
++                            }
++
++                            return false;
++                        };
++
++                if( m_schematic.Settings().m_IncrementPastedSuffix )
++                    pastedSuffix = SCH_SHEET::NextRefSuffix( pastedSuffix, existingSuffixes, resolvesTaken );
++
++                suffixField->SetText( pastedSuffix );
++                existingSuffixes.insert( pastedSuffix );
++
++                for( const SCH_SHEET_PATH& parentPath : sheetPathsForScreen )
++                    existingSuffixes.insert( sheet->GetRefSuffix( parentPath ) );
++
++                for( const wxString& composed : composedBelowPaste() )
++                    composedSuffixes.insert( composed );
++            }
++
++            // Push it to the clipboard path while it still has its old KIID
++            clipPath.push_back( sheet->m_Uuid );
++
++            // Assign a new KIID to the pasted sheet
++            const_cast<KIID&>( sheet->m_Uuid ) = KIID();
++
++            // Make sure pins get a new UUID
++            for( SCH_SHEET_PIN* pin : sheet->GetPins() )
++            {
++                const_cast<KIID&>( pin->m_Uuid ) = KIID();
++                pin->SetConnectivityDirty();
++            }
++
++            // Once we have our new KIID we can update all pasted instances. This will either
++            // reset the annotations or copy "kept" annotations from the supplementary clipboard.
++            for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
++            {
++                SCH_SHEET_PATH subPath = updatePastedSheet( sheet, sheetPath, clipPath,
++                                                            ( forceKeepAnnotations && annotateAutomatic ),
++                                                            &pastedSheets[sheetPath], pastedSymbols,
++                                                            existingScreen ? &commit : nullptr );
++            }
++        }
++        else
++        {
++            SCH_ITEM* srcItem = dynamic_cast<SCH_ITEM*>( itemMap[item->m_Uuid] );
++            SCH_ITEM* destItem = dynamic_cast<SCH_ITEM*>( item );
++
++            // Everything gets a new KIID
++            const_cast<KIID&>( item->m_Uuid ) = KIID();
++
++            if( srcItem && destItem )
++            {
++                destItem->SetConnectivityDirty( true );
++                destItem->SetLastResolvedState( srcItem );
++            }
++
++            // Pasted named groups need a unique name, the multichannel tool matches groups by name.
++            if( item->Type() == SCH_GROUP_T )
++            {
++                SCH_GROUP* group = static_cast<SCH_GROUP*>( item );
++
++                if( !group->GetName().IsEmpty() )
++                    group->SetName( UniqueGroupName( pasteRoot.LastScreen(), group->GetName() ) );
++            }
++        }
++
++        // Lines need both ends selected for a move after paste so the whole line moves.
++        if( item->Type() == SCH_LINE_T )
++            item->SetFlags( STARTPOINT | ENDPOINT );
++
++        item->SetFlags( IS_NEW | IS_PASTED | IS_MOVING );
++
++        if( !pasteRoot.LastScreen()->CheckIfOnDrawList( (SCH_ITEM*) item ) )  // don't want a loop!
++            m_host.addToScreen( (SCH_ITEM*) item, pasteRoot.LastScreen() );
++
++        commit.Added( (SCH_ITEM*) item, pasteRoot.LastScreen() );
++
++        // Start out hidden so the pasted items aren't "ghosted" in their original location
++        // before being moved to the current location.
++        m_toolMgr->GetView()->Hide( item, true );
++    }
++
++    if( sheetsPasted )
++    {
++        // The full schematic hierarchy need to be update before assigning new annotation and page numbers.
++        m_schematic.RefreshHierarchy();
++
++        // Update sheet instance page and virtual page numbers to ensure annotation works correctly.
++        for( SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
++        {
++            for( SCH_SHEET_PATH& pastedSheet : pastedSheets[sheetPath] )
++            {
++                // Find next free string page number for the sheet instance.
++                int      page = 1;
++                wxString pageNum = wxString::Format( "%d", page );
++
++                while( hierarchy.PageNumberExists( pageNum ) )
++                    pageNum = wxString::Format( "%d", ++page );
++
++                int virtualPageNumber = page;
++
++                // The virtual page and sheet instance page numbers do not necessarily track. Increment by one
++                // to ensure the annotation sheet paths all have unique virtual page numbers.
++                if( page == hierarchy.GetLastVirtualPageNumber() )
++                    virtualPageNumber = hierarchy.GetLastVirtualPageNumber() + 1;
++
++                pastedSheet.SetVirtualPageNumber( virtualPageNumber );
++
++                SCH_SHEET_INSTANCE sheetInstance;
++
++                sheetInstance.m_Path = pastedSheet.Path();
++
++                // Don't include the actual sheet in the instance path.
++                sheetInstance.m_Path.pop_back();
++                sheetInstance.m_PageNumber = pageNum;
++                sheetInstance.m_ProjectName = m_schematic.Project().GetProjectName();
++
++                SCH_SHEET* sheet = pastedSheet.Last();
++
++                wxCHECK2( sheet, continue );
++
++                sheet->AddInstance( sheetInstance );
++                hierarchy.push_back( pastedSheet );
++
++                // Remove all pasted sheet instance data that is not part of the current project.
++                std::vector<KIID_PATH> instancesToRemove;
++
++                for( const SCH_SHEET_INSTANCE& instance : sheet->GetInstances() )
++                {
++                    if( !hierarchy.HasPath( instance.m_Path ) )
++                        instancesToRemove.push_back( instance.m_Path );
++                }
++
++                for( const KIID_PATH& instancePath : instancesToRemove )
++                    sheet->RemoveInstance( instancePath );
++
++                // The sheet paths for the annotation code where copied in updatePastedSheets() when the virtual
++                // page number was still 1.  Set the virtual page number in the copied sheet paths.
++                for( auto&[path, refs] : pastedSymbols )
++                {
++                    for( SCH_REFERENCE& ref : refs )
++                    {
++                        if( ref.GetSheetPath() == pastedSheet )
++                        {
++                            ref.GetSheetPath().SetVirtualPageNumber( virtualPageNumber );
++                            ref.SetSheetNumber( virtualPageNumber );
++                        }
++                    }
++                }
++            }
++        }
++
++        m_schematic.SetSheetNumberAndCount();
++
++        // Get a version with correct sheet numbers since we've pasted sheets,
++        // we'll need this when annotating next
++        hierarchy = m_schematic.Hierarchy();
++    }
++
++    std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST> annotatedSymbols;
++
++    // Update the list of symbol instances that satisfy the annotation criteria.
++    for( const SCH_SHEET_PATH& sheetPath : sheetPathsForScreen )
++    {
++        for( size_t i = 0; i < pastedSymbols[sheetPath].GetCount(); i++ )
++        {
++            if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[sheetPath][i].AlwaysAnnotate() )
++                annotatedSymbols[sheetPath].AddItem( pastedSymbols[sheetPath][i] );
++        }
++
++        for( const SCH_SHEET_PATH& pastedSheetPath : pastedSheets[sheetPath] )
++        {
++            for( size_t i = 0; i < pastedSymbols[pastedSheetPath].GetCount(); i++ )
++            {
++                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS || pastedSymbols[pastedSheetPath][i].AlwaysAnnotate() )
++                    annotatedSymbols[pastedSheetPath].AddItem( pastedSymbols[pastedSheetPath][i] );
++            }
++        }
++    }
++
++    if( !annotatedSymbols.empty() )
++    {
++        ANNOTATE_ORDER_T annotateOrder = static_cast<ANNOTATE_ORDER_T>( schematicSettings.m_AnnotateSortOrder );
++        ANNOTATE_ALGO_T  annotateAlgo  = static_cast<ANNOTATE_ALGO_T>( schematicSettings.m_AnnotateMethod );
++
++        for( SCH_SHEET_PATH& path : sheetPathsForScreen )
++        {
++            annotatedSymbols[path].SortByReferenceOnly();
++            annotatedSymbols[path].SetRefDesTracker( schematicSettings.m_refDesTracker );
++
++            if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS )
++            {
++                annotatedSymbols[path].ReannotateDuplicates( existingRefs, annotateAlgo );
++            }
++            else
++            {
++                annotatedSymbols[path].ReannotateByOptions( annotateOrder, annotateAlgo, annotateStartNum,
++                                                            existingRefs, false, &hierarchy );
++            }
++
++            annotatedSymbols[path].UpdateAnnotation();
++
++            // Update existing refs for next iteration
++            for( size_t i = 0; i < annotatedSymbols[path].GetCount(); i++ )
++                existingRefs.AddItem( annotatedSymbols[path][i] );
++
++            for( const SCH_SHEET_PATH& pastedSheetPath : pastedSheets[path] )
++            {
++                annotatedSymbols[pastedSheetPath].SortByReferenceOnly();
++                annotatedSymbols[pastedSheetPath].SetRefDesTracker( schematicSettings.m_refDesTracker );
++
++                if( pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS )
++                {
++                    annotatedSymbols[pastedSheetPath].ReannotateDuplicates( existingRefs, annotateAlgo );
++                }
++                else
++                {
++                    annotatedSymbols[pastedSheetPath].ReannotateByOptions( annotateOrder, annotateAlgo,
++                                                                           annotateStartNum, existingRefs,
++                                                                           false, &hierarchy );
++                }
++
++                annotatedSymbols[pastedSheetPath].UpdateAnnotation();
++
++                // Update existing refs for next iteration
++                for( size_t i = 0; i < annotatedSymbols[pastedSheetPath].GetCount(); i++ )
++                    existingRefs.AddItem( annotatedSymbols[pastedSheetPath][i] );
++            }
++        }
++    }
++
++    m_schematic.CurrentSheet().UpdateAllScreenReferences();
++
++    // The copy operation creates instance paths that are not valid for the current project or
++    // saved as part of another project.  Prune them now so they do not accumulate in the saved
++    // schematic file.
++    prunePastedSymbolInstances();
++
++    SCH_SHEET_LIST sheets = m_schematic.Hierarchy();
++    SCH_SCREENS    allScreens( m_schematic.Root() );
++
++    // What the pruning below changes in items the schematic already had (the instances of sheet
++    // paths that are gone, as SCH_SCREEN::PruneOrphanedSymbolInstances() and
++    // PruneOrphanedSheetInstances() find them) is staged, so the commit holds it
++    const wxString projectName = m_schematic.Project().GetProjectName();
++
++    if( !projectName.IsEmpty() )
++    {
++        for( SCH_SCREEN* screen = allScreens.GetFirst(); screen; screen = allScreens.GetNext() )
++        {
++            for( SCH_ITEM* item : screen->Items() )
++            {
++                if( item->IsNew() )
++                    continue;
++
++                bool prune = false;
++
++                auto check =
++                        [&]( const KIID_PATH& aPath, const wxString& aProject )
++                        {
++                            if( aProject != projectName )
++                                return;
++
++                            std::optional<SCH_SHEET_PATH> found = sheets.GetSheetPathByKIIDPath( aPath );
++
++                            if( !found || found->LastScreen() != screen )
++                                prune = true;
++                        };
++
++                if( item->Type() == SCH_SYMBOL_T )
++                {
++                    for( const SCH_SYMBOL_INSTANCE& instance : static_cast<SCH_SYMBOL*>( item )->GetInstances() )
++                        check( instance.m_Path, instance.m_ProjectName );
++                }
++                else if( item->Type() == SCH_SHEET_T )
++                {
++                    for( const SCH_SHEET_INSTANCE& instance : static_cast<SCH_SHEET*>( item )->GetInstances() )
++                        check( instance.m_Path, instance.m_ProjectName );
++                }
++
++                if( prune )
++                    commit.Modify( item, screen );
++            }
++        }
++    }
++
++    allScreens.PruneOrphanedSymbolInstances( m_schematic.Project().GetProjectName(), sheets );
++    allScreens.PruneOrphanedSheetInstances( m_schematic.Project().GetProjectName(), sheets );
++
++    // Unique paste needs the full annotator to share reused-sheet bases while keeping composed refs whole.
++    // Keep-existing paste must retain its references even when they duplicate existing symbols.
++    // Annotation resets the tools, so run it before the move setup.
++    if( schematicSettings.m_AnnotateReusedSheetSuffixes && pasteMode == PASTE_MODE::UNIQUE_ANNOTATIONS
++        && !loadedItems.empty() )
++    {
++        SCH_GROUP* enteredGroup = selTool->GetEnteredGroup();
++
++        m_host.clearSelection();
++        m_host.selectItems( &loadedItems );
++        m_host.annotateSelection( &commit );
++
++        // The reset also leaves the entered group, which the pasted items must join
++        if( enteredGroup && !selTool->GetEnteredGroup() )
++        {
++            selTool->ClearSelection();
++            selTool->AddItemToSel( enteredGroup );
++            selTool->EnterGroup();
++        }
++    }
++
++    // Now clear the previous selection, select the pasted items, and fire up the "move" tool.
++    m_host.clearSelection();
++
++    // If the item has a parent group, it will be part of the loadedItems, and will handle
++    // the move action. Iterate backwards to avoid invalidating the iterator.
++    for( int i = loadedItems.size() - 1; i >= 0; i-- )
++    {
++        EDA_ITEM* item = loadedItems[i];
++
++        if( item->GetParentGroup() )
++        {
++            loadedItems.erase( loadedItems.begin() + i );
++            // These were hidden before because they would be added to the move preview,
++            // but now they need to be shown as a preview so they appear to move when
++            // the group moves.
++            m_toolMgr->GetView()->SetVisible( item );
++            m_toolMgr->GetView()->AddToPreview( item, false );
++        }
++    }
++
++    m_host.selectItems( &loadedItems );
++
++    SCH_SELECTION& selection = selTool->GetSelection();
++
++    if( !selection.Empty() )
++    {
++        if( aIsDuplicate )
++        {
++            int closest_dist = INT_MAX;
++
++            auto processPt =
++                    [&]( const VECTOR2I& pt )
++                    {
++                        int dist = ( eventPos - pt ).EuclideanNorm();
++
++                        if( dist < closest_dist )
++                        {
++                            selection.SetReferencePoint( pt );
++                            closest_dist = dist;
++                        }
++                    };
++
++            std::vector<SCH_ITEM*> anchorCandidates = FlattenGroups( selection.Items() );
++
++            // Prefer connection points (which should remain on grid)
++            for( EDA_ITEM* item : anchorCandidates )
++            {
++                SCH_ITEM* sch_item = dynamic_cast<SCH_ITEM*>( item );
++                SCH_PIN*  pin = dynamic_cast<SCH_PIN*>( item );
++
++                if( sch_item && sch_item->IsConnectable() )
++                {
++                    for( const VECTOR2I& pt : sch_item->GetConnectionPoints() )
++                        processPt( pt );
++                }
++                else if( pin )
++                {
++                    processPt( pin->GetPosition() );
++                }
++
++                // Symbols need to have their center point added since often users are trying to
++                // move parts from their center.
++                if( dynamic_cast<SCH_SYMBOL*>( item ) )
++                    processPt( item->GetPosition() );
++            }
++
++            // Only process other points if we didn't find any connection points
++            if( closest_dist == INT_MAX )
++            {
++                for( EDA_ITEM* item : anchorCandidates )
++                {
++                    switch( item->Type() )
++                    {
++                    // A group's position is its bounding box centre, which is off grid
++                    case SCH_GROUP_T: break;
++
++                    case SCH_LINE_T:
++                        processPt( static_cast<SCH_LINE*>( item )->GetStartPoint() );
++                        processPt( static_cast<SCH_LINE*>( item )->GetEndPoint() );
++                        break;
++
++                    case SCH_SHAPE_T:
++                    {
++                        SCH_SHAPE* shape = static_cast<SCH_SHAPE*>( item );
++
++                        switch( shape->GetShape() )
++                        {
++                        case SHAPE_T::RECTANGLE:
++                            for( const VECTOR2I& pt : shape->GetRectCorners() )
++                                processPt( pt );
++
++                            break;
++
++                        case SHAPE_T::CIRCLE:
++                            processPt( shape->GetCenter() );
++                            break;
++
++                        case SHAPE_T::POLY:
++                            for( int ii = 0; ii < shape->GetPolyShape().TotalVertices(); ++ii )
++                                processPt( shape->GetPolyShape().CVertex( ii ) );
++
++                            break;
++
++                        default:
++                            processPt( shape->GetStart() );
++                            processPt( shape->GetEnd() );
++                            break;
++                        }
++
++                        break;
++                    }
++
++                    default:
++                        processPt( item->GetPosition() );
++                        break;
++                    }
++                }
++            }
++
++            selection.SetIsHover( aDuplicateIsHover );
++        }
++        // We want to the first non-group item in the selection to be the reference point.
++        else if( selection.GetTopLeftItem()->Type() == SCH_GROUP_T )
++        {
++            SCH_GROUP* group = static_cast<SCH_GROUP*>( selection.GetTopLeftItem() );
++
++            bool      found = false;
++            SCH_ITEM* item = nullptr;
++
++            group->RunOnChildren(
++                    [&]( SCH_ITEM* schItem )
++                    {
++                        if( !found && schItem->Type() != SCH_GROUP_T )
++                        {
++                            item = schItem;
++                            found = true;
++                        }
++                    },
++                    RECURSE_MODE::RECURSE );
++
++            if( found )
++                selection.SetReferencePoint( item->GetPosition() );
++            else
++                selection.SetReferencePoint( group->GetPosition() );
++        }
++        else
++        {
++            SCH_ITEM* item = static_cast<SCH_ITEM*>( selection.GetTopLeftItem() );
++
++            selection.SetReferencePoint( item->GetPosition() );
++        }
++
++        return true;
++    }
++
++    return false;
++}
+diff --git a/eeschema/tools/sch_paste_ops.h b/eeschema/tools/sch_paste_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..83a10c11a682e345e3fda8085875fa9b9de0ed9f
+--- /dev/null
++++ b/eeschema/tools/sch_paste_ops.h
+@@ -0,0 +1,133 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef SCH_PASTE_OPS_H
++#define SCH_PASTE_OPS_H
++
++#include <eda_item.h>
++#include <math/vector2d.h>
++#include <sch_reference_list.h>
++#include <sch_sheet_path.h>
++
++#include <functional>
++#include <map>
++#include <set>
++#include <string>
++
++enum class PASTE_MODE;   // dialogs/dialog_paste_special.h
++
++class LIB_SYMBOL;
++class SCHEMATIC;
++class SCH_COMMIT;
++class SCH_ITEM;
++class SCH_SCREEN;
++class SCH_SELECTION;
++class SCH_SHEET;
++class SCH_SYMBOL;
++class TOOL_MANAGER;
++
++/**
++ * What eeschema's copy and paste need from the editor that runs them: the schematic edit frame
++ * (SCH_EDITOR_CONTROL) or a host without one.
++ */
++struct SCH_PASTE_HOST
++{
++    /// EESCHEMA_SETTINGS::m_AnnotatePanel.automatic
++    bool annotateAutomatic = false;
++
++    std::function<void( SCH_ITEM* aItem, SCH_SCREEN* aScreen )> addToScreen;
++
++    /// Load a pasted sheet's file from disk (false: not there, initSheet() makes an empty one)
++    std::function<bool( SCH_SHEET* aSheet, SCH_SHEET_PATH* aParent, const wxString& aFileName )> loadSheetFromFile;
++    std::function<void( SCH_SHEET* aSheet, const wxString& aFileName )> initSheet;
++
++    /// Annotate the selection as eeschema's automatic annotation does (ANNOTATE_SELECTION, the
++    /// schematic's sort order, method and start number, recursive, no reset)
++    std::function<void( SCH_COMMIT* aCommit )> annotateSelection;
++
++    std::function<void( const wxString& aMessage )> displayError;
++    std::function<bool( const wxString& aMessage )> confirm;
++
++    std::function<void()>                    clearSelection;
++    std::function<void( EDA_ITEMS* aItems )> selectItems;
++
++    /// Paste Special: ask for the paste mode (false: cancelled).  Unset for a plain paste.
++    std::function<bool( PASTE_MODE& aMode )> pasteSpecial;
++};
++
++
++/**
++ * SCH_EDITOR_CONTROL's copy and paste without the frame: the clipboard text of a selection, and
++ * Paste()'s work before the move (the clipboard parsed, the items given new KIIDs, pasted sheets
++ * linked to their files and numbered, symbols annotated as the paste mode says, the items added to
++ * the current sheet's screen and staged in the commit, then selected with the move's reference
++ * point).  The caller runs the move and pushes the commit, or reverts it.
++ */
++class SCH_PASTE_OPS
++{
++public:
++    SCH_PASTE_OPS( TOOL_MANAGER* aToolMgr, SCHEMATIC& aSchematic, SCH_PASTE_HOST aHost );
++
++    /// SCH_EDITOR_CONTROL::doCopy()'s clipboard text of @a aSelection on the schematic's current
++    /// sheet; the screens of the selected sheets go into @a aSupplementary (by file name).
++    static std::string FormatSelection( SCH_SELECTION& aSelection, SCHEMATIC& aSchematic,
++                                        std::map<wxString, SCH_SCREEN*>& aSupplementary );
++
++    /// @copydoc SCH_EDITOR_CONTROL::ChoosePasteLibSymbol()
++    static const LIB_SYMBOL* ChoosePasteLibSymbol( const SCH_SCREEN* aClipboardScreen,
++                                                   const SCH_SCREEN* aDestScreen,
++                                                   const wxString&   aLibSymbolName );
++
++    /**
++     * Paste @a aContent (KiCad's clipboard format, else a text item) into the current sheet.
++     *
++     * @param aIsDuplicate Duplicate (the reference point is the connection point nearest
++     *                     @a aEventPos, the selection a hover one if @a aDuplicateIsHover).
++     * @param aSupplementary the copied sheets' screens (FormatSelection()).
++     * @param aSheetsPasted set if sheets were pasted.
++     * @return true if the pasted items are selected and ready for the move.
++     */
++    bool Load( const std::string& aContent, bool aIsDuplicate, const VECTOR2I& aEventPos,
++               bool aDuplicateIsHover, const std::map<wxString, SCH_SCREEN*>& aSupplementary,
++               SCH_COMMIT& aCommit, bool& aSheetsPasted );
++
++private:
++    void updatePastedSymbol( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH& aPastePath,
++                             const KIID_PATH& aClipPath, bool aForceKeepAnnotations );
++
++    SCH_SHEET_PATH updatePastedSheet( SCH_SHEET* aSheet, const SCH_SHEET_PATH& aPastePath,
++                                      const KIID_PATH& aClipPath, bool aForceKeepAnnotations,
++                                      SCH_SHEET_LIST* aPastedSheets,
++                                      std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST>& aPastedSymbols,
++                                      SCH_COMMIT* aStage );
++
++    /**
++     * Reconcile every pasted symbol's instances against the current project.
++     *
++     * @see PrunePastedSymbolInstances() for the rules and for when it is safe to call this.
++     */
++    void prunePastedSymbolInstances();
++
++    TOOL_MANAGER*         m_toolMgr;
++    SCHEMATIC&            m_schematic;
++    SCH_PASTE_HOST        m_host;
++    std::set<SCH_SYMBOL*> m_pastedSymbols;
++};
++
++#endif // SCH_PASTE_OPS_H

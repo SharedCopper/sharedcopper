@@ -81,8 +81,14 @@ type Listener = () => void;
 
 const uid = () => crypto.randomUUID();
 
-/** An op's sheet file, for an add (schematic documents; boards have none). */
-const parentOf = (op: { parent?: string }) => (op.parent ? { parent: op.parent } : {});
+/**
+ * An op's sheet file, for an add, and the sheet files a sheet brings with it (schematic documents;
+ * boards have neither).
+ */
+const parentOf = (op: { parent?: string; files?: Record<string, string> }) => ({
+  ...(op.parent ? { parent: op.parent } : {}),
+  ...(op.files ? { files: op.files } : {}),
+});
 
 /** The core requests of a document kind. */
 const API = {
@@ -158,6 +164,8 @@ export class CollabSession {
   /** Server-confirmed state of each item a pending group touches (null: absent), and its sheet file. */
   private readonly confirmed = new Map<string, string | null>();
   private readonly parents = new Map<string, string>();
+  /** A removed sheet's sheet files as they were (to restore it whole). */
+  private readonly confirmedFiles = new Map<string, Record<string, string>>();
   private readonly undoStack: CapturedOp[][] = [];
   private readonly redoStack: CapturedOp[][] = [];
   private readonly listeners = new Set<Listener>();
@@ -374,6 +382,8 @@ export class CollabSession {
     for (const op of ops) {
       if (!this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, op.kind === "add" ? null : (op.before ?? null));
       if (op.parent) this.parents.set(op.kiid, op.parent);
+      // A removed sheet's files, to bring it back whole if the server refuses the removal
+      if (op.kind === "remove" && op.files && !this.confirmedFiles.has(op.kiid)) this.confirmedFiles.set(op.kiid, op.files);
     }
     const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin };
     this.pending.push(group);
@@ -626,7 +636,7 @@ export class CollabSession {
     for (const op of msg.resume.items) {
       const state = op.kind === "remove" ? null : (op.state ?? null);
       if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
-      await this.setTo(op.kiid, state, op.parent);
+      await this.setTo(op.kiid, state, op.parent, op.files);
       await this.reapplyPending(op.kiid);
     }
     this.forgetSettled();
@@ -652,13 +662,13 @@ export class CollabSession {
   }
 
   /** Set an item to a given state (null: absent), whatever it is locally now. */
-  private async setTo(kiid: string, state: string | null, parent?: string) {
+  private async setTo(kiid: string, state: string | null, parent?: string, files?: Record<string, string>) {
     const { state: local } = await this.core.request(this.api.stateOf, { kiid });
     if (local === state) return;
     const op: ApplyOp | null =
       state === null
         ? local === null ? null : { kind: "remove", kiid }
-        : local === null ? { kind: "add", kiid, state, ...parentOf({ parent }) } : { kind: "modify", kiid, state };
+        : local === null ? { kind: "add", kiid, state, ...parentOf({ parent, files }) } : { kind: "modify", kiid, state };
     if (!op) return;
     const r = await this.core.request(this.api.apply, { ops: [op], capture: false });
     if (!r.ok) this.note(`setTo ${kiid} failed: ${r.error}`);
@@ -709,13 +719,13 @@ export class CollabSession {
       if (!r.ok) {
         this.note(`server ops did not apply (${r.error}); applying one by one`);
         for (const op of msg.ops)
-          if (!this.pendingOn(op.kiid).length) await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent);
+          if (!this.pendingOn(op.kiid).length) await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
       }
     }
 
     // Our own echo, or items we have pending edits on: server state, then our pending edits
     for (const op of rebase) {
-      await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent);
+      await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
       await this.reapplyPending(op.kiid);
     }
 
@@ -744,7 +754,8 @@ export class CollabSession {
     const at = stack.lastIndexOf(group.ops);
     if (at >= 0) stack.splice(at, 1);
     for (const kiid of new Set(group.ops.map((o) => o.kiid))) {
-      if (this.confirmed.has(kiid)) await this.setTo(kiid, this.confirmed.get(kiid) ?? null, this.parents.get(kiid));
+      if (this.confirmed.has(kiid))
+        await this.setTo(kiid, this.confirmed.get(kiid) ?? null, this.parents.get(kiid), this.confirmedFiles.get(kiid));
       await this.reapplyPending(kiid);
     }
     this.forgetSettled();
@@ -756,6 +767,7 @@ export class CollabSession {
       if (!this.pendingOn(kiid).length) {
         this.confirmed.delete(kiid);
         this.parents.delete(kiid);
+        this.confirmedFiles.delete(kiid);
       }
   }
 }

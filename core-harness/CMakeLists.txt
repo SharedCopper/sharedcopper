@@ -62,9 +62,11 @@ endif()
 # same names (dialogs/..., widgets/...), so one include path cannot serve both.
 add_library( core_harness_sch STATIC
     src/schematic.cpp
+    src/sch_clipboard.cpp
     src/sch_collab.cpp
     src/sch_drawing.cpp
     src/sch_edit_script.cpp
+    src/sch_hierarchy.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
     src/sch_symbols.cpp

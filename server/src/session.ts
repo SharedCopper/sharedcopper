@@ -52,7 +52,13 @@ const b64 = (u8: Uint8Array) => Buffer.from(u8).toString("base64");
 
 /** What the server broadcasts of a group it applied: each item as it holds it now. */
 const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
-  ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after, ...(o.parent ? { parent: o.parent } : {}) }));
+  ops.map((o) => ({
+    kind: o.kind,
+    kiid: o.kiid,
+    state: o.after,
+    ...(o.parent ? { parent: o.parent } : {}),
+    ...(o.kind === "add" && o.files ? { files: o.files } : {}),
+  }));
 
 export class DocSession {
   readonly id: string;
@@ -273,7 +279,11 @@ export class DocSession {
     for (const [kiid, h] of this.history) {
       if (!h.length || h[h.length - 1].seq <= r.seq) continue;
       const now = this.model.stateOf(this.h, kiid);
-      items.push(now ? { kind: "modify", kiid, state: now.state, ...(now.parent ? { parent: now.parent } : {}) } : { kind: "remove", kiid });
+      items.push(
+        now
+          ? { kind: "modify", kiid, state: now.state, ...(now.parent ? { parent: now.parent } : {}), ...(now.files ? { files: now.files } : {}) }
+          : { kind: "remove", kiid },
+      );
     }
     return { accepted: r.pending.filter((g) => this.gids.has(g)), items };
   }
@@ -312,7 +322,8 @@ export class DocSession {
     const apply: ApplyOp[] = ops.map((op): ApplyOp => {
       if (op.kind === "remove") return { kind: "remove", kiid: op.kiid };
       if (!op.after) throw new Error(`${op.kind} ${op.kiid} without an after-state`);
-      if (op.kind === "add") return { kind: "add", kiid: op.kiid, state: op.after, ...(op.parent ? { parent: op.parent } : {}) };
+      if (op.kind === "add")
+        return { kind: "add", kiid: op.kiid, state: op.after, ...(op.parent ? { parent: op.parent } : {}), ...(op.files ? { files: op.files } : {}) };
       const concurrent = (this.history.get(op.kiid) ?? []).some((h) => h.seq > baseSeq && h.clientId !== clientId);
       if (concurrent && op.complete && op.props?.length) {
         merged.push(op.kiid);

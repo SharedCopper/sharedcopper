@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 22:49:15 -0800
+Subject: [PATCH] eeschema tools: draw a hierarchical sheet without a frame
+
+A host with no schematic edit frame and no event loop could not draw a
+hierarchical sheet with eeschema's own DrawSheet(): its loop waits for
+events, sizes the sheet to the frame's grid, opens the sheet dialog,
+gives a new sheet its file through the frame and annotates through it.
+
+Add SCH_DRAWING_TOOLS::HostSheetBegin/Motion/Place/Cancel: DrawSheet()'s
+first click (the new sheet with eeschema's defaults and the next page
+number), the corner following the pointer, and the second click, where
+the host does what the sheet dialog does, then the fields are placed,
+the sheet is staged into the host's commit and annotated as eeschema's
+automatic annotation does (AnnotateSchematicSymbols()).  Without a frame
+sizeSheet() takes the canvas grid's nearest point.
+
+Move SCH_EDIT_FRAME::InitSheet()'s body (a new, empty sheet file with the
+page settings and title block fields its parent exports) into
+InitSheetScreen(), which the frame method calls.  No behaviour change
+with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_sheet.h                 |  11 +++
+ eeschema/sheet.cpp                   |  15 ++-
+ eeschema/tools/sch_drawing_tools.cpp | 135 ++++++++++++++++++++++++++-
+ eeschema/tools/sch_drawing_tools.h   |  20 ++++
+ 4 files changed, 176 insertions(+), 5 deletions(-)
+
+diff --git a/eeschema/sch_sheet.h b/eeschema/sch_sheet.h
+index bd6e225e258296adbb70e34480e9d748e91db14e..00480d14c5e7d2bcf91dda7cc06ec9a45704fe17 100644
+--- a/eeschema/sch_sheet.h
++++ b/eeschema/sch_sheet.h
+@@ -767,4 +767,15 @@ private:
+ };
+ 
+ 
++class EESCHEMA_SETTINGS;
++
++/**
++ * Give a new sheet a new, empty sheet file @a aNewFilename (SCH_EDIT_FRAME::InitSheet() without
++ * the frame): its page settings and title block fields taken from @a aParentScreen as the
++ * "export to other sheets" page settings in @a aCfg say.  Defined in sheet.cpp.
++ */
++void InitSheetScreen( SCHEMATIC& aSchematic, SCH_SCREEN* aParentScreen, EESCHEMA_SETTINGS* aCfg,
++                      SCH_SHEET* aSheet, const wxString& aNewFilename );
++
++
+ #endif // SCH_SHEEET_H
+diff --git a/eeschema/sheet.cpp b/eeschema/sheet.cpp
+index 3002a7164933a2b1dad66ee3fa5e804327086b74..52b868c811c5f4c0061984daa9a655b2f0d49d1d 100644
+--- a/eeschema/sheet.cpp
++++ b/eeschema/sheet.cpp
+@@ -115,18 +115,25 @@ bool SCH_EDIT_FRAME::checkForNoFullyDefinedLibIds( SCH_SHEET* aSheet )
+ 
+ void SCH_EDIT_FRAME::InitSheet( SCH_SHEET* aSheet, const wxString& aNewFilename )
+ {
+-    SCH_SCREEN* newScreen = new SCH_SCREEN( &Schematic() );
++    InitSheetScreen( Schematic(), GetScreen(), eeconfig(), aSheet, aNewFilename );
++}
++
++
++void InitSheetScreen( SCHEMATIC& aSchematic, SCH_SCREEN* aParentScreen, EESCHEMA_SETTINGS* aCfg,
++                      SCH_SHEET* aSheet, const wxString& aNewFilename )
++{
++    SCH_SCREEN* newScreen = new SCH_SCREEN( &aSchematic );
+     aSheet->SetScreen( newScreen );
+     aSheet->GetScreen()->SetContentModified();
+     aSheet->GetScreen()->SetFileName( aNewFilename );
+ 
+-    EESCHEMA_SETTINGS* cfg = eeconfig();
++    EESCHEMA_SETTINGS* cfg = aCfg;
+     wxCHECK( cfg, /* void */ );
+ 
+     if( cfg->m_PageSettings.export_paper )
+-        newScreen->SetPageSettings( GetScreen()->GetPageSettings() );
++        newScreen->SetPageSettings( aParentScreen->GetPageSettings() );
+ 
+-    const TITLE_BLOCK& tb1 = GetScreen()->GetTitleBlock();
++    const TITLE_BLOCK& tb1 = aParentScreen->GetTitleBlock();
+     TITLE_BLOCK        tb2 = newScreen->GetTitleBlock();
+ 
+     if( cfg->m_PageSettings.export_revision )
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index 75cc77fbc5978a2b8f36807abf9f5360ab648d1e..7af98f4f046502d97711aceb687eefa9ed71d5b2 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -75,6 +75,7 @@
+ #include <sync_sheet_pin/sheet_synchronization_agent.h>
+ #include <string_utils.h>
+ #include <wildcards_and_files_ext.h>
++#include <annotate_ops.h>
+ #include <wx/filedlg.h>
+ #include <wx/msgdlg.h>
+ 
+@@ -3116,7 +3117,10 @@ void SCH_DRAWING_TOOLS::sizeSheet( SCH_SHEET* aSheet, const VECTOR2I& aPos )
+     size.x = std::max( size.x, minSize.x );
+     size.y = std::max( size.y, minSize.y );
+ 
+-    VECTOR2I grid = m_frame->GetNearestGridPosition( pos + size );
++    // Without a frame, the nearest point of the canvas grid (a schematic's grid origin is 0, 0)
++    VECTOR2D gridPoint = m_frame ? VECTOR2D( 0, 0 ) : getView()->GetGAL()->GetGridPoint( pos + size );
++    VECTOR2I grid = m_frame ? m_frame->GetNearestGridPosition( pos + size )
++                            : VECTOR2I( KiROUND( gridPoint.x ), KiROUND( gridPoint.y ) );
+     VECTOR2I gridSize = getView()->GetGAL()->GetGridSize();
+ 
+     // Keep the corner on-grid without letting inward rounding violate the minimum size.
+@@ -3932,6 +3936,135 @@ SCH_SYMBOL* SCH_DRAWING_TOOLS::HostSymbol() const
+ }
+ 
+ 
++SCH_SHEET* SCH_DRAWING_TOOLS::HostSheetBegin( const VECTOR2I& aPos, bool aSnap )
++{
++    HostSheetCancel();
++
++    EESCHEMA_SETTINGS* cfg = toolSettings();
++    auto               host = std::make_unique<HOST_SHEET>();
++
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->grid->SetSnap( aSnap );
++    host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    toolClearSelection();
++
++    // DrawSheet()'s first click
++    VECTOR2I   cursorPos = host->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_GRAPHICS );
++    SCH_SHEET* sheet = new SCH_SHEET( toolSheet().Last(), cursorPos );
++    sheet->SetScreen( nullptr );
++
++    wxString ext = wxString( "." ) + FILEEXT::KiCadSchematicFileExtension;
++
++    sheet->GetField( FIELD_T::SHEET_NAME )->SetText( wxT( "Untitled Sheet" ) );
++    sheet->GetField( FIELD_T::SHEET_FILENAME )->SetText( wxT( "untitled" ) + ext );
++    sheet->SetFlags( IS_NEW | IS_MOVING );
++    sheet->SetBorderWidth( schIUScale.MilsToIU( cfg->m_Drawing.default_line_thickness ) );
++    sheet->SetBorderColor( cfg->m_Drawing.default_sheet_border_color );
++    sheet->SetBackgroundColor( cfg->m_Drawing.default_sheet_background_color );
++
++    host->sheet = sheet;
++    m_hostSheet = std::move( host );
++    sizeSheet( sheet, cursorPos );
++
++    SCH_SHEET_LIST hierarchy = toolSchematic().Hierarchy();
++    SCH_SHEET_PATH instance = toolSheet();
++    instance.push_back( sheet );
++    wxString pageNumber = hierarchy.GetNextPageNumber();
++    instance.SetPageNumber( pageNumber );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( sheet->Clone() );
++    return sheet;
++}
++
++
++void SCH_DRAWING_TOOLS::HostSheetMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostSheet )
++        return;
++
++    // DrawSheet() for a motion event
++    m_hostSheet->grid->SetSnap( aSnap );
++
++    VECTOR2I cursorPos = m_hostSheet->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_GRAPHICS );
++
++    sizeSheet( m_hostSheet->sheet, cursorPos );
++    m_view->ClearPreview();
++    m_view->AddToPreview( m_hostSheet->sheet->Clone() );
++}
++
++
++bool SCH_DRAWING_TOOLS::HostSheetPlace( SCH_COMMIT* aCommit, const std::function<bool( SCH_SHEET* )>& aEdit )
++{
++    if( !m_hostSheet )
++        return false;
++
++    SCH_SHEET* sheet = m_hostSheet->sheet;
++
++    // DrawSheet()'s second click: the sheet dialog (dropped when cancelled), then the sheet placed
++    if( !aEdit( sheet ) )
++    {
++        HostSheetCancel();
++        return false;
++    }
++
++    m_view->ClearPreview();
++
++    EESCHEMA_SETTINGS*  cfg = toolSettings();
++    SCHEMATIC_SETTINGS& schSettings = toolSchematic().Settings();
++    SCH_SCREEN*         screen = toolScreen();
++
++    sheet->AutoplaceFields( screen, AUTOPLACE_AUTO );
++
++    // We need to manually add the sheet to the screen otherwise annotation will not be able to find
++    // the sheet and its symbols to annotate.
++    toolAddToScreen( sheet, screen );
++    aCommit->Added( sheet, screen );
++    m_hostSheet->sheet = nullptr;
++    m_hostSheet.reset();
++
++    // Refresh the hierarchy so the new sheet and its symbols are found during annotation.
++    toolSchematic().RefreshHierarchy();
++
++    if( cfg->m_AnnotatePanel.automatic )
++    {
++        // Annotation will remove this from selection, but we add it back later
++        m_selectionTool->AddItemToSel( sheet );
++
++        NULL_REPORTER reporter;
++
++        AnnotateSchematicSymbols( toolSchematic(), *m_selectionTool, aCommit, ANNOTATE_SELECTION,
++                                  (ANNOTATE_ORDER_T) schSettings.m_AnnotateSortOrder,
++                                  (ANNOTATE_ALGO_T) schSettings.m_AnnotateMethod, true, /* recursive */
++                                  schSettings.m_AnnotateStartNum, true,                 /* reset */
++                                  false,                                                /* regroup */
++                                  false,                                                /* repair */
++                                  reporter );
++    }
++
++    m_selectionTool->AddItemToSel( sheet );
++    return true;
++}
++
++
++void SCH_DRAWING_TOOLS::HostSheetCancel()
++{
++    if( !m_hostSheet )
++        return;
++
++    m_view->ClearPreview();
++    delete m_hostSheet->sheet;
++    m_hostSheet.reset();
++}
++
++
++SCH_SHEET* SCH_DRAWING_TOOLS::HostSheet() const
++{
++    return m_hostSheet ? m_hostSheet->sheet : nullptr;
++}
++
++
+ void SCH_DRAWING_TOOLS::setTransitions()
+ {
+ #ifndef KICAD_WEB_CORE
+diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
+index 1d870f4b3a3e6dcc637b5b9c452f7f30ea03c22e..0b3f88120e325b88aef9e7613507e1b9eefffb82 100644
+--- a/eeschema/tools/sch_drawing_tools.h
++++ b/eeschema/tools/sch_drawing_tools.h
+@@ -128,6 +128,19 @@ public:
+     void        HostSymbolCancel();
+     SCH_SYMBOL* HostSymbol() const;
+ 
++    /// DrawSheet()'s first click at @a aPos: a new sheet ("Untitled Sheet", eeschema's default
++    /// border and colours, the next page number) whose corner follows the pointer.
++    SCH_SHEET* HostSheetBegin( const VECTOR2I& aPos, bool aSnap );
++    void       HostSheetMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// The second click: @a aEdit does what eeschema's sheet dialog does (name, file: a new file,
++    /// or one already in the hierarchy; false cancels and the sheet is dropped), then the sheet's
++    /// fields are placed, it is staged into @a aCommit and annotated as eeschema's automatic
++    /// annotation does.
++    bool       HostSheetPlace( SCH_COMMIT* aCommit, const std::function<bool( SCH_SHEET* )>& aEdit );
++    void       HostSheetCancel();
++    SCH_SHEET* HostSheet() const;
++
+ private:
+     void hostSymbolAdd( SCH_SYMBOL* aSymbol, bool aAnnotate, bool aAutoplace );
+ 
+@@ -230,9 +243,16 @@ private:
+         std::unique_ptr<EE_GRID_HELPER> grid;
+     };
+ 
++    struct HOST_SHEET
++    {
++        SCH_SHEET*                      sheet = nullptr;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
+     std::unique_ptr<HOST_SINGLE>    m_hostSingle;
+     std::unique_ptr<HOST_TWO_CLICK> m_hostTwoClick;
+     std::unique_ptr<HOST_SYMBOL>    m_hostSymbol;
++    std::unique_ptr<HOST_SHEET>     m_hostSheet;
+ };
+ 
+ #endif /* SCH_DRAWING_TOOLS_H */

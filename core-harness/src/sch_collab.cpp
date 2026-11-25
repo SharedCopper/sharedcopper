@@ -36,6 +36,7 @@
 #include <richio.h>
 #include <sch_commit.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.h>
 #include <sch_item.h>
 #include <sch_screen.h>
 #include <sch_selection.h>
@@ -516,6 +517,108 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
 }
 
 
+// ---------------------------------------------------------------------------------------------
+// Sheet files that come and go with a sheet (a new sheet's file, a removed sheet's)
+
+/// A sheet file as KiCad saves it, through a sheet that shows it.
+std::string formatScreen( SCHEMATIC& aSch, SCH_SHEET* aSheet )
+{
+    try
+    {
+        STRING_FORMATTER   formatter;
+        SCH_IO_KICAD_SEXPR io;
+        io.FormatSchematicToFormatter( &formatter, aSheet, &aSch );
+        return formatter.GetString();
+    }
+    catch( const IO_ERROR& e )
+    {
+        return "<save error: " + utf8( e.What() ) + ">";
+    }
+}
+
+
+/// The sheet files under @a aSheet (its own and its sub-sheets', recursively) that are not in
+/// @a aElsewhere, as {"<path in the project>": base64 of the file}: what a copy without them needs to
+/// make the sheet whole.
+void subtreeFiles( SCHEMATIC& aSch, SCH_SHEET* aSheet, const std::set<SCH_SCREEN*>& aElsewhere, json& aFiles,
+                   std::set<SCH_SCREEN*>& aSeen )
+{
+    SCH_SCREEN* screen = aSheet->GetScreen();
+
+    if( !screen || aSeen.count( screen ) || aElsewhere.count( screen ) || screen->GetFileName().IsEmpty() )
+        return;
+
+    aSeen.insert( screen );
+    aFiles[relPath( aSch, screen )] = b64encode( formatScreen( aSch, aSheet ) );
+
+    std::vector<SCH_SHEET*> subs;
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_SHEET_T ) )
+        subs.push_back( static_cast<SCH_SHEET*>( item ) );
+
+    std::sort( subs.begin(), subs.end(), []( SCH_SHEET* a, SCH_SHEET* b ) { return a->m_Uuid < b->m_Uuid; } );
+
+    for( SCH_SHEET* sub : subs )
+        subtreeFiles( aSch, sub, aElsewhere, aFiles, aSeen );
+}
+
+
+/**
+ * Give a sheet being added its file: the one already in the hierarchy, else the one the op carries
+ * in @a aFiles (parsed as KiCad reads a sheet file, its sub-sheets resolved the same way), else a
+ * new empty one (as the API's create handler and eeschema's paste find or make it).
+ */
+void attachScreen( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen, const json& aFiles )
+{
+    if( aSheet->GetScreen() )
+        return;
+
+    wxFileName fn( aSheet->GetFileName() );
+
+    if( fn.IsRelative() )
+        fn.MakeAbsolute( wxFileName( aParentScreen->GetFileName() ).GetPath() );
+
+    wxString    path = fn.GetFullPath();
+    SCH_SCREEN* existing = nullptr;
+
+    if( aSch.Root().SearchHierarchy( path, &existing ) && existing )
+    {
+        aSheet->SetScreen( existing );
+        return;
+    }
+
+    SCH_SCREEN* screen = new SCH_SCREEN( &aSch );
+    screen->SetFileName( path );
+    aSheet->SetScreen( screen );
+
+    wxFileName rel( path );
+    rel.MakeRelativeTo( projectDir( aSch ) );
+    std::string key = utf8( rel.GetFullPath( wxPATH_UNIX ) );
+
+    if( !aFiles.is_object() || !aFiles.contains( key ) || !aFiles[key].is_string() )
+        return;
+
+    std::string text = b64decode( aFiles[key].get<std::string>() );
+
+    try
+    {
+        STRING_LINE_READER        reader( text, path );
+        SCH_IO_KICAD_SEXPR_PARSER parser( &reader, nullptr, 0, &aSch.Root() );
+        parser.ParseSchematic( aSheet );
+    }
+    catch( const IO_ERROR& )
+    {
+        // As a sheet file KiCad cannot read: what was read is kept
+    }
+
+    screen->SetParent( &aSch );
+    screen->UpdateLocalLibSymbolLinks();
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_SHEET_T ) )
+        attachScreen( aSch, static_cast<SCH_SHEET*>( item ), screen, aFiles );
+}
+
+
 std::vector<wxString> propNames( const json& aProps )
 {
     std::vector<wxString> names;
@@ -588,6 +691,13 @@ public:
             SCH_COMMIT( aMgr ),
             m_sch( aSch )
     {
+        // The sheet files before the edit: a sheet's add carries the files it brings, its remove
+        // the files that go with it (sch_collab.h)
+        if( SCHEMATIC* sch = KICADWEB::GetSchematic( aSch ) )
+        {
+            for( SCH_SCREEN* screen : sheetFiles( *sch ) )
+                m_screensBefore.insert( screen );
+        }
     }
 
     struct REC
@@ -824,6 +934,8 @@ private:
             ops.push_back( op );
         }
 
+        attachFiles( *sch, ops );
+
         // In KIID order: the order things were staged in follows R-tree walks (the clean-up's),
         // which differ between standard libraries and with the tree's history
         std::sort( ops.begin(), ops.end(),
@@ -836,9 +948,84 @@ private:
         return ops;
     }
 
-    int              m_sch;
-    std::vector<REC> m_recs;
-    bool             m_inPush = false;
+    /**
+     * Sheets added with files the hierarchy did not have before the edit carry those files
+     * ("files": {"<path>": base64}), removed sheets the files that left with them; ops of items in
+     * those files are dropped (the files hold them).
+     */
+    void attachFiles( SCHEMATIC& aSch, json& aOps )
+    {
+        std::set<SCH_SCREEN*> after;
+
+        for( SCH_SCREEN* screen : sheetFiles( aSch ) )
+            after.insert( screen );
+
+        // The sheets this edit removed (unowned now, freed after the capture)
+        std::map<std::string, SCH_SHEET*> removedSheets;
+
+        for( REC& rec : m_recs )
+        {
+            if( rec.type == CHT_REMOVE && !rec.duringPush && rec.item && rec.item->Type() == SCH_SHEET_T )
+                removedSheets[kiidStr( rec.id )] = static_cast<SCH_SHEET*>( rec.item );
+        }
+
+        std::set<std::string> carried;
+
+        for( json& op : aOps )
+        {
+            if( op.value( "type", "" ) != "SCH_SHEET" )
+                continue;
+
+            std::string           kind = op.value( "kind", "" );
+            SCH_SHEET*            sheet = nullptr;
+            const std::set<SCH_SCREEN*>* elsewhere = nullptr;
+
+            if( kind == "add" )
+            {
+                sheet = dynamic_cast<SCH_SHEET*>( locate( aSch, KIID( wxString::FromUTF8( op["kiid"].get<std::string>() ) ) ).item );
+                elsewhere = &m_screensBefore;
+            }
+            else if( kind == "remove" )
+            {
+                auto it = removedSheets.find( op["kiid"].get<std::string>() );
+                sheet = it == removedSheets.end() ? nullptr : it->second;
+                elsewhere = &after;
+            }
+
+            if( !sheet )
+                continue;
+
+            json                  files = json::object();
+            std::set<SCH_SCREEN*> seen;
+            subtreeFiles( aSch, sheet, *elsewhere, files, seen );
+
+            if( files.empty() )
+                continue;
+
+            for( const auto& [path, text] : files.items() )
+                carried.insert( path );
+
+            op["files"] = files;
+        }
+
+        if( carried.empty() )
+            return;
+
+        json kept = json::array();
+
+        for( json& op : aOps )
+        {
+            if( !carried.count( op.value( "parent", "" ) ) )
+                kept.push_back( std::move( op ) );
+        }
+
+        aOps = std::move( kept );
+    }
+
+    int                   m_sch;
+    std::vector<REC>      m_recs;
+    bool                  m_inPush = false;
+    std::set<SCH_SCREEN*> m_screensBefore;
 };
 
 
@@ -893,6 +1080,7 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         SCH_SCREEN*               screen = nullptr;
         std::unique_ptr<SCH_ITEM> item;
         std::vector<wxString>     props;
+        json                      files;
     };
 
     std::vector<PREPARED> prepared;
@@ -929,6 +1117,7 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
             if( kiidStr( p.item->m_Uuid ) != kiid )
                 return errorJson( "add: state KIID does not match the op's", i );
 
+            p.files = op.value( "files", json::object() );
             seenAdds.insert( kiid );
         }
         else if( p.kind == "modify" || p.kind == "props" || p.kind == "remove" )
@@ -975,28 +1164,10 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
             SCH_ITEM* item = p.item.release();
             item->SetParent( p.screen );
 
-            // A sheet symbol shows its file: the one already in the hierarchy, else a new empty one
-            // (as the API's create handler and eeschema's paste find or make it)
-            if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ); sheet && !sheet->GetScreen() )
-            {
-                wxFileName fn( sheet->GetFileName() );
-
-                if( fn.IsRelative() )
-                    fn.MakeAbsolute( wxFileName( p.screen->GetFileName() ).GetPath() );
-
-                SCH_SCREEN* existing = nullptr;
-
-                if( sch->Root().SearchHierarchy( fn.GetFullPath(), &existing ) && existing )
-                {
-                    sheet->SetScreen( existing );
-                }
-                else
-                {
-                    SCH_SCREEN* screen = new SCH_SCREEN( sch );
-                    screen->SetFileName( fn.GetFullPath() );
-                    sheet->SetScreen( screen );
-                }
-            }
+            // A sheet symbol shows its file: the one already in the hierarchy, else the one the op
+            // brings, else a new empty one
+            if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
+                attachScreen( *sch, sheet, p.screen, p.files );
 
             commit.Add( item, p.screen );
         }
@@ -1047,6 +1218,18 @@ std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
     j["parent"] = relPath( *sch, l.screen );
     j["state"] = encodeState( *sch, l.screen, l.item );
     j["fp"] = fingerprint( formatSexpr( *sch, l.screen, l.item ) );
+
+    // A sheet with its files, for a copy that has neither (a late joiner's catch-up adds it)
+    if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( l.item ) )
+    {
+        json                  files = json::object();
+        std::set<SCH_SCREEN*> seen;
+        subtreeFiles( *sch, sheet, {}, files, seen );
+
+        if( !files.empty() )
+            j["files"] = files;
+    }
+
     return j.dump();
 }
 
@@ -1576,4 +1759,43 @@ std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLim
     }
 
     return out.dump();
+}
+
+
+std::string KICADWEB::SchSheetFiles( int aSch, SCH_SHEET* aSheet )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       files = json::object();
+
+    if( sch && aSheet )
+    {
+        std::set<SCH_SCREEN*> seen;
+        subtreeFiles( *sch, aSheet, {}, files, seen );
+    }
+
+    return files.dump();
+}
+
+
+bool KICADWEB::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen,
+                                   const std::string& aFilesJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       files = json::parse( aFilesJson, nullptr, false );
+
+    if( !sch || !aSheet || aSheet->GetScreen() || !files.is_object() )
+        return false;
+
+    wxFileName fn( aSheet->GetFileName() );
+
+    if( fn.IsRelative() )
+        fn.MakeAbsolute( wxFileName( aParentScreen->GetFileName() ).GetPath() );
+
+    fn.MakeRelativeTo( projectDir( *sch ) );
+
+    if( !files.contains( utf8( fn.GetFullPath( wxPATH_UNIX ) ) ) )
+        return false;
+
+    attachScreen( *sch, aSheet, aParentScreen, files );
+    return aSheet->GetScreen() != nullptr;
 }

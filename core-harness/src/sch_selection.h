@@ -26,6 +26,7 @@
 #ifndef KICADWEB_SCH_SELECTION_H
 #define KICADWEB_SCH_SELECTION_H
 
+#include <memory>
 #include <string>
 
 namespace KIGFX
@@ -34,6 +35,7 @@ class VIEW;
 class VIEW_CONTROLS;
 }
 
+class SCH_COMMIT;
 class SCH_SELECTION_TOOL;
 class SCH_MOVE_TOOL;
 class SCH_EDIT_TOOL;
@@ -97,6 +99,11 @@ std::string SchSelectionGet( int aSch );
 /// pointer moves (snapped to the grid unless @a aSnap is false), and the move ends (one commit, its
 /// ops: what moved, the wires that followed or were added, junctions, clean-up) or is cancelled.
 std::string SchMoveBegin( int aSch, bool aDrag, double aX, double aY );
+
+/// A move of new items @a aCommit holds and the selection tool has selected, with the selection's
+/// reference point set (a paste: sch_clipboard.h): they jump to the pointer and follow it; the
+/// commit becomes the move's (pushed by SchMoveEnd(), reverted by SchMoveCancel()).
+std::string SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMMIT> aCommit, double aX, double aY );
 void        SchMoveTo( int aSch, double aX, double aY, bool aSnap );
 std::string SchMoveEnd( int aSch );
 void        SchMoveCancel( int aSch );

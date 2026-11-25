@@ -5,8 +5,10 @@
  */
 
 #include "sch_edit_script.h"
+#include "sch_clipboard.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
 #include "sch_symbols.h"
@@ -16,11 +18,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <tuple>
 #include <vector>
 
 using json = nlohmann::json;
@@ -40,7 +44,14 @@ json planned( const json& aOps )
         if( kind == "remove" )
             out.push_back( { { "kind", "remove" }, { "kiid", op["kiid"] } } );
         else if( kind == "add" )
-            out.push_back( { { "kind", "add" }, { "kiid", op["kiid"] }, { "parent", op["parent"] }, { "state", op["after"] } } );
+        {
+            json a = { { "kind", "add" }, { "kiid", op["kiid"] }, { "parent", op["parent"] }, { "state", op["after"] } };
+
+            if( op.contains( "files" ) )
+                a["files"] = op["files"];
+
+            out.push_back( a );
+        }
         else
             out.push_back( { { "kind", "modify" }, { "kiid", op["kiid"] }, { "state", op["after"] } } );
     }
@@ -64,7 +75,14 @@ json inverse( int aCopy, const json& aOps )
         if( kind == "add" && exists )
             out.push_back( { { "kind", "remove" }, { "kiid", kiid } } );
         else if( kind == "remove" && !exists && op.contains( "before" ) )
-            out.push_back( { { "kind", "add" }, { "kiid", kiid }, { "parent", op["parent"] }, { "state", op["before"] } } );
+        {
+            json a = { { "kind", "add" }, { "kiid", kiid }, { "parent", op["parent"] }, { "state", op["before"] } };
+
+            if( op.contains( "files" ) )
+                a["files"] = op["files"];
+
+            out.push_back( a );
+        }
         else if( kind == "modify" && exists && op.contains( "before" ) )
         {
             if( op.value( "complete", false ) && op.contains( "props" ) && !op["props"].empty() )
@@ -304,6 +322,56 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
     return out;
 }
 
+/// Show sheet @a aIndex (SchSheets() order; -1: the sheet shown) zoomed in at a free point (the
+/// page's centre, on the 50 mil grid): where a paste or a new sheet goes.
+std::pair<double, double> showPoint( int aCopy, int aViewer, int aIndex, double aFx = 0.5, double aFy = 0.5 )
+{
+    json sheets = json::parse( KICADWEB::SchSheets( aCopy ) );
+    json sheet;
+
+    if( aIndex >= 0 && aIndex < (int) sheets.size() )
+    {
+        sheet = sheets[aIndex];
+        KICADWEB::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
+    }
+    else
+    {
+        json shown = json::parse( KICADWEB::SchViewerSheet( aViewer ) );
+
+        for( const json& s : sheets )
+        {
+            if( shown.is_object() && s.value( "path", "" ) == shown.value( "path", "" ) )
+                sheet = s;
+        }
+
+        if( sheet.is_null() )
+            sheet = sheets[0];
+    }
+
+    const double grid = 1270000;   // 50 mil
+    json         pm = sheet["pageMils"];
+    double       x = std::round( pm[0].get<double>() * 25400 * aFx / grid ) * grid;
+    double       y = std::round( pm[1].get<double>() * 25400 * aFy / grid ) * grid;
+    const double nmPerPixel = 25400;
+    KICADWEB::SchViewerSetViewport( aViewer, x - 800 * nmPerPixel, y - 500 * nmPerPixel, nmPerPixel );
+    return { x, y };
+}
+
+
+/// A paste or duplicate that began a move (sch_clipboard.h): to (x, y) + (dx, dy) in two pointer
+/// steps, then the drop.
+json finishPaste( int aCopy, const json& aBegun, double aX, double aY, double aDx, double aDy )
+{
+    if( !aBegun.value( "ok", false ) )
+        return aBegun;
+
+    KICADWEB::SchMoveTo( aCopy, aX + aDx / 2, aY + aDy / 2, true );
+    KICADWEB::SchMoveTo( aCopy, aX + aDx, aY + aDy, true );
+    json r = json::parse( KICADWEB::SchMoveEnd( aCopy ) );
+    r["pasted"] = aBegun["items"];
+    return r;
+}
+
 } // namespace
 
 
@@ -326,6 +394,7 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
 
     std::map<std::string, int>                     copies = { { "a", aA }, { "b", aB } };
     std::map<std::string, std::vector<json>>       undo, redo;
+    std::map<std::string, std::string>             clips;   // each client's clipboard
     json                                           steps = json::array();
     bool                                           ok = true;
 
@@ -366,7 +435,8 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         // and put the pointer on it, as a user would
         json at;
 
-        if( what == "drag" || what == "move" || what == "delete" || what == "rotate" || what == "mirror" )
+        if( what == "drag" || what == "move" || what == "delete" || what == "rotate" || what == "mirror"
+            || what == "copyPaste" || what == "duplicate" || what == "cut" )
         {
             stage = "select";
             at = showAndSelect( me, viewers[by], ids );
@@ -429,6 +499,175 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         {
             stage = "draw";
             result = draw( me, viewers[by], kiid, step );
+        }
+        else if( what == "copyPaste" || what == "pasteClip" )
+        {
+            // Ctrl+C on the item (or the clipboard a cut left), then Ctrl+V on the sheet asked for
+            // (or this one, beside the item), the pasted items following the pointer to the drop
+            stage = "copy";
+            std::string text = clips[by];
+
+            if( what == "copyPaste" )
+            {
+                json c = json::parse( SchClipboardCopy( me, x, y ) );
+                text = c.value( "text", "" );
+                clips[by] = text;
+            }
+
+            double px = x, py = y;
+
+            if( step.contains( "toSheet" ) || what == "pasteClip" )
+                std::tie( px, py ) = showPoint( me, viewers[by], step.value( "toSheet", -1 ) );
+
+            stage = "paste";
+            json begun = json::parse( SchClipboardPaste( me, text, px, py ) );
+            result = finishPaste( me, begun, px, py, step.value( "dx", 0.0 ), step.value( "dy", 0.0 ) );
+
+            if( begun.contains( "messages" ) )
+                out["messages"] = begun["messages"];
+        }
+        else if( what == "duplicate" )
+        {
+            stage = "duplicate";
+            json begun = json::parse( SchClipboardDuplicate( me, x, y ) );
+            result = finishPaste( me, begun, x, y, step.value( "dx", 0.0 ), step.value( "dy", 0.0 ) );
+        }
+        else if( what == "cut" )
+        {
+            stage = "cut";
+            result = json::parse( SchClipboardCut( me, x, y ) );
+            clips[by] = result.value( "text", "" );
+        }
+        else if( what == "annotate" || what == "clearAnnotation" )
+        {
+            stage = what;
+            json options = step.value( "options", json::object() );
+            result = json::parse( what == "annotate" ? SchAnnotate( me, options.dump() )
+                                                     : SchClearAnnotation( me, options.dump() ) );
+            // (sorted: eeschema lists them in the order it walks a sheet's R-tree, which differs between
+            // builds; what they say does not)
+            json messages = result.value( "messages", json::array() );
+            std::sort( messages.begin(), messages.end(),
+                       []( const json& a, const json& b ) { return a.dump() < b.dump(); } );
+            out["messages"] = messages;
+        }
+        else if( what == "sheet" )
+        {
+            // eeschema's Draw Sheet on the sheet asked for: two clicks, then the sheet dialog
+            stage = "sheet";
+            auto [px, py] = showPoint( me, viewers[by], step.value( "onSheet", 0 ), step.value( "fx", 0.5 ),
+                                       step.value( "fy", 0.5 ) );
+            double w = step.value( "w", 2000 * 25400.0 ), h = step.value( "h", 1500 * 25400.0 );
+
+            SchDrawTool( me, "sheet" );
+            SchDrawBegin( me, px, py, true, "" );
+            SchDrawMotion( me, px + w / 2, py + h / 2, true );
+            SchDrawMotion( me, px + w, py + h, true );
+            json click = json::parse( SchDrawClick( me, px + w, py + h, true, false ) );
+            json props = step.value( "props", json::object() );
+            out["defaults"] = click.value( "defaults", json() );
+
+            // Another instance of a sheet file the hierarchy has (the first one that is not the
+            // root's, which would be recursive)
+            if( props.value( "linkTo", "" ) == "first" )
+            {
+                std::string root = json::parse( SchSheets( me ) )[0].value( "file", "" );
+
+                for( const json& f : out["defaults"].value( "files", json::array() ) )
+                {
+                    if( f.get<std::string>() != root )
+                    {
+                        props["file"] = f;
+                        break;
+                    }
+                }
+
+                props.erase( "linkTo" );
+
+                if( !props.contains( "file" ) )
+                {
+                    SchDrawTool( me, "" );
+                    out["skipped"] = true;
+                    out["ok"] = true;
+                    out["converged"] = true;
+                    steps.push_back( out );
+                    return;
+                }
+            }
+
+            result = json::parse( SchDrawSheetPlace( me, props.dump() ) );
+            SchDrawTool( me, "" );
+        }
+        else if( what == "label" )
+        {
+            // A label placed on the sheet that shows the file named (eeschema's label tool, the
+            // dialog's text and shape given)
+            stage = "label";
+            int  index = -1;
+            json sheets = json::parse( SchSheets( me ) );
+
+            for( size_t i = 0; i < sheets.size(); ++i )
+            {
+                if( sheets[i].value( "file", "" ) == step.value( "file", "" ) && index < 0 )
+                    index = (int) i;
+            }
+
+            if( index < 0 )
+            {
+                out["skipped"] = true;
+                out["ok"] = true;
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            auto [px, py] = showPoint( me, viewers[by], index, step.value( "fx", 0.5 ), step.value( "fy", 0.5 ) );
+            SchDrawTool( me, step.value( "tool", "hierLabel" ) );
+            SchDrawBegin( me, px, py, true, step.value( "props", json::object() ).dump() );
+            SchDrawMotion( me, px, py, true );
+            result = json::parse( SchDrawClick( me, px, py, true, false ) );
+            SchDrawTool( me, "" );
+        }
+        else if( what == "syncPins" )
+        {
+            // Sync Sheet Pins on the first sheet whose lists the action applies to
+            stage = "syncPins";
+            std::string action = step.value( "action", "" );
+            json        sheets = json::parse( SchSheetPins( me, "" ) );
+            json        request;
+
+            for( const json& s : sheets )
+            {
+                bool labels = !s["labels"].empty(), pins = !s["pins"].empty();
+
+                if( ( action == "addPins" || action == "removeLabel" ) && labels )
+                    request = { { "path", s["path"] }, { "label", s["labels"][0]["kiid"] } };
+                else if( action == "removePin" && pins )
+                    request = { { "path", s["path"] }, { "pin", s["pins"][0]["kiid"] } };
+                else if( ( action == "useLabel" || action == "usePin" ) && labels && pins )
+                    request = { { "path", s["path"] }, { "label", s["labels"][0]["kiid"] }, { "pin", s["pins"][0]["kiid"] } };
+
+                if( !request.is_null() )
+                    break;
+            }
+
+            if( request.is_null() )
+            {
+                out["skipped"] = true;
+                out["ok"] = true;
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            request["action"] = action;
+
+            if( action == "addPins" )
+                request["labels"] = json::array( { request["label"] } );
+
+            out["request"] = request;
+            result = json::parse( SchSheetPinsSync( me, request.dump() ) );
+            out["lists"] = json::parse( SchSheetPins( me, request.value( "path", "" ) ) );
         }
         else if( what == "clicks" )
         {

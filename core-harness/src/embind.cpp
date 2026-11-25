@@ -134,8 +134,10 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
+#include "sch_clipboard.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
 #include "sch_selection.h"
@@ -653,6 +655,16 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schLibSymbolPreview", &KICADWEB::SchLibSymbolPreview );
     emscripten::function( "schItemProperties", &KICADWEB::SchItemProperties );
     emscripten::function( "schEditSetField", &KICADWEB::SchEditSetField );
+    emscripten::function( "schDrawSheetPlace", &KICADWEB::SchDrawSheetPlace );
+    emscripten::function( "schClipboardCopy", &KICADWEB::SchClipboardCopy );
+    emscripten::function( "schClipboardCut", &KICADWEB::SchClipboardCut );
+    emscripten::function( "schClipboardPaste", &KICADWEB::SchClipboardPaste );
+    emscripten::function( "schClipboardDuplicate", &KICADWEB::SchClipboardDuplicate );
+    emscripten::function( "schAnnotateDefaults", &KICADWEB::SchAnnotateDefaults );
+    emscripten::function( "schAnnotate", &KICADWEB::SchAnnotate );
+    emscripten::function( "schClearAnnotation", &KICADWEB::SchClearAnnotation );
+    emscripten::function( "schSheetPins", &KICADWEB::SchSheetPins );
+    emscripten::function( "schSheetPinsSync", &KICADWEB::SchSheetPinsSync );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );

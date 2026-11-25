@@ -822,6 +822,39 @@ std::string KICADWEB::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
 }
 
 
+std::string KICADWEB::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMMIT> aCommit, double aX, double aY )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+    {
+        aCommit->Revert();
+        return noViewer();
+    }
+
+    SchMoveCancel( aSch );
+    s->controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
+    s->moveCommit = std::move( aCommit );
+
+    // Paste(): SCH_ACTIONS::move on the paste's commit
+    if( !s->move->HostBegin( s->moveCommit.get(), false ) )
+    {
+        s->moveCommit->Revert();
+        s->moveCommit.reset();
+        SchViewerAfterEdit( aSch, {} );
+        json j = reply( *s );
+        j["ok"] = false;
+        j["error"] = "nothing to move";
+        return j.dump();
+    }
+
+    SchViewerRefresh( aSch );
+    json j = reply( *s );
+    j["items"] = j["selection"];
+    return j.dump();
+}
+
+
 void KICADWEB::SchMoveTo( int aSch, double aX, double aY, bool aSnap )
 {
     STATE* s = stateOf( aSch );

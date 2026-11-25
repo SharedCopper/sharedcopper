@@ -17,9 +17,15 @@
 #include "sch_viewer.h"
 #include "schematic.h"
 
+#include <common.h>
 #include <eeschema_settings.h>
 #include <pgm_base.h>
+#include <project.h>
 #include <sch_commit.h>
+#include <sch_sheet.h>
+#include <wildcards_and_files_ext.h>
+#include <wx_filename.h>
+#include <wx/filename.h>
 #include <lib_symbol.h>
 #include <sch_label.h>
 #include <sch_line.h>
@@ -40,8 +46,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 
 using json = nlohmann::json;
 
@@ -75,7 +83,8 @@ enum class TOOL
     CLASS_LABEL,
     TEXT,
     SYMBOL,
-    POWER
+    POWER,
+    SHEET
 };
 
 
@@ -96,6 +105,7 @@ const std::map<std::string, TOOL>& toolNames()
         { "text", TOOL::TEXT },
         { "symbol", TOOL::SYMBOL },
         { "power", TOOL::POWER },
+        { "sheet", TOOL::SHEET },
     };
     return names;
 }
@@ -228,7 +238,8 @@ json stateJson( int aSch )
     j["ok"] = t.wire != nullptr;
     j["tool"] = nameOf( st.tool );
     j["drawing"] = t.wire && t.wire->HostDrawing();
-    j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr );
+    j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr
+                               || t.draw->HostSheet() != nullptr );
 
     if( t.draw && t.draw->HostSymbol() )
     {
@@ -398,6 +409,12 @@ bool dropInProgress( int aSch, STATE& st, const KICADWEB::SCH_TOOL_SET& t )
         dropped = true;
     }
 
+    if( t.draw && t.draw->HostSheet() )
+    {
+        t.draw->HostSheetCancel();
+        dropped = true;
+    }
+
     if( dropped )
         KICADWEB::SchViewerRefresh( aSch );
 
@@ -410,6 +427,200 @@ void pointerAt( const KICADWEB::SCH_TOOL_SET& t, double aX, double aY )
 {
     if( t.controls )
         t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
+}
+
+
+/// The project directory: where sheet file names are relative to (sch_collab's sheet paths).
+wxString projectDirOf( SCHEMATIC& aSch )
+{
+    return wxFileName( aSch.RootScreen()->GetFileName() ).GetPath();
+}
+
+
+std::string relativeName( SCHEMATIC& aSch, const wxString& aAbsolute )
+{
+    wxFileName fn( aAbsolute );
+    fn.MakeRelativeTo( projectDirOf( aSch ) );
+    return utf8( fn.GetFullPath( wxPATH_UNIX ) );
+}
+
+
+/// What eeschema's sheet dialog shows for the new sheet: its name and file, its page, and the sheet
+/// files the hierarchy has (a sheet can be another instance of one of those).
+json sheetDefaults( int aSch, SCH_SHEET* aSheet )
+{
+    SCHEMATIC* sch = KICADWEB::GetSchematic( aSch );
+    json       d;
+    d["name"] = utf8( aSheet->GetName() );
+    d["file"] = utf8( aSheet->GetFileName() );
+
+    SCH_SHEET_PATH instance = sch->CurrentSheet();
+    instance.push_back( aSheet );
+    d["page"] = utf8( instance.GetPageNumber() );
+
+    std::set<std::string> files;
+    SCH_SCREENS           screens( sch->Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        if( !screen->GetFileName().IsEmpty() )
+            files.insert( relativeName( *sch, screen->GetFileName() ) );
+    }
+
+    d["files"] = files;
+    return d;
+}
+
+
+/// The sheet dialog's checks of what was entered (DIALOG_SHEET_PROPERTIES::TransferDataFromWindow()
+/// and SCH_EDIT_FRAME::ChangeSheetFile() for a new sheet): the file's absolute name, the screen it
+/// links to (one the hierarchy has) or null for a new file; false with eeschema's message.
+bool checkSheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, const json& aProps, wxString& aRelative,
+                      wxString& aAbsolute, SCH_SCREEN*& aUse, std::string* aError )
+{
+    wxString file = wxString::FromUTF8( aProps.value( "file", "" ) );
+    file.Trim( true ).Trim( false );
+
+    if( file.IsEmpty() )
+    {
+        *aError = "A sheet must have a valid file name.";
+        return false;
+    }
+
+    file = EnsureFileExtension( file, FILEEXT::KiCadSchematicFileExtension );
+
+    if( !IsFullFileNameValid( file ) )
+    {
+        *aError = "A sheet must have a valid file name.";
+        return false;
+    }
+
+    // Inside Eeschema, filenames are stored using unix notation
+    file.Replace( wxT( "\\" ), wxT( "/" ) );
+    aRelative = file;
+
+    SCH_SCREEN* currentScreen = aSch.CurrentSheet().LastScreen();
+    wxFileName  screenFileName( file );
+
+    if( !screenFileName.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS,
+                                   wxFileName( currentScreen->GetFileName() ).GetPath() ) )
+    {
+        *aError = "Cannot normalize new sheet schematic file path.";
+        return false;
+    }
+
+    aAbsolute = screenFileName.GetFullPath();
+    aAbsolute.Replace( wxT( "\\" ), wxT( "/" ) );
+    aUse = nullptr;
+
+    if( !aSch.Root().SearchHierarchy( aAbsolute, &aUse ) )
+        aUse = nullptr;
+
+    // A sheet file can only be in the project's directory or below it (the document's files)
+    if( relativeName( aSch, aAbsolute ).rfind( "../", 0 ) == 0 )
+    {
+        *aError = "A sheet's file must be in the project's folder.";
+        return false;
+    }
+
+    if( aUse )
+    {
+        if( !aProps.value( "link", false ) )
+        {
+            *aError = utf8( wxString::Format( wxT( "'%s' already exists." ), screenFileName.GetFullName() ) );
+            return false;
+        }
+
+        // CheckSheetForRecursion() with a temporary sheet showing that file
+        SCH_SHEET tmpSheet( &aSch );
+        tmpSheet.GetField( FIELD_T::SHEET_FILENAME )->SetText( aRelative );
+        tmpSheet.SetScreen( aUse );
+
+        SCH_SHEET_LIST schematicSheets = aSch.Hierarchy();
+        SCH_SHEET_LIST loadedSheets( &tmpSheet );
+        bool           recursive = schematicSheets.TestForRecursion( loadedSheets, currentScreen->GetFileName() );
+
+        tmpSheet.SetScreen( nullptr );
+
+        if( recursive )
+        {
+            *aError = utf8( wxString::Format( wxT( "The sheet changes cannot be made because the destination sheet "
+                                                   "already has the sheet '%s' or one of its subsheets as a parent "
+                                                   "somewhere in the schematic hierarchy." ),
+                                              currentScreen->GetFileName() ) );
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+/// What the sheet dialog then does to the new sheet (checked by checkSheetProps()): its file (a new
+/// one, InitSheetScreen(), or the one it links to, with the symbol and sheet instances eeschema adds
+/// for the new sheet path, staged so they travel as edits of those items), its name and file name,
+/// and its page.
+void applySheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_COMMIT& aCommit, const json& aProps,
+                      const wxString& aRelative, const wxString& aAbsolute, SCH_SCREEN* aUse )
+{
+    SCH_SHEET_PATH& currentSheet = aSch.CurrentSheet();
+    SCH_SHEET_LIST  fullHierarchy = aSch.Hierarchy();
+
+    if( aUse )
+    {
+        aSheet->SetScreen( aUse );
+
+        // AddNewSymbolInstances() / AddNewSheetInstances() change the items of every file under the
+        // sheet: staged first (in KIID order)
+        SCH_SHEET_LIST        sheetHierarchy( aSheet );
+        std::set<SCH_SCREEN*> staged;
+
+        for( const SCH_SHEET_PATH& path : sheetHierarchy )
+        {
+            SCH_SCREEN* screen = path.LastScreen();
+
+            if( !screen || !staged.insert( screen ).second )
+                continue;
+
+            std::vector<SCH_ITEM*> items;
+
+            for( SCH_ITEM* item : screen->Items() )
+            {
+                if( item->Type() == SCH_SYMBOL_T || item->Type() == SCH_SHEET_T )
+                    items.push_back( item );
+            }
+
+            std::sort( items.begin(), items.end(), []( SCH_ITEM* a, SCH_ITEM* b ) { return a->m_Uuid < b->m_Uuid; } );
+
+            for( SCH_ITEM* item : items )
+                aCommit.Modify( item, screen );
+        }
+
+        sheetHierarchy.AddNewSymbolInstances( currentSheet, aSch.Project().GetProjectName() );
+        sheetHierarchy.AddNewSheetInstances( currentSheet, fullHierarchy.GetLastVirtualPageNumber() );
+    }
+    else
+    {
+        InitSheetScreen( aSch, currentSheet.LastScreen(), settings(), aSheet, aAbsolute );
+    }
+
+    wxString name = wxString::FromUTF8( aProps.value( "name", "" ) );
+    name.Trim( true ).Trim( false );
+
+    if( name.IsEmpty() )
+        name = wxT( "Untitled Sheet" );
+
+    aSheet->SetName( name );
+    aSheet->SetFileName( aRelative );
+
+    std::string page = aProps.value( "page", "" );
+
+    if( !page.empty() )
+    {
+        SCH_SHEET_PATH instance = currentSheet;
+        instance.push_back( aSheet );
+        instance.SetPageNumber( wxString::FromUTF8( page ) );
+    }
 }
 
 } // namespace
@@ -579,6 +790,16 @@ std::string KICADWEB::SchDrawBegin( int aSch, double aX, double aY, bool aSnap, 
         return stateJson( aSch ).dump();
     }
 
+    if( st.tool == TOOL::SHEET )
+    {
+        if( t.draw->HostSheet() )
+            return SchDrawClick( aSch, aX, aY, aSnap, false );
+
+        t.draw->HostSheetBegin( toIU( aX, aY ), aSnap );
+        SchViewerRefresh( aSch );
+        return stateJson( aSch ).dump();
+    }
+
     json j = stateJson( aSch );
     j["ok"] = false;
     j["error"] = "no drawing tool is active";
@@ -604,6 +825,8 @@ void KICADWEB::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
         t.draw->HostSingleMotion( toIU( aX, aY ), aSnap );
     else if( isSymbol( st.tool ) && t.draw->HostSymbol() )
         t.draw->HostSymbolMotion( toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::SHEET && t.draw->HostSheet() )
+        t.draw->HostSheetMotion( toIU( aX, aY ), aSnap );
     else
         return;
 
@@ -674,6 +897,21 @@ std::string KICADWEB::SchDrawClick( int aSch, double aX, double aY, bool aSnap, 
         SchViewerRefresh( aSch );
         json j = stateJson( aSch );
         j["ops"] = ops;
+        return j.dump();
+    }
+
+    if( st.tool == TOOL::SHEET )
+    {
+        if( !t.draw->HostSheet() )
+            return aDouble ? stateJson( aSch ).dump() : SchDrawBegin( aSch, aX, aY, aSnap, "" );
+
+        // The second click sizes the sheet there, then eeschema opens the sheet dialog
+        t.draw->HostSheetMotion( toIU( aX, aY ), aSnap );
+        SchViewerRefresh( aSch );
+
+        json j = stateJson( aSch );
+        j["needProps"] = true;
+        j["defaults"] = sheetDefaults( aSch, t.draw->HostSheet() );
         return j.dump();
     }
 
@@ -820,6 +1058,54 @@ std::string KICADWEB::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVerti
 
     SchViewerRefresh( aSch );
     return stateJson( aSch ).dump();
+}
+
+
+std::string KICADWEB::SchDrawSheetPlace( int aSch, const std::string& aProps )
+{
+    SCH_TOOL_SET t = SchTools( aSch );
+
+    if( !t.draw || !t.draw->HostSheet() )
+        return R"({"ok":false,"error":"no sheet in hand","ops":[]})";
+
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       props = json::parse( aProps, nullptr, false );
+    wxString   relative, absolute;
+    SCH_SCREEN* use = nullptr;
+    std::string error;
+
+    if( !props.is_object() )
+        props = json::object();
+
+    // The dialog stays open on what it refuses: the sheet stays in hand
+    if( !checkSheetProps( *sch, t.draw->HostSheet(), props, relative, absolute, use, &error ) )
+    {
+        json j = stateJson( aSch );
+        j["ok"] = false;
+        j["error"] = error;
+        j["ops"] = json::array();
+        return j.dump();
+    }
+
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+
+    bool placed = t.draw->HostSheetPlace( commit.get(),
+                                          [&]( SCH_SHEET* aSheet )
+                                          {
+                                              applySheetProps( *sch, aSheet, *commit, props, relative, absolute, use );
+                                              return true;
+                                          } );
+
+    json ops = placed ? SchPushCaptured( aSch, *commit, wxS( "Draw Sheet" ) ) : json::array();
+
+    if( !placed )
+        commit->Revert();
+
+    SchViewerRefresh( aSch );
+    json j = stateJson( aSch );
+    j["ok"] = placed;
+    j["ops"] = ops;
+    return j.dump();
 }
 
 

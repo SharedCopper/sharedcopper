@@ -19,7 +19,7 @@ export interface DocModel {
   /** Apply ops atomically (core JSON in and out: {ok, ops} | {ok: false, error}). */
   apply(h: number, opsJson: string, capture: boolean): string;
   /** One item as the core holds it now (its parent sheet, for a schematic item), or null if absent. */
-  stateOf(h: number, kiid: string): { state: string; parent?: string } | null;
+  stateOf(h: number, kiid: string): { state: string; parent?: string; files?: Record<string, string> } | null;
   free(h: number): void;
 }
 
@@ -99,7 +99,7 @@ export class SchematicModel implements DocModel {
   }
 
   stateOf(h: number, kiid: string) {
-    return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; parent: string } | null;
+    return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; parent: string; files?: Record<string, string> } | null;
   }
 
   free(h: number) {

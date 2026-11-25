@@ -27,11 +27,17 @@ export interface CapturedOp {
   props?: string[];
   /** modify: setting `props` on `before` reproduces `after` exactly. */
   complete?: boolean;
+  /**
+   * A schematic sheet's add: the sheet files it brings that the hierarchy did not have (a new
+   * sheet's file); its remove: the files that left with it (to bring it back). Path in the project
+   * -> base64 of the file as KiCad saves it.
+   */
+  files?: Record<string, string>;
 }
 
 /** An op as the server (or a client) applies it to a board (CollabApply). */
 export type ApplyOp =
-  | { kind: "add"; kiid: string; state: ItemState; parent?: string }
+  | { kind: "add"; kiid: string; state: ItemState; parent?: string; files?: Record<string, string> }
   | { kind: "modify"; kiid: string; state: ItemState }
   | { kind: "props"; kiid: string; state: ItemState; props: string[] }
   | { kind: "remove"; kiid: string };
@@ -44,6 +50,8 @@ export interface CanonicalOp {
   state?: ItemState;
   /** Schematic: the item's sheet file. */
   parent?: string;
+  /** Schematic: a sheet's files the copy may not have (CapturedOp.files). */
+  files?: Record<string, string>;
 }
 
 export interface Peer {

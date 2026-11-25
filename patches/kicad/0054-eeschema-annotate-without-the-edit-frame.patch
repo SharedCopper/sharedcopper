@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 24 Nov 2026 22:43:15 -0800
+Subject: [PATCH] eeschema: annotate without the edit frame
+
+A host with no schematic edit frame (a headless core whose UI runs
+elsewhere) could not annotate with eeschema's own code:
+SCH_EDIT_FRAME::AnnotateSymbols(), DeleteAnnotation() and CheckAnnotate()
+read the frame's current sheet, its tool manager's selection tool and
+its sheet numbering, and refresh the editor.
+
+Move their bodies into AnnotateSchematicSymbols(),
+DeleteSchematicAnnotation() and CheckSchematicAnnotation()
+(annotate_ops.h), which take the schematic (its current sheet stands for
+the frame's) and the selection tool; DeleteSchematicAnnotation() stages
+into the caller's commit.  The frame methods call them, then refresh the
+editor and push as before.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/annotate.cpp   | 109 +++++++++++++++++++++++++++-------------
+ eeschema/annotate_ops.h |  55 ++++++++++++++++++++
+ 2 files changed, 129 insertions(+), 35 deletions(-)
+ create mode 100644 eeschema/annotate_ops.h
+
+diff --git a/eeschema/annotate.cpp b/eeschema/annotate.cpp
+index f61f136be8703dd500193fee528f16436d670f7f..64a5ae9d457aab74905e96a2d3906af06b5a902c 100644
+--- a/eeschema/annotate.cpp
++++ b/eeschema/annotate.cpp
+@@ -34,11 +34,12 @@
+ #include <tools/sch_selection_tool.h>
+ #include <tool/tool_manager.h>
+ #include <dialog_erc.h>
++#include <annotate_ops.h>
+ 
+-void SCH_EDIT_FRAME::mapExistingAnnotation( std::map<wxString, wxString>& aMap )
++static void mapExistingAnnotationOf( SCHEMATIC& aSchematic, std::map<wxString, wxString>& aMap )
+ {
+     SCH_REFERENCE_LIST references;
+-    Schematic().Hierarchy().GetSymbols( references, SYMBOL_FILTER_NON_POWER );
++    aSchematic.Hierarchy().GetSymbols( references, SYMBOL_FILTER_NON_POWER );
+ 
+     for( size_t i = 0; i < references.GetCount(); i++ )
+     {
+@@ -56,6 +57,12 @@ void SCH_EDIT_FRAME::mapExistingAnnotation( std::map<wxString, wxString>& aMap )
+ }
+ 
+ 
++void SCH_EDIT_FRAME::mapExistingAnnotation( std::map<wxString, wxString>& aMap )
++{
++    mapExistingAnnotationOf( Schematic(), aMap );
++}
++
++
+ std::unordered_set<SCH_SYMBOL*> getInferredSymbols( const SCH_SELECTION& aSelection )
+ {
+     std::unordered_set<SCH_SYMBOL*> symbols;
+@@ -102,14 +109,13 @@ std::unordered_set<SCH_SYMBOL*> getInferredSymbols( const SCH_SELECTION& aSelect
+ }
+ 
+ 
+-void SCH_EDIT_FRAME::DeleteAnnotation( ANNOTATE_SCOPE_T aAnnotateScope, bool aRecursive,
+-                                       REPORTER& aReporter )
++void DeleteSchematicAnnotation( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool, SCH_COMMIT& aCommit,
++                                ANNOTATE_SCOPE_T aAnnotateScope, bool aRecursive, REPORTER& aReporter )
+ {
+-
+-    SCH_SHEET_LIST sheets = Schematic().Hierarchy();
+-    SCH_SCREEN*    screen = GetScreen();
+-    SCH_SHEET_PATH currentSheet = GetCurrentSheet();
+-    SCH_COMMIT     commit( this );
++    SCH_SHEET_LIST sheets = aSchematic.Hierarchy();
++    SCH_SCREEN*    screen = aSchematic.CurrentSheet().LastScreen();
++    SCH_SHEET_PATH currentSheet = aSchematic.CurrentSheet();
++    SCH_COMMIT&    commit = aCommit;
+ 
+     auto clearSymbolAnnotation =
+             [&]( EDA_ITEM* aItem, SCH_SCREEN* aScreen, SCH_SHEET_PATH* aSheet, bool aResetPrefixes )
+@@ -183,8 +189,7 @@ void SCH_EDIT_FRAME::DeleteAnnotation( ANNOTATE_SCOPE_T aAnnotateScope, bool aRe
+ 
+     case ANNOTATE_SELECTION:
+     {
+-        SCH_SELECTION_TOOL* selTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>();
+-        SCH_SELECTION&      selection = selTool->RequestSelection();
++        SCH_SELECTION&      selection = aSelectionTool.RequestSelection();
+         SCH_SHEET_LIST      selectedSheets;
+ 
+         for( SCH_SYMBOL* symbol : getInferredSymbols( selection ) )
+@@ -209,7 +214,17 @@ void SCH_EDIT_FRAME::DeleteAnnotation( ANNOTATE_SCOPE_T aAnnotateScope, bool aRe
+     }
+ 
+     // Update the references for the sheet that is currently being displayed.
+-    GetCurrentSheet().UpdateAllScreenReferences();
++    aSchematic.CurrentSheet().UpdateAllScreenReferences();
++}
++
++
++void SCH_EDIT_FRAME::DeleteAnnotation( ANNOTATE_SCOPE_T aAnnotateScope, bool aRecursive,
++                                       REPORTER& aReporter )
++{
++    SCH_COMMIT commit( this );
++
++    DeleteSchematicAnnotation( Schematic(), *m_toolManager->GetTool<SCH_SELECTION_TOOL>(), commit,
++                               aAnnotateScope, aRecursive, aReporter );
+ 
+     wxWindow* erc_dlg = wxWindow::FindWindowByName( DIALOG_ERC_WINDOW_NAME );
+ 
+@@ -223,18 +238,18 @@ void SCH_EDIT_FRAME::DeleteAnnotation( ANNOTATE_SCOPE_T aAnnotateScope, bool aRe
+ }
+ 
+ 
+-void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnnotateScope,
+-                                      ANNOTATE_ORDER_T aSortOption, ANNOTATE_ALGO_T aAlgoOption, bool aRecursive,
+-                                      int aStartNumber, bool aResetAnnotation, bool aRegroupUnits,
+-                                      bool aRepairTimestamps, REPORTER& aReporter )
++bool AnnotateSchematicSymbols( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool, SCH_COMMIT* aCommit,
++                               ANNOTATE_SCOPE_T aAnnotateScope, ANNOTATE_ORDER_T aSortOption,
++                               ANNOTATE_ALGO_T aAlgoOption, bool aRecursive, int aStartNumber,
++                               bool aResetAnnotation, bool aRegroupUnits, bool aRepairTimestamps,
++                               REPORTER& aReporter )
+ {
+-    SCH_SELECTION_TOOL* selTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>();
+-    SCH_SELECTION&      selection = selTool->GetSelection();
++    SCH_SELECTION&      selection = aSelectionTool.GetSelection();
+ 
+     SCH_REFERENCE_LIST  references;
+-    SCH_SCREENS         screens( Schematic().Root() );
+-    SCH_SHEET_LIST      sheets = Schematic().Hierarchy();
+-    SCH_SHEET_PATH      currentSheet = GetCurrentSheet();
++    SCH_SCREENS         screens( aSchematic.Root() );
++    SCH_SHEET_LIST      sheets = aSchematic.Hierarchy();
++    SCH_SHEET_PATH      currentSheet = aSchematic.CurrentSheet();
+ 
+ 
+     // Store the selected sheets relative to the full hierarchy so we get the correct sheet numbers
+@@ -335,10 +350,10 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+     }
+ 
+     // Store previous annotations for building info messages
+-    mapExistingAnnotation( previousAnnotation );
++    mapExistingAnnotationOf( aSchematic, previousAnnotation );
+ 
+     // Set sheet number and number of sheets.
+-    SetSheetNumberAndCount();
++    aSchematic.SetSheetNumberAndCount();
+ 
+     // Build symbol list
+     switch( aAnnotateScope )
+@@ -366,7 +381,7 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+     }
+ 
+     if( std::optional<std::pair<SCH_SHEET_PATH, SCH_SHEET_PATH>> collision =
+-                FindRefSuffixCollision( references, Schematic() ) )
++                FindRefSuffixCollision( references, aSchematic ) )
+     {
+         const auto& [path, first] = *collision;
+ 
+@@ -376,11 +391,11 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+                                                 path.PathHumanReadable( false, true ),
+                                                 path.LastScreen()->GetFileName() ),
+                               RPT_SEVERITY_ERROR );
+-        return;
++        return false;
+     }
+ 
+     const std::set<const SCH_SCREEN*> sharedScreens =
+-            AnnotateReferences( references, std::move( lockedSymbols ), Schematic(), aAnnotateScope, aSortOption,
++            AnnotateReferences( references, std::move( lockedSymbols ), aSchematic, aAnnotateScope, aSortOption,
+                                 aAlgoOption, aStartNumber, aResetAnnotation,
+                                 [&]( SCH_REFERENCE& aRef )
+                                 {
+@@ -450,7 +465,8 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+     }
+ 
+     // Final control (just in case ... ).
+-    if( !CheckAnnotate(
++    if( !CheckSchematicAnnotation(
++                aSchematic, aSelectionTool,
+                 [&aReporter]( ERCE_T, const wxString& aMsg, SCH_REFERENCE*, SCH_REFERENCE* )
+                 {
+                     aReporter.Report( aMsg, RPT_SEVERITY_ERROR );
+@@ -461,8 +477,23 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+     }
+ 
+     // Update on screen references, that can be modified by previous calculations:
+-    GetCurrentSheet().UpdateAllScreenReferences();
+-    SetSheetNumberAndCount();
++    aSchematic.CurrentSheet().UpdateAllScreenReferences();
++    aSchematic.SetSheetNumberAndCount();
++    return true;
++}
++
++
++void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnnotateScope,
++                                      ANNOTATE_ORDER_T aSortOption, ANNOTATE_ALGO_T aAlgoOption, bool aRecursive,
++                                      int aStartNumber, bool aResetAnnotation, bool aRegroupUnits,
++                                      bool aRepairTimestamps, REPORTER& aReporter )
++{
++    if( !AnnotateSchematicSymbols( Schematic(), *m_toolManager->GetTool<SCH_SELECTION_TOOL>(), aCommit,
++                                   aAnnotateScope, aSortOption, aAlgoOption, aRecursive, aStartNumber,
++                                   aResetAnnotation, aRegroupUnits, aRepairTimestamps, aReporter ) )
++    {
++        return;
++    }
+ 
+     wxWindow* erc_dlg = wxWindow::FindWindowByName( DIALOG_ERC_WINDOW_NAME );
+ 
+@@ -480,10 +511,19 @@ void SCH_EDIT_FRAME::AnnotateSymbols( SCH_COMMIT* aCommit, ANNOTATE_SCOPE_T aAnn
+ 
+ int SCH_EDIT_FRAME::CheckAnnotate( ANNOTATION_ERROR_HANDLER aErrorHandler, ANNOTATE_SCOPE_T aAnnotateScope,
+                                    bool aRecursive )
++{
++    return CheckSchematicAnnotation( Schematic(), *m_toolManager->GetTool<SCH_SELECTION_TOOL>(),
++                                     std::move( aErrorHandler ), aAnnotateScope, aRecursive );
++}
++
++
++int CheckSchematicAnnotation( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool,
++                              ANNOTATION_ERROR_HANDLER aErrorHandler, ANNOTATE_SCOPE_T aAnnotateScope,
++                              bool aRecursive )
+ {
+     SCH_REFERENCE_LIST  referenceList;
+-    SCH_SHEET_LIST      sheets = Schematic().Hierarchy();
+-    SCH_SHEET_PATH      currentSheet = GetCurrentSheet();
++    SCH_SHEET_LIST      sheets = aSchematic.Hierarchy();
++    SCH_SHEET_PATH      currentSheet = aSchematic.CurrentSheet();
+ 
+     // Build the list of symbols
+     switch( aAnnotateScope )
+@@ -493,7 +533,7 @@ int SCH_EDIT_FRAME::CheckAnnotate( ANNOTATION_ERROR_HANDLER aErrorHandler, ANNOT
+         break;
+ 
+     case ANNOTATE_CURRENT_SHEET:
+-        GetCurrentSheet().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER, true );
++        currentSheet.GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER, true );
+ 
+         if( aRecursive )
+         {
+@@ -517,11 +557,10 @@ int SCH_EDIT_FRAME::CheckAnnotate( ANNOTATION_ERROR_HANDLER aErrorHandler, ANNOT
+         break;
+ 
+     case ANNOTATE_SELECTION:
+-        SCH_SELECTION_TOOL* selTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>();
+-        SCH_SELECTION&      selection = selTool->RequestSelection();
++        SCH_SELECTION&      selection = aSelectionTool.RequestSelection();
+ 
+         for( SCH_SYMBOL* symbol : getInferredSymbols( selection ) )
+-            GetCurrentSheet().AppendSymbol( referenceList, symbol, SYMBOL_FILTER_NON_POWER, true );
++            currentSheet.AppendSymbol( referenceList, symbol, SYMBOL_FILTER_NON_POWER, true );
+ 
+         if( aRecursive )
+         {
+diff --git a/eeschema/annotate_ops.h b/eeschema/annotate_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c423a7ed02b100429f3a2af6c572ecbccf2c44c
+--- /dev/null
++++ b/eeschema/annotate_ops.h
+@@ -0,0 +1,55 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef ANNOTATE_OPS_H
++#define ANNOTATE_OPS_H
++
++#include <sch_reference_list.h>
++
++class REPORTER;
++class SCHEMATIC;
++class SCH_COMMIT;
++class SCH_SELECTION_TOOL;
++
++/*
++ * The annotation SCH_EDIT_FRAME::AnnotateSymbols(), DeleteAnnotation() and CheckAnnotate() run,
++ * without the frame: the schematic's current sheet stands for the frame's, the selection tool
++ * gives the selection.  The frame methods call these and then refresh the editor.
++ */
++
++/**
++ * @copydoc SCH_EDIT_FRAME::AnnotateSymbols()
++ * @return false if annotation was refused (sheets whose reference suffixes collide).
++ */
++bool AnnotateSchematicSymbols( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool, SCH_COMMIT* aCommit,
++                               ANNOTATE_SCOPE_T aAnnotateScope, ANNOTATE_ORDER_T aSortOption,
++                               ANNOTATE_ALGO_T aAlgoOption, bool aRecursive, int aStartNumber,
++                               bool aResetAnnotation, bool aRegroupUnits, bool aRepairTimestamps,
++                               REPORTER& aReporter );
++
++/// SCH_EDIT_FRAME::DeleteAnnotation()'s changes, staged into @a aCommit (which the caller pushes).
++void DeleteSchematicAnnotation( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool, SCH_COMMIT& aCommit,
++                                ANNOTATE_SCOPE_T aAnnotateScope, bool aRecursive, REPORTER& aReporter );
++
++/// @copydoc SCH_EDIT_FRAME::CheckAnnotate()
++int CheckSchematicAnnotation( SCHEMATIC& aSchematic, SCH_SELECTION_TOOL& aSelectionTool,
++                              ANNOTATION_ERROR_HANDLER aErrorHandler, ANNOTATE_SCOPE_T aAnnotateScope,
++                              bool aRecursive );
++
++#endif // ANNOTATE_OPS_H

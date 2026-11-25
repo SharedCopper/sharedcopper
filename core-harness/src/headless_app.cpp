@@ -13,6 +13,8 @@
 #include "headless_app.h"
 #include "schematic.h"
 
+#include <clocale>
+
 #include <footprint_editor_settings.h>
 #include <kiface_base.h>
 #include <kiplatform/app.h>
@@ -137,6 +139,11 @@ bool KICADWEB::StartHeadless( int aArgc, char** aArgv, wxString* aError )
         *aError = wxS( "wxInitialize failed" );
         return false;
     }
+
+    // The C library converts characters as UTF-8 (wx formats text through it: in the "C" locale musl
+    // cannot convert a non-ASCII character, and wxString::Format() of "Updated 100µF from C1 to C6."
+    // came out empty in wasm while native glibc wrote it); numbers keep the "C" locale's format.
+    std::setlocale( LC_CTYPE, "C.UTF-8" );
 
     // Log to stderr, never to a dialog.
     wxLog::SetActiveTarget( new wxLogStderr );

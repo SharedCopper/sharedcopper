@@ -60,6 +60,17 @@ std::string SchDrawCancel( int aSch );
 /// click.
 std::string SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVertical );
 
+/// The "sheet" tool (eeschema's Draw Sheet, S): the first click starts a hierarchical sheet whose
+/// corner follows the pointer, the second answers {"needProps": true, "defaults": {"name", "file",
+/// "page", "files": [sheet files the hierarchy has]}} with the sheet still in hand; then this, with
+/// what eeschema's sheet dialog takes: {"name", "file", "link"?: true to use a file the hierarchy
+/// already has (eeschema asks "Link '<file>' to this file?")}. A new file name gets a new, empty
+/// file; one the hierarchy has links the sheet to it (another instance of that sheet, its symbols'
+/// and sheets' instances added for it). The sheet is placed and annotated as eeschema's automatic
+/// annotation does; {"ok", "ops"} or {"ok": false, "error"} (eeschema's message; the sheet stays in
+/// hand to try again or cancel).
+std::string SchDrawSheetPlace( int aSch, const std::string& aProps );
+
 /// The sheet shown changed or the viewer goes: drop anything in progress (sch_selection.cpp).
 void SchDrawReset( int aSch );
 } // namespace KICADWEB

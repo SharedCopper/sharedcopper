@@ -36,6 +36,8 @@
 #include <nlohmann/json_fwd.hpp>
 
 class SCH_COMMIT;
+class SCH_SCREEN;
+class SCH_SHEET;
 class wxString;
 
 namespace KICADWEB
@@ -90,6 +92,16 @@ int SchReplaceDuplicateKiids( int aSch );
 /// The top-level items of a sheet file ("" for all files): [{"kiid","class","parent","x","y","bbox"}]
 /// (nm), at most @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
+
+/// The sheet files under @a aSheet (its own and its sub-sheets', recursively) as KiCad saves them,
+/// {"<path in the project>": base64}: what a sheet's add carries when the files are new to the
+/// hierarchy, and what eeschema's clipboard remembers of a copied sheet (sch_clipboard.h).
+std::string SchSheetFiles( int aSch, SCH_SHEET* aSheet );
+
+/// Give @a aSheet (which has no file yet, in @a aParentScreen) the file named by its file name from
+/// @a aFilesJson (SchSheetFiles()), its sub-sheets resolved the same way (the hierarchy's files
+/// first): false, and nothing done, when @a aFilesJson does not have it.
+bool SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen, const std::string& aFilesJson );
 } // namespace KICADWEB
 
 #endif

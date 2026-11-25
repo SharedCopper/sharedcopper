@@ -14,6 +14,7 @@
 #include "schematic.h"
 #include "headless_app.h"
 #include "sch_viewer.h"
+#include "sch_clipboard.h"
 
 #include <advanced_config.h>
 #include <connection_graph.h>
@@ -535,7 +536,8 @@ TOOL_MANAGER* KICADWEB::SchToolManager( int aHandle )
 
 void KICADWEB::SchFree( int aHandle )
 {
-    // Its viewers hold its items
+    // Its viewers hold its items; what was copied from it points into it
     SchViewerFreeAllOf( aHandle );
+    SchClipboardForget( aHandle );
     g_sessions.erase( aHandle );
 }
