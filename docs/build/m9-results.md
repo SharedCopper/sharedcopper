@@ -315,3 +315,36 @@ and K5 counting symbols when the clipboard held K2's wire.
 ### Size
 
 `kicad-web-core.wasm` 47.48 → 47.80 MiB raw (+0.32), 9.22 → 9.26 MiB brotli (+0.04).
+
+## Increment 6: ERC
+
+eeschema's `ERC_TESTER` with the project's settings and severities (`core-harness/src/sch_erc.h`), run
+on the page's copy (instant, this copy) or as the server's `erc` job on the live document at its seq
+(the shared result, kept for joiners). Markers are eeschema's `SCH_MARKER`s on their sheets: a server
+report carries each one's protobuf and the page rebuilds it. Exclusions are the project file's
+`erc.erc_exclusions`, as KiCad stores them, carried as one document item (`erc-exclusions`): excluding a
+violation is an edit everyone gets, undoable, and the schematic's save now includes the `.kicad_pro`.
+
+### Core (`scripts/sch-collab/smoke.sh`)
+
+10 more steps on each project: ERC on one copy, exclude a violation with a comment, the other client
+shows the first one's report (same violations, descriptions and markers), a second exclusion, undo and
+redo of it, ERC on the other copy, restore an exclusion. Every step converged on all four projects
+(84/84, 81/81, 84/84, 84/84), native and wasm made the same ops (454, 380, 521, 1,430) and the same
+files, `.kicad_pro` included. (multichannel_mixer's earlier steps make other ops than increment 5's:
+new items get other KIIDs, which changes annotation's order and what a later paste carries.)
+
+### Two browsers (`scripts/sch-collab-test.sh`, Cairo and WebGPU)
+
+E1–E7 on top of increment 5's steps: Run ERC lists the violations by severity with markers on the
+sheets; a violation on another sheet switches to it, centred on the marker; Exclude with a comment is one
+edit that Bob's page and the server's `.kicad_pro` have; Run on Server reports at the document's seq
+and both pages show its markers; an edit marks the result outdated; undo removes the exclusion
+everywhere and redo brings it back; at phone width, the panel and a tap that goes to the violation's
+sheet. 59/59 on both renderers. The KiCad 10.0.8 round trip runs KiCad's ERC on the download: exit 0,
+the test's exclusion still excluded (`excluded=1`; `MIN_ERC_EXCLUDED` in
+`scripts/compare/sch-v10-check.sh`).
+
+### Size
+
+`kicad-web-core.wasm` 47.80 → 47.93 MiB raw (+0.13), 9.26 → 9.29 MiB brotli (+0.03).

@@ -78,7 +78,12 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   (scope, order, numbering, keep or reset) and its messages. S (or the Hierarchical Sheet tool) draws a
   sheet: two clicks, then the sheet's name and file (a new file, or one of the project's, linked after a
   confirmation); Sync Sheet Pins lists each sheet's pins and its file's hierarchical labels and makes
-  them match. Everyone's pointer, selection and moves in progress show on the sheet they are on.
+  them match. Electrical Rules Checker (the same row) opens the ERC panel: Run ERC checks this page's
+  copy at once, Run on Server checks the shared document as a job (its result reaches everyone); the
+  panel lists violations by severity (chips filter them), a click goes to the marker on its sheet, and
+  Exclude… (with a comment) or Remove Exclusion changes the project's exclusions for everyone, saved in
+  the `.kicad_pro` as KiCad saves them. A result says when the schematic has changed since it ran.
+  Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
   previous / next page, Alt+← / Alt+→ back and forward, Home fits, wheel zooms, a middle or right
@@ -187,7 +192,7 @@ collaborative document `sch:<id>` on `/collab`.
 
 Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
 id), `files/` (the project as uploaded) and `sch/`, the schematic as a document: `base.json` (every
-sheet file at seq 0), `journal.jsonl` and the newest snapshot, as a board's (projects from before
+sheet file at seq 0, and the `.kicad_pro` for its ERC exclusions), `journal.jsonl` and the newest snapshot, as a board's (projects from before
 M9 get their `sch/` the first time they open); the project's board is a board like any other. Per board,
 `/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
 journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest

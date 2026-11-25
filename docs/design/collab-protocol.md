@@ -228,6 +228,12 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   the files hold them. A copy that gets a sheet whose file it already has keeps its own; else it parses
   the carried file (sub-sheets the same way), else makes an empty file. A sheet's StateOf carries its
   whole subtree, for a reconnecting client's catch-up.
+- **ERC exclusions** (increment 6, `core-harness/src/sch_erc.h`) are the one piece of the `.kicad_pro`
+  in the document: a pseudo item with KIID `erc-exclusions`, type `ERC_EXCLUSIONS`, parent
+  `<name>.kicad_pro`, whose state is the base64 of the project file's `erc.erc_exclusions` JSON as KiCad
+  stores it. Excluding or restoring a violation is a `modify` of it (undo, redo, merge as any modify).
+  The schematic's save includes the `.kicad_pro` (written by KiCad's `PROJECT_FILE`). ERC markers are
+  never ops.
 - **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
   moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies
@@ -246,20 +252,23 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
 canonical save) at the current seq and a job worker (a worker thread with its own copy of the
 core) runs it; the session keeps sequencing meanwhile. Results are broadcast to every client,
-tagged with that seq; a client shows them as **stale** once its seq has moved on. M2 has one job,
-full DRC (`runDrc`, kicad-cli's JSON report); markers are drawn by the client's overlay. A native
-compute worker can take the same job messages later.
+tagged with that seq; a client shows them as **stale** once its seq has moved on. A board has full
+DRC (`runDrc`, kicad-cli's JSON report; markers drawn by the client's overlay) and zone fill; a
+schematic has ERC (`erc`: eeschema's `ERC_TESTER` with the project's settings on the live save at that
+seq; the report lists each violation with its marker's protobuf, which clients turn back into
+eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`). A
+native compute worker can take the same job messages later.
 
 ## Wire messages (JSON over one WebSocket, `/collab`)
 
 `doc` is a board's id or `sch:<project id>`; `welcome.kind` says which (`board` carries the
 document's save either way: the `.kicad_pcb`, or the schematic's sheet files as JSON).
 Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, baseSeq, ops, sentAt}`,
-`presence {...}`, `job {jid, kind: "drc"}`, `save {rid}`, `ping`.
-Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc}`
+`presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
+Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc | lastErc}`
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
 applyMs, merged}`, `reject {gid, error}`, `presence`, `peer {join|leave}`,
-`job {jid, status, seq, result}`, `saved {rid, seq, data}`.
+`job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`.
 
 ## Runtime: Node, not Bun
 
@@ -271,6 +280,7 @@ the same module as it does for the M0 tests.
 
 ## Not covered yet
 
-Board setup / design rules / project settings (they bypass commits and need their own op type);
+Board setup / design rules / project settings (they bypass commits and need their own op type; a
+schematic's ERC exclusions are the exception);
 groups and generators as ops; net creation and renames; long offline editing (edits made while
 disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control; zone refill as a server job.

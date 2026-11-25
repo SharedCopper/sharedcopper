@@ -48,9 +48,11 @@ auto-annotate symbols and power symbols from KiCad's official libraries with a s
 preview, and every unit of a multi-unit part); edit item properties and symbol fields in the
 Properties panel; cut, copy, paste, and duplicate in KiCad's clipboard format (between sheets, projects,
 and KiCad itself); annotate with the Annotate dialog's options; add hierarchical sheets with a new or
-existing sheet file and sync sheet pins with hierarchical labels; undo and redo your own edits; and see
-everyone else's cursors, selections, and moves as they happen. Downloads include the live schematic
-files, in KiCad 10.0 format by default. ERC comes next ([parity plan](plans/parity.md)).
+existing sheet file and sync sheet pins with hierarchical labels; run KiCad's ERC in the browser or on
+the server, with markers on the sheets and exclusions shared with everyone (saved in the project, just
+as KiCad does); undo and redo your own edits; and see everyone else's cursors, selections, and moves as
+they happen. Downloads include the live schematic files, in KiCad 10.0 format by default
+([parity plan](plans/parity.md)).
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

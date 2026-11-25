@@ -417,7 +417,7 @@ Decisions (increment 5, Claude, 2026-11-24, from the source at the pinned commit
 - **Annotate**: an inline panel in the dock with the Annotate dialog's choices and defaults (scope,
   sub-sheets, X/Y order, first free / sheet × 100 / × 1000 and the start number, keep or reset,
   regroup units) and eeschema's messages; repair timestamps on, as the dialog's Annotate. The choices
-  are not written back to the project (its `.kicad_pro` is not part of the document).
+  are not written back to the project (of the `.kicad_pro`, only ERC exclusions are document state).
 - **Sheets**: S or the toolbar draws a sheet; the second click opens the sheet dialog (name, file, page;
   the project's sheet files as chips); a file the hierarchy has needs eeschema's "Link to this file?"
   (an inline Link button). Files outside the project folder are refused (the document's files are the
@@ -455,6 +455,35 @@ Left open: M/G where a click is ambiguous does nothing (eeschema opens its clari
 the item picked); the Properties panel shows one item (eeschema's shows what a multi-selection has in
 common); fields' positions, fonts and justification are not editable yet; symbol body styles (De
 Morgan) are not offered in the chooser.
+
+Decisions (increment 6, Claude, 2026-11-25):
+- **ERC runs in the browser and on the server**, both eeschema's `ERC_TESTER` with the project's
+  settings and severities (`SchErcRun`, the same tests and order as M7's `SchErc`). The server's run is
+  a job like the board's DRC (`erc` in `server/src/jobs.ts`, a worker loading the live save at the
+  session's seq) and its result is kept as `lastErc` for joiners. Running in the browser is instant and
+  sees only this copy; the server's run is the shared one.
+- **Markers**: a local run leaves eeschema's `SCH_MARKER`s on the sheets (drawn by `SCH_PAINTER`, as in
+  KiCad). A server report carries each marker as its protobuf (`ErcMarker`, base64); the client rebuilds
+  them with `SCH_MARKER::FromProto()` and restores the description from the report (the protobuf has no
+  message). Markers are view state, never ops: they are not saved and not sent.
+- **Exclusions are document state, stored as KiCad stores them**: the `.kicad_pro`'s
+  `erc.erc_exclusions` (sort key + comment) is one pseudo item, KIID `erc-exclusions`, type
+  `ERC_EXCLUSIONS`, parent `<name>.kicad_pro`, its state the base64 of that JSON. Excluding or
+  restoring a violation is a `modify` of it (undo, redo, journal, catch-up as any op). The document's
+  save now includes the `.kicad_pro`, written by KiCad's `PROJECT_FILE`, and the KiCad 10 download
+  downgrades it. The panel keys a violation by the base64 of `ERC_EXCLUSION::GetSortKey()` (binary).
+- **Stale**: a result remembers its seq; once the session's seq passes it the panel says "outdated" and
+  the markers stay until the next run (the board's DRC does the same).
+- **The ERC panel** sits in the dock: Run ERC (in the browser) / Run on Server, severity chips (Errors,
+  Warnings, Excluded), violations grouped by severity, a click goes to the marker (switching sheet,
+  selecting its items), Exclude with an optional comment inline, Remove Exclusion.
+
+Steps (increment 6: ERC):
+1. [x] Core `sch_erc` (run, report, show a server report, exclude), the exclusions item in ops and the
+       save, `.kicad_pro` downgrade; edit script +10 steps (native == wasm, all converged)
+2. [x] Server job and `lastErc`; app ERC panel, markers, go-to; e2e E1–E7; KiCad 10.0.8 round trip sees
+       the exclusion (`excluded=1`)
+3. [ ] Every suite, docs, Gemini 4 Neon review, merge — current
 
 
 ## Roadmap after M9
@@ -798,6 +827,19 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   1 mil a pixel (the click never reached the page, the paste stayed in hand): drops are 4–6 grid steps
   away. A cut wire pasted into another project can merge with a wire there: K5 checks the paste's group,
   not a count.
+- ERC's exclusion key (`ERC_EXCLUSION::GetSortKey()`) is binary: as a JSON string it broke the report
+  (`invalid UTF-8 byte at index …: 0x80`). The key is base64.
+- A server report's markers came back without descriptions (`SCH_MARKER::FromProto()` keeps no message):
+  `ercShow` differed between copies until the report's description is set back with `SetErrorMessage()`.
+  Item descriptions in a report depend on the copy's current sheet ("U?" vs "U19"): each item is
+  described with its own sheet path made current.
+- `PROJECT_FILE::FormatAsString()` alone wrote `"erc_exclusions": []`: ERC settings are nested settings,
+  stored into the project file's JSON only by `ErcSettings().SaveToFile()`; the save calls it first.
+- KiCad 10.0.8 read the downloaded project with `excluded=0`: the 10.x `.kicad_pro` stores exclusions as
+  `[key, comment]` pairs, ours as ProtoJSON. The KiCad 10 download runs `DowngradeProjectFileJson()` on
+  it (excluded=1 after).
+- E7 at phone width: the ERC panel was at x=-74 (the dock scrolled sideways by a long violation line);
+  the panel's grid column is `minmax(0, 1fr)`.
 
 ## Progress
 

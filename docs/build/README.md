@@ -76,8 +76,8 @@ bash scripts/sch-collab/smoke.sh       # core level, native and wasm: item state
                                        # -> build/sch-collab/summary.txt
 bash scripts/sch-collab-test.sh cairo webgpu   # server + headless Chromium pages on one project's schematic:
                                        # edits, concurrent edits, a conflict, undo/redo, a late joiner, byte-identical
-                                       # sheet files, the tools by mouse, touch and keys; then the KiCad 10.0 download through KiCad 10.0.8
-                                       # (scripts/compare/sch-v10-check.sh)
+                                       # sheet files, the tools by mouse, touch and keys, ERC; then the KiCad 10.0 download through KiCad
+                                       # 10.0.8 (scripts/compare/sch-v10-check.sh: its ERC must see MIN_ERC_EXCLUDED exclusions)
 bash scripts/compare/m9-all.sh         # the M9 tests and every suite before them, then the image + deploy test
 bash scripts/symlib/fetch.sh           # KiCad's symbol libraries (symlib.lock) bundled for the server:
                                        # build/symlib/<version>/ (index.json, libs/<Library>.json), read
@@ -89,8 +89,9 @@ s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's S
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel
 is KiCad's property system (`core-harness/src/sch_properties.h`). Copy, cut, paste and duplicate are
 eeschema's paste code without its frame (`core-harness/src/sch_clipboard.h`, KiCad patch 0055), annotation
-and Sync Sheet Pins are in `core-harness/src/sch_hierarchy.h` (patch 0054), and hierarchical sheets are
-the drawing tools' "sheet" tool (patch 0056).
+and Sync Sheet Pins are in `core-harness/src/sch_hierarchy.h` (patch 0054), hierarchical sheets are
+the drawing tools' "sheet" tool (patch 0056), and ERC with its markers and exclusions is
+`core-harness/src/sch_erc.h` (eeschema's `ERC_TESTER`, also run as the server's `erc` job).
 
 The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <root.kicad_sch> ...`
 (see `core-harness/src/cli_main.cpp`); Embind `schLoad(files, root)`, `schSave`, `schErc`,
