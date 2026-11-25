@@ -4,7 +4,8 @@
 // in the core (core-harness/src/selection.h), asked once per UI event the way pcbnew's selection tool
 // handles each mouse event; this file turns pointer and keyboard input into those requests, shows the
 // clarification menu when KiCad would, and carries out what the selection is for: drag-move with a
-// live preview, the router's drag for tracks and vias, and rotate, flip, delete, copy and paste on
+// live preview (R and F turn and flip what it carries, as in pcbnew's move), the router's drag for
+// tracks and vias, and rotate, flip, delete, copy and paste on
 // the items KiCad's edit tool would take from the selection (RequestSelection with its filters).
 // Every change is a commit in the core, which is what makes it an op for the collaboration session.
 
@@ -27,6 +28,17 @@ import type { ZoneEditor } from "./zone";
 
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
+
+/** A drag-move in progress: offsets are totals from the press point; box is for the presence preview. */
+interface MoveDrag {
+  start: Point;
+  kiids: string[];
+  box: Box;
+  began: Promise<boolean>;
+  dx: number;
+  dy: number;
+  hover: boolean;
+}
 
 /** Moves snap to the page's grid setting (nm). */
 let GRID = 50_000;
@@ -103,7 +115,7 @@ export class SelectMoveTool implements ToolHandler {
   /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
   private heldMods = 0;
   private handleDrag: { index: number; insert: boolean } | null = null;
-  private drag: { start: Point; kiids: string[]; box: Box; began: Promise<boolean>; dx: number; dy: number; hover: boolean } | null = null;
+  private drag: MoveDrag | null = null;
   private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
   private areaMoves: MoveQueue | null = null;
   private lastPresence = 0;
@@ -367,6 +379,8 @@ export class SelectMoveTool implements ToolHandler {
 
   /** R / Shift+R: rotate 90° counter-clockwise / clockwise. */
   async rotateSelection(degrees: number) {
+    if (this.drag) return this.transformDrag(this.drag, "rotate", degrees);
+    if (this.rdrag) return null; // pcbnew: no rotation while the router drags
     const a = await this.forAction("rotate");
     if (!a?.items?.length) return null;
     const kiids = a.items;
@@ -378,6 +392,8 @@ export class SelectMoveTool implements ToolHandler {
 
   /** F: flip to the other side. */
   async flipSelection() {
+    if (this.drag) return this.transformDrag(this.drag, "flip");
+    if (this.rdrag) return null;
     const a = await this.forAction("flip");
     if (!a?.items?.length) return null;
     const kiids = a.items;
@@ -598,6 +614,23 @@ export class SelectMoveTool implements ToolHandler {
       this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
       return true;
     })();
+  }
+
+  /**
+   * R / F while dragging, as pcbnew's move: the dragged items turn or flip about the cursor (the
+   * press point on the grid plus the offset so far) within the drag, which commits them with the
+   * move as one change; the core recomputes their ratsnest.
+   */
+  private async transformDrag(d: MoveDrag, kind: "rotate" | "flip", degrees = 0) {
+    if (!(await d.began) || this.drag !== d) return null;
+    const at = { x: snap(d.start.x) + d.dx, y: snap(d.start.y) + d.dy };
+    const r =
+      kind === "rotate"
+        ? await this.core.request("kicadweb.edit.v1.DragRotate", { degrees, ...at })
+        : await this.core.request("kicadweb.edit.v1.DragFlip", at);
+    if (!r.ok) this.callbacks.onMessage?.(`Can't ${kind}: ${r.error}`);
+    else if (r.bbox) d.box = r.bbox;
+    return r;
   }
 
   /** Drag tracks and vias with KiCad's router: their neighbours follow (drag 45° or free angle). */

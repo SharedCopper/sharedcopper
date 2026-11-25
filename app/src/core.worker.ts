@@ -86,6 +86,8 @@ interface KiCadCore {
   collabFingerprint(board: number, kiid: string): string;
   editDragBegin(board: number, kiidsJson: string): string;
   editDragMove(board: number, dx: number, dy: number): void;
+  editDragRotate(board: number, degrees: number, x: number, y: number): string;
+  editDragFlip(board: number, x: number, y: number): string;
   editDragEnd(board: number): string;
   editDragCancel(board: number): void;
   editDelete(board: number, kiidsJson: string): string;
@@ -658,6 +660,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "kicadweb.edit.v1.DragBegin"({ kiids }) {
     return edit((c, b) => c.editDragBegin(b, JSON.stringify(kiids)));
+  },
+
+  "kicadweb.edit.v1.DragRotate"({ degrees, x, y }) {
+    return edit((c, b) => c.editDragRotate(b, degrees, x, y));
+  },
+
+  "kicadweb.edit.v1.DragFlip"({ x, y }) {
+    return edit((c, b) => c.editDragFlip(b, x, y));
   },
 
   "kicadweb.edit.v1.DragEnd"() {

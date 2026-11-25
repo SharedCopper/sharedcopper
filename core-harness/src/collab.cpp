@@ -22,6 +22,7 @@
  */
 
 #include "collab.h"
+#include "basics.h"
 #include "capture.h"
 #include "harness.h"
 #include "viewer.h"
@@ -55,6 +56,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <algorithm>
@@ -661,6 +663,9 @@ struct DRAG
     std::vector<BOARD_ITEM*>        items;
     VECTOR2I                        applied;
 
+    /// Turned or flipped during the drag (R / F in pcbnew's move): a change even with no offset
+    bool transformed = false;
+
     /// The moving part of the ratsnest (BOARD_INSPECTION_TOOL::calculateSelectionRatsnest): the
     /// connected items that move and their own connectivity, moved along with them
     std::vector<BOARD_ITEM*>           ratsnestItems;
@@ -743,6 +748,56 @@ void endDragFeedback( int aBoard, DRAG& aDrag )
 }
 
 std::map<int, DRAG> g_drags;
+
+
+/// R or F during a drag, as EDIT_TOOL::Rotate / Flip while EDIT_TOOL::doMoveSelection runs: the
+/// dragged items change within the drag's commit (no commit of their own), then
+/// BOARD_INSPECTION_TOOL::UpdateLocalRatsnest( VECTOR2I() ) builds the moving ratsnest again from
+/// where the pads are now (Move() alone only translates it). Returns {"ok", "bbox"}: the items'
+/// box less the drag's offset, as the drag's start box is.
+std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>& aEdit )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return errorJson( "no drag in progress" );
+
+    DRAG&         drag = it->second;
+    BOARD*        board = KICADWEB::GetBoard( aBoard );
+    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    BOX2I         bbox;
+
+    for( BOARD_ITEM* item : drag.items )
+    {
+        aEdit( *item );
+        item->Normalize();
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+            static_cast<FOOTPRINT*>( item )->InvalidateComponentClassCache();
+
+        if( tools && tools->GetView() )
+            tools->GetView()->Update( item );
+
+        bbox.Merge( item->GetBoundingBox() );
+    }
+
+    drag.transformed = true;
+    KICADWEB::ViewerItemsMoved( aBoard );
+
+    if( drag.dynamic && board )
+    {
+        std::shared_ptr<CONNECTIVITY_DATA> connectivity = board->GetConnectivity();
+        drag.dynamic = std::make_unique<CONNECTIVITY_DATA>( connectivity, drag.ratsnestItems, true );
+        connectivity->BlockRatsnestItems( drag.ratsnestItems );
+        connectivity->ComputeLocalRatsnest( drag.ratsnestItems, drag.dynamic.get() );
+        KICADWEB::ViewerLocalRatsnestChanged( aBoard );
+    }
+
+    json j;
+    j["ok"] = true;
+    j["bbox"] = { bbox.GetX() - drag.applied.x, bbox.GetY() - drag.applied.y, bbox.GetWidth(), bbox.GetHeight() };
+    return j.dump();
+}
 
 } // namespace
 
@@ -1167,6 +1222,51 @@ void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
 }
 
 
+std::string KICADWEB::EditDragRotate( int aBoard, double aDegrees, double aX, double aY )
+{
+    // EDIT_TOOL::Rotate while dragging: about the move's reference point, the cursor
+    VECTOR2I  pivot( KiROUND( aX ), KiROUND( aY ) );
+    EDA_ANGLE angle( aDegrees, DEGREES_T );
+
+    return dragTransform( aBoard,
+                          [&]( BOARD_ITEM& aItem )
+                          {
+                              aItem.Rotate( pivot, angle );
+                          } );
+}
+
+
+std::string KICADWEB::EditDragFlip( int aBoard, double aX, double aY )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return errorJson( "no drag in progress" );
+
+    // EDIT_TOOL::Flip while dragging: a lone item flips about the move's reference point (the
+    // cursor), several about the centre of their box
+    VECTOR2I pivot( KiROUND( aX ), KiROUND( aY ) );
+
+    if( it->second.items.size() > 1 )
+    {
+        BOX2I bbox;
+
+        for( BOARD_ITEM* item : it->second.items )
+            bbox.Merge( item->GetBoundingBox() );
+
+        pivot = bbox.GetCenter();
+    }
+
+    FLIP_DIRECTION dir = FlipDirectionOf( aBoard );
+
+    return dragTransform( aBoard,
+                          [&]( BOARD_ITEM& aItem )
+                          {
+                              aItem.Flip( pivot, dir );
+                          } );
+}
+
+
 std::string KICADWEB::EditDragEnd( int aBoard )
 {
     auto it = g_drags.find( aBoard );
@@ -1178,7 +1278,7 @@ std::string KICADWEB::EditDragEnd( int aBoard )
     g_drags.erase( it );
     endDragFeedback( aBoard, drag );
 
-    if( drag.applied == VECTOR2I( 0, 0 ) )
+    if( drag.applied == VECTOR2I( 0, 0 ) && !drag.transformed )
     {
         drag.commit->Revert();
         ViewerAfterCommit( aBoard );

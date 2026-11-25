@@ -939,6 +939,10 @@ export interface Requests {
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
+  /** R / F during the drag (pcbnew's move): turn or flip the dragged items about (x, y), the cursor, in
+   *  the drag's commit; bbox is their box less the drag's offset (nm). */
+  "kicadweb.edit.v1.DragRotate": [{ degrees: number; x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  "kicadweb.edit.v1.DragFlip": [{ x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
   "kicadweb.edit.v1.DragEnd": [Record<string, never>, EditResult];
   "kicadweb.edit.v1.DragCancel": [Record<string, never>, Record<string, never>];
   "kicadweb.edit.v1.Delete": [{ kiids: string[] }, EditResult];
