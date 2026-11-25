@@ -194,3 +194,10 @@ server's files before the edit had reached it (they now wait for the server's se
 ### Size
 
 `kicad-web-core.wasm` 47.32 → 47.36 MiB raw (+0.04), 9.17 → 9.18 MiB brotli (+0.01).
+
+### Every existing suite
+
+`scripts/compare/m9-all.sh` on the increment's tree, 2026-11-24 6:03–7:51 PM PST (02:03–03:51Z): 26 of
+27 green; the exchange test failed on a regression already on master (the collaboration session's new
+reconnect hooks used `window` and `document`, which the Change Footprints CLI under Node lacks), fixed;
+the exchange test and the M9 two-browser test (Cairo and WebGPU) then green on the final tree.

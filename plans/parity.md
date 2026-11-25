@@ -321,7 +321,11 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
        tooltips), autostart from a click on a free end
 4. [x] Smoke (native == wasm, all converged), e2e D1–D14 on Cairo and WebGPU (33/33 each), KiCad 10.0.8
        round trip (ERC 83, exit 0), docs
-5. [ ] Every suite (`m9-all.sh`), README + UI copy after a Gemini 4 Neon review, merge
+5. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`, 2026-11-24 6:03–7:51 PM PST
+       (02:03–03:51Z)): 26 of 27 green, the exchange test failed on a master regression (Findings),
+       fixed (`f8a2990`), then exchange and the M9 two-browser test again on the final tree (master
+       merged, copy reviewed): green (7:52–7:54 PM PST (03:52–03:54Z)); README + UI copy after a Gemini
+       4 Neon review; merged
    Gemini 4 Neon review: took its hint wording (the finishing actions as a parallel list, "Click to add
    a label" before the dialog, "Click to place (R rotates)" while placing), "cannot" in the page's own
    dialog errors, its README clause (lines and net class directives listed, "hotkeys"), and Cmd for
@@ -642,6 +646,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   D5 placed nothing, the next key went to the open dialog). Enter now submits from anywhere in it.
 - Browser-test race again (as M6's `groupsReach`): D6 read the server's file before the second Q's
   group had arrived (`placed 1, removed 1`, WebGPU only). The D steps wait for the server's seq to move.
+- The exchange test (Change Footprints CLI under Node) failed in increment 3's suite run, from master:
+  `ReferenceError: window is not defined at CollabSession.connect (app/src/collab/session.ts:197:5)`:
+  a530b5f's reconnect listens for the window's `online` and the document's visibility; Node has
+  neither. The listeners are now added only where there is a page (`f8a2990`).
 - A click at a symbol's box centre can be ambiguous (symbol and field): in eeschema M there opens the
   clarification menu; the app's M (increment 2) only moves when the hover selection is unambiguous
   (open: M/G on an ambiguous point do nothing). D12 uses T8's symbol (one a click takes alone).
@@ -663,6 +671,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       run 45501272159 succeeded
 - [x] M9 increment 2 (selection, move/drag, rotate, mirror, delete through eeschema's tools): merged
       into master after every suite passed
+- [x] M9 increment 3 (wires, buses, labels, junctions, no-connects, bus entries, text through eeschema's
+      drawing tools; R/X/Y during a move): merged into master after every suite passed
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
