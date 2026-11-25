@@ -364,6 +364,13 @@ body styles beside its units (De Morgan's Standard and Alternate), previewed and
 edit script's `moveChoose` looks for the first item position where M asks, picks a candidate and moves
 it, then drags another (found on complex_hierarchy and pic_programmer, where it picked a symbol and its
 value field; none within 400 items on the other two), and places a 74LS00 with its Alternate body: every
-step converged, native == wasm. Browsers: M1 (the menu at an ambiguous spot, the item picked moves) and
+step converged (88/88, 83/83, 88/88, 86/86), native and wasm made the same ops (464, 382, 525, 1,432)
+and files. Browsers: M1 (the menu at an ambiguous spot, the item picked moves) and
 S8 (Standard / Alternate offered, the preview changes, `(body_style 2)` saved), 61/61 on Cairo and WebGPU;
 the KiCad 10.0.8 round trip loads and re-saves the file with it.
+
+### Every existing suite
+
+All 27 green at once on the increment's tree with the two extras (`scripts/compare/m9-all.sh` in
+`~/build/KiCadWeb-563fe3c3`), 2026-11-25 2:15–3:51 AM PST (10:15–11:51Z), image and deploy test
+included.

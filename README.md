@@ -38,7 +38,7 @@ or `.zip`) to view its schematic alongside the live board, drawn by KiCad's own 
 same WebGPU or Cairo canvas. Browse the sheet hierarchy, click a symbol, pin, or wire to inspect it and
 highlight its net, and cross-probe between schematic and board as in KiCad: select a symbol to select
 its footprint on the board, or highlight a net on either side to highlight it on both. Collaborative
-schematic editing (M9, in progress, [results](docs/build/m9-results.md)): a project's schematic is a
+schematic editing (M9, [results](docs/build/m9-results.md)): a project's schematic is a
 live shared document that everyone with the project link edits together, using KiCad's own eeschema
 tools in the browser. Select with a click, a box, or a long press (with KiCad's clarification menu and
 selection filter); move, drag with connected wires, rotate, mirror, and delete; draw wires, buses, and

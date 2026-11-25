@@ -172,7 +172,16 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
 
 7. [x] Merged into master (see Progress)
 
-### M9: collaborative schematic editing  — started 2026-11-24 ~11:00 AM PST (19:00Z)
+### M9: collaborative schematic editing  — done 2026-11-25 ~4:00 AM PST (12:00Z) (started 2026-11-24 ~11:00 AM PST (19:00Z)); results: [docs/build/m9-results.md](../docs/build/m9-results.md)
+Exit summary: a project's schematic is a live shared document edited with eeschema's own tools in the
+browser (selection, move/drag, rotate, mirror, delete, wires, buses, labels, junctions, no-connects,
+bus entries, text, symbols and power symbols from the pinned libraries with units and De Morgan bodies,
+the Properties panel, cut/copy/paste/duplicate in KiCad's clipboard format, Annotate, hierarchical
+sheets, Sync Sheet Pins, ERC in the page or as a server job with shared exclusions), each edit one op
+group through the server's sequenced log, native == wasm on the core, three copies converging, two
+browsers on Cairo and WebGPU (61 steps), and a KiCad 10.0.8 round trip of the download (ERC exit 0,
+exclusions kept). Core 46.01 → 47.93 MiB raw, 8.93 → 9.29 MiB brotli over M9. Left for M10: a
+multi-selection in the Properties panel, editing fields' position, font and justification.
 User, 2026-11-24: "Get to general feature parity". Collaborative schematic editing on KiCad's own code,
 the way M2–M6 did it for the board: ops through the server's sequenced log, selection on
 `SCH_SELECTION_TOOL` (as M5), move/drag (wires follow), wires/buses/junctions/labels/no-connects,
@@ -380,7 +389,7 @@ Steps (increment 4: symbols from libraries + properties):
    symbols placeholder with power examples, "or" in the placeholders, "Choose a symbol first",
    "22,911", "Change not applied: <reason>", "Show" for a field's visibility (KiCad's column name),
    "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
-Increments 5 and 6 — in progress, branch `worktree-agent-af6883f5e959b755a` (worktree
+Increments 5 and 6 — done (merged), branch `worktree-agent-af6883f5e959b755a` (worktree
 `.claude/worktrees/agent-af6883f5e959b755a`, off `ac973b4`; KiCad clone in its `upstream/kicad`, `web`
 rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
 each snapshot rbuild sends checked out there; increment 6 builds and tests in the second checkout
@@ -501,8 +510,8 @@ Steps (increment 6: ERC):
 3. [x] M/G clarification menu, De Morgan in the chooser: edit script `moveChoose` (found an ambiguous
        spot on 2 of 4 projects, skipped on the others) and a 74LS00 placed Alternate; e2e M1, S8 (61/61
        on Cairo and WebGPU)
-4. [ ] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `807b99d`, started 2026-11-25 2:15 AM
-       PST (10:15Z)), docs, Gemini 4 Neon review, merge — current
+4. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `807b99d`, 2026-11-25 2:15–3:51 AM
+       PST (10:15–11:51Z)): all 27 green at once, image and deploy test included. Docs, merge
    Gemini 4 Neon review (two rounds): the ERC panel's "revision" for seq, "outdated" for stale, "in the
    browser", "No violations match these filters.", "Server ERC failed", "Could not run ERC on the
    server: not connected", "That violation is no longer in the schematic. Run ERC again."; the README's
@@ -889,8 +898,11 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       ftp.gnu.org entry, another thread's); its rerun succeeded)
 - [x] M9 increment 4 (symbols from the pinned libraries, the chooser, power symbols, the Properties
       panel): merged into master after every suite passed
+- [x] M9 increment 6 (ERC in the page and on the server, markers, shared exclusions; M/G's
+      clarification menu, De Morgan in the chooser): merged into master after every suite passed
 - [x] M9 increment 5 (copy and paste, Annotate, hierarchical sheets, Sync Sheet Pins): merged into
-      master after every suite passed (selection's S3 on its rerun)
+      master after every suite passed (selection's S3 on its rerun): `9344917`; CI "Build image" run
+      45592842010 succeeded (the claim push's, 45562406974, too)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
