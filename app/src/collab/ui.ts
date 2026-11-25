@@ -765,7 +765,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (session.serverSeq !== seenSeq) void updateUnrouted();
     const pending = session.pendingCount;
     $("collab-status").textContent =
-      `${session.connected ? "Connected" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
+      `${session.connected ? "Connected" : session.deleted ? "Deleted" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
       (pending ? ` · ${pending} ${session.connected ? "syncing" : "waiting to sync"}` : "");
     const connDot = $("conn-dot");
     connDot.classList.toggle("live", session.connected);

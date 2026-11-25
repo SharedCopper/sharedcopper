@@ -22,6 +22,9 @@
 // all its sheets, because KiCad's schematic edits span sheets (annotation, a hierarchical label and
 // its sheet pin, shared sheets) and the connection graph and ERC are the whole hierarchy's. See
 // plans/parity.md, M8 and M9 decisions.
+//
+// Deleting a project (remove()) moves its directory and its board's into one trash folder (trash.ts)
+// and closes both documents.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -32,6 +35,7 @@ import type { JobRunner } from "./jobs.ts";
 import { decodeSheets, encodeSheets, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import type { BoardStore } from "./store.ts";
+import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
 /** A project's schematic document id: "sch:<project id>". */
 export const SCH_DOC_PREFIX = "sch:";
@@ -174,6 +178,7 @@ export class ProjectStore {
   private readonly core: KiCadCore;
   private readonly boards: BoardStore;
   private readonly jobs: JobRunner;
+  private readonly trash: Trash;
   private readonly log: (msg: string) => void;
   /** Open schematic documents by project id, and when each was last snapshotted. */
   private readonly open = new Map<string, DocSession>();
@@ -189,9 +194,12 @@ export class ProjectStore {
     jobs: JobRunner;
     snapshotEvery: number;
     snapshotIntervalMs: number;
+    /** Where deleted projects go (with their boards). */
+    trash: Trash;
     log?: (msg: string) => void;
   }) {
     this.core = opts.core;
+    this.trash = opts.trash;
     this.boards = opts.boards;
     this.jobs = opts.jobs;
     this.log = opts.log ?? console.log;
@@ -407,6 +415,36 @@ export class ProjectStore {
     this.snapshotAt.set(id, Date.now());
     this.log(`schematic of project ${id} (${meta.name}) opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
+  }
+
+  /**
+   * Delete a project: its directory and its board's into one trash folder, its schematic and board
+   * documents closed (their clients told the project was deleted). Unsnapshotted edits are
+   * snapshotted first, so a restored project opens without a long replay.
+   */
+  remove(id: string): TrashEntry {
+    const meta = this.meta(id);
+    const what: DeletedItem = { kind: "project", id, name: meta.name, title: meta.title ?? null };
+    const board = meta.board && this.boards.has(meta.board) ? meta.board : null;
+    const sch = this.open.get(id);
+    if (sch?.groupsSinceSnapshot) {
+      try {
+        this.writeSnapshot(id, sch);
+      } catch (e) {
+        this.log(`schematic of project ${id}: snapshot failed: ${e}`);
+      }
+    }
+    if (board) this.boards.flush(board);
+    const entry = this.trash.move(
+      [what, ...(board ? [this.boards.item(board)] : [])],
+      [join("projects", id), ...(board ? [this.boards.relDir(board)] : [])],
+    );
+    this.open.delete(id);
+    this.snapshotAt.delete(id);
+    sch?.deleted(what);
+    if (board) this.boards.unload(board, what);
+    this.log(`project ${id} (${meta.name}) deleted${board ? ` with board ${board}` : ""}: trash/${entry.folder}`);
+    return entry;
   }
 
   private writeSnapshot(id: string, s: DocSession) {

@@ -12,7 +12,7 @@ and `.kicad_pro` files stay 100% compatible, with no desktop install.
 
 Prototype: two browsers can edit one real board live through the server (M2), deployable as one
 container ([running it](docs/deploy.md)): upload a board, share its link, edit it together, download
-it back as a KiCad 10.0 file. Boards draw with KiCad's own GPU canvas on WebGPU by default (M3,
+it back as a KiCad 10.0 file, and delete it through the API (recoverable from the server's trash). Boards draw with KiCad's own GPU canvas on WebGPU by default (M3,
 [results](docs/build/m3-results.md)), which falls back to KiCad's software canvas (Cairo) where the
 browser has no WebGPU; a toolbar setting picks either. Layout tools (M4, in progress): routing
 with KiCad's own push-and-shove router and zones (KiCad's filler, fills shared as data), everyone
