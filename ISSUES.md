@@ -128,3 +128,18 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** GPLv3 §6(d) makes us responsible for the source staying available for as
   long as we serve the binary, wherever it is hosted. A third-party repo (PCBJam's fork above
   all) can disappear or force-push without notice.
+
+## Production: schematic saves and board compat fail with "null function or function signature mismatch"
+
+- **What:** on https://sharedcopper.tomsawyerlabs.com (revision `9626825`, up ~45 min), seen
+  2026-11-25 2:55 PM PST (22:55Z) with read-only GETs: `GET /api/projects/<id>/schematic` and
+  `.../download` answer 500 `{"error":"null function or function signature mismatch"}` for both
+  projects (`3282fb38ec`, `ff86a62977`), and so does `GET /api/boards/d805329c64/compat?target=10.0`;
+  the board's native download and the project and history JSON still work. The same image
+  (`ghcr.io/cinderblock/sharedcopper` with that revision) on a copy of the same files, uploaded
+  fresh, answers 200 on all of them, also with the project created by the image that was live when
+  it was uploaded (`44b964b`). So it looks like one earlier call trapped in the server's core and
+  left it unusable for later ones; what trapped is unknown (the server log would show it).
+- **Repro:** not yet outside production. The probes above, on the live server.
+- **Why it matters:** every project page's schematic and every project download is broken until
+  the server restarts, and nothing says so: the server keeps answering `/healthz` as healthy.
