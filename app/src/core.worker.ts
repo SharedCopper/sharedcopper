@@ -26,6 +26,7 @@ import type {
   BoardStats,
   Camera,
   CameraOp,
+  EditResult,
   Envelope,
   Events,
   FrameStats,
@@ -43,6 +44,10 @@ import type {
   SheetInfo,
   Surface,
   SymbolPlace,
+  UpdatePcbOptions,
+  UpdatePcbResult,
+  UpdateSchematicOptions,
+  UpdateSchematicResult,
   ViewerOptions,
 } from "./protocol";
 
@@ -134,6 +139,12 @@ interface KiCadCore {
   footprintPreview(libDir: string, name: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
+  projectUpdatePcbDefaults(): string;
+  projectFootprintLibs(sch: number, libRoot: string): string;
+  projectUpdatePcb(board: number, sch: number, libRoot: string, optsJson: string, dryRun: boolean): string;
+  projectUpdateSchematicDefaults(): string;
+  projectUpdateSchematic(sch: number, board: number, optsJson: string, dryRun: boolean): string;
+  projectRelinkFootprints(board: number, sch: number, libRoot: string): string;
   footprintInfo(board: number, kiidOrRef: string): string;
   footprintLibId(board: number, kiid: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
@@ -704,6 +715,27 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schannotate.v1.Clear"(options) {
     return schEdit((c, s) => c.schClearAnnotation(s, JSON.stringify(options)));
+  },
+  "kicadweb.project.v1.UpdatePcbDefaults"() {
+    return JSON.parse(need().projectUpdatePcbDefaults()) as UpdatePcbOptions;
+  },
+  "kicadweb.project.v1.FootprintLibs"() {
+    return JSON.parse(need().projectFootprintLibs(needSch(), FPLIB_ROOT));
+  },
+  "kicadweb.project.v1.UpdatePcb"({ options, dryRun }) {
+    const r = edit<UpdatePcbResult>((c, b) => c.projectUpdatePcb(b, needSch(), FPLIB_ROOT, JSON.stringify(options), dryRun));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "kicadweb.project.v1.UpdateSchematicDefaults"() {
+    return JSON.parse(need().projectUpdateSchematicDefaults()) as UpdateSchematicOptions;
+  },
+  "kicadweb.project.v1.UpdateSchematic"({ options, dryRun }) {
+    const r = schEdit<UpdateSchematicResult>((c, s) => c.projectUpdateSchematic(s, needBoard(), JSON.stringify(options), dryRun));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "kicadweb.project.v1.RelinkFootprints"() {
+    const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), FPLIB_ROOT));
+    return { ...r, ops: r.ops ?? [] };
   },
   "kicadweb.schsheet.v1.Pins"({ path }) {
     return { sheets: JSON.parse(need().schSheetPins(needSch(), path ?? "")) as SchSheetPinLists[] };

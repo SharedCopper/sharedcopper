@@ -11,6 +11,7 @@
 
 #include <wx/string.h>
 
+#include <sch_edit_frame.h>
 #include <sch_sheet_path.h>
 #include <sim/simulator.h>
 #include <sim/spice_simulator.h>
@@ -47,6 +48,14 @@ void HIERARCHY_PANE::UpdateHierarchySelection()
 void InvokeSchEditSymbolLibTable( KIWAY* aKiway, wxWindow* aParent )
 {
     headlessUnreachable( "InvokeSchEditSymbolLibTable" );
+}
+
+
+// eeschema/dialogs/dialog_annotate.cpp: the frame's Annotate dialog, which ReadyToNetlist() opens
+// (reached through BACK_ANNOTATE's frame path; without a frame it checks annotation itself).
+int SCH_EDIT_FRAME::ModalAnnotate( const wxString& aMessage )
+{
+    headlessUnreachable( "SCH_EDIT_FRAME::ModalAnnotate" );
 }
 
 

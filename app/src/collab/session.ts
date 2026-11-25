@@ -24,7 +24,7 @@
 // document, each op naming its sheet file as "parent"). The rules are the same.
 
 import type { CoreClient } from "../client";
-import type { EditResult } from "../protocol";
+import type { EditResult, OpSource } from "../protocol";
 import type {
   ApplyOp,
   CanonicalOp,
@@ -60,6 +60,8 @@ interface PendingGroup {
   sentAt: number;
   /** Where the group came from, so a rejection can drop it from the right stack. */
   origin: "edit" | "undo" | "redo";
+  /** Another document's state the group was computed from (Update PCB from Schematic). */
+  source?: OpSource;
 }
 
 export interface RemotePeer extends Peer {
@@ -428,7 +430,7 @@ export class CollabSession {
    * Record a local commit (ops the core captured) and send it. @a origin "edit" clears the redo
    * stack, as any editor does.
    */
-  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"]) {
+  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource) {
     if (!ops.length) return;
     this.lastOps = ops;
     for (const op of ops) {
@@ -437,12 +439,12 @@ export class CollabSession {
       // A removed sheet's files, to bring it back whole if the server refuses the removal
       if (op.kind === "remove" && op.files && !this.confirmedFiles.has(op.kiid)) this.confirmedFiles.set(op.kiid, op.files);
     }
-    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin };
+    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin, source };
     this.pending.push(group);
     if (origin === "redo" || origin === "edit") this.undoStack.push(ops);
     if (origin === "edit") this.redoStack.length = 0;
     if (origin === "undo") this.redoStack.push(ops);
-    this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt });
+    this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
   }
@@ -451,7 +453,7 @@ export class CollabSession {
   edit(fn: () => Promise<EditResult>): Promise<EditResult> {
     return this.run(async () => {
       const r = await fn();
-      if (r.ok) this.commitLocal(r.ops, "edit");
+      if (r.ok) this.commitLocal(r.ops, "edit", r.source);
       else this.note(`edit refused: ${r.error}`);
       return r;
     });
@@ -721,7 +723,7 @@ export class CollabSession {
     if (this.fillJob?.status === "running") this.fillJob = null;
     this.setPeers(msg);
     this.live();
-    for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt });
+    for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source });
     if (Object.keys(this.myPresence).length) this.sendNow({ t: "presence", ...this.myPresence });
   }
 

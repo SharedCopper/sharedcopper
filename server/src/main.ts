@@ -121,6 +121,10 @@ const store = trash
 const projects = store && trash
   ? new ProjectStore({ dataDir: resolve(cfg.dataDir!), core, boards: store, jobs, trash, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
   : null;
+// Update PCB from Schematic's group on a board names the schematic's seq it was computed from
+if (store && projects) {
+  store.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? projects.schSession(doc.slice(SCH_DOC_PREFIX.length))?.seq : undefined);
+}
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();

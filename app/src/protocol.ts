@@ -10,7 +10,8 @@
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
 // "kicadweb.*" messages. Names are versioned like protobuf packages.
 
-import type { ApplyOp, CapturedOp, ErcViolation, ItemState } from "./collab/protocol";
+import type { ApplyOp, CapturedOp, ErcViolation, ItemState, OpSource } from "./collab/protocol";
+export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
   id: number;
@@ -584,6 +585,61 @@ export interface EditResult {
   ok: boolean;
   error?: string;
   ops: CapturedOp[];
+  /** The document state the edit was computed from, when it came from another document (Update PCB
+   *  from Schematic: the schematic's seq). Travels with the op group and is kept in the journal. */
+  source?: OpSource;
+}
+
+/** A line of a KiCad dialog's report panel (WX_HTML_REPORT_PANEL), in its order. */
+export interface ReportLine {
+  severity: "error" | "warning" | "action" | "info" | "exclusion" | "ignore" | "debug" | "undefined";
+  text: string;
+}
+
+/** pcbnew's Update PCB from Schematic dialog's options (core-harness/src/project_sync.h). */
+export interface UpdatePcbOptions {
+  relink: boolean;
+  deleteExtraFootprints: boolean;
+  replaceFootprints: boolean;
+  transferGroups: boolean;
+  overrideLocks: boolean;
+  updateFields: boolean;
+  removeExtraFields: boolean;
+  /** The answer to KiCad's "Error: duplicate sheet names. Continue?". */
+  allowDuplicateSheetNames?: boolean;
+}
+
+export interface UpdatePcbResult extends EditResult {
+  dryRun?: boolean;
+  options?: UpdatePcbOptions;
+  report?: ReportLine[];
+  errors?: number;
+  warnings?: number;
+  newFootprints?: number;
+  /** KIIDs of the footprints added. */
+  added?: string[];
+  /** The schematic is not fully annotated (KiCad opens its Annotate dialog). */
+  annotation?: boolean;
+  duplicateSheetNames?: number;
+}
+
+/** eeschema's Update Schematic from PCB dialog's options. */
+export interface UpdateSchematicOptions {
+  relink: boolean;
+  processFootprints: boolean;
+  processValues: boolean;
+  processReferences: boolean;
+  processNetNames: boolean;
+  processAttributes: boolean;
+  processOtherFields: boolean;
+  preferUnitSwaps: boolean;
+  preferPinSwaps: boolean;
+}
+
+export interface UpdateSchematicResult extends EditResult {
+  dryRun?: boolean;
+  options?: UpdateSchematicOptions;
+  report?: ReportLine[];
 }
 
 /** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
@@ -1099,6 +1155,15 @@ export interface Requests {
   "kicadweb.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
   "kicadweb.schannotate.v1.Annotate": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
   "kicadweb.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
+   *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */
+  "kicadweb.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
+  "kicadweb.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; libs?: { nickname: string; project: boolean; available: boolean }[] }];
+  "kicadweb.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
+  "kicadweb.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
+  "kicadweb.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
+  /** Re-linking's step on the board after Update Schematic from PCB (MAIL_PCB_UPDATE_LINKS). */
+  "kicadweb.project.v1.RelinkFootprints": [Record<string, never>, EditResult & { report?: ReportLine[] }];
   /** eeschema's Sync Sheet Pins: every sheet's lists (or one sheet's), and the dialog's actions. */
   "kicadweb.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
   "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];

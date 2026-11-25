@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 04:18:25 -0800
+Subject: [PATCH] backannotate: update the schematic from the board without the
+ edit frame
+
+A host with no schematic editor frame could not run Update Schematic
+from PCB: BACK_ANNOTATE reads the schematic, the project and the
+settings through the frame, stages its changes in a commit of its own
+that it pushes through the frame, and asks the frame whether the
+schematic is annotated before re-linking footprints.
+
+Add a constructor that takes the schematic, the tool manager and the
+caller's commit (which the caller pushes, its push bringing
+connectivity up to date), reach the schematic through schematic(),
+take eeschema's settings from the settings manager and, without a
+frame, cancel re-linking on an unannotated schematic as the frame's
+check does when the user does not annotate. The frame's path is
+unchanged.
+---
+ eeschema/tools/backannotate.cpp | 85 +++++++++++++++++++++++++--------
+ eeschema/tools/backannotate.h   | 22 +++++++++
+ 2 files changed, 87 insertions(+), 20 deletions(-)
+
+diff --git a/eeschema/tools/backannotate.cpp b/eeschema/tools/backannotate.cpp
+index 8bb8946f9501d2708e3f5a69af33db02f5f9a4a5..27c8858b0ff53b013be35efb5b27e11ea81c2885 100644
+--- a/eeschema/tools/backannotate.cpp
++++ b/eeschema/tools/backannotate.cpp
+@@ -44,6 +44,10 @@
+ #include <tools/sch_line_wire_bus_tool.h>
+ #include <tools/sch_selection.h>
+ #include <tools/sch_tool_utils.h>
++#include <eeschema_settings.h>
++#include <pgm_base.h>
++#include <settings/settings_manager.h>
++#include <optional>
+ #include <wx/log.h>
+ #include <fmt.h>
+ #include <fmt/ranges.h>
+@@ -257,6 +261,39 @@ BACK_ANNOTATE::BACK_ANNOTATE( SCH_EDIT_FRAME* aFrame, REPORTER& aReporter, bool
+ { }
+ 
+ 
++BACK_ANNOTATE::BACK_ANNOTATE( SCHEMATIC& aSchematic, TOOL_MANAGER* aToolManager, SCH_COMMIT& aCommit,
++                              REPORTER& aReporter, bool aRelinkFootprints, bool aProcessFootprints,
++                              bool aProcessValues, bool aProcessReferences, bool aProcessNetNames,
++                              bool aProcessAttributes, bool aProcessOtherFields, bool aPreferUnitSwaps,
++                              bool aPreferPinSwaps, bool aDryRun ) :
++        BACK_ANNOTATE( nullptr, aReporter, aRelinkFootprints, aProcessFootprints, aProcessValues,
++                       aProcessReferences, aProcessNetNames, aProcessAttributes, aProcessOtherFields,
++                       aPreferUnitSwaps, aPreferPinSwaps, aDryRun )
++{
++    m_schematic = &aSchematic;
++    m_toolManager = aToolManager;
++    m_hostCommit = &aCommit;
++}
++
++
++SCHEMATIC& BACK_ANNOTATE::schematic() const
++{
++    return m_frame ? m_frame->Schematic() : *m_schematic;
++}
++
++
++bool BACK_ANNOTATE::schematicAnnotated() const
++{
++    SCH_REFERENCE_LIST refs;
++    schematic().Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER, true );
++
++    return refs.GetCount() == 0
++           || refs.CheckAnnotation( []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
++                                    {
++                                    } ) == 0;
++}
++
++
+ bool BACK_ANNOTATE::BackAnnotateSymbols( const std::string& aNetlist )
+ {
+     m_changesCount = 0;
+@@ -270,7 +307,7 @@ bool BACK_ANNOTATE::BackAnnotateSymbols( const std::string& aNetlist )
+ 
+     getPcbModulesFromString( aNetlist );
+ 
+-    SCH_SHEET_LIST sheets = m_frame->Schematic().Hierarchy();
++    SCH_SHEET_LIST sheets = schematic().Hierarchy();
+     sheets.GetSymbols( m_refs, SYMBOL_FILTER_NON_POWER );
+     sheets.GetMultiUnitSymbols( m_multiUnitsRefs, SYMBOL_FILTER_NON_POWER );
+ 
+@@ -534,8 +571,11 @@ void BACK_ANNOTATE::checkForUnusedSymbols()
+         ++i;
+     }
+ 
+-    if( m_matchByReference && !m_frame->ReadyToNetlist( _( "Re-linking footprints requires a fully "
+-                                                           "annotated schematic." ) ) )
++    // Without a frame there is no Annotate dialog to offer: an unannotated schematic cancels
++    if( m_matchByReference
++        && ( m_frame ? !m_frame->ReadyToNetlist( _( "Re-linking footprints requires a fully "
++                                                    "annotated schematic." ) )
++                     : !schematicAnnotated() ) )
+     {
+         m_reporter.ReportTail( _( "Footprint re-linking canceled by user." ), RPT_SEVERITY_ERROR );
+     }
+@@ -625,11 +665,12 @@ ResolveBackannotatedRefs( const std::vector<std::pair<const SCH_REFERENCE*, wxSt
+ 
+ void BACK_ANNOTATE::applyChangelist()
+ {
+-    SCH_COMMIT commit( m_frame );
+-    wxString   msg;
++    std::optional<SCH_COMMIT> ownCommit;
++    SCH_COMMIT&               commit = m_hostCommit ? *m_hostCommit : ownCommit.emplace( m_frame );
++    wxString                  msg;
+ 
+     // Staged edits hide published nets on their screens; read every net from the pre-edit publication
+-    std::optional<SCH_CONNECTIVITY::PUBLICATION_HOLD> hold( std::in_place, m_frame->Schematic().Connectivity() );
++    std::optional<SCH_CONNECTIVITY::PUBLICATION_HOLD> hold( std::in_place, schematic().Connectivity() );
+ 
+     std::set<CHANGELIST_ITEM*> unitSwapItems;
+ 
+@@ -638,7 +679,7 @@ void BACK_ANNOTATE::applyChangelist()
+     // because the swaps will modify the changelist
+     if( m_processNetNames && m_preferUnitSwaps )
+     {
+-        const wxString variantName = m_frame->Schematic().GetCurrentVariant();
++        const wxString variantName = schematic().GetCurrentVariant();
+         REPORTER& debugReporter = NULL_REPORTER::GetInstance(); // Change to m_reporter for debugging
+ 
+         // Group changelist items by shared PCB footprint data pointer
+@@ -931,7 +972,7 @@ void BACK_ANNOTATE::applyChangelist()
+     }
+ 
+     std::vector<std::pair<const SCH_REFERENCE*, wxString>> refRequests;
+-    const bool shareBases = m_frame->Schematic().Settings().m_AnnotateReusedSheetSuffixes;
++    const bool shareBases = schematic().Settings().m_AnnotateReusedSheetSuffixes;
+ 
+     for( const CHANGELIST_ITEM& item : m_changelist )
+         refRequests.emplace_back( &item.first, item.second->m_ref );
+@@ -1205,7 +1246,8 @@ void BACK_ANNOTATE::applyChangelist()
+ 
+     hold.reset();
+ 
+-    if( !m_dryRun )
++    // Without a frame the caller pushes the commit (its push brings connectivity up to date)
++    if( !m_dryRun && m_frame )
+     {
+         m_frame->RecalculateConnections( &commit, NO_CLEANUP );
+         m_frame->UpdateNetHighlightStatus();
+@@ -1322,7 +1364,7 @@ std::set<wxString> BACK_ANNOTATE::applyPinSwaps( SCH_SYMBOL* aSymbol, const SCH_
+     if( !screen )
+         return swappedPins;
+ 
+-    wxCHECK( m_frame, swappedPins );
++    wxCHECK( m_frame || m_schematic, swappedPins );
+ 
+     // Used to build the list of schematic pins whose current net assignment does not match the PCB.
+     struct PIN_CHANGE
+@@ -1379,10 +1421,12 @@ std::set<wxString> BACK_ANNOTATE::applyPinSwaps( SCH_SYMBOL* aSymbol, const SCH_
+     wxString              msg;
+ 
+     bool allowPinSwaps = false;
+-    wxString currentProjectName = m_frame->Prj().GetProjectName();
++    wxString currentProjectName = schematic().Project().GetProjectName();
++    EESCHEMA_SETTINGS* cfg = m_frame ? m_frame->eeconfig()
++                                     : GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+ 
+-    if( m_frame->eeconfig() )
+-        allowPinSwaps = m_frame->eeconfig()->m_Input.allow_unconstrained_pin_swaps;
++    if( cfg )
++        allowPinSwaps = cfg->m_Input.allow_unconstrained_pin_swaps;
+ 
+     std::set<wxString> sharedSheetPaths;
+     std::set<wxString> sharedProjectNames;
+@@ -1392,7 +1436,7 @@ std::set<wxString> BACK_ANNOTATE::applyPinSwaps( SCH_SYMBOL* aSymbol, const SCH_
+     std::set<wxString> friendlySheetNames;
+ 
+     if( sharedSheetSymbol && !sharedSheetPaths.empty() )
+-        friendlySheetNames = GetSheetNamesFromPaths( sharedSheetPaths, m_frame->Schematic() );
++        friendlySheetNames = GetSheetNamesFromPaths( sharedSheetPaths, schematic() );
+ 
+     // Check each mismatch and try to find a partner whose desired net matches our current net
+     // (i.e. the two pins have been swapped on the PCB).
+@@ -1545,9 +1589,10 @@ std::set<wxString> BACK_ANNOTATE::applyPinSwaps( SCH_SYMBOL* aSymbol, const SCH_
+         if( swappedLibPins )
+             aSymbol->UpdatePins();
+ 
+-        m_frame->UpdateItem( aSymbol, false, true );
++        if( m_frame )
++            m_frame->UpdateItem( aSymbol, false, true );
+ 
+-        if( TOOL_MANAGER* toolMgr = m_frame->GetToolManager() )
++        if( TOOL_MANAGER* toolMgr = m_frame ? m_frame->GetToolManager() : m_toolManager )
+         {
+             if( SCH_LINE_WIRE_BUS_TOOL* lwbTool = toolMgr->GetTool<SCH_LINE_WIRE_BUS_TOOL>() )
+             {
+@@ -1562,7 +1607,7 @@ std::set<wxString> BACK_ANNOTATE::applyPinSwaps( SCH_SYMBOL* aSymbol, const SCH_
+             }
+         }
+ 
+-        m_frame->Schematic().CleanUp( aCommit );
++        schematic().CleanUp( aCommit );
+     }
+ 
+     return swappedPins;
+@@ -1637,7 +1682,7 @@ void BACK_ANNOTATE::processNetNameChange( SCH_COMMIT* aCommit, const wxString& a
+             SCH_ITEM*                     resolvedDriver = nullptr;
+             SCH_SHEET_PATH                driverSheet;
+             CONNECTION_SUBGRAPH::PRIORITY resolvedPriority = CONNECTION_SUBGRAPH::PRIORITY::NONE;
+-            SCHEMATIC&                    schematic = m_frame->Schematic();
++            SCHEMATIC&                    schematic = this->schematic();
+ 
+             if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
+             {
+@@ -1700,9 +1745,9 @@ void BACK_ANNOTATE::processNetNameChange( SCH_COMMIT* aCommit, const wxString& a
+ 
+         if( !m_dryRun )
+         {
+-            SCHEMATIC_SETTINGS& settings = m_frame->Schematic().Settings();
++            SCHEMATIC_SETTINGS& settings = schematic().Settings();
+             SCH_LABEL* label = new SCH_LABEL( driver->GetPosition(), aNewName );
+-            label->SetParent( &m_frame->Schematic() );
++            label->SetParent( &schematic() );
+             label->SetTextSize( VECTOR2I( settings.m_DefaultTextSize, settings.m_DefaultTextSize ) );
+             label->SetSpinStyle( orientLabel( static_cast<SCH_PIN*>( driver ) ) );
+             label->SetFlags( IS_NEW );
+diff --git a/eeschema/tools/backannotate.h b/eeschema/tools/backannotate.h
+index 2522397b4915fe640d72ecbdf255330231e86452..cfab672f877469b48a4a4ac615ff90c6fc46ae2a 100644
+--- a/eeschema/tools/backannotate.h
++++ b/eeschema/tools/backannotate.h
+@@ -34,6 +34,8 @@ class REPORTER;
+ class SCH_SHEET_LIST;
+ class SCH_EDIT_FRAME;
+ class SCH_COMMIT;
++class SCHEMATIC;
++class TOOL_MANAGER;
+ 
+ struct BACKANNOTATE_UNIT_SWAP_CANDIDATE
+ {
+@@ -157,6 +159,17 @@ public:
+                    bool aProcessNetNames, bool aProcessAttributes, bool aProcessOtherFields,
+                    bool aPreferUnitSwaps, bool aPreferPinSwaps, bool aDryRun );
+ 
++    /**
++     * Back annotation without a schematic editor frame: the changes are staged into @a aCommit,
++     * which the caller pushes (BackAnnotateSymbols() does not).  The netlist comes from the
++     * caller (the board's, as PCB_EDIT_FRAME formats it for MAIL_PCB_GET_NETLIST).
++     */
++    BACK_ANNOTATE( SCHEMATIC& aSchematic, TOOL_MANAGER* aToolManager, SCH_COMMIT& aCommit,
++                   REPORTER& aReporter, bool aRelinkFootprints, bool aProcessFootprints,
++                   bool aProcessValues, bool aProcessReferences, bool aProcessNetNames,
++                   bool aProcessAttributes, bool aProcessOtherFields, bool aPreferUnitSwaps,
++                   bool aPreferPinSwaps, bool aDryRun );
++
+     ~BACK_ANNOTATE() = default;
+ 
+     /**
+@@ -209,6 +222,12 @@ private:
+     void processNetNameChange( SCH_COMMIT* aCommit, const wxString& aRef, SCH_PIN* aPin,
+                                const SCH_SHEET_PATH& aSheet, const wxString& aOldName, const wxString& aNewName );
+ 
++    /// The schematic: the frame's, or the one given without a frame.
++    SCHEMATIC& schematic() const;
++
++    /// Without a frame: is every symbol annotated (SCH_EDIT_FRAME::ReadyToNetlist()'s test)?
++    bool schematicAnnotated() const;
++
+ private:
+     REPORTER&                    m_reporter;
+ 
+@@ -228,6 +247,9 @@ private:
+     SCH_MULTI_UNIT_REFERENCE_MAP m_multiUnitsRefs;
+     std::deque<CHANGELIST_ITEM>  m_changelist;
+     SCH_EDIT_FRAME*              m_frame;
++    SCHEMATIC*                   m_schematic = nullptr;    // without a frame
++    TOOL_MANAGER*                m_toolManager = nullptr;  // without a frame
++    SCH_COMMIT*                  m_hostCommit = nullptr;   // without a frame: the caller pushes it
+ 
+     int                          m_changesCount;    // Number of user-level changes
+ };

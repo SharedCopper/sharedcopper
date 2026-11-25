@@ -1,0 +1,195 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 04:18:56 -0800
+Subject: [PATCH] pcbnew: format the board's netlist for the schematic editor
+ in a free function
+
+Update Schematic from PCB reads the board's footprints as a netlist that
+the board editor formats when the schematic editor asks for it
+(MAIL_PCB_GET_NETLIST).  A host with no board editor frame has no way to
+get that netlist.
+
+Move the formatting unchanged into FormatBoardNetlist() in
+pcb_netlist_utils, which the frame's mail handler now calls.
+---
+ pcbnew/cross-probing.cpp                    | 56 +------------------
+ pcbnew/netlist_reader/pcb_netlist_utils.cpp | 61 +++++++++++++++++++++
+ pcbnew/netlist_reader/pcb_netlist_utils.h   |  9 +++
+ 3 files changed, 72 insertions(+), 54 deletions(-)
+
+diff --git a/pcbnew/cross-probing.cpp b/pcbnew/cross-probing.cpp
+index 8944bddcf16b5d9a42867e06429c9fa41c4dbf2f..68e3613c1a2c6b527382b3bde54d2eceda941444 100644
+--- a/pcbnew/cross-probing.cpp
++++ b/pcbnew/cross-probing.cpp
+@@ -47,6 +47,7 @@
+ #include <netlist_reader/netlist_reader.h>
+ #include <netlist_reader/pcb_netlist.h>
+ #include <netlist_reader/board_netlist_updater.h>
++#include <netlist_reader/pcb_netlist_utils.h>
+ #include <gal/painter.h>
+ #include <pcb_painter.h>
+ #include <pcb_edit_frame.h>
+@@ -663,61 +664,8 @@ void PCB_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
+         break;
+ 
+     case MAIL_PCB_GET_NETLIST:
+-    {
+-        NETLIST          netlist;
+-        STRING_FORMATTER sf;
+-
+-        for( FOOTPRINT* footprint : GetBoard()->Footprints() )
+-        {
+-            if( footprint->GetAttributes() & FP_BOARD_ONLY )
+-                continue; // Don't add board-only footprints to the netlist
+-
+-            COMPONENT* component = new COMPONENT( footprint->GetFPID(), footprint->GetReference(),
+-                                                  footprint->GetValue(), footprint->GetPath(), {} );
+-
+-            for( PAD* pad : footprint->Pads() )
+-            {
+-                const wxString& netname = pad->GetShortNetname();
+-
+-                if( !netname.IsEmpty() )
+-                    component->AddNet( pad->GetNumber(), netname, pad->GetPinFunction(), pad->GetPinType() );
+-            }
+-
+-            nlohmann::ordered_map<wxString, wxString> fields;
+-
+-            for( PCB_FIELD* field : footprint->GetFields() )
+-            {
+-                wxCHECK2( field, continue );
+-
+-                fields[field->GetUntranslatedName()] = field->GetText();
+-            }
+-
+-            component->SetFields( fields );
+-
+-            // Add DNP and exclusion properties
+-            std::map<wxString, wxString> properties;
+-
+-            if( footprint->GetAttributes() & FP_DNP )
+-                properties.emplace( "dnp", "" );
+-
+-            if( footprint->GetAttributes() & FP_EXCLUDE_FROM_BOM )
+-                properties.emplace( "exclude_from_bom", "" );
+-
+-            if( footprint->GetAttributes() & FP_EXCLUDE_FROM_SIM )
+-                properties.emplace( "exclude_from_sim", "" );
+-
+-            if( footprint->GetAttributes() & FP_EXCLUDE_FROM_POS_FILES )
+-                properties.emplace( "exclude_from_pos_files", "" );
+-
+-            component->SetProperties( properties );
+-
+-            netlist.AddComponent( component );
+-        }
+-
+-        netlist.Format( "pcb_netlist", &sf, 0, CTL_OMIT_FILTERS );
+-        payload = sf.GetString();
++        payload = FormatBoardNetlist( GetBoard() );
+         break;
+-    }
+ 
+     case MAIL_PCB_UPDATE_LINKS:
+         try
+diff --git a/pcbnew/netlist_reader/pcb_netlist_utils.cpp b/pcbnew/netlist_reader/pcb_netlist_utils.cpp
+index 85799fd4c50047a905dd1e2dd16ad4c133f4c657..819393aa9489f211066dda0d3db7a5f01f387251 100644
+--- a/pcbnew/netlist_reader/pcb_netlist_utils.cpp
++++ b/pcbnew/netlist_reader/pcb_netlist_utils.cpp
+@@ -10,6 +10,10 @@
+  */
+ 
+ #include "pcb_netlist_utils.h"
++#include <ctl_flags.h>
++#include <richio.h>
++#include <pcb_field.h>
++#include <pad.h>
+ 
+ #include <board.h>
+ #include <board_design_settings.h>
+@@ -177,3 +181,60 @@ void LoadNetlistFootprints( BOARD* aBoard, NETLIST& aNetlist, REPORTER& aReporte
+             component->SetFootprint( footprint );
+     }
+ }
++
++
++std::string FormatBoardNetlist( BOARD* aBoard )
++{
++    NETLIST          netlist;
++    STRING_FORMATTER sf;
++
++    for( FOOTPRINT* footprint : aBoard->Footprints() )
++    {
++        if( footprint->GetAttributes() & FP_BOARD_ONLY )
++            continue; // Don't add board-only footprints to the netlist
++
++        COMPONENT* component = new COMPONENT( footprint->GetFPID(), footprint->GetReference(),
++                                              footprint->GetValue(), footprint->GetPath(), {} );
++
++        for( PAD* pad : footprint->Pads() )
++        {
++            const wxString& netname = pad->GetShortNetname();
++
++            if( !netname.IsEmpty() )
++                component->AddNet( pad->GetNumber(), netname, pad->GetPinFunction(), pad->GetPinType() );
++        }
++
++        nlohmann::ordered_map<wxString, wxString> fields;
++
++        for( PCB_FIELD* field : footprint->GetFields() )
++        {
++            wxCHECK2( field, continue );
++
++            fields[field->GetUntranslatedName()] = field->GetText();
++        }
++
++        component->SetFields( fields );
++
++        // Add DNP and exclusion properties
++        std::map<wxString, wxString> properties;
++
++        if( footprint->GetAttributes() & FP_DNP )
++            properties.emplace( "dnp", "" );
++
++        if( footprint->GetAttributes() & FP_EXCLUDE_FROM_BOM )
++            properties.emplace( "exclude_from_bom", "" );
++
++        if( footprint->GetAttributes() & FP_EXCLUDE_FROM_SIM )
++            properties.emplace( "exclude_from_sim", "" );
++
++        if( footprint->GetAttributes() & FP_EXCLUDE_FROM_POS_FILES )
++            properties.emplace( "exclude_from_pos_files", "" );
++
++        component->SetProperties( properties );
++
++        netlist.AddComponent( component );
++    }
++
++    netlist.Format( "pcb_netlist", &sf, 0, CTL_OMIT_FILTERS );
++    return sf.GetString();
++}
+diff --git a/pcbnew/netlist_reader/pcb_netlist_utils.h b/pcbnew/netlist_reader/pcb_netlist_utils.h
+index e8efe75e03c80b33328d2b6b4889efbaaaec0967..7723d1cf99680649cf0682dc94415329e1522377 100644
+--- a/pcbnew/netlist_reader/pcb_netlist_utils.h
++++ b/pcbnew/netlist_reader/pcb_netlist_utils.h
+@@ -18,6 +18,8 @@ class BOARD;
+ class LIB_ID;
+ class NETLIST;
+ class REPORTER;
++
++#include <string>
+ class FOOTPRINT;
+ 
+ /**
+@@ -44,4 +46,11 @@ void PrepareLibraryFootprint( BOARD* aBoard, FOOTPRINT* aFootprint );
+  */
+ void LoadNetlistFootprints( BOARD* aBoard, NETLIST& aNetlist, REPORTER& aReporter );
+ 
++/**
++ * The board's footprints as a netlist (references, values, footprints, pad nets, fields and
++ * attributes), in the "pcb_netlist" format the board editor sends the schematic editor for
++ * Update Schematic from PCB (MAIL_PCB_GET_NETLIST).  Board-only footprints are left out.
++ */
++std::string FormatBoardNetlist( BOARD* aBoard );
++
+ #endif

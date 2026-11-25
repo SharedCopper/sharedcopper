@@ -157,10 +157,19 @@ export interface ResumeFrom {
   pending: string[];
 }
 
+/** The state of another document an op group was computed from: Update PCB from Schematic's
+ *  group on the board names the schematic ("sch:<project id>") and its seq. */
+export interface OpSource {
+  doc: string;
+  seq: number;
+  what: string;
+}
+
 export type ClientMessage =
   | { t: "hello"; doc: string; clientId: string; name: string; color: string; resume?: ResumeFrom }
-  /** One local commit. baseSeq: the last server seq this client had applied when it made it. */
-  | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
+  /** One local commit. baseSeq: the last server seq this client had applied when it made it.
+   *  source: the other document's state it was computed from (Update PCB from Schematic). */
+  | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number; source?: OpSource }
   | ({ t: "presence" } & PresenceState)
   | { t: "job"; jid: string; kind: "drc" | "fill" | "erc" }
   /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
@@ -214,6 +223,8 @@ export type ServerMessage =
       applyMs: number;
       /** Ops the server merged per property (concurrent edits of the same item). */
       merged?: string[];
+      /** The other document's state the group was computed from, as the client sent it. */
+      source?: OpSource;
     }
   | { t: "reject"; gid: string; seq: number; error: string }
   | ({ t: "presence"; clientId: string } & PresenceState)

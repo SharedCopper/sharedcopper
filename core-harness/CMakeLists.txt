@@ -68,6 +68,7 @@ add_library( core_harness_sch STATIC
     src/sch_edit_script.cpp
     src/sch_erc.cpp
     src/sch_hierarchy.cpp
+    src/sch_netlist.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
     src/sch_symbols.cpp
@@ -109,6 +110,8 @@ add_library( core_harness_common STATIC
     src/harness.cpp
     src/headless_app.cpp
     src/placement.cpp
+    src/project_sync.cpp
+    src/project_sync_script.cpp
     src/router.cpp
     src/selection.cpp
     src/selection_script.cpp

@@ -47,6 +47,12 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the original) also swaps the two `fp_rect` corner pairs in R41. Same geometry and identical DRC,
   but a git diff of the user's board shows 8 extra lines per such footprint touched. The unedited
   round trip is clean (KiCad patch 0024 fixed the same swap in the KiCad 10 writer).
+- **Update PCB from Schematic makes it common** (M10, 2026-11-25): the update touches most footprints
+  of a board, so every rotated footprint with a rectangle is written with swapped corners by the server
+  and the other pages, while the page that ran the update keeps the library's order until it reloads
+  (its own echo is not applied: the protobuf states are equal). Same board, different bytes;
+  `scripts/project-sync/smoke.sh` and `app/test/project-sync.mjs` compare boards with the corners
+  normalized and report it (`rectOrderOnly`).
 
 ## Groups and generators are not collaboration ops yet
 

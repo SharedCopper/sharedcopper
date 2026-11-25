@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 06:04:48 -0800
+Subject: [PATCH] pcb_io_kicad_sexpr: optionally write teardrop zones' UUIDs
+
+Teardrop zones are written without their UUIDs, so every load of a
+board gives them new random ones. Two programs that load the same file
+(collaborating copies of one board) then name the same teardrop
+differently, and an edit that regenerates teardrops removes, in one
+copy, items the others do not have.
+
+Add CTL_TEARDROP_UUIDS: with it the writer includes the UUID of
+teardrop zones as of every other zone (the parser already reads it).
+Without it nothing changes.
+---
+ include/ctl_flags.h                              | 3 +++
+ pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp | 2 +-
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/include/ctl_flags.h b/include/ctl_flags.h
+index b16310fa439f077a39e96ae130aeeba25df6fb27..0d4b6f9ed6be4b2c6f23b4b057606dcde0e3a16c 100644
+--- a/include/ctl_flags.h
++++ b/include/ctl_flags.h
+@@ -48,3 +48,6 @@
+ #define CTL_TRACKS_IN_RELOAD_ORDER  (1 << 13)   ///< Board files: write the tracks in the order a
+                                                 ///< reload and re-save would, whatever the
+                                                 ///< in-memory net codes.
++#define CTL_TEARDROP_UUIDS          (1 << 14)   ///< Board files: write teardrop zones' UUIDs too,
++                                                ///< so every reader of the file gives them the
++                                                ///< same ones (they are otherwise new on each load).
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+index c2158d86442136cda1ed1dcfd5f0d0608e67772e..52e49908b3ad815809bfd0e0be79e2450c9784bb 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+@@ -3609,7 +3609,7 @@ void PCB_IO_KICAD_SEXPR::format( const ZONE* aZone ) const
+     else
+         formatLayer( aZone->GetFirstLayer() );
+ 
+-    if( !aZone->IsTeardropArea() )
++    if( !aZone->IsTeardropArea() || ( m_ctl & CTL_TEARDROP_UUIDS ) )
+         KICAD_FORMAT::FormatUuid( m_out, aZone->m_Uuid );
+ 
+     if( !aZone->GetZoneName().empty() && !aZone->IsTeardropArea() )

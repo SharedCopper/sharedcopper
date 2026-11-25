@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 04:53:54 -0800
+Subject: [PATCH] board_exchange_footprint: break similarity ties by item
+ order, not address
+
+When a footprint is exchanged, each item of the new footprint takes the
+UUID of the most similar item of the old one. Candidates of equal
+similarity (two identical lines, for example) were ordered by their
+addresses, so which old item gave a new one its UUID depended on where
+the items happened to be in memory: two runs of the same exchange could
+give different UUIDs (a native and a WebAssembly build did).
+
+Break the ties by the items' order in the old and the new footprint.
+---
+ pcbnew/board_exchange_footprint.cpp | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/pcbnew/board_exchange_footprint.cpp b/pcbnew/board_exchange_footprint.cpp
+index 342e3980d6ac634da9569b86df89b858e4deb4de..fdf80fd3123cb640d3c06331ad5469fee60d2750 100644
+--- a/pcbnew/board_exchange_footprint.cpp
++++ b/pcbnew/board_exchange_footprint.cpp
+@@ -108,19 +108,27 @@ template<typename T>
+ static std::vector<std::pair<T*, T*>> matchItemsBySimilarity( const std::vector<T*>& aExisting,
+                                                               const std::vector<T*>& aNew )
+ {
++    // Ties are broken by the items' order in the footprints, not by their addresses: which old
++    // item gives a new one its UUID must not depend on where they happen to be in memory
+     struct MATCH_CANDIDATE
+     {
+         T*      existing;
+         T*      updated;
+         double  score;
++        size_t  existingIndex;
++        size_t  updatedIndex;
+     };
+ 
+     std::vector<MATCH_CANDIDATE> candidates;
+ 
+-    for( T* existing : aExisting )
++    for( size_t ii = 0; ii < aExisting.size(); ++ii )
+     {
+-        for( T* updated : aNew )
++        T* existing = aExisting[ii];
++
++        for( size_t jj = 0; jj < aNew.size(); ++jj )
+         {
++            T* updated = aNew[jj];
++
+             if( existing->Type() != updated->Type() )
+                 continue;
+ 
+@@ -135,7 +143,7 @@ static std::vector<std::pair<T*, T*>> matchItemsBySimilarity( const std::vector<
+             if( similarity <= 0.0 )
+                 continue;
+ 
+-            candidates.push_back( { existing, updated, similarity } );
++            candidates.push_back( { existing, updated, similarity, ii, jj } );
+         }
+     }
+ 
+@@ -145,10 +153,10 @@ static std::vector<std::pair<T*, T*>> matchItemsBySimilarity( const std::vector<
+                    if( a.score != b.score )
+                        return a.score > b.score;
+ 
+-                   if( a.existing != b.existing )
+-                       return a.existing < b.existing;
++                   if( a.existingIndex != b.existingIndex )
++                       return a.existingIndex < b.existingIndex;
+ 
+-                   return a.updated < b.updated;
++                   return a.updatedIndex < b.updatedIndex;
+                } );
+ 
+     std::vector<std::pair<T*, T*>> matches;

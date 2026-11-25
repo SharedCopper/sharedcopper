@@ -52,7 +52,11 @@ existing sheet file and sync sheet pins with hierarchical labels; run KiCad's ER
 the server, with markers on the sheets and exclusions shared with everyone (saved in the project, as in
 KiCad); undo and redo your own edits; and see everyone else's cursors, selections, and moves as
 they happen. Downloads include the live schematic files, in KiCad 10.0 format by default
-([parity plan](plans/parity.md)).
+([parity plan](plans/parity.md)). Schematic and board in sync (M10, in progress,
+[results](docs/build/m10-results.md)): Update PCB from Schematic (F8) and Update Schematic from PCB
+run KiCad's own update code with the dialogs' options, preview the changes in KiCad's report, and
+apply each update as one edit everyone sees and can undo in one step; the board's history records
+which schematic revision each update came from.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

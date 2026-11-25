@@ -105,6 +105,12 @@
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid)
  *
+ * Schematic <-> board (project_sync.h; pcbnew's Update PCB from Schematic and eeschema's Update
+ * Schematic from PCB on a project's board and schematic): projectUpdatePcbDefaults(),
+ *   projectFootprintLibs(sch, libRoot), projectUpdatePcb(h, sch, libRoot, optsJson, dryRun) -> ops on
+ *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
+ *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
+ *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  *
@@ -132,6 +138,7 @@
 #include "collab.h"
 #include "decoupling.h"
 #include "footprints.h"
+#include "project_sync.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
@@ -757,6 +764,13 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
     emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );
     emscripten::function( "editExchangeFootprints", &KICADWEB::EditExchangeFootprints );
+    // Update PCB from Schematic / Update Schematic from PCB (project_sync.h)
+    emscripten::function( "projectUpdatePcbDefaults", &KICADWEB::ProjectUpdatePcbDefaults );
+    emscripten::function( "projectFootprintLibs", &KICADWEB::ProjectFootprintLibs );
+    emscripten::function( "projectUpdatePcb", &KICADWEB::ProjectUpdatePcb );
+    emscripten::function( "projectUpdateSchematicDefaults", &KICADWEB::ProjectUpdateSchematicDefaults );
+    emscripten::function( "projectUpdateSchematic", &KICADWEB::ProjectUpdateSchematic );
+    emscripten::function( "projectRelinkFootprints", &KICADWEB::ProjectRelinkFootprints );
     emscripten::function( "footprintInfo", &KICADWEB::FootprintInfo );
     emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
 

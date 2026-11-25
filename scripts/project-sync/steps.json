@@ -1,0 +1,25 @@
+{
+  "steps": [
+    { "do": "updatePcb", "by": "a", "dryRun": true },
+    { "do": "updatePcb", "by": "a" },
+    { "do": "sch", "script": { "steps": [
+      { "by": "a", "do": "set", "pick": { "class": "SCH_SYMBOL", "index": 1 }, "values": { "Value": "M10" } },
+      { "by": "b", "do": "field", "pick": { "class": "SCH_SYMBOL", "index": 2 }, "values": { "name": "Footprint", "text": "Resistor_SMD:R_0603_1608Metric" } },
+      { "by": "a", "do": "field", "pick": { "class": "SCH_SYMBOL", "index": 4 }, "values": { "name": "MPN", "text": "M10-1", "visible": false } },
+      { "by": "a", "do": "duplicate", "pick": { "class": "SCH_SYMBOL", "index": 8 }, "dx": 5080000, "dy": 0 },
+      { "by": "a", "do": "annotate", "options": { "scope": "all", "reset": true } },
+      { "by": "b", "do": "delete", "pick": { "class": "SCH_SYMBOL", "index": 3 } }
+    ] } },
+    { "do": "updatePcb", "by": "b", "dryRun": true },
+    { "do": "updatePcb", "by": "b", "options": { "deleteExtraFootprints": true } },
+    { "do": "undo", "by": "b" },
+    { "do": "updatePcb", "by": "a", "options": { "deleteExtraFootprints": true, "removeExtraFields": true } },
+    { "do": "boardSet", "by": "b", "index": 2, "values": { "Value": "M10B" } },
+    { "do": "updateSch", "by": "b", "dryRun": true },
+    { "do": "updateSch", "by": "b" },
+    { "do": "undo", "by": "b" },
+    { "do": "updateSch", "by": "a" },
+    { "do": "updatePcb", "by": "b", "dryRun": true },
+    { "do": "updateSch", "by": "a", "options": { "relink": true } }
+  ]
+}

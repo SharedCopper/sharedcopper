@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 04:16:31 -0800
+Subject: [PATCH] board_netlist_updater: let a host give the commit and load
+ the footprints
+
+A host with no board editor frame that captures what a commit pushes
+(collaboration) could not run Update PCB from Schematic: the updater
+stages its changes in a BOARD_COMMIT of its own, loads library
+footprints only through the project's footprint library table, and
+reads the flip direction from the frame when it replaces a footprint.
+
+Add a constructor that takes the caller's commit, SetFootprintLoader()
+for hosts that read the libraries themselves, and take the flip
+direction from the board editor's settings when there is no frame.
+Nothing changes for the existing callers.
+---
+ .../netlist_reader/board_netlist_updater.cpp  | 38 ++++++++++++++++---
+ pcbnew/netlist_reader/board_netlist_updater.h | 26 ++++++++++++-
+ 2 files changed, 57 insertions(+), 7 deletions(-)
+
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.cpp b/pcbnew/netlist_reader/board_netlist_updater.cpp
+index 738ce0c8eff85cbebfd0afa8ffff83f2d5b0cb7f..9cc18f4814c58e2c2dd3e28dddfcd4c6b3ee6eb7 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.cpp
++++ b/pcbnew/netlist_reader/board_netlist_updater.cpp
+@@ -56,7 +56,8 @@
+ BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( PCB_EDIT_FRAME* aFrame, BOARD* aBoard ) :
+     m_frame( aFrame ),
+     m_settings( GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) ),
+-    m_commit( aFrame->GetToolManager() ),
++    m_ownCommit( std::make_unique<BOARD_COMMIT>( aFrame->GetToolManager() ) ),
++    m_commit( *m_ownCommit ),
+     m_board( aBoard ),
+     m_reporter( &NULL_REPORTER::GetInstance() )
+ {
+@@ -66,7 +67,19 @@ BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( PCB_EDIT_FRAME* aFrame, BOARD* aBo
+ BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard ) :
+     m_frame( nullptr ),
+     m_settings( GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) ),
+-    m_commit( aToolManager ),
++    m_ownCommit( std::make_unique<BOARD_COMMIT>( aToolManager ) ),
++    m_commit( *m_ownCommit ),
++    m_board( aBoard ),
++    m_reporter( &NULL_REPORTER::GetInstance() )
++{
++}
++
++
++BOARD_NETLIST_UPDATER::BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard,
++                                              BOARD_COMMIT& aCommit ) :
++    m_frame( nullptr ),
++    m_settings( GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) ),
++    m_commit( aCommit ),
+     m_board( aBoard ),
+     m_reporter( &NULL_REPORTER::GetInstance() )
+ {
+@@ -194,6 +207,15 @@ VECTOR2I BOARD_NETLIST_UPDATER::estimateFootprintInsertionPosition()
+ }
+ 
+ 
++FOOTPRINT* BOARD_NETLIST_UPDATER::loadFootprint( const LIB_ID& aFootprintId )
++{
++    if( m_footprintLoader )
++        return m_footprintLoader( aFootprintId );
++
++    return LoadFootprintFromProject( m_board, aFootprintId );
++}
++
++
+ FOOTPRINT* BOARD_NETLIST_UPDATER::addNewFootprint( COMPONENT* aComponent )
+ {
+     return addNewFootprint( aComponent, aComponent->GetFPID() );
+@@ -213,7 +235,7 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::addNewFootprint( COMPONENT* aComponent, const
+         return nullptr;
+     }
+ 
+-    FOOTPRINT* footprint = LoadFootprintFromProject( m_board, aFootprintId );
++    FOOTPRINT* footprint = loadFootprint( aFootprintId );
+ 
+     if( footprint == nullptr )
+     {
+@@ -380,7 +402,7 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::replaceFootprint( NETLIST& aNetlist, FOOTPRINT
+         return nullptr;
+     }
+ 
+-    FOOTPRINT* newFootprint = LoadFootprintFromProject( m_board, aNewComponent->GetFPID() );
++    FOOTPRINT* newFootprint = loadFootprint( aNewComponent->GetFPID() );
+ 
+     if( newFootprint == nullptr )
+     {
+@@ -435,8 +457,12 @@ FOOTPRINT* BOARD_NETLIST_UPDATER::replaceFootprint( NETLIST& aNetlist, FOOTPRINT
+              // Expand the footprint pad layers
+              newFootprint->FixUpPadsForBoard( m_board );
+ 
+-             m_board->ExchangeFootprint( aFootprint, newFootprint, m_commit,
+-                                         m_frame->GetPcbNewSettings()->m_FlipDirection, true );
++             // The board editor's flip direction (the same settings without a frame)
++             FLIP_DIRECTION flipDirection = m_frame ? m_frame->GetPcbNewSettings()->m_FlipDirection
++                                            : m_settings ? m_settings->m_FlipDirection
++                                                         : FLIP_DIRECTION::LEFT_RIGHT;
++
++             m_board->ExchangeFootprint( aFootprint, newFootprint, m_commit, flipDirection, true );
+ 
+              msg.Printf( _( "Changed %s footprint from '%s' to '%s'."),
+                          aFootprint->GetReference(),
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.h b/pcbnew/netlist_reader/board_netlist_updater.h
+index ee4aa916a90e52008762dbdcf8867f304e0fb174..9262e3dd06560c0e179e547806e4dd59e8cafabf 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.h
++++ b/pcbnew/netlist_reader/board_netlist_updater.h
+@@ -41,6 +41,9 @@ class TOOL_MANAGER;
+ 
+ #include <board_commit.h>
+ 
++#include <functional>
++#include <memory>
++
+ /**
+  * Update the #BOARD with a new netlist.
+  *
+@@ -77,6 +80,12 @@ public:
+      * Construct an updater without a board editor frame (headless).
+      */
+     BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard );
++
++    /**
++     * Construct an updater without a board editor frame that stages its changes in @a aCommit
++     * (owned by the caller, which may capture what is pushed) instead of a commit of its own.
++     */
++    BOARD_NETLIST_UPDATER( TOOL_MANAGER* aToolManager, BOARD* aBoard, BOARD_COMMIT& aCommit );
+     ~BOARD_NETLIST_UPDATER();
+ 
+     /**
+@@ -121,6 +130,16 @@ public:
+ 
+     void SetRemoveExtraFields( bool aEnabled ) { m_removeExtraFields = aEnabled; }
+ 
++    /**
++     * Load library footprints with @a aLoader instead of the project's footprint library table
++     * (for hosts that read the libraries themselves).  The loader returns a new footprint made
++     * ready for the board (see PrepareLibraryFootprint()), or nullptr if there is none.
++     */
++    void SetFootprintLoader( std::function<FOOTPRINT*( const LIB_ID& )> aLoader )
++    {
++        m_footprintLoader = std::move( aLoader );
++    }
++
+     std::vector<FOOTPRINT*> GetAddedFootprints() const { return m_addedFootprints; }
+ 
+     std::vector<PCB_GROUP*> GetAddedGroups() const { return m_addedGroups; }
+@@ -160,6 +179,8 @@ private:
+ 
+     VECTOR2I estimateFootprintInsertionPosition();
+ 
++    FOOTPRINT* loadFootprint( const LIB_ID& aFootprintId );
++
+     FOOTPRINT* addNewFootprint( COMPONENT* aComponent );
+     FOOTPRINT* addNewFootprint( COMPONENT* aComponent, const LIB_ID& aFootprintId );
+ 
+@@ -194,7 +215,8 @@ private:
+ 
+     PCB_EDIT_FRAME*  m_frame;
+     PCBNEW_SETTINGS* m_settings;
+-    BOARD_COMMIT     m_commit;
++    std::unique_ptr<BOARD_COMMIT> m_ownCommit;   // unless the caller gave one
++    BOARD_COMMIT&    m_commit;
+     BOARD*           m_board;
+     REPORTER*        m_reporter;
+ 
+@@ -207,6 +229,8 @@ private:
+     std::map<wxString, NETINFO_ITEM*>  m_addedNets;
+     std::set<wxString>                 m_schematicNetNames;
+ 
++    std::function<FOOTPRINT*( const LIB_ID& )> m_footprintLoader;
++
+     bool m_deleteUnusedFootprints = false;
+     bool m_isDryRun = false;
+     bool m_willDrag = false;

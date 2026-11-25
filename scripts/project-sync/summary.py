@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Summarize scripts/project-sync/smoke.sh: per project and side, each step's outcome and whether the
+three copies converged; then native vs wasm (reports, ops, canonical results, final files).
+Exit 1 if anything failed or differs."""
+import glob
+import json
+import os
+import sys
+
+out = sys.argv[1]
+failed = False
+
+
+def load(path):
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 (a missing or broken result is reported, not raised)
+        return {"ok": False, "error": f"{path}: {e}", "steps": []}
+
+
+def strip(step):
+    """What must agree between native and wasm: everything but timings."""
+    s = dict(step)
+    s.pop("timings_ms", None)
+    return s
+
+
+names = sorted({os.path.basename(p)[len("sync-native-"):-len(".json")] for p in glob.glob(os.path.join(out, "sync-native-*.json")) if ".json.copy" not in p})
+for name in names:
+    n = load(os.path.join(out, f"sync-native-{name}.json"))
+    w = load(os.path.join(out, f"sync-wasm-{name}.json"))
+    print(f"== {name}")
+    for side, r in (("native", n), ("wasm", w)):
+        steps = r.get("steps", [])
+        conv = sum(1 for s in steps if s.get("converged"))
+        print(f"  {side}: ok={r.get('ok')} steps={len(steps)} converged={conv}/{len(steps)}" + (f" error={r.get('error')}" if r.get("error") else ""))
+        failed |= not r.get("ok")
+        for i, s in enumerate(steps):
+            res = s.get("result", {})
+            groups = s.get("groups", [])
+            ops = sum(len(g.get("ops", [])) for g in groups)
+            report = res.get("report") or []
+            sev = {}
+            for line in report:
+                sev[line["severity"]] = sev.get(line["severity"], 0) + 1
+            if s.get("rectOrderOnly"):
+                extra_rect = " (boards equal but for rectangle corner order, ISSUES.md)"
+            else:
+                extra_rect = ""
+            flag = extra_rect if s.get("ok") and s.get("converged") else "  <-- " + json.dumps({k: s.get(k) for k in ("error", "exception") if s.get(k)} or {"converged": s.get("converged")})[:300]
+            extra = ""
+            if s.get("do") == "sch":
+                sch = s.get("sch", {})
+                extra = f" sch steps {sum(1 for x in sch.get('steps', []) if x.get('converged'))}/{len(sch.get('steps', []))} converged"
+            if side == "native":
+                print(f"    {i:2} {s.get('by')} {s.get('do'):<10} dry={res.get('dryRun', '')!s:<5} ops={ops:<4} report={sev}{extra}{flag}")
+            elif flag:
+                print(f"    {i:2} (wasm) {s.get('do')}{flag}")
+            if side == "native" and s.get("boardDiff"):
+                d = s["boardDiff"]
+                print(f"       boards differ ({d.get('copies')}) at line {d['line']}: {json.dumps(d['a'])[:500]} vs {json.dumps(d['b'])[:500]}")
+                if not any(x.get("boardDiff") for x in steps[:i]):
+                    print("       context: " + json.dumps(d.get("context", [])[-14:])[:1500])
+            for g in groups:
+                if not g.get("serverOk", True) or not g.get("peerOk", True):
+                    print(f"       group rejected: {g.get('serverError') or g.get('peerError')}")
+    # native == wasm
+    ns, ws = n.get("steps", []), w.get("steps", [])
+    diffs = [i for i, (a, b) in enumerate(zip(ns, ws)) if strip(a) != strip(b)]
+    if len(ns) != len(ws):
+        diffs.append("count")
+    for c in range(3):
+        a = os.path.join(out, f"sync-native-{name}.json.copy{c}.kicad_pcb")
+        b = os.path.join(out, f"sync-wasm-{name}.json.copy{c}.kicad_pcb")
+        if not (os.path.exists(a) and os.path.exists(b)) or open(a, "rb").read() != open(b, "rb").read():
+            diffs.append(f"board copy {c}")
+        a = a.replace(".kicad_pcb", ".sch.json")
+        b = b.replace(".kicad_pcb", ".sch.json")
+        if not (os.path.exists(a) and os.path.exists(b)) or open(a, "rb").read() != open(b, "rb").read():
+            diffs.append(f"schematic copy {c}")
+    print(f"  native == wasm: {'yes' if not diffs else 'NO, steps/files ' + ', '.join(map(str, diffs))}")
+    for i in [d for d in diffs if isinstance(d, int)][:2]:
+        a, b = strip(ns[i]), strip(ws[i])
+        for k in sorted(set(a) | set(b)):
+            if a.get(k) != b.get(k):
+                print(f"    step {i} differs in {k}: native {json.dumps(a.get(k))[:400]}")
+                print(f"    {' ' * (len(str(i)) + 15 + len(k))}wasm   {json.dumps(b.get(k))[:400]}")
+    failed |= bool(diffs)
+
+print("RESULT:", "FAIL" if failed or not names else "PASS")
+sys.exit(1 if failed or not names else 0)

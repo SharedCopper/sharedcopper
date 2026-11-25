@@ -546,6 +546,75 @@ undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted contain
   schematic too, and set from it (pick the cap, then the pin). Spec and decisions:
   `plans/decoupling-links.md`.
 
+Worktree `.claude/worktrees/agent-a8110184424c9cb60` (branch `worktree-agent-a8110184424c9cb60`, off
+`5aef273`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from
+`patches/kicad/` with `git am`), built and tested in the reused sentinel checkout
+`~/build/KiCadWeb-563fe3c3` (M9's; each rbuild snapshot checked out there by `~/build/m10-run.sh <sha>
+[command]`, which builds the wasm core and the native harness first; status in
+`build/logs/m10-run.status`). Sentinel disk at the start: 1.8T, 61G free (97%); removed, as the task
+allows: `~/build/KiCadWeb-m9inc2/build` (9.3G) and `~/build/KiCadWeb-m9inc2/.cache` (14G), M9's merged
+second checkout: 84G free (96%) after. Order of the increments (task): a → b → h → c → g → d → e → f.
+
+Decisions (increment a, Claude, 2026-11-25, from the source at the pinned commit):
+- **Update PCB from Schematic** is pcbnew's own `BOARD_NETLIST_UPDATER` fed eeschema's own netlist, as
+  the desktop's two frames do over KIWAY mail: `SchNetlistForPcb()` (`core-harness/src/sch_netlist.h`,
+  eeschema's headers) is `MAIL_SCH_GET_NETLIST` (`ReadyToNetlist()`'s annotation and duplicate sheet
+  name checks, then `NETLIST_EXPORTER_KICAD` with `GNL_ALL | GNL_OPT_KICAD`), read back by
+  `KICAD_NETLIST_READER` in `ProjectUpdatePcb()` (`core-harness/src/project_sync.h`, pcbnew's headers),
+  sorted by reference and run through the updater with the dialog's options (`DIALOG_UPDATE_PCB`'s
+  checkboxes and defaults). KiCad patch 0057 lets the updater stage into the caller's commit (a
+  capturing one: the whole update is one op group, one undo step), load footprints through the
+  caller (`SetFootprintLoader`: the project's `fp-lib-table` rows first, then the official libraries the
+  page fetched into `/fplib/<nick>.pretty`) and take the flip direction from pcbnew's settings when it
+  has no frame (it dereferenced the frame when replacing a footprint). Then `OnNetlistChanged()`'s
+  headless part (`HEADLESS_PCB_CONTEXT::OnNetlistChanged`: nets and net classes, component classes,
+  the new footprints spread by `SpreadFootprints()`, patch 0060 builds it in), the spread in a second
+  capturing commit merged into the same group. pcbnew then starts a move of the new footprints; the
+  page selects them instead (no move in progress across a dialog), so they are not marked
+  `FP_JUST_ADDED` (`SetWillDrag(false)`, as the IPC API's `ImportNetlist`).
+- eeschema's `PrepareForNetlist()` runs a global connection clean-up as a schematic edit of its own
+  before sending the netlist; here every schematic edit is cleaned up by its own commit as it is made,
+  so the netlist is taken as the document stands (no hidden schematic edit with random KIIDs).
+- **Pinned to the schematic's seq**: the board's op group carries `source: {doc: "sch:<project>", seq,
+  what}`. The page computes it only when its own schematic edits are all on the server
+  (`settled()`), inside the schematic session's queue (no one else's group applies while the netlist
+  is taken), so the schematic state is exactly the server's at `seq`. The server rejects a source seq the
+  schematic has not reached, journals `source` with the group and broadcasts it.
+- **Update Schematic from PCB** is eeschema's `BACK_ANNOTATE` without its frame (patch 0058: the
+  schematic, tool manager and the caller's commit given; the frame's annotation question becomes "not
+  annotated: re-linking cancelled", as when the user declines), on the board's netlist as pcbnew formats
+  it for `MAIL_PCB_GET_NETLIST` (patch 0059 moves that formatting into `FormatBoardNetlist()`). One op
+  group on the schematic; with "Re-link footprints", the board's `MAIL_PCB_UPDATE_LINKS` step
+  (`ProjectRelinkFootprints()`) is a second group on the board.
+- **The dialogs** are dock panels (`app/src/schematic/update-panel.ts`), opened from the schematic's
+  edit actions or F8: KiCad's options as switches with KiCad's labels, the report panel's lines with
+  severity chips (Errors, Warnings, Actions, Infos: `WX_HTML_REPORT_PANEL`'s), a dry run on opening and
+  on every option change ("Changes to Be Applied"), then "Update PCB" / "Update Schematic" ("Changes
+  Applied to PCB"). The schematic not annotated: KiCad's message and an Annotate button (the Annotate
+  panel); duplicate sheet names: KiCad's question with a Continue button.
+- **Oracle**: kicad-cli has no Update PCB; the pristine pinned kicad-cli has `api-server` (the IPC API
+  headless), whose `ImportNetlist` is KiCad's own headless Update PCB (`HEADLESS_PCB_CONTEXT`).
+  `scripts/project-sync/oracle.sh` drives it with a stdlib NNG client (`api_client.py`, messages encoded
+  by `protoc` from KiCad's `.proto` files) on the same inputs and compares the boards footprint by
+  footprint (`compare.py`).
+
+- Found on the way, fixed in KiCad patches (Findings): 0061 (exchanged footprints' items took UUIDs in
+  address order), 0062 (Update PCB unlinked a footprint outside its commit), 0063 (teardrop zones are
+  saved without UUIDs, so every copy named them differently: collaborative saves now include them).
+
+Steps (increment a):
+1. [x] Patches 0057–0063; core `sch_netlist`, `project_sync`, `project_sync_script` (`core-harness project
+       sync`), Embind; wasm and native link
+2. [x] Smoke (`scripts/project-sync/smoke.sh`: 14 steps on pic_programmer, video, complex_hierarchy and
+       kit-dev-coldfire, all converged, native == wasm) and the oracle comparison
+       (`scripts/project-sync/oracle.sh`: KiCad's own headless Update PCB on the same inputs, boards
+       identical footprint by footprint and the report's counts equal on pic_programmer, video and
+       complex_hierarchy)
+3. [x] App: protocol, worker, the two panels, F8, `source` on op groups (client, server, journal); e2e
+       U1–U8 on Cairo and WebGPU (`scripts/project-sync-test.sh`, 9/9 each), KiCad 10.0.8 round trip
+       (schematic re-saved at 20260306, ERC exit 0; board re-saved at 20260206, DRC exit 0)
+4. [ ] Every suite (`scripts/compare/m10-all.sh`), docs, Gemini 4 Neon review of the new copy, merge
+
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
@@ -873,6 +942,41 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   it (excluded=1 after).
 - E7 at phone width: the ERC panel was at x=-74 (the dock scrolled sideways by a long violation line);
   the panel's grid column is `minmax(0, 1fr)`.
+
+### M10 (2026-11-25, sentinel)
+
+- The oracle: kicad-cli's headless API server answered the first requests with `status: AS_NOT_READY
+  error_message: "KiCad is not ready to reply"` while it loaded the board, and with `AS_UNHANDLED "no
+  handler available for request of type kiapi.board.commands.ImportNetlist"` when it was given the
+  `.kicad_pro` (that opens the project, not the board): the client retries while not ready, and the
+  server pre-loads the `.kicad_pcb`.
+- First smoke, native vs wasm differed after a footprint was replaced: one graphic item of the new
+  footprint got another UUID (`62d03a77-…` vs `9488eccf-…`). `BOARD::ExchangeFootprint` gives each new
+  item the UUID of its most similar old item and broke ties of equal similarity by **address**
+  (`matchItemsBySimilarity`'s sort). Patch 0061: by the items' order in the footprints. (The M6 exchange
+  tests compared without these UUIDs; KiCad's desktop has the same nondeterminism.)
+- video, after "Delete footprints with no symbols": the server and the other client had a footprint's
+  `(path "/…32f9f1a3")`, the updating copy did not. `UpdateNetlist()` clears the symbol path of an
+  unmatched footprint it keeps (locked) with `footprint->SetPath( KIID_PATH() )` outside the commit (undo
+  does not restore it either). Patch 0062 stages it.
+- The browser test's first Update PCB was rejected: `remove: no item with KIID 30108b51-… (deleted?)`, 165
+  `remove ZONE` ops. complex_hierarchy has 165 teardrop zones; KiCad writes teardrops **without UUIDs**
+  (`pcb_io_kicad_sexpr.cpp`: `if( !aZone->IsTeardropArea() ) FormatUuid(...)`), so every load gives them
+  new random ones, and a local edit that regenerates teardrops removes KIIDs only that copy has. Any
+  pad edit near a teardrop had the same problem since M2; Update PCB, touching every footprint, made it
+  certain. Patch 0063 adds `CTL_TEARDROP_UUIDS` and the collaborative saves (base, snapshots, welcomes,
+  native downloads) use it, so every copy loads the same KIIDs. (A board document whose base was saved
+  before this still has random teardrop KIIDs on each server start.)
+- The page that runs Update PCB keeps rotated footprints' rectangles in the library's corner order while
+  the server and the other pages have them swapped (ISSUES.md "Protobuf round trip"; same geometry):
+  the smoke and the browser test compare boards with the corners normalized and say so (`rectOrderOnly`).
+- e2e: the duplicate (Ctrl+D) followed the pointer and the drop click landed on the board in Split view
+  (the 300 px offset at 1 mil a pixel): the test drops it in the Schematic view, 4 grid steps away.
+  eeschema's Duplicate keeps the reference, so the project is not annotated until Annotate (Reset
+  Existing): Update PCB then refuses with KiCad's "Updating PCB requires a fully annotated schematic."
+- Two runs on the one sentinel checkout overlapped (a new snapshot checked out under a running browser
+  test): `~/build/m10-run.sh` now takes a lock. Waiting with `pgrep -f "<pattern>"` inside `ssh` matches
+  the waiting shell itself: wait on the status file instead.
 
 ## Progress
 

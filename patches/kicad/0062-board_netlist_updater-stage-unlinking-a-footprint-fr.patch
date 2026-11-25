@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 05:05:42 -0800
+Subject: [PATCH] board_netlist_updater: stage unlinking a footprint from its
+ symbol
+
+When Update PCB keeps a footprint that no symbol matches (locked, or
+"Delete footprints with no symbols" off), it clears the footprint's
+symbol path outside the commit: undo does not bring the link back, and
+a host that sends what the commit pushed to other copies of the board
+(collaboration) never sends the change, so the copies differ.
+
+Stage the footprint in the commit before clearing its path.
+---
+ pcbnew/netlist_reader/board_netlist_updater.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.cpp b/pcbnew/netlist_reader/board_netlist_updater.cpp
+index 9cc18f4814c58e2c2dd3e28dddfcd4c6b3ee6eb7..82b1e45b92a2e142e34f4891db7f1390f4964282 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.cpp
++++ b/pcbnew/netlist_reader/board_netlist_updater.cpp
+@@ -2651,8 +2651,15 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
+         }
+         else if( !m_isDryRun )
+         {
+-            if( !matched )
++            // Unlinked from its symbol: staged, so undo restores the link (and a host capturing the
++            // commit sees the change)
++            if( !matched && !footprint->GetPath().empty() )
++            {
++                if( !m_commit.GetStatus( footprint ) )
++                    m_commit.Modify( footprint );
++
+                 footprint->SetPath( KIID_PATH() );
++            }
+ 
+             for( PAD* pad : footprint->Pads() )
+             {

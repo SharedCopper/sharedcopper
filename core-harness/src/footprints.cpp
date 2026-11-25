@@ -110,6 +110,13 @@ json polysJson( const SHAPE_POLY_SET& aPolys )
 } // namespace
 
 
+std::unique_ptr<FOOTPRINT> KICADWEB::LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName,
+                                                          std::string* aError )
+{
+    return loadFootprint( aLibDir, aName, aError );
+}
+
+
 std::string KICADWEB::FootprintPreview( const std::string& aLibDir, const std::string& aName )
 {
     std::string                err;

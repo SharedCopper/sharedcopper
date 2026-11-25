@@ -2319,6 +2319,28 @@ dialog::backdrop {
   color: var(--warn, #8a5a00);
 }
 
+/* KiCad's report panel (Update PCB / Update Schematic): one line per message, its severity first */
+.report {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.report-lines {
+  list-style: none;
+  padding-left: 0;
+  max-height: 16em;
+  overflow-wrap: anywhere;
+}
+
+.report-lines li {
+  padding: 1px 0;
+}
+
+.report-sev {
+  font-weight: 600;
+}
+
 .sync-list {
   display: grid;
   gap: 1px;

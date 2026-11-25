@@ -14,13 +14,14 @@ import { Overlay } from "../collab/overlay";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { colorFor } from "../collab/ui";
-import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
+import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
+import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
@@ -47,6 +48,8 @@ export interface BoardSide {
   nets(): Promise<Map<string, number>>;
   /** Called with the board's selection (its items) and net highlight (a net code) as they change. */
   listen(onSelection: (items: ItemInfo[]) => void, onHighlight: (net: number) => void): void;
+  /** The board's collaboration session (Update PCB from Schematic is one of its edits). */
+  session: CollabSession;
 }
 
 export type ViewMode = "board" | "sch" | "split";
@@ -245,6 +248,25 @@ export async function openProject(opts: {
     },
     onMessage: opts.status,
   });
+  // pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB
+  const updateDeps = {
+    core: client,
+    schematic: session,
+    board: board?.session ?? null,
+    annotate: () => void annotatePanel.show(),
+    selectOnBoard: async (kiids: string[]) => {
+      if (!board) return;
+      toBoardDepth++;
+      try {
+        await board.select(kiids);
+      } finally {
+        toBoardDepth--;
+      }
+    },
+    onMessage: opts.status,
+  };
+  const updatePcb = new UpdatePcbPanel(updateDeps, panelHost("sch-update-pcb"));
+  const updateSch = new UpdateSchematicPanel(updateDeps, panelHost("sch-update-sch"));
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -253,6 +275,8 @@ export async function openProject(opts: {
     annotate: () => void annotatePanel.toggle(),
     syncPins: () => void sheetPins.toggle(),
     erc: () => void ercPanel.toggle(),
+    updatePcb: () => void updatePcb.toggle(),
+    updateSch: () => void updateSch.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -336,6 +360,13 @@ export async function openProject(opts: {
       // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
         e.stopImmediatePropagation();
+        return;
+      }
+      // F8: Update PCB from Schematic (eeschema's and pcbnew's key)
+      if (e.key === "F8" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void updatePcb.show();
         return;
       }
       if (pane.key(e)) {
@@ -472,6 +503,9 @@ export async function openProject(opts: {
     sheetPins,
     /** eeschema's ERC panel. */
     ercPanel,
+    /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB. */
+    updatePcb,
+    updateSch,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */
@@ -509,6 +543,11 @@ export async function openProject(opts: {
     },
     setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
       session.edit(() => client.request("kicadweb.schedit.v1.SetProps", { kiid, values })),
+    /** A symbol's or sheet's field (as the Properties panel sets it). */
+    setField: (kiid: string, field: { name: string; text?: string; visible?: boolean }) =>
+      session.edit(() => client.request("kicadweb.schedit.v1.SetField", { kiid, field })),
+    /** eeschema's Annotate with the dialog's options (one edit). */
+    annotate: (options: Partial<SchAnnotateOptions>) => session.edit(() => client.request("kicadweb.schannotate.v1.Annotate", options)),
     undo: () => session.undo(),
     redo: () => session.redo(),
     viewState,

@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 04:28:21 -0800
+Subject: [PATCH] pcbnew: build the footprint spreader into the web core
+
+Update PCB from Schematic spreads the footprints it adds with
+SpreadFootprints() (autorouter/spread_footprints.cpp), which the web
+core left out with the rest of the autorouter. It has no UI: build it
+in.
+---
+ pcbnew/CMakeLists.txt | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 7d7e8170fba78911fd50d47af2ef786d17c6c478..0f57f01072ce19a4c0ec3d67062005b428f56ef7 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -785,6 +785,8 @@ if( KICAD_WEB_CORE )
+     list( FILTER PCBNEW_SRCS EXCLUDE REGEX
+           "^(dialogs|widgets|autorouter|microwave|import_gfx|zone_manager|specctra_import_export|git|navlib|footprint_wizard|diff_merge|drc/rule_editor|exporters/step|exporters/u3d)/" )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
++    # Update PCB from Schematic spreads the new footprints with the autorouter's spreader (no UI)
++    list( APPEND PCBNEW_SRCS autorouter/spread_footprints.cpp )
+ 
+     # Model-matrix math the ODB++ exporter shares with the 3D viewer (which is not built).
+     list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/3d-viewer/3d_math.cpp )

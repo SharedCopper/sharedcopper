@@ -1,0 +1,173 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: the schematic's side of Update PCB / Update Schematic from PCB (sch_netlist.h).
+ */
+
+#include "sch_netlist.h"
+#include "headless_app.h"
+#include "report_collector.h"
+#include "sch_collab.h"
+#include "sch_viewer.h"
+#include "schematic.h"
+
+#include <backannotate.h>
+#include <erc/erc.h>
+#include <netlist_exporters/netlist_exporter_kicad.h>
+#include <richio.h>
+#include <sch_commit.h>
+#include <sch_reference_list.h>
+#include <sch_sheet_path.h>
+#include <schematic.h>
+
+#include <nlohmann/json.hpp>
+
+#include <memory>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+std::string utf8( const wxString& aStr )
+{
+    return aStr.ToStdString( wxConvUTF8 );
+}
+
+
+json errorReply( const std::string& aWhy )
+{
+    return { { "ok", false }, { "error", aWhy } };
+}
+
+
+/// The dialog's options (DIALOG_UPDATE_FROM_PCB_BASE's initial values; KiCad keeps the user's last
+/// choices in its dialog state, which a page keeps itself).
+json backAnnotateDefaults()
+{
+    return { { "relink", false },           { "processFootprints", true }, { "processValues", true },
+             { "processReferences", true }, { "processNetNames", true },   { "processAttributes", true },
+             { "processOtherFields", true }, { "preferUnitSwaps", true },  { "preferPinSwaps", true } };
+}
+
+} // namespace
+
+
+std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    // SCH_EDIT_FRAME::ReadyToNetlist(): every symbol annotated (the frame offers its Annotate dialog
+    // here; the page offers its own), then the duplicate sheet name question
+    SCH_REFERENCE_LIST refs;
+    sch->Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER, true );
+
+    if( refs.GetCount() > 0
+        && refs.CheckAnnotation( []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
+                                 {
+                                 } ) )
+    {
+        json j = errorReply( utf8( _( "Updating PCB requires a fully annotated schematic." ) ) );
+        j["annotation"] = true;
+        return j.dump();
+    }
+
+    ERC_TESTER erc( sch );
+
+    if( int dups = erc.TestDuplicateSheetNames( false ); dups > 0 && !aAllowDuplicateSheetNames )
+    {
+        json j = errorReply( utf8( _( "Error: duplicate sheet names. Continue?" ) ) );
+        j["duplicateSheetNames"] = dups;
+        return j.dump();
+    }
+
+    // MAIL_SCH_GET_NETLIST. (eeschema's PrepareForNetlist() first runs a global connection clean-up
+    // as an edit of its own; here every edit was cleaned up as it was made, by its own commit.)
+    STRING_FORMATTER formatter;
+
+    {
+        NETLIST_EXPORTER_KICAD exporter( sch, HeadlessKiway() );
+        exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
+    }
+
+    return json( { { "ok", true }, { "netlist", formatter.GetString() } } ).dump();
+}
+
+
+std::string KICADWEB::SchUpdateFromPcbDefaults()
+{
+    return backAnnotateDefaults().dump();
+}
+
+
+std::string KICADWEB::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
+                                        bool aDryRun )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    json o = backAnnotateDefaults();
+    json in = json::parse( aOptsJson, nullptr, false );
+
+    if( in.is_object() )
+        o.update( in );
+
+    // The dialog greys out "Reference designators" while re-linking
+    bool relink = o.value( "relink", false );
+
+    if( relink )
+        o["processReferences"] = false;
+
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+    REPORT_COLLECTOR            reporter;
+    bool                        ok = false;
+
+    try
+    {
+        BACK_ANNOTATE backAnno( *sch, SchToolManager( aSch ), *commit, reporter, relink,
+                                o.value( "processFootprints", true ), o.value( "processValues", true ),
+                                o.value( "processReferences", true ), o.value( "processNetNames", true ),
+                                o.value( "processAttributes", true ), o.value( "processOtherFields", true ),
+                                o.value( "preferUnitSwaps", true ), o.value( "preferPinSwaps", true ), aDryRun );
+
+        ok = backAnno.BackAnnotateSymbols( aPcbNetlist );
+    }
+    catch( const IO_ERROR& e )
+    {
+        reporter.ReportTail( e.What(), RPT_SEVERITY_ERROR );
+    }
+
+    json ops = json::array();
+
+    if( !aDryRun && ok && !commit->Empty() )
+    {
+        // (DIALOG_UPDATE_FROM_PCB::OnUpdateClick() then shows each sheet's references again: the
+        // viewers do that for the sheet they show)
+        ops = SchPushCaptured( aSch, *commit, wxS( "Update Schematic from PCB" ) );
+        SchViewerRefresh( aSch );
+    }
+
+    json j;
+    j["ok"] = ok;
+    j["dryRun"] = aDryRun;
+    j["options"] = o;
+    j["report"] = reporter.Json();
+    j["ops"] = ops;
+
+    if( !ok )
+        j["error"] = "nothing to update";
+
+    return j.dump();
+}
+
+
+PROJECT* KICADWEB::SchProject( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    return sch ? &sch->Project() : nullptr;
+}

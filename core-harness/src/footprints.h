@@ -12,10 +12,17 @@
 #ifndef KICADWEB_FOOTPRINTS_H
 #define KICADWEB_FOOTPRINTS_H
 
+#include <memory>
 #include <string>
+
+class FOOTPRINT;
 
 namespace KICADWEB
 {
+/// KiCad's s-expression reader on one library directory (@a aLibDir, a .pretty folder): the footprint
+/// as the library has it, or nullptr with @a aError set.
+std::unique_ptr<FOOTPRINT> LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName, std::string* aError );
+
 /// A library footprint for the chooser's preview: {"ok", "lib", "name", "descr", "tags", "pads",
 /// "bbox": [x, y, w, h] (around its origin, nm), "layers": {"copper"|"silk"|"fab"|"courtyard"|
 /// "back": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.

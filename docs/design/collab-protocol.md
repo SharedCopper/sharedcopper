@@ -60,6 +60,12 @@ edit of its footprint (as KiCad's own undo stack treats it).
   apply. Every client sets its copy to that state, so all converge on the server's board.
 - **Journal**: one JSON line per accepted group (seq, client, baseSeq, the ops as applied) in
   `<journal>/<doc>.jsonl`; `--resume` replays it onto the loaded board at start-up.
+- **Groups computed from another document** (M10: Update PCB from Schematic) carry `source: {doc,
+  seq, what}`, e.g. `{"doc": "sch:<project>", "seq": 42, "what": "Update PCB from Schematic"}`: the
+  board group was computed from the project's schematic exactly as the server held it at seq 42 (the
+  page sends it only once its own schematic edits are acknowledged, and takes the netlist inside the
+  schematic session's queue). The server rejects a source seq that document has not reached, journals
+  `source` with the group and broadcasts it; replay and undo treat the group as any other.
 - **Saves are canonical**: every copy saves with `CTL_TRACKS_IN_RELOAD_ORDER` (KiCad patch 0023):
   tracks are written in the order a reload would number their nets, not by in-memory net code,
   so copies loaded at different times (and `kicad-cli` re-saving the file) write the same bytes.

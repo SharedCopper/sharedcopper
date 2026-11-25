@@ -1,0 +1,503 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: scripted Update PCB / Update Schematic from PCB on three copies (project_sync_script.h).
+ */
+
+#include "project_sync_script.h"
+#include "collab.h"
+#include "harness.h"
+#include "project_sync.h"
+#include "sch_collab.h"
+#include "sch_edit_script.h"
+
+#include <board.h>
+#include <footprint.h>
+
+#include <nlohmann/json.hpp>
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <algorithm>
+#include <map>
+#include <sstream>
+#include <vector>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+std::string fnv( const std::string& aText )
+{
+    uint64_t h = 1469598103934665603ULL;
+
+    for( unsigned char c : aText )
+    {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+
+    char buf[17];
+    std::snprintf( buf, sizeof( buf ), "%016llx", (unsigned long long) h );
+    return buf;
+}
+
+
+/// The board as every copy saves it (tracks in reload order, KiCad patch 0023), hashed.
+std::string boardFingerprint( int aBoard, std::string* aText = nullptr )
+{
+    BOARD*      board = KICADWEB::GetBoard( aBoard );
+    std::string path = board->GetFileName().ToStdString( wxConvUTF8 ) + ".sync-save";
+    wxString    err;
+
+    if( !KICADWEB::UpgradeSave( aBoard, wxString::FromUTF8( path ), &err, true ) )
+        return "save failed: " + err.ToStdString( wxConvUTF8 );
+
+    std::ifstream      in( path, std::ios::binary );
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    in.close();
+    std::remove( path.c_str() );
+
+    if( aText )
+        *aText = ss.str();
+
+    return fnv( ss.str() );
+}
+
+
+/// A rectangle's corners in one order (smaller first): a rotated footprint's fp_rect whose state
+/// went through the protobuf comes back with its corners swapped (same geometry; ISSUES.md "Protobuf
+/// round trip"), so the copy that made an edit and the copies that applied it write them differently.
+std::string normalizeRects( const std::string& aText )
+{
+    std::istringstream       in( aText );
+    std::vector<std::string> lines;
+
+    for( std::string line; std::getline( in, line ); )
+        lines.push_back( line );
+
+    auto coords = []( const std::string& aLine, const char* aTag, double* aX, double* aY ) -> bool
+    {
+        size_t p = aLine.find( aTag );
+        return p != std::string::npos && std::sscanf( aLine.c_str() + p + std::strlen( aTag ), "%lf %lf", aX, aY ) == 2;
+    };
+
+    for( size_t i = 0; i + 2 < lines.size(); i++ )
+    {
+        if( lines[i].find( "(fp_rect" ) == std::string::npos )
+            continue;
+
+        double x0, y0, x1, y1;
+
+        if( !coords( lines[i + 1], "(start ", &x0, &y0 ) || !coords( lines[i + 2], "(end ", &x1, &y1 ) )
+            continue;
+
+        std::string indent1 = lines[i + 1].substr( 0, lines[i + 1].find( '(' ) );
+        std::string indent2 = lines[i + 2].substr( 0, lines[i + 2].find( '(' ) );
+        char        buf[128];
+        std::snprintf( buf, sizeof( buf ), "(start %g %g)", std::min( x0, x1 ), std::min( y0, y1 ) );
+        lines[i + 1] = indent1 + buf;
+        std::snprintf( buf, sizeof( buf ), "(end %g %g)", std::max( x0, x1 ), std::max( y0, y1 ) );
+        lines[i + 2] = indent2 + buf;
+    }
+
+    std::string out;
+
+    for( const std::string& line : lines )
+        out += line + "\n";
+
+    return out;
+}
+
+
+/// Where two saves differ: the lines between their common head and tail (a few of each).
+json lineDiff( const std::string& aA, const std::string& aB )
+{
+    auto split = []( const std::string& aText )
+    {
+        std::vector<std::string> v;
+        std::istringstream       in( aText );
+
+        for( std::string line; std::getline( in, line ); )
+            v.push_back( line );
+
+        return v;
+    };
+
+    std::vector<std::string> a = split( aA ), b = split( aB );
+    size_t                   head = 0;
+
+    while( head < a.size() && head < b.size() && a[head] == b[head] )
+        head++;
+
+    size_t tail = 0;
+
+    while( tail < a.size() - head && tail < b.size() - head && a[a.size() - 1 - tail] == b[b.size() - 1 - tail] )
+        tail++;
+
+    json ja = json::array(), jb = json::array();
+
+    for( size_t i = head; i < a.size() - tail && ja.size() < 12; i++ )
+        ja.push_back( a[i] );
+
+    for( size_t i = head; i < b.size() - tail && jb.size() < 12; i++ )
+        jb.push_back( b[i] );
+
+    json context = json::array();
+
+    for( size_t i = head > 25 ? head - 25 : 0; i < head; i++ )
+        context.push_back( a[i] );
+
+    return { { "line", head + 1 }, { "context", context }, { "a", ja }, { "b", jb } };
+}
+
+
+/// The server's plan for a client's board ops (server/src/session.ts plan(), no concurrency).
+json boardPlanned( const json& aOps )
+{
+    json out = json::array();
+
+    for( const json& op : aOps )
+    {
+        const std::string kind = op.value( "kind", "" );
+
+        if( kind == "remove" )
+            out.push_back( { { "kind", "remove" }, { "kiid", op["kiid"] } } );
+        else
+            out.push_back( { { "kind", kind == "add" ? "add" : "modify" }, { "kiid", op["kiid"] }, { "state", op["after"] } } );
+    }
+
+    return out;
+}
+
+
+/// The same for schematic ops (they name their sheet file; sheets carry files).
+json schPlanned( const json& aOps )
+{
+    json out = json::array();
+
+    for( const json& op : aOps )
+    {
+        const std::string kind = op.value( "kind", "" );
+
+        if( kind == "remove" )
+        {
+            out.push_back( { { "kind", "remove" }, { "kiid", op["kiid"] } } );
+        }
+        else if( kind == "add" )
+        {
+            json a = { { "kind", "add" }, { "kiid", op["kiid"] }, { "parent", op["parent"] }, { "state", op["after"] } };
+
+            if( op.contains( "files" ) )
+                a["files"] = op["files"];
+
+            out.push_back( a );
+        }
+        else
+        {
+            out.push_back( { { "kind", "modify" }, { "kiid", op["kiid"] }, { "state", op["after"] } } );
+        }
+    }
+
+    return out;
+}
+
+
+/// The inverse of a group against the copy as it is now (app/src/collab/session.ts inverse()).
+json inverse( bool aSch, int aCopy, const json& aOps )
+{
+    json out = json::array();
+
+    for( auto it = aOps.rbegin(); it != aOps.rend(); ++it )
+    {
+        const json&       op = *it;
+        const std::string kind = op.value( "kind", "" );
+        const std::string kiid = op.value( "kiid", "" );
+        const bool        exists = ( aSch ? KICADWEB::SchCollabStateOf( aCopy, kiid )
+                                          : KICADWEB::CollabStateOf( aCopy, kiid ) ) != "null";
+
+        if( kind == "add" && exists )
+        {
+            out.push_back( { { "kind", "remove" }, { "kiid", kiid } } );
+        }
+        else if( kind == "remove" && !exists && op.contains( "before" ) )
+        {
+            json a = { { "kind", "add" }, { "kiid", kiid }, { "state", op["before"] } };
+
+            if( aSch )
+                a["parent"] = op["parent"];
+
+            if( op.contains( "files" ) )
+                a["files"] = op["files"];
+
+            out.push_back( a );
+        }
+        else if( kind == "modify" && exists && op.contains( "before" ) )
+        {
+            if( op.value( "complete", false ) && op.contains( "props" ) && !op["props"].empty() )
+                out.push_back( { { "kind", "props" }, { "kiid", kiid }, { "state", op["before"] }, { "props", op["props"] } } );
+            else
+                out.push_back( { { "kind", "modify" }, { "kiid", kiid }, { "state", op["before"] } } );
+        }
+    }
+
+    return out;
+}
+
+
+/// A footprint by reference, or the @a aIndex-th by reference (references starting with # left out).
+std::string footprintKiid( int aBoard, const std::string& aRef, int aIndex, std::string* aChosen )
+{
+    std::vector<std::pair<std::string, std::string>> refs;
+
+    for( FOOTPRINT* fp : KICADWEB::GetBoard( aBoard )->Footprints() )
+    {
+        std::string ref = fp->GetReference().ToStdString( wxConvUTF8 );
+
+        if( !aRef.empty() ? ref == aRef : !ref.empty() && ref[0] != '#' )
+            refs.push_back( { ref, fp->m_Uuid.AsString().ToStdString() } );
+    }
+
+    std::sort( refs.begin(), refs.end() );
+
+    size_t i = aRef.empty() ? (size_t) std::max( aIndex, 0 ) : 0;
+
+    if( i >= refs.size() )
+        return "";
+
+    *aChosen = refs[i].first;
+    return refs[i].second;
+}
+
+} // namespace
+
+
+std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSchs[3], const std::string& aLibRoot,
+                                            const std::string& aScriptJson )
+{
+    json script = json::parse( aScriptJson, nullptr, false );
+
+    if( !script.is_object() || !script.contains( "steps" ) )
+        return R"({"ok":false,"error":"bad script"})";
+
+    // Copies: a = 0, s = 1, b = 2
+    auto idx = []( const std::string& aWho ) { return aWho == "b" ? 2 : 0; };
+
+    struct GROUP
+    {
+        bool sch;
+        json ops;
+    };
+
+    std::map<std::string, std::vector<std::vector<GROUP>>> undo;   // per client: per step, its groups
+    json steps = json::array();
+    bool ok = true;
+
+    // A group made by one client: the server applies it, the other client takes the canonical result
+    auto distribute = [&]( json& out, int me, bool sch, const json& ops ) -> bool
+    {
+        const int other = me == 0 ? 2 : 0;
+        json      server = json::parse( sch ? SchCollabApply( aSchs[1], schPlanned( ops ).dump(), true )
+                                            : CollabApply( aBoards[1], boardPlanned( ops ).dump(), true ) );
+
+        json r = { { "sch", sch }, { "ops", ops }, { "serverOk", server.value( "ok", false ) } };
+
+        if( !server.value( "ok", false ) )
+        {
+            r["serverError"] = server.value( "error", "" );
+            out["groups"].push_back( r );
+            return false;
+        }
+
+        r["canonical"] = server["ops"];
+        json peer = json::parse( sch ? SchCollabApply( aSchs[other], schPlanned( server["ops"] ).dump(), false )
+                                     : CollabApply( aBoards[other], boardPlanned( server["ops"] ).dump(), false ) );
+        r["peerOk"] = peer.value( "ok", false );
+
+        if( !peer.value( "ok", false ) )
+            r["peerError"] = peer.value( "error", "" );
+
+        out["groups"].push_back( r );
+        return peer.value( "ok", false );
+    };
+
+    std::string stage;
+
+    auto runStep = [&]( const json& step )
+    {
+        const std::string by = step.value( "by", "a" );
+        const std::string what = step.value( "do", "" );
+        const int         me = idx( by );
+        json              out = { { "by", by }, { "do", what }, { "groups", json::array() } };
+        std::vector<GROUP> made;
+        bool               stepOk = true;
+
+        stage = what;
+
+        if( what == "sch" )
+        {
+            json r = json::parse( RunSchEditScript( aSchs[0], aSchs[1], aSchs[2], step["script"].dump() ) );
+            out["ok"] = r.value( "ok", false );
+            out["sch"] = r;
+            stepOk = out["ok"];
+        }
+        else if( what == "updatePcb" || what == "updateSch" )
+        {
+            const bool dry = step.value( "dryRun", false );
+            const json opts = step.value( "options", json::object() );
+            json       r = json::parse( what == "updatePcb"
+                                                ? ProjectUpdatePcb( aBoards[me], aSchs[me], aLibRoot, opts.dump(), dry )
+                                                : ProjectUpdateSchematic( aSchs[me], aBoards[me], opts.dump(), dry ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) || step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( r.value( "ok", false ) && !dry )
+            {
+                bool sch = what == "updateSch";
+
+                if( r.contains( "ops" ) && !r["ops"].empty() )
+                    made.push_back( { sch, r["ops"] } );
+
+                // The dialog's re-linking ends with the board's footprints linked again
+                if( sch && opts.value( "relink", false ) )
+                {
+                    json relink = json::parse( ProjectRelinkFootprints( aBoards[me], aSchs[me], aLibRoot ) );
+                    out["relink"] = relink;
+
+                    if( relink.value( "ok", false ) && !relink["ops"].empty() )
+                        made.push_back( { false, relink["ops"] } );
+                }
+            }
+        }
+        else if( what == "boardSet" || what == "boardDelete" )
+        {
+            std::string chosen;
+            std::string kiid = footprintKiid( aBoards[me], step.value( "ref", "" ), step.value( "index", 0 ), &chosen );
+            out["ref"] = chosen;
+            json        r = kiid.empty() ? json{ { "ok", false }, { "error", "no footprint " + step.value( "ref", "" ) } }
+                                         : json::parse( what == "boardSet"
+                                                                ? EditSetProps( aBoards[me], kiid,
+                                                                                step.value( "values", json::object() ).dump() )
+                                                                : EditDelete( aBoards[me], json::array( { kiid } ).dump() ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "undo" )
+        {
+            std::vector<std::vector<GROUP>>& stack = undo[by];
+
+            if( stack.empty() )
+            {
+                out["ok"] = false;
+                out["error"] = "nothing to undo";
+                stepOk = false;
+            }
+            else
+            {
+                std::vector<GROUP> last = stack.back();
+                stack.pop_back();
+                out["ok"] = true;
+
+                for( auto it = last.rbegin(); it != last.rend(); ++it )
+                {
+                    int  copy = it->sch ? aSchs[me] : aBoards[me];
+                    json r = json::parse( it->sch ? SchCollabApply( copy, inverse( true, copy, it->ops ).dump(), true )
+                                                  : CollabApply( copy, inverse( false, copy, it->ops ).dump(), true ) );
+
+                    if( !r.value( "ok", false ) )
+                    {
+                        out["ok"] = false;
+                        out["error"] = r.value( "error", "" );
+                        stepOk = false;
+                        break;
+                    }
+
+                    if( !r["ops"].empty() )
+                        stepOk &= distribute( out, me, it->sch, r["ops"] );
+                }
+            }
+        }
+        else
+        {
+            out["ok"] = false;
+            out["error"] = "unknown step " + what;
+            stepOk = false;
+        }
+
+        if( stepOk && what != "undo" )
+        {
+            for( const GROUP& g : made )
+                stepOk &= distribute( out, me, g.sch, g.ops );
+
+            if( !made.empty() )
+                undo[by].push_back( made );
+        }
+
+        stage = "fingerprints";
+        json        boards = json::array(), schs = json::array();
+        std::string texts[3];
+
+        for( int i = 0; i < 3; i++ )
+        {
+            boards.push_back( boardFingerprint( aBoards[i], &texts[i] ) );
+            schs.push_back( json::parse( SchCollabFingerprints( aSchs[i] ) ) );
+        }
+
+        out["boards"] = boards;
+        bool boardsSame = boards[0] == boards[1] && boards[1] == boards[2];
+        bool schsSame = schs[0] == schs[1] && schs[1] == schs[2];
+
+        if( !boardsSame )
+        {
+            // Only the known rectangle corner order (ISSUES.md)? Then the boards are the same board.
+            std::string n0 = normalizeRects( texts[0] ), n1 = normalizeRects( texts[1] ), n2 = normalizeRects( texts[2] );
+
+            if( n0 == n1 && n1 == n2 )
+            {
+                out["rectOrderOnly"] = true;
+                boardsSame = true;
+            }
+            else
+            {
+                out["boardDiff"] = lineDiff( n0 == n1 ? n1 : n0, n0 == n1 ? n2 : n1 );
+                out["boardDiff"]["copies"] = n0 == n1 ? "s vs b" : "a vs s";
+            }
+        }
+
+        out["converged"] = boardsSame && schsSame;
+
+        if( !out["converged"].get<bool>() )
+        {
+            out["schFingerprints"] = schs;
+            stepOk = false;
+        }
+
+        out["ok"] = stepOk;
+        ok &= stepOk;
+        steps.push_back( out );
+    };
+
+    for( const json& step : script["steps"] )
+    {
+        try
+        {
+            runStep( step );
+        }
+        catch( const std::exception& e )
+        {
+            steps.push_back( { { "by", step.value( "by", "" ) }, { "do", step.value( "do", "" ) }, { "ok", false },
+                               { "exception", stage + ": " + e.what() } } );
+            ok = false;
+        }
+    }
+
+    return json{ { "ok", ok }, { "steps", steps } }.dump();
+}

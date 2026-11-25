@@ -103,6 +103,9 @@ const EDIT_ICONS: Record<string, string> = {
   annotate: `<path d="M2.5 4.5h4M2.5 8h4M2.5 11.5h4"/><text x="8" y="12" font-size="8" fill="currentColor" stroke="none" font-family="sans-serif">R1</text>`,
   syncPins: `<rect x="5.5" y="2.5" width="8" height="11" rx="0.5"/><path d="M1.5 6h4M1.5 10h4"/><path d="M3 4.5 1.5 6 3 7.5"/>`,
   erc: `<path d="M8 2 14.5 13.5h-13z"/><path d="M8 6.5v3.5M8 11.6v.4"/>`,
+  // eeschema's update_pcb_from_sch and update_sch_from_pcb: a board and an arrow between the two
+  updatePcb: `<rect x="7.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M9.5 8h3M9.5 11h3"/><path d="M1.5 4.5h5M5 3l1.5 1.5L5 6"/>`,
+  updateSch: `<rect x="1.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M3.5 8h3M3.5 11h3"/><path d="M14.5 4.5h-5M11 3 9.5 4.5 11 6"/>`,
 };
 
 export interface EditActions {
@@ -113,6 +116,8 @@ export interface EditActions {
   annotate(): void;
   syncPins(): void;
   erc(): void;
+  updatePcb(): void;
+  updateSch(): void;
 }
 
 /**
@@ -136,6 +141,8 @@ export class EditBar {
       ["annotate", "Annotate Schematic", ""],
       ["syncPins", "Sync Sheet Pins", ""],
       ["erc", "Electrical Rules Checker", ""],
+      ["updatePcb", "Update PCB from Schematic", "F8"],
+      ["updateSch", "Update Schematic from PCB", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

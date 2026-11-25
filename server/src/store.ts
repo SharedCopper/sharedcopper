@@ -73,6 +73,10 @@ export function fileVersionOf(pcb: Uint8Array) {
 }
 
 export class BoardStore {
+  /** The current seq of another document (a project's schematic), for op groups computed from it
+   *  (Update PCB from Schematic); set by main.ts once the project store exists. */
+  seqOf: (doc: string) => number | undefined = () => undefined;
+
   private readonly dir: string;
   private readonly opts: StoreOptions;
   private readonly open = new Map<string, DocSession>();
@@ -184,6 +188,7 @@ export class BoardStore {
       entries,
       snapshot,
       journalPath,
+      seqOf: (doc) => this.seqOf(doc),
     });
     this.open.set(id, session);
     this.snapshotAt.set(id, Date.now());

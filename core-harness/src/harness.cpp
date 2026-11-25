@@ -241,7 +241,9 @@ bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aEr
     {
         RefreshGeneratedTables( *s->board );
 
-        PCB_IO_KICAD_SEXPR io( CTL_FOR_BOARD | ( aReloadOrder ? CTL_TRACKS_IN_RELOAD_ORDER : 0 ) );
+        // A collaborative document's save: tracks in reload order (KiCad patch 0023) and teardrops with
+        // their UUIDs (0063), so every copy that loads it names every item the same
+        PCB_IO_KICAD_SEXPR io( CTL_FOR_BOARD | ( aReloadOrder ? CTL_TRACKS_IN_RELOAD_ORDER | CTL_TEARDROP_UUIDS : 0 ) );
         io.SaveBoard( aOutPath, *s->board );
     }
     catch( const IO_ERROR& ioe )

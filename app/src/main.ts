@@ -502,6 +502,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     info: (kiid) => api.info(kiid),
     footprintKiid: async (ref) => (await api.footprintInfo(ref))?.kiid ?? null,
     nets: async () => new Map((await client.request("kicadweb.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
+    session: api.session,
     listen(onSelection, onHighlight) {
       collabPage.onBoardSelection = onSelection;
       viewHooks.onHighlight = onHighlight;

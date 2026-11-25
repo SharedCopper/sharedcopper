@@ -1,0 +1,35 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: scripted Update PCB / Update Schematic from PCB for the core-level test (`core-harness
+ * project sync`). Three copies of one project (board and schematic), as two clients ("a", "b") and the
+ * server ("s") hold them; each step is one client's edit in its own copies, its op groups applied by
+ * the server copy (CollabApply / SchCollabApply, as server/src/session.ts) and the server's canonical
+ * result by the other client. After each step every copy's board (canonical save) and sheet files
+ * (fingerprints) are compared.
+ *
+ * Script: {"steps": [
+ *   {"do": "sch", "script": {...}}             schematic edits (sch_edit_script.h's steps) on the three copies
+ *   {"do": "updatePcb", "by", "options"?, "dryRun"?}      project_sync.h ProjectUpdatePcb
+ *   {"do": "updateSch", "by", "options"?, "dryRun"?}      ProjectUpdateSchematic
+ *   {"do": "boardSet", "by", "ref", "values"}             a footprint's properties (EditSetProps)
+ *   {"do": "boardDelete", "by", "ref"}                    a footprint deleted
+ *   {"do": "undo", "by"}                                  the client's last group(s) inverted
+ * ]}
+ * Output: per step the report, the ops, the server's canonical ops, the copies' fingerprints and
+ * whether they agree; "ok" when every step worked and converged.
+ */
+
+#ifndef KICADWEB_PROJECT_SYNC_SCRIPT_H
+#define KICADWEB_PROJECT_SYNC_SCRIPT_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// Run the script on three loaded copies (board and schematic handles of each); returns JSON.
+std::string RunProjectSyncScript( const int aBoards[3], const int aSchs[3], const std::string& aLibRoot,
+                                  const std::string& aScriptJson );
+} // namespace KICADWEB
+
+#endif

@@ -36,6 +36,7 @@
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "project_sync_script.h"
 #include "sch_collab.h"
 #include "sch_edit_script.h"
 #include "schematic.h"
@@ -62,7 +63,8 @@ static int usage()
                      "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
                      "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
                      "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
-                     "sch edit SCRIPT OUT A S B\n" );
+                     "sch edit SCRIPT OUT A S B | "
+                     "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb\n" );
     return 2;
 }
 
@@ -242,6 +244,45 @@ int main( int argc, char** argv )
         {
             std::ofstream( std::string( argv[4] ) + ".copy" + std::to_string( i ) + ".json", std::ios::binary )
                     << KICADWEB::SchCollabSave( copies[i] );
+        }
+    }
+    else if( cmd == "project" && argc == 9 && !strcmp( argv[2], "sync" ) )
+    {
+        // Three copies of one project (board + schematic of the same name, as two clients and the
+        // server): seeded KIIDs, so the native and the wasm run make the same new items
+        namespace fs = std::filesystem;
+        KICADWEB::SeedKiids( 20261125 );
+        int boards[3], schs[3];
+
+        for( int i = 0; i < 3; ++i )
+        {
+            fs::path pcb( argv[6 + i] );
+            boards[i] = load( argv[6 + i] );
+            schs[i] = KICADWEB::SchLoad( wxString::FromUTF8( pcb.replace_extension( ".kicad_sch" ).string() ), false, &err );
+
+            if( !boards[i] || !schs[i] )
+            {
+                fprintf( stderr, "load failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+        }
+
+        std::ifstream      in( argv[3], std::ios::binary );
+        std::ostringstream script;
+        script << in.rdbuf();
+        std::string out = KICADWEB::RunProjectSyncScript( boards, schs, argv[5], script.str() );
+        std::ofstream( argv[4], std::ios::binary ) << out;
+
+        nlohmann::json j = nlohmann::json::parse( out );
+        rc = j.value( "ok", false ) ? 0 : 1;
+        result = nlohmann::json{ { "ok", j.value( "ok", false ) }, { "steps", j["steps"].size() } }.dump();
+
+        // The final copies, for the KiCad 10 round trip and the comparison
+        for( int i = 0; i < 3; ++i )
+        {
+            std::string base = std::string( argv[4] ) + ".copy" + std::to_string( i );
+            KICADWEB::UpgradeSave( boards[i], wxString::FromUTF8( base + ".kicad_pcb" ), &err, true );
+            std::ofstream( base + ".sch.json", std::ios::binary ) << KICADWEB::SchCollabSave( schs[i] );
         }
     }
     else if( cmd == "sch" && argc >= 4 )

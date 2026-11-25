@@ -26,6 +26,7 @@ import type {
   ClientMessage,
   DrcResult,
   ErcResult,
+  OpSource,
   Peer,
   PresenceState,
   ResumeFrom,
@@ -53,6 +54,9 @@ export interface JournalEntry {
   baseSeq: number;
   at: number;
   ops: ApplyOp[];
+  /** Another document's state the group was computed from (Update PCB from Schematic: the
+   *  project's schematic and its seq), as the client named it. */
+  source?: OpSource;
 }
 
 const b64 = (u8: Uint8Array) => Buffer.from(u8).toString("base64");
@@ -81,6 +85,7 @@ export class DocSession {
   /** Per KIID: which client changed it at which seq (for the concurrency test). */
   private readonly history = new Map<string, { seq: number; clientId: string }[]>();
   private readonly journalPath: string | null;
+  private readonly seqOf: (doc: string) => number | undefined;
   /** The board as saved right after loading (seq 0) and every accepted group since: any past seq
    *  can be rebuilt from them (save(seq)). Loading a save is deterministic (every item has a KIID);
    *  loading the original file may not be (items without UUIDs get random ones). */
@@ -117,7 +122,11 @@ export class DocSession {
     snapshot?: { seq: number; data: Uint8Array };
     /** Where accepted groups are appended (one JSON line each), if anywhere. */
     journalPath?: string | null;
+    /** The current seq of another open document, for groups that name their source (undefined if
+     *  that document is unknown or not open). */
+    seqOf?: (doc: string) => number | undefined;
   }) {
+    this.seqOf = opts.seqOf ?? (() => undefined);
     this.core = opts.core;
     this.model = opts.model ?? new BoardModel(opts.core, opts.pro);
     this.id = opts.id;
@@ -371,6 +380,14 @@ export class DocSession {
     // Resent after a reconnect, but already sequenced (the resume told the client so)
     if (this.gids.has(msg.gid)) return;
     const t0 = performance.now();
+    // A group computed from another document's state can only name a state that document has had
+    if (msg.source) {
+      const now = this.seqOf(msg.source.doc);
+      if (now !== undefined && msg.source.seq > now) {
+        this.stats.rejected++;
+        return this.send(c, { t: "reject", gid: msg.gid, seq: this.seq, error: `${msg.source.doc} has no seq ${msg.source.seq} yet` });
+      }
+    }
     let planned: ReturnType<DocSession["plan"]>;
     try {
       planned = this.plan(c.peer.clientId, msg.baseSeq, msg.ops);
@@ -391,6 +408,7 @@ export class DocSession {
     const canonical = canonicalOps(r.ops ?? []);
     for (const o of canonical) this.noteHistory(o.kiid, seq, c.peer.clientId);
     const entry: JournalEntry = { seq, gid: msg.gid, clientId: c.peer.clientId, baseSeq: msg.baseSeq, at: Date.now(), ops: planned.apply };
+    if (msg.source) entry.source = msg.source;
     this.entries.push(entry);
     this.gids.add(entry.gid);
     if (this.journalPath) appendFileSync(this.journalPath, JSON.stringify(entry) + "\n");
@@ -408,6 +426,7 @@ export class DocSession {
       sentAt: msg.sentAt,
       applyMs,
       merged: planned.merged.length ? planned.merged : undefined,
+      source: msg.source,
     });
   }
 

@@ -84,6 +84,12 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   sheet, and Exclude… (with a comment) or Remove Exclusion updates the project's exclusions for
   everyone, saved in the `.kicad_pro` as in KiCad. The panel notes when the schematic has changed
   since the last run.
+  Update PCB from Schematic (F8, or the same row) opens a panel with KiCad's options and previews what
+  would change (KiCad's report, filtered by severity); Update PCB applies it to the board as one edit
+  (one undo step) for everyone, the footprints it adds spread below the board and selected. The board's
+  history records which schematic revision each update came from. Update Schematic from PCB (the same
+  row) brings references, values, footprint assignments, net names, attributes, and fields changed
+  on the board back into the schematic the same way.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the
