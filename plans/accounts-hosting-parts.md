@@ -16,7 +16,7 @@ The AGPL self-hosted container stays a first-class product.
   per name in the browser (`BrowserViewStateStore`).
 - Core size: `kicad-web-core.wasm` 35–58 MB (gzip 11–17 MB), built with pthreads,
   `-sINITIAL_MEMORY=256MB` (`core-harness/CMakeLists.txt:164`, `docs/build/m4-results.md`).
-- Existing parts-store note: `plans/parity.md` "Cloud part database track" (serve over KiCad's
+- Existing parts-store note: `plans/parity.md` B4 (was "Cloud part database track") (serve over KiCad's
   HTTP library protocol, `.kicad_httplib`).
 
 ## Findings (2026-11-24 research; recheck before building)
