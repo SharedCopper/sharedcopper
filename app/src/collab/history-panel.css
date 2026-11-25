@@ -10,6 +10,11 @@
   gap: 6px;
 }
 
+/* It is the board's history: on a project page, shown with the board (as the other board panels) */
+body.project:not(.showing-board) #history-panel {
+  display: none;
+}
+
 .history-body {
   min-height: 0;
   overflow-y: auto;

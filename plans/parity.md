@@ -788,7 +788,28 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 ### B track: beyond parity (what neither KiCad nor PCBJam has)
 - B1. History from the op log: timeline of named and automatic versions, who changed what (per item
   and per sheet), restore or branch from any seq, visual diff between two versions of the board and
-  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface). — in progress: minimum version (checkpoints, authors, history API, history panel; UI approved by the user 2026-11-25), branch `worktree-agent-a5e69be5d00bff5fb` (2026-11-25)
+  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface). — minimum version done
+  2026-11-25 (UI approved by the user 2026-11-25: "yes, we should do this"; branch
+  `worktree-agent-a5e69be5d00bff5fb`); results: [docs/build/b1-results.md](../docs/build/b1-results.md).
+  - Done: the journal, checkpoints and version names behind `JournalStore` / `CheckpointStore` /
+    `VersionNameStore` (`server/src/journal.ts`; file backend, the DO SQLite tables they map to in its
+    header), sessions that read the journal on demand (a window of 2048 recent groups in memory),
+    a permanent checkpoint every `CHECKPOINT_EVERY` (200) groups, authors and summaries on every
+    group, the history API (pages, names, restore ops) for boards and schematics, and the board
+    page's History panel (list, read-only preview in place, names, restore as one undoable group).
+    Data dirs from before B1 open unchanged (tested: the old server code's data dir, upgraded).
+  - Decisions (Claude, 2026-11-25): restore is computed by the server (the items the journal says
+    changed since, set back to their state then) and applied by the restoring client as one commit and
+    one group of its own, so it is sequenced, broadcast and undone like any edit and nothing is
+    rewritten; one commit, because KiCad's commit gives tracks the net of the pads they end up on and
+    one op at a time could leave a track on a net it never had. Preview loads the version's canonical
+    save as a second board in the page's core and draws it on the same canvas. Version names are
+    shared and editable by anyone (no accounts yet). Seq 0, the upload, is a version too.
+  - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
+    project page needs a second schematic in the core and its sheet navigation on it); per-item
+    history ("who changed this footprint", from the journal's kiids); branch from a seq; visual diff
+    between two versions; the restore is exact but for ISSUES.md's rectangle corner order (ops) and
+    item order in KiCad's lists.
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as

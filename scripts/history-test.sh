@@ -5,7 +5,8 @@
 #    open time, memory and old-version rebuilds before and after, the upgrade, checkpoint rebuilds ==
 #    replay from the base at many seqs, history paging, named versions across a restart, restore
 #  - browser (app/test/history.mjs, server + two headless Chromium pages per renderer): the History
-#    panel, preview isolation while the other page keeps editing, restore on both, one Ctrl+Z undoes it
+#    panel, preview isolation while the other page keeps editing, restore on both, one Ctrl+Z undoes it;
+#    then a project's schematic history (complex_hierarchy from the KiCad demos): API, restore, undo
 #
 #   scripts/history-test.sh [bench] [cairo] [webgpu]     (default: all three)
 #   env: HISTORY_GROUPS (6000), HISTORY_EVERY (200)
@@ -51,7 +52,7 @@ for step in "${steps[@]}"; do
       log "History panel test ($step)"
       in_image playwright node "$ROOT/app/test/history.mjs" --server "$ROOT/server/src/main.ts" \
         --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
-        --board "$board" --out "$OUT/$step" --renderer "$step" || status=1
+        --board "$board" --out "$OUT/$step" --renderer "$step" --demos "$BUILD/src/kicad/demos" || status=1
       ;;
     *) die "unknown step $step (bench, cairo, webgpu)" ;;
   esac

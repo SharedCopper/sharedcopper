@@ -10,15 +10,17 @@
 //   - restore from the bar with the inline confirm: one new group, both pages converge on the server,
 //     the board holds the version's items; one Ctrl+Z on Alice's page takes it back, converged again
 //   - screenshots of the panel and the bar (desktop and phone width)
+//   - with --demos: a project's schematic history through the API and the project page's session
+//     (KiCad's complex_hierarchy): authors and summaries, a name, a restore as one group, its undo
 // With --renderer webgpu both pages draw with KiCad's GPU canvas; the run fails on a fallback to Cairo.
 // Writes results.json and screenshots to --out.
 //
 //   node history.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
-//                    --out <dir> [--renderer cairo|webgpu] [--port 8771]
+//                    --out <dir> [--renderer cairo|webgpu] [--port 8771] [--demos <KiCad demos dir>]
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
@@ -324,10 +326,74 @@ try {
   await shot(A, "preview-bar-phone");
   await A.page.click(".history-bar button:has-text('Back to live')");
   await waitIn(A, () => document.querySelector(".history-bar").hidden);
+
+  // ---- a project's schematic history (API + the project page's session; its panel is a follow-up)
+  if (opt("demos")) await schematicHistory();
 } catch (e) {
   result.error = String(e.stack || e);
   console.error(result.error);
   for (const c of [A, B]) await shot(c, `error-${c.name}`).catch(() => {});
+}
+
+async function schematicHistory() {
+  const { zipSync } = createRequire(opt("server"))("fflate");
+  const dir = join(opt("demos"), "complex_hierarchy");
+  const files = {};
+  const walk = async (d) => {
+    for (const name of await readdir(d)) {
+      const p = join(d, name);
+      if ((await stat(p)).isDirectory()) await walk(p);
+      else files[`complex_hierarchy/${relative(dir, p).split("\\").join("/")}`] = await readFile(p);
+    }
+  };
+  await walk(dir);
+  const zip = new FormData();
+  zip.set("zip", new Blob([zipSync(files)]), "complex_hierarchy.zip");
+  zip.set("by", "Alice");
+  const res = await fetch(`${base}/api/projects`, { method: "POST", body: zip });
+  if (!res.ok) throw new Error(`project upload: ${res.status} ${await res.text()}`);
+  const pid = (await res.json()).id;
+  const api = `${base}/api/projects/${pid}/schematic`;
+  const sheets = async (seq) => (await (await fetch(`${api}${seq === undefined ? "" : `?seq=${seq}`}`)).json()).files;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const page = await ctx.newPage();
+  const P = { name: "Alice-project", page, logs: [] };
+  page.on("pageerror", (e) => P.logs.push(`pageerror: ${e.message}`));
+  await page.goto(`${base}/p/${pid}?name=Alice&renderer=${renderer}`);
+  await page.waitForFunction(() => window.kicadweb?.project?.session?.connected, null, { timeout: 180000 });
+  // A symbol, as the page's core lists the schematic's items
+  const kiid = (await ev(P, () => window.kicadweb.project.items())).find((i) => i.class === "SCH_SYMBOL")?.kiid;
+  if (!kiid) throw new Error("no symbol in the schematic");
+  const setValue = async (v) => {
+    await ev(P, ([k, v]) => window.kicadweb.project.setProps(k, { Value: v }), [kiid, v]);
+    await ev(P, () => window.kicadweb.project.session.settled(20000));
+  };
+  await setValue("B1-A");
+  await setValue("B1-B");
+  const page1 = await (await fetch(`${api}/history`)).json();
+  step({
+    name: "schematic history: versions newest first, Alice's edits summarized, the upload last",
+    ok:
+      page1.seq === 2 && page1.versions.map((v) => v.seq).join() === "2,1,0" &&
+      page1.versions.slice(0, 2).every((v) => v.author === "Alice" && v.summary === "Edited 1 symbol") &&
+      page1.versions[2].summary === "Uploaded project",
+    note: page1.versions.map((v) => `${v.seq} ${v.author}: ${v.summary}`).join(" | "),
+  });
+  const named = await fetch(`${api}/history/names/1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Value A", by: "Alice" }) });
+  const r = await (await fetch(`${api}/history/1/restore`)).json();
+  const restored = await ev(P, ([at, ops]) => window.kicadweb.project.session.restore(1, at, ops), [r.seq, r.ops]);
+  await ev(P, () => window.kicadweb.project.session.settled(20000));
+  const top = (await (await fetch(`${api}/history?limit=1`)).json()).versions[0];
+  const same = (x, y) => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
+  step({
+    name: "schematic restore: one group, the sheets as they were at version 1, listed by name",
+    ok: named.ok && restored.ok && top.seq === 3 && same(await sheets(), await sheets(1)) && top.summary === "Restored version 1 (Value A)",
+    note: `${r.ops.length} op(s); ${top.summary}`,
+  });
+  await ev(P, () => window.kicadweb.project.session.undo());
+  await ev(P, () => window.kicadweb.project.session.settled(20000));
+  step({ name: "schematic restore: one undo takes it back", ok: same(await sheets(), await sheets(2)) && (await sheets()) !== null });
+  await ctx.close();
 }
 
 for (const c of [A, B]) {

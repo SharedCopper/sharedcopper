@@ -129,7 +129,8 @@ bash scripts/history-test.sh           # store level (server/test/history-bench.
                                        # rebuilds before and after, the upgrade, checkpoint rebuild == replay from base
                                        # at 202 seqs, paging, names across a restart, restore; then two headless
                                        # Chromium pages on Cairo and WebGPU: the panel, preview isolation, naming,
-                                       # restore on both pages, one Ctrl+Z -> build/history/
+                                       # restore on both pages, one Ctrl+Z; a project's schematic history
+                                       # (API, restore through the page's session, undo) -> build/history/
 bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
 ```
 
