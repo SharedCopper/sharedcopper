@@ -788,7 +788,7 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 ### B track: beyond parity (what neither KiCad nor PCBJam has)
 - B1. History from the op log: timeline of named and automatic versions, who changed what (per item
   and per sheet), restore or branch from any seq, visual diff between two versions of the board and
-  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface).
+  schematic. [PCBJam: roadmap] **Needs yes** on the UI (a new surface). — in progress: minimum version (checkpoints, authors, history API, history panel; UI approved by the user 2026-11-25), branch `worktree-agent-a5e69be5d00bff5fb` (2026-11-25)
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
