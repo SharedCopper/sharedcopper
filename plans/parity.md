@@ -664,12 +664,37 @@ Decisions (increment b, Claude, 2026-11-25, from the source at the pinned commit
 Steps (increment b):
 1. [x] Patches 0064–0066; core `cvpcb`, `project_libs.h`, `core-harness fplib info`, script steps, Embind;
        `server/scripts/fp-info.mjs`, the image's runtime stage
-2. [ ] Smoke (`scripts/cvpcb/smoke.sh`: fp-info native == wasm; steps-cvpcb.json on 4 projects)
-3. [ ] App: protocol, worker, `app/src/schematic/footprints-panel.ts`, the edit action; e2e C1–C7
-       (`scripts/cvpcb-test.sh`, Cairo and WebGPU), KiCad 10.0.8 round trip
-4. [ ] Every suite (`scripts/compare/m10-all.sh`, now 32); docs; Gemini 4 Neon review; merge
+2. [x] Smoke (`scripts/cvpcb/smoke.sh`: fp-info native == wasm, 15,468 footprints; steps-cvpcb.json on 4
+       projects, 15/15 converged each, native == wasm)
+3. [x] App: protocol, worker, `app/src/schematic/footprints-panel.ts`, the edit action; e2e C1–C7
+       (`scripts/cvpcb-test.sh`, 8/8 on Cairo and WebGPU), KiCad 10.0.8 round trip (sheets 20260306, ERC 0)
+4. [x] Every suite (`scripts/compare/m10-all.sh`, now 32) on the merge with master (2026-11-25 10:22 AM–
+       12:12 PM PST (18:22–20:12Z)): 31 of 32 green; exchange failed on master's `ccafc19`
+       (`ERR_MODULE_NOT_FOUND .../app/src/collab/delete-doc` in the Node-run CLI), fixed in `3456239`, then
+       exchange, project, collab and cvpcb green. Docs; Gemini 4 Neon review (took its README and usage
+       rewrites, "Could not apply footprint changes", "Applied footprint changes to N symbols."); merged
 
-Where to resume: increment b in progress (above). Then h → c → g → d → e → f.
+Where to resume (next: increment h, then c → g → d → e → f). h is the decoupling links on the schematic
+(`plans/decoupling-links.md`). Recommended design, from the source (Claude, 2026-11-25; not started):
+- Core `core-harness/src/sch_decoupling.{h,cpp}` in `core_harness_common` (it needs the board and the
+  schematic of the project, both in the page's core, as `project_sync.cpp` does): a view item drawn on
+  the schematic viewer (`sch_viewer.cpp`: add it in `displaySheet()`, update it in `SchViewerAfterEdit()`
+  and `SchViewerRefresh()`, on a GAL UI layer `SCH_VIEW` draws; check which `LAYER_UI_START + n` its
+  constructor sets up), dashed, `DECOUPLING_COLOR`, toggled through `SchViewerConfigure({"decoupling"})`
+  like the board's object layer "Decoupling links".
+- Claims: the capacitor symbol's own "Decouples" field (a second `DECOUPLING_SOURCE` backend, by
+  reference), else the board footprint's (`FIELD_DECOUPLING_SOURCE`) when the project has a board. The
+  end: the field's pin number on the part's symbol (the unit holding that pin); without one, the pad
+  the board's link resolved (`DecouplingLinks()`), as a pin number; without a board, the part's pins on
+  the capacitor's non-ground net (the connection graph), nearest. Draw a link only when both ends are on
+  the sheet shown; list the others in the panel with a "go to" (as the ERC panel's).
+- Setting it from the schematic (pick the capacitor, then the pin; the page's two-click tool over
+  `SchViewerHitTest`, Esc cancels): the capacitor symbol's "Decouples" = "U1:7" through `SchEditSetField`
+  (one schematic op group). The board gets it with Update PCB ("Update footprint fields from symbols"),
+  KiCad's own direction; the footprint field stays the board's source of truth. Smoke: steps in
+  `sch_edit_script` (field set, list, converged, native == wasm); e2e like `app/test/decoupling.mjs`.
+Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
+`setsid -f`) and `scripts/compare/m10-all.sh` (32 suites).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -1030,6 +1055,20 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   (the 300 px offset at 1 mil a pixel): the test drops it in the Schematic view, 4 grid steps away.
   eeschema's Duplicate keeps the reference, so the project is not annotated until Annotate (Reset
   Existing): Update PCB then refuses with KiCad's "Updating PCB requires a fully annotated schematic."
+- M10 b: pic_programmer's own `fp-lib-table` names 7 official libraries through `${KICAD10_FOOTPRINT_DIR}`,
+  which the core expanded to KiCad's install folder: `Footprint library
+  '/usr/local/share/kicad/footprints/Connector_Dsub.pretty' not found.` (native) and `'.../.cache/
+  emcache-6.0.13/sysroot/share/kicad/footprints/...'` (wasm), so the lists differed native vs wasm and
+  the page took them as missing project libraries (Update PCB too: it fetched only non-project
+  libraries). `LIBRARY_SOURCE` now reads such a row as the official library (the root is where
+  KICAD10_FOOTPRINT_DIR points here); missing project libraries are reported with the URI as written.
+  video's 15 `${KICAD6_FOOTPRINT_DIR}` rows stay missing, as in KiCad 10 (the variable is not defined).
+- M10 b: `AssignFootprints()` hid an empty visible Footprint field before `commit.Modify()`, so the commit's
+  "before" copy was already hidden (undo kept it hidden) and with no footprint the field was hidden
+  outside any commit (patch 0066).
+- The collaborative save (`schCollabSave`, the server's snapshots) is KiCad's s-expression without line
+  breaks, with two spaces after `property` (`(property  "Reference" "R201" (at ...`): test helpers must not
+  look for the pretty-printed layout.
 - Two runs on the one sentinel checkout overlapped (a new snapshot checked out under a running browser
   test): `~/build/m10-run.sh` now takes a lock. Waiting with `pgrep -f "<pattern>"` inside `ssh` matches
   the waiting shell itself: wait on the status file instead.
@@ -1066,6 +1105,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - [x] M10 increment a (Update PCB from Schematic, Update Schematic from PCB; patches 0057–0063):
       merged into master after every suite passed (`2e812f9`, `ab80628`); CI "Build image" run 45655935093
       succeeded
+- [x] M10 increment b (Assign Footprints, CvPcb's model; patches 0064–0066): merged into master after every
+      suite passed (`c6abd08`, `59c065f`, the exchange CLI fix `3456239`)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

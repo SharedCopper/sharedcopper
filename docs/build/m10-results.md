@@ -78,3 +78,60 @@ runs (the M9 smoke and two-browser test, the project page, the schematic viewer,
 the M1 app on both renderers, the M2–M6 smokes and browser tests, the service image and its deploy
 test): 29 of 30 green at once. The board selection test failed one gesture step (S3), then another
 alone on a rerun (S17), then passed: the flake ISSUES.md records, nothing this increment touches.
+
+## Increment b: Assign Footprints (CvPcb)
+
+CvPcb's model without its frame (`core-harness/src/cvpcb.h`, KiCad patches 0064–0066): the symbols are
+the netlist eeschema sends CvPcb, read as CvPcb reads it (footprint filters, pin counts, sorted by
+reference); the footprint list is KiCad's `FOOTPRINT_LIST`, filtered by `FOOTPRINT_FILTER` set up as
+CvPcb's list box does (patch 0064 splits that out of the list box); Apply formats CvPcb's netlist and
+hands it to eeschema's `AssignFootprints()` without the frame (0065): one op group. 0066 stages hiding
+the Footprint field, which KiCad did outside the commit (undo did not show it again).
+
+The footprint list needs each footprint's description, keywords and numbered pad count, which KiCad 10
+gets by loading every library footprint. The official libraries' are computed once, by KiCad's reader
+in the wasm core, when the image is built (`server/scripts/fp-info.mjs`, `/fplib/fp-info.json`: 15,468
+footprints in 155 libraries, 3.6 MB, 223 KB brotli, 5.4 s); the project's own libraries are read in place.
+A project table row that names an official library through `${KICAD10_FOOTPRINT_DIR}` is now that
+official library (pic_programmer's rows were taken as missing project libraries before; Update PCB
+uses the same lookup).
+
+### Core (`scripts/cvpcb/smoke.sh`)
+
+The footprint info from the wasm core equals the native harness's (`core-harness fplib info` on every
+official library unpacked): 15,468 rows, the same descriptions, keywords and pad counts. Then the
+project-sync smoke with `scripts/project-sync/steps-cvpcb.json` (15 steps: CvPcb's symbol list; the
+footprint list unfiltered, by footprint filters, by filters and pin count, by pin count, by library
+and search text, by search text alone; two assignments applied, one picked as the first footprint of
+the symbol's filtered list; the other copy's symbol list; undo; an assignment deleted; three more;
+Update PCB's preview and the update carrying them to the board; the list again) on pic_programmer,
+video, complex_hierarchy and kit-dev-coldfire-xilinx_5213: 15/15 converged on each, native == wasm
+(lists, ops, canonical results, final files). video's own table names 15 libraries through
+`${KICAD6_FOOTPRINT_DIR}`, which KiCad 10 does not define: they hide the official libraries of the same
+names and are reported missing, as in KiCad (13,202 footprints listed, 161 symbols' footprints unknown).
+
+### Two browsers (`scripts/cvpcb-test.sh`, Cairo and WebGPU)
+
+C1–C7 on complex_hierarchy, 8/8 on both renderers: the edit actions open the panel with CvPcb's symbol
+list (68, sorted by reference), every footprint (15,478 with the project's) and the three filters off,
+nothing sent; on a resistor the footprint filters (`R_*`), its pin count, and a library with search
+text narrow the list as KiCad's filter does; a footprint's preview, and Assign Footprint (button and
+double click) keeps the choice in the panel and moves on, nothing sent; Apply is one schematic op group
+and Bob's schematic has both footprints; undo is one step everywhere, redo brings it back; Bob's panel
+shows Alice's assignment and his Delete Footprint Assignment reaches hers; at phone width (390 px,
+touch) the panel fits and taps pick and apply a footprint. The KiCad 10.0.8 round trip of the
+downloaded project: the sheets re-save at 20260306 and ERC runs (exit 0).
+
+### Size
+
+`kicad-web-core.wasm` 48.48 → 48.54 MiB raw (+0.06), 9.38 → 9.39 MiB brotli (+0.01).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 32 suites, with `cvpcb-smoke` and `cvpcb`) on the increment merged with
+master, 2026-11-25 10:22 AM–12:12 PM PST (18:22–20:12Z): 31 of 32 green at once, the board selection test
+included, the image and its deploy test too (the image serves `fp-info.json` brotli-compressed, 15,468
+footprints). The exchange test failed: master's `ccafc19` had `collab/session.ts` import a value from
+`delete-doc.ts` without an extension, which the exchange CLI (Node runs `session.ts`) cannot resolve
+(`ERR_MODULE_NOT_FOUND`). Fixed in its own commit (`3456239`); exchange, the project page, the board
+collaboration test and the Assign Footprints test then passed on the fix.
