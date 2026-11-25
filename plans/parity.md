@@ -302,6 +302,10 @@ undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted contain
 - g. Annotation options (by sheet, by X/Y, reset), "Edit Symbol Fields", "Change Symbols", "Update
   Symbols from Library", symbol unit swap, alternate pin functions, DNP/exclude flags, variants if
   KiCad 10 has them at the pinned commit.
+- h. Decoupling links on the schematic (user asked, 2026-11-24): the board's dashed cap → IC pin links
+  (`Decouples` field, `core-harness/src/decoupling.{h,cpp}`) drawn as a toggleable overlay on the
+  schematic too, and set from it (pick the cap, then the pin). Spec and decisions:
+  `plans/decoupling-links.md`.
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
