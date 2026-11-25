@@ -11,6 +11,7 @@
 
 #include <wx/string.h>
 
+class DS_PROXY_VIEW_ITEM;
 class KIFACE;
 class SCHEMATIC;
 class TOOL_MANAGER;
@@ -51,6 +52,9 @@ std::string SchNets( int aHandle );
 std::string SchSelfCheck();
 
 SCHEMATIC* GetSchematic( int aHandle );
+
+/// The drawing sheet ERC checks (kicad-cli's ERC job's, eeschema_jobs_handler.cpp); the caller owns it.
+DS_PROXY_VIEW_ITEM* SchDrawingSheetProxy( SCHEMATIC* aSch );
 
 /// The schematic's tool manager (model: the schematic; no frame): what its commits run in.
 TOOL_MANAGER* SchToolManager( int aHandle );

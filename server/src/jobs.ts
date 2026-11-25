@@ -5,7 +5,7 @@
 // runs. M2 runs the wasm core here; a native compute worker can take the same messages later.
 
 import { Worker } from "node:worker_threads";
-import type { CapturedOp, DrcResult } from "../../app/src/collab/protocol.ts";
+import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
 
 export interface DrcJob {
@@ -23,6 +23,13 @@ export interface ExportJob {
   target: string;
   /** Export even if the target loses something (`kicad-cli pcb downgrade --force`). */
   force: boolean;
+}
+
+/** ERC on a snapshot of a project's schematic: its files (the project's and the document's sheets). */
+export interface ErcJob {
+  files: Record<string, Uint8Array>;
+  root: string;
+  seq: number;
 }
 
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
@@ -74,6 +81,11 @@ export class JobRunner {
 
   drc(job: DrcJob): Promise<DrcResult> {
     return this.run<DrcResult>("drc", job);
+  }
+
+  /** eeschema's ERC on a snapshot of a schematic at a seq. */
+  erc(job: ErcJob): Promise<ErcResult> {
+    return this.run<ErcResult>("erc", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */

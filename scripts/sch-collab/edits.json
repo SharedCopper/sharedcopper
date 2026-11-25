@@ -75,6 +75,16 @@
     {"by": "b", "do": "undo"},
     {"by": "b", "do": "undo"},
     {"by": "a", "do": "redo"},
-    {"by": "b", "do": "redo"}
+    {"by": "b", "do": "redo"},
+    {"by": "a", "do": "erc"},
+    {"by": "a", "do": "ercExclude", "index": 0, "comment": "M9 exclusion"},
+    {"by": "b", "do": "ercShow"},
+    {"by": "a", "do": "ercExclude", "index": 2},
+    {"by": "a", "do": "undo"},
+    {"by": "b", "do": "ercShow"},
+    {"by": "a", "do": "redo"},
+    {"by": "b", "do": "erc"},
+    {"by": "b", "do": "ercExclude", "index": 1, "exclude": false},
+    {"by": "a", "do": "ercShow"}
   ]
 }

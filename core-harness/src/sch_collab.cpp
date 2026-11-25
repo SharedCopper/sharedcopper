@@ -20,6 +20,7 @@
  */
 
 #include "sch_collab.h"
+#include "sch_erc.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -27,11 +28,15 @@
 #include <api/api_sch_utils.h>
 #include <downgrade/sch_downgrade_job.h>
 #include <downgrade_target.h>
+#include <project/project_file_downgrade.h>
 #include <jobs/job_sch_downgrade.h>
 #include <reporter.h>
 #include <api/api_utils.h>
 #include <diff_merge/property_diff.h>
 #include <lib_symbol.h>
+#include <project.h>
+#include <project/project_file.h>
+#include <erc/erc_settings.h>
 #include <properties/property_mgr.h>
 #include <richio.h>
 #include <sch_commit.h>
@@ -1083,8 +1088,9 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         json                      files;
     };
 
-    std::vector<PREPARED> prepared;
-    std::set<std::string> seenAdds;
+    std::vector<PREPARED>      prepared;
+    std::set<std::string>      seenAdds;
+    std::optional<std::string> exclusions;   ///< the ERC exclusion set's new state (sch_erc.h)
 
     for( size_t i = 0; i < ops.size(); ++i )
     {
@@ -1096,6 +1102,22 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
 
         if( kiid.empty() )
             return errorJson( "op without kiid", i );
+
+        // The project's ERC exclusions: one item, always there, set as a whole
+        if( kiid == ERC_EXCLUSIONS_KIID )
+        {
+            if( p.kind != "modify" && p.kind != "props" )
+                return errorJson( "erc-exclusions can only be modified", i );
+
+            std::string state = op.value( "state", "" );
+            json        parsed = json::parse( b64decode( state ), nullptr, false );
+
+            if( !parsed.is_array() )
+                return errorJson( "erc-exclusions: the state is not KiCad's exclusion list", i );
+
+            exclusions = state;
+            continue;
+        }
 
         LOCATED existing = locate( *sch, KIID( wxString::FromUTF8( kiid ) ) );
 
@@ -1196,6 +1218,21 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
     }
 
     json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
+
+    if( exclusions )
+    {
+        std::string err;
+        std::string before = SchErcExclusionsState( *sch );
+        SchErcSetExclusionsState( *sch, *exclusions, &err );
+        SchViewerAfterEdit( aSch, {} );
+        captured.push_back( { { "kind", "modify" },
+                              { "kiid", ERC_EXCLUSIONS_KIID },
+                              { "type", "ERC_EXCLUSIONS" },
+                              { "parent", SchProjectFileRel( *sch ) },
+                              { "before", before },
+                              { "after", SchErcExclusionsState( *sch ) } } );
+    }
+
     return opsJson( aCapture ? captured : json::array() );
 }
 
@@ -1206,6 +1243,15 @@ std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
 
     if( !sch )
         return "null";
+
+    if( aKiid == ERC_EXCLUSIONS_KIID )
+    {
+        return json{ { "kiid", aKiid },
+                     { "type", "ERC_EXCLUSIONS" },
+                     { "parent", SchProjectFileRel( *sch ) },
+                     { "state", SchErcExclusionsState( *sch ) } }
+                .dump();
+    }
 
     LOCATED l = locate( *sch, KIID( wxString::FromUTF8( aKiid ) ) );
 
@@ -1266,6 +1312,11 @@ json saveAll( SCHEMATIC& aSch )
         }
     }
 
+    // The project file as KiCad saves it: it holds the ERC exclusions, which are the document's
+    // (sch_erc.h). The ERC settings are nested in the project file: they write themselves into it
+    // first, as saving the project does (FormatAsString() stores only the file's own parameters)
+    aSch.ErcSettings().SaveToFile();
+    out[KICADWEB::SchProjectFileRel( aSch )] = aSch.Project().GetProjectFile().FormatAsString();
     return out;
 }
 } // namespace
@@ -1513,6 +1564,25 @@ std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool
     WX_STRING_REPORTER reporter;
     int                rc = RunSchDowngradeJob( &job, &reporter );
 
+    // The schematic job writes the project file with its bus aliases and top-level sheets set but its
+    // settings as they are; the project's own settings (the ERC exclusions, which are the document's)
+    // go down as `kicad-cli project downgrade` takes them (DowngradeProjectFileJson())
+    if( rc == 0 && !aDryRun )
+    {
+        wxFileName pro( out + wxS( "/" ) + wxString::FromUTF8( SchProjectFileRel( *sch ) ) );
+
+        if( std::optional<std::string> text = readFile( pro.GetFullPath() ) )
+        {
+            json doc = json::parse( *text, nullptr, false );
+
+            if( doc.is_object() )
+            {
+                DowngradeProjectFileJson( doc, *target, job.m_report );
+                writeFile( pro.GetFullPath(), doc.dump( 2 ) + "\n" );
+            }
+        }
+    }
+
     auto bucketName = []( DOWNGRADE_BUCKET aBucket )
     {
         switch( aBucket )
@@ -1759,6 +1829,18 @@ std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLim
     }
 
     return out.dump();
+}
+
+
+std::string KICADWEB::SchBase64Encode( const std::string& aBytes )
+{
+    return b64encode( aBytes );
+}
+
+
+std::string KICADWEB::SchBase64Decode( const std::string& aText )
+{
+    return b64decode( aText );
 }
 
 

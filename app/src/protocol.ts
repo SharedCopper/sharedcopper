@@ -10,7 +10,7 @@
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
 // "kicadweb.*" messages. Names are versioned like protobuf packages.
 
-import type { ApplyOp, CapturedOp, ItemState } from "./collab/protocol";
+import type { ApplyOp, CapturedOp, ErcViolation, ItemState } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
   id: number;
@@ -250,6 +250,17 @@ export interface SchDrawResult {
   undone?: boolean;
   /** The symbol in hand (symbol tools). */
   symbol?: { libId: string; reference: string; unit: number };
+}
+
+/** ERC's markers on this page's copy, as eeschema's ERC dialog lists them (sch_erc.h). */
+export interface SchErcReport {
+  ok: boolean;
+  error?: string;
+  errors: number;
+  warnings: number;
+  excluded: number;
+  violations: ErcViolation[];
+  ms?: number;
 }
 
 /** The sheet tool's second click: the sheet dialog to show (its `defaults`). */
@@ -1085,6 +1096,16 @@ export interface Requests {
   "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];
   /** The sheets of the hierarchy now (they change as sheets are added, pasted or removed). */
   "kicadweb.sch.v1.Sheets": [Record<string, never>, { sheets: SheetInfo[] }];
+  /**
+   * eeschema's ERC (core-harness/src/sch_erc.h): Run on this page's copy (markers on the sheets),
+   * the markers now as a report, a server job's report shown, the markers removed, and a violation
+   * excluded or included again (an op on the project's exclusion set).
+   */
+  "kicadweb.scherc.v1.Run": [Record<string, never>, SchErcReport];
+  "kicadweb.scherc.v1.Report": [Record<string, never>, SchErcReport];
+  "kicadweb.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
+  "kicadweb.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
+  "kicadweb.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];

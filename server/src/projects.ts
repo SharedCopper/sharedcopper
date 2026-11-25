@@ -11,7 +11,8 @@
 //                        .kicad_pro's directory
 //
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
-//       base.json        every sheet file as KiCad saved it when the document was made (seq 0)
+//       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
+//                        increment 6) as KiCad saved it when the document was made (seq 0)
 //       journal.jsonl    one line per accepted op group
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
 //
@@ -305,8 +306,8 @@ export class ProjectStore {
   }
 
   /**
-   * The project's schematic files for a download: the sheet files as the schematic document holds
-   * them now ("native"), or exported for KiCad 10 / 9 (with the project file the export writes).
+   * The project's schematic files for a download: the sheet files and the .kicad_pro as the schematic
+   * document holds them now ("native"), or exported for KiCad 10 / 9 (the .kicad_pro downgraded).
    */
   schematicFiles(id: string, format: string, force: boolean):
     | { ok: true; files: Record<string, string>; format?: string }

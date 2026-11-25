@@ -47,6 +47,13 @@ done < <(find "$d/project" -name '*.kicad_sch' | sort)
 erc=0
 kicad10 kicad-cli sch erc --format json --units mm --severity-all -o "$d/erc.json" "$d/project/$root" >"$d/erc.log" 2>&1 || erc=$?
 count=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(sum(len(s.get("violations",[])) for s in r.get("sheets",[])))' "$d/erc.json" 2>/dev/null || echo "?")
-printf '%s\tERC exit=%s violations=%s\n' "$name" "$erc" "$count" | tee -a "$OUT/summary.tsv"
+# The project's ERC exclusions (its .kicad_pro): the violations KiCad reports as excluded
+excluded=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(sum(1 for s in r.get("sheets",[]) for v in s.get("violations",[]) if v.get("excluded")))' "$d/erc.json" 2>/dev/null || echo "?")
+printf '%s\tERC exit=%s violations=%s excluded=%s\n' "$name" "$erc" "$count" "$excluded" | tee -a "$OUT/summary.tsv"
 [ "$erc" = 0 ] || [ "$erc" = 5 ] || status=1
+# MIN_ERC_EXCLUDED: the exclusions made before the download must still be there
+if [ -n "${MIN_ERC_EXCLUDED:-}" ] && ! [ "$excluded" -ge "$MIN_ERC_EXCLUDED" ] 2>/dev/null; then
+  log "expected at least $MIN_ERC_EXCLUDED excluded violation(s), KiCad 10 reports $excluded"
+  status=1
+fi
 exit "$status"

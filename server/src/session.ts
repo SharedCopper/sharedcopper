@@ -24,6 +24,7 @@ import type {
   CapturedOp,
   ClientMessage,
   DrcResult,
+  ErcResult,
   Peer,
   PresenceState,
   ResumeFrom,
@@ -31,7 +32,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import type { JobRunner } from "./jobs.ts";
-import { BoardModel, type DocModel } from "./model.ts";
+import { BoardModel, SchematicModel, type DocModel } from "./model.ts";
 
 interface Client {
   ws: WebSocket;
@@ -83,6 +84,8 @@ export class DocSession {
   private readonly gids = new Set<string>();
   private readonly jobs: JobRunner;
   lastDrc: DrcResult | undefined;
+  /** A schematic: the last ERC job's report. */
+  lastErc: ErcResult | undefined;
   readonly stats = { groups: 0, rejected: 0, merged: 0, applyMs: [] as number[] };
   /** The seq of the last snapshot written (or started from). */
   private snapshotSeq = 0;
@@ -256,6 +259,7 @@ export class DocSession {
       peers: [...this.clients].map((o) => o.peer),
       presence,
       lastDrc: this.lastDrc,
+      lastErc: this.lastErc,
     });
     this.clients.add(c);
     this.broadcast({ t: "peer", event: "join", peer }, c);
@@ -303,7 +307,9 @@ export class DocSession {
         return this.broadcast({ t: "presence", clientId: c.peer.clientId, ...state }, c);
       }
       case "job":
-        if (this.model.kind !== "board") return this.send(c, { t: "error", error: `no ${msg.kind} job for a ${this.model.kind}` });
+        if (msg.kind === "erc" && this.model instanceof SchematicModel) return void this.runErcJob(c, msg.jid, this.model);
+        if (this.model.kind !== "board" || msg.kind === "erc")
+          return this.send(c, { t: "error", error: `no ${msg.kind} job for a ${this.model.kind}` });
         return void (msg.kind === "fill" ? this.runFillJob(c, msg.jid) : this.runJob(c, msg.jid));
       case "save": {
         const { seq, data } = this.save(msg.seq ?? this.seq);
@@ -389,6 +395,20 @@ export class DocSession {
       this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
     } catch (e) {
       this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
+    }
+  }
+
+  /** eeschema's ERC as a job pinned to the current seq, on a job worker; the report goes to everyone. */
+  private async runErcJob(c: Client, jid: string, model: SchematicModel) {
+    const seq = this.seq;
+    const by = c.peer.clientId;
+    this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq });
+    try {
+      const erc = await this.jobs.erc({ ...model.jobFiles(this.h), seq });
+      if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
+      this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc });
+    } catch (e) {
+      this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e) });
     }
   }
 

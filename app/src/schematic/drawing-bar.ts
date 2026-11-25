@@ -41,7 +41,7 @@ const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
   text: ["Click to add text", "Click to place (R rotates)"],
   symbol: ["Click to choose a symbol", "Click to place (R rotates, X and Y mirror)"],
   power: ["Click to choose a power symbol", "Click to place (R rotates, X and Y mirror)"],
-  sheet: ["Click to start a sheet", "Click to set its size"],
+  sheet: ["Click to place the first corner", "Click to place the opposite corner"],
 };
 
 let tipIds = 0;
@@ -102,6 +102,7 @@ const EDIT_ICONS: Record<string, string> = {
   duplicate: `<rect x="2.5" y="2.5" width="7" height="7" rx="1"/><rect x="6.5" y="6.5" width="7" height="7" rx="1"/>`,
   annotate: `<path d="M2.5 4.5h4M2.5 8h4M2.5 11.5h4"/><text x="8" y="12" font-size="8" fill="currentColor" stroke="none" font-family="sans-serif">R1</text>`,
   syncPins: `<rect x="5.5" y="2.5" width="8" height="11" rx="0.5"/><path d="M1.5 6h4M1.5 10h4"/><path d="M3 4.5 1.5 6 3 7.5"/>`,
+  erc: `<path d="M8 2 14.5 13.5h-13z"/><path d="M8 6.5v3.5M8 11.6v.4"/>`,
 };
 
 export interface EditActions {
@@ -111,6 +112,7 @@ export interface EditActions {
   duplicate(): void;
   annotate(): void;
   syncPins(): void;
+  erc(): void;
 }
 
 /**
@@ -133,6 +135,7 @@ export class EditBar {
       ["duplicate", "Duplicate", "Ctrl+D"],
       ["annotate", "Annotate Schematic", ""],
       ["syncPins", "Sync Sheet Pins", ""],
+      ["erc", "Electrical Rules Checker", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

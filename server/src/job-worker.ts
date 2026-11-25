@@ -5,7 +5,7 @@
 // that seq.
 
 import { parentPort, workerData } from "node:worker_threads";
-import type { DrcMarker, DrcResult } from "../../app/src/collab/protocol.ts";
+import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 
 interface DrcReport {
@@ -67,6 +67,18 @@ function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem
   }
 }
 
+/** eeschema's ERC (core-harness/src/sch_erc.h) on the schematic as the snapshot has it. */
+function erc(c: KiCadCore, job: { files: Record<string, Uint8Array>; root: string; seq: number }): ErcResult {
+  const h = c.schLoad(job.files, job.root);
+  try {
+    const r = JSON.parse(c.schErcRun(h)) as Omit<ErcResult, "seq"> & { ok: boolean; error?: string };
+    if (!r.ok) throw new Error(r.error ?? "ERC failed");
+    return { seq: job.seq, errors: r.errors, warnings: r.warnings, excluded: r.excluded, violations: r.violations, ms: r.ms };
+  } finally {
+    c.schFree(h);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -77,7 +89,18 @@ function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | nul
   }
 }
 
-type JobMessage = { id: number; kind: string; pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number; target: string; force: boolean };
+type JobMessage = {
+  id: number;
+  kind: string;
+  pcb: Uint8Array;
+  pro: Uint8Array | null;
+  stem: string;
+  seq: number;
+  target: string;
+  force: boolean;
+  files: Record<string, Uint8Array>;
+  root: string;
+};
 
 parentPort!.on("message", async (msg: JobMessage) => {
   try {
@@ -85,6 +108,7 @@ parentPort!.on("message", async (msg: JobMessage) => {
     if (msg.kind === "warm") return;
     if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
     if (msg.kind === "fill") return parentPort!.postMessage({ id: msg.id, ok: true, result: fill(c, msg) });
+    if (msg.kind === "erc") return parentPort!.postMessage({ id: msg.id, ok: true, result: erc(c, msg) });
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);

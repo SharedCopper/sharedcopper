@@ -30,6 +30,7 @@ import type {
   CapturedOp,
   ClientMessage,
   DrcResult,
+  ErcResult,
   Peer,
   PresenceState,
   ServerMessage,
@@ -140,6 +141,9 @@ export class CollabSession {
   drc: DrcResult | null = null;
   job: JobState | null = null;
   fillJob: (JobState & { fill?: { seq: number; zones: number; changed: number; ms: number } }) | null = null;
+  /** A schematic: the last ERC job's report (the server's), and the job in progress. */
+  erc: ErcResult | null = null;
+  ercJob: JobState | null = null;
   /** Everything measured, for the status bar and the tests. */
   readonly latencies: LatencySample[] = [];
   readonly log: string[] = [];
@@ -465,7 +469,7 @@ export class CollabSession {
   }
 
   /** Start a job on the server; false (and nothing sent) while not connected. */
-  private startJob(kind: "drc" | "fill") {
+  private startJob(kind: "drc" | "fill" | "erc") {
     if (!this.connected) {
       this.note(`${kind} not started: not connected`);
       return false;
@@ -481,6 +485,11 @@ export class CollabSession {
   /** Fill every zone as a job on the server; the fills arrive as an op group from the server. */
   fillOnServer() {
     return this.startJob("fill");
+  }
+
+  /** A schematic's ERC as a job on the server, on the document at its current seq. */
+  runErcOnServer() {
+    return this.startJob("erc");
   }
 
   /** The board as the server holds it now (KiCad's formatter), with its seq. */
@@ -538,6 +547,7 @@ export class CollabSession {
         this.serverGid = msg.gid;
         this.revision = msg.revision;
         this.drc = msg.lastDrc ?? null;
+        this.erc = msg.lastErc ?? null;
         this.setPeers(msg);
         this.live();
         this.welcomeResolve?.(msg);
@@ -559,6 +569,12 @@ export class CollabSession {
         this.changed();
         return;
       case "job":
+        if (msg.kind === "erc") {
+          this.ercJob = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error };
+          if (msg.status === "done" && msg.erc) this.erc = msg.erc;
+          this.changed();
+          return;
+        }
         if (msg.kind === "fill") {
           this.fillJob = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error, fill: msg.fill };
           this.changed();
@@ -647,8 +663,10 @@ export class CollabSession {
     this.serverSeq = msg.seq;
     this.serverGid = msg.gid;
     this.drc = msg.lastDrc ?? this.drc;
+    this.erc = msg.lastErc ?? this.erc;
     // A job still running reports to this connection too; one that finished meanwhile is in the welcome
     if (this.job?.status === "running") this.job = null;
+    if (this.ercJob?.status === "running") this.ercJob = null;
     if (this.fillJob?.status === "running") this.fillJob = null;
     this.setPeers(msg);
     this.live();

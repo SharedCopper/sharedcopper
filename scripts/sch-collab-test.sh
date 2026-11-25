@@ -28,6 +28,7 @@ for r in "${renderers[@]}"; do
     --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --symlib "$SYMLIB" --app "$ROOT/app/dist" \
     --demos "$DEMOS" --out "$BUILD/sch-collab-test/$r" --renderer "$r" || status=1
   log "KiCad 10.0.8 round trip of the edited schematic ($r)"
-  bash "$ROOT/scripts/compare/sch-v10-check.sh" "$BUILD/sch-collab-test/$r/kicad10" complex_hierarchy.kicad_sch "sch-collab-$r" || status=1
+  # (E-steps leave an ERC exclusion in the project: KiCad 10 must report it as excluded)
+  MIN_ERC_EXCLUDED=1 bash "$ROOT/scripts/compare/sch-v10-check.sh" "$BUILD/sch-collab-test/$r/kicad10" complex_hierarchy.kicad_sch "sch-collab-$r" || status=1
 done
 exit $status

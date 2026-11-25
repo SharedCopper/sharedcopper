@@ -45,6 +45,8 @@ export interface KiCadCore {
   schReplaceDuplicateKiids(sch: number): number;
   /** KiCad's Export for Older KiCad Version of the schematic now: report + {files}. */
   schExportOlder(sch: number, target: string, dryRun: boolean, force: boolean): string;
+  /** eeschema's ERC on the schematic now (core-harness/src/sch_erc.h): the report JSON. */
+  schErcRun(sch: number): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

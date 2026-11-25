@@ -18,6 +18,7 @@ import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
+import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
 import { SchematicFilterPanel } from "./filter-panel";
@@ -236,6 +237,14 @@ export async function openProject(opts: {
     },
     onMessage: opts.status,
   });
+  // eeschema's ERC: on this page's copy or as a server job; its markers on the sheets
+  const ercPanel = new ErcPanel(client, session, panelHost("sch-erc"), {
+    goTo: async (v) => {
+      if (v.sheet && pane.sheet(v.sheet) && pane.current?.path !== v.sheet) await pane.showSheet(v.sheet);
+      await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
+    },
+    onMessage: opts.status,
+  });
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -243,6 +252,7 @@ export async function openProject(opts: {
     duplicate: () => void tools.duplicate(),
     annotate: () => void annotatePanel.toggle(),
     syncPins: () => void sheetPins.toggle(),
+    erc: () => void ercPanel.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -261,6 +271,8 @@ export async function openProject(opts: {
     sheetsSeq = session.serverSeq;
     void client.request("kicadweb.sch.v1.Sheets", {}).then(({ sheets }) => pane.updateSheets(sheets));
     void sheetPins.refresh();
+    // (an exclusion someone changed: the markers' state follows the document's exclusion set)
+    void ercPanel.refresh();
   });
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
@@ -458,6 +470,8 @@ export async function openProject(opts: {
     /** eeschema's Annotate dialog and Sync Sheet Pins dialog, as the dock's panels. */
     annotatePanel,
     sheetPins,
+    /** eeschema's ERC panel. */
+    ercPanel,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */

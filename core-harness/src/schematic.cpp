@@ -271,6 +271,12 @@ std::map<wxString, std::set<std::string>> netPins( SCHEMATIC& aSch )
 } // namespace
 
 
+DS_PROXY_VIEW_ITEM* KICADWEB::SchDrawingSheetProxy( SCHEMATIC* aSch )
+{
+    return drawingSheetProxy( aSch );
+}
+
+
 /// eeschema's objects reach their KIFACE through this (they are compiled with Kiface=KifaceSch).
 KIFACE_BASE& KifaceSch()
 {

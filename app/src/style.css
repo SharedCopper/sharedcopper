@@ -2280,7 +2280,12 @@ dialog::backdrop {
   border-left: 1px solid var(--border);
 }
 
-/* eeschema's Annotate and Sync Sheet Pins dialogs as panels in the dock */
+/* eeschema's Annotate and Sync Sheet Pins dialogs as panels in the dock (never wider than the dock) */
+.sch-panel {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
 .sch-panel .panel-head {
   display: flex;
   align-items: center;
@@ -2350,6 +2355,93 @@ dialog::backdrop {
 
 .sheet-files .chips {
   flex-wrap: wrap;
+}
+
+/* eeschema's ERC panel */
+.erc-status.stale {
+  color: var(--warn, #8a5a00);
+}
+
+.erc-list {
+  display: grid;
+  gap: 4px;
+}
+
+.erc-group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.erc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.erc-go {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 1px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.erc-go:hover {
+  background: var(--hover);
+}
+
+.erc-go:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.erc-error .erc-title {
+  color: var(--danger, #b3261e);
+}
+
+.erc-warning .erc-title {
+  color: var(--warn, #8a5a00);
+}
+
+.erc-excluded .erc-title {
+  color: var(--muted);
+}
+
+.erc-desc,
+.erc-where,
+.erc-comment {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.erc-comment {
+  padding: 0 6px;
+  font-style: italic;
+}
+
+.erc-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+.erc-comment-input {
+  flex: 1 1 10em;
+  min-width: 0;
 }
 
 .props-title {

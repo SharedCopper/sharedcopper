@@ -94,6 +94,13 @@ export class SchematicModel implements DocModel {
     return utf8.encode(this.core.schCollabSave(h));
   }
 
+  /** What a job loads for the document now: the project's files with the save's in place. */
+  jobFiles(h: number) {
+    const files: Record<string, Uint8Array> = { ...this.projectFiles };
+    for (const [path, text] of Object.entries(decodeSheets(this.save(h)))) files[path] = utf8.encode(text);
+    return { files, root: this.root };
+  }
+
   apply(h: number, opsJson: string, capture: boolean) {
     return this.core.schCollabApply(h, opsJson, capture);
   }

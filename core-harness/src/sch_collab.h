@@ -93,6 +93,10 @@ int SchReplaceDuplicateKiids( int aSch );
 /// (nm), at most @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
 
+/// Base64 as the op states use it.
+std::string SchBase64Encode( const std::string& aBytes );
+std::string SchBase64Decode( const std::string& aText );
+
 /// The sheet files under @a aSheet (its own and its sub-sheets', recursively) as KiCad saves them,
 /// {"<path in the project>": base64}: what a sheet's add carries when the files are new to the
 /// hierarchy, and what eeschema's clipboard remembers of a copied sheet (sch_clipboard.h).

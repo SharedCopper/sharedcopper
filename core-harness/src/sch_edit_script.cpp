@@ -8,6 +8,7 @@
 #include "sch_clipboard.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_erc.h"
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
@@ -597,6 +598,76 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
 
             result = json::parse( SchDrawSheetPlace( me, props.dump() ) );
             SchDrawTool( me, "" );
+        }
+        else if( what == "erc" || what == "ercShow" )
+        {
+            // ERC on this copy (eeschema's ERC_TESTER), or another copy's report shown here as a
+            // server job's is: the markers on the sheets; nothing for the server
+            stage = what;
+            json r = json::parse( what == "erc" ? SchErcRun( me ) : SchErcShow( me, SchErcReport( other ) ) );
+            json keys = json::array();
+
+            for( const json& v : r.value( "violations", json::array() ) )
+                keys.push_back( v["code"].get<std::string>() + ( v["excluded"].get<bool>() ? " (excluded)" : "" ) + " " + v["key"].get<std::string>() );
+
+            out["ok"] = r.value( "ok", false );
+            out["erc"] = { { "errors", r["errors"] }, { "warnings", r["warnings"] }, { "excluded", r["excluded"] } };
+            out["violations"] = keys;
+
+            if( what == "ercShow" )
+            {
+                // The markers shown here are the other copy's, as it reports them
+                // (each copy's marker has a KIID of its own: compared without the markers' protobuf)
+                json theirs = json::parse( SchErcReport( other ) );
+
+                for( json* rep : { &theirs, &r } )
+                {
+                    rep->erase( "ms" );
+
+                    for( json& v : ( *rep )["violations"] )
+                        v.erase( "marker" );
+                }
+
+                out["ok"] = r == theirs;
+
+                if( r != theirs )
+                {
+                    for( size_t i = 0; i < r["violations"].size() && i < theirs["violations"].size(); ++i )
+                    {
+                        if( r["violations"][i] != theirs["violations"][i] )
+                        {
+                            out["firstDifference"] = { r["violations"][i], theirs["violations"][i] };
+                            break;
+                        }
+                    }
+                }
+            }
+
+            out["converged"] = true;
+            ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
+        }
+        else if( what == "ercExclude" )
+        {
+            // Exclude (or include again) the violation at @a index of this copy's last ERC run
+            stage = "ercExclude";
+            json r = json::parse( SchErcReport( me ) );
+            json v = r["violations"].size() > (size_t) step.value( "index", 0 ) ? r["violations"][step.value( "index", 0 )] : json();
+
+            if( v.is_null() )
+            {
+                out["skipped"] = true;
+                out["ok"] = true;
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            out["violation"] = v["code"];
+            result = json::parse( SchErcExclude( me, json{ { "key", v["key"] },
+                                                           { "exclude", step.value( "exclude", true ) },
+                                                           { "comment", step.value( "comment", "" ) } }.dump() ) );
         }
         else if( what == "label" )
         {

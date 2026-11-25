@@ -101,6 +101,41 @@ export interface DrcResult {
   ms: number;
 }
 
+/** One violation of eeschema's ERC (core-harness/src/sch_erc.h). */
+export interface ErcViolation {
+  /** The exclusion's sort key: what excluding it names. */
+  key: string;
+  /** eeschema's settings key, e.g. "pin_not_connected". */
+  code: string;
+  title: string;
+  description: string;
+  severity: "error" | "warning";
+  excluded: boolean;
+  comment: string;
+  /** The sheet it is on (sheet path), its name and page. */
+  sheet: string;
+  sheetName: string;
+  page: string;
+  /** nm */
+  x: number;
+  y: number;
+  items: { kiid: string; description?: string; sheet?: string }[];
+  /** The marker's IPC-API protobuf (base64), to show it on another copy. */
+  marker: string;
+}
+
+/** ERC's report: run on a page's copy, or as a server job on the document at `seq`. */
+export interface ErcResult {
+  /** The document version it ran on. */
+  seq: number;
+  errors: number;
+  warnings: number;
+  excluded: number;
+  violations: ErcViolation[];
+  /** ERC time, ms. */
+  ms: number;
+}
+
 // ---- client -> server
 
 /**
@@ -119,7 +154,7 @@ export type ClientMessage =
   /** One local commit. baseSeq: the last server seq this client had applied when it made it. */
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
   | ({ t: "presence" } & PresenceState)
-  | { t: "job"; jid: string; kind: "drc" | "fill" }
+  | { t: "job"; jid: string; kind: "drc" | "fill" | "erc" }
   /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
   | { t: "save"; rid: string; seq?: number }
   | { t: "ping"; rid: string; sentAt: number };
@@ -155,6 +190,8 @@ export type ServerMessage =
       peers: Peer[];
       presence: Record<string, PresenceState>;
       lastDrc?: DrcResult;
+      /** A schematic: the last ERC job's report. */
+      lastErc?: ErcResult;
     }
   | {
       t: "ops";
@@ -176,11 +213,13 @@ export type ServerMessage =
   | {
       t: "job";
       jid: string;
-      kind: "drc" | "fill";
+      kind: "drc" | "fill" | "erc";
       status: "running" | "done" | "error";
       by: string;
       seq: number;
       result?: DrcResult;
+      /** An ERC job's report. */
+      erc?: ErcResult;
       /** A fill job: the seq it filled, zones filled, how many changed, fill time on the worker. */
       fill?: { seq: number; zones: number; changed: number; ms: number };
       error?: string;

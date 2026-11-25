@@ -50,6 +50,12 @@
 //   H1  S draws a hierarchical sheet with a new file (Bob's sheet tree lists it); H2 a sheet linked to
 //       a file the project has, after eeschema's question; H3 Sync Sheet Pins adds a pin for a new
 //       hierarchical label; H4 a deleted sheet takes its file along, undo brings both back
+// Then ERC (increment 6):
+//   E1  Run ERC on a page: the violations by severity, markers on the sheets; E2 a violation goes to
+//       its marker on its sheet; E3 excluding one (with a comment) is one edit, in the project file;
+//       E4 Run on Server: a job at the document's seq, its markers on both pages; E5 an edit marks the
+//       result stale; E6 undo and redo of the exclusion; E7 at phone width. The KiCad 10.0 download
+//       keeps the exclusion (KiCad 10.0.8 reports the violation as excluded)
 //
 //   node sch-collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8774]
@@ -282,7 +288,7 @@ try {
     const srv = await serverSheets();
     const [a, b] = await Promise.all([pageSheets(alice), pageSheets(bob)]);
     const zipped = Object.fromEntries(
-      Object.entries(z).filter(([n]) => n.endsWith(".kicad_sch")).map(([n, d]) => [n.replace(/^complex_hierarchy\//, ""), Buffer.from(d).toString("utf8")]),
+      Object.entries(z).filter(([n]) => /\.kicad_(sch|pro)$/.test(n)).map(([n, d]) => [n.replace(/^complex_hierarchy\//, ""), Buffer.from(d).toString("utf8")]),
     );
     await writeFile(join(out, "final-sheets.json"), JSON.stringify(srv, null, 1));
     step({ name: "C9 zip download = server = every page", ok: res.ok && same(zipped, srv.files) && same(a, srv.files) && same(b, srv.files), seq: srv.seq });
@@ -1032,8 +1038,8 @@ try {
       const ops = await lastOps();
       step({
         name: "K2 Ctrl+X cuts a wire; Ctrl+V pastes it elsewhere",
-        ok: gone && cutText.includes("(wire") && r.converged && r.seq === seq0 + 2 && ops.some((o) => o.kind === "add" && o.type === "SCH_LINE"),
-        gone, ops, log: await sessionLog(), ...r,
+        ok: gone && /\((wire|bus)\b/.test(cutText) && r.converged && r.seq === seq0 + 2 && ops.some((o) => o.kind === "add" && o.type === "SCH_LINE"),
+        gone, ops, cutText: cutText.slice(0, 120), log: await sessionLog(), ...r,
       });
     }
 
@@ -1100,7 +1106,13 @@ try {
       }
       const after = count(sheetAfter.files[rootFile], pastable);
       const mine = await page2.evaluate(() => window.kicadweb.project.save());
-      step({ name: "K5 the clipboard pastes into another project", ok: after === before + 1 && same(mine, sheetAfter.files), before, after, seq: sheetAfter.seq, log: await sessionLog(page2) });
+      // (a pasted wire can merge with one already there: the paste's own group is what counts)
+      const pasted = await page2.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      step({
+        name: "K5 the clipboard pastes into another project",
+        ok: sheetAfter.seq === sheet2.seq + 1 && pasted.some((o) => o === "add SCH_LINE" || o === "add SCH_SYMBOL") && same(mine, sheetAfter.files),
+        before, after, pasted, seq: sheetAfter.seq, log: await sessionLog(page2),
+      });
       await page2.close();
     }
 
@@ -1249,6 +1261,116 @@ try {
         goneFile, removeFiles, ...r,
       });
     }
+
+    // ---- E1..E6 eeschema's ERC (increment 6): the panel, markers, exclusions, the server job
+    const ercReport = (p) => p.page.evaluate(() => window.kicadweb.project.ercPanel.report);
+    const exclusionsOf = (p) => p.page.evaluate(() => window.kicadweb.project.stateOf("erc-exclusions").then((r) => r.state));
+    let excludedKey = "";
+
+    // E1 Run ERC on Alice's page: the violations by severity, their markers on the sheets
+    {
+      await alice.page.click('#sch-draw [data-action="erc"]');
+      await alice.page.waitForSelector("#sch-erc:not([hidden])", { timeout: 5000 });
+      const seq0 = await seqNow();
+      await alice.page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" }).click();
+      await alice.page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null, null, { timeout: 60000 });
+      const r = await ercReport(alice);
+      const rows = await alice.page.evaluate(() => document.querySelectorAll("#sch-erc .erc-row").length);
+      const status = await alice.page.evaluate(() => document.querySelector("#sch-erc .erc-status").textContent);
+      const counted = r.errors + r.warnings + r.excluded;
+      step({
+        name: "E1 Run ERC lists the violations by severity; their markers are on the sheets",
+        ok: r.ok && counted > 0 && counted === r.violations.length && rows === r.violations.length && (await seqNow()) === seq0 && /error/.test(status),
+        errors: r.errors, warnings: r.warnings, excluded: r.excluded, rows, status,
+      });
+    }
+
+    // E2 a violation on another sheet: the page shows its sheet, centred on the marker
+    {
+      const r = await ercReport(alice);
+      const here = await alice.page.evaluate(() => window.kicadweb.project.current().path);
+      const v = r.violations.find((x) => x.sheet && x.sheet !== here) ?? r.violations[0];
+      await alice.page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"] .erc-go`).click();
+      await alice.page.waitForTimeout(500);
+      const now = await alice.page.evaluate(() => window.kicadweb.project.current().path);
+      const vp = await alice.page.evaluate(() => window.kicadweb.project.pane.viewport());
+      const centred = !!vp && Math.abs(vp.cx - v.x) < 254000 && Math.abs(vp.cy - v.y) < 254000;
+      step({ name: "E2 a violation goes to its marker, on its sheet", ok: now === v.sheet && centred, sheet: v.sheet, now, centred });
+    }
+
+    // E3 exclude a violation with a comment: one edit; Bob's page and the server have the exclusion
+    {
+      const r = await ercReport(alice);
+      const v = r.violations.find((x) => !x.excluded);
+      excludedKey = v.key;
+      const seq0 = await seqNow();
+      const row = alice.page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"]`);
+      await row.locator("button", { hasText: "Exclude…" }).click();
+      await alice.page.fill("#sch-erc .erc-comment-input", "E3 reviewed");
+      await row.locator("button.primary-btn", { hasText: "Exclude" }).click();
+      const c = await settleEdit();
+      const after = await ercReport(alice);
+      const mine = after.violations.find((x) => x.key === v.key);
+      const pro = Object.entries((await serverSheets()).files).find(([p]) => p.endsWith(".kicad_pro"))?.[1] ?? "";
+      const [ea, eb] = await Promise.all([exclusionsOf(alice), exclusionsOf(bob)]);
+      step({
+        name: "E3 excluding a violation (with a comment) is one edit everyone has; the project file keeps it",
+        ok: c.converged && c.seq === seq0 + 1 && mine?.excluded === true && mine?.comment === "E3 reviewed" && after.excluded === r.excluded + 1 &&
+          /"erc_exclusions":\s*\[\s*\{/.test(pro) && pro.includes("E3 reviewed") && ea === eb && !!ea,
+        excluded: after.excluded, before: r.excluded, comment: mine?.comment, seq0,
+        proExclusions: (/"erc_exclusions":[^\]]{0,300}/.exec(pro) ?? [""])[0], same: ea === eb, ...c,
+      });
+    }
+
+    // E4 Run on Server: a job on the document at its seq; every page gets the report and its markers
+    {
+      const seq0 = await seqNow();
+      await alice.page.locator("#sch-erc button", { hasText: "Run on Server" }).click();
+      await alice.page.waitForFunction((s) => window.kicadweb.project.session.erc?.seq === s && window.kicadweb.project.ercPanel.source?.where === "server", seq0, { timeout: 120000 });
+      await bob.page.waitForFunction((s) => window.kicadweb.project.session.erc?.seq === s, seq0, { timeout: 30000 });
+      const srv = await alice.page.evaluate(() => window.kicadweb.project.session.erc);
+      const shownA = await ercReport(alice);
+      // Bob's page shows them once his panel is open (the report is there already)
+      await bob.page.evaluate(() => window.kicadweb.project.ercPanel.show());
+      await bob.page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null, null, { timeout: 30000 });
+      const shownB = await ercReport(bob);
+      const keys = (r) => r.violations.map((v) => `${v.key}|${v.excluded}`).join("\n");
+      const serverExcluded = srv.violations.find((v) => v.key === excludedKey)?.excluded;
+      step({
+        name: "E4 Run on Server: the report at the document's seq; both pages show its markers",
+        ok: srv.seq === seq0 && serverExcluded === true && keys(shownA) === keys({ violations: srv.violations }) && keys(shownB) === keys(shownA),
+        seq: srv.seq, violations: srv.violations.length, serverExcluded, serverCounts: [srv.errors, srv.warnings, srv.excluded],
+        sameKeyOnServer: srv.violations.filter((v) => v.key === excludedKey).map((v) => `${v.code} ${v.excluded}`),
+        pageExcluded: shownA.violations.filter((v) => v.excluded).map((v) => v.code),
+      });
+    }
+
+    // E5 the document moves on: the result is marked stale
+    {
+      const t = (await items(alice, shared)).find((i) => i.class === "SCH_LABEL") ?? (await items(alice, shared))[0];
+      await alice.page.evaluate(([k]) => window.kicadweb.project.move([k], 2540000, 0), [t.kiid]);
+      await settleEdit();
+      await alice.page.waitForTimeout(300);
+      const status = await alice.page.evaluate(() => document.querySelector("#sch-erc .erc-status").textContent);
+      step({ name: "E5 an edit after the run marks the result stale", ok: /outdated/.test(status), status });
+    }
+
+    // E6 Ctrl+Z on the exclusion (after E5's move: two undo steps), then Ctrl+Y: the exclusion
+    // comes back (and stays, for the KiCad 10 round trip)
+    {
+      await alice.page.keyboard.press("Control+z");
+      await settleEdit();
+      await alice.page.keyboard.press("Control+z");
+      let c = await settleEdit();
+      const gone = !(await ercReport(alice)).violations.find((v) => v.key === excludedKey)?.excluded;
+      const bobGone = !(await bob.page.evaluate(() => window.kicadweb.project.ercPanel.refresh().then(() => window.kicadweb.project.ercPanel.report)))
+        .violations.find((v) => v.key === excludedKey)?.excluded;
+      await alice.page.keyboard.press("Control+y");
+      c = await settleEdit();
+      const back = (await ercReport(alice)).violations.find((v) => v.key === excludedKey)?.excluded === true;
+      step({ name: "E6 undo removes the exclusion everywhere; redo brings it back", ok: gone && bobGone && back && c.converged, gone, bobGone, back, ...c });
+      await alice.page.click("#sch-erc .panel-head button");
+    }
   }
 
   // T9 phone width
@@ -1383,6 +1505,37 @@ try {
         log: await page.evaluate(() => window.kicadweb.project.session.log.slice(-8)), ...r,
       });
     }
+    // E7 phone: the ERC panel from the edit actions, Run ERC, a tap on a violation shows its marker
+    {
+      const button = page.locator('#sch-draw [data-action="erc"]');
+      await button.scrollIntoViewIfNeeded();
+      await button.tap();
+      await page.waitForSelector("#sch-erc:not([hidden])", { timeout: 5000 });
+      const run = page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" });
+      await run.scrollIntoViewIfNeeded();
+      await run.tap();
+      await page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null && window.kicadweb.project.ercPanel.source?.where === "page", null, { timeout: 60000 });
+      const r = await page.evaluate(() => window.kicadweb.project.ercPanel.report);
+      const v = r.violations.find((x) => !x.excluded) ?? r.violations[0];
+      const row = page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"] .erc-go`);
+      await row.scrollIntoViewIfNeeded();
+      await row.tap();
+      await page.waitForTimeout(600);
+      const now = await page.evaluate(() => window.kicadweb.project.current().path);
+      const panel = await page.locator("#sch-erc").boundingBox();
+      const overflow5 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      await page.screenshot({ path: join(out, `${renderer}-phone-erc.png`) });
+      step({
+        name: "E7 phone width: the ERC panel, Run ERC, a tap goes to the violation's sheet",
+        ok: r.violations.length > 0 && now === v.sheet && !!panel && panel.x >= 0 && panel.x + panel.width <= 391 && !overflow5,
+        violations: r.violations.length, sheet: v.sheet, now, panel, overflow: overflow5,
+        dock: await page.evaluate(() => {
+          const d = document.getElementById("right-dock");
+          const wide = [...document.querySelectorAll("#sch-erc *")].filter((e) => e.scrollWidth > d.clientWidth).slice(0, 3).map((e) => `${e.tagName}.${e.className} ${e.scrollWidth}`);
+          return { client: d.clientWidth, scroll: d.scrollWidth, left: d.scrollLeft, wide };
+        }),
+      });
+    }
     await ctx.close();
   }
 
@@ -1403,7 +1556,7 @@ try {
     step({
       name: "C10 download for KiCad 10.0",
       // (every sheet file of the document, the ones sheets added: H1's)
-      ok: res.ok && /KiCad 10\.0/.test(format) && versions.length === Object.keys((await serverSheets()).files).length && versions.length >= 3 &&
+      ok: res.ok && /KiCad 10\.0/.test(format) && versions.length === Object.keys((await serverSheets()).files).filter((f) => f.endsWith(".kicad_sch")).length && versions.length >= 3 &&
         versions.every(([, v]) => v === want),
       format,
       versions,

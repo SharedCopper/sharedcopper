@@ -66,6 +66,7 @@ add_library( core_harness_sch STATIC
     src/sch_collab.cpp
     src/sch_drawing.cpp
     src/sch_edit_script.cpp
+    src/sch_erc.cpp
     src/sch_hierarchy.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp

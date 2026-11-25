@@ -37,6 +37,7 @@ import type {
   RequestType,
   ResponseOf,
   SchAnnotateOptions,
+  SchErcReport,
   SchHit,
   SchSheetPinLists,
   SheetInfo,
@@ -220,6 +221,11 @@ interface KiCadCore {
   schClearAnnotation(sch: number, json: string): string;
   schSheetPins(sch: number, path: string): string;
   schSheetPinsSync(sch: number, json: string): string;
+  schErcRun(sch: number): string;
+  schErcReport(sch: number): string;
+  schErcShow(sch: number, json: string): string;
+  schErcClear(sch: number): void;
+  schErcExclude(sch: number, json: string): string;
 }
 
 /** Symbol libraries already written into the virtual FS (/symlib/<lib>.kicad_symdir, KiCad 10's form). */
@@ -704,6 +710,23 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.sch.v1.Sheets"() {
     return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
+  },
+  "kicadweb.scherc.v1.Run"() {
+    return schEdit((c, s) => c.schErcRun(s));
+  },
+  "kicadweb.scherc.v1.Report"() {
+    return JSON.parse(need().schErcReport(needSch())) as SchErcReport;
+  },
+  "kicadweb.scherc.v1.Show"({ report }) {
+    return schEdit((c, s) => c.schErcShow(s, JSON.stringify(report)));
+  },
+  "kicadweb.scherc.v1.Clear"() {
+    need().schErcClear(needSch());
+    if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
+    return {};
+  },
+  "kicadweb.scherc.v1.Exclude"(request) {
+    return schEdit((c, s) => c.schErcExclude(s, JSON.stringify(request)));
   },
 
   "kicadweb.collab.v1.Fingerprint"({ kiid }) {

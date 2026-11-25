@@ -137,6 +137,7 @@
 #include "sch_clipboard.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_erc.h"
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
@@ -665,6 +666,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schClearAnnotation", &KICADWEB::SchClearAnnotation );
     emscripten::function( "schSheetPins", &KICADWEB::SchSheetPins );
     emscripten::function( "schSheetPinsSync", &KICADWEB::SchSheetPinsSync );
+    emscripten::function( "schErcRun", &KICADWEB::SchErcRun );
+    emscripten::function( "schErcReport", &KICADWEB::SchErcReport );
+    emscripten::function( "schErcShow", &KICADWEB::SchErcShow );
+    emscripten::function( "schErcClear", &KICADWEB::SchErcClear );
+    emscripten::function( "schErcExclude", &KICADWEB::SchErcExclude );
 
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
