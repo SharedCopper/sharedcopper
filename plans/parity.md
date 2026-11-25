@@ -821,8 +821,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
   remote question is open until the user picks):
   - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
-    the primitive every later step calls. In progress (background agent of the main SharedCopper
-    thread).
+    the primitive every later step calls. — in progress, branch `worktree-agent-a5400aa7787045f3e`
+    (2026-11-25; background agent of the main SharedCopper thread).
   - B3b. SharedCopper as a git remote, Overleaf's git-bridge model: `git clone/pull/push` over smart
     HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
     only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
