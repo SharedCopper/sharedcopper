@@ -194,8 +194,10 @@ export class CollabSession {
     setInterval(() => this.heartbeat(), PING_EVERY_MS);
     // Back from sleep, a hidden tab or a network change: check (or reconnect) now, not at the next tick
     const wake = () => (this.ws ? this.probe() : this.reconnectNow());
-    window.addEventListener("online", wake);
-    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && wake());
+    // Pages only: the session also runs under Node (scripts/exchange/, node-core.ts), which has neither
+    if (typeof window !== "undefined") window.addEventListener("online", wake);
+    if (typeof document !== "undefined")
+      document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && wake());
     this.open();
     return p;
   }
