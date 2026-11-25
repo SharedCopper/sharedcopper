@@ -40,6 +40,16 @@
 //       click places it annotated; S2 P offers power symbols only; S3 Place All Units places LM358's
 //       units one click each; S7 at phone width; S4 the Properties panel sets a symbol's value, Do not Populate, its
 //       footprint field and a new field; S5 a label's text and a global label's shape; S6 Ctrl+Z undoes
+// Then the clipboard, annotation and sheets (increment 5):
+//   K1  Ctrl+C on a symbol, Ctrl+V on another sheet: KiCad's clipboard text on the system clipboard,
+//       the copy follows the pointer, a click drops it; K2 Ctrl+X cuts a wire, Ctrl+V pastes it;
+//       K3 Ctrl+D duplicates; K4 Esc drops a paste in progress; K5 the clipboard pastes into another
+//       project; K6 at phone width, Duplicate from the edit actions
+//   N1  the Annotate panel (reset, by Y): references renumbered, eeschema's messages, one undo step;
+//       N2 Clear Annotation of the current sheet, then Annotate again
+//   H1  S draws a hierarchical sheet with a new file (Bob's sheet tree lists it); H2 a sheet linked to
+//       a file the project has, after eeschema's question; H3 Sync Sheet Pins adds a pin for a new
+//       hierarchical label; H4 a deleted sheet takes its file along, undo brings both back
 //
 //   node sch-collab.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8774]
@@ -282,7 +292,7 @@ try {
   await bob.page.evaluate(() => window.kicadweb.project.setMode("sch"));
   await alice.page.waitForTimeout(500);
   const rootFile = "complex_hierarchy.kicad_sch";
-  const sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.sheets());
+  let sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.sheets());
   await alice.page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
   // The whole sheet (the C steps' hooks zoom in on what they edit)
   await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
@@ -510,6 +520,8 @@ try {
     };
     const drawState = () => alice.page.evaluate(() => window.kicadweb.project.drawing.state);
     const lastOps = () => alice.page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
+    /** The session's last notes (for a failing step's record). */
+    const sessionLog = (p = alice.page) => p.evaluate(() => window.kicadweb.project.session.log.slice(-8));
     const seqNow = async () => (await serverSheets()).seq;
     const fileNow = async () => (await serverSheets()).files[shared];
     const count = (text, re) => (text.match(re) ?? []).length;
@@ -944,6 +956,299 @@ try {
       const r = await settleEdit();
       step({ name: "S6 Ctrl+Z undoes a Properties edit in one step", ok: r.converged && !(await fileNow()).includes('(label "S5_NET"'), ...r });
     }
+
+    // ---- K1..K6 eeschema's clipboard (Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D), N1..N2 Annotate,
+    // H1..H4 hierarchical sheets and Sync Sheet Pins (increment 5)
+    const rootFile = "complex_hierarchy.kicad_sch";
+    const rootPath = () => sheetsOf.find((s) => s.file === rootFile).path;
+    const sharedPath = () => sheetsOf.find((s) => s.file === shared).path;
+    const show = async (path) => {
+      await alice.page.evaluate((p) => window.kicadweb.project.showSheet(p), path);
+      await alice.page.waitForTimeout(300);
+    };
+    const moving = () => alice.page.evaluate(() => !!window.kicadweb.project.tools.moving);
+    const serverFile = async (f) => (await serverSheets()).files[f] ?? "";
+    /** Free paper on the root sheet (right of its drawing), on the grid. */
+    const rootFree = async (dy = 0) => {
+      const all = await items(alice, rootFile);
+      const right = Math.max(...all.map((i) => i.bbox[0] + i.bbox[2]));
+      const top = Math.min(...all.map((i) => i.bbox[1]));
+      return { x: snapG(right + 10 * G), y: snapG(top + 10 * G + dy) };
+    };
+    const zoomTo = async (p) => {
+      await alice.page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [p.x, p.y]);
+      await alice.page.waitForTimeout(300);
+    };
+    await alice.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+
+    // K1 Ctrl+C on a symbol of the shared sheet, Ctrl+V on the root: the copy follows the pointer, a click drops it
+    let copiedText = "";
+    {
+      await show(sharedPath());
+      const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[1];
+      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("Control+c");
+      await alice.page.waitForTimeout(500);
+      copiedText = await alice.page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
+      await alice.page.keyboard.press("Escape");
+      await show(rootPath());
+      const p = await rootFree();
+      await zoomTo(p);
+      const seq0 = await seqNow();
+      const before = count(await serverFile(rootFile), /\(symbol\s*\(lib_id/g);
+      await hover(p.x, p.y);
+      await alice.page.keyboard.press("Control+v");
+      await alice.page.waitForTimeout(600);
+      const following = await moving();
+      await hover(p.x + 4 * G, p.y + 2 * G);
+      await clickAt(p.x + 4 * G, p.y + 2 * G);
+      const r = await settleEdit();
+      const after = count(await serverFile(rootFile), /\(symbol\s*\(lib_id/g);
+      const ops = await lastOps();
+      step({
+        name: "K1 Ctrl+C on a symbol, Ctrl+V on another sheet: the copy follows the pointer, a click drops it",
+        ok: copiedText.includes("(symbol") && following && r.converged && r.seq === seq0 + 1 && after === before + 1 && ops.some((o) => o.kind === "add" && o.type === "SCH_SYMBOL"),
+        clipboard: copiedText.slice(0, 80), following, before, after, ops, ...r,
+      });
+    }
+
+    // K2 Ctrl+X on a wire (gone), Ctrl+V elsewhere on the same sheet (back as a new wire)
+    {
+      await show(sharedPath());
+      const wire = (await items(alice, shared)).filter((i) => i.class === "SCH_LINE")[2];
+      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), wire.kiid);
+      await hover(at.x, at.y);
+      const seq0 = await seqNow();
+      await alice.page.keyboard.press("Control+x");
+      let r = await settleEdit();
+      const gone = (await stateOf(bob, wire.kiid)).state === null;
+      const cutText = await alice.page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
+      await hover(at.x, at.y + 4 * G);
+      await alice.page.keyboard.press("Control+v");
+      await alice.page.waitForTimeout(600);
+      await clickAt(at.x, at.y + 4 * G);
+      r = await settleEdit();
+      const ops = await lastOps();
+      step({
+        name: "K2 Ctrl+X cuts a wire; Ctrl+V pastes it elsewhere",
+        ok: gone && cutText.includes("(wire") && r.converged && r.seq === seq0 + 2 && ops.some((o) => o.kind === "add" && o.type === "SCH_LINE"),
+        gone, ops, log: await sessionLog(), ...r,
+      });
+    }
+
+    // K3 Ctrl+D duplicates the item under the pointer; it follows the pointer; K4 Esc drops a paste
+    {
+      const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[2];
+      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+      await alice.page.keyboard.press("Escape");
+      await hover(at.x, at.y);
+      const seq0 = await seqNow();
+      const before = count(await serverFile(shared), /\(symbol\s*\(lib_id/g);
+      await alice.page.keyboard.press("Control+d");
+      await alice.page.waitForTimeout(600);
+      const following = await moving();
+      await hover(at.x + 6 * G, at.y);
+      await clickAt(at.x + 6 * G, at.y);
+      let r = await settleEdit();
+      const after = count(await serverFile(shared), /\(symbol\s*\(lib_id/g);
+      step({ name: "K3 Ctrl+D duplicates the symbol under the pointer; a click drops it", ok: following && r.converged && r.seq === seq0 + 1 && after === before + 1, following, before, after, log: await sessionLog(), ...r });
+
+      const seq1 = await seqNow();
+      await hover(at.x, at.y + 4 * G);
+      await alice.page.keyboard.press("Control+v");
+      await alice.page.waitForTimeout(600);
+      const started = await moving();
+      await alice.page.keyboard.press("Escape");
+      await alice.page.waitForTimeout(800);
+      r = await converge([alice, bob], "K4");
+      step({ name: "K4 Esc drops a paste in progress: nothing changes", ok: started && !(await moving()) && r.converged && r.seq === seq1, started, ...r });
+    }
+
+    // K5 paste into another project (the same clipboard, another project's page)
+    {
+      const files2 = await walk(join(demos, "complex_hierarchy"));
+      const zip2 = zipSync(Object.fromEntries(Object.entries(files2).map(([p, d]) => [`complex_hierarchy/${p}`, d])));
+      const form2 = new FormData();
+      form2.append("zip", new Blob([zip2]), "complex_hierarchy.zip");
+      form2.append("by", "Alice");
+      const meta2 = await (await fetch(`${base}/api/projects`, { method: "POST", body: form2 })).json();
+      const page2 = await alice.ctx.newPage();
+      page2.on("pageerror", (e) => logs.push(`Alice/2 pageerror: ${e.message}`));
+      await page2.goto(`${base}/p/${meta2.id}?name=Alice&renderer=${renderer}`);
+      await page2.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
+      await page2.evaluate(() => window.kicadweb.project.setMode("sch"));
+      await page2.waitForTimeout(500);
+      const sheet2 = await (await fetch(`${base}/api/projects/${meta2.id}/schematic`)).json();
+      // (the clipboard holds K2's cut wire now)
+      const pastable = /\(symbol\s*\(lib_id|\(wire\b/g;
+      const before = count(sheet2.files[rootFile], pastable);
+      const all = await page2.evaluate((f) => window.kicadweb.project.items(f), rootFile);
+      const x = snapG(Math.max(...all.map((i) => i.bbox[0] + i.bbox[2])) + 10 * G), y = snapG(Math.min(...all.map((i) => i.bbox[1])) + 10 * G);
+      await page2.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [x, y]);
+      await page2.waitForTimeout(300);
+      const q = await page2.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+      await page2.mouse.move(q.x, q.y, { steps: 2 });
+      await page2.waitForTimeout(100);
+      await page2.keyboard.press("Control+v");
+      await page2.waitForTimeout(800);
+      await page2.mouse.click(q.x, q.y);
+      let sheetAfter = sheet2;
+      for (const t0 = Date.now(); sheetAfter.seq === sheet2.seq && Date.now() - t0 < 15000; ) {
+        await new Promise((res) => setTimeout(res, 150));
+        sheetAfter = await (await fetch(`${base}/api/projects/${meta2.id}/schematic`)).json();
+      }
+      const after = count(sheetAfter.files[rootFile], pastable);
+      const mine = await page2.evaluate(() => window.kicadweb.project.save());
+      step({ name: "K5 the clipboard pastes into another project", ok: after === before + 1 && same(mine, sheetAfter.files), before, after, seq: sheetAfter.seq, log: await sessionLog(page2) });
+      await page2.close();
+    }
+
+    // N1 Annotate Schematic: Reset Existing, Sort by Y; the messages; one undo step
+    {
+      await alice.page.click('#sch-draw [data-action="annotate"]');
+      await alice.page.waitForSelector("#sch-annotate:not([hidden])", { timeout: 5000 });
+      await alice.page.click('#sch-annotate [role=radio][data-value="reset"]');
+      await alice.page.click('#sch-annotate [role=radio][data-value="y"]');
+      const refsBefore = (await serverFile(shared)).match(/\(reference "[A-Z]+\d+"/g) ?? [];
+      const seq0 = await seqNow();
+      await alice.page.click("#sch-annotate button.primary-btn");
+      const r = await settleEdit();
+      const messages = await alice.page.evaluate(() => window.kicadweb.project.annotatePanel.lastMessages);
+      const listed = await alice.page.evaluate(() => document.querySelectorAll("#sch-annotate .panel-messages li").length);
+      const refsAfter = (await serverFile(shared)).match(/\(reference "[A-Z]+\d+"/g) ?? [];
+      const changed = JSON.stringify(refsBefore) !== JSON.stringify(refsAfter);
+      await alice.page.keyboard.press("Control+z");
+      const u = await settleEdit();
+      const back = JSON.stringify((await serverFile(shared)).match(/\(reference "[A-Z]+\d+"/g) ?? []) === JSON.stringify(refsBefore);
+      step({
+        name: "N1 Annotate (reset, by Y) renumbers, lists eeschema's messages, and undoes in one step",
+        ok: r.converged && r.seq === seq0 + 1 && changed && messages.length > 0 && listed === messages.length && u.converged && back,
+        messages: messages.slice(0, 4), listed, changed, back, ...r,
+      });
+    }
+
+    // N2 Clear Annotation (the current sheet), then Annotate keeping the rest
+    {
+      await show(sharedPath());
+      await alice.page.click('#sch-annotate [role=radio][data-value="sheet"]');
+      await alice.page.click('#sch-annotate [role=radio][data-value="keep"]');
+      await alice.page.locator("#sch-annotate button", { hasText: "Clear Annotation" }).click();
+      let r = await settleEdit();
+      const cleared = /\(reference "[A-Z]+\?"/.test(await serverFile(shared));
+      await alice.page.click("#sch-annotate button.primary-btn");
+      r = await settleEdit();
+      const renumbered = !/\(reference "[A-Z]+\?"/.test(await serverFile(shared));
+      step({ name: "N2 Clear Annotation empties the sheet's references; Annotate fills them again", ok: cleared && renumbered && r.converged, cleared, renumbered, ...r });
+      await alice.page.click("#sch-annotate .panel-head button");
+    }
+
+    // H1 S draws a hierarchical sheet: two clicks, the sheet dialog, a new file
+    let h1Kiid = "";
+    {
+      await show(rootPath());
+      const p = await rootFree(40 * G);
+      await zoomTo({ x: p.x + 10 * G, y: p.y + 6 * G });
+      const seq0 = await seqNow();
+      await hover(p.x, p.y);
+      await alice.page.keyboard.press("s");
+      await alice.page.waitForTimeout(300);
+      await hover(p.x + 20 * G, p.y + 12 * G);
+      await clickAt(p.x + 20 * G, p.y + 12 * G);
+      await alice.page.waitForSelector("#sch-sheet-dialog[open]", { timeout: 5000 });
+      await alice.page.fill("#sch-sheet-name", "H1 Sheet");
+      await alice.page.fill("#sch-sheet-file", "h1_sheet.kicad_sch");
+      await alice.page.keyboard.press("Enter");
+      const r = await settleEdit();
+      const srv = await serverSheets();
+      const ops = await lastOps();
+      h1Kiid = ops.find((o) => o.type === "SCH_SHEET")?.kiid ?? "";
+      await bob.page.waitForTimeout(500);
+      const bobTree = await bob.page.evaluate(() => window.kicadweb.project.sheets().map((s) => s.name));
+      step({
+        name: "H1 S draws a hierarchical sheet; the sheet dialog gives it a new file",
+        ok: r.converged && r.seq === seq0 + 1 && "h1_sheet.kicad_sch" in srv.files && /\(sheet\b[\s\S]*"H1 Sheet"/.test(srv.files[rootFile]) && bobTree.includes("H1 Sheet") && !!h1Kiid,
+        ops, bobTree, ...r,
+      });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // H2 a sheet linked to a file the project has: eeschema asks first (the Link button)
+    {
+      const p = await rootFree(60 * G);
+      await zoomTo({ x: p.x + 10 * G, y: p.y + 6 * G });
+      const seq0 = await seqNow();
+      const instancesBefore = count(await serverFile(shared), /\(path "\//g);
+      await hover(p.x, p.y);
+      await alice.page.keyboard.press("s");
+      await alice.page.waitForTimeout(300);
+      await clickAt(p.x + 20 * G, p.y + 12 * G);
+      await alice.page.waitForSelector("#sch-sheet-dialog[open]", { timeout: 5000 });
+      await alice.page.fill("#sch-sheet-name", "H2 Linked");
+      await alice.page.fill("#sch-sheet-file", shared);
+      await alice.page.keyboard.press("Enter");
+      await alice.page.waitForTimeout(500);
+      const asked = await alice.page.evaluate(() => document.querySelector("#sch-sheet-dialog .dlg-error")?.textContent ?? "");
+      await alice.page.locator("#sch-sheet-dialog button", { hasText: "Link to This File" }).click();
+      const r = await settleEdit();
+      const instancesAfter = count(await serverFile(shared), /\(path "\//g);
+      step({
+        name: "H2 a sheet linked to a file the project has, after eeschema's question",
+        ok: /already exists/.test(asked) && r.converged && r.seq === seq0 + 1 && instancesAfter > instancesBefore,
+        asked, instancesBefore, instancesAfter, ...r,
+      });
+      await alice.page.keyboard.press("Escape");
+    }
+
+    // H3 a hierarchical label in the new sheet; Sync Sheet Pins adds its pin
+    {
+      sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.coreSheets());
+      const h1 = sheetsOf.find((s) => s.file === "h1_sheet.kicad_sch");
+      await show(h1.path);
+      const at = { x: snapG(h1.pageMils[0] * 25400 * 0.3), y: snapG(h1.pageMils[1] * 25400 * 0.3) };
+      await zoomTo(at);
+      await hover(at.x, at.y);
+      await alice.page.keyboard.press("h");
+      await label("H3_SIG", "input");
+      await clickAt(at.x, at.y);
+      let r = await settleEdit();
+      await alice.page.keyboard.press("Escape");
+      await show(rootPath());
+      await alice.page.click('#sch-draw [data-action="syncPins"]');
+      await alice.page.waitForSelector("#sch-sync:not([hidden])", { timeout: 5000 });
+      await alice.page.locator("#sch-sync [role=radio]", { hasText: "H1 Sheet" }).click();
+      await alice.page.waitForTimeout(300);
+      const unmatched = await alice.page.evaluate(() => window.kicadweb.project.sheetPins.current()?.labels.map((l) => l.name) ?? []);
+      await alice.page.locator("#sch-sync .sync-option", { hasText: "H3_SIG" }).click();
+      await alice.page.locator("#sch-sync button", { hasText: "Add Sheet Pin" }).click();
+      r = await settleEdit();
+      const matched = await alice.page.evaluate(() => window.kicadweb.project.sheetPins.current()?.matched.map((m) => m.name) ?? []);
+      const pinInRoot = /\(pin "H3_SIG" input/.test(await serverFile(rootFile));
+      step({
+        name: "H3 Sync Sheet Pins lists the new label and adds its sheet pin",
+        ok: unmatched.includes("H3_SIG") && matched.includes("H3_SIG") && pinInRoot && r.converged,
+        unmatched, matched, pinInRoot, ...r,
+      });
+      await alice.page.click("#sch-sync .panel-head button");
+    }
+
+    // H4 Bob deletes the new sheet (its file goes), then undoes: the sheet comes back with its file
+    {
+      const seq0 = await seqNow();
+      await bob.page.evaluate(() => window.kicadweb.project.setMode("sch"));
+      const del = await bob.page.evaluate((k) => window.kicadweb.project.remove([k]), h1Kiid);
+      let r = await settleEdit();
+      const goneFile = !("h1_sheet.kicad_sch" in (await serverSheets()).files);
+      const removeFiles = await bob.page.evaluate(() => Object.keys(window.kicadweb.project.session.lastOps.find((o) => o.type === "SCH_SHEET")?.files ?? {}));
+      await bob.page.evaluate(() => window.kicadweb.project.undo());
+      r = await settleEdit();
+      const back = await serverFile("h1_sheet.kicad_sch");
+      step({
+        name: "H4 deleting a sheet takes its file away; undo brings the sheet back with its contents",
+        ok: del.ok && goneFile && removeFiles.includes("h1_sheet.kicad_sch") && /\(hierarchical_label "H3_SIG"/.test(back) && r.converged && r.seq === seq0 + 2,
+        goneFile, removeFiles, ...r,
+      });
+    }
   }
 
   // T9 phone width
@@ -1047,6 +1352,37 @@ try {
         box, ops, overflow: overflow3, ...r,
       });
     }
+    // K6 phone: Duplicate from the edit actions, a tap drops the copy
+    {
+      const G = 1270000;
+      const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[0];
+      await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+      await page.waitForTimeout(400);
+      await page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [sym.x, sym.y]);
+      await page.waitForTimeout(400);
+      const seq0 = (await serverSheets()).seq;
+      const before = ((await serverSheets()).files[shared].match(/\(symbol\s*\(lib_id/g) ?? []).length;
+      const button = page.locator('#sch-draw [data-action="duplicate"]');
+      await button.scrollIntoViewIfNeeded();
+      const reachable = await button.boundingBox();
+      await button.tap();
+      await page.waitForTimeout(600);
+      const following = await page.evaluate(() => !!window.kicadweb.project.tools.moving);
+      const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [sym.x + 2 * G, sym.y + 2 * G]);
+      await page.touchscreen.tap(q.x, q.y);
+      for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
+      const r = await converge([alice, bob], "K6");
+      const after = ((await serverSheets()).files[shared].match(/\(symbol\s*\(lib_id/g) ?? []).length;
+      const overflow4 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      await page.screenshot({ path: join(out, `${renderer}-phone-duplicate.png`) });
+      step({
+        name: "K6 phone width: Duplicate from the edit actions, a tap drops the copy",
+        ok: !!reachable && reachable.x >= 0 && reachable.x + reachable.width <= 391 && following && r.converged && after === before + 1 && !overflow4,
+        reachable, following, before, after, overflow: overflow4,
+        log: await page.evaluate(() => window.kicadweb.project.session.log.slice(-8)), ...r,
+      });
+    }
     await ctx.close();
   }
 
@@ -1066,7 +1402,9 @@ try {
     const want = /\((\d+)\)/.exec(format)?.[1];
     step({
       name: "C10 download for KiCad 10.0",
-      ok: res.ok && /KiCad 10\.0/.test(format) && versions.length === 2 && versions.every(([, v]) => v === want),
+      // (every sheet file of the document, the ones sheets added: H1's)
+      ok: res.ok && /KiCad 10\.0/.test(format) && versions.length === Object.keys((await serverSheets()).files).length && versions.length >= 3 &&
+        versions.every(([, v]) => v === want),
       format,
       versions,
       error: body,

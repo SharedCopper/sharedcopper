@@ -2270,6 +2270,88 @@ dialog::backdrop {
   display: none;
 }
 
+/* eeschema's edit actions after the drawing tools (Cut, Copy, Paste, Duplicate, Annotate, Sync) */
+.edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+/* eeschema's Annotate and Sync Sheet Pins dialogs as panels in the dock */
+.sch-panel .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sch-panel h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.panel-group {
+  display: grid;
+  gap: 4px;
+}
+
+.panel-messages {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 10em;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.panel-messages .msg-error {
+  color: var(--danger, #b3261e);
+}
+
+.panel-messages .msg-warning {
+  color: var(--warn, #8a5a00);
+}
+
+.sync-list {
+  display: grid;
+  gap: 1px;
+}
+
+.sync-option {
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sync-option:hover {
+  background: var(--hover);
+}
+
+.sync-option[aria-selected="true"] {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent);
+}
+
+.sync-option:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.sync-option.matched {
+  cursor: default;
+  color: var(--muted);
+}
+
+.sync-actions {
+  flex-wrap: wrap;
+}
+
+.sheet-files .chips {
+  flex-wrap: wrap;
+}
+
 .props-title {
   font-weight: 600;
   overflow-wrap: anywhere;

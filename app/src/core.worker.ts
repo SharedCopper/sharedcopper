@@ -36,7 +36,9 @@ import type {
   Requests,
   RequestType,
   ResponseOf,
+  SchAnnotateOptions,
   SchHit,
+  SchSheetPinLists,
   SheetInfo,
   Surface,
   SymbolPlace,
@@ -208,6 +210,16 @@ interface KiCadCore {
   schLibSymbolPreview(libPath: string, lib: string, name: string, unit: number, bodyStyle: number): string;
   schItemProperties(sch: number, kiid: string): string;
   schEditSetField(sch: number, kiid: string, json: string): string;
+  schDrawSheetPlace(sch: number, json: string): string;
+  schClipboardCopy(sch: number, x: number, y: number): string;
+  schClipboardCut(sch: number, x: number, y: number): string;
+  schClipboardPaste(sch: number, text: string, x: number, y: number): string;
+  schClipboardDuplicate(sch: number, x: number, y: number): string;
+  schAnnotateDefaults(sch: number): string;
+  schAnnotate(sch: number, json: string): string;
+  schClearAnnotation(sch: number, json: string): string;
+  schSheetPins(sch: number, path: string): string;
+  schSheetPinsSync(sch: number, json: string): string;
 }
 
 /** Symbol libraries already written into the virtual FS (/symlib/<lib>.kicad_symdir, KiCad 10's form). */
@@ -659,6 +671,39 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schdraw.v1.Transform"({ rotate, ccwOrVertical }) {
     return schEdit((c, s) => c.schDrawTransform(s, rotate, ccwOrVertical));
+  },
+  "kicadweb.schdraw.v1.SheetPlace"(props) {
+    return schEdit((c, s) => c.schDrawSheetPlace(s, JSON.stringify(props)));
+  },
+  "kicadweb.schclip.v1.Copy"({ x, y }) {
+    return schEdit((c, s) => c.schClipboardCopy(s, x, y));
+  },
+  "kicadweb.schclip.v1.Cut"({ x, y }) {
+    return schEdit((c, s) => c.schClipboardCut(s, x, y));
+  },
+  "kicadweb.schclip.v1.Paste"({ text, x, y }) {
+    return schEdit((c, s) => c.schClipboardPaste(s, text, x, y));
+  },
+  "kicadweb.schclip.v1.Duplicate"({ x, y }) {
+    return schEdit((c, s) => c.schClipboardDuplicate(s, x, y));
+  },
+  "kicadweb.schannotate.v1.Defaults"() {
+    return JSON.parse(need().schAnnotateDefaults(needSch())) as SchAnnotateOptions;
+  },
+  "kicadweb.schannotate.v1.Annotate"(options) {
+    return schEdit((c, s) => c.schAnnotate(s, JSON.stringify(options)));
+  },
+  "kicadweb.schannotate.v1.Clear"(options) {
+    return schEdit((c, s) => c.schClearAnnotation(s, JSON.stringify(options)));
+  },
+  "kicadweb.schsheet.v1.Pins"({ path }) {
+    return { sheets: JSON.parse(need().schSheetPins(needSch(), path ?? "")) as SchSheetPinLists[] };
+  },
+  "kicadweb.schsheet.v1.Sync"(request) {
+    return schEdit((c, s) => c.schSheetPinsSync(s, JSON.stringify(request)));
+  },
+  "kicadweb.sch.v1.Sheets"() {
+    return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
   },
 
   "kicadweb.collab.v1.Fingerprint"({ kiid }) {

@@ -24,6 +24,7 @@ const ICONS: Record<string, string> = {
   lines: `<path d="M2 12 14 4" stroke-dasharray="2.2 1.8"/>`,
   symbol: `<path d="M4 3.5v9l8-4.5z"/><path d="M1.5 8H4M12 8h2.5"/>`,
   power: `<path d="M8 14V6M4.5 6h7"/><path d="M8 2.5 5.5 6M8 2.5 10.5 6"/>`,
+  sheet: `<rect x="2.5" y="3" width="11" height="10" rx="0.5"/><path d="M2.5 6.5h2M2.5 9.5h2"/>`,
 };
 
 const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
@@ -40,6 +41,7 @@ const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
   text: ["Click to add text", "Click to place (R rotates)"],
   symbol: ["Click to choose a symbol", "Click to place (R rotates, X and Y mirror)"],
   power: ["Click to choose a power symbol", "Click to place (R rotates, X and Y mirror)"],
+  sheet: ["Click to start a sheet", "Click to set its size"],
 };
 
 let tipIds = 0;
@@ -91,6 +93,63 @@ export function attachTooltip(button: HTMLElement, text: string, host: HTMLEleme
     }
   });
   return tip;
+}
+
+const EDIT_ICONS: Record<string, string> = {
+  cut: `<circle cx="4.5" cy="12" r="2"/><circle cx="11.5" cy="12" r="2"/><path d="M6 10.6 11.5 2.5M10 10.6 4.5 2.5"/>`,
+  copy: `<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-1h-8v8h1"/>`,
+  paste: `<rect x="3" y="3.5" width="10" height="11" rx="1"/><path d="M6 3.5V2h4v1.5"/><path d="M5.5 8h5M5.5 11h5"/>`,
+  duplicate: `<rect x="2.5" y="2.5" width="7" height="7" rx="1"/><rect x="6.5" y="6.5" width="7" height="7" rx="1"/>`,
+  annotate: `<path d="M2.5 4.5h4M2.5 8h4M2.5 11.5h4"/><text x="8" y="12" font-size="8" fill="currentColor" stroke="none" font-family="sans-serif">R1</text>`,
+  syncPins: `<rect x="5.5" y="2.5" width="8" height="11" rx="0.5"/><path d="M1.5 6h4M1.5 10h4"/><path d="M3 4.5 1.5 6 3 7.5"/>`,
+};
+
+export interface EditActions {
+  cut(): void;
+  copy(): void;
+  paste(): void;
+  duplicate(): void;
+  annotate(): void;
+  syncPins(): void;
+}
+
+/**
+ * eeschema's edit actions next to the drawing tools (its top toolbar's): Cut, Copy, Paste and
+ * Duplicate (with their keys), Annotate Schematic and Sync Sheet Pins. The phone's way to them.
+ */
+export class EditBar {
+  readonly el: HTMLDivElement;
+
+  constructor(bar: HTMLElement, tipHost: HTMLElement, actions: EditActions) {
+    this.el = document.createElement("div");
+    this.el.className = "edit-actions";
+    this.el.setAttribute("role", "group");
+    this.el.setAttribute("aria-label", "Edit");
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const items: [keyof EditActions, string, string][] = [
+      ["cut", "Cut", "Ctrl+X"],
+      ["copy", "Copy", "Ctrl+C"],
+      ["paste", "Paste", "Ctrl+V"],
+      ["duplicate", "Duplicate", "Ctrl+D"],
+      ["annotate", "Annotate Schematic", ""],
+      ["syncPins", "Sync Sheet Pins", ""],
+    ];
+    for (const [id, label, key] of items) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "icon-btn draw-btn";
+      b.dataset.action = id;
+      b.setAttribute("aria-label", label);
+      if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", mac ? "Meta" : "Control"));
+      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${EDIT_ICONS[id]}</svg>`;
+      // A paste from here starts where the pointer last was on the canvas and follows it from there
+      b.addEventListener("click", () => actions[id]());
+      const shown = mac ? key.replace("Ctrl+", "Cmd+") : key;
+      attachTooltip(b, shown ? `${label} (${shown})` : label, tipHost);
+      this.el.append(b);
+    }
+    bar.append(this.el);
+  }
 }
 
 export class DrawingBar {

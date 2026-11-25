@@ -149,7 +149,63 @@ export type SchDrawToolName =
   | "classLabel"
   | "text"
   | "symbol"
-  | "power";
+  | "power"
+  | "sheet";
+
+/** What eeschema's sheet dialog takes for a new hierarchical sheet (sch_drawing.h SchDrawSheetPlace). */
+export interface SchSheetProps {
+  name: string;
+  /** Its file: a new one, or one the hierarchy has (then `link`, eeschema's "Link to this file?"). */
+  file: string;
+  link?: boolean;
+  page?: string;
+}
+
+/** The sheet dialog as it opens: the new sheet's name, file and page, and the sheet files the hierarchy has. */
+export interface SchSheetDefaults {
+  name: string;
+  file: string;
+  page: string;
+  files: string[];
+}
+
+/** eeschema's Annotate dialog (core-harness/src/sch_hierarchy.h). */
+export interface SchAnnotateOptions {
+  scope: "all" | "sheet" | "selection";
+  recursive: boolean;
+  order: "x" | "y";
+  method: "incremental" | "sheet100" | "sheet1000";
+  startNumber: number;
+  /** Reset existing annotations (else keep them). */
+  reset: boolean;
+  /** With reset: regroup the units of multi-unit symbols. */
+  regroup: boolean;
+}
+
+export interface SchAnnotateMessage {
+  severity: "action" | "warning" | "error" | "info";
+  text: string;
+}
+
+/** One sheet as eeschema's Sync Sheet Pins dialog lists it. */
+export interface SchSheetPinLists {
+  /** The sheet's sheet path (KIID path) and KIID. */
+  path: string;
+  sheet: string;
+  name: string;
+  file: string;
+  matched: { name: string; shape: string; label: string; pin: string }[];
+  labels: { kiid: string; name: string; shape: string }[];
+  pins: { kiid: string; name: string; shape: string }[];
+}
+
+export interface SchSheetPinsRequest {
+  path: string;
+  action: "useLabel" | "usePin" | "removeLabel" | "removePin" | "addPins";
+  label?: string;
+  pin?: string;
+  labels?: string[];
+}
 
 export type SchLabelShape = "input" | "output" | "bidirectional" | "tristate" | "passive" | "dot" | "round" | "diamond" | "rectangle";
 
@@ -195,6 +251,9 @@ export interface SchDrawResult {
   /** The symbol in hand (symbol tools). */
   symbol?: { libId: string; reference: string; unit: number };
 }
+
+/** The sheet tool's second click: the sheet dialog to show (its `defaults`). */
+export type SchDrawSheetResult = Omit<SchDrawResult, "defaults"> & { defaults?: SchSheetDefaults };
 
 export interface SchSelectionChoice {
   x: number;
@@ -1003,6 +1062,29 @@ export interface Requests {
   "kicadweb.schdraw.v1.Posture": [Record<string, never>, SchDrawResult];
   "kicadweb.schdraw.v1.Cancel": [Record<string, never>, SchDrawResult];
   "kicadweb.schdraw.v1.Transform": [{ rotate: boolean; ccwOrVertical: boolean }, SchDrawResult];
+  /** The sheet tool: the sheet in hand placed with what the sheet dialog took (sch_drawing.h). */
+  "kicadweb.schdraw.v1.SheetPlace": [SchSheetProps, SchDrawResult];
+  /**
+   * eeschema's clipboard (core-harness/src/sch_clipboard.h): KiCad's clipboard text of the selection
+   * (or the item under the point); Cut deletes it too; Paste and Duplicate start a move of what they
+   * pasted (MoveTo / MoveEnd / MoveCancel).
+   */
+  "kicadweb.schclip.v1.Copy": [{ x: number; y: number }, SchSelectionResult & { text?: string; error?: string }];
+  "kicadweb.schclip.v1.Cut": [{ x: number; y: number }, EditResult & SchSelectionResult & { text?: string }];
+  "kicadweb.schclip.v1.Paste": [
+    { text: string; x: number; y: number },
+    SchSelectionResult & { items?: string[]; messages?: string[]; sheetsPasted?: boolean; error?: string },
+  ];
+  "kicadweb.schclip.v1.Duplicate": [{ x: number; y: number }, SchSelectionResult & { items?: string[]; error?: string }];
+  /** eeschema's Annotate Schematic (core-harness/src/sch_hierarchy.h). */
+  "kicadweb.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
+  "kicadweb.schannotate.v1.Annotate": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  "kicadweb.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  /** eeschema's Sync Sheet Pins: every sheet's lists (or one sheet's), and the dialog's actions. */
+  "kicadweb.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
+  "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];
+  /** The sheets of the hierarchy now (they change as sheets are added, pasted or removed). */
+  "kicadweb.sch.v1.Sheets": [Record<string, never>, { sheets: SheetInfo[] }];
   "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];

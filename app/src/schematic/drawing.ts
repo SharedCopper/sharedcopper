@@ -17,7 +17,16 @@ import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import { Segmented } from "../collab/controls";
 import { MoveQueue } from "../collab/route";
-import type { SchDrawResult, SchDrawToolName, SchLabelProps, SchLabelShape, SchSymbolPick } from "../protocol";
+import type {
+  SchDrawResult,
+  SchDrawSheetResult,
+  SchDrawToolName,
+  SchLabelProps,
+  SchLabelShape,
+  SchSheetDefaults,
+  SchSheetProps,
+  SchSymbolPick,
+} from "../protocol";
 
 type Point = { x: number; y: number };
 
@@ -43,6 +52,7 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
   { tool: "lines", label: "Lines", key: "I" },
   { tool: "symbol", label: "Symbol", key: "A" },
   { tool: "power", label: "Power Symbol", key: "P" },
+  { tool: "sheet", label: "Hierarchical Sheet", key: "S" },
 ];
 
 /** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
@@ -54,6 +64,8 @@ export class SchematicDrawing {
   pointer: Point = { x: 0, y: 0 };
   /** The label dialog (tests fill it in). */
   readonly dialog: LabelDialog;
+  /** The sheet dialog (tests fill it in). */
+  readonly sheetDialog: SheetDialog;
   /** eeschema's symbol chooser (power symbols only for P): the pick, or null (the page sets it). */
   chooseSymbol: ((power: boolean) => Promise<SchSymbolPick | null>) | null = null;
   /** The session holds back others' edits while a line chain or a label is in progress. */
@@ -68,6 +80,7 @@ export class SchematicDrawing {
     private readonly events: DrawingEvents = {},
   ) {
     this.dialog = new LabelDialog();
+    this.sheetDialog = new SheetDialog();
     this.motions = new MoveQueue(async (p) => {
       this.core.notify("kicadweb.schdraw.v1.Motion", { x: p.x, y: p.y, snap: this.snap });
     });
@@ -116,8 +129,12 @@ export class SchematicDrawing {
         if (!double) await this.begin(world, !shift);
         return;
       }
-      if (LABEL_TOOLS.includes(s.tool) && !s.placing) {
+      if ((LABEL_TOOLS.includes(s.tool) || s.tool === "sheet") && !s.placing) {
         if (!double) await this.begin(world, !shift);
+        return;
+      }
+      if (s.tool === "sheet") {
+        await this.placeSheet(world, !shift);
         return;
       }
       if (lines || s.placing) {
@@ -138,7 +155,7 @@ export class SchematicDrawing {
   /** The tool's hotkey where the pointer is: eeschema starts drawing there at once. */
   async startAt(tool: SchDrawToolName, at: Point, props?: SchLabelProps) {
     await this.setTool(tool);
-    if (tool === "wire" || tool === "bus" || tool === "lines" || LABEL_TOOLS.includes(tool))
+    if (tool === "wire" || tool === "bus" || tool === "lines" || tool === "sheet" || LABEL_TOOLS.includes(tool))
       await this.serial(() => this.begin(at, true, props));
   }
 
@@ -192,6 +209,34 @@ export class SchematicDrawing {
   }
 
   // ---- Internals
+
+  /**
+   * The sheet tool's second click: the sheet takes its size there, then eeschema's sheet dialog;
+   * what the dialog refuses keeps it open with the reason (a file the hierarchy has offers to link
+   * the sheet to it, as eeschema asks), Cancel drops the sheet.
+   */
+  private async placeSheet(world: Point, snap: boolean) {
+    const r = (await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap, double: false })) as SchDrawSheetResult;
+    this.publish(r as SchDrawResult);
+    if (!r.needProps || !r.defaults) return;
+    let error = "";
+    let props: SchSheetProps | null = null;
+    for (;;) {
+      props = await this.sheetDialog.ask(r.defaults, props, error);
+      if (!props) {
+        const c = await this.core.request("kicadweb.schdraw.v1.Cancel", {});
+        await this.release();
+        this.publish(c);
+        return;
+      }
+      const placed = await this.core.request("kicadweb.schdraw.v1.SheetPlace", props);
+      if (placed.ok) {
+        await this.after(placed);
+        return;
+      }
+      error = placed.error ?? "The sheet cannot be placed.";
+    }
+  }
 
   private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick) {
     // In the session's queue: others' edits wait from here until the chain or the label is done
@@ -384,6 +429,8 @@ export class LabelDialog {
     this.shapes = options ? new Segmented<SchLabelShape>("Shape", options, (defaults.shape as SchLabelShape) ?? options[0][0]) : null;
     this.shapeRow.replaceChildren(...(this.shapes ? [this.shapes.el] : []));
     this.shapeRow.hidden = !this.shapes;
+    // (Esc closes without a return value: not the last one's)
+    this.dialog.returnValue = "";
     this.dialog.showModal();
     (tool === "classLabel" ? this.netclass : this.text).focus();
     this.text.select();
@@ -401,6 +448,148 @@ export class LabelDialog {
         { once: true },
       ),
     );
+  }
+}
+
+/**
+ * eeschema's sheet dialog for a new hierarchical sheet, cut to what placing one needs: its name, its
+ * file (a new file, or one of the project's sheet files, picked from the list: another instance of
+ * that sheet) and its page number. A file the project already has is linked only after the inline
+ * "Link" confirmation eeschema asks for.
+ */
+export class SheetDialog {
+  readonly dialog: HTMLDialogElement;
+  readonly name: HTMLInputElement;
+  readonly file: HTMLInputElement;
+  readonly page: HTMLInputElement;
+  private readonly files: HTMLDivElement;
+  private readonly filesRow: HTMLDivElement;
+  private readonly error: HTMLDivElement;
+  private readonly link: HTMLButtonElement;
+  private linking = false;
+
+  constructor() {
+    const d = (this.dialog = document.createElement("dialog"));
+    d.id = "sch-sheet-dialog";
+    d.className = "place-dialog";
+    d.setAttribute("aria-labelledby", "sch-sheet-dialog-title");
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const head = document.createElement("div");
+    head.className = "dialog-head";
+    const title = document.createElement("h3");
+    title.id = "sch-sheet-dialog-title";
+    title.textContent = "Sheet Properties";
+    head.append(title);
+    const body = document.createElement("div");
+    body.className = "dlg-stack";
+    const name = labelledInput("sch-sheet-name");
+    name.label.textContent = "Sheet name";
+    this.name = name.input;
+    const file = labelledInput("sch-sheet-file");
+    file.label.textContent = "File name";
+    this.file = file.input;
+    this.file.addEventListener("input", () => this.clearError());
+    const page = labelledInput("sch-sheet-page");
+    page.label.textContent = "Page number";
+    this.page = page.input;
+    this.filesRow = document.createElement("div");
+    this.filesRow.className = "dlg-row sheet-files";
+    const filesLabel = document.createElement("span");
+    filesLabel.id = "sch-sheet-files-label";
+    filesLabel.className = "dlg-note";
+    filesLabel.textContent = "Or use a sheet file of this project:";
+    this.files = document.createElement("div");
+    this.files.className = "chips";
+    this.files.setAttribute("role", "group");
+    this.files.setAttribute("aria-labelledby", filesLabel.id);
+    this.filesRow.append(filesLabel, this.files);
+    body.append(name.row, file.row, this.filesRow, page.row);
+    this.error = document.createElement("div");
+    this.error.className = "dlg-error";
+    this.error.setAttribute("role", "alert");
+    const actions = document.createElement("div");
+    actions.className = "dlg-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => d.close("cancel"));
+    this.link = document.createElement("button");
+    this.link.type = "button";
+    this.link.textContent = "Link to This File";
+    this.link.hidden = true;
+    this.link.addEventListener("click", () => {
+      this.linking = true;
+      d.close("ok");
+    });
+    const ok = document.createElement("button");
+    ok.type = "submit";
+    ok.className = "primary-btn";
+    ok.textContent = "OK";
+    actions.append(cancel, this.link, ok);
+    form.append(head, body, this.error, actions);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!this.file.value.trim()) {
+        this.error.textContent = "A sheet must have a valid file name.";
+        this.file.focus();
+        return;
+      }
+      d.close("ok");
+    });
+    d.append(form);
+    d.addEventListener("keydown", (e) => e.stopPropagation());
+    document.body.append(d);
+  }
+
+  /**
+   * Show it for the new sheet (eeschema's defaults, or what was entered before with why it was
+   * refused); what was entered, or null (cancelled).
+   */
+  ask(defaults: SchSheetDefaults, before: SchSheetProps | null, error: string): Promise<SchSheetProps | null> {
+    this.name.value = before?.name ?? defaults.name;
+    this.file.value = before?.file ?? defaults.file;
+    this.page.value = before?.page ?? defaults.page;
+    this.error.textContent = error;
+    // eeschema: "'<file>' already exists. Link '<file>' to this file?"
+    this.link.hidden = !/already exists/.test(error);
+    this.linking = false;
+    this.files.replaceChildren(
+      ...defaults.files.map((f) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip";
+        b.textContent = f;
+        b.addEventListener("click", () => {
+          this.file.value = f;
+          this.clearError();
+          this.file.focus();
+        });
+        return b;
+      }),
+    );
+    this.filesRow.hidden = !defaults.files.length;
+    // (Esc closes without a return value: not the last one's)
+    this.dialog.returnValue = "";
+    this.dialog.showModal();
+    (error ? this.file : this.name).focus();
+    return new Promise((resolve) =>
+      this.dialog.addEventListener(
+        "close",
+        () => {
+          if (this.dialog.returnValue !== "ok") return resolve(null);
+          const out: SchSheetProps = { name: this.name.value, file: this.file.value.trim(), page: this.page.value.trim() };
+          if (this.linking) out.link = true;
+          resolve(out);
+        },
+        { once: true },
+      ),
+    );
+  }
+
+  private clearError() {
+    this.error.textContent = "";
+    this.link.hidden = true;
   }
 }
 

@@ -161,6 +161,26 @@ export class SchematicPane {
     return this.sheets.find((s) => s.path === path) ?? null;
   }
 
+  /**
+   * The hierarchy changed (a sheet added, pasted or removed, by anyone): the tree and the crumbs
+   * again; a sheet shown that went leaves for its parent, or the root.
+   */
+  async updateSheets(sheets: SheetInfo[]) {
+    const same = sheets.length === this.sheets.length && sheets.every((s, i) => JSON.stringify(s) === JSON.stringify(this.sheets[i]));
+    if (same) return;
+    this.sheets = sheets;
+    const now = this.current ? this.sheet(this.current.path) : null;
+    if (this.current && !now) {
+      const parent = this.current.parent && this.sheet(this.current.parent) ? this.current.parent : sheets[0]?.path;
+      this.current = null;
+      if (parent) await this.showSheet(parent, { remember: false });
+      return;
+    }
+    if (now) this.current = now;
+    this.renderTree();
+    this.renderCrumbs();
+  }
+
   /** The sheet's path from the root: the root first. */
   lineage(path: string) {
     const out: SheetInfo[] = [];

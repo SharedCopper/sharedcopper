@@ -17,7 +17,9 @@ import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
-import { DrawingBar } from "./drawing-bar";
+import { AnnotatePanel } from "./annotate-panel";
+import { DrawingBar, EditBar } from "./drawing-bar";
+import { SheetPinsPanel } from "./sheet-pins-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
@@ -214,6 +216,53 @@ export async function openProject(opts: {
     void inspector?.refresh();
   });
 
+  /** Do keys (and pastes) go to the schematic now? (set once the view switch exists) */
+  let schematicKeys = () => false;
+
+  // ---- eeschema's clipboard, annotation and sheet pins: the edit actions beside the drawing tools,
+  // the Annotate and Sync Sheet Pins panels in the dock
+  const panelHost = (id: string) => {
+    const s = document.createElement("section");
+    s.id = id;
+    s.className = "sch-props sch-panel";
+    $("sch-props").after(s);
+    return s;
+  };
+  const annotatePanel = new AnnotatePanel(client, session, panelHost("sch-annotate"), opts.status);
+  const sheetPins = new SheetPinsPanel(client, session, panelHost("sch-sync"), {
+    placeLabel: async (sheetPath, text, shape) => {
+      await pane.showSheet(sheetPath);
+      await tools.drawing.startAt("hierLabel", tools.pointer, { text, shape });
+    },
+    onMessage: opts.status,
+  });
+  new EditBar($("sch-draw"), $("sch-stage"), {
+    cut: () => void tools.copy(true),
+    copy: () => void tools.copy(false),
+    paste: () => void tools.paste(),
+    duplicate: () => void tools.duplicate(),
+    annotate: () => void annotatePanel.toggle(),
+    syncPins: () => void sheetPins.toggle(),
+  });
+  // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
+  document.addEventListener("paste", (e) => {
+    if (!schematicKeys()) return;
+    const t = e.target as HTMLElement | null;
+    if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
+    e.preventDefault();
+    void tools.paste(e.clipboardData?.getData("text/plain") ?? "");
+  });
+
+  // The sheets change as sheets are added, pasted or removed (anyone's edits): the tree, the crumbs
+  // and the sheet pins panel follow
+  let sheetsSeq = session.serverSeq;
+  session.onChange(() => {
+    if (session.serverSeq === sheetsSeq) return;
+    sheetsSeq = session.serverSeq;
+    void client.request("kicadweb.sch.v1.Sheets", {}).then(({ sheets }) => pane.updateSheets(sheets));
+    void sheetPins.refresh();
+  });
+
   // eeschema's selection filter (a click whose items it took flashes their boxes)
   const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
   await filterPanel.init();
@@ -260,6 +309,8 @@ export async function openProject(opts: {
     });
   }
   schStage.addEventListener("pointerdown", () => (active = "sch"));
+  /** Do keys (and pastes) go to the schematic now? */
+  schematicKeys = () => !(mode === "board" || (mode === "split" && active !== "sch"));
   $("stage").addEventListener("pointerdown", () => (active = "board"));
   matchMedia("(max-width: 900px)").addEventListener("change", () => setMode(saved.mode ?? mode, false));
 
@@ -267,9 +318,14 @@ export async function openProject(opts: {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (mode === "board" || (mode === "split" && active !== "sch")) return;
+      if (!schematicKeys()) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, textarea, select, [contenteditable], dialog, [role=tree], [role=radiogroup], .popup-menu"))) return;
+      // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
+        e.stopImmediatePropagation();
+        return;
+      }
       if (pane.key(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -399,6 +455,13 @@ export async function openProject(opts: {
     symbols,
     /** The Properties panel of the selected item. */
     inspector,
+    /** eeschema's Annotate dialog and Sync Sheet Pins dialog, as the dock's panels. */
+    annotatePanel,
+    sheetPins,
+    /** The sheets as the core lists them now. */
+    coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
+    /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */
+    showAndSelect,
     drawState: () => client.request("kicadweb.schdraw.v1.Configure", {}),
     filterPanel,
     /**

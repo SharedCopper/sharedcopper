@@ -51,6 +51,7 @@ const DRAW_KEYS: Record<string, SchDrawToolName> = {
   t: "text",
   a: "symbol",
   p: "power",
+  s: "sheet",
 };
 
 export class SchematicTools implements ToolHandler {
@@ -67,6 +68,9 @@ export class SchematicTools implements ToolHandler {
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
+  /** What this page copied last (KiCad's clipboard text), for a paste the browser does not let the page read. */
+  private copiedText: string | null = null;
+  private copied: Promise<string | null> = Promise.resolve(null);
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
   private longPress: ReturnType<typeof setTimeout> | null = null;
@@ -215,8 +219,16 @@ export class SchematicTools implements ToolHandler {
 
   // ---- Moves (eeschema's Move and Drag: SCH_MOVE_TOOL in the core)
 
-  /** Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at. */
-  beginMove(drag: boolean, at: Point, kind: "key" | "drag") {
+  /**
+   * Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at; or, with
+   * @a begin, the move a paste or duplicate starts (what it pasted follows the pointer).
+   */
+  beginMove(
+    drag: boolean,
+    at: Point,
+    kind: "key" | "drag",
+    begin?: () => Promise<SchSelectionResult & { error?: string; messages?: string[] }>,
+  ) {
     let resolveBegan!: (ok: boolean) => void;
     const began = new Promise<boolean>((r) => (resolveBegan = r));
     const moves = new MoveQueue(async (p) => {
@@ -226,14 +238,96 @@ export class SchematicTools implements ToolHandler {
     this.moving = { kind, moves, began, from: at };
     void this.session
       .beginDrag(async () => {
-        const r = await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
+        const r: SchSelectionResult & { error?: string; messages?: string[] } = begin
+          ? await begin()
+          : await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
         if (r.ok) this.publish(r);
+        for (const m of r.messages ?? []) this.events.onMessage?.(m);
+        if (!r.ok && begin && r.error) this.events.onMessage?.(r.error);
         return { ok: r.ok, error: r.error };
       })
       .then((r) => {
         resolveBegan(r.ok);
         if (!r.ok && this.moving?.began === began) this.moving = null;
       });
+    return began;
+  }
+
+  // ---- The clipboard (eeschema's Copy, Cut, Paste, Duplicate: core-harness/src/sch_clipboard.h)
+
+  /**
+   * Ctrl+C / Ctrl+X: KiCad's clipboard text of the selection (or the item under the pointer) onto
+   * the system clipboard, so it pastes into another sheet, another project or desktop KiCad. Written
+   * while the key's user activation lasts (a ClipboardItem whose text arrives later), with a copy
+   * kept here for a paste the browser does not let the page read.
+   */
+  copy(cut = false) {
+    const at = this.pointer;
+    const text = (async () => {
+      if (!cut) {
+        const r = await this.core.request("kicadweb.schclip.v1.Copy", { x: at.x, y: at.y });
+        if (!r.ok) this.events.onMessage?.(r.error ?? "Nothing to copy");
+        return r.ok ? (r.text ?? null) : null;
+      }
+      let text: string | null = null;
+      await this.edit(async () => {
+        const r = await this.core.request("kicadweb.schclip.v1.Cut", { x: at.x, y: at.y });
+        text = r.text ?? null;
+        return r;
+      });
+      return text;
+    })();
+    this.copied = text.then((t) => t ?? this.copiedText).then((t) => (this.copiedText = t));
+    const blob = text.then((t) => {
+      if (t === null) throw new Error("nothing copied");
+      return new Blob([t], { type: "text/plain" });
+    });
+    blob.catch(() => undefined);
+    const fallback = () =>
+      void text
+        .then((t) => (t === null ? undefined : navigator.clipboard?.writeText(t)))
+        .catch(() => this.events.onMessage?.("Copied to this page only: the browser did not allow the clipboard"));
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(fallback);
+        return text;
+      }
+    } catch {
+      // (an older ClipboardItem without promises)
+    }
+    fallback();
+    return text;
+  }
+
+  /** Ctrl+V: paste @a text (the clipboard's) where the pointer is; it follows the pointer to a click. */
+  async paste(text?: string) {
+    let content = text;
+    if (content === undefined) {
+      try {
+        content = (await navigator.clipboard?.readText()) ?? "";
+      } catch {
+        content = "";
+      }
+      if (!content) content = (await this.copied) ?? "";
+    }
+    if (!content) {
+      this.events.onMessage?.("Nothing to paste");
+      return;
+    }
+    await this.startPasteMove((at) => this.core.request("kicadweb.schclip.v1.Paste", { text: content!, x: at.x, y: at.y }));
+  }
+
+  /** Ctrl+D: eeschema's Duplicate of the selection (or the item under the pointer), following the pointer. */
+  async duplicate() {
+    await this.startPasteMove((at) => this.core.request("kicadweb.schclip.v1.Duplicate", { x: at.x, y: at.y }));
+  }
+
+  private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>) {
+    if (this.moving) return;
+    // eeschema's paste leaves the drawing tool it was in
+    if (this.drawing.active) await this.drawing.setTool("");
+    const at = this.pointer;
+    return this.beginMove(false, at, "key", () => begin(at));
   }
 
   /** Drop the moving items where they are. */
@@ -303,6 +397,12 @@ export class SchematicTools implements ToolHandler {
     }
     if (ctrl && k === "z" && !e.shiftKey) {
       void this.session.undo();
+      return true;
+    }
+    // eeschema's Copy, Cut and Duplicate (Paste comes as the browser's paste event: pasteEvent())
+    if (ctrl && !e.shiftKey && !this.moving && (k === "c" || k === "x" || k === "d")) {
+      if (k === "d") void this.duplicate();
+      else void this.copy(k === "x");
       return true;
     }
     if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) {
