@@ -42,25 +42,37 @@ await copyFile(board, join(docDir, `${stem}.kicad_pcb`));
 await copyFile(board.replace(/\.kicad_pcb$/, ".kicad_pro"), join(docDir, `${stem}.kicad_pro`)).catch(() => {});
 
 const t0 = Date.now();
-const server = spawn(
-  process.execPath,
-  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
-    "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
-  { stdio: ["ignore", "pipe", "pipe"] },
-);
 const serverLog = [];
-server.stdout.on("data", (d) => serverLog.push(String(d)));
-server.stderr.on("data", (d) => serverLog.push(String(d)));
-await new Promise((resolve, reject) => {
-  const check = setInterval(() => {
-    if (serverLog.join("").includes("listening on")) {
-      clearInterval(check);
-      resolve();
-    }
-  }, 50);
-  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
-  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
-});
+/** Start the server; @a resume replays the journal (a restart), @a revision is what it reports as its build. */
+async function startServer({ resume = false, revision = "test-rev-1" } = {}) {
+  const proc = spawn(
+    process.execPath,
+    [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
+      "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`, ...(resume ? ["--resume"] : [])],
+    { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: revision } },
+  );
+  const from = serverLog.length;
+  proc.stdout.on("data", (d) => serverLog.push(String(d)));
+  proc.stderr.on("data", (d) => serverLog.push(String(d)));
+  await new Promise((resolve, reject) => {
+    const check = setInterval(() => {
+      if (serverLog.slice(from).join("").includes("listening on")) {
+        clearInterval(check);
+        resolve();
+      }
+    }, 50);
+    proc.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.slice(from).join("")}`)));
+    setTimeout(() => reject(new Error(`server did not start: ${serverLog.slice(from).join("")}`)), 60000);
+  });
+  return proc;
+}
+/** Stop the server as a deploy does (SIGTERM) and wait for it to exit. */
+const stopServer = (proc) =>
+  new Promise((resolve) => {
+    proc.once("exit", resolve);
+    proc.kill("SIGTERM");
+  });
+let server = await startServer();
 const base = `http://127.0.0.1:${port}`;
 
 const result = { board: stem, renderer, steps: [], conflicts: [], latency: {}, serverStartMs: Date.now() - t0 };
@@ -68,9 +80,19 @@ const result = { board: stem, renderer, steps: [], conflicts: [], latency: {}, s
 const browser = await chromium.launch({ headless: true, args: [...(renderer === "webgpu" ? WEBGPU_FLAGS : []), ...LOG_FLAGS] });
 result.browser = `chromium ${browser.version()}`;
 
-async function openClient(name) {
+/** @a proxied: the client's WebSockets go through Playwright, so a test can blackhole one (sockets[i].dead). */
+async function openClient(name, { proxied = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
+  const sockets = [];
+  if (proxied)
+    await page.routeWebSocket(/\/collab$/, (ws) => {
+      const server = ws.connectToServer();
+      const link = { dead: false };
+      sockets.push(link);
+      ws.onMessage((m) => !link.dead && server.send(m));
+      server.onMessage((m) => !link.dead && ws.send(m));
+    });
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
@@ -80,8 +102,9 @@ async function openClient(name) {
   const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
   if (drawnWith?.renderer !== renderer)
     throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
-  return { name, page, logs, openMs: Date.now() - t, renderer: drawnWith };
+  return { name, page, logs, sockets, openMs: Date.now() - t, renderer: drawnWith };
 }
+let C = null; // Carol: joins for the reconnect tests
 
 const A = await openClient("Alice");
 const B = await openClient("Bob");
@@ -396,6 +419,107 @@ try {
     step({ name: `server rebuilds the board at seq ${demo.seq}`, ok: hash === demo.server, hash, expected: demo.server });
   }
 
+  // ---- reconnects: a window left open must never need a manual refresh (plans/collab-reconnect.md)
+  {
+    C = await openClient("Carol", { proxied: true });
+    const all = [A, B, C];
+    /** Poll fn in c's page until truthy; survives the page reloading meanwhile. */
+    const until = async (c, fn, timeout, arg) => {
+      const t = Date.now();
+      for (;;) {
+        try {
+          if (await c.page.evaluate(fn, arg)) return Date.now() - t;
+        } catch {} // the page is reloading
+        if (Date.now() - t > timeout) throw new Error(`timed out in ${c.name} waiting for ${String(fn).slice(0, 120)}`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+    const connected = (c, timeout = 30000) => until(c, () => window.kicadweb?.collab?.session.connected, timeout);
+    const convergedAll = async (label) => {
+      for (const c of all) await connected(c);
+      for (const c of all) await ev(c, () => window.kicadweb.collab.session.settled());
+      const s = await ev(B, () => window.kicadweb.collab.serverHash());
+      for (const c of all) await c.page.waitForFunction((q) => window.kicadweb.collab.session.serverSeq >= q, s.seq, { timeout: 20000 });
+      for (const c of all) await ev(c, () => window.kicadweb.collab.session.settled());
+      const hashes = await Promise.all(all.map((c) => ev(c, () => window.kicadweb.collab.boardHash())));
+      const now = await ev(B, () => window.kicadweb.collab.serverHash());
+      return { label, ok: hashes.every((h) => h === now.hash), seq: now.seq, hashes: hashes.map((h) => h.slice(0, 16)), server: now.hash.slice(0, 16) };
+    };
+    const move = (c, k, dx, dy) => ev(c, ([k, dx, dy]) => window.kicadweb.collab.moveBy([k], dx, dy), [k, dx, dy]);
+    const setValue = (c, k, v) => ev(c, ([k, v]) => window.kicadweb.collab.setProps(k, { Value: v }), [k, v]);
+    const log = (c) => ev(c, () => window.kicadweb.collab.session.log.slice(-6));
+
+    // R1: Alice goes offline; both edit meanwhile (one footprint by both, different properties)
+    {
+      const [p1, p2, p3] = await Promise.all([F1, F2, F3].map((k) => info(B, k)));
+      await ev(A, () => window.kicadweb.collab.session.setOffline(true));
+      await move(A, F1, 1000000, 0);
+      await setValue(A, F2, "OFFLINE-A");
+      await move(B, F2, 0, 1000000);
+      await move(B, F3, 1000000, 1000000);
+      await ev(B, () => window.kicadweb.collab.session.settled());
+      const waiting = await ev(A, () => window.kicadweb.collab.session.pendingCount);
+      const t = Date.now();
+      await ev(A, () => window.kicadweb.collab.session.setOffline(false));
+      await connected(A);
+      const resumeMs = Date.now() - t;
+      const c = await convergedAll("offline edits on both sides");
+      const [q1, q2, q3] = await Promise.all([info(C, F1), info(C, F2), info(A, F3)]);
+      step({ name: "offline edits on both sides merge after a reconnect", ...c, resumeMs, waiting, aliceLog: await log(A),
+        ok: c.ok && waiting === 2 && q1.x === p1.x + 1000000 && q2.value === "OFFLINE-A" && q2.y === p2.y + 1000000 && q3.x === p3.x + 1000000 });
+    }
+
+    // R2: Carol's connection dies silently (no close: a proxy or NAT drops it); her heartbeat notices
+    {
+      const p6 = await info(B, F6);
+      const t = Date.now();
+      C.sockets.at(-1).dead = true;
+      await move(C, F6, 0, -1000000); // sent into the void
+      await setValue(B, F6, "WHILE-CAROL-AWAY");
+      await until(C, () => window.kicadweb.collab.session.log.some((l) => l.includes("no reply to ping")), 45000);
+      const detectMs = Date.now() - t;
+      await connected(C);
+      const c = await convergedAll("silent drop");
+      const q6 = await info(A, F6);
+      step({ name: "a silently dead connection is found and resumed", ...c, detectMs, healedMs: Date.now() - t, carolLog: await log(C),
+        ok: c.ok && q6.y === p6.y - 1000000 && q6.value === "WHILE-CAROL-AWAY" });
+    }
+
+    // R3: the server restarts (same build); Alice edits while it is down
+    {
+      for (const c of all) await ev(c, () => (window.__samePage = true));
+      const p4 = await info(B, F4);
+      await stopServer(server);
+      for (const c of all) await until(c, () => !window.kicadweb.collab.session.connected, 10000);
+      await move(A, F4, 1000000, 0);
+      const t = Date.now();
+      server = await startServer({ resume: true });
+      for (const c of all) await connected(c, 60000);
+      const backMs = Date.now() - t;
+      const c = await convergedAll("server restart");
+      const q4 = await info(B, F4);
+      const kept = await Promise.all(all.map((c) => ev(c, () => window.__samePage === true)));
+      step({ name: "a server restart: everyone resumes, no reload, offline edit kept", ...c, backMs, kept,
+        ok: c.ok && kept.every(Boolean) && q4.x === p4.x + 1000000 });
+    }
+
+    // R4: a deploy (the server's build changes); Bob edits while it is down. Pages reload by
+    // themselves once Bob's edit is on the server.
+    {
+      await stopServer(server);
+      for (const c of all) await until(c, () => !window.kicadweb.collab.session.connected, 10000);
+      await setValue(B, F4, "BEFORE-UPDATE");
+      const t = Date.now();
+      server = await startServer({ resume: true, revision: "test-rev-2" });
+      for (const c of all) await until(c, () => window.__samePage === undefined && window.kicadweb?.collab?.session.connected, 120000);
+      const reloadedMs = Date.now() - t;
+      const c = await convergedAll("deploy");
+      const q4 = await info(A, F4);
+      step({ name: "a deploy: pages reload by themselves, the edit made meanwhile kept", ...c, reloadedMs,
+        ok: c.ok && q4.value === "BEFORE-UPDATE" });
+    }
+  }
+
   // ---- the final board as the server saves it, for the kicad-cli check
   const res = await fetch(`${base}/api/doc/demo/save`);
   await writeFile(join(out, "final.kicad_pcb"), Buffer.from(await res.arrayBuffer()));
@@ -405,17 +529,17 @@ try {
 } catch (e) {
   result.error = String(e.stack || e);
   console.error(result.error);
-  for (const c of [A, B]) await shot(c, "error").catch(() => {});
+  for (const c of [A, B, C].filter(Boolean)) await shot(c, "error").catch(() => {});
 }
 
-for (const c of [A, B]) {
+for (const c of [A, B, C].filter(Boolean)) {
   result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
   // Still drawing with the renderer asked for: a WebGPU failure mid-run falls back to Cairo
   result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.kicadweb.rendererInfo()).catch(() => null);
 }
 result.serverLog = serverLog.join("").split("\n").slice(-20);
-const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
+const kept = [A, B, C].filter(Boolean).every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
 if (!kept && !result.error) result.error = `a client stopped drawing with ${renderer}`;
 result.ok = !result.error && result.steps.every((s) => s.ok !== false) && result.conflicts.every((c) => c.ok);
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));

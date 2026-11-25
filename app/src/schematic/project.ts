@@ -92,10 +92,13 @@ export async function openProject(opts: {
     kind: "schematic",
   });
   const welcome = await session.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
+  if (!welcome.board) throw new Error("the server's first welcome has no schematic");
+  const sheetsB64 = welcome.board;
+  session.reloadWhenNeeded(opts.status);
   // Loaded inside the session's queue: the edits that follow the welcome apply after it
   const opened = await session.exclusive(async () => {
     const enc = new TextEncoder();
-    const sheets = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(welcome.board), (c) => c.charCodeAt(0)))) as Record<string, string>;
+    const sheets = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(sheetsB64), (c) => c.charCodeAt(0)))) as Record<string, string>;
     for (const [path, text] of Object.entries(sheets)) files[path] = enc.encode(text).buffer as ArrayBuffer;
     return client.request("kicadweb.sch.v1.Open", { files, root: project.root }, Object.values(files));
   });

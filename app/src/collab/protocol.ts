@@ -95,8 +95,19 @@ export interface DrcResult {
 
 // ---- client -> server
 
+/**
+ * A reconnecting client's position: the last seq it applied (and that group's gid, null at seq 0,
+ * so a server with a different history is noticed), and the gids of its groups not yet
+ * acknowledged (sent before the connection dropped, or made while it was down).
+ */
+export interface ResumeFrom {
+  seq: number;
+  gid: string | null;
+  pending: string[];
+}
+
 export type ClientMessage =
-  | { t: "hello"; doc: string; clientId: string; name: string; color: string }
+  | { t: "hello"; doc: string; clientId: string; name: string; color: string; resume?: ResumeFrom }
   /** One local commit. baseSeq: the last server seq this client had applied when it made it. */
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number }
   | ({ t: "presence" } & PresenceState)
@@ -114,9 +125,22 @@ export type ServerMessage =
       /** What the document is: a board, or a project's schematic (doc "sch:<project>"). */
       kind?: "board" | "schematic";
       seq: number;
-      /** The document as the server holds it at `seq` (KiCad's formatter), base64: the .kicad_pcb, or
-       *  a schematic's sheet files as JSON {"<path>": text}. */
-      board: string;
+      /** The gid of the group sequenced at `seq` (null at seq 0). */
+      gid: string | null;
+      /** The server's build (source commit), if known: a change means the page is out of date. */
+      revision: string | null;
+      /**
+       * The document as the server holds it at `seq` (KiCad's formatter), base64: the .kicad_pcb, or
+       * a schematic's sheet files as JSON {"<path>": text}. Absent when the hello's resume point was
+       * found: then `resume` brings the client up to `seq` instead.
+       */
+      board?: string;
+      resume?: {
+        /** Which of the client's pending gids the server had already sequenced. */
+        accepted: string[];
+        /** Every item changed after the client's seq, as the server holds it now (no state: removed). */
+        items: CanonicalOp[];
+      };
       pro?: string;
       name: string;
       you: Peer;

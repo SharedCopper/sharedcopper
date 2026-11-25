@@ -497,9 +497,27 @@ const wss = new WebSocketServer({
   },
 });
 
+// Keepalive: a protocol ping to every socket every 30 s. Proxies drop idle WebSockets (Cloudflare
+// after 100 s), and browsers answer pings themselves, even in a throttled background tab. A socket
+// that did not answer the previous ping is dead (sleep, network change): terminate it, so its
+// client leaves and the peers stop showing it.
+const alive = new WeakMap<WebSocket, boolean>();
+const keepalive = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (alive.get(ws) === false) {
+      ws.terminate();
+      continue;
+    }
+    alive.set(ws, false);
+    ws.ping();
+  }
+}, 30_000);
+
 wss.on("connection", (ws: WebSocket) => {
   let doc: DocSession | null = null;
   let client: ReturnType<DocSession["join"]> | null = null;
+  alive.set(ws, true);
+  ws.on("pong", () => alive.set(ws, true));
 
   ws.on("message", (data) => {
     let msg: ClientMessage;
@@ -509,6 +527,7 @@ wss.on("connection", (ws: WebSocket) => {
       return ws.send(JSON.stringify({ t: "error", error: "bad JSON" }));
     }
     if (msg.t === "hello") {
+      if (client) return ws.send(JSON.stringify({ t: "error", error: "already joined: one hello per connection" }));
       try {
         doc = session(msg.doc);
       } catch (e) {
@@ -520,7 +539,7 @@ wss.on("connection", (ws: WebSocket) => {
         name: String(msg.name).slice(0, 64),
         color: /^#[0-9a-f]{3,8}$/i.test(msg.color) ? msg.color : "#888888",
       };
-      client = doc.join(ws, peer);
+      client = doc.join(ws, peer, { resume: msg.resume, revision: cfg.revision });
       return;
     }
     if (!doc || !client) return ws.send(JSON.stringify({ t: "error", error: "say hello first" }));
@@ -544,6 +563,7 @@ const stop = async (signal: string) => {
   console.log(`${signal}: writing snapshots and stopping`);
   store?.close();
   projects?.close();
+  clearInterval(keepalive);
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();

@@ -58,8 +58,9 @@ the schematic. Asked 2026-11-24 ("C2 for U1 or U2 on the shared VCC bus").
 
 ## Open questions
 
-1. A schematic layer showing the links (user's idea): there is no schematic view yet ("PCB first,
-   schematic second"). Recommend: with the schematic milestone.
+1. A schematic layer showing the links (user's idea): the schematic viewer exists now (parity M8,
+   `3c9b4b6`; editing is M9, in progress). Recommend: draw it there once M9's editing tools merge,
+   so it lands on the editor rather than a viewer that is about to change.
 
 ## Not to do
 

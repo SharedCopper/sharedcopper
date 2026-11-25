@@ -81,6 +81,33 @@ last **server-confirmed** state.
   the dragged items don't jump under the pointer. All core work (local edits, server groups,
   undo) goes through one queue.
 
+## Connection loss and resume
+
+A page left open must never need a manual refresh (`plans/collab-reconnect.md`).
+
+- **Keepalive**: the server pings every socket (WebSocket protocol ping) every 30 s, which keeps
+  proxies from closing idle connections (Cloudflare: 100 s), and terminates a socket that missed
+  the previous ping. Browsers answer these pings themselves, even in throttled background tabs.
+- **Heartbeat**: the client sends `ping` every 15 s; if the previous one is unanswered after 10 s
+  the socket is dead (sleep, network change, half-open proxy). Judged by the outstanding ping, not
+  by idle time, so timer throttling in a background tab is not mistaken for a dead link.
+- **Reconnect**: backoff from 0.5 s doubling to 10 s (jittered); at once when the tab becomes
+  visible again or the browser comes back online. Edits made while down stay pending, nothing is
+  sent until the resume is applied (so groups reach the server in order), and the status bar shows
+  `Reconnecting (why) · n waiting to sync`.
+- **Resume**: the hello carries `resume {seq, gid, pending}`: the last seq applied, that group's
+  gid and the gids of the unacknowledged groups. If the server's group at `seq` has that gid, the
+  welcome carries `resume {accepted, items}` instead of the board: the pending gids it had already
+  sequenced (their echo was lost), and the current state of every item changed after `seq`. The
+  client forgets the accepted groups, sets those items (re-applying its other pending edits on
+  top, as for a server group), then resends the rest with their original `baseSeq`, so a
+  concurrent edit of the same item merges per property as it would have live. The server applies
+  a gid at most once. A new connection with the same `clientId` replaces a stale one.
+- **Reload**: if the resume point is not in the server's history (its data was reset), or the
+  server's `revision` (its build) differs from the one the page started with (a deploy), the
+  page reloads itself; after a deploy only once its pending edits are on the server. The view
+  (viewport, layers, panels) comes back from this browser's view-state store.
+
 ## Undo (per user)
 
 Each client undoes **only its own** groups, as new ops against the current state:
@@ -200,10 +227,10 @@ compute worker can take the same job messages later.
 
 `doc` is a board's id or `sch:<project id>`; `welcome.kind` says which (`board` carries the
 document's save either way: the `.kicad_pcb`, or the schematic's sheet files as JSON).
-Client → server: `hello {doc, clientId, name, color}`, `ops {gid, baseSeq, ops, sentAt}`,
+Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, baseSeq, ops, sentAt}`,
 `presence {...}`, `job {jid, kind: "drc"}`, `save {rid}`, `ping`.
-Server → client: `welcome {seq, board, pro, peers, presence, lastDrc}` (the board as the server
-holds it, canonical save), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
+Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc}`
+(the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
 applyMs, merged}`, `reject {gid, error}`, `presence`, `peer {join|leave}`,
 `job {jid, status, seq, result}`, `saved {rid, seq, data}`.
 
@@ -218,5 +245,5 @@ the same module as it does for the M0 tests.
 ## Not covered yet
 
 Board setup / design rules / project settings (they bypass commits and need their own op type);
-groups and generators as ops; net creation and renames; offline edits and reconnect-with-resync;
-authentication and access control; zone refill as a server job.
+groups and generators as ops; net creation and renames; long offline editing (edits made while
+disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control; zone refill as a server job.

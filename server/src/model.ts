@@ -18,6 +18,8 @@ export interface DocModel {
   save(h: number): Uint8Array;
   /** Apply ops atomically (core JSON in and out: {ok, ops} | {ok: false, error}). */
   apply(h: number, opsJson: string, capture: boolean): string;
+  /** One item as the core holds it now (its parent sheet, for a schematic item), or null if absent. */
+  stateOf(h: number, kiid: string): { state: string; parent?: string } | null;
   free(h: number): void;
 }
 
@@ -42,6 +44,10 @@ export class BoardModel implements DocModel {
 
   apply(h: number, opsJson: string, capture: boolean) {
     return this.core.collabApply(h, opsJson, capture);
+  }
+
+  stateOf(h: number, kiid: string) {
+    return JSON.parse(this.core.collabStateOf(h, kiid)) as { state: string } | null;
   }
 
   free(h: number) {
@@ -90,6 +96,10 @@ export class SchematicModel implements DocModel {
 
   apply(h: number, opsJson: string, capture: boolean) {
     return this.core.schCollabApply(h, opsJson, capture);
+  }
+
+  stateOf(h: number, kiid: string) {
+    return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; parent: string } | null;
   }
 
   free(h: number) {

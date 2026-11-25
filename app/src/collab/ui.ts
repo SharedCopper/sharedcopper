@@ -175,6 +175,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   page.status("Connecting…");
   const welcome = await session.connect(wsUrl);
+  if (!welcome.board) throw new Error("the server's first welcome has no board");
   await page.ready;
   const pro = welcome.pro ? fromB64(welcome.pro).buffer : undefined;
   const { view } = await page.openBoard(`${welcome.name}.kicad_pcb`, fromB64(welcome.board).buffer, pro);
@@ -747,12 +748,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
 
   let seenSeq = session.serverSeq;
+  session.reloadWhenNeeded(page.status);
   const render = () => {
     if (session.serverSeq !== seenSeq) void updateUnrouted();
     const pending = session.pendingCount;
     $("collab-status").textContent =
-      `${session.connected ? "Connected" : "Reconnecting"} · ${doc} · rev ${session.serverSeq}` +
-      (pending ? ` · ${pending} syncing` : "");
+      `${session.connected ? "Connected" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
+      (pending ? ` · ${pending} ${session.connected ? "syncing" : "waiting to sync"}` : "");
     const connDot = $("conn-dot");
     connDot.classList.toggle("live", session.connected);
     connDot.classList.toggle("offline", !session.connected);
