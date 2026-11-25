@@ -26,6 +26,8 @@ export interface KiCadCore {
   collabApply(board: number, opsJson: string, capture: boolean): string;
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;
+  /** Items of a class ("*": every item an op can name): [{kiid, class, ref?, ...}] JSON. */
+  listItems(board: number, cls: string, limit: number): string;
   itemInfo(board: number, kiid: string): string;
   /** Fill (or unfill) zones (KIIDs JSON, "[]": all) in a capturing commit: {ok, ops, ms, zones}. */
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
@@ -39,6 +41,8 @@ export interface KiCadCore {
   /** Schematic collaboration (core-harness/src/sch_collab.h), as collabApply for a board. */
   schCollabApply(sch: number, opsJson: string, capture: boolean): string;
   schCollabStateOf(sch: number, kiid: string): string;
+  /** The top-level items of a sheet file ("": all): [{kiid, class, parent, ref?, ...}] JSON. */
+  schListItems(sch: number, file: string, limit: number): string;
   /** Every sheet file as KiCad saves it now: JSON {"<path in the project>": text}. */
   schCollabSave(sch: number): string;
   /** New KIIDs for items whose KIID another item already has; how many. */

@@ -43,7 +43,9 @@ std::string EditAddFootprint( int aBoard, const std::string& aLibDir, const std:
 ///    "options": {matchPadPositions, removeExtraTexts, resetTextLayers, resetTextEffects,
 ///                resetTextPositions, resetTextContent, resetFabricationAttrs,
 ///                resetClearanceOverrides, reset3DModels, resetTransform}   (each optional; the
-///                default is the dialog's initial value for the mode)}
+///                default is the dialog's initial value for the mode),
+///    "sch": the project's schematic open in this core (optional): its footprint library table
+///           is searched first, as pcbnew's project table (project_libs.h LIBRARY_SOURCE)}
 /// All or nothing: an unknown or ambiguous footprint or a missing library footprint changes
 /// nothing. Returns {"ok", "ops", "mode", "options" (as used), "results": [{"ref", "kiid", "from",
 /// "to", "message" (the dialog's report line), "severity", "updated", "shifted", "padChanges",

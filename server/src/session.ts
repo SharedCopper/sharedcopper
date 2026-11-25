@@ -29,6 +29,7 @@ import type {
   ClientMessage,
   DrcResult,
   ErcResult,
+  OpSource,
   Peer,
   PresenceState,
   ResumeFrom,
@@ -37,8 +38,8 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner } from "./jobs.ts";
-import { checkpointAtOrBelow, type DocStorage, type JournalEntry, type VersionName } from "./journal.ts";
-import { BoardModel, SchematicModel, type DocModel } from "./model.ts";
+import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
+import { BoardModel, PROJECT_FILE_KIID, SchematicModel, type DocModel } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -89,7 +90,12 @@ export class DocSession {
   readonly model: DocModel;
   /** The document's handle in the core. */
   private readonly h: number;
-  readonly pro: Uint8Array | null;
+  /** A board's project file as uploaded (null: none), and as it is now: the "project-file" item
+   *  (B3a) changes it, and DRC, fills, exports and joiners use the current one. */
+  private readonly uploadPro: Uint8Array | null;
+  private proNow: Uint8Array | null;
+  /** A board's project file after each group that changed it (journal.ts ProjectFileStore). */
+  private readonly projectFiles: ProjectFileStore;
   private readonly clients = new Set<Client>();
   private readonly seqOf: (doc: string) => number | undefined;
   /** The journal (every accepted group since seq 0), the checkpoints any past seq is rebuilt from
@@ -142,8 +148,9 @@ export class DocSession {
     this.id = opts.id;
     this.name = opts.name;
     this.jobs = opts.jobs;
-    this.pro = opts.pro;
+    this.uploadPro = this.proNow = opts.pro;
     this.storage = opts.storage;
+    this.projectFiles = opts.storage.projectFiles ?? new MemoryProjectFileStore();
     this.checkpointEvery = Math.max(1, Math.floor(opts.checkpointEvery ?? 200));
     this.log = opts.log ?? console.log;
 
@@ -151,15 +158,19 @@ export class DocSession {
     // checkpoint), then replay the groups after it
     const { journal, checkpoints } = this.storage;
     const last = journal.last;
+    // A project file recorded for a group the journal does not have (a crash between the two writes)
+    for (const s of [...this.projectFiles.seqs()]) if (s > last) this.projectFiles.remove(s);
     const snap = checkpoints.latest();
     const cp = checkpointAtOrBelow(checkpoints.seqs(), last);
     const start = snap && snap.seq <= last && snap.seq >= cp ? { seq: snap.seq, data: snap.data() } : { seq: cp, data: checkpoints.read(cp) };
-    this.h = this.model.load(start.data, this.name);
+    this.proNow = this.proAt(start.seq);
+    this.h = this.model.load(start.data, this.name, this.proNow);
     this.seq = start.seq;
     try {
       this.replay(this.h, start.seq, last, (e) => {
         this.seq = e.seq;
         this.lastGid = e.gid;
+        if (this.changesProject(e.ops)) this.proNow = this.keepProjectFile(e.seq, this.h);
       });
     } catch (e) {
       this.model.free(this.h);
@@ -172,6 +183,33 @@ export class DocSession {
     this.recentFrom = this.seq;
     this.snapshotSeq = start.seq;
     this.startedFrom = start.seq;
+  }
+
+  /** A board's project file now (the upload's until a group changes it); null for a schematic, whose
+   *  save holds its own. */
+  get pro(): Uint8Array | null {
+    return this.proNow;
+  }
+
+  /** Does a group of these ops set a board's project file? */
+  private changesProject(ops: { kiid: string }[]) {
+    return this.model.kind === "board" && ops.some((o) => o.kiid === PROJECT_FILE_KIID);
+  }
+
+  /** A board's project file at @a seq: the newest one recorded at or below it, else the upload's. */
+  private proAt(seq: number): Uint8Array | null {
+    if (this.model.kind !== "board") return null;
+    const at = checkpointAtOrBelow([0, ...this.projectFiles.seqs()], seq);
+    return at > 0 ? this.projectFiles.read(at) : this.uploadPro;
+  }
+
+  /** Record the project file of the board in @a h as the one from @a seq on; returns it. */
+  private keepProjectFile(seq: number, h: number) {
+    const state = this.model.stateOf(h, PROJECT_FILE_KIID);
+    if (!state) throw new Error(`${this.id}: no project file after seq ${seq}`);
+    const data = Uint8Array.from(Buffer.from(state.state, "base64"));
+    this.projectFiles.write(seq, data);
+    return data;
   }
 
   /** The canonical save of a board file as first loaded: the seq-0 base of a new document. */
@@ -218,7 +256,7 @@ export class DocSession {
       from = snap.seq;
       data = snap.data();
     } else data = cps.read(from);
-    const h = this.model.load(data, `${this.name}-at-${seq}`);
+    const h = this.model.load(data, `${this.name}-at-${seq}`, this.proAt(from));
     try {
       this.replay(h, from, seq);
     } catch (e) {
@@ -511,6 +549,7 @@ export class DocSession {
   /** An accepted group: journaled, in the recent window, the document at its seq. */
   private record(entry: JournalEntry, canonical: CanonicalOp[]) {
     this.storage.journal.append(entry);
+    if (this.changesProject(canonical)) this.proNow = this.keepProjectFile(entry.seq, this.h);
     this.seq = entry.seq;
     this.lastGid = entry.gid;
     this.lastChange = entry.at;
@@ -581,9 +620,15 @@ export class DocSession {
     this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
   }
 
-  /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group,
-   *  labelled @a author in the history. */
-  private applyServerGroup(gid: string, ops: ApplyOp[], author: string): { ok: true; seq: number } | { ok: false; error: string } {
+  /** Apply ops the server itself makes (job results, imported files) as one sequenced, journaled,
+   *  broadcast group, labelled @a author in the history; @a source: what it was computed from. */
+  private applyServerGroup(
+    gid: string,
+    ops: ApplyOp[],
+    author: string,
+    source?: OpSource,
+  ): { ok: true; seq: number; summary: string } | { ok: false; error: string } {
+    if (this.closed) return { ok: false, error: `${this.id} is closed` };
     const t0 = performance.now();
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
     if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
@@ -597,8 +642,9 @@ export class DocSession {
       baseSeq: seq - 1,
       at: Date.now(),
       ops,
-      summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-") }),
+      summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-"), source }),
     };
+    if (source) entry.source = source;
     this.record(entry, canonical);
     this.broadcast({
       t: "ops",
@@ -609,12 +655,48 @@ export class DocSession {
       ops: canonical,
       sentAt: Date.now(),
       applyMs: performance.now() - t0,
+      source,
       author,
       at: entry.at,
       summary: entry.summary,
     });
     this.checkpointDue();
-    return { ok: true, seq };
+    return { ok: true, seq, summary: entry.summary ?? "" };
+  }
+
+  // ---- Imports (B3a: projects.ts importFiles)
+
+  /**
+   * Apply an import's ops (computed against this document at @a at) as one server group by
+   * @a author, naming what it came from (@a source, e.g. {doc: "import:<project>", seq: 3, what:
+   * "Update files (ESP-XB2@9e93807)"}). Refused, nothing changed, when the document moved on since
+   * @a at or the ops do not apply.
+   */
+  applyImport(at: number, ops: ApplyOp[], author: string, source: OpSource) {
+    if (this.seq !== at) return { ok: false as const, error: `the document changed meanwhile (seq ${at} -> ${this.seq})` };
+    return this.applyServerGroup(`import-${source.doc}-${source.seq}`, ops, author, source);
+  }
+
+  /** The document now in a new handle of the core (the caller frees it with model.free). */
+  copyNow(name = `${this.name}-copy`) {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    return this.model.load(this.model.save(this.h), name, this.proNow);
+  }
+
+  /** What changed after @a base: each version (seq, who, when, what) and every item it touched. */
+  changesSince(base: number) {
+    const kiids = new Set<string>();
+    const versions: { seq: number; author: string | null; at: number; summary: string }[] = [];
+    for (const e of this.storage.journal.range(base, this.seq)) {
+      for (const o of e.ops) kiids.add(o.kiid);
+      versions.push({ seq: e.seq, author: e.author ?? null, at: e.at, summary: e.summary ?? summaryOf(this.id, e.ops, { source: e.source }) });
+    }
+    return { versions, kiids };
+  }
+
+  /** The project's files changed outside this document (an import): open pages reload them. */
+  filesChanged(change: { import: number; files: string[]; by: string }) {
+    if (!this.closed) this.broadcast({ t: "files", ...change });
   }
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */

@@ -149,10 +149,14 @@ export class CollabSession {
   lastError: string | null = null;
   /**
    * The page must reload: "updated" (the server runs a different build than the one this page
-   * started with; reload once nothing is pending) or "reset" (the server's history of this
-   * document is not the one this page has, so it cannot catch up).
+   * started with; reload once nothing is pending), "files" (someone imported project files, such
+   * as libraries, that this page's core read when it opened; reload once nothing is pending) or
+   * "reset" (the server's history of this document is not the one this page has, so it cannot
+   * catch up).
    */
-  reloadReason: "updated" | "reset" | null = null;
+  reloadReason: "updated" | "files" | "reset" | null = null;
+  /** The import that changed the project's files (B3a), when reloadReason is "files". */
+  filesChange: { import: number; files: string[]; by: string } | null = null;
   /**
    * Set when the document was deleted on the server, with what was deleted (the board, or the
    * project that took it; null when only the close code said so). The session is over: it never
@@ -377,8 +381,14 @@ export class CollabSession {
       }
       if (!this.reloadReason || reloading) return;
       reloading = true;
-      status(this.reloadReason === "updated" ? "SharedCopper was updated: reloading…" : "This document was reset on the server: reloading…");
-      if (this.reloadReason === "updated") await this.settled(60_000);
+      status(
+        this.reloadReason === "updated"
+          ? "SharedCopper was updated: reloading…"
+          : this.reloadReason === "files"
+            ? `${this.filesChange?.by ?? "Someone"} updated the project's files: reloading…`
+            : "This document was reset on the server: reloading…",
+      );
+      if (this.reloadReason !== "reset") await this.settled(60_000);
       location.reload();
     });
   }
@@ -679,6 +689,13 @@ export class CollabSession {
         return;
       case "names":
         this.names = msg.names;
+        this.changed();
+        return;
+      case "files":
+        // Libraries and settings this page's core read when it opened (B3a): reload them
+        this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
+        if (!this.reloadReason) this.reloadReason = "files";
+        this.note(`import ${msg.import} by ${msg.by} changed ${msg.files.length} project file(s): reloading once settled`);
         this.changed();
         return;
       case "error":

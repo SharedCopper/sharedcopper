@@ -74,6 +74,7 @@ const NOUNS: Record<string, [string, string]> = {
   SCH_RULE_AREA: ["rule area", "rule areas"],
   SchematicRuleArea: ["rule area", "rule areas"],
   ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
+  PROJECT_FILE: ["project settings", "project settings"],
 };
 
 const nounOf = (type: string): [string, string] =>
@@ -122,15 +123,15 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string) {
 
 /** "Moved 3 footprints, routed 2 tracks, and 1 other edit" (the two biggest kinds of change, then
  *  how many other edits; sentence case, the Oxford comma). */
-export function summarize(ops: { kind: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
+export function summarize(ops: { kind: string; kiid?: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
   if (!ops.length) return "No changes";
   const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
   ops.forEach((op, i) => {
-    const type = op.type || typeOfState(op.state ?? op.after);
+    const type = op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0]);
     if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
-    if (nouns[0] === "ERC exclusion list") verb = "changed";
+    if (nouns[0] === "ERC exclusion list" || nouns[0] === "project settings") verb = "changed";
     const key = `${verb} ${nouns[0]}`;
     const c = counts.get(key);
     if (c) c.n++;
@@ -138,7 +139,11 @@ export function summarize(ops: { kind: string; type?: string; props?: string[]; 
   });
   const parts = [...counts.values()].sort((a, b) => b.n - a.n || a.first - b.first);
   const phrase = (p: (typeof parts)[number]) =>
-    p.nouns[0] === "ERC exclusion list" ? "changed ERC exclusions" : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+    p.nouns[0] === "ERC exclusion list"
+      ? "changed ERC exclusions"
+      : p.nouns[0] === "project settings"
+        ? "changed the project settings"
+        : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
   const shown = parts.slice(0, 2).map(phrase);
   const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);
   if (rest) shown.push(`${rest} other edit${rest === 1 ? "" : "s"}`);

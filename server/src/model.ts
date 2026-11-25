@@ -12,16 +12,37 @@ export type DocKind = "board" | "schematic";
 
 export interface DocModel {
   readonly kind: DocKind;
-  /** Load a canonical save (or the file as uploaded) into the core; returns a handle. */
-  load(data: Uint8Array, name: string): number;
+  /** Load a canonical save (or the file as uploaded) into the core; returns a handle. A board's
+   *  save holds no project settings: @a pro is its project file at that point (default: the
+   *  upload's). */
+  load(data: Uint8Array, name: string, pro?: Uint8Array | null): number;
   /** The document as every copy saves it (the canonical save). */
   save(h: number): Uint8Array;
   /** Apply ops atomically (core JSON in and out: {ok, ops} | {ok: false, error}). */
   apply(h: number, opsJson: string, capture: boolean): string;
   /** One item as the core holds it now (its parent sheet, for a schematic item), or null if absent. */
-  stateOf(h: number, kiid: string): { state: string; parent?: string; files?: Record<string, string> } | null;
+  /** `fp`: a hash of KiCad's s-expression of the item, what "the same item" means across handles (a
+   *  board item's protobuf state also carries the id of the board it was loaded into). */
+  stateOf(h: number, kiid: string): { state: string; fp?: string; parent?: string; files?: Record<string, string> } | null;
+  /** Every item an op can name (not the pseudo items), in the document's order. */
+  items(h: number): ItemRow[];
   free(h: number): void;
 }
+
+/** An item as the core lists it: its KIID, KiCad class, sheet file (a schematic) and reference. */
+export interface ItemRow {
+  kiid: string;
+  class: string;
+  parent?: string;
+  ref?: string;
+  /** Position and box (nm). */
+  x?: number;
+  y?: number;
+  bbox?: [number, number, number, number];
+}
+
+/** The pseudo item holding the document's .kicad_pro (core-harness/src/project_file.h). */
+export const PROJECT_FILE_KIID = "project-file";
 
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
 export class BoardModel implements DocModel {
@@ -34,8 +55,8 @@ export class BoardModel implements DocModel {
     this.pro = pro;
   }
 
-  load(data: Uint8Array, name: string) {
-    return this.core.loadBoardNamed(data, this.pro, name);
+  load(data: Uint8Array, name: string, pro?: Uint8Array | null) {
+    return this.core.loadBoardNamed(data, pro === undefined ? this.pro : pro, name);
   }
 
   save(h: number) {
@@ -47,7 +68,11 @@ export class BoardModel implements DocModel {
   }
 
   stateOf(h: number, kiid: string) {
-    return JSON.parse(this.core.collabStateOf(h, kiid)) as { state: string } | null;
+    return JSON.parse(this.core.collabStateOf(h, kiid)) as { state: string; fp?: string } | null;
+  }
+
+  items(h: number) {
+    return JSON.parse(this.core.listItems(h, "*", 0)) as ItemRow[];
   }
 
   free(h: number) {
@@ -66,14 +91,15 @@ export const decodeSheets = (data: Uint8Array) => JSON.parse(fromUtf8.decode(dat
 
 /**
  * A project's schematic: its sheet files (the document) loaded with the rest of the project KiCad
- * reads for it (the .kicad_pro, library tables, project libraries, settings), which do not change.
- * A save's sheet files replace the uploaded ones of the same path.
+ * reads for it (the .kicad_pro, library tables, project libraries, settings), which change only
+ * when files are imported (B3a: setProjectFiles). A save's sheet files (and its .kicad_pro) replace
+ * the project's ones of the same path.
  */
 export class SchematicModel implements DocModel {
   readonly kind = "schematic" as const;
   private readonly core: KiCadCore;
-  /** The project's files as uploaded, by path (not its board). */
-  private readonly projectFiles: Record<string, Uint8Array>;
+  /** The project's files, by path (not its board): as uploaded, or as last imported. */
+  private projectFiles: Record<string, Uint8Array>;
   /** The root sheet's path. */
   private readonly root: string;
 
@@ -81,6 +107,16 @@ export class SchematicModel implements DocModel {
     this.core = core;
     this.projectFiles = projectFiles;
     this.root = root;
+  }
+
+  /** The project's files changed (an import): later loads and jobs read these. */
+  setProjectFiles(files: Record<string, Uint8Array>) {
+    this.projectFiles = files;
+  }
+
+  /** The project's files as this model loads them. */
+  files() {
+    return this.projectFiles;
   }
 
   /** Load a save (encodeSheets); an empty one ({}) loads the sheets as uploaded. */
@@ -106,7 +142,11 @@ export class SchematicModel implements DocModel {
   }
 
   stateOf(h: number, kiid: string) {
-    return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; parent: string; files?: Record<string, string> } | null;
+    return JSON.parse(this.core.schCollabStateOf(h, kiid)) as { state: string; fp?: string; parent: string; files?: Record<string, string> } | null;
+  }
+
+  items(h: number) {
+    return JSON.parse(this.core.schListItems(h, "", 0)) as ItemRow[];
   }
 
   free(h: number) {

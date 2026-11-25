@@ -27,7 +27,8 @@ namespace KICADWEB
 /// @return {"ok":true,"ops":[...]} or {"ok":false,"error":"...","index":n}
 std::string CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
 
-/// {"kiid","type","state","fp"} of a top-level item, or "null" if there is no such item.
+/// {"kiid","type","state","fp"} of a top-level item, or "null" if there is no such item. KIID
+/// "project-file" (project_file.h) is the board's .kicad_pro, type PROJECT_FILE.
 std::string CollabStateOf( int aBoard, const std::string& aKiid );
 
 /// Fingerprint (hash of KiCad's s-expression for the item) of a live item, "" if absent.
@@ -62,7 +63,8 @@ std::string EditSetProps( int aBoard, const std::string& aKiid, const std::strin
 std::string ItemInfo( int aBoard, const std::string& aKiid );
 
 /// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC", "ZONE"; "" for
-/// all but zones), or every footprint's pads ("PAD", with their footprint as "parent"), at most
+/// all but zones; "*" for every item an op can name: footprints, tracks, zones, drawings, points,
+/// groups, generators), or every footprint's pads ("PAD", with their footprint as "parent"), at most
 /// @a aLimit (0: no limit): [{"kiid","class","ref"?,"parent"?,"x","y","bbox","locked"}].
 std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 

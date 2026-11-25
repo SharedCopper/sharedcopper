@@ -1013,11 +1013,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
     return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
+  // With the project's schematic open, its footprint library table is searched first (the project's
+  // own libraries, as pcbnew's project table)
   "kicadweb.edit.v1.UpdateFootprint"({ kiid }) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }] })));
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }], ...(sch ? { sch } : {}) })));
   },
   "kicadweb.edit.v1.ExchangeFootprints"(request) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify(request)));
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ ...request, ...(sch ? { sch } : {}) })));
   },
   "kicadweb.edit.v1.FootprintInfo"(who) {
     return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };

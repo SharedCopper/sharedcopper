@@ -285,6 +285,12 @@ export type ServerMessage =
   | { t: "saved"; rid: string; seq: number; data: string }
   /** The document's named versions changed (B1): all of them, newest first. */
   | { t: "names"; names: VersionName[] }
+  /**
+   * The project's files outside the documents (libraries, library tables, settings) changed: import
+   * `import` (B3a) by `by` replaced or removed `files`. A page reloads them (once its edits are on
+   * the server), as its core read them when it opened.
+   */
+  | { t: "files"; import: number; files: string[]; by: string }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   /**
    * The document was deleted (now, or before this hello): `what` is the board, or the project that

@@ -87,11 +87,29 @@ export interface VersionNameStore {
   remove(seq: number): boolean;
 }
 
+/**
+ * A board's project file (.kicad_pro) after each group that changed it (B3a: the "project-file"
+ * item). A board's canonical save is its .kicad_pcb, which holds no design rules or net classes, so
+ * a rebuild at seq N loads its checkpoint with the project file as it was at N: the newest entry at
+ * or below N, else the upload's. Entries are derived from the journal (the group's op holds the same
+ * text): the session writes one when it records such a group, and again when it replays one.
+ */
+export interface ProjectFileStore {
+  /** The seqs with an entry, ascending. */
+  seqs(): readonly number[];
+  read(seq: number): Uint8Array;
+  /** Write (or replace) the entry at @a seq. */
+  write(seq: number, data: Uint8Array): void;
+  remove(seq: number): void;
+}
+
 /** Everything the session keeps of a document besides the document itself. */
 export interface DocStorage {
   journal: JournalStore;
   checkpoints: CheckpointStore;
   names: VersionNameStore;
+  /** A board's project files by seq (absent: a store in memory). */
+  projectFiles?: ProjectFileStore;
 }
 
 /** The largest checkpoint seq <= @a seq (binary search over ascending seqs). */
@@ -453,12 +471,53 @@ export class FileNameStore implements VersionNameStore {
   }
 }
 
+/** project-files/<seq>.kicad_pro in the document's directory. */
+export class FileProjectFileStore implements ProjectFileStore {
+  private readonly dir: string;
+  private readonly list: number[] = [];
+
+  constructor(dir: string) {
+    this.dir = dir;
+    if (existsSync(dir))
+      for (const f of readdirSync(dir)) {
+        const m = /^(\d+)\.kicad_pro$/.exec(f);
+        if (m) this.list.push(Number(m[1]));
+      }
+    this.list.sort((a, b) => a - b);
+  }
+
+  seqs() {
+    return this.list;
+  }
+
+  read(seq: number) {
+    return readFileSync(join(this.dir, `${seq}.kicad_pro`));
+  }
+
+  write(seq: number, data: Uint8Array) {
+    mkdirSync(this.dir, { recursive: true });
+    writeAtomic(join(this.dir, `${seq}.kicad_pro`), data);
+    if (!this.list.includes(seq)) {
+      this.list.push(seq);
+      this.list.sort((a, b) => a - b);
+    }
+  }
+
+  remove(seq: number) {
+    const i = this.list.indexOf(seq);
+    if (i < 0) return;
+    unlinkSync(join(this.dir, `${seq}.kicad_pro`));
+    this.list.splice(i, 1);
+  }
+}
+
 /** A document directory's storage (layout at the top). */
 export function fileDocStorage(dir: string, opts: { ext: string; baseFile: string; log?: (msg: string) => void }): DocStorage {
   return {
     journal: new FileJournalStore(join(dir, "journal.jsonl"), { log: opts.log }),
     checkpoints: new FileCheckpointStore(dir, opts),
     names: new FileNameStore(join(dir, "names.json")),
+    projectFiles: new FileProjectFileStore(join(dir, "project-files")),
   };
 }
 
@@ -518,6 +577,28 @@ export class MemoryCheckpointStore implements CheckpointStore {
 
   writeLatest(seq: number, data: Uint8Array) {
     this.snap = { seq, data };
+  }
+}
+
+export class MemoryProjectFileStore implements ProjectFileStore {
+  private readonly files = new Map<number, Uint8Array>();
+
+  seqs() {
+    return [...this.files.keys()].sort((a, b) => a - b);
+  }
+
+  read(seq: number) {
+    const d = this.files.get(seq);
+    if (!d) throw new Error(`no project file at seq ${seq}`);
+    return d;
+  }
+
+  write(seq: number, data: Uint8Array) {
+    this.files.set(seq, data);
+  }
+
+  remove(seq: number) {
+    this.files.delete(seq);
   }
 }
 

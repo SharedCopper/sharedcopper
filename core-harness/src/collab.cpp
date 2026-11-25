@@ -14,6 +14,9 @@
  *                                                    set only these properties, taking their
  *                                                    values from "state" (per-property merge)
  *                       {"kind":"remove", "kiid"}
+ *                       {"kind":"modify", "kiid":"project-file", "state"}   the board's .kicad_pro
+ *                                                    (project_file.h): loaded as opening the
+ *                                                    project does (design rules, net classes)
  *   out (captured):     {"kind":"add|modify|remove","kiid","type",
  *                        "before"?: state, "after"?: state,
  *                        "props"?: [names of the properties that changed (modify)],
@@ -25,6 +28,7 @@
 #include "basics.h"
 #include "capture.h"
 #include "harness.h"
+#include "project_file.h"
 #include "viewer.h"
 
 #include <api/api_pcb_utils.h>
@@ -32,6 +36,7 @@
 #include <api/board/board_types.pb.h>
 #include <board.h>
 #include <board_commit.h>
+#include <board_design_settings.h>
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
 #include <diff_merge/property_diff.h>
@@ -39,12 +44,15 @@
 #include <pad.h>
 #include <pcb_dimension.h>
 #include <pcb_field.h>
+#include <pcb_generator.h>
 #include <pcb_group.h>
+#include <pcb_point.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_marker.h>
 #include <pcb_text.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
+#include <project/net_settings.h>
 #include <properties/property_mgr.h>
 #include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
@@ -233,6 +241,22 @@ BOARD_ITEM* resolveTop( BOARD* aBoard, const std::string& aKiid )
 {
     BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
     return isSyncable( item ) ? item : nullptr;
+}
+
+
+/// The board's project file as KiCad writes it, its design settings and net classes stored into it
+/// first (as saving the project does): the "project-file" item's text (project_file.h).
+std::string projectFileText( BOARD* aBoard )
+{
+    PROJECT_FILE& pf = aBoard->GetProject()->GetProjectFile();
+
+    if( pf.m_BoardSettings )
+        pf.m_BoardSettings->SaveToFile();
+
+    if( pf.NetSettings() )
+        pf.NetSettings()->SaveToFile();
+
+    return pf.FormatAsString();
 }
 
 
@@ -585,7 +609,9 @@ private:
                         c.before = createFromState( board, c.beforeState, &err );
                     }
 
-                    if( c.before )
+                    // (An item replaced by one of another type has no property list: the whole
+                    // state is the change)
+                    if( c.before && c.before->Type() == live->Type() )
                     {
                         // Which properties changed, and whether they say everything that changed:
                         // setting them on the old item must reproduce the new one exactly.
@@ -913,7 +939,7 @@ json KICADWEB::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
             m.erase( "props" );
             m.erase( "complete" );
 
-            if( before && live )
+            if( before && live && before->Type() == live->Type() )
             {
                 json names = json::array();
 
@@ -935,8 +961,36 @@ json KICADWEB::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
 }
 
 
+namespace
+{
+std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
+}
+
+
 std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
 {
+    // KiCad code that throws must not unwind into the caller (the server's or a page's session):
+    // the group is refused with what went wrong
+    try
+    {
+        return collabApply( aBoard, aOpsJson, aCapture );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorJson( "the core failed applying the group: " + utf8( e.What() ) );
+    }
+    catch( const std::exception& e )
+    {
+        return errorJson( std::string( "the core failed applying the group: " ) + e.what() );
+    }
+}
+
+
+namespace
+{
+std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
+{
+    using namespace KICADWEB;
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
 
@@ -955,10 +1009,12 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
         BOARD_ITEM*                 target = nullptr;
         std::unique_ptr<BOARD_ITEM> item;
         std::vector<wxString>       props;
+        bool                        replace = false;   ///< a modify that changes the item's type
     };
 
-    std::vector<PREPARED> prepared;
-    std::set<std::string> seenAdds;
+    std::vector<PREPARED>      prepared;
+    std::set<std::string>      seenAdds;
+    std::optional<std::string> projectFile;   ///< the project file's new text (project_file.h)
 
     for( size_t i = 0; i < ops.size(); ++i )
     {
@@ -970,6 +1026,24 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
 
         if( kiid.empty() )
             return errorJson( "op without kiid", i );
+
+        // The board's project file: one item, always there, set as a whole
+        if( kiid == KICADWEB::PROJECT_FILE_KIID )
+        {
+            if( p.kind != "modify" && p.kind != "props" )
+                return errorJson( "project-file can only be modified", i );
+
+            if( !board->GetProject() )
+                return errorJson( "project-file: the board has no project", i );
+
+            std::string text = b64decode( op.value( "state", "" ) );
+
+            if( !json::parse( text, nullptr, false, true ).is_object() )
+                return errorJson( "project-file: the state is not a KiCad project file (a JSON object)", i );
+
+            projectFile = text;
+            continue;
+        }
 
         BOARD_ITEM* existing = board->ResolveItem( kiidFrom( kiid ), true );
 
@@ -1017,8 +1091,18 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
                 if( !p.item )
                     return errorJson( p.kind + ": " + err, i );
 
-                if( p.item->Type() != existing->Type() || p.item->m_Uuid != existing->m_Uuid )
-                    return errorJson( p.kind + ": state is of another item or type", i );
+                if( p.item->m_Uuid != existing->m_Uuid )
+                    return errorJson( p.kind + ": state is of another item", i );
+
+                // A modify may change the item's type (a file whose writer reuses a UUID for an item
+                // of another kind): the item is replaced. A property merge needs the same type.
+                if( p.item->Type() != existing->Type() )
+                {
+                    if( p.kind == "props" )
+                        return errorJson( p.kind + ": state is of another type", i );
+
+                    p.replace = true;
+                }
             }
 
             if( p.kind == "props" )
@@ -1037,6 +1121,21 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
         prepared.push_back( std::move( p ) );
     }
 
+    // The project file first, so the commit's items see its net classes: as opening the project,
+    // then what pcbnew does once a board is loaded (PCB_EDIT_FRAME::onBoardLoaded)
+    std::string projectBefore;
+
+    if( projectFile )
+    {
+        std::string err;
+        projectBefore = projectFileText( board );
+
+        if( !KICADWEB::ReloadProjectFile( *board->GetProject(), *projectFile, &err ) )
+            return errorJson( err );
+
+        board->SynchronizeNetsAndNetClasses( false );
+    }
+
     // Apply in one commit. Remote ops are not the local user's edits: no undo entry, and none of a
     // local edit's side effects (teardrops; zone refill needs a frame, so never runs here).
     CAPTURE_COMMIT commit( tools );
@@ -1051,9 +1150,10 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
         {
             commit.Remove( p.target );
         }
-        else if( p.kind == "modify" && ( p.target->Type() == PCB_FOOTPRINT_T ) )
+        else if( p.kind == "modify" && ( p.target->Type() == PCB_FOOTPRINT_T || p.replace ) )
         {
             // As the API: a footprint is replaced, the commit and view can't follow new children
+            // (and so is an item whose type changes)
             EDA_GROUP* parentGroup = p.target->GetParentGroup();
             commit.Remove( p.target );
             BOARD_ITEM* added = p.item.release();
@@ -1086,8 +1186,19 @@ std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool
     }
 
     json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
+
+    if( projectFile )
+    {
+        captured.push_back( { { "kind", "modify" },
+                              { "kiid", KICADWEB::PROJECT_FILE_KIID },
+                              { "type", "PROJECT_FILE" },
+                              { "before", b64encode( projectBefore ) },
+                              { "after", b64encode( projectFileText( board ) ) } } );
+    }
+
     return opsJson( aCapture ? captured : json::array() );
 }
+} // namespace
 
 
 std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
@@ -1096,6 +1207,16 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
 
     if( !board )
         return "null";
+
+    if( aKiid == KICADWEB::PROJECT_FILE_KIID )
+    {
+        if( !board->GetProject() )
+            return "null";
+
+        std::string text = projectFileText( board );
+        return json{ { "kiid", aKiid }, { "type", "PROJECT_FILE" }, { "state", b64encode( text ) }, { "fp", fingerprint( text ) } }
+                .dump();
+    }
 
     BOARD_ITEM* item = resolveTop( board, aKiid );
 
@@ -1113,7 +1234,11 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
 
 std::string KICADWEB::CollabFingerprint( int aBoard, const std::string& aKiid )
 {
-    BOARD*      board = GetBoard( aBoard );
+    BOARD* board = GetBoard( aBoard );
+
+    if( board && board->GetProject() && aKiid == KICADWEB::PROJECT_FILE_KIID )
+        return fingerprint( projectFileText( board ) );
+
     BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
     return item ? fingerprint( formatItem( item ) ) : "";
 }
@@ -1471,6 +1596,19 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
         return "[]";
 
     std::vector<BOARD_ITEM*> items;
+
+    // Every item an op can name (what a whole-board diff compares), in the board's own order
+    if( aClass == "*" )
+    {
+        items.insert( items.end(), board->Footprints().begin(), board->Footprints().end() );
+        items.insert( items.end(), board->Tracks().begin(), board->Tracks().end() );
+        items.insert( items.end(), board->Zones().begin(), board->Zones().end() );
+        items.insert( items.end(), board->Drawings().begin(), board->Drawings().end() );
+        items.insert( items.end(), board->Points().begin(), board->Points().end() );
+        items.insert( items.end(), board->Groups().begin(), board->Groups().end() );
+        items.insert( items.end(), board->Generators().begin(), board->Generators().end() );
+        std::erase_if( items, []( BOARD_ITEM* i ) { return !isSyncable( i ); } );
+    }
 
     if( aClass.empty() || aClass == "FOOTPRINT" )
         items.insert( items.end(), board->Footprints().begin(), board->Footprints().end() );

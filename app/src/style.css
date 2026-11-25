@@ -1690,6 +1690,70 @@ body.project:not(.showing-board) #selection-panel {
   gap: 8px;
 }
 
+/* Update Files (B3a) */
+.update-files-dialog {
+  width: min(520px, 94vw);
+}
+
+.update-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.update-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.update-drop .pick-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.update-preview {
+  display: grid;
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.update-preview:empty {
+  display: none;
+}
+
+.update-doc {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.update-doc .dlg-note {
+  margin: 0;
+}
+
+.update-files {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.update-warning {
+  color: var(--warn);
+}
+
 /* Delete board / Delete project */
 .delete-dialog {
   width: min(380px, 94vw);
