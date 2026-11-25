@@ -550,9 +550,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         href: idx.source,
         target: "_blank",
         rel: "noopener",
-        textContent: `KiCad libraries ${idx.version}`,
+        textContent: `KiCad footprint libraries ${idx.version}`,
       });
-      $("fp-license").append(a, document.createTextNode(", CC-BY-SA 4.0 with the KiCad libraries exception"));
+      // CC-BY-SA 4.0 §3(a): credit, and the licence text (the release's LICENSE.md, served beside it)
+      const license = Object.assign(document.createElement("a"), {
+        href: new URL("LICENSE.md", fplib.base).href,
+        target: "_blank",
+        rel: "noopener",
+        textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
+      });
+      $("fp-license").append(a, document.createTextNode(", "), license);
     } catch (e) {
       page.status(String(e));
       return;

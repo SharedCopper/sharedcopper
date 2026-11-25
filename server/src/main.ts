@@ -20,11 +20,14 @@
 //                                              served at /fplib/ (index.json, libs/<Library>.json)
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
+//   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
+//                                              /source redirects to that commit's tree (the
+//                                              AGPL/GPL source offer every page links to)
 //
 //   --doc <id>=<board.kicad_pcb> [--journal <dir> [--resume]]   documents from files (M2 tests)
 //
-// HTTP: GET /healthz; GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?);
-// GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
+// HTTP: GET /healthz; GET /source (302 to the exact commit served);
+// GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N].
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
@@ -82,6 +85,7 @@ const cfg = {
   maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
   threads: Number(env.CORE_THREADS ?? 8),
   revision: env.SHAREDCOPPER_REVISION || null,
+  source: env.SHAREDCOPPER_SOURCE?.replace(/\/+$/, "") || null,
 };
 
 if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
@@ -91,6 +95,10 @@ const coreOptions = {
   threads: cfg.threads,
 };
 const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
+// Pages link to /source; a server serving them without both values cannot say what it runs
+const sourceUrl = cfg.source && cfg.revision ? `${cfg.source}/tree/${cfg.revision}` : null;
+const sourceMissing = "this server was started without SHAREDCOPPER_SOURCE and SHAREDCOPPER_REVISION: its source commit is unknown";
+if (appDir && !sourceUrl) console.warn(`warning: ${sourceMissing}; /source answers 503`);
 
 const started = Date.now();
 const t0 = performance.now();
@@ -148,6 +156,8 @@ const types: Record<string, string> = {
   ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
   ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
+  // The footprint libraries' licence (fplib/LICENSE.md): shown in the browser as text, not downloaded
+  ".md": "text/plain; charset=utf-8",
 };
 
 const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -427,12 +437,21 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       status: "ok",
       core: core.version(),
       revision: cfg.revision,
+      source: sourceUrl,
       uptimeS: Math.round((Date.now() - started) / 1000),
       boards: store ? store.list().length : fileDocs.size,
       projects: projects ? projects.list().length : 0,
     });
   }
   if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
+
+  // The source offer (AGPL-3.0 §13; GPLv3 §6 for KiCad's code in the core browsers download): the
+  // exact commit this server and its core were built from
+  if (path === "/source") {
+    if (!sourceUrl) return json(res, 503, { error: sourceMissing });
+    res.writeHead(302, { ...isolation, Location: sourceUrl });
+    return res.end();
+  }
 
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
 

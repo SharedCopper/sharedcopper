@@ -97,3 +97,15 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the Cairo run passed both times. The log has no detail beyond the FAIL line.
 - **Repro:** rerun `scripts/compare/m9-all.sh collab-webgpu` until it fails.
 - **Why it matters:** a flaky reconnect check hides real reconnect failures.
+
+## The source offer leans on third-party hosts for the code we serve
+
+- **What:** `/source` points at our commit, but that commit names the rest of the corresponding
+  source by URL: KiCad at `kicad.lock` (gitlab.com/kicad), the wxWidgets fork
+  (`WX_REPO=https://github.com/PCBJam/wxWidgets.git`, someone else's repo), and the dependency
+  tarballs in `scripts/wasm/versions.sh` (zlib, Boost, cairo, and the rest).
+- **Repro:** delete or rewrite any of those upstreams; the commit `/source` names can no longer
+  rebuild the served core.
+- **Why it matters:** GPLv3 §6(d) makes us responsible for the source staying available for as
+  long as we serve the binary, wherever it is hosted. A third-party repo (PCBJam's fork above
+  all) can disappear or force-push without notice.

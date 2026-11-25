@@ -136,7 +136,9 @@ COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
 RUN node server/scripts/precompress.mjs core fonts web \
  && mkdir -p /data && chown node:node /data
 
+# The source offer the pages link to (/source): this commit of this repository
 ARG GIT_SHA=""
+ARG SOURCE_URL=""
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \
@@ -145,9 +147,10 @@ ENV NODE_ENV=production \
     FONTS_DIR=/app/fonts \
     APP_DIR=/app/web \
     FPLIB_DIR=/app/fplib \
-    SHAREDCOPPER_REVISION=${GIT_SHA}
+    SHAREDCOPPER_REVISION=${GIT_SHA} \
+    SHAREDCOPPER_SOURCE=${SOURCE_URL}
 LABEL org.opencontainers.image.title="SharedCopper" \
-      org.opencontainers.image.description="Real-time collaborative KiCad PCB editing in the browser, on KiCad's own core (WebAssembly)" \
+      org.opencontainers.image.description="Browser-based, real-time collaborative PCB and schematic editor running KiCad's C++ engines in WebAssembly" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later AND GPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/cinderblock/SharedCopper"
 

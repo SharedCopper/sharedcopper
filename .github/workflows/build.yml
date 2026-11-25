@@ -70,6 +70,7 @@ jobs:
           push: true
           build-args: |
             GIT_SHA=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
             ${{ env.IMAGE }}:latest
@@ -91,6 +92,8 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
           curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/
+          # The source offer every page links to: this exact commit
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8080/source)" = "${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}"
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8080/)" = 421
           curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-core.wasm | tee headers.txt
           grep -qi '^cross-origin-embedder-policy: require-corp' headers.txt
@@ -98,6 +101,7 @@ jobs:
           # KiCad's footprint libraries: the search index and one library bundle
           curl -fsS -H 'Accept-Encoding: br' -o /dev/null http://127.0.0.1:8080/fplib/index.json
           curl -fsS -o /dev/null http://127.0.0.1:8080/fplib/libs/Resistor_SMD.json
+          curl -fsS -D - -o /dev/null http://127.0.0.1:8080/fplib/LICENSE.md | grep -qi "^content-type: text/plain"
           docker logs sc
           docker rm -f sc
 

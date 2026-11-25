@@ -29,6 +29,7 @@ Environment (all optional; the image sets the paths):
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
+| `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both it answers `503` and the server logs a warning at startup |
 
 The reverse proxy must pass WebSocket upgrades on `/collab` and must not strip the
 `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` / `Cross-Origin-Resource-Policy`

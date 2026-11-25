@@ -1,11 +1,11 @@
 # SharedCopper
 
-**SharedCopper for KiCad:** a browser-native, real-time collaborative PCB/schematic editor that
-uses KiCad's own engines (compiled to WebAssembly) so `.kicad_pcb` / `.kicad_sch` /
-`.kicad_pro` files stay 100% compatible.
+**SharedCopper** is a standalone, browser-based PCB and schematic editor with real-time
+collaboration. It runs KiCad's C++ engines compiled to WebAssembly, so `.kicad_pcb`, `.kicad_sch`,
+and `.kicad_pro` files stay 100% compatible, with no desktop install.
 
 > SharedCopper is not affiliated with or endorsed by the KiCad project. "KiCad" is a trademark
-> of its owner and is used here only to describe compatibility.
+> of its owner and is used here only to identify the file formats, the upstream source code, and the libraries.
 > (The local checkout folder may still be called `KiCadWeb`, the project's early working name.)
 
 ## Status
@@ -79,7 +79,15 @@ Behind a TLS reverse proxy that passes WebSockets. Settings, storage and health 
 ## Licensing
 
 New code in this repository is licensed under the [GNU AGPL-3.0-or-later](LICENSE). KiCad
-source (and our patches to KiCad files) stays under KiCad's GPL-3.0-or-later; combining the two
-is permitted by section 13 of both licenses. KiCad libraries are CC-BY-SA 4.0 (with the KiCad
-libraries exception); the image serves an unmodified release of the footprint libraries
-(`fplib.lock`), credited in the footprint chooser.
+source (and our patches to KiCad files) stays under KiCad's GPL-3.0-or-later; section 13 of both
+licenses permits combining them, and the combined application is governed by AGPL-3.0-or-later.
+KiCad's footprint libraries are CC-BY-SA 4.0 with the KiCad libraries exception: the container image
+serves an unmodified release (`fplib.lock`) with its `LICENSE.md` (at `/fplib/LICENSE.md`), and
+the footprint chooser credits and links both.
+
+Every page links to `/source`, which redirects to the exact commit the server was built from
+(`SHAREDCOPPER_SOURCE` and `SHAREDCOPPER_REVISION`, from the image's `SOURCE_URL` and `GIT_SHA`
+build args, which CI sets). That commit contains our code, the build scripts, our KiCad patches, and
+the pinned upstream KiCad commit (`kicad.lock`). If you run a modified version for network users,
+build it with `SOURCE_URL` pointing at your own repository: AGPL-3.0 section 13 requires you to
+offer them its corresponding source.
