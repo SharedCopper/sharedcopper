@@ -22,6 +22,8 @@
 //   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
+//   CHECKPOINT_EVERY (200)                     a permanent save every N op groups per document:
+//                                              rebuilding an old version (history) starts there
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
@@ -33,6 +35,12 @@
 // GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
 // DELETE /api/boards/<id> (409 for a project's board: delete the project).
+// History (B1; a project's schematic: the same under /api/projects/<id>/schematic/history):
+// GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
+// ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
+// which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
+// name or rename a version); DELETE /api/boards/<id>/history/names/<seq>. A version's board is
+// GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded);
@@ -44,7 +52,7 @@
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
@@ -52,6 +60,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMessage, Peer, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
+import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CLOSE_DELETED, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
 import { decodeSheets } from "./model.ts";
@@ -91,6 +100,7 @@ const cfg = {
     .filter(Boolean),
   snapshotEvery: Number(env.SNAPSHOT_EVERY ?? 50),
   snapshotIntervalMs: Number(env.SNAPSHOT_INTERVAL_S ?? 60) * 1000,
+  checkpointEvery: Number(env.CHECKPOINT_EVERY ?? 200),
   maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
   threads: Number(env.CORE_THREADS ?? 8),
   revision: env.SHAREDCOPPER_REVISION || null,
@@ -98,6 +108,8 @@ const cfg = {
 };
 
 if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
+if (!Number.isInteger(cfg.checkpointEvery) || cfg.checkpointEvery < 1)
+  throw new Error(`CHECKPOINT_EVERY must be a whole number of op groups, at least 1 (got ${JSON.stringify(env.CHECKPOINT_EVERY)})`);
 const coreOptions = {
   coreDir: resolve(cfg.coreDir),
   fontsDir: cfg.fontsDir ? resolve(cfg.fontsDir) : undefined,
@@ -117,10 +129,27 @@ jobs.warm();
 
 const trash = cfg.dataDir ? new Trash(resolve(cfg.dataDir)) : null;
 const store = trash
-  ? new BoardStore({ dataDir: resolve(cfg.dataDir!), core, jobs, trash, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+  ? new BoardStore({
+      dataDir: resolve(cfg.dataDir!),
+      core,
+      jobs,
+      trash,
+      snapshotEvery: cfg.snapshotEvery,
+      snapshotIntervalMs: cfg.snapshotIntervalMs,
+      checkpointEvery: cfg.checkpointEvery,
+    })
   : null;
 const projects = store && trash
-  ? new ProjectStore({ dataDir: resolve(cfg.dataDir!), core, boards: store, jobs, trash, snapshotEvery: cfg.snapshotEvery, snapshotIntervalMs: cfg.snapshotIntervalMs })
+  ? new ProjectStore({
+      dataDir: resolve(cfg.dataDir!),
+      core,
+      boards: store,
+      jobs,
+      trash,
+      snapshotEvery: cfg.snapshotEvery,
+      snapshotIntervalMs: cfg.snapshotIntervalMs,
+      checkpointEvery: cfg.checkpointEvery,
+    })
   : null;
 // Update PCB from Schematic's group on a board names the schematic's seq it was computed from
 if (store && projects) {
@@ -136,16 +165,14 @@ for (const spec of values.doc) {
   const proPath = path.replace(/\.kicad_pcb$/, ".kicad_pro");
   const pro = existsSync(proPath) ? readFileSync(proPath) : null;
   const name = path.replace(/^.*[\\/]/, "").replace(/\.kicad_pcb$/, "");
-  const journalPath = values.journal ? join(values.journal, `${id}.jsonl`) : null;
-  if (journalPath && existsSync(journalPath) && !values.resume) {
-    // A run without --resume starts a new history; the marker tells a later --resume so
-    appendFileSync(journalPath, JSON.stringify({ restart: Date.now(), from: path }) + "\n");
-  } else if (journalPath) {
-    mkdirSync(values.journal!, { recursive: true });
-  }
-  const entries = journalPath && values.resume ? DocSession.readJournal(journalPath) : [];
+  if (values.journal) mkdirSync(values.journal, { recursive: true });
+  // A run without --resume starts a new history (a restart marker tells a later --resume so)
+  const journal = values.journal
+    ? new FileJournalStore(join(values.journal, `${id}.jsonl`), { restart: values.resume ? undefined : { restart: Date.now(), from: path } })
+    : new MemoryJournalStore();
   const base = DocSession.baseOf(core, readFileSync(path), pro, name);
-  fileDocs.set(id, new DocSession({ core, id, name, pro, jobs, base, entries, journalPath }));
+  const storage = { journal, checkpoints: new MemoryCheckpointStore(base), names: new MemoryNameStore() };
+  fileDocs.set(id, new DocSession({ core, id, name, pro, jobs, storage, checkpointEvery: cfg.checkpointEvery }));
 }
 
 /** A document by id: a board, or a project's schematic ("sch:<project id>"). */
@@ -274,6 +301,72 @@ async function readUpload(req: IncomingMessage) {
   };
 }
 
+/** A small JSON request body (at most 64 KB). */
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 64 * 1024) throw bad(413, "request body larger than 64 KB");
+    chunks.push(c as Buffer);
+  }
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
+    return v as Record<string, unknown>;
+  } catch (e) {
+    throw bad(400, `bad JSON body: ${(e as Error).message ?? e}`);
+  }
+}
+
+/**
+ * A document's history (B1): @a rest is the path after `.../history`. @a origin: seq 0 as the list
+ * shows it (when and by whom the document was uploaded).
+ */
+async function historyApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  doc: DocSession,
+  rest: string[],
+  query: URLSearchParams,
+  origin: { at: number; by: string | null; what: string },
+) {
+  const seqArg = (s: string | undefined) => {
+    const n = Number(s);
+    if (s === undefined || s === "" || !Number.isInteger(n) || n < 0) throw bad(400, `bad seq ${JSON.stringify(s)}`);
+    return n;
+  };
+  if (rest.length === 0) {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const before = query.get("before");
+    const page = doc.history(before === null ? undefined : seqArg(before), Number(query.get("limit") ?? 50));
+    // Seq 0 (the upload) closes the list
+    if (page.next === null && (before === null || Number(before) > 0)) {
+      const name = page.names.find((n) => n.seq === 0)?.name;
+      page.versions.push({ seq: 0, at: origin.at, author: origin.by, clientId: "", ops: 0, summary: origin.what, ...(name ? { name } : {}) });
+    }
+    return json(res, 200, page);
+  }
+  if (rest[0] === "names" && rest.length === 2) {
+    const seq = seqArg(rest[1]);
+    if (req.method === "PUT") {
+      const body = await readJson(req);
+      if (typeof body.name !== "string") throw bad(400, "send {name, by}");
+      return json(res, 200, { named: doc.nameVersion(seq, body.name, typeof body.by === "string" ? body.by : ""), names: doc.names() });
+    }
+    if (req.method === "DELETE") {
+      if (!doc.unnameVersion(seq)) return json(res, 404, { error: `version ${seq} has no name` });
+      return json(res, 200, { names: doc.names() });
+    }
+    return json(res, 405, { error: "method not allowed" });
+  }
+  if (rest.length === 2 && rest[1] === "restore") {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, doc.restoreOps(seqArg(rest[0])));
+  }
+  return json(res, 404, { error: "unknown endpoint" });
+}
+
 async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (parts.length === 2) {
     if (req.method === "GET") {
@@ -295,7 +388,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   }
 
   const id = parts[2] ?? "";
-  if (req.method === "DELETE") {
+  if (req.method === "DELETE" && parts[3] !== "history") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     if (fileDocs.has(id)) return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
     if (!store?.has(id)) return json(res, 404, { error: "no such board" });
@@ -316,6 +409,15 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info() });
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
+
+  if (what === "history") {
+    const meta = store?.has(id) ? store.meta(id) : null;
+    return historyApi(req, res, doc, parts.slice(4), query, {
+      at: meta?.createdAt ?? started,
+      by: meta?.uploadedBy ?? null,
+      what: "uploaded the board",
+    });
+  }
 
   if (what === "download" || what === "save") {
     const at = query.get("seq");
@@ -411,7 +513,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   const id = parts[2] ?? "";
   if (!projects.has(id)) return json(res, 404, { error: "no such project" });
-  if (req.method === "DELETE") {
+  if (req.method === "DELETE" && !(parts[3] === "schematic" && parts[4] === "history")) {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     return json(res, 200, deletedBody(projects.remove(id)));
   }
@@ -423,6 +525,13 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const sch = projects.schSession(id);
     return json(res, 200, { ...meta, seq: doc?.seq ?? null, clients: doc?.info().clients ?? [], schSeq: sch?.seq ?? null });
   }
+
+  if (what === "schematic" && parts[4] === "history")
+    return historyApi(req, res, projects.schSession(id)!, parts.slice(5), query, {
+      at: meta.createdAt,
+      by: meta.uploadedBy ?? null,
+      what: "uploaded the project",
+    });
 
   if (what === "schematic") {
     // The schematic document's sheet files now, or rebuilt at an earlier ?seq= (as a board's save)

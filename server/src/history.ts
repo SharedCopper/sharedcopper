@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A document's history as people read it (B1): one version per accepted op group, with who made it,
+// when, and a short summary of what it did ("moved 3 footprints", "routed 2 tracks"), derived from
+// the group's ops. The summary is computed once, when the group is accepted, from the ops the client
+// captured (they carry KiCad's class name and the properties that changed); groups journaled before
+// B1 get one derived from the journaled ops (the item type read from each state, no property list).
+
+import type { ApplyOp, CapturedOp, OpSource, VersionInfo } from "../../app/src/collab/protocol.ts";
+import type { JournalEntry, VersionName } from "./journal.ts";
+
+export type { VersionInfo } from "../../app/src/collab/protocol.ts";
+
+/** The author of groups the server makes itself (a fill job's result). */
+export const FILL_AUTHOR = "Server (zone fill)";
+
+/** A noun for each kind of item: KiCad class names (captured ops) and IPC-API message names
+ *  (journaled states). [singular, plural] */
+const NOUNS: Record<string, [string, string]> = {
+  FOOTPRINT: ["footprint", "footprints"],
+  FootprintInstance: ["footprint", "footprints"],
+  PCB_TRACK: ["track", "tracks"],
+  Track: ["track", "tracks"],
+  PCB_ARC: ["track", "tracks"],
+  Arc: ["track", "tracks"],
+  PCB_VIA: ["via", "vias"],
+  Via: ["via", "vias"],
+  ZONE: ["zone", "zones"],
+  Zone: ["zone", "zones"],
+  PCB_SHAPE: ["graphic", "graphics"],
+  BoardGraphicShape: ["graphic", "graphics"],
+  PCB_TEXT: ["text", "texts"],
+  BoardText: ["text", "texts"],
+  PCB_TEXTBOX: ["text box", "text boxes"],
+  BoardTextBox: ["text box", "text boxes"],
+  Dimension: ["dimension", "dimensions"],
+  PCB_GROUP: ["group", "groups"],
+  Group: ["group", "groups"],
+  PCB_TABLE: ["table", "tables"],
+  Table: ["table", "tables"],
+  PCB_REFERENCE_IMAGE: ["image", "images"],
+  ReferenceImage: ["image", "images"],
+  SCH_SYMBOL: ["symbol", "symbols"],
+  symbol: ["symbol", "symbols"],
+  SchematicSymbol: ["symbol", "symbols"],
+  SCH_SHEET: ["sheet", "sheets"],
+  sheet: ["sheet", "sheets"],
+  SheetSymbol: ["sheet", "sheets"],
+  SCH_LINE: ["wire", "wires"],
+  SchematicLine: ["wire", "wires"],
+  SCH_JUNCTION: ["junction", "junctions"],
+  Junction: ["junction", "junctions"],
+  SCH_NO_CONNECT: ["no-connect flag", "no-connect flags"],
+  NoConnectMarker: ["no-connect flag", "no-connect flags"],
+  SCH_BUS_WIRE_ENTRY: ["bus entry", "bus entries"],
+  SCH_BUS_BUS_ENTRY: ["bus entry", "bus entries"],
+  BusEntry: ["bus entry", "bus entries"],
+  SCH_LABEL: ["label", "labels"],
+  LocalLabel: ["label", "labels"],
+  SCH_GLOBALLABEL: ["global label", "global labels"],
+  GlobalLabel: ["global label", "global labels"],
+  SCH_HIERLABEL: ["hierarchical label", "hierarchical labels"],
+  HierarchicalLabel: ["hierarchical label", "hierarchical labels"],
+  SCH_DIRECTIVE_LABEL: ["directive label", "directive labels"],
+  DirectiveLabel: ["directive label", "directive labels"],
+  SCH_TEXT: ["text", "texts"],
+  SchematicText: ["text", "texts"],
+  SCH_TEXTBOX: ["text box", "text boxes"],
+  SchematicTextBox: ["text box", "text boxes"],
+  SCH_SHAPE: ["graphic", "graphics"],
+  SchematicGraphicShape: ["graphic", "graphics"],
+  SCH_BITMAP: ["image", "images"],
+  SchematicImage: ["image", "images"],
+  SCH_RULE_AREA: ["rule area", "rule areas"],
+  SchematicRuleArea: ["rule area", "rule areas"],
+  ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
+};
+
+const nounOf = (type: string): [string, string] =>
+  NOUNS[type] ?? (/^PCB_DIM/.test(type) ? ["dimension", "dimensions"] : ["item", "items"]);
+
+/**
+ * The item type of a journaled state: a protobuf Any's message name (field 1, the type URL), the head
+ * of an s-expression state (schematic symbols and sheets), or the ERC exclusions' JSON.
+ */
+export function typeOfState(state: string | undefined): string {
+  if (!state) return "";
+  const bytes = Buffer.from(state.slice(0, 200), "base64");
+  if (!bytes.length) return "";
+  if (bytes[0] === 0x28 /* ( */) return /^\((\w+)/.exec(bytes.toString("latin1"))?.[1] ?? "";
+  if (bytes[0] === 0x5b /* [ */ || bytes[0] === 0x7b /* { */) return "ERC_EXCLUSIONS";
+  if (bytes[0] !== 0x0a) return "";
+  // varint length of the type URL
+  let len = 0;
+  let shift = 0;
+  let i = 1;
+  for (; i < bytes.length && i < 6; i++) {
+    len |= (bytes[i] & 0x7f) << shift;
+    shift += 7;
+    if (!(bytes[i] & 0x80)) break;
+  }
+  const url = bytes.toString("latin1", i + 1, i + 1 + len);
+  return url.slice(url.lastIndexOf(".") + 1);
+}
+
+const MOVE_PROPS = new Set(["Position X", "Position Y", "Start X", "Start Y", "End X", "End Y", "Center X", "Center Y", "Mid X", "Mid Y"]);
+
+/** What an op did, as a verb. */
+function verbOf(op: { kind: string; props?: string[] }, noun: string) {
+  if (op.kind === "remove") return "deleted";
+  if (op.kind === "add") {
+    if (noun === "track") return "routed";
+    if (noun === "footprint" || noun === "symbol" || noun === "via") return "placed";
+    if (noun === "wire" || noun === "zone" || noun === "graphic") return "drew";
+    return "added";
+  }
+  const props = op.props ?? [];
+  if (props.length && props.every((p) => MOVE_PROPS.has(p))) return "moved";
+  if (props.includes("Orientation") || props.includes("Angle")) return "rotated";
+  return "edited";
+}
+
+/** "moved 3 footprints, routed 2 tracks" (the two biggest kinds of change, then "+N more"). */
+export function summarize(ops: { kind: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
+  if (!ops.length) return "no changes";
+  const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
+  ops.forEach((op, i) => {
+    const type = op.type || typeOfState(op.state ?? op.after);
+    const nouns = nounOf(type);
+    let verb = verbOf(op, nouns[0]);
+    if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
+    if (nouns[0] === "ERC exclusion list") verb = "changed";
+    const key = `${verb} ${nouns[0]}`;
+    const c = counts.get(key);
+    if (c) c.n++;
+    else counts.set(key, { verb, nouns, n: 1, first: i });
+  });
+  const parts = [...counts.values()].sort((a, b) => b.n - a.n || a.first - b.first);
+  const phrase = (p: (typeof parts)[number]) =>
+    p.nouns[0] === "ERC exclusion list" ? "changed ERC exclusions" : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+  const shown = parts.slice(0, 2).map(phrase).join(", ");
+  const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);
+  return rest ? `${shown} +${rest} more` : shown;
+}
+
+/** The summary of an accepted group: what restored or computed it, then what its ops did. */
+export function summaryOf(doc: string, captured: CapturedOp[] | ApplyOp[], opts: { source?: OpSource; fill?: boolean }) {
+  const s = summarize(captured as { kind: string }[], { fill: opts.fill });
+  const src = opts.source;
+  if (src && src.doc === doc && src.what === "Restore") return `restored version ${src.seq} (${s})`;
+  if (src) return `${src.what}: ${s}`;
+  return s;
+}
+
+/** A journal entry as the history lists it. */
+export function versionOf(doc: string, e: JournalEntry, names: Map<number, VersionName>): VersionInfo {
+  const fill = e.clientId === "server" && e.gid.startsWith("fill-");
+  const v: VersionInfo = {
+    seq: e.seq,
+    at: e.at,
+    // Before B1 only a fill job's groups could be labelled: they came from the server
+    author: e.author ?? (fill ? FILL_AUTHOR : null),
+    clientId: e.clientId,
+    ops: e.ops.length,
+    summary: e.summary ?? summaryOf(doc, e.ops, { source: e.source, fill }),
+  };
+  if (e.source) v.source = e.source;
+  const n = names.get(e.seq);
+  if (n) v.name = n.name;
+  return v;
+}
