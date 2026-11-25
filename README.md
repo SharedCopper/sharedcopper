@@ -54,9 +54,9 @@ KiCad); undo and redo your own edits; and see everyone else's cursors, selection
 they happen. Downloads include the live schematic files, in KiCad 10.0 format by default
 ([parity plan](plans/parity.md)). Schematic and board in sync (M10, in progress,
 [results](docs/build/m10-results.md)): Update PCB from Schematic (F8) and Update Schematic from PCB
-run KiCad's own update code with the dialogs' options, preview the changes in KiCad's report, and
-apply each update as one edit everyone sees and can undo in one step; the board's history records
-which schematic revision each update came from.
+run KiCad's own update code with KiCad's dialog options, preview changes in KiCad's report, and apply
+each update as a single edit that everyone sees and can undo in one step. Board history records which
+schematic revision each PCB update came from.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

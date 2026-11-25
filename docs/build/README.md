@@ -85,6 +85,23 @@ bash scripts/symlib/fetch.sh           # KiCad's symbol libraries (symlib.lock) 
                                        # from the archive in place; the smoke and the browser test use it
 ```
 
+Schematic ↔ board (M10, results: [m10-results.md](m10-results.md); KiCad patches 0057–0063): pcbnew's
+Update PCB from Schematic (`BOARD_NETLIST_UPDATER` on eeschema's netlist) and eeschema's Update
+Schematic from PCB (`BACK_ANNOTATE` on the board's netlist) without their frames
+(`core-harness/src/project_sync.h`, `sch_netlist.h`), each update one op group:
+
+```bash
+bash scripts/project-sync/smoke.sh     # core level, native and wasm: three copies of 4 demo projects, 14 steps
+                                       # (scripts/project-sync/steps.json), converged, native == wasm
+                                       # -> build/project-sync/summary.txt (official libraries unpacked there)
+bash scripts/project-sync/oracle.sh build/project-sync/fplib
+                                       # the same update by KiCad itself: the pinned kicad-cli's headless API
+                                       # server (ImportNetlist), boards compared footprint by footprint
+bash scripts/project-sync-test.sh cairo webgpu   # two browsers: the panels, F8, undo, phone width, and the
+                                       # KiCad 10.0.8 round trip of the project (sheets + ERC, board + DRC)
+bash scripts/compare/m10-all.sh        # the M10 tests and every suite before them, then the image + deploy test
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel
@@ -270,6 +287,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, jobs |
 | `core-harness/src/collab.cpp` | Ops captured from / applied through BOARD_COMMIT, edits for the UI tools, fidelity report |
 | `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
+| `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`) |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |

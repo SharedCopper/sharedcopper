@@ -613,7 +613,25 @@ Steps (increment a):
 3. [x] App: protocol, worker, the two panels, F8, `source` on op groups (client, server, journal); e2e
        U1–U8 on Cairo and WebGPU (`scripts/project-sync-test.sh`, 9/9 each), KiCad 10.0.8 round trip
        (schematic re-saved at 20260306, ERC exit 0; board re-saved at 20260206, DRC exit 0)
-4. [ ] Every suite (`scripts/compare/m10-all.sh`), docs, Gemini 4 Neon review of the new copy, merge
+4. [x] Every suite (`scripts/compare/m10-all.sh` in `~/build/KiCadWeb-563fe3c3` on `2e812f9`, 2026-11-25
+       6:30–8:21 AM PST (14:30–16:21Z)): 29 of 30 green at once, image and deploy test included; the board
+       selection test failed S3 (`"windowOk":false`), then S17 alone on a rerun (`"drawn":15` of 281
+       sampled), then passed: ISSUES.md's flaky selection test. Docs, merge
+   Gemini 4 Neon review: took its usage paragraph (pending changes, "newly added footprints are spread
+   out", "reference designators", "other fields"), the README's two sentences, "PCB updated: N changes
+   applied." (it covers additions and removals), "PCB" throughout the Update PCB panel, "Annotate…" (it
+   opens the panel) and "Continue Anyway", and "haven't synced yet". Kept "Infos" (KiCad's report panel's
+   own chip) and KiCad's messages verbatim.
+
+Where to resume (next: increment b, then h → c → g → d → e → f): b is cvpcb's model in the core.
+From the pinned source: cvpcb's filtering is `FOOTPRINT_FILTER` (`include/footprint_filter.h`, GUI-free:
+the symbol's `ki_fp_filters` patterns, pin count, library; `common/footprint_filter.cpp`) applied by `FOOTPRINTS_LISTBOX::SetFootprints`
+(`cvpcb/footprints_listbox.cpp`, GUI: its filtering loop is the part to split out; cvpcb's automatic
+association is `cvpcb/auto_associate.cpp`); the assignment itself
+is the symbol's Footprint field (`SchEditSetField`, one op group for a batch as cvpcb's Apply/Save does);
+the footprint index is the server's `/fplib/index.json` (the page's `FootprintLibrary`) plus project
+libraries, the preview `FootprintPreview()` (`core-harness/src/footprints.h`). Keep using
+`~/build/m10-run.sh <sha> [command]` on `~/build/KiCadWeb-563fe3c3` and `scripts/compare/m10-all.sh`.
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -1007,6 +1025,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - [x] M9 increment 5 (copy and paste, Annotate, hierarchical sheets, Sync Sheet Pins): merged into
       master after every suite passed (selection's S3 on its rerun): `9344917`; CI "Build image" run
       45592842010 succeeded (the claim push's, 45562406974, too)
+- [x] M10 increment a (Update PCB from Schematic, Update Schematic from PCB; patches 0057–0063):
+      merged into master after every suite passed
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

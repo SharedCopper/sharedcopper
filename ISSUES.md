@@ -89,7 +89,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   (2026-11-24, `~/build/KiCadWeb-6945c008`, 5 WebGPU runs). The layout test's box drag did it once
   too (B3 `"selected":0` on WebGPU, green on the rerun). Cairo too, once: S3 (`"shiftAdds":false`)
   in M9 increment 5's `m9-all.sh` run (2026-11-25, `~/build/KiCadWeb-563fe3c3`, the machine busy with
-  another checkout's tests), green on the rerun.
+  another checkout's tests), green on the rerun. M10 a's `m10-all.sh` run (Cairo): S3
+  (`"windowOk":false`), then on a rerun S17 alone (`"drawn":15` of 281 sampled pixels of a selected
+  track), then green.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 

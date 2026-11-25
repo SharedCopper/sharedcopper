@@ -238,7 +238,7 @@ export class UpdatePcbPanel {
       this.status.textContent = r.error ?? "";
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = "Annotate";
+      b.textContent = "Annotate…";
       b.addEventListener("click", () => this.deps.annotate());
       this.confirm.append(b);
       this.confirm.hidden = false;
@@ -246,7 +246,7 @@ export class UpdatePcbPanel {
       this.status.textContent = r.error ?? "";
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = "Continue";
+      b.textContent = "Continue Anyway";
       b.addEventListener("click", () => {
         this.allowDuplicateSheetNames = true;
         void this.preview();
@@ -264,7 +264,7 @@ export class UpdatePcbPanel {
   async preview() {
     if (this.host.hidden) return;
     if (!this.deps.board) {
-      this.status.textContent = "This project has no board.";
+      this.status.textContent = "This project has no PCB.";
       this.updateButton.disabled = true;
       return;
     }
@@ -291,7 +291,7 @@ export class UpdatePcbPanel {
     // The schematic as the server has it: this page's edits sent and acknowledged first, and no one
     // else's applied while the update is computed
     if (!(await schematic.settled())) {
-      this.status.textContent = "Your schematic edits have not reached the server yet. Try again in a moment.";
+      this.status.textContent = "Your schematic edits haven't synced yet. Try again in a moment.";
       this.updateButton.disabled = false;
       return { ok: false, error: "schematic edits pending", ops: [] };
     }
@@ -312,7 +312,7 @@ export class UpdatePcbPanel {
     }
     this.report.set("Changes Applied to PCB", result.report ?? []);
     const n = result.ops.length;
-    this.status.textContent = n ? `Board updated: ${n} item${n === 1 ? "" : "s"} changed.` : "No changes to the board.";
+    this.status.textContent = n ? `PCB updated: ${n} change${n === 1 ? "" : "s"} applied.` : "No changes to the PCB.";
     // pcbnew then moves the new footprints with the pointer; here they are selected, ready to move
     if (result.added?.length) await this.deps.selectOnBoard(result.added);
     return result;
@@ -463,7 +463,7 @@ export class UpdateSchematicPanel {
     // Re-linking ends with the board's footprints linked to their symbols again
     if (options.relink) await board.edit(() => this.deps.core.request("kicadweb.project.v1.RelinkFootprints", {}));
     const n = result.ops.length;
-    this.status.textContent = n ? `Schematic updated: ${n} item${n === 1 ? "" : "s"} changed.` : "No changes to the schematic.";
+    this.status.textContent = n ? `Schematic updated: ${n} change${n === 1 ? "" : "s"} applied.` : "No changes to the schematic.";
     return result;
   }
 }
