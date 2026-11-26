@@ -1199,7 +1199,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       run 45693883078 failed fetching KiCad (`curl 56 Recv failure: Connection reset by peer`), its rerun
       succeeded
 - [x] M10 increment h (decoupling links on the schematic; no KiCad patch): merged into master after every
-      suite passed (sch-collab's T3 on its rerun)
+      suite passed (sch-collab's T3 on its rerun; after merging master's B1, the touched suites and the
+      history test green again): `a2b4d9d`, `ec3bbf5`, `c8db3d2`, merge `186f5b7`; CI "Build image" run
+      45723984143 succeeded
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
