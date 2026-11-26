@@ -61,7 +61,7 @@ from B1's `…-3aae0330`; the wasm core built cold there, since this increment a
    box-select context menu, Compare with live, DRC report.
 5. [x] Store-level test `history-test.sh ops` (25/25) + browser tests (Cairo, WebGPU: 40/40 each); regressions
    (collab, project, deploy).
-6. [x] Copy review applied. [x] Results doc, parity.md. [x] Merged tree re-verified (all suites green). [ ] Push; CI.
+6. [x] Copy review applied. [x] Results doc, parity.md. [x] Merged tree re-verified (all suites green). [x] Pushed; CI green (run 45727497555 on 4f04142).
 
 ## Findings
 
