@@ -288,7 +288,12 @@ body.project:not(.showing-board) #history-panel {
 
 .history-conflicts .segmented {
   margin-left: 16px;
-  width: 9em;
+}
+
+.history-conflicts .segmented button {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  white-space: nowrap;
 }
 
 .diff-swatch {

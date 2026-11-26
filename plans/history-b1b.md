@@ -59,9 +59,9 @@ from B1's `…-3aae0330`; the wasm core built cold there, since this increment a
 3. [x] Core: `ViewerShowDiff` (viewer.cpp), Embind, Worker request; built on sentinel (cold 404 s).
 4. [x] Client: plan/apply flow, bar + panel (row menu, replay multi-select, conflicts chips, counts),
    box-select context menu, Compare with live, DRC report.
-5. [ ] Store-level test `history-test.sh ops` (25/25) + browser tests (Cairo, WebGPU); regressions
+5. [x] Store-level test `history-test.sh ops` (25/25) + browser tests (Cairo, WebGPU: 40/40 each); regressions
    (collab, project, deploy).
-6. [x] Copy review applied. [ ] Results doc, parity.md; merge, push, CI.
+6. [x] Copy review applied. [x] Results doc, parity.md. [x] Merged tree re-verified (all suites green). [ ] Push; CI.
 
 ## Findings
 

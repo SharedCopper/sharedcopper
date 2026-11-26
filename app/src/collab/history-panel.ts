@@ -787,6 +787,8 @@ export class HistoryPanel {
     } else await this.leavePlan();
     if (token !== this.token) return;
     this.planView = { req, plan: null, board: 0 };
+    // A new operation: the last one's DRC report goes
+    if (this.report) this.dismissReport();
     this.setReadOnly(true);
     this.renderBar();
     this.render();

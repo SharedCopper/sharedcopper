@@ -853,13 +853,18 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     shared and editable by anyone (no accounts yet). Seq 0, the upload, is a version too.
   - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
     project page needs a second schematic in the core and its sheet navigation on it); per-item
-    history ("who changed this footprint", from the journal's kiids); branch from a seq; visual diff
-    between two versions; the restore is exact but for ISSUES.md's rectangle corner order (ops) and
-    item order in KiCad's lists.
+    history ("who changed this footprint", from the journal's kiids); branch from a seq; B1b's
+    operations on the schematic (its panel first); denser checkpoints for big boards (B1b's open
+    question 1); the restore is exact but for ISSUES.md's rectangle corner order (ops) and item order
+    in KiCad's lists.
   - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
     version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
-    confirm and "Compare with now", DRC after each. — in progress, branch
-    `worktree-agent-a110dbe7b3d2de8f8` (2026-11-25; takes over a cancelled thread that left no commits)
+    confirm and "Compare with live", DRC after each. — done 2026-11-25 (branch
+    `worktree-agent-a110dbe7b3d2de8f8`; took over a cancelled thread that left no commits); plan
+    [history-b1b.md](history-b1b.md), results [b1b-results.md](../docs/build/b1b-results.md). One
+    engine on the server (`DocSession.planHistory`, `POST .../history/plan`) for all of them; the diff
+    drawn by KiCad's own diff renderer (`ViewerShowDiff`); DRC's report filtered to what the operation
+    changed. Plans take 0.1–0.4 s on the 6000-group pic_programmer and 4–10 s on vme-wren (rebuilds).
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
