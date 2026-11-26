@@ -48,7 +48,7 @@ for step in "${steps[@]}"; do
     flow)
       rm -rf "$OUT/flow"
       log "the ESP-XB2 flow: import over HTTP, Update PCB, Update Footprints, DRC"
-      in_image playwright bash "$ROOT/scripts/project/flow-test.sh" "$core" "$FONTS" "$FPLIB" "$fixture" "$OUT/flow" || status=1
+      in_image playwright node "$ROOT/scripts/project/flow-test.ts" --core "$core" --fonts "$FONTS" --fplib "$FPLIB"         --fixture "$fixture" --out "$OUT/flow" || status=1
       ;;
     cairo | webgpu)
       rm -rf "$OUT/$step"

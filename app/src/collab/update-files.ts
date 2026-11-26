@@ -2,12 +2,13 @@
 //
 // The project page's Update Files… (B3a): files changed in desktop KiCad go into the live project.
 // Drop the changed files or the project's folder, see what would change (the server's dry run: one
-// edit to the schematic, one to the PCB, the libraries and settings replaced), confirm, and then go
-// on to Update PCB from Schematic, as in KiCad after editing the schematic. The API is
+// version of the schematic, one of the PCB, the libraries and settings replaced), confirm, and then
+// go on to Update PCB from Schematic, as in KiCad after editing the schematic. The API is
 // POST /api/projects/<id>/files (server/src/projects.ts importFiles, docs/deploy.md).
 //
 // The page reloads after an import that replaced libraries or settings (its core read them when it
-// opened); the URL's #after-import brings this dialog back on its last step after the reload.
+// opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
+// with import n from the project's import log.
 
 import { DialogShell } from "./dialog-shell";
 
@@ -23,14 +24,23 @@ interface DocImport {
   exact: boolean;
 }
 
+type FileAction = "added" | "replaced" | "removed" | "unchanged";
+
 export interface ImportAnswer {
   dryRun: boolean;
   import: number | null;
   documents: { schematic?: DocImport; board?: DocImport };
-  files: { path: string; kind: string; action: "added" | "replaced" | "removed" | "unchanged" }[];
+  files: { path: string; kind: string; action: FileAction }[];
   versions: { schematic?: number; board?: number };
   warnings: string[];
   error?: string;
+}
+
+/** A line of the project's import log (server/src/import.ts ImportRecord), the parts used here. */
+interface ImportRecord {
+  n: number;
+  files: { path: string; kind: string; action: string }[];
+  versions: { schematic?: number; board?: number };
 }
 
 interface Chosen {
@@ -40,7 +50,7 @@ interface Chosen {
 }
 
 /** The marker in the URL that brings the dialog back after the reload an import causes. */
-const AFTER_IMPORT = "#after-import";
+const AFTER_IMPORT = "#after-import=";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -49,6 +59,22 @@ function listRefs(refs: string[], max = 8) {
   if (refs.length <= max) return refs.length < 3 ? refs.join(" and ") : `${refs.slice(0, -1).join(", ")}, and ${refs[refs.length - 1]}`;
   return `${refs.slice(0, max).join(", ")}, and ${refs.length - max} more`;
 }
+
+/** The history's summary of an edit ("Edited 105 symbols, drew 96 wires, and 265 other edits") as
+ *  what an import would do ("Edits 105 symbols, draws 96 wires, and makes 265 other edits"). */
+export function willDo(summary: string) {
+  const verbs: Record<string, string> = {
+    edited: "edits", drew: "draws", placed: "places", routed: "routes", deleted: "deletes", moved: "moves",
+    rotated: "rotates", added: "adds", filled: "fills", changed: "changes",
+  };
+  const s = summary
+    .replace(/\bchanged the project settings\b/i, "changed project settings")
+    .replace(/\b(\d+) other edits?\b/, (_, n: string) => `makes ${n} other edit${n === "1" ? "" : "s"}`)
+    .replace(/\b(edited|drew|placed|routed|deleted|moved|rotated|added|filled|changed)\b/gi, (w) => verbs[w.toLowerCase()] ?? w);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace", removed: "Remove", unchanged: "Keep" };
 
 /** Every file under a dropped folder, with its path. */
 async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
@@ -74,6 +100,16 @@ export interface UpdateFilesDeps {
   updatePcb: (() => void) | null;
 }
 
+/** What an import changed, for its last step: from the answer, or after a reload from the log. */
+interface Outcome {
+  versions: { schematic?: number; board?: number };
+  /** Libraries or settings (the files outside the documents) were added, replaced or removed. */
+  libraries: boolean;
+  /** A board file was among the files. */
+  board: boolean;
+  reloaded: boolean;
+}
+
 export class UpdateFilesDialog {
   private readonly shell: DialogShell;
   private readonly drop: HTMLDivElement;
@@ -96,8 +132,9 @@ export class UpdateFilesDialog {
     const intro = document.createElement("p");
     intro.className = "dlg-note";
     intro.textContent =
-      "Bring in files you changed in KiCad: schematic sheets, the project file, libraries, or the PCB. " +
-      "Everyone sees each document's changes as one edit, which you can undo from History.";
+      "Bring in files you changed in desktop KiCad: schematic sheets, the PCB, libraries, or the project file. " +
+      "Schematic and PCB changes apply as one version each; libraries and settings are replaced directly." +
+      (deps.project.hasBoard ? " A PCB version can be restored from its History panel." : "");
 
     this.drop = document.createElement("div");
     this.drop.className = "drop update-drop";
@@ -148,9 +185,11 @@ export class UpdateFilesDialog {
     });
   }
 
-  /** Did the page just reload after an import from here? Then show its last step. */
+  /** The import this page reloaded after (#after-import=<n>; 0: the newest, when the reload came
+   *  before the import's answer), or null. */
   static afterReload() {
-    return location.hash === AFTER_IMPORT;
+    const m = new RegExp(`^${AFTER_IMPORT}(\\d*)$`).exec(location.hash);
+    return m ? Number(m[1] || 0) : null;
   }
 
   open() {
@@ -158,12 +197,29 @@ export class UpdateFilesDialog {
     this.shell.open();
   }
 
-  /** Back after the reload an import caused: the import's result and the next step. */
-  async reopenAfterImport() {
+  /** Back after the reload import @a n caused: what it made, and the next step. */
+  async reopenAfterImport(n: number) {
     history.replaceState(null, "", location.pathname + location.search);
     this.reset();
+    this.drop.hidden = true;
+    this.shell.ok.disabled = false;
+    this.shell.ok.textContent = "Close";
+    this.step = "done";
     this.shell.open();
-    this.done(null);
+    let record: ImportRecord | undefined;
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(this.deps.project.id)}/imports`);
+      const log = (await res.json()) as ImportRecord[];
+      record = n ? log.find((r) => r.n === n) : log.at(-1);
+    } catch {
+      // shown without the versions below
+    }
+    this.done({
+      versions: record?.versions ?? {},
+      libraries: record ? record.files.some((f) => f.kind !== "schematic" && f.kind !== "board" && f.kind !== "project") : true,
+      board: !!record?.files.some((f) => f.kind === "board"),
+      reloaded: true,
+    });
   }
 
   private reset() {
@@ -171,7 +227,7 @@ export class UpdateFilesDialog {
     this.plan = null;
     this.step = "pick";
     this.drop.hidden = false;
-    this.dropText.textContent = "Drop changed files or the project folder here";
+    this.dropText.textContent = "Drop KiCad files or your project folder here";
     this.preview.replaceChildren();
     this.next.hidden = true;
     this.next.replaceChildren();
@@ -185,7 +241,8 @@ export class UpdateFilesDialog {
     this.plan = null;
     this.preview.replaceChildren();
     this.shell.error.textContent = "";
-    this.dropText.textContent = list.length ? plural(list.length, "file") + " chosen" : "Drop changed files or the project folder here";
+    this.dropText.textContent =
+      list.length === 1 ? `1 file chosen (${list[0].file.name})` : list.length ? `${list.length} files chosen` : "Drop KiCad files or your project folder here";
     this.shell.ok.disabled = !list.length;
     this.shell.ok.textContent = "Check Files";
     this.step = "pick";
@@ -202,15 +259,11 @@ export class UpdateFilesDialog {
     return form;
   }
 
+  /** The server's answer; a network failure is a TypeError from fetch, told apart by the caller. */
   private async post(dryRun: boolean): Promise<ImportAnswer> {
-    let res: Response;
-    try {
-      res = await fetch(`/api/projects/${encodeURIComponent(this.deps.project.id)}/files`, { method: "POST", body: this.form(dryRun) });
-    } catch (err) {
-      throw new Error(`Couldn't reach the server: ${err}`);
-    }
+    const res = await fetch(`/api/projects/${encodeURIComponent(this.deps.project.id)}/files`, { method: "POST", body: this.form(dryRun) });
     const body = (await res.json().catch(() => ({ error: `HTTP ${res.status}` }))) as ImportAnswer;
-    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
     return body;
   }
 
@@ -226,21 +279,34 @@ export class UpdateFilesDialog {
       this.plan = this.last = plan;
       this.step = "preview";
       this.showPlan(plan);
-      const nothing = !this.changes(plan);
-      this.shell.ok.disabled = nothing;
-      this.shell.ok.textContent = nothing ? "Nothing to Update" : "Update";
+      this.shell.ok.disabled = !this.changes(plan);
+      this.shell.ok.textContent = "Update Files";
     } catch (err) {
       this.step = "pick";
       this.preview.replaceChildren();
-      this.shell.error.textContent = `Couldn't check the files: ${(err as Error).message}`;
       this.shell.ok.disabled = false;
       this.shell.ok.textContent = "Check Files";
+      const e = err as Error & { status?: number };
+      if (e.status === 400 && /^nothing to import/.test(e.message)) {
+        this.preview.replaceChildren(this.note("None of these files belong to this project. Nothing to update."));
+        this.shell.ok.disabled = true;
+      } else if (err instanceof TypeError) this.shell.error.textContent = `Couldn't reach the server to check files: ${e.message}`;
+      else this.shell.error.textContent = `Couldn't check files: ${e.message}`;
     }
   }
 
   /** How many changes the plan makes in all. */
   private changes(p: ImportAnswer) {
     return (p.documents.schematic?.ops ?? 0) + (p.documents.board?.ops ?? 0) + p.files.filter((f) => f.action !== "unchanged").length;
+  }
+
+  /** The project file among the chosen files, if any (it is in both documents, shown as a file). */
+  private chosenPro() {
+    return this.chosen.find((c) => /\.kicad_pro$/i.test(c.file.name));
+  }
+
+  private chose(ext: RegExp) {
+    return this.chosen.some((c) => ext.test(c.file.name));
   }
 
   private note(text: string, cls = "dlg-note") {
@@ -252,27 +318,31 @@ export class UpdateFilesDialog {
 
   private showPlan(p: ImportAnswer) {
     const rows: HTMLElement[] = [];
-    const doc = (label: string, d: DocImport | undefined) => {
-      if (!d) return;
+    // The documents the drop has files of: the sheets, the PCB (the project file is a file line)
+    const doc = (label: string, d: DocImport | undefined, shown: boolean) => {
+      if (!d || !shown) return;
       const box = document.createElement("div");
       box.className = "update-doc";
       const h = document.createElement("strong");
       h.textContent = label;
       const what = document.createElement("span");
-      what.textContent = d.ops ? d.summary : "No changes";
+      what.textContent = d.ops ? willDo(d.summary) : "No changes";
       box.append(h, what);
       const named = [
         d.named.added.length ? `Adds ${listRefs(d.named.added)}` : "",
         d.named.removed.length ? `Removes ${listRefs(d.named.removed)}` : "",
-        d.named.modified.length ? `Changes ${listRefs(d.named.modified)}` : "",
+        d.named.modified.length ? `Edits ${listRefs(d.named.modified)}` : "",
       ].filter(Boolean);
       for (const n of named) box.append(this.note(n));
       rows.push(box);
     };
-    doc("Schematic", p.documents.schematic);
-    doc("PCB", p.documents.board);
-    const files = p.files.filter((f) => f.action !== "unchanged");
-    if (files.length) {
+    doc("Schematic", p.documents.schematic, this.chose(/\.kicad_sch$/i));
+    doc("PCB", p.documents.board, this.chose(/\.kicad_pcb$/i));
+    const lines: string[] = p.files.filter((f) => f.action !== "unchanged").map((f) => `${FILE_VERB[f.action]} ${f.path}`);
+    const pro = this.chosenPro();
+    if (pro && (p.documents.schematic?.projectSettings || p.documents.board?.projectSettings))
+      lines.unshift(`Replace ${pro.file.name}${p.documents.board?.projectSettings ? " (the PCB's design rules and net classes with it)" : ""}`);
+    if (lines.length) {
       const box = document.createElement("div");
       box.className = "update-doc";
       const h = document.createElement("strong");
@@ -280,15 +350,17 @@ export class UpdateFilesDialog {
       box.append(h);
       const ul = document.createElement("ul");
       ul.className = "update-files";
-      for (const f of files) {
+      for (const l of lines) {
         const li = document.createElement("li");
-        li.textContent = `${f.path}: ${f.action}`;
+        li.textContent = l;
         ul.append(li);
       }
       box.append(ul);
       rows.push(box);
     }
-    if (!this.changes(p)) rows.push(this.note("These files match the project. Nothing to update."));
+    if (!this.changes(p)) rows.push(this.note("These files already match the project. Nothing to update."));
+    else if (p.files.some((f) => f.action !== "unchanged"))
+      rows.push(this.note("Library changes will reload this project for everyone currently viewing it.", "dlg-note update-warning"));
     for (const w of p.warnings) rows.push(this.note(w, "dlg-note update-warning"));
     this.preview.replaceChildren(...rows);
   }
@@ -308,44 +380,60 @@ export class UpdateFilesDialog {
     try {
       const r = await this.post(false);
       this.last = r;
-      this.done(r);
+      if (reloads && r.import) history.replaceState(null, "", `${AFTER_IMPORT}${r.import}`);
+      this.done({
+        versions: r.versions,
+        libraries: r.files.some((f) => f.action !== "unchanged"),
+        board: this.chose(/\.kicad_pcb$/i),
+        reloaded: false,
+      });
     } catch (err) {
       if (reloads) history.replaceState(null, "", location.pathname + location.search);
       this.step = "preview";
       this.shell.ok.disabled = false;
-      this.shell.ok.textContent = "Update";
-      this.shell.error.textContent = `Couldn't update the files: ${(err as Error).message}`;
+      this.shell.ok.textContent = "Update Files";
+      const e = err as Error;
+      this.shell.error.textContent =
+        err instanceof TypeError
+          ? `Lost connection while updating: ${e.message}. Reload to verify whether the changes were applied.`
+          : `Couldn't update files: ${e.message}`;
     }
     return false;
   }
 
-  /** The last step: what the import made (@a r; null after a reload), then Update PCB. */
-  private done(r: ImportAnswer | null) {
+  /** The last step: what the import made, then (if it can matter) Update PCB from Schematic. */
+  private done(o: Outcome) {
     this.step = "done";
     this.drop.hidden = true;
     this.shell.ok.disabled = false;
     this.shell.ok.textContent = "Close";
-    const made = r
-      ? [r.versions.schematic !== undefined ? `schematic version ${r.versions.schematic}` : "", r.versions.board !== undefined ? `PCB version ${r.versions.board}` : ""].filter(Boolean)
-      : [];
-    this.preview.replaceChildren(this.note(made.length ? `Files updated: ${made.join(" and ")}.` : "Files updated.", "dlg-question"));
+    const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
+    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries and settings replaced." : "Files updated.";
+    this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for library changes.` : what, "dlg-question"));
     this.next.replaceChildren();
-    if (this.deps.updatePcb && this.deps.project.hasBoard) {
-      this.next.append(this.note("Next, update the PCB from the schematic to bring in new parts and connections.", "dlg-question"));
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "primary-btn";
-      b.textContent = "Update PCB from Schematic…";
-      b.addEventListener("click", () => {
-        this.shell.dialog.close("ok");
-        this.deps.updatePcb?.();
-      });
-      const row = document.createElement("div");
-      row.className = "dlg-actions";
-      row.append(b);
-      this.next.append(row);
-      this.next.hidden = false;
-      b.focus();
-    }
+    this.next.hidden = true;
+    const schematic = o.versions.schematic !== undefined;
+    const line =
+      schematic && o.board
+        ? "If you haven't already synced the board in desktop KiCad, run Update PCB from Schematic."
+        : schematic || o.libraries
+          ? "Next, run Update PCB from Schematic to bring new parts and connections onto the board."
+          : "";
+    if (!line || !this.deps.updatePcb || !this.deps.project.hasBoard) return;
+    this.next.append(this.note(line, "dlg-question"));
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "primary-btn";
+    b.textContent = "Update PCB from Schematic…";
+    b.addEventListener("click", () => {
+      this.shell.dialog.close("ok");
+      this.deps.updatePcb?.();
+    });
+    const row = document.createElement("div");
+    row.className = "dlg-actions";
+    row.append(b);
+    this.next.append(row);
+    this.next.hidden = false;
+    b.focus();
   }
 }

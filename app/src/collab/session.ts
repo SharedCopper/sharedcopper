@@ -385,7 +385,9 @@ export class CollabSession {
         this.reloadReason === "updated"
           ? "SharedCopper was updated: reloading…"
           : this.reloadReason === "files"
-            ? `${this.filesChange?.by ?? "Someone"} updated the project's files: reloading…`
+            ? this.filesChange?.by
+              ? `${this.filesChange.by} updated project files: reloading…`
+              : "Project files updated: reloading…"
             : "This document was reset on the server: reloading…",
       );
       if (this.reloadReason !== "reset") await this.settled(60_000);

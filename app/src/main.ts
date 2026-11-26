@@ -612,7 +612,8 @@ if (projectPath) {
       await showProject(info, await resolveName(params), null);
     }
     // Back after the reload an import caused: its last step (Update PCB from Schematic)
-    if (UpdateFilesDialog.afterReload()) void updateFilesDialog.reopenAfterImport();
+    const after = UpdateFilesDialog.afterReload();
+    if (after !== null) void updateFilesDialog.reopenAfterImport(after);
   })().catch((err) => failed(err, "Failed to load project"));
 } else if (params.get("doc")) {
   void startBoard(null).catch((err) => failed(err, "Collaboration failed"));

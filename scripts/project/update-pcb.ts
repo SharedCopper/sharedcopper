@@ -172,6 +172,17 @@ const preview = await client.request("kicadweb.project.v1.UpdatePcb", { options,
 if (!preview.ok) fail(`Update PCB refused: ${preview.error}${preview.annotation ? " (annotate the schematic first)" : ""}`);
 report("Changes to be applied (dry run)", preview.report ?? []);
 const result: Record<string, unknown> = { project: id, boardSeqBefore: welcome.seq, schSeq: schWelcome.seq, options, preview };
+// A footprint KiCad would add for a reference the board already has: the board's footprints are not
+// linked to the schematic's symbols (their paths are not the symbols'), and the update would place
+// a second copy of each. pcbnew's "Re-link footprints to schematic symbols based on their reference
+// designators" links them first.
+const onBoard = new Set([...layoutBefore.fps.values()].map((f) => f.ref));
+const again = (preview.report ?? []).flatMap((l) => /^Add (\S+) \(footprint /.exec(l.text)?.[1] ?? []).filter((ref) => onBoard.has(ref));
+if (again.length && !options.relink)
+  fail(
+    `Update PCB would add ${again.length} footprint(s) the board already has (${again.slice(0, 8).join(", ")}${again.length > 8 ? ", ..." : ""}): ` +
+      `they are not linked to the schematic's symbols. Run again with --options '{"relink": true}' (pcbnew's "Re-link footprints to schematic symbols based on their reference designators"); nothing changed`,
+  );
 
 if (!dryRun) {
   if (!(await sch.settled(30000))) fail("the schematic did not settle");

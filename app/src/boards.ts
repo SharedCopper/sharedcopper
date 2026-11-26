@@ -387,7 +387,7 @@ drop.addEventListener("drop", (e) => {
     const out: Chosen[] = [];
     void Promise.all(entries.map((x) => readEntry(x, out)))
       .then(() => choose(out))
-      .catch((err) => (uploadStatus.textContent = `Could not read the folder: ${err}`));
+      .catch((err) => (uploadStatus.textContent = `Couldn't read the folder: ${err}`));
   } else if (e.dataTransfer?.files.length) {
     choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
   }

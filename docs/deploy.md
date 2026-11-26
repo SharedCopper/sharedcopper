@@ -201,6 +201,96 @@ schematic document's sheet files now, or rebuilt at an earlier seq: `{seq, files
 `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`. A project's schematic is the
 collaborative document `sch:<id>` on `/collab`.
 
+### Importing files into a project (B3a)
+
+Files changed in desktop KiCad go into a live project as edits: `POST /api/projects/<id>/files`
+(the project page's ⋯ > **Update Files…** sends the same request). What it does with each file:
+
+- **Sheets** (`.kicad_sch`): the schematic becomes what KiCad loads from them, as **one** op group on
+  the schematic document (one version in its history, labelled with the author and the source).
+  Items are matched by their UUIDs; items a file has no id for (junctions, wires, no-connect flags
+  KiCad gave new ones on load) are matched by kind and place. Sheets the hierarchy no longer uses are
+  removed, new ones added with their files. Sheets the request leaves out stay as they are.
+- **`.kicad_pro`**: the project file is an item of both documents (`project-file`), so it changes as
+  an op on the schematic and on the board: the board's design rules and net classes take effect
+  there (DRC, the router, everyone's pages), recorded and restorable like any edit.
+- **`.kicad_pcb`**: one op group on the board, as for the sheets.
+- **Libraries, library tables and settings** (`.kicad_sym`, `.pretty/*.kicad_mod`, `sym-lib-table`,
+  `fp-lib-table`, `.kicad_dru`, ...): replace the project's files. Every version is kept
+  (`blobs/<sha256>`) and the import log (`GET /api/projects/<id>/imports`) says which import put which
+  version in, and the document versions it made: a version's libraries are those of the newest import
+  at or below it. Open pages reload them (once their own edits are on the server).
+
+Paths are relative to the `.kicad_pro`'s directory; a zip or folder with the project's directory on
+top works as is, and a file sent by name alone is the project's one file of that name
+(`ESP-XB2.kicad_sym` is `lib/ESP-XB2.kicad_sym`, with a warning saying so).
+
+Multipart fields: the files (`zip`, or `files` with `paths`, a JSON list; without `paths` each file's
+own name is its path), and
+
+| Field | |
+|---|---|
+| `base` | JSON `{"schematic": <seq>, "board": <seq>}` (either optional): the versions the files were made from. If the schematic (or, for a board file, the board) changed since, the import is refused with `409` and the versions in between; for a `.kicad_pro`, only a change of the board's project settings since `base.board` counts. Without `base`, no check |
+| `force` | `1`: import anyway, replacing what changed since `base` |
+| `dryRun` | `1` (or `?dryRun=1`): compute and check everything, change nothing |
+| `source` | What the files are, for the history: `Update files (ESP-XB2@9e93807)` |
+| `author` (or `by`) | Who, for the history |
+| `remove` | JSON list of library or settings paths to remove |
+
+The answer (`200`; `409` and `422` carry the same body with `error`):
+
+```json
+{
+  "dryRun": false, "import": 1, "source": "ESP-XB2@9e93807", "author": "ESP-XB2 thread",
+  "documents": {
+    "schematic": { "doc": "sch:<id>", "seq": 0, "base": 0, "version": 1, "conflict": null,
+      "summary": "Edited 105 symbols, drew 96 wires, and 265 other edits", "ops": 466,
+      "added": 120, "removed": 60, "modified": 286, "projectSettings": true,
+      "named": { "added": ["C33", "C34", "C35", "C36", "D9", "R45", "U8"], "removed": [], "modified": ["U1", "..."] },
+      "exact": true, "differs": [], "matched": 0, "changes": [{ "kind": "add", "kiid": "...", "class": "SCH_SYMBOL", "ref": "U8", "parent": "esp-xb2-head.kicad_sch" }] },
+    "board": { "doc": "<board id>", "seq": 99, "version": 100, "summary": "Changed the project settings", "ops": 1, "...": "..." }
+  },
+  "files": [{ "path": "lib/ESP-XB2.kicad_sym", "kind": "library", "action": "replaced", "bytes": 23480, "previousBytes": 17689 }],
+  "versions": { "schematic": 1, "board": 100 },
+  "warnings": [], "conflicts": null
+}
+```
+
+`exact`: the document after the import saves exactly as KiCad saves the imported files (else
+`differs` names the files that don't, and a warning says so). `409`: `conflicts.<doc>` is `{base, seq,
+versions: [{seq, author, at, summary}]}`. `422`: the files can't be expressed as edits (KiCad can't read
+them, or an item moved to another sheet file). An import is one version per document, so it is undone
+by restoring the version before it (the History panel, or `GET .../history/<seq>/restore` applied by a
+page). This is the primitive a git remote will call (plans/parity.md B3b: a push taken only as a
+fast-forward, with the pushed commit's parent as `base`).
+
+```bash
+# What would change (nothing is changed)
+curl -sS https://host/api/projects/<id>/files -F dryRun=1 \
+  -F base='{"schematic": 0, "board": 99}' -F source='ESP-XB2@9e93807' -F author='ESP-XB2 thread' \
+  -F 'files=@hardware/pcb/head/esp-xb2-head.kicad_sch;filename=esp-xb2-head.kicad_sch' \
+  -F 'files=@hardware/pcb/head/esp-xb2-head.kicad_pro;filename=esp-xb2-head.kicad_pro' \
+  -F 'files=@hardware/pcb/lib/ESP-XB2.kicad_sym;filename=lib/ESP-XB2.kicad_sym'
+# The same without dryRun=1 imports them
+```
+
+Then **Update PCB from Schematic** (and Update Footprints, and DRC) from a terminal, as a collaborator
+(the app's collaboration code and the core hosted in Node; Node 22.15+; `--core` can be the server's
+own `/core/` files or a build):
+
+```bash
+node scripts/project/update-pcb.ts --project https://host/p/<id> --core <dir> --dry-run
+node scripts/project/update-pcb.ts --project https://host/p/<id> --core <dir> \
+  [--options '{"relink": true}'] [--update-footprints J2] [--drc] [--expect-board-seq N] [--out <dir>]
+```
+
+It prints KiCad's report, applies the update as one board group naming the schematic's seq (as the
+page does), updates the footprints named from their library (the project's own libraries first),
+runs DRC on the server with the board's rules, and checks that every footprint that was on the board
+kept its place and every track and via is unchanged. A board whose footprints are not linked to the
+schematic's symbols (KiCad would add each again) is refused until `--options '{"relink": true}'`
+(pcbnew's "Re-link footprints to schematic symbols based on their reference designators").
+
 Deleting: in the app, each row of the board list has Delete (a project's board goes with its project, so
 it has none of its own), confirmed inline in the row; the editor has Delete board… or Delete project… in
 its ⋯ menu, confirmed in a dialog. No auth yet: the same Host check as the other routes. `DELETE /api/boards/<id>`
@@ -213,7 +303,8 @@ leaves the lists and the `/healthz` counts.
 ## Storage and restarts
 
 Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
-id), `files/` (the project as uploaded) and `sch/`, the schematic as a document: `base.json` (every
+id), `files/` (the project as uploaded, or as last imported), `imports.jsonl` and `blobs/` (B3a: one
+line per import, and every file version imports added, replaced or removed, by SHA-256) and `sch/`, the schematic as a document: `base.json` (every
 sheet file at seq 0, and the `.kicad_pro` for its ERC exclusions), `journal.jsonl` and the newest snapshot, as a board's (projects from before
 M9 get their `sch/` the first time they open); the project's board is a board like any other. Per board,
 `/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
@@ -229,7 +320,9 @@ memory), `checkpoints/<seq>.kicad_pcb` (`.json` for a schematic: a permanent sav
 a data dir from before B1 opens as it is, `journal.idx` is built from the journal on first open
 (rebuilt whenever it is missing or behind), and checkpoints are kept the first time a rebuild of an
 old version passes their seq. `journal.idx` and `checkpoints/` can be deleted while the server is stopped (or
-left out of a backup): they are rebuilt from the journal.
+left out of a backup): they are rebuilt from the journal. A board also gets `project-files/<seq>.kicad_pro`
+(B3a): its project file after each edit that changed it (a board's save holds no design rules), so an
+old version is rebuilt with the rules it had; keep it in backups.
 
 A delete moves, never removes: `/data/trash/<UTC time>-<kind>-<id>/` (e.g.
 `20261125T213045Z-project-0a1b2c3d4e`) holds `deleted.json` (when, and what) and the directories as

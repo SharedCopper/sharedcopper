@@ -271,6 +271,61 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - Undo and redo are the board's (per user, inverse ops against the current state; an `add` inverse
   carries the item's sheet file).
 
+## Project settings (B3a)
+
+The `.kicad_pro` is a pseudo item of **both** documents, KIID `project-file`, type `PROJECT_FILE`
+(`core-harness/src/project_file.h`): its state is the base64 of the whole project file as KiCad's
+`PROJECT_FILE` writes it (on a board, its design settings and net classes stored into it first; on a
+schematic, its ERC settings, as the save does). It is only ever modified. Applying it is what opening
+the project does: the text becomes the project's file in the core's file system and
+`PROJECT_FILE::LoadFromFile()` reads it with every settings object nested in it (the board's
+`BOARD_DESIGN_SETTINGS` and `NET_SETTINGS`, then `SynchronizeNetsAndNetClasses()` as pcbnew does after
+loading; the schematic's settings and ERC settings, then connectivity as for any remote group). So design
+rules and net classes are sequenced, journaled, broadcast, undone and restored like any edit.
+
+- A schematic's save already holds the `.kicad_pro`, so its history needs nothing more. A board's save is
+  its `.kicad_pcb`, which holds no rules: the session keeps the board's project file after each group that
+  changed it (`ProjectFileStore`, `project-files/<seq>.kicad_pro`; one SQLite table, `project_files`, in the
+  hosted design), loads a rebuild's checkpoint with the project file of that seq, and runs DRC, fills,
+  exports and joiners' welcomes (`pro`) with the current one. An entry is written when the group is recorded
+  and again when the journal is replayed past it; entries after the journal's end (a crash between the two
+  writes) are dropped at open.
+- The project's ERC exclusions are inside the project file too: a group with both items applies the
+  project file first, then the exclusions.
+- The two documents each hold a copy. An import sets both; the project download takes the schematic's.
+  A future Board Setup that edits the board's alone must merge the board's `board` section into the
+  download.
+
+## Imports (B3a)
+
+`POST /api/projects/<id>/files` (`server/src/projects.ts` `importFiles`, `server/src/import.ts`; the API in
+[deploy.md](../deploy.md)) turns files changed in desktop KiCad into edits: the server loads the imported
+files with the document's current ones as every copy would (loaded, duplicate KIIDs replaced, saved, loaded
+again), diffs it against the document by KIID, and applies the difference as **one** server group per
+document (`clientId: "server"`, the request's `author`, `source: {doc: "import:<project>", seq: <import>,
+what: "Update files (<source>)"}`), checked first on a copy: it must apply as one commit and save exactly
+as the imported files do (else the answer says where not). Libraries and other files replace the project's
+(`files/`), kept by SHA-256 with the import log (`imports.jsonl`), and every open page gets
+`files {import, files, by}` and reloads once its edits are on the server (its core read them at open).
+
+- **Same item**: compared by `fp` (KiCad's s-expression of the item), not by the state: a board item's
+  protobuf state also names the board it was loaded into, a new id on every load. Junctions, wires and
+  no-connect flags that a file leaves without a UUID get new ones on every load; one of those only the
+  document has and one only the import has, at the same place, are the same item (the import takes the
+  document's id), so importing the same files twice changes nothing.
+- **Sheets** first: a sheet's add carries its files (and so the items in them), a remove takes them; the
+  rest is diffed after.
+- **A modify may change the item's type** (a file whose writer reuses a UUID for another kind of item, as a
+  generator deriving UUIDs from names does): the core replaces the item (a footprint always is). A `props`
+  merge still needs the same type; a type-changing modify has no property list.
+- **Ids in a sheet file**: no two items (or pins) of one sheet file may share an id once a group is in.
+  eeschema's connectivity throws on such a screen after the commit, with the items already in; the core now
+  checks the group's end state first and refuses it. C++ exceptions in an apply come back as a refused group
+  (`the core failed applying the group: ...`) instead of unwinding into the session.
+- **Conflicts**: `base` names the seqs the files were made from; a document that moved on since is a `409`
+  with the versions in between, unless `force`. For a board, only its project settings changing since
+  `base.board` conflicts with a `.kicad_pro` alone.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
@@ -338,7 +393,7 @@ Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, bas
 `presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
 Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc | lastErc}`
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
-applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `reject {gid, error}`, `presence`, `peer {join|leave}`,
+applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `files {import, files, by}` (B3a), `reject {gid, error}`, `presence`, `peer {join|leave}`,
 `job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410).
 
 ## Runtime: Node, not Bun
@@ -351,7 +406,6 @@ the same module as it does for the M0 tests.
 
 ## Not covered yet
 
-Board setup / design rules / project settings (they bypass commits and need their own op type; a
-schematic's ERC exclusions are the exception);
-groups and generators as ops; net creation and renames; long offline editing (edits made while
+Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
+them in the page yet but an import); groups and generators as ops; net creation and renames; long offline editing (edits made while
 disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control; zone refill as a server job.

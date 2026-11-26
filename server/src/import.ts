@@ -260,9 +260,10 @@ const NAMED = new Set(["SCH_SYMBOL", "FOOTPRINT", "SCH_SHEET"]);
 /** A document's plan as the API answers it: a summary in words, counts, and the named items. */
 export function describePlan(plan: DocPlan) {
   const byKind = (k: ItemChange["kind"]) => plan.changes.filter((c) => c.kind === k);
+  // (Not power symbols and flags, "#PWR012": eeschema renumbers them freely, and they say little)
   const named = (k: ItemChange["kind"]) =>
     byKind(k)
-      .filter((c) => NAMED.has(c.class) && c.ref)
+      .filter((c) => NAMED.has(c.class) && c.ref && !c.ref.startsWith("#"))
       .map((c) => c.ref!)
       .sort(naturalCompare);
   return {

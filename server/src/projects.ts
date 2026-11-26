@@ -491,6 +491,17 @@ export class ProjectStore {
     const top = anchors.length ? posix.dirname(anchors.sort((a, b) => a.split("/").length - b.split("/").length)[0]) : ".";
     if (top !== "." && [...files.keys()].every((p) => p.startsWith(`${top}/`)))
       files = new Map([...files].map(([p, d]) => [p.slice(top.length + 1), d]));
+    // A file chosen alone comes by its name only: the project's one file of that name, if it has one
+    // somewhere else ("ESP-XB2.kicad_sym" is "lib/ESP-XB2.kicad_sym")
+    files = new Map(
+      [...files].map(([p, d]) => {
+        if (p.includes("/") || meta.files.some((f) => f.path === p)) return [p, d];
+        const same = meta.files.filter((f) => posix.basename(f.path) === p && f.kind !== "board" && f.kind !== "project");
+        if (same.length !== 1) return [p, d];
+        warnings.push(`${p} will update ${same[0].path} (the only file with that name in the project)`);
+        return [same[0].path, d];
+      }),
+    );
 
     const sheets = new Map<string, Uint8Array>();
     const others = new Map<string, { data: Uint8Array; kind: FileKind }>();

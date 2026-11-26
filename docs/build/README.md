@@ -134,6 +134,20 @@ bash scripts/history-test.sh           # store level (server/test/history-bench.
 bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
 ```
 
+Importing files into a project (B3a, results: [b3a-results.md](b3a-results.md); design: "Project
+settings" and "Imports" in [collab-protocol.md](../design/collab-protocol.md)): `POST
+/api/projects/<id>/files`, the project page's Update Files…, and `scripts/project/update-pcb.ts`:
+
+```bash
+bash scripts/core-image.sh             # the wasm core from the image's `core` stage (a checkout without its own
+                                       # KiCad build: only core-harness/ rebuilds) -> build/wasm/kicad/extra/core-harness
+bash scripts/import-test.sh            # store level (server/test/import-test.ts), the ESP-XB2 flow over HTTP and
+                                       # the CLI (scripts/project/flow-test.ts), Update Files… on Cairo and WebGPU
+                                       # (app/test/update-files.mjs); needs .cache/testboards/esp-xb2-import (live/,
+                                       # new/; not in git) -> build/import/
+bash scripts/compare/b3a-all.sh        # the above, the browser suites around the documents, the image, deploy-test
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel

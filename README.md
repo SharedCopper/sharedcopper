@@ -63,7 +63,13 @@ footprints; and apply all assignments as a single edit. Board history (B1,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
 editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The
 server keeps a permanent checkpoint every 200 edits, so an old version rebuilds in a fraction of a
-second.
+second. Update Files (B3a, [results](docs/build/b3a-results.md)): import files edited in desktop KiCad
+into a live project from the project page's `⋯` menu or [the HTTP API](docs/deploy.md). An imported
+schematic sheet adds one version to schematic history, and a `.kicad_pcb` adds one to board history.
+Libraries and settings replace the project's copies (every older copy is kept), and `.kicad_pro` design
+rules and net classes apply to the board as a recorded, restorable edit. A Node CLI
+(`scripts/project/update-pcb.ts`) joins as a collaborator to run Update PCB from Schematic, Update
+Footprints, and DRC.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

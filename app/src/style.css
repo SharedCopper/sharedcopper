@@ -1729,6 +1729,11 @@ body.project:not(.showing-board) #selection-panel {
   display: none;
 }
 
+.update-preview > p,
+.update-next > p {
+  margin: 0;
+}
+
 .update-doc {
   display: grid;
   gap: 3px;
