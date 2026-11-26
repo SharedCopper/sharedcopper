@@ -100,9 +100,10 @@ version 0 of each document from Alice's page (B1) gives back the sheets and the 
 
 ## Everything else
 
-`scripts/compare/b3a-all.sh` in a copy of the checkout (`~/build/KiCadWeb-b3a-reg`), 2026-11-25
-4:15–4:39 PM PST (00:15–00:39Z): `collab-test.sh` (Cairo and WebGPU), `project-test.sh` (after updating P20
-for the menu's new first entry), `history-test.sh`, `sch-collab-test.sh`, `project-sync-test.sh` and
+`scripts/compare/b3a-all.sh` in a copy of the checkout (`~/build/KiCadWeb-b3a-reg`), on the branch merged
+with master (B1b, M10 h), 2026-11-25 4:45–5:08 PM PST (00:45–01:08Z): the import tests above, `collab-test.sh`
+(Cairo and WebGPU), `project-test.sh` (P20 updated for the menu's new first entry), `history-test.sh` (with
+B1b's), `sch-collab-test.sh`, `project-sync-test.sh` and
 `cvpcb-test.sh` (Cairo and WebGPU), `exchange-test.sh`, the image (`docker build`) and `deploy-test.sh` on it:
 all pass. The core-level smokes that compare the native harness with the wasm core were not run (this
 checkout has no native build); the apply-path changes are covered by the store test and the browser
