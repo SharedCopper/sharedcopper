@@ -264,6 +264,16 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   stores it. Excluding or restoring a violation is a `modify` of it (undo, redo, merge as any modify).
   The schematic's save includes the `.kicad_pro` (written by KiCad's `PROJECT_FILE`). ERC markers are
   never ops.
+- **Project items** (M10 c, `core-harness/src/sch_project_items.h`): the ERC exclusions are one of the
+  `.kicad_pro`'s pieces that are document items, each a pseudo item named by its KIID with KiCad's JSON for
+  it as its state, modified as a whole. The second is the project's own BOM presets (`bom-presets`, type
+  `BOM_PRESETS`: base64 of `{"bom_presets", "bom_fmt_presets"}` as `SCHEMATIC_SETTINGS` stores them):
+  saving or deleting a preset in the Symbol Fields Table is one `modify`. The view a page shows (its last
+  preset and changes) is that browser's, not an op.
+- **Symbol Fields Table** (M10 c, `core-harness/src/sch_fields_table.h`): edits stay in the page core's
+  table (KiCad's model) until Apply, which is one group (`ApplyData()` into one capturing commit). While a
+  table is open it follows every applied group (the model listens to the schematic, as KiCad's dialog
+  does), so remote edits show in it and its pending edits survive them.
 - **Presence** on a schematic carries `sheet` (the sheet path shown): cursors, selection boxes and
   moves in progress are drawn only for collaborators on the same sheet.
 - **Apply** (remote groups, undo, redo): as the IPC API's schematic handlers (adds appended, modifies
@@ -286,7 +296,10 @@ tagged with that seq; a client shows them as **stale** once its seq has moved on
 DRC (`runDrc`, kicad-cli's JSON report; markers drawn by the client's overlay) and zone fill; a
 schematic has ERC (`erc`: eeschema's `ERC_TESTER` with the project's settings on the live save at that
 seq; the report lists each violation with its marker's protobuf, which clients turn back into
-eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`). A
+eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`).
+Exports a caller downloads run the same way but answer only that request: `GET
+/api/projects/<id>/export/bom` (kicad-cli's `sch export bom`, its options as query parameters) and
+`/export/bom-xml` (`sch export python-bom`) on the schematic at the current seq (`X-SharedCopper-Seq`). A
 native compute worker can take the same job messages later.
 
 ## History (B1)

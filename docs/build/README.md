@@ -119,6 +119,24 @@ bash scripts/cvpcb-test.sh cairo webgpu   # two browsers: the panel, filters, pr
                                        # width, and the KiCad 10.0.8 round trip of the sheets (ERC)
 ```
 
+The Symbol Fields Table and BOM export (M10 c; KiCad patches 0067–0068) are eeschema's
+`SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL` without its dialog (`core-harness/src/sch_fields_table.h`): the dialog's
+columns and BOM presets, its edits kept in the model until Apply (`ApplyData()` into one capturing commit: one
+op group), the model following everyone's ops as the dialog's schematic listener does (0068 moves its two
+reference helpers next to the model), the Export tab's `Export()`, and kicad-cli's `sch export bom` and
+`sch export python-bom` (0067 moves `JobExportBom()` and `JobExportPythonBom()` out of the jobs handler) for the
+server's `GET /api/projects/<id>/export/bom` and `/export/bom-xml`. The project's own BOM presets are a project
+item of the document (`sch_project_items.h`, with the ERC exclusions):
+
+```bash
+bash scripts/fields-table/smoke.sh     # the project-sync smoke with scripts/fields-table/steps.json (BOM exports,
+                                       # table edits and Apply while another copy's table has edits, undo, the
+                                       # view's actions, presets), native == wasm; then the pristine kicad-cli's
+                                       # `sch export bom` / `python-bom` on the same inputs -> build/fields-table/
+bash scripts/fields-table-test.sh cairo webgpu   # two browsers: the panel, cell edits, Apply, undo, presets,
+                                       # the Export tab and the server's export, phone width, KiCad 10.0.8 round trip
+```
+
 Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
 board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
 overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
@@ -336,6 +354,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
 | `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`); `project_libs.h`: the netlist and library lookup they share with Assign Footprints |
 | `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
+| `core-harness/src/sch_fields_table.cpp` | The Symbol Fields Table (the dialog's model, its actions, Apply), BOM export (the Export tab's, kicad-cli's jobs), the project's BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |

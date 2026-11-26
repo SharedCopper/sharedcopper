@@ -722,6 +722,48 @@ Steps (increment h):
        docs/deploy.md paragraph and the panel's strings: the `public-facing-review` skill is not installed
        in this session (`Unknown skill: public-facing-review`); the copy is merged as written, for review.
 
+Increments c → g → d → e → f continue in worktree `.claude/worktrees/agent-ac2e3f20f5cfe7c5f` (branch
+`worktree-agent-ac2e3f20f5cfe7c5f`, off `8622cd5`), KiCad clone in its `upstream/kicad` (cloned from the main
+checkout's, `web` rebuilt from `patches/kicad/` with `git am`), the same sentinel checkout and `m10-run.sh`.
+Sentinel disk at the start: 1.8T, 36G free (98%).
+
+Decisions (increment c, Claude, 2026-11-25, from the source at the pinned commit):
+- **The table** is `SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL` in the page's core (`core-harness/src/sch_fields_table.h`),
+  set up as `DIALOG_SYMBOL_FIELDS_TABLE` does: `LoadFieldNames()`'s columns, then the view as a BOM preset
+  (`ApplyBomPreset()`; an empty one is "Default Editing"), the scope (Entire Project, Current Sheet Only,
+  Current Sheet and Down). It opens with this browser's last view, else the project's stored `bom_settings`, as
+  KiCad's dialog opens. Edits stay in the model's data store until Apply: `ApplyData()` into one capturing
+  commit, one op group. Rows are named by their items' KIID paths (`keys`), not their index: rows move while
+  others edit.
+- **Following the schematic**: the table is a `SCHEMATIC_LISTENER`, as the dialog: every commit (anyone's ops,
+  undo, its own Apply) reaches the model's `AddReferences` / `UpdateReferences` / `RemoveSymbol` /
+  `RemoveReferences` with the references KiCad patch 0068 finds (the dialog's two helpers moved next to the
+  model; the per-item loops are the harness's, mirroring the dialog's, since they also add columns to the
+  dialog's view-controls grid). Pending edits survive collaborators' edits; KiCad's model refreshes the
+  baselines of fields nobody edited. `SchFree()` drops the table first (it listens to the schematic).
+- **Presets**: KiCad's built-ins plus the project's own (`SCHEMATIC_SETTINGS`' `bom_presets` / `bom_fmt_presets`,
+  in the `.kicad_pro`): saving or deleting one is an op on a project item `bom-presets` (type `BOM_PRESETS`),
+  the second piece of the `.kicad_pro` in the document after the ERC exclusions. Both are now entries of one
+  registry, `sch_project_items.h` (KIID, type, state getter, setter), which `SchCollabApply` and `StateOf`
+  use: Schematic Setup (increment d) adds its settings there. The schematic's save now also writes the
+  schematic settings into the project file (`Settings().SaveToFile()`, as KiCad's project save does). The view
+  itself (last preset applied and changes since) is per browser (localStorage), not an op: two people looking
+  at different views must not fight over the project's `bom_settings`, which stays as uploaded.
+- **BOM export**: the panel's Export tab is the dialog's (`PreviewRefresh()`: the model's `Export()` with a
+  format preset, symbols excluded from the BOM left out), downloaded as the project's BOM file name, with
+  KiCad's "Changes have not yet been saved. Export unsaved data?" asked inline. The server's export is
+  kicad-cli's: patch 0067 moves `JobExportBom()` and `JobExportPythonBom()` unchanged into
+  `eeschema/sch_export_jobs.cpp` (as 0046 did for the downgrade job); `SchBomJob()` fills `JOB_EXPORT_BOM` as
+  `CLI::EXPORT_BOM_COMMAND::doPerform()` does (kicad-cli's option names and defaults). `GET
+  /api/projects/<id>/export/bom?<kicad-cli options>` and `/export/bom-xml` run them as a job on a snapshot at
+  the current seq (`X-SharedCopper-Seq`), answering only the caller. Increment f's plots and netlists go to the
+  same file and endpoint family.
+- **Legacy BOM generators** (`bom_plugins.cpp`: xsltproc / Python scripts on the XML netlist) are left to the
+  user: the panel and the server export that XML (`sch export python-bom`), as KiCad hands the scripts.
+- Left out: the field case conflict resolver dialog (the conflicts are reported; KiCad keeps such names as
+  separate columns anyway), the Selection scope, variants (increment g), the column width memory, "Apply, Save
+  Schematic & Continue" (the server keeps the document).
+
 Where to resume (next: increment c, then g → d → e → f). c is the Symbol Fields Table and BOM export.
 From the source at the pinned commit (Claude, 2026-11-25; not started):
 - The table's model is GUI-free and already in the core's source set:
