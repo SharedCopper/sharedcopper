@@ -6,9 +6,16 @@
 //
 //   <data>/projects/<id>/
 //     meta.json          name, title, who uploaded it and when, the files, the sheet hierarchy (as the
-//                        core read it at upload), the board's document id
-//     files/<path>       the project's files as uploaded (never modified), paths relative to the
-//                        .kicad_pro's directory
+//                        core read it at upload, or after the last import), the board's document id
+//     files/<path>       the project's files as uploaded or last imported (B3a), paths relative to
+//                        the .kicad_pro's directory. For the sheets, the .kicad_pro and the board
+//                        the documents below are what counts; files/ has their last imported copy.
+//     imports.jsonl      one line per import (B3a, importFiles()): who, when, from what (`source`),
+//                        each file it added, replaced or removed (by SHA-256), and the document
+//                        versions it made. A version's libraries are the files of the newest import
+//                        at or below it (the upload's before the first).
+//     blobs/<sha256>     every version of a file an import added or replaced, and the version it
+//                        replaced (content-addressed: what imports.jsonl names)
 //
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
@@ -28,14 +35,25 @@
 // Deleting a project (remove()) moves its directory and its board's into one trash folder (trash.ts)
 // and closes both documents.
 
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import type { KiCadCore } from "./core.ts";
+import {
+  describePlan,
+  diffDocument,
+  ImportError,
+  type DocConflict,
+  type DocPlan,
+  type FileChange,
+  type ImportInput,
+  type ImportRecord,
+  type ImportResult,
+} from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
 import { fileDocStorage } from "./journal.ts";
-import { decodeSheets, encodeSheets, SchematicModel } from "./model.ts";
+import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import type { BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
@@ -86,7 +104,7 @@ export interface ProjectMeta {
 const ID_RE = /^[a-z0-9]{6,32}$/;
 
 /** What a project upload keeps: KiCad's own project, schematic, board, library and settings files. */
-function kindOf(path: string): FileKind | null {
+export function kindOf(path: string): FileKind | null {
   const base = posix.basename(path);
   if (/\.kicad_pro$/i.test(base)) return "project";
   if (/\.kicad_sch$/i.test(base)) return "schematic";
@@ -98,12 +116,12 @@ function kindOf(path: string): FileKind | null {
 }
 
 /** Editor leftovers that look like project files but are not the project. */
-function isLeftover(path: string) {
+export function isLeftover(path: string) {
   return /(^|\/)[^/]*-backups\//.test(path) || /(^|\/)(_autosave-|_saved_|~)[^/]*$/.test(path) || /(^|\/)\.history\//.test(path);
 }
 
 /** An uploaded path as a clean relative POSIX path, or null if it cannot be one. */
-function cleanPath(raw: string) {
+export function cleanPath(raw: string) {
   const p = raw.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!p || p.includes("\0")) return null;
   const parts = p.split("/").filter((s) => s && s !== ".");
@@ -169,6 +187,8 @@ export function selectProject(input: Map<string, Uint8Array>) {
   if (!files.has(root)) throw new Error(`the project has no root schematic ${root} next to ${posix.basename(pro)}`);
   return { name, root, files, kinds, skipped: skipped.sort(), board: files.get(`${name}.kicad_pcb`) ?? null };
 }
+
+const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 function writeAtomic(path: string, data: string | Uint8Array) {
   const tmp = `${path}.tmp-${process.pid}`;
@@ -415,6 +435,297 @@ export class ProjectStore {
     this.snapshotAt.set(id, Date.now());
     this.log(`schematic of project ${id} (${meta.name}) opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
+  }
+
+  // ---- Imports (B3a)
+
+  /** Every import of the project, oldest first (imports.jsonl). */
+  imports(id: string): ImportRecord[] {
+    const path = join(this.projectDir(id), "imports.jsonl");
+    if (!existsSync(path)) return [];
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as ImportRecord);
+  }
+
+  /** A version of one of the project's files an import recorded, by its SHA-256, or null. */
+  blob(id: string, sha256: string): Uint8Array | null {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
+    const path = join(this.projectDir(id), "blobs", sha256);
+    return existsSync(path) ? readFileSync(path) : null;
+  }
+
+  private keepBlob(id: string, data: Uint8Array) {
+    const sha = sha256(data);
+    const d = join(this.projectDir(id), "blobs");
+    mkdirSync(d, { recursive: true });
+    if (!existsSync(join(d, sha))) writeAtomic(join(d, sha), data);
+    return sha;
+  }
+
+  /**
+   * Import changed files into the project (B3a; the API is POST /api/projects/<id>/files, docs/deploy.md):
+   * the sheets (and the .kicad_pro) become one op group on the schematic, a board file (and the
+   * .kicad_pro's design rules and net classes) one op group on the board, and everything else
+   * (libraries, library tables, settings) replaces the project's files, recorded in imports.jsonl. A
+   * dry run computes and checks everything and changes nothing. Throws ImportError: 400 for a bad
+   * request, 409 when a document changed since @a input.base (unless @a input.force), 422 when the
+   * files cannot be imported as ops.
+   */
+  importFiles(id: string, input: ImportInput): ImportResult {
+    const meta = this.meta(id);
+    const warnings: string[] = [];
+    const author = input.author?.trim().slice(0, 64) || "someone";
+    const source = input.source?.trim().slice(0, 200) || undefined;
+
+    // ---- The files, by their path in the project (a zip or folder of the project's directory has
+    // it as its top directory: taken off)
+    let files = new Map<string, Uint8Array>();
+    for (const [raw, data] of input.files) {
+      const p = cleanPath(raw);
+      if (p) files.set(p, data);
+      else warnings.push(`skipped ${JSON.stringify(raw)}: not a path inside the project`);
+    }
+    const anchors = [...files.keys()].filter((p) => posix.basename(p) === `${meta.name}.kicad_pro` || posix.basename(p) === meta.root);
+    const top = anchors.length ? posix.dirname(anchors.sort((a, b) => a.split("/").length - b.split("/").length)[0]) : ".";
+    if (top !== "." && [...files.keys()].every((p) => p.startsWith(`${top}/`)))
+      files = new Map([...files].map(([p, d]) => [p.slice(top.length + 1), d]));
+    // A file chosen alone comes by its name only: the project's one file of that name, if it has one
+    // somewhere else ("ESP-XB2.kicad_sym" is "lib/ESP-XB2.kicad_sym")
+    files = new Map(
+      [...files].map(([p, d]) => {
+        if (p.includes("/") || meta.files.some((f) => f.path === p)) return [p, d];
+        const same = meta.files.filter((f) => posix.basename(f.path) === p && f.kind !== "board" && f.kind !== "project");
+        if (same.length !== 1) return [p, d];
+        warnings.push(`${p} will update ${same[0].path} (the only file with that name in the project)`);
+        return [same[0].path, d];
+      }),
+    );
+
+    const sheets = new Map<string, Uint8Array>();
+    const others = new Map<string, { data: Uint8Array; kind: FileKind }>();
+    let pro: Uint8Array | null = null;
+    let pcb: Uint8Array | null = null;
+    for (const [p, data] of files) {
+      const kind = kindOf(p);
+      if (!kind || isLeftover(p)) {
+        warnings.push(`skipped ${p}: not a file KiCad opens with the project`);
+        continue;
+      }
+      if (kind === "schematic") sheets.set(p, data);
+      else if (kind === "project") {
+        if (p !== `${meta.name}.kicad_pro`) warnings.push(`skipped ${p}: the project's file is ${meta.name}.kicad_pro`);
+        else pro = data;
+      } else if (kind === "board") {
+        if (p !== `${meta.name}.kicad_pcb`) warnings.push(`skipped ${p}: the project's board is ${meta.name}.kicad_pcb`);
+        else if (!meta.board) warnings.push(`skipped ${p}: this project has no board (an import cannot add one yet)`);
+        else pcb = data;
+      } else others.set(p, { data, kind });
+    }
+    const removals = new Set((input.remove ?? []).map((r) => cleanPath(r)).filter((p): p is string => !!p));
+    for (const p of removals) {
+      const f = meta.files.find((x) => x.path === p);
+      if (!f) throw new ImportError(400, `cannot remove ${p}: the project has no such file`);
+      if (f.kind === "schematic" || f.kind === "project" || f.kind === "board")
+        throw new ImportError(400, `cannot remove ${p}: a ${f.kind} file goes when the documents stop using it`);
+      if (others.has(p)) throw new ImportError(400, `${p} is both imported and removed`);
+    }
+    if (!sheets.size && !pro && !pcb && !others.size && !removals.size) throw new ImportError(400, "nothing to import: no KiCad project files in the request");
+
+    const sch = this.schSession(id)!;
+    const board = meta.board ? this.boards.session(meta.board) : null;
+    const base = input.base ?? {};
+    for (const [doc, s] of [["schematic", sch], ["board", board]] as const) {
+      const b = base[doc];
+      if (b === undefined) continue;
+      if (!Number.isInteger(b) || b < 0 || !s || b > s.seq) throw new ImportError(400, `bad base for the ${doc}: ${b} (it is at ${s?.seq ?? "none"})`);
+    }
+
+    // ---- The other files: added, replaced or unchanged; the new set the documents load with
+    const fileChanges: FileChange[] = [];
+    const current = new Map(meta.files.map((f) => [f.path, f]));
+    const projectFiles: Record<string, Uint8Array> = {};
+    for (const f of meta.files) if (f.kind !== "board" && !removals.has(f.path)) projectFiles[f.path] = this.file(id, f.path)!;
+    for (const [p, { data, kind }] of others) {
+      const old = current.get(p) ? this.file(id, p) : null;
+      const action = !old ? "added" : Buffer.compare(Buffer.from(old), Buffer.from(data)) ? "replaced" : "unchanged";
+      fileChanges.push({ path: p, kind, action, bytes: data.length, ...(old ? { previousBytes: old.length } : {}) });
+      projectFiles[p] = data;
+    }
+    for (const p of removals) fileChanges.push({ path: p, kind: current.get(p)!.kind, action: "removed", bytes: 0, previousBytes: current.get(p)!.bytes });
+
+    // ---- The schematic: the live sheets and .kicad_pro with the imported ones in place
+    const docs: ImportResult["documents"] = {};
+    const plans: { schematic?: DocPlan; board?: DocPlan } = {};
+    const conflicts: Record<string, unknown> = {};
+    let targetSheets: SheetInfo[] | null = null;
+    if (sheets.size || pro) {
+      const live = decodeSheets(sch.save().data);
+      const raw: Record<string, Uint8Array> = { ...projectFiles };
+      const enc = new TextEncoder();
+      for (const [p, text] of Object.entries(live)) raw[p] = enc.encode(text);
+      for (const [p, data] of sheets) raw[p] = data;
+      if (pro) raw[`${meta.name}.kicad_pro`] = pro;
+      let first: Uint8Array;
+      let h = 0;
+      try {
+        h = this.core.schLoad(raw, meta.root);
+        const n = this.core.schReplaceDuplicateKiids(h);
+        if (n) warnings.push(`${n} schematic item(s) had a KIID another item already had; they got new ones (they show as removed and added)`);
+        first = sch.model.save(h);
+        targetSheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
+      } catch (e) {
+        throw new ImportError(422, `KiCad could not read the imported schematic: ${String((e as Error).message ?? e).replace(/^schLoad: /, "")}`);
+      } finally {
+        if (h) this.core.schFree(h);
+      }
+      const loaded = decodeSheets(first);
+      for (const p of sheets.keys()) if (!(p in loaded)) warnings.push(`${p} is not a sheet of the hierarchy: not imported`);
+      const target = sch.model.load(first, `${meta.name}-import`);
+      const liveCopy = sch.copyNow(`${meta.name}-live`);
+      try {
+        plans.schematic = diffDocument(sch.model, liveCopy, target, () => sch.copyNow(`${meta.name}-check`));
+      } finally {
+        sch.model.free(target);
+        sch.model.free(liveCopy);
+      }
+      if (base.schematic !== undefined && sch.seq !== base.schematic) conflicts.schematic = { base: base.schematic, seq: sch.seq, versions: sch.changesSince(base.schematic).versions };
+    }
+
+    // ---- The board: the imported board file (with the .kicad_pro, imported or current), or only
+    // the .kicad_pro's design rules and net classes
+    if (board && (pcb || pro)) {
+      const proText = pro ?? board.pro;
+      let target: number;
+      if (pcb) {
+        let canonical: Uint8Array;
+        try {
+          canonical = DocSession.baseOf(this.core, pcb, proText, `${board.name}-import`);
+        } catch (e) {
+          throw new ImportError(422, `KiCad could not read the imported board: ${String((e as Error).message ?? e).replace(/^loadBoard: /, "")}`);
+        }
+        target = board.model.load(canonical, `${board.name}-import`, proText);
+      } else {
+        target = board.copyNow(`${board.name}-import`);
+        const r = JSON.parse(
+          board.model.apply(target, JSON.stringify([{ kind: "modify", kiid: PROJECT_FILE_KIID, state: Buffer.from(pro!).toString("base64") }]), false),
+        ) as { ok: boolean; error?: string };
+        if (!r.ok) {
+          board.model.free(target);
+          throw new ImportError(422, `the imported ${meta.name}.kicad_pro does not load: ${r.error}`);
+        }
+      }
+      const liveCopy = board.copyNow(`${board.name}-live`);
+      try {
+        plans.board = diffDocument(board.model, liveCopy, target, () => board.copyNow(`${board.name}-check`));
+      } finally {
+        board.model.free(target);
+        board.model.free(liveCopy);
+      }
+      // Only the board file conflicts with any later edit; the project settings with a later change of them
+      const b = base.board;
+      if (b !== undefined && board.seq !== b) {
+        const since = board.changesSince(b);
+        if (pcb || since.kiids.has(PROJECT_FILE_KIID)) conflicts.board = { base: b, seq: board.seq, versions: since.versions };
+      }
+    }
+
+    for (const [doc, plan] of Object.entries(plans) as [keyof typeof plans, DocPlan][]) {
+      const s = doc === "schematic" ? sch : board!;
+      docs[doc] = { doc: s.id, seq: s.seq, base: base[doc] ?? null, version: null, conflict: (conflicts[doc] as DocConflict | undefined) ?? null, ...describePlan(plan) };
+      if (!plan.exact) warnings.push(`the ${doc} after the import differs from the imported files in ${plan.differs.join(", ")} (KiCad's save is not a fixed point there)`);
+    }
+    const changedFiles = fileChanges.filter((f) => f.action !== "unchanged");
+    const result: ImportResult = {
+      dryRun: !!input.dryRun,
+      import: null,
+      source: source ?? null,
+      author,
+      documents: docs,
+      files: fileChanges,
+      versions: {},
+      warnings,
+      conflicts: Object.keys(conflicts).length ? (conflicts as ImportResult["conflicts"]) : null,
+    };
+    if (input.dryRun) return result;
+    if (result.conflicts && !input.force)
+      throw new ImportError(409, "the project changed since the files' base version: pull those changes first, or import with force to replace them", {
+        ...result,
+      });
+
+    // ---- Apply: the document groups (each checked above against the seq it is applied at), then the
+    // files and the record
+    const n = this.imports(id).length + 1;
+    const what = source ? `Update files (${source})` : "Update files";
+    const seqsBefore = { schematic: sch.seq, board: board?.seq ?? null };
+    for (const [doc, plan] of Object.entries(plans) as [keyof typeof plans, DocPlan][]) {
+      if (!plan.ops.length) continue;
+      const s = doc === "schematic" ? sch : board!;
+      const r = s.applyImport(s.seq, plan.ops, author, { doc: `import:${id}`, seq: n, what });
+      if (!r.ok) throw new ImportError(500, `the ${doc}'s group was refused: ${r.error}`, { ...result, versions: result.versions });
+      result.versions[doc] = r.seq;
+      docs[doc]!.version = r.seq;
+    }
+
+    const recorded: ImportRecord["files"] = [];
+    const filesDir = join(this.projectDir(id), "files");
+    const write = (p: string, data: Uint8Array) => {
+      const target = join(filesDir, ...p.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeAtomic(target, data);
+    };
+    for (const f of changedFiles) {
+      const old = current.get(f.path) ? this.file(id, f.path) : null;
+      const previous = old ? this.keepBlob(id, old) : undefined;
+      if (f.action === "removed") {
+        rmSync(join(filesDir, ...f.path.split("/")));
+        recorded.push({ path: f.path, kind: f.kind, action: "removed", previous });
+      } else {
+        const data = others.get(f.path)!.data;
+        recorded.push({ path: f.path, kind: f.kind, action: f.action as "added" | "replaced", sha256: this.keepBlob(id, data), bytes: data.length, previous });
+        write(f.path, data);
+      }
+    }
+    // The documents' imported files too (files/ keeps the last imported copy), for the record
+    const docFiles: [string, Uint8Array, FileKind][] = [...sheets].filter(([p]) => targetSheets?.some((s) => s.file === p)).map(([p, d]) => [p, d, "schematic"]);
+    if (pro) docFiles.push([`${meta.name}.kicad_pro`, pro, "project"]);
+    if (pcb) docFiles.push([`${meta.name}.kicad_pcb`, pcb, "board"]);
+    for (const [p, data, kind] of docFiles) {
+      const old = current.get(p) ? this.file(id, p) : null;
+      if (old && !Buffer.compare(Buffer.from(old), Buffer.from(data))) continue;
+      recorded.push({ path: p, kind, action: old ? "replaced" : "added", sha256: this.keepBlob(id, data), bytes: data.length, ...(old ? { previous: this.keepBlob(id, old) } : {}) });
+      write(p, data);
+    }
+
+    // meta.json: the file list and the sheet hierarchy now
+    const byPath = new Map(meta.files.map((f) => [f.path, f]));
+    for (const r of recorded) {
+      if (r.action === "removed") byPath.delete(r.path);
+      else byPath.set(r.path, { path: r.path, bytes: r.bytes!, kind: r.kind as FileKind });
+    }
+    if (targetSheets) meta.sheets = targetSheets;
+    meta.files = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+    writeAtomic(join(this.projectDir(id), "meta.json"), JSON.stringify(meta, null, 2));
+
+    const record: ImportRecord = { n, at: Date.now(), author, source: source ?? null, base, force: !!input.force, files: recorded, versions: result.versions, seqsBefore };
+    appendFileSync(join(this.projectDir(id), "imports.jsonl"), JSON.stringify(record) + "\n");
+    result.import = n;
+
+    // The schematic loads (jobs, rebuilds) with the new files; open pages reload them
+    if (changedFiles.length) {
+      const now: Record<string, Uint8Array> = {};
+      for (const f of meta.files) if (f.kind !== "board") now[f.path] = this.file(id, f.path)!;
+      (sch.model as SchematicModel).setProjectFiles(now);
+      const change = { import: n, files: changedFiles.map((f) => f.path), by: author };
+      sch.filesChanged(change);
+      board?.filesChanged(change);
+    }
+    this.log(
+      `project ${id}: import ${n} by ${author}${source ? ` (${source})` : ""}: ` +
+        `schematic ${result.versions.schematic ?? "unchanged"}, board ${result.versions.board ?? "unchanged"}, ${changedFiles.length} file(s)`,
+    );
+    return result;
   }
 
   /**

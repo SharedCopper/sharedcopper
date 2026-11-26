@@ -97,6 +97,8 @@ export interface DrcResult {
   violations: number;
   unconnected: number;
   markers: DrcMarker[];
+  /** The unconnected items (kicad-cli's report lists them apart from the violations), as markers. */
+  unconnectedItems?: DrcMarker[];
   /** Time on the job worker, ms. */
   ms: number;
 }
@@ -169,6 +171,92 @@ export interface HistoryPage {
   checkpointEvery: number;
 }
 
+/** A box on the board, nm: [x, y, width, height]. */
+export type Box = [number, number, number, number];
+
+/**
+ * What to plan (POST /api/boards/<id>/history/plan, B1b): restore version `seq` (all of it, an `area`, or
+ * the items `kiids`), revert version `seqs[0]`, replay the versions `seqs` (taking the conflicting items
+ * in `take` anyway), or compare version `seq` with now (no ops). Docs: "History" in collab-protocol.md.
+ */
+export interface PlanRequest {
+  mode: "restore" | "revert" | "replay" | "compare";
+  seq?: number;
+  seqs?: number[];
+  area?: Box;
+  kiids?: string[];
+  take?: string[];
+}
+
+/** One item a plan changes (before: the board now, after: the result; compare: version N, then now). */
+export interface DiffItem {
+  kiid: string;
+  change: "added" | "removed" | "changed";
+  /** KiCad class name, e.g. "FOOTPRINT", "PCB_TRACK". */
+  type: string;
+  /** "R12", "Track · GND". */
+  label: string;
+  /** KiCad's bounding box on each side, nm (absent on the side it does not exist). */
+  before?: Box;
+  after?: Box;
+  /** A connected item's net on each side. */
+  netBefore?: string;
+  netAfter?: string;
+  /** Not one of the plan's ops: KiCad's commit changes it (a track taking the net of its pads). */
+  side?: boolean;
+}
+
+/** An item a revert skips, or a replay conflict (skipped unless taken). */
+export interface PlanConflict {
+  kiid: string;
+  type: string;
+  label: string;
+  /** "changed": a later version (or the live board) changed it; "deleted": it is gone now; "between": an
+   *  unselected version between the replayed ones touched it. */
+  reason: "changed" | "deleted" | "between";
+  /** The newest version that did, if known. */
+  by: { seq: number; at: number; author: string | null; summary: string } | null;
+  /** Replay: taken anyway (its op is in the plan). */
+  taken: boolean;
+}
+
+/** A connected item whose net the plan's commit sets to something else than asked. */
+export interface NetChange {
+  kiid: string;
+  label: string;
+  /** The net it had in the version restored (or now, for an item the plan does not set). */
+  expected: string;
+  /** The net KiCad's commit gives it (from the pads it ends up on). */
+  got: string;
+  /** The version `expected` is from; absent: it is the item's net on the live board. */
+  from?: number;
+}
+
+/** A plan: the ops (one group, applied in one commit) and what they change. */
+export interface HistoryPlan {
+  /** For the result board: GET .../history/plans/<id>/board (kept a few minutes). */
+  id: string;
+  mode: PlanRequest["mode"];
+  doc: string;
+  /** The document's seq the plan was computed at (apply only there). */
+  seq: number;
+  /** The version restored or compared, or the one reverted. */
+  target?: number;
+  seqs?: number[];
+  /** What the group names as its source (absent for compare). */
+  source?: OpSource;
+  ops: ApplyOp[];
+  diff: DiffItem[];
+  counts: { added: number; removed: number; changed: number };
+  conflicts: PlanConflict[];
+  netChanges: NetChange[];
+  /** The box around everything the plan changes (before and after), or null. */
+  bbox: Box | null;
+  /** Server time, ms, and where it went (rebuild, states, copy, apply, diff, save). */
+  ms: number;
+  phases?: Record<string, number>;
+}
+
 /** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>). */
 export interface DeletedDoc {
   kind: "board" | "project";
@@ -192,11 +280,13 @@ export interface ResumeFrom {
 
 /** The state of another document an op group was computed from: Update PCB from Schematic's
  *  group on the board names the schematic ("sch:<project id>") and its seq. A restore names the
- *  document itself, the seq it restores, and what: "Restore" (B1). */
+ *  document itself, the seq it restores, and what: "Restore" (B1); B1b adds "Restore area", "Restore
+ *  selection", "Revert" (seq: the version reverted) and "Replay" (seqs: the versions, seq: the newest). */
 export interface OpSource {
   doc: string;
   seq: number;
   what: string;
+  seqs?: number[];
 }
 
 export type ClientMessage =
@@ -285,6 +375,12 @@ export type ServerMessage =
   | { t: "saved"; rid: string; seq: number; data: string }
   /** The document's named versions changed (B1): all of them, newest first. */
   | { t: "names"; names: VersionName[] }
+  /**
+   * The project's files outside the documents (libraries, library tables, settings) changed: import
+   * `import` (B3a) by `by` replaced or removed `files`. A page reloads them (once its edits are on
+   * the server), as its core read them when it opened.
+   */
+  | { t: "files"; import: number; files: string[]; by: string }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   /**
    * The document was deleted (now, or before this hello): `what` is the board, or the project that

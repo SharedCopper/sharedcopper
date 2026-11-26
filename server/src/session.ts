@@ -21,24 +21,32 @@
 //    rebuilt from the nearest checkpoint at or below it. A restore is the target seq's state applied
 //    as one new group by the client that asked, so it is sequenced, broadcast and undone like any edit
 
+import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import type {
   ApplyOp,
+  Box,
   CanonicalOp,
   CapturedOp,
   ClientMessage,
+  DiffItem,
   DrcResult,
   ErcResult,
+  HistoryPlan,
+  NetChange,
+  OpSource,
   Peer,
+  PlanConflict,
+  PlanRequest,
   PresenceState,
   ResumeFrom,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
-import { FILL_AUTHOR, summaryOf, versionOf, type VersionInfo } from "./history.ts";
+import { FILL_AUTHOR, HISTORY_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner, SchExportResult } from "./jobs.ts";
-import { checkpointAtOrBelow, type DocStorage, type JournalEntry, type VersionName } from "./journal.ts";
-import { BoardModel, SchematicModel, type DocModel } from "./model.ts";
+import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
+import { BoardModel, PROJECT_FILE_KIID, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -70,6 +78,40 @@ interface RecentGroup {
 
 const b64 = (u8: Uint8Array) => Buffer.from(u8).toString("base64");
 
+/** How long and how many plans' result boards are kept (GET .../history/plans/<id>/board). */
+const PLAN_KEEP_MS = 10 * 60_000;
+const PLANS_KEPT = 8;
+/** How long a version a plan rebuilt is kept for the next plan. */
+const PLAN_SPARE_MS = 2 * 60_000;
+/** A plan's copy of the document now is its rebuilt version walked forward when it is at most this
+ *  many groups back (replaying a few groups is cheaper than saving and loading a big board). */
+const PLAN_WALK_GROUPS = 50;
+
+/** Do two boxes [x, y, w, h] overlap (touching counts)? */
+const intersects = (a: Box, b: Box) => a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3];
+
+const union = (a: Box | null, b: Box): Box => {
+  if (!a) return [...b];
+  const x0 = Math.min(a[0], b[0]);
+  const y0 = Math.min(a[1], b[1]);
+  return [x0, y0, Math.max(a[0] + a[2], b[0] + b[2]) - x0, Math.max(a[1] + a[3], b[1] + b[3]) - y0];
+};
+
+const labelled = (i: ItemSummary | null | undefined) => ({ type: i?.type ?? "", label: i?.label ?? "Item" });
+
+/** An item a plan changes: @a before and @a after are the item on each side (null: not there). */
+function diffItem(kiid: string, before: ItemSummary | null, after: ItemSummary | null): DiffItem {
+  const d: DiffItem = { kiid, change: !before ? "added" : !after ? "removed" : "changed", ...labelled(after ?? before) };
+  if (before?.bbox) d.before = before.bbox;
+  if (after?.bbox) d.after = after.bbox;
+  if (before?.net !== undefined) d.netBefore = before.net;
+  if (after?.net !== undefined) d.netAfter = after.net;
+  return d;
+}
+
+/** "restoring version 12", for errors. */
+const planWhat = (src: OpSource | undefined) => (src ? `${src.what.toLowerCase()} of version ${src.seqs?.join(", ") ?? src.seq}` : "the plan");
+
 /** What the server broadcasts of a group it applied: each item as it holds it now. */
 const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
   ops.map((o) => ({
@@ -89,7 +131,12 @@ export class DocSession {
   readonly model: DocModel;
   /** The document's handle in the core. */
   private readonly h: number;
-  readonly pro: Uint8Array | null;
+  /** A board's project file as uploaded (null: none), and as it is now: the "project-file" item
+   *  (B3a) changes it, and DRC, fills, exports and joiners use the current one. */
+  private readonly uploadPro: Uint8Array | null;
+  private proNow: Uint8Array | null;
+  /** A board's project file after each group that changed it (journal.ts ProjectFileStore). */
+  private readonly projectFiles: ProjectFileStore;
   private readonly clients = new Set<Client>();
   private readonly seqOf: (doc: string) => number | undefined;
   /** The journal (every accepted group since seq 0), the checkpoints any past seq is rebuilt from
@@ -117,6 +164,8 @@ export class DocSession {
   lastChange = 0;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
+  /** Recent plans' result boards (B1b), by plan id, oldest first. */
+  private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
 
   constructor(opts: {
     core: KiCadCore;
@@ -142,8 +191,9 @@ export class DocSession {
     this.id = opts.id;
     this.name = opts.name;
     this.jobs = opts.jobs;
-    this.pro = opts.pro;
+    this.uploadPro = this.proNow = opts.pro;
     this.storage = opts.storage;
+    this.projectFiles = opts.storage.projectFiles ?? new MemoryProjectFileStore();
     this.checkpointEvery = Math.max(1, Math.floor(opts.checkpointEvery ?? 200));
     this.log = opts.log ?? console.log;
 
@@ -151,15 +201,19 @@ export class DocSession {
     // checkpoint), then replay the groups after it
     const { journal, checkpoints } = this.storage;
     const last = journal.last;
+    // A project file recorded for a group the journal does not have (a crash between the two writes)
+    for (const s of [...this.projectFiles.seqs()]) if (s > last) this.projectFiles.remove(s);
     const snap = checkpoints.latest();
     const cp = checkpointAtOrBelow(checkpoints.seqs(), last);
     const start = snap && snap.seq <= last && snap.seq >= cp ? { seq: snap.seq, data: snap.data() } : { seq: cp, data: checkpoints.read(cp) };
-    this.h = this.model.load(start.data, this.name);
+    this.proNow = this.proAt(start.seq);
+    this.h = this.model.load(start.data, this.name, this.proNow);
     this.seq = start.seq;
     try {
       this.replay(this.h, start.seq, last, (e) => {
         this.seq = e.seq;
         this.lastGid = e.gid;
+        if (this.changesProject(e.ops)) this.proNow = this.keepProjectFile(e.seq, this.h);
       });
     } catch (e) {
       this.model.free(this.h);
@@ -172,6 +226,33 @@ export class DocSession {
     this.recentFrom = this.seq;
     this.snapshotSeq = start.seq;
     this.startedFrom = start.seq;
+  }
+
+  /** A board's project file now (the upload's until a group changes it); null for a schematic, whose
+   *  save holds its own. */
+  get pro(): Uint8Array | null {
+    return this.proNow;
+  }
+
+  /** Does a group of these ops set a board's project file? */
+  private changesProject(ops: { kiid: string }[]) {
+    return this.model.kind === "board" && ops.some((o) => o.kiid === PROJECT_FILE_KIID);
+  }
+
+  /** A board's project file at @a seq: the newest one recorded at or below it, else the upload's. */
+  private proAt(seq: number): Uint8Array | null {
+    if (this.model.kind !== "board") return null;
+    const at = checkpointAtOrBelow([0, ...this.projectFiles.seqs()], seq);
+    return at > 0 ? this.projectFiles.read(at) : this.uploadPro;
+  }
+
+  /** Record the project file of the board in @a h as the one from @a seq on; returns it. */
+  private keepProjectFile(seq: number, h: number) {
+    const state = this.model.stateOf(h, PROJECT_FILE_KIID);
+    if (!state) throw new Error(`${this.id}: no project file after seq ${seq}`);
+    const data = Uint8Array.from(Buffer.from(state.state, "base64"));
+    this.projectFiles.write(seq, data);
+    return data;
   }
 
   /** The canonical save of a board file as first loaded: the seq-0 base of a new document. */
@@ -218,7 +299,7 @@ export class DocSession {
       from = snap.seq;
       data = snap.data();
     } else data = cps.read(from);
-    const h = this.model.load(data, `${this.name}-at-${seq}`);
+    const h = this.model.load(data, `${this.name}-at-${seq}`, this.proAt(from));
     try {
       this.replay(h, from, seq);
     } catch (e) {
@@ -298,6 +379,8 @@ export class DocSession {
     this.closed = true;
     for (const c of this.clients) c.ws.close(code, reason);
     this.clients.clear();
+    this.dropSpare();
+    this.plans.clear();
     this.model.free(this.h);
   }
 
@@ -457,9 +540,14 @@ export class DocSession {
     // A group computed from another document's state can only name a state that document has had;
     // a restore names one of this document's own seqs
     if (msg.source) {
-      const now = msg.source.doc === this.id ? this.seq : this.seqOf(msg.source.doc);
-      if (!Number.isInteger(msg.source.seq) || msg.source.seq < 0) return reject(`bad source seq ${msg.source.seq}`);
-      if (now !== undefined && msg.source.seq > now) return reject(`${msg.source.doc} has no seq ${msg.source.seq} yet`);
+      const own = msg.source.doc === this.id;
+      const now = own ? this.seq : this.seqOf(msg.source.doc);
+      const seqs = [msg.source.seq, ...(msg.source.seqs ?? [])];
+      if (own && !HISTORY_WHATS.includes(msg.source.what)) return reject(`unknown history operation ${JSON.stringify(msg.source.what)}`);
+      for (const s of seqs) {
+        if (!Number.isInteger(s) || s < 0) return reject(`bad source seq ${s}`);
+        if (now !== undefined && s > now) return reject(`${msg.source.doc} has no seq ${s} yet`);
+      }
     }
     let planned: ReturnType<DocSession["plan"]>;
     try {
@@ -511,6 +599,7 @@ export class DocSession {
   /** An accepted group: journaled, in the recent window, the document at its seq. */
   private record(entry: JournalEntry, canonical: CanonicalOp[]) {
     this.storage.journal.append(entry);
+    if (this.changesProject(canonical)) this.proNow = this.keepProjectFile(entry.seq, this.h);
     this.seq = entry.seq;
     this.lastGid = entry.gid;
     this.lastChange = entry.at;
@@ -592,9 +681,15 @@ export class DocSession {
     this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
   }
 
-  /** Apply ops the server itself makes (job results) as one sequenced, journaled, broadcast group,
-   *  labelled @a author in the history. */
-  private applyServerGroup(gid: string, ops: ApplyOp[], author: string): { ok: true; seq: number } | { ok: false; error: string } {
+  /** Apply ops the server itself makes (job results, imported files) as one sequenced, journaled,
+   *  broadcast group, labelled @a author in the history; @a source: what it was computed from. */
+  private applyServerGroup(
+    gid: string,
+    ops: ApplyOp[],
+    author: string,
+    source?: OpSource,
+  ): { ok: true; seq: number; summary: string } | { ok: false; error: string } {
+    if (this.closed) return { ok: false, error: `${this.id} is closed` };
     const t0 = performance.now();
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
     if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
@@ -608,8 +703,9 @@ export class DocSession {
       baseSeq: seq - 1,
       at: Date.now(),
       ops,
-      summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-") }),
+      summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-"), source }),
     };
+    if (source) entry.source = source;
     this.record(entry, canonical);
     this.broadcast({
       t: "ops",
@@ -620,12 +716,48 @@ export class DocSession {
       ops: canonical,
       sentAt: Date.now(),
       applyMs: performance.now() - t0,
+      source,
       author,
       at: entry.at,
       summary: entry.summary,
     });
     this.checkpointDue();
-    return { ok: true, seq };
+    return { ok: true, seq, summary: entry.summary ?? "" };
+  }
+
+  // ---- Imports (B3a: projects.ts importFiles)
+
+  /**
+   * Apply an import's ops (computed against this document at @a at) as one server group by
+   * @a author, naming what it came from (@a source, e.g. {doc: "import:<project>", seq: 3, what:
+   * "Update files (ESP-XB2@9e93807)"}). Refused, nothing changed, when the document moved on since
+   * @a at or the ops do not apply.
+   */
+  applyImport(at: number, ops: ApplyOp[], author: string, source: OpSource) {
+    if (this.seq !== at) return { ok: false as const, error: `the document changed meanwhile (seq ${at} -> ${this.seq})` };
+    return this.applyServerGroup(`import-${source.doc}-${source.seq}`, ops, author, source);
+  }
+
+  /** The document now in a new handle of the core (the caller frees it with model.free). */
+  copyNow(name = `${this.name}-copy`) {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    return this.model.load(this.model.save(this.h), name, this.proNow);
+  }
+
+  /** What changed after @a base: each version (seq, who, when, what) and every item it touched. */
+  changesSince(base: number) {
+    const kiids = new Set<string>();
+    const versions: { seq: number; author: string | null; at: number; summary: string }[] = [];
+    for (const e of this.storage.journal.range(base, this.seq)) {
+      for (const o of e.ops) kiids.add(o.kiid);
+      versions.push({ seq: e.seq, author: e.author ?? null, at: e.at, summary: e.summary ?? summaryOf(this.id, e.ops, { source: e.source }) });
+    }
+    return { versions, kiids };
+  }
+
+  /** The project's files changed outside this document (an import): open pages reload them. */
+  filesChanged(change: { import: number; files: string[]; by: string }) {
+    if (!this.closed) this.broadcast({ t: "files", ...change });
   }
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */
@@ -683,53 +815,370 @@ export class DocSession {
     return removed;
   }
 
-  /**
-   * What restoring version @a target takes: the ops that set every item changed since then back to
-   * its state at @a target, against the document now (@a seq in the answer). Only items the journal
-   * says changed after @a target can differ. The client applies them as one group of its own
-   * (source: {doc, seq: target, what: "Restore"}), in one commit: KiCad's commit gives tracks the net
-   * of the pads they end up on, so applying them one at a time could leave a track on a net it never
-   * had at @a target.
-   */
+  /** What restoring all of version @a target takes (B1): the whole-document restore of planHistory(). */
   restoreOps(target: number): { seq: number; target: number; ops: ApplyOp[] } {
+    const p = this.planHistory({ mode: "restore", seq: target });
+    return { seq: p.seq, target, ops: p.ops };
+  }
+
+  /** The result board of a recent plan (what its group will make), or undefined once forgotten. */
+  planBoard(id: string) {
+    this.forgetPlans();
+    return this.plans.get(id)?.data;
+  }
+
+  private forgetPlans() {
+    const old = Date.now() - PLAN_KEEP_MS;
+    for (const [id, p] of this.plans) if (p.at < old) this.plans.delete(id);
+    while (this.plans.size > PLANS_KEPT) this.plans.delete(this.plans.keys().next().value!);
+  }
+
+  /** A handle on the document at @a seq that walks forward (goto) by replaying the journal, or
+   *  rebuilds from the nearest checkpoint when that is shorter. The caller frees it. */
+  private cursor(seq: number) {
+    const load = (s: number) => (s === this.seq ? this.copyNow(`${this.name}-at-${s}`) : this.rebuild(s));
+    // The version the last plan rebuilt, if it is at or a little before this one
+    const sp = this.takeSpare(seq);
+    let h = sp ? sp.h : load(seq);
+    let at = sp ? sp.at : seq;
+    const goto = (t: number) => {
+      if (t === at) return;
+      if (t < at || t - at > this.checkpointEvery) {
+        this.model.free(h);
+        h = 0;
+        h = load(t);
+      } else this.replay(h, at, t);
+      at = t;
+    };
+    goto(seq);
+    return {
+      get h() {
+        return h;
+      },
+      get at() {
+        return at;
+      },
+      goto,
+      /** Keep it a little while for the next plan (instead of freeing it). */
+      keep: () => {
+        if (!h) return;
+        this.keepSpare(h, at);
+        h = 0;
+      },
+      /** Walked to the document's seq and handed over: a copy of the document now (the caller frees it). */
+      takeNow: () => {
+        goto(this.seq);
+        const now = h;
+        h = 0;
+        return now;
+      },
+      free: () => {
+        if (h) this.model.free(h);
+        h = 0;
+      },
+    };
+  }
+
+  /**
+   * A version rebuilt by the last plan, kept PLAN_SPARE_MS: the next plan usually needs it again (a
+   * restore after its comparison, a replay planned again after Skip or Take, a plan made again because
+   * the document moved on while the user looked).
+   */
+  private spare: { h: number; at: number; timer: NodeJS.Timeout } | null = null;
+
+  private takeSpare(seq: number) {
+    const sp = this.spare;
+    if (!sp || sp.at > seq || seq - sp.at > this.checkpointEvery) return null;
+    clearTimeout(sp.timer);
+    this.spare = null;
+    return sp;
+  }
+
+  private keepSpare(h: number, at: number) {
+    this.dropSpare();
+    const timer = setTimeout(() => this.dropSpare(), PLAN_SPARE_MS);
+    timer.unref();
+    this.spare = { h, at, timer };
+  }
+
+  private dropSpare() {
+    if (!this.spare) return;
+    clearTimeout(this.spare.timer);
+    this.model.free(this.spare.h);
+    this.spare = null;
+  }
+
+  /** The items each group after @a after (to now) touched, in order. */
+  private touchedAfter(after: number) {
+    return [...this.groupsAfter(after)].map((g) => ({ seq: g.seq, kiids: g.kiids }));
+  }
+
+  /** The items the group at @a seq touched. */
+  private touchedAt(seq: number): string[] {
+    if (seq > this.recentFrom) return this.recent[seq - this.recentFrom - 1]?.kiids ?? [];
+    return this.storage.journal.get(seq)?.ops.map((o) => o.kiid) ?? [];
+  }
+
+  /**
+   * The history operations' one engine (B1, B1b; docs/design/collab-protocol.md "History"): restore
+   * version N (all of it, an area or some items), revert one version, replay chosen versions, or
+   * compare a version with now. Item states at the seqs it needs come from one rebuild walked forward;
+   * only items the journal says changed can differ, and "the same" is the item's fingerprint. The ops
+   * are checked to apply to the document now as one commit (the client applies them as one group in
+   * one commit: KiCad's commit gives tracks the net of the pads they end up on, so op by op could
+   * leave a track on a net it never had), and what that commit makes is the plan's result (its diff,
+   * the nets KiCad's commit sets, and the board the page shows before the user confirms).
+   */
+  planHistory(req: PlanRequest): HistoryPlan {
     if (this.closed) throw new Error(`${this.id} is closed`);
-    if (!Number.isInteger(target) || target < 0 || target > this.seq)
-      throw Object.assign(new Error(`no seq ${target} (document at ${this.seq})`), { status: 400 });
-    if (target === this.seq) return { seq: this.seq, target, ops: [] };
-    const changed = new Set<string>();
-    for (const g of this.groupsAfter(target)) for (const k of g.kiids) changed.add(k);
-    const then = this.rebuild(target);
-    let scratch = 0;
+    const t0 = performance.now();
+    /** Where the time goes (ms): rebuilding the version, item states, the copy of now, the commit, the
+     *  diff, the result's save. */
+    const phases: Record<string, number> = {};
+    let mark = t0;
+    const lap = (k: string) => {
+      const n = performance.now();
+      phases[k] = +((phases[k] ?? 0) + n - mark).toFixed(1);
+      mark = n;
+    };
+    const bad = (m: string) => Object.assign(new Error(m), { status: 400 });
+    const seqOk = (s: unknown, min = 0): s is number => Number.isInteger(s) && (s as number) >= min && (s as number) <= this.seq;
+    const { mode } = req;
+    if (!["restore", "revert", "replay", "compare"].includes(mode)) throw bad(`unknown mode ${JSON.stringify(mode)}`);
+    const area = req.area;
+    if (area !== undefined) {
+      if (!Array.isArray(area) || area.length !== 4 || !area.every(Number.isFinite) || area[2] < 0 || area[3] < 0)
+        throw bad("area is [x, y, width, height] in nm");
+      if (this.model.kind !== "board") throw bad("an area restore is for boards");
+    }
+    if (req.kiids !== undefined && (!Array.isArray(req.kiids) || !req.kiids.every((k) => typeof k === "string"))) throw bad("kiids is a list of KIIDs");
+    const only = req.kiids ? new Set(req.kiids) : null;
+    const take = new Set(Array.isArray(req.take) ? req.take : []);
+    const names = new Map(this.storage.names.list().map((n) => [n.seq, n]));
+    const byOf = (seq: number | undefined): PlanConflict["by"] => {
+      const e = seq === undefined ? undefined : this.storage.journal.get(seq);
+      if (!e) return null;
+      const v = versionOf(this.id, e, names);
+      return { seq: e.seq, at: e.at, author: v.author, summary: v.summary };
+    };
+    const m = this.model;
+    const fp = (h: number, kiid: string) => m.fingerprint(h, kiid);
+    /** An item as it is on a handle: its state, fingerprint and summary. */
+    const snap = (h: number, kiid: string) => ({ state: m.stateOf(h, kiid), fp: fp(h, kiid), info: m.info(h, kiid) });
+    type Snap = ReturnType<typeof snap>;
+    const inArea = (i: ItemSummary | null | undefined) => !!i?.bbox && intersects(i.bbox, area!);
+    /** In the area (KiCad's bounding box at the version or now intersects it) and among the items asked. */
+    const wanted = (kiid: string, then: ItemSummary | null | undefined) =>
+      (!only || only.has(kiid)) && (!area || inArea(then) || inArea(m.info(this.h, kiid)));
+
+    /** What each item should become (absent: removed), from the version it comes from. */
+    const wants = new Map<string, Snap>();
+    /** The version each item's wanted state is from. */
+    const from = new Map<string, number>();
+    const conflicts: PlanConflict[] = [];
+    /** compare: each changed item at version N. */
+    const before = new Map<string, Snap>();
+    let target: number | undefined;
+    let seqs: number[] | undefined;
+    let source: OpSource | undefined;
+    const cursors: ReturnType<DocSession["cursor"]>[] = [];
+    const scratches: number[] = [];
     try {
-      const opFor = (kiid: string, now: ReturnType<DocModel["stateOf"]>): ApplyOp | null => {
-        const state = this.model.stateOf(then, kiid);
-        if ((now?.state ?? null) === (state?.state ?? null)) return null;
-        if (!state) return { kind: "remove", kiid };
-        if (!now) return { kind: "add", kiid, state: state.state, ...(state.parent ? { parent: state.parent } : {}), ...(state.files ? { files: state.files } : {}) };
-        return { kind: "modify", kiid, state: state.state };
+      if (mode === "restore" || mode === "compare") {
+        if (!seqOk(req.seq)) throw bad(`no seq ${req.seq} (document at ${this.seq})`);
+        const n = req.seq;
+        target = n;
+        const changed = new Set<string>();
+        for (const g of this.touchedAfter(n)) for (const k of g.kiids) changed.add(k);
+        if (changed.size) {
+          const then = this.cursor(n);
+          cursors.push(then);
+          lap("rebuild");
+          for (const kiid of changed) {
+            if (only && !only.has(kiid)) continue;
+            if (fp(then.h, kiid) === fp(this.h, kiid)) continue;
+            const s = snap(then.h, kiid);
+            if (!wanted(kiid, s.info)) continue;
+            if (mode === "compare") before.set(kiid, s);
+            else {
+              wants.set(kiid, s);
+              from.set(kiid, n);
+            }
+          }
+        }
+        if (mode === "restore")
+          source = { doc: this.id, seq: n, what: area ? "Restore area" : only ? "Restore selection" : "Restore" };
+      } else if (mode === "revert") {
+        const k = req.seqs?.[0];
+        if (req.seqs?.length !== 1 || !seqOk(k, 1)) throw bad(`revert one version from 1 to ${this.seq}`);
+        target = k;
+        seqs = [k];
+        const kiids = [...new Set(this.touchedAt(k))];
+        const last = new Map<string, number>();
+        for (const g of this.touchedAfter(k)) for (const x of g.kiids) last.set(x, g.seq);
+        const cur = this.cursor(k - 1);
+        cursors.push(cur);
+        lap("rebuild");
+        const was = new Map(kiids.map((x) => [x, snap(cur.h, x)]));
+        cur.goto(k);
+        for (const x of kiids) {
+          const prior = was.get(x)!;
+          if (!wanted(x, prior.info)) continue;
+          const live = fp(this.h, x);
+          if (live === prior.fp) continue; // already as it was before k
+          if (live === fp(cur.h, x)) {
+            wants.set(x, prior);
+            from.set(x, k - 1);
+          }
+          else conflicts.push({ kiid: x, ...labelled(prior.info ?? m.info(cur.h, x)), reason: live ? "changed" : "deleted", by: byOf(last.get(x)), taken: false });
+        }
+        source = { doc: this.id, seq: k, what: "Revert" };
+      } else {
+        const list = [...new Set(req.seqs ?? [])].sort((a, b) => a - b);
+        if (!list.length || !list.every((s) => seqOk(s, 1))) throw bad(`replay versions from 1 to ${this.seq}`);
+        seqs = list;
+        const chosen = new Set(list);
+        const groups = this.touchedAfter(list[0] - 1);
+        // Per item: the oldest and newest chosen version that touched it
+        const first = new Map<string, number>();
+        const newest = new Map<string, number>();
+        for (const g of groups) {
+          if (!chosen.has(g.seq)) continue;
+          for (const x of g.kiids) {
+            if (!first.has(x)) first.set(x, g.seq);
+            newest.set(x, g.seq);
+          }
+        }
+        // Unchosen versions that touched it: between its chosen ones, and the newest after its first
+        const between = new Map<string, number>();
+        const lastOther = new Map<string, number>();
+        for (const g of groups) {
+          if (chosen.has(g.seq)) continue;
+          for (const x of g.kiids) {
+            const f = first.get(x);
+            if (f === undefined || g.seq < f) continue;
+            lastOther.set(x, g.seq);
+            if (g.seq < newest.get(x)!) between.set(x, g.seq);
+          }
+        }
+        const base = new Map<string, Snap>();
+        const goal = new Map<string, Snap>();
+        const cur = this.cursor(list[0] - 1);
+        cursors.push(cur);
+        lap("rebuild");
+        for (const q of list) {
+          cur.goto(q - 1);
+          for (const [x, f] of first) if (f === q) base.set(x, snap(cur.h, x));
+          cur.goto(q);
+          for (const [x, n] of newest) if (n === q) goal.set(x, snap(cur.h, x));
+        }
+        for (const [x, g] of goal) {
+          if (!wanted(x, g.info)) continue;
+          const live = fp(this.h, x);
+          if (live === g.fp) continue; // already as replaying would make it
+          const b = between.get(x);
+          const changedSince = live !== base.get(x)!.fp;
+          if (b !== undefined || changedSince) {
+            const taken = take.has(x);
+            conflicts.push({
+              kiid: x,
+              ...labelled(g.info ?? m.info(this.h, x) ?? base.get(x)!.info),
+              reason: b !== undefined ? "between" : live ? "changed" : "deleted",
+              by: byOf(b ?? lastOther.get(x)),
+              taken,
+            });
+            if (!taken) continue;
+          }
+          wants.set(x, g);
+          from.set(x, newest.get(x)!);
+        }
+        source = { doc: this.id, seq: list[list.length - 1], what: "Replay", seqs: list };
+      }
+
+      // ---- compare: the diff of version N against now, no ops
+      if (mode === "compare") {
+        const diff: DiffItem[] = [...before].map(([kiid, s]) => diffItem(kiid, s.info, m.info(this.h, kiid)));
+        lap("states");
+        cursors[0]?.keep();
+        return this.finishPlan({ mode, target, ops: [], diff, conflicts, netChanges: [], phases, t0 });
+      }
+
+      // ---- the ops: each item set to what it should become
+      const opOf = (kiid: string, s: Snap, now: ReturnType<DocModel["stateOf"]>): ApplyOp | null => {
+        const st = s.state;
+        if (!st) return now ? { kind: "remove", kiid } : null;
+        if (!now) return { kind: "add", kiid, state: st.state, ...(st.parent ? { parent: st.parent } : {}), ...(st.files ? { files: st.files } : {}) };
+        return { kind: "modify", kiid, state: st.state };
       };
-      let ops = [...changed].flatMap((kiid) => opFor(kiid, this.model.stateOf(this.h, kiid)) ?? []);
+      let ops = [...wants].flatMap(([kiid, s]) => opOf(kiid, s, m.stateOf(this.h, kiid)) ?? []);
       // A schematic sheet's add or remove carries its files, and with them the items in them: the
       // sheets go first, and an item a sheet already brings back (or takes away) is left out
-      if (ops.some((o) => "files" in o || this.model.stateOf(this.h, o.kiid)?.files)) {
-        const sheets = ops.filter((o) => "files" in o || this.model.stateOf(this.h, o.kiid)?.files);
-        scratch = this.model.load(this.model.save(this.h), `${this.name}-restore`);
-        const r = JSON.parse(this.model.apply(scratch, JSON.stringify(sheets), false)) as { ok: boolean; error?: string };
-        if (!r.ok) throw new Error(`restoring version ${target}: ${r.error}`);
+      const carries = (o: ApplyOp) => "files" in o || !!m.stateOf(this.h, o.kiid)?.files;
+      if (ops.some(carries)) {
+        const sheets = ops.filter(carries);
+        const s = m.load(m.save(this.h), `${this.name}-plan`);
+        scratches.push(s);
+        const r = JSON.parse(m.apply(s, JSON.stringify(sheets), false)) as { ok: boolean; error?: string };
+        if (!r.ok) throw new Error(`${planWhat(source)}: ${r.error}`);
         const kept = new Set(sheets.map((o) => o.kiid));
-        ops = [...sheets, ...ops.filter((o) => !kept.has(o.kiid) && opFor(o.kiid, this.model.stateOf(scratch, o.kiid)))];
-        this.model.free(scratch);
-        scratch = 0;
+        ops = [...sheets, ...ops.filter((o) => !kept.has(o.kiid) && opOf(o.kiid, wants.get(o.kiid)!, m.stateOf(s, o.kiid)))];
       }
-      // The ops must apply as one commit to the document as it is
-      scratch = this.model.load(this.model.save(this.h), `${this.name}-restore`);
-      const r = JSON.parse(this.model.apply(scratch, JSON.stringify(ops), false)) as { ok: boolean; error?: string };
-      if (!r.ok) throw new Error(`restoring version ${target}: ${r.error}`);
-      return { seq: this.seq, target, ops };
+      // ---- the ops must apply as one commit to the document as it is; what that commit makes
+      lap("states");
+      // A copy of the document now: the version walked forward when it is close, else a save loaded
+      // (and the version kept for the next plan)
+      const cur = cursors[0];
+      let scratch: number;
+      if (cur && this.seq - cur.at <= PLAN_WALK_GROUPS) scratch = cur.takeNow();
+      else {
+        scratch = m.load(m.save(this.h), `${this.name}-plan`);
+        cur?.keep();
+      }
+      scratches.push(scratch);
+      lap("copy");
+      const r = JSON.parse(m.apply(scratch, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+      lap("apply");
+      if (!r.ok) throw new Error(`${planWhat(source)}: ${r.error}`);
+      const planned = new Set(ops.map((o) => o.kiid));
+      const diff: DiffItem[] = ops.map((o) => diffItem(o.kiid, m.info(this.h, o.kiid), m.info(scratch, o.kiid)));
+      const netChanges: NetChange[] = [];
+      for (const c of r.ops ?? []) {
+        if (c.kind === "remove") continue;
+        const got = m.info(scratch, c.kiid);
+        if (got?.net === undefined) continue;
+        if (planned.has(c.kiid)) {
+          const asked = wants.get(c.kiid)?.info?.net;
+          if (asked !== undefined && asked !== got.net) netChanges.push({ kiid: c.kiid, label: got.label, expected: asked, got: got.net, from: from.get(c.kiid) });
+          continue;
+        }
+        // Not one of the ops: KiCad's commit changed it (its net, from the pads it ends up on)
+        if (fp(scratch, c.kiid) === fp(this.h, c.kiid)) continue;
+        const now = m.info(this.h, c.kiid);
+        diff.push({ ...diffItem(c.kiid, now, got), side: true });
+        if (now?.net !== undefined && now.net !== got.net) netChanges.push({ kiid: c.kiid, label: got.label, expected: now.net, got: got.net });
+      }
+      lap("diff");
+      const plan = this.finishPlan({ mode, target, seqs, source, ops, diff, conflicts, netChanges, phases, t0 });
+      this.plans.set(plan.id, { data: m.save(scratch), at: Date.now() });
+      lap("save");
+      plan.ms = +(performance.now() - t0).toFixed(1);
+      this.forgetPlans();
+      return plan;
     } finally {
-      this.model.free(then);
-      if (scratch) this.model.free(scratch);
+      for (const c of cursors) c.free();
+      for (const s of scratches) m.free(s);
     }
+  }
+
+  private finishPlan(p: Omit<HistoryPlan, "id" | "doc" | "seq" | "counts" | "bbox" | "ms"> & { t0: number }): HistoryPlan {
+    const { t0, ...rest } = p;
+    const counts = { added: 0, removed: 0, changed: 0 };
+    let bbox: Box | null = null;
+    for (const d of p.diff) {
+      counts[d.change]++;
+      for (const b of [d.before, d.after]) if (b) bbox = union(bbox, b);
+    }
+    return { id: randomUUID(), doc: this.id, seq: this.seq, ...rest, counts, bbox, ms: +(performance.now() - t0).toFixed(1) };
   }
 
   info() {

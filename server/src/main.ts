@@ -39,11 +39,17 @@
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
 // ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
 // which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
-// name or rename a version); DELETE /api/boards/<id>/history/names/<seq>. A version's board is
+// name or rename a version); DELETE /api/boards/<id>/history/names/<seq>; POST
+// /api/boards/<id>/history/plan (B1b: JSON PlanRequest, restore an area or items, revert, replay,
+// compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
+// (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
-// GET /api/projects/<id>/files/<path> (a file as uploaded);
+// GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
+// POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
+// author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
+// GET /api/projects/<id>/imports/blobs/<sha256> (a file version an import recorded);
 // GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document);
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
@@ -57,12 +63,13 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientMessage, Peer, ServerMessage } from "../../app/src/collab/protocol.ts";
+import type { ClientMessage, Peer, PlanRequest, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CLOSE_DELETED, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
+import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
 import { BoardStore } from "./store.ts";
@@ -301,13 +308,13 @@ async function readUpload(req: IncomingMessage) {
   };
 }
 
-/** A small JSON request body (at most 64 KB). */
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** A small JSON request body (at most @a maxKB, default 64 KB). */
+async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > 64 * 1024) throw bad(413, "request body larger than 64 KB");
+    if (size > maxKB * 1024) throw bad(413, `request body larger than ${maxKB} KB`);
     chunks.push(c as Buffer);
   }
   try {
@@ -363,6 +370,18 @@ async function historyApi(
   if (rest.length === 2 && rest[1] === "restore") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     return json(res, 200, doc.restoreOps(seqArg(rest[0])));
+  }
+  // B1b: restore an area or items, revert, replay, compare (a selection's KIIDs fit in 1 MB)
+  if (rest.length === 1 && rest[0] === "plan") {
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, doc.planHistory((await readJson(req, 1024)) as unknown as PlanRequest));
+  }
+  if (rest.length === 3 && rest[0] === "plans" && rest[2] === "board") {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const data = doc.planBoard(rest[1]);
+    if (!data) return json(res, 404, { error: "no such plan (plans are kept a few minutes): plan again" });
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, "Cache-Control": "no-store" });
+    return void res.end(data);
   }
   return json(res, 404, { error: "unknown endpoint" });
 }
@@ -461,6 +480,21 @@ async function readProjectUpload(req: IncomingMessage) {
     const v = form.get(k);
     return typeof v === "string" ? v : undefined;
   };
+  const files = await readFormFiles(form, false);
+  if (!files.size) throw bad(400, "the upload has no files");
+  return { files, title: text("title"), uploadedBy: text("by") };
+}
+
+/**
+ * The files of a form: a `zip` field, or `files` fields with a `paths` field (JSON list of each
+ * one's path, as a dropped folder gives them). @a namesArePaths: without `paths`, each file's own
+ * name is its path (curl: `-F "files=@x.kicad_sym;filename=lib/x.kicad_sym"`).
+ */
+async function readFormFiles(form: FormData, namesArePaths: boolean) {
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
   const files = new Map<string, Uint8Array>();
   const zip = form.get("zip");
   if (zip instanceof File) {
@@ -487,12 +521,55 @@ async function readProjectUpload(req: IncomingMessage) {
     } catch {
       // checked below
     }
-    if (!Array.isArray(paths) || paths.length !== list.length || paths.some((p) => typeof p !== "string"))
+    if (paths === null && namesArePaths) paths = list.map((f) => (f instanceof File ? f.name : ""));
+    if (!Array.isArray(paths) || paths.length !== list.length || paths.some((p) => typeof p !== "string" || !p))
       throw bad(400, "send a zip, or files with a paths field listing each one's path");
-    for (let i = 0; i < list.length; i++) files.set(paths[i] as string, new Uint8Array(await list[i].arrayBuffer()));
+    for (let i = 0; i < list.length; i++) {
+      const p = paths[i] as string;
+      if (files.has(p)) throw bad(400, `${p} is in the request twice`);
+      files.set(p, new Uint8Array(await list[i].arrayBuffer()));
+    }
   }
-  if (!files.size) throw bad(400, "the upload has no files");
-  return { files, title: text("title"), uploadedBy: text("by") };
+  return files;
+}
+
+/**
+ * An import's request (B3a, POST /api/projects/<id>/files): multipart with the files (readFormFiles)
+ * and `base` (JSON {"schematic": seq, "board": seq}), `source`, `author` (or `by`), `force`, `dryRun`
+ * (also ?dryRun=1), `remove` (JSON list of paths).
+ */
+async function readImport(req: IncomingMessage, query: URLSearchParams): Promise<ImportInput> {
+  const form = await readForm(req);
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
+  const flag = (k: string) => /^(1|true|yes)$/i.test(text(k) ?? query.get(k) ?? "");
+  const parse = (k: string) => {
+    const v = text(k);
+    if (v === undefined || v === "") return undefined;
+    try {
+      return JSON.parse(v) as unknown;
+    } catch {
+      throw bad(400, `${k} is not JSON: ${v.slice(0, 80)}`);
+    }
+  };
+  const base = parse("base");
+  if (base !== undefined && (typeof base !== "object" || base === null || Array.isArray(base)))
+    throw bad(400, 'base is {"schematic": <seq>, "board": <seq>} (either may be left out)');
+  for (const [k, v] of Object.entries(base ?? {}))
+    if ((k !== "schematic" && k !== "board") || !Number.isInteger(v)) throw bad(400, `bad base ${k}: ${JSON.stringify(v)}`);
+  const remove = parse("remove");
+  if (remove !== undefined && (!Array.isArray(remove) || remove.some((r) => typeof r !== "string"))) throw bad(400, "remove is a JSON list of paths");
+  return {
+    files: await readFormFiles(form, true),
+    base: base as ImportInput["base"],
+    source: text("source"),
+    author: text("author") ?? text("by"),
+    force: flag("force"),
+    dryRun: flag("dryRun"),
+    remove: remove as string[] | undefined,
+  };
 }
 
 /** kicad-cli's `sch export bom` options that are switches (the rest are text). */
@@ -542,6 +619,30 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const at = query.get("seq");
     const { seq, data } = doc.save(at === null ? doc.seq : Number(at));
     return json(res, 200, { seq, files: decodeSheets(data) });
+  }
+
+  if (what === "files" && parts.length === 4) {
+    // Import changed files (B3a): POST them; a dry run says what would change
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed (GET a file at /files/<path>)" });
+    const input = await readImport(req, query);
+    try {
+      return json(res, 200, projects.importFiles(id, input));
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
+      throw e;
+    }
+  }
+
+  if (what === "imports") {
+    // The import log (B3a), and a file version an import recorded
+    if (parts.length === 4) return json(res, 200, projects.imports(id));
+    if (parts.length === 6 && parts[4] === "blobs") {
+      const data = projects.blob(id, parts[5]);
+      if (!data) return json(res, 404, { error: "no such file version" });
+      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), "Cache-Control": "no-cache" });
+      return res.end(data);
+    }
+    return json(res, 404, { error: "unknown endpoint" });
   }
 
   if (what === "files") {

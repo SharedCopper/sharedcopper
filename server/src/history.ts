@@ -75,12 +75,14 @@ const NOUNS: Record<string, [string, string]> = {
   SchematicRuleArea: ["rule area", "rule areas"],
   ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
   BOM_PRESETS: ["BOM preset list", "BOM preset lists"],
+  PROJECT_FILE: ["project settings", "project settings"],
 };
 
 /** Project settings items (one per project, set as a whole): "changed ERC exclusions". */
 const SETTINGS_PHRASES: Record<string, string> = {
   "ERC exclusion list": "changed ERC exclusions",
   "BOM preset list": "changed BOM presets",
+  "project settings": "changed the project settings",
 };
 
 const nounOf = (type: string): [string, string] =>
@@ -129,11 +131,11 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string) {
 
 /** "Moved 3 footprints, routed 2 tracks, and 1 other edit" (the two biggest kinds of change, then
  *  how many other edits; sentence case, the Oxford comma). */
-export function summarize(ops: { kind: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
+export function summarize(ops: { kind: string; kiid?: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean } = {}) {
   if (!ops.length) return "No changes";
   const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
   ops.forEach((op, i) => {
-    const type = op.type || typeOfState(op.state ?? op.after);
+    const type = op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0]);
     if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
@@ -155,13 +157,50 @@ export function summarize(ops: { kind: string; type?: string; props?: string[]; 
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-/** "Restored version 12", with the version's name when it has one: "Restored version 12 (Rev A)". */
-export const restoredText = (seq: number, name?: string) => `Restored version ${seq}${name ? ` (${name})` : ""}`;
+/** What the history operations (B1, B1b) name as a group's source. */
+export const HISTORY_WHATS = ["Restore", "Restore area", "Restore selection", "Revert", "Replay"];
+
+const versionText = (seq: number, nameOf: (seq: number) => string | undefined) => {
+  const name = nameOf(seq);
+  return `version ${seq}${name ? ` (${name})` : ""}`;
+};
+
+/** "12, 15, and 18" */
+const listText = (items: string[]) =>
+  items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+
+/**
+ * How the history lists a group made by a history operation on its own document (@a src), with the
+ * versions' names: "Restored version 12 (Rev A)", "Restored an area to version 12", "Restored a
+ * selection to version 12", "Reverted changes from version 14", "Replayed changes from versions 15 and 18". The client's copy is
+ * in app/src/collab/history-panel.ts (sourceText). undefined: not a history operation.
+ */
+export function sourceText(doc: string, src: OpSource | undefined, nameOf: (seq: number) => string | undefined = () => undefined) {
+  if (!src || src.doc !== doc) return undefined;
+  switch (src.what) {
+    case "Restore":
+      return `Restored ${versionText(src.seq, nameOf)}`;
+    case "Restore area":
+      return `Restored an area to ${versionText(src.seq, nameOf)}`;
+    case "Restore selection":
+      return `Restored a selection to ${versionText(src.seq, nameOf)}`;
+    case "Revert":
+      return `Reverted changes from ${versionText(src.seq, nameOf)}`;
+    case "Replay": {
+      const seqs = src.seqs?.length ? src.seqs : [src.seq];
+      const names = seqs.map((s) => `${s}${nameOf(s) ? ` (${nameOf(s)})` : ""}`);
+      return `Replayed changes from version${seqs.length === 1 ? "" : "s"} ${listText(names)}`;
+    }
+    default:
+      return undefined;
+  }
+}
 
 /** The summary of an accepted group: what restored or computed it, then what its ops did. */
 export function summaryOf(doc: string, captured: CapturedOp[] | ApplyOp[], opts: { source?: OpSource; fill?: boolean }) {
   const src = opts.source;
-  if (src && src.doc === doc && src.what === "Restore") return restoredText(src.seq);
+  const own = sourceText(doc, src);
+  if (own) return own;
   const s = summarize(captured as { kind: string }[], { fill: opts.fill });
   if (src) return `${src.what}: ${lowerFirst(s)}`;
   return s;
@@ -180,7 +219,8 @@ export function versionOf(doc: string, e: JournalEntry, names: Map<number, Versi
     summary: e.summary ?? summaryOf(doc, e.ops, { source: e.source, fill }),
   };
   if (e.source) v.source = e.source;
-  if (e.source?.doc === doc && e.source.what === "Restore") v.summary = restoredText(e.source.seq, names.get(e.source.seq)?.name);
+  const own = sourceText(doc, e.source, (s) => names.get(s)?.name);
+  if (own) v.summary = own;
   const n = names.get(e.seq);
   if (n) v.name = n.name;
   return v;

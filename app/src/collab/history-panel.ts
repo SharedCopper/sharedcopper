@@ -6,21 +6,33 @@
 // then, read-only, in place of the live board, with a bar that says so; the live board keeps
 // receiving everyone's edits meanwhile (this page's own edits that are still on their way stay
 // pending), and nobody else sees anything. From the bar: name the version, restore it (as a new
-// change everyone gets, which Ctrl+Z undoes), or go back to the live board.
+// change everyone gets, which Ctrl+Z undoes), compare it with the live board, or go back to it.
 //
-// Server side: GET /api/boards/<id>/history (pages), PUT/DELETE .../history/names/<seq>, GET
-// .../history/<seq>/restore; a version's board is .../download?format=native&seq=<seq>
-// (docs/design/collab-protocol.md, "History").
+// B1b: each row's menu compares that version with now, reverts it, or starts choosing versions to
+// replay; the canvas's context menu restores the area of a box selection, or the selection, to a
+// version picked here. Every one of them shows its visual diff first (the board it makes, drawn with
+// KiCad's diff colours, removed items as ghosts; the counts, skipped items and conflicts in the panel)
+// and asks inline; once its group is sequenced the page runs DRC and the panel says what the
+// operation left (dangling tracks, unconnected items, net changes), ringed on the canvas.
+//
+// Server side: GET /api/boards/<id>/history (pages), PUT/DELETE .../history/names/<seq>, POST
+// .../history/plan (every operation's ops and diff), GET .../history/plans/<id>/board (its result); a
+// version's board is .../download?format=native&seq=<seq> (docs/design/collab-protocol.md, "History").
 
 import type { CoreClient } from "../client";
 import type { BoardView } from "../view";
-import type { HistoryPage, VersionInfo, VersionName } from "./protocol";
+import { conflictText, diffLists, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
+import { Segmented } from "./controls";
+import { PopupMenu } from "./menu";
+import type { Box, DrcMarker, HistoryPage, HistoryPlan, PlanRequest, VersionInfo, VersionName } from "./protocol";
 import type { CollabSession } from "./session";
 import "./history-panel.css";
 
 /** Changes by one person this close together are one row. */
 const GROUP_MS = 5 * 60_000;
 const PAGE = 50;
+/** Items listed per kind of change before "and N more". */
+const LIST_MAX = 6;
 
 // ---- Times: local first, 12-hour with the zone; UTC one tap away
 
@@ -61,29 +73,20 @@ export function authorOf(v: VersionInfo) {
   return v.clientId ? `Unnamed user (${v.clientId.slice(0, 8)})` : "Unnamed user";
 }
 
-const isRestore = (v: VersionInfo) => v.source?.what === "Restore";
-
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Rows of the list: consecutive versions by one author within GROUP_MS (named versions and
- *  restores stand alone). Newest first, as the versions are. */
+/** The undo shortcut as this platform writes it (the page takes Ctrl or Cmd). */
+const UNDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘Z" : "Ctrl+Z";
+
+/** Rows of the list: consecutive versions by one author within GROUP_MS (named versions and history
+ *  operations stand alone). Newest first, as the versions are. */
 export function groupVersions(versions: VersionInfo[]) {
+  const alone = (v: VersionInfo) => !!v.name || sourceText(v.source) !== undefined || v.seq === 0;
   const rows: VersionInfo[][] = [];
   for (const v of versions) {
     const row = rows[rows.length - 1];
     const oldest = row?.[row.length - 1];
-    if (
-      row &&
-      oldest &&
-      !v.name &&
-      !row[0].name &&
-      !isRestore(v) &&
-      !isRestore(row[0]) &&
-      v.seq > 0 &&
-      authorOf(v) === authorOf(row[0]) &&
-      oldest.at - v.at <= GROUP_MS
-    )
-      row.push(v);
+    if (row && oldest && !alone(v) && !alone(row[0]) && authorOf(v) === authorOf(row[0]) && oldest.at - v.at <= GROUP_MS) row.push(v);
     else rows.push([v]);
   }
   return rows;
@@ -107,6 +110,21 @@ export interface HistoryDeps {
   status(text: string): void;
   /** While a version is shown the page's editing is off (tools, keys, panels). */
   setReadOnly(on: boolean): void;
+  /** Ring these DRC markers on the canvas (what an operation left), or none. */
+  focusMarkers(markers: DrcMarker[]): void;
+  /** Open the panel (it may be collapsed) and load it. */
+  reveal(): void;
+}
+
+/** What a restore picked from the canvas restores: an area, or items. */
+export type RestoreScope = { area: Box } | { kiids: string[] };
+
+/** A plan on screen: the request, the server's answer, and the board loaded beside the live one. */
+interface PlanView {
+  req: PlanRequest;
+  plan: HistoryPlan | null;
+  /** The plan's result board (or, comparing, the version's board) in the core, 0 while loading. */
+  board: number;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {}, ...children: (Node | string)[]) => {
@@ -115,10 +133,20 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return e;
 };
 
+const MORE_ICON = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>`;
+
 export class HistoryPanel {
   /** The version shown instead of the live board, or null. */
   previewing: number | null = null;
+  /** A plan's diff on screen (restore, revert, replay, compare), or null. */
+  planView: PlanView | null = null;
+  /** Choosing: the version an area or a selection goes back to, or the versions to replay. */
+  choosing: { kind: "pick"; scope: RestoreScope } | { kind: "replay"; seqs: Set<number> } | null = null;
+  /** What DRC found after the last operation of this page's, until dismissed. */
+  report: (OpDrcReport & { title: string }) | { title: string; running: true } | null = null;
   versions: VersionInfo[] = [];
+  /** The last diff drawn: shapes, the Worker's time to draw it and the server's to plan it, ms (tests). */
+  lastDiff: { shapes: number; ms: number; planMs: number } | null = null;
   private names = new Map<number, VersionName>();
   private namesFrom: VersionName[] | null = null;
   private next: number | null = null;
@@ -133,8 +161,12 @@ export class HistoryPanel {
   private barMode: "view" | "confirm" | "name" = "view";
   private showUtc = false;
   private busy = false;
+  private readOnly = false;
   private readonly deps: HistoryDeps;
   private readonly api: string;
+  private readonly menu = new PopupMenu(document.body);
+  /** What the section over the list showed last: a new one scrolls the panel to it. */
+  private headKey = "";
 
   constructor(deps: HistoryDeps) {
     this.deps = deps;
@@ -147,8 +179,13 @@ export class HistoryPanel {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.barMode !== "view") this.setBarMode("view");
+      if (this.planView === null && this.barMode !== "view") this.setBarMode("view");
       else void this.backToLive();
+    });
+    deps.root.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !this.choosing) return;
+      e.preventDefault();
+      this.stopChoosing();
     });
     deps.stage.append(this.bar);
     deps.root.replaceChildren(el("p", { className: "empty-note" }, "Loading history…"));
@@ -164,6 +201,11 @@ export class HistoryPanel {
       this.namesFrom = deps.session.names;
       this.setNames(deps.session.names);
     });
+  }
+
+  /** A version or a diff is on screen instead of the live board's editing. */
+  get active() {
+    return this.previewing !== null || this.planView !== null;
   }
 
   /** The panel was opened: load the newest page once. */
@@ -204,6 +246,8 @@ export class HistoryPanel {
     return this.versions.find((v) => v.seq === seq);
   }
 
+  private nameOf = (seq: number) => this.names.get(seq)?.name;
+
   // ---- The list
 
   render() {
@@ -214,9 +258,9 @@ export class HistoryPanel {
     for (const row of groupVersions(this.versions)) {
       const head = row[0];
       const li = el("li", { className: "history-item" });
-      li.append(this.rowButton(row, head.seq === live));
+      li.append(this.rowLine(row, head.seq === live));
       if (row.length > 1) {
-        const open = this.expanded.has(head.seq);
+        const open = this.expanded.has(head.seq) || (this.choosing?.kind === "replay" && row.some((v) => this.choosing?.kind === "replay" && this.choosing.seqs.has(v.seq) && v !== head));
         const toggle = el("button", { type: "button", className: "history-expand" }, open ? "Hide earlier versions" : `Show all ${row.length} versions`);
         toggle.setAttribute("aria-expanded", String(open));
         toggle.addEventListener("click", () => {
@@ -227,14 +271,17 @@ export class HistoryPanel {
         li.append(toggle);
         if (open) {
           const sub = el("ol", { className: "history-sublist" });
-          for (const v of row) sub.append(el("li", {}, this.rowButton([v], v.seq === live)));
+          for (const v of row) sub.append(el("li", {}, this.rowLine([v], v.seq === live)));
           li.append(sub);
         }
       }
       list.append(li);
     }
-    const children: Node[] = [list];
-    if (!this.versions.length) children.unshift(el("p", { className: "empty-note" }, "No versions yet."));
+    const children: Node[] = [];
+    const head = this.headSection();
+    if (head) children.push(head);
+    if (!this.versions.length) children.push(el("p", { className: "empty-note" }, "No versions yet."));
+    children.push(list);
     if (this.next !== null) {
       const more = el("button", { type: "button", className: "full-btn history-more" }, "Show older versions");
       more.addEventListener("click", () => {
@@ -243,26 +290,56 @@ export class HistoryPanel {
       });
       children.push(more);
     }
-    // Keep the scroll position and the focused row across a re-render
-    const focusedSeq = (document.activeElement as HTMLElement | null)?.dataset?.seq;
+    // Keep the scroll position and the focused control across a re-render
+    const focused = document.activeElement as HTMLElement | null;
+    const focusKey = focused && this.deps.root.contains(focused) ? focused.dataset.focus : undefined;
     const scroll = this.deps.root.scrollTop;
     this.deps.root.replaceChildren(...children);
-    this.deps.root.scrollTop = scroll;
-    if (focusedSeq) this.deps.root.querySelector<HTMLElement>(`[data-seq="${focusedSeq}"]`)?.focus();
+    const key = head ? `${head.className}:${this.choosing?.kind ?? ""}:${this.planView?.plan?.id ?? ""}:${this.report?.title ?? ""}:${this.report && "running" in this.report}` : "";
+    this.deps.root.scrollTop = key && key !== this.headKey ? 0 : scroll;
+    this.headKey = key;
+    if (focusKey) this.deps.root.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`)?.focus();
   }
 
-  /** One row: a single version, or a group (shown by its newest). */
+  /** One row: its button (a single version, or a group shown by its newest) and its menu button. */
+  private rowLine(row: VersionInfo[], live: boolean) {
+    const line = el("div", { className: "history-row-line" });
+    line.append(this.rowButton(row, live));
+    const head = row[0];
+    if (this.choosing?.kind !== "replay") {
+      const more = el("button", { type: "button", className: "history-row-menu" });
+      more.innerHTML = MORE_ICON;
+      more.dataset.focus = `menu-${head.seq}`;
+      more.setAttribute("aria-label", `More actions for version ${head.seq}`);
+      more.setAttribute("aria-haspopup", "menu");
+      more.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.openRowMenu(head, more);
+      });
+      line.append(more);
+    }
+    return line;
+  }
+
   private rowButton(row: VersionInfo[], live: boolean) {
     const head = row[0];
     const oldest = row[row.length - 1];
     const author = authorOf(head);
     const b = el("button", { type: "button", className: "history-row" });
     b.dataset.seq = String(head.seq);
-    if (this.previewing === head.seq) b.setAttribute("aria-current", "true");
+    b.dataset.focus = `row-${head.seq}`;
+    const replaying = this.choosing?.kind === "replay" ? this.choosing.seqs : null;
+    if (replaying) {
+      // Choosing versions to replay: the row is a toggle (the upload is not a change to replay)
+      b.setAttribute("aria-pressed", String(replaying.has(head.seq)));
+      b.disabled = head.seq === 0;
+    } else if (this.previewing === head.seq || this.planView?.req.seq === head.seq || this.planView?.req.seqs?.includes(head.seq))
+      b.setAttribute("aria-current", "true");
     const swatch = el("span", { className: "swatch" });
     swatch.style.background = head.seq === 0 && !head.author ? "var(--muted)" : this.deps.colorFor(author);
     const when = row.length > 1 ? localRange(oldest.at, head.at) : localTime(head.at);
     const top = el("span", { className: "history-row-top" }, swatch, el("span", { className: "history-author" }, author), el("span", { className: "history-time" }, when));
+    if (replaying) top.prepend(el("span", { className: "history-check" }));
     const summary = row.length > 1 ? `${this.summaryOf(head)} · ${row.length} versions` : this.summaryOf(head);
     const parts: Node[] = [top, el("span", { className: "history-summary" }, summary)];
     if (head.name) parts.unshift(el("span", { className: "history-name" }, head.name));
@@ -273,44 +350,225 @@ export class HistoryPanel {
       "aria-label",
       `${head.name ? `${head.name}, ` : ""}version ${head.seq}${live ? " (live)" : ""}, ${author}, ${when}: ${summary}`,
     );
-    b.addEventListener("click", () => void this.preview(head.seq));
+    b.addEventListener("click", () => {
+      const c = this.choosing;
+      if (c?.kind === "replay") {
+        if (c.seqs.has(head.seq)) c.seqs.delete(head.seq);
+        else c.seqs.add(head.seq);
+        this.render();
+      } else if (c?.kind === "pick") void this.plan({ mode: "restore", seq: head.seq, ...c.scope });
+      else void this.preview(head.seq);
+    });
     return b;
   }
 
-  /** What a version did; a restore names the version it restored ("Restored version 12 (Rev A)"). */
+  /** What a version did; a history operation names the versions it used ("Restored version 12 (Rev A)"). */
   private summaryOf(v: VersionInfo) {
-    if (!isRestore(v) || !v.source) return v.summary;
-    const name = this.names.get(v.source.seq)?.name;
-    return `Restored version ${v.source.seq}${name ? ` (${name})` : ""}`;
+    return (isHistoryOp(v.source, this.deps.doc) && sourceText(v.source, this.nameOf)) || v.summary;
+  }
+
+  private openRowMenu(v: VersionInfo, button: HTMLElement) {
+    const r = button.getBoundingClientRect();
+    button.setAttribute("aria-expanded", "true");
+    const done = () => button.setAttribute("aria-expanded", "false");
+    const upload = v.seq === 0;
+    this.menu.open({
+      at: { x: r.left, y: r.bottom + 2 },
+      label: `Version ${v.seq}`,
+      header: `Version ${v.seq}${v.name ? ` · ${v.name}` : ""}`,
+      returnFocus: button,
+      items: [
+        { id: "compare", label: "Compare with live" },
+        { id: "revert", label: "Revert this version's changes…", disabled: upload },
+        { id: "replay", label: "Choose versions to replay…", disabled: upload },
+        "separator",
+        { id: "view", label: "View this version" },
+      ],
+      onChoose: (id) => {
+        done();
+        if (id === "compare") void this.plan({ mode: "compare", seq: v.seq });
+        else if (id === "revert") void this.plan({ mode: "revert", seqs: [v.seq] });
+        else if (id === "replay") this.startReplay(v.seq);
+        else void this.preview(v.seq);
+      },
+      onCancel: done,
+    });
+  }
+
+  /** The section over the list: choosing, the plan on screen (counts, conflicts), or the DRC report. */
+  private headSection(): HTMLElement | null {
+    const c = this.choosing;
+    if (c) {
+      const box = el("section", { className: "history-mode" });
+      box.setAttribute("aria-label", c.kind === "pick" ? "Pick a version" : "Choose versions to replay");
+      if (c.kind === "pick") {
+        box.append(
+          el("p", {}, "area" in c.scope ? "Pick the version to restore the area to." : `Pick the version to restore ${plural(c.scope.kiids.length, "selected item")} to.`),
+          this.button("Cancel", () => this.stopChoosing(), "", "cancel-choose"),
+        );
+      } else {
+        const n = c.seqs.size;
+        const replay = this.button(n ? `Preview replay (${n})` : "Preview replay", () => void this.plan({ mode: "replay", seqs: [...c.seqs] }), "primary-btn", "replay-go");
+        replay.disabled = !n;
+        box.append(el("p", {}, "Choose versions to re-apply onto the live board."), el("div", { className: "history-mode-actions" }, replay, this.button("Cancel", () => this.stopChoosing(), "", "cancel-choose")));
+      }
+      return box;
+    }
+    if (this.planView) return this.changesSection(this.planView);
+    if (this.report) return this.reportSection(this.report);
+    return null;
+  }
+
+  private button(label: string, onClick: () => void, cls = "", focus?: string) {
+    const b = el("button", { type: "button", className: cls }, label);
+    if (focus) b.dataset.focus = focus;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  /** The plan's counts and items, its net changes, and what it skips or conflicts with. */
+  private changesSection(pv: PlanView) {
+    const sec = el("section", { className: "history-changes" });
+    sec.setAttribute("aria-label", "Changes");
+    sec.setAttribute("aria-live", "polite");
+    const p = pv.plan;
+    if (!p) {
+      sec.append(el("p", { className: "empty-note" }, "Calculating changes…"));
+      return sec;
+    }
+    sec.append(el("h3", {}, p.mode === "compare" ? `Changes from version ${p.target} to live` : "What will change"));
+    const kinds: [keyof HistoryPlan["counts"], string][] = [
+      ["added", "Added"],
+      ["removed", "Removed"],
+      ["changed", "Changed"],
+    ];
+    const counts = el("ul", { className: "history-counts" });
+    for (const [k, label] of kinds) {
+      const items = p.diff.filter((d) => d.change === k);
+      const li = el("li", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), el("strong", {}, `${label}: ${items.length}`));
+      if (items.length) {
+        const names = items.slice(0, LIST_MAX).map((d) => d.label + (d.side ? " (net from connected pads)" : ""));
+        li.append(el("span", { className: "history-count-items" }, items.length > LIST_MAX ? `${names.join(", ")}, and ${items.length - LIST_MAX} more` : names.join(", ")));
+      }
+      counts.append(li);
+    }
+    sec.append(counts);
+    if (p.netChanges.length) {
+      sec.append(el("h4", {}, plural(p.netChanges.length, "net change")));
+      const ul = el("ul", { className: "history-netchanges" });
+      for (const n of p.netChanges) ul.append(el("li", {}, netChangeText(n)));
+      sec.append(ul);
+    }
+    if (p.conflicts.length) {
+      const replay = p.mode === "replay";
+      sec.append(el("h4", {}, replay ? plural(p.conflicts.length, "conflict") : `${plural(p.conflicts.length, "item")} skipped`));
+      const ul = el("ul", { className: "history-conflicts" });
+      for (const c of p.conflicts) {
+        const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), el("strong", {}, c.label), el("span", {}, conflictText(c, localTime)));
+        if (replay) {
+          // Skip it or take it anyway
+          const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or apply replay`, [["skip", "Keep live"], ["take", "Apply replay"]], c.taken ? "take" : "skip", (v) =>
+            void this.setTaken(c.kiid, v === "take"),
+          );
+          seg.el.classList.add("compact");
+          seg.el.dataset.kiid = c.kiid;
+          for (const b of seg.el.querySelectorAll("button")) {
+            b.dataset.focus = `${b.dataset.value}-${c.kiid}`;
+            b.disabled = this.busy;
+          }
+          li.append(seg.el);
+        }
+        ul.append(li);
+      }
+      sec.append(ul);
+    }
+    return sec;
+  }
+
+  private reportSection(r: NonNullable<HistoryPanel["report"]>) {
+    const sec = el("section", { className: "history-report" });
+    sec.setAttribute("aria-label", "DRC after the change");
+    sec.setAttribute("aria-live", "polite");
+    sec.append(el("h3", {}, r.title));
+    if ("running" in r) {
+      sec.append(el("p", { className: "empty-note" }, "Running DRC…"));
+      return sec;
+    }
+    sec.append(el("p", { className: "history-report-summary" }, reportSummary(r)));
+    const ul = el("ul", { className: "history-report-list" });
+    const add = (m: DrcMarker) => ul.append(el("li", { className: m.severity === "error" ? "sev-error" : "sev-warning" }, m.description));
+    for (const m of [...r.dangling, ...r.unconnected, ...r.other].slice(0, 12)) add(m);
+    if (ul.childElementCount) sec.append(ul);
+    // Net changes are not DRC violations: the nets KiCad's commit set, listed apart
+    if (r.netChanges.length) {
+      sec.append(el("h4", {}, plural(r.netChanges.length, "net change")));
+      const nets = el("ul", { className: "history-netchanges" });
+      for (const n of r.netChanges.slice(0, 6)) nets.append(el("li", {}, netChangeText(n)));
+      sec.append(nets);
+    }
+    sec.append(this.button("Dismiss", () => this.dismissReport(), "", "dismiss-report"));
+    return sec;
+  }
+
+  dismissReport() {
+    this.report = null;
+    this.deps.focusMarkers([]);
+    this.render();
+  }
+
+  // ---- Choosing versions
+
+  /** Restore only an area or some items (from the canvas's menu): pick the version in the list. */
+  async pickVersion(scope: RestoreScope) {
+    if (this.active) await this.backToLive();
+    this.deps.reveal();
+    await this.open();
+    this.choosing = { kind: "pick", scope };
+    this.render();
+    this.deps.root.querySelector<HTMLElement>(".history-row")?.focus();
+    this.deps.status("area" in scope ? "Pick a version in History to restore the area to." : "Pick a version in History to restore the selection to.");
+  }
+
+  /** Choose versions to replay, starting with @a seq. */
+  startReplay(seq?: number) {
+    this.choosing = { kind: "replay", seqs: new Set(seq ? [seq] : []) };
+    this.render();
+    this.deps.root.querySelector<HTMLElement>('[data-focus="replay-go"]')?.focus();
+  }
+
+  stopChoosing() {
+    this.choosing = null;
+    this.render();
   }
 
   // ---- Preview
 
+  /** Read-only on (the page's editing off) while a version or a diff is on screen. */
+  private setReadOnly(on: boolean) {
+    if (on === this.readOnly) return;
+    this.readOnly = on;
+    this.deps.setReadOnly(on);
+  }
+
   /** Show version @a seq read-only in place of the live board. */
   async preview(seq: number) {
     const token = ++this.token;
-    const first = this.previewing === null;
+    await this.leavePlan();
     this.previewing = seq;
     this.barMode = "view";
     this.renderBar(true);
     this.render();
-    if (first) this.deps.setReadOnly(true);
+    this.setReadOnly(true);
     try {
-      const res = await fetch(`/api/boards/${encodeURIComponent(this.deps.doc)}/download?format=native&seq=${seq}`);
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-      const pcb = await res.arrayBuffer();
-      if (token !== this.token) return;
-      // A copy of the project file: the request hands its buffers over to the Worker
-      const pro = this.deps.pro?.slice(0);
-      const { board } = await this.deps.client.request("kicadweb.board.v1.OpenVersion", { name: this.deps.name, pcb, pro });
+      const board = await this.openVersion(seq);
       if (token !== this.token) {
-        await this.deps.client.request("kicadweb.board.v1.CloseVersion", { board });
+        await this.closeBoard(board);
         return;
       }
       const old = this.versionBoard;
       await this.deps.view.showBoard(board);
       this.versionBoard = board;
-      if (old) await this.deps.client.request("kicadweb.board.v1.CloseVersion", { board: old });
+      if (old) await this.closeBoard(old);
       if (token === this.token) this.renderBar();
     } catch (e) {
       if (token !== this.token) return;
@@ -319,18 +577,51 @@ export class HistoryPanel {
     }
   }
 
+  /** Load version @a seq's board (its canonical save) into the core beside the live board. */
+  private async openVersion(seq: number) {
+    const res = await fetch(`/api/boards/${encodeURIComponent(this.deps.doc)}/download?format=native&seq=${seq}`);
+    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+    return this.openBytes(await res.arrayBuffer());
+  }
+
+  private async openBytes(pcb: ArrayBuffer) {
+    // A copy of the project file: the request hands its buffers over to the Worker
+    const pro = this.deps.pro?.slice(0);
+    const { board } = await this.deps.client.request("kicadweb.board.v1.OpenVersion", { name: this.deps.name, pcb, pro });
+    return board;
+  }
+
+  private closeBoard(board: number) {
+    return this.deps.client.request("kicadweb.board.v1.CloseVersion", { board });
+  }
+
   /** Back to the live board (the page's editing comes back). */
   async backToLive() {
-    if (this.previewing === null) return;
+    if (!this.active) return;
     ++this.token;
     this.previewing = null;
+    this.planView = null;
     this.bar.hidden = true;
+    await this.leaveBoards();
+    this.setReadOnly(false);
+    this.render();
+  }
+
+  /** Leave a plan's diff (to show something else): the live board on the canvas, read-only as it is. */
+  private async leavePlan() {
+    if (!this.planView) return;
+    this.planView = null;
+    await this.leaveBoards();
+  }
+
+  /** The live board on the canvas again, with no diff, and the other board closed. */
+  private async leaveBoards() {
     const old = this.versionBoard;
     this.versionBoard = 0;
     if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
-    if (old) await this.deps.client.request("kicadweb.board.v1.CloseVersion", { board: old });
-    this.deps.setReadOnly(false);
-    this.render();
+    // Closing the board a diff was drawn from clears that diff (the Worker's CloseVersion)
+    if (old) await this.closeBoard(old);
+    else await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: 0 });
   }
 
   private setBarMode(mode: HistoryPanel["barMode"]) {
@@ -338,8 +629,29 @@ export class HistoryPanel {
     this.renderBar();
   }
 
+  /** The time of a version as the bar shows it: local first, UTC one tap away. */
+  private timeButton(at: number) {
+    const time = el("button", { type: "button", className: "history-time-btn" }, this.showUtc ? `${localTime(at)} (${utcTime(at)})` : localTime(at));
+    time.setAttribute("aria-pressed", String(this.showUtc));
+    time.setAttribute("aria-label", this.showUtc ? `${localTime(at)}, ${utcTime(at)}: hide UTC` : `${localTime(at)}: show UTC`);
+    time.addEventListener("click", () => {
+      this.showUtc = !this.showUtc;
+      this.renderBar();
+      this.bar.querySelector<HTMLElement>(".history-time-btn")?.focus();
+    });
+    return time;
+  }
+
+  private barButton(label: string, onClick: () => void, cls = "", disabled = false) {
+    const b = el("button", { type: "button", className: cls }, label);
+    b.addEventListener("click", onClick);
+    b.disabled = this.busy || disabled;
+    return b;
+  }
+
   /** The bar over the canvas: which version is shown, and what can be done with it. */
   private renderBar(loading = false) {
+    if (this.planView) return this.renderPlanBar(this.planView);
     const seq = this.previewing;
     if (seq === null) return;
     const v = this.version(seq);
@@ -348,30 +660,14 @@ export class HistoryPanel {
     const text = el("div", { className: "history-bar-text" });
     text.setAttribute("aria-live", "polite");
     text.append(el("strong", {}, loading ? `Loading version ${seq}…` : `Viewing version ${seq} (read-only, only you see this)`));
-    if (v) {
-      const time = el("button", { type: "button", className: "history-time-btn" }, this.showUtc ? `${localTime(v.at)} (${utcTime(v.at)})` : localTime(v.at));
-      time.setAttribute("aria-pressed", String(this.showUtc));
-      time.setAttribute("aria-label", this.showUtc ? `${localTime(v.at)}, ${utcTime(v.at)}: hide UTC` : `${localTime(v.at)}: show UTC`);
-      time.addEventListener("click", () => {
-        this.showUtc = !this.showUtc;
-        this.renderBar();
-        this.bar.querySelector<HTMLElement>(".history-time-btn")?.focus();
-      });
-      text.append(" · ", time, ` · ${authorOf(v)}`);
-    }
+    if (v) text.append(" · ", this.timeButton(v.at), ` · ${authorOf(v)}`);
     if (name) text.append(el("span", { className: "history-bar-name" }, name));
     const actions = el("div", { className: "history-bar-actions" });
-    const button = (label: string, onClick: () => void, cls = "") => {
-      const b = el("button", { type: "button", className: cls }, label);
-      b.addEventListener("click", onClick);
-      b.disabled = this.busy || loading;
-      return b;
-    };
     if (this.barMode === "confirm") {
       actions.append(
-        el("span", { className: "history-bar-question" }, `Replace the live board with version ${seq} for everyone? This adds a new version and can be undone with Ctrl+Z.`),
-        button("Restore for everyone", () => void this.restore(seq), "primary-btn"),
-        button("Cancel", () => this.setBarMode("view")),
+        el("span", { className: "history-bar-question" }, `Replace the live board with version ${seq} for everyone? This adds a new version. Undo with ${UNDO_KEY}.`),
+        this.barButton("Restore for everyone", () => void this.restore(seq), "primary-btn", loading),
+        this.barButton("Cancel", () => this.setBarMode("view"), "", loading),
       );
     } else if (this.barMode === "name") {
       const input: HTMLInputElement = document.createElement("input");
@@ -389,16 +685,275 @@ export class HistoryPanel {
           save();
         }
       });
-      actions.append(input, button("Save", save, "primary-btn"), button("Cancel", () => this.setBarMode("view")));
+      actions.append(input, this.barButton("Save", save, "primary-btn", loading), this.barButton("Cancel", () => this.setBarMode("view"), "", loading));
       queueMicrotask(() => input.focus());
     } else {
-      if (name) {
-        actions.append(button("Rename", () => this.setBarMode("name")), button("Remove name", () => void this.removeName(seq)));
-      } else actions.append(button("Add name", () => this.setBarMode("name")));
-      actions.append(button("Restore", () => this.setBarMode("confirm"), "primary-btn"), button("Back to live", () => void this.backToLive()));
+      if (name) actions.append(this.barButton("Rename", () => this.setBarMode("name"), "", loading), this.barButton("Remove name", () => void this.removeName(seq), "", loading));
+      else actions.append(this.barButton("Add name", () => this.setBarMode("name"), "", loading));
+      actions.append(
+        this.barButton("Compare with live", () => void this.plan({ mode: "compare", seq }), "", loading),
+        this.barButton("Restore", () => this.setBarMode("confirm"), "primary-btn", loading),
+        this.barButton("Back to live", () => void this.backToLive(), "", loading),
+      );
     }
     this.bar.replaceChildren(text, actions);
     if (this.barMode === "confirm") this.bar.querySelector<HTMLButtonElement>(".primary-btn")?.focus();
+  }
+
+  /** What the plan on screen is, as the bar's question. */
+  private planTitle(req: PlanRequest) {
+    const v = (seq: number) => `version ${seq}${this.nameOf(seq) ? ` (${this.nameOf(seq)})` : ""}`;
+    switch (req.mode) {
+      case "compare":
+        return `Changes from ${v(req.seq!)} to live`;
+      case "restore":
+        return req.area ? `Restore this area to ${v(req.seq!)}?` : req.kiids ? `Restore ${plural(req.kiids.length, "selected item")} to ${v(req.seq!)}?` : `Restore ${v(req.seq!)}?`;
+      case "revert":
+        return `Revert changes from ${v(req.seqs![0])}?`;
+      case "replay": {
+        const seqs = [...(req.seqs ?? [])].sort((a, b) => a - b);
+        return `Replay changes from ${versionsText(seqs, this.nameOf)} onto the live board?`;
+      }
+    }
+  }
+
+  private renderPlanBar(pv: PlanView) {
+    this.bar.hidden = false;
+    const p = pv.plan;
+    const text = el("div", { className: "history-bar-text" });
+    text.setAttribute("aria-live", "polite");
+    text.append(el("strong", {}, p ? this.planTitle(pv.req) : "Calculating changes…"));
+    const actions = el("div", { className: "history-bar-actions" });
+    if (p) {
+      const counts = el("span", { className: "history-bar-counts" });
+      for (const k of ["added", "removed", "changed"] as const) {
+        if (!p.counts[k]) continue;
+        counts.append(el("span", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), `${p.counts[k]} ${k}`));
+      }
+      if (!counts.childElementCount) counts.append(p.mode === "compare" ? `No changes since version ${p.target}` : "Nothing to change");
+      const skipped = p.conflicts.filter((c) => !c.taken).length;
+      if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" ? (skipped === p.conflicts.length ? `${plural(skipped, "conflict")} skipped` : `${skipped} of ${plural(p.conflicts.length, "conflict")} skipped`) : `${skipped} skipped`));
+      if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
+      text.append(counts);
+      text.append(el("span", { className: "history-bar-note" }, p.mode === "compare" ? "Only you see this." : "Only you see this preview."));
+    }
+    const zoom = this.barButton("Zoom to changes", () => void this.zoomToChanges(), "", !p?.bbox);
+    if (!p || p.mode === "compare") {
+      actions.append(zoom, this.barButton("Back to live", () => void this.backToLive()));
+    } else {
+      const verb = p.mode === "restore" ? "Restore" : p.mode === "revert" ? "Revert" : "Replay";
+      const go = this.barButton(`${verb} for everyone`, () => void this.applyPlan(), "primary-btn", !p.ops.length);
+      actions.append(
+        el("span", { className: "history-bar-question" }, p.ops.length ? `Applies to the live board for everyone as a new version. Undo with ${UNDO_KEY}.` : ""),
+        go,
+        zoom,
+        this.barButton("Cancel", () => void this.backToLive()),
+      );
+    }
+    this.bar.replaceChildren(text, actions);
+    this.bar.querySelector<HTMLButtonElement>(".primary-btn:not(:disabled)")?.focus();
+  }
+
+  /** Fit the canvas to what the plan changes. */
+  async zoomToChanges() {
+    const b = this.planView?.plan?.bbox;
+    if (!b) return;
+    const r = this.deps.stage.getBoundingClientRect();
+    const margin = 1.3;
+    const nm = Math.max((b[2] * margin) / Math.max(1, r.width), (b[3] * margin) / Math.max(1, r.height), 2000);
+    await this.deps.view.setViewport(b[0] + b[2] / 2 - (r.width / 2) * nm, b[1] + b[3] / 2 - (r.height / 2) * nm, nm);
+  }
+
+  // ---- Plans: restore an area or a selection, revert, replay, compare
+
+  private async fetchPlan(req: PlanRequest) {
+    const res = await fetch(`${this.api}/plan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+    const body = (await res.json().catch(() => ({}))) as HistoryPlan & { error?: string };
+    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    return body;
+  }
+
+  /**
+   * Work out @a req on the server and show its diff: the canvas shows the board it makes (comparing: the
+   * live board) with KiCad's diff colours, the bar its question, the panel its counts and conflicts.
+   */
+  async plan(req: PlanRequest) {
+    const token = ++this.token;
+    this.choosing = null;
+    this.barMode = "view";
+    if (this.previewing !== null) {
+      this.previewing = null;
+      await this.leaveBoards();
+    } else await this.leavePlan();
+    if (token !== this.token) return;
+    this.planView = { req, plan: null, board: 0 };
+    // A new operation: the last one's DRC report goes
+    if (this.report) this.dismissReport();
+    this.setReadOnly(true);
+    this.renderBar();
+    this.render();
+    try {
+      // This page's own edits reach the server first: the plan is computed against them
+      await this.deps.session.settled(15_000);
+      const plan = await this.fetchPlan(req);
+      if (token !== this.token) return;
+      await this.showPlan(plan, token);
+    } catch (e) {
+      if (token !== this.token) return;
+      this.deps.status(`Couldn't calculate changes: ${e instanceof Error ? e.message : e}`);
+      await this.backToLive();
+    }
+  }
+
+  /** Put @a plan on screen (its boards loaded, the diff drawn). */
+  private async showPlan(plan: HistoryPlan, token: number) {
+    const lists = diffLists(plan);
+    let board: number;
+    if (plan.mode === "compare") {
+      // Before: version N; after: the live board, which the canvas shows
+      board = await this.openVersion(plan.target!);
+      if (token !== this.token) return void (await this.closeBoard(board));
+      if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
+      this.lastDiff = { ...(await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: board, ...lists })), planMs: plan.ms };
+    } else {
+      // Before: the live board; after: the board the plan makes, which the canvas shows
+      const res = await fetch(`${this.api}/plans/${plan.id}/board`);
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+      board = await this.openBytes(await res.arrayBuffer());
+      if (token !== this.token) return void (await this.closeBoard(board));
+      await this.deps.view.showBoard(board);
+      this.lastDiff = { ...(await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: this.liveBoard, ...lists })), planMs: plan.ms };
+    }
+    const old = this.versionBoard;
+    this.versionBoard = board;
+    if (old && old !== board) await this.closeBoard(old);
+    this.planView = { req: plan.mode === "replay" ? { ...this.planView!.req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : this.planView!.req, plan, board };
+    this.renderBar();
+    this.render();
+  }
+
+  /** Replay: take a conflicting item anyway, or skip it again; the plan is worked out again. */
+  private async setTaken(kiid: string, take: boolean) {
+    const pv = this.planView;
+    if (!pv?.plan || this.busy) return;
+    const taken = new Set(pv.req.take ?? []);
+    if (take) taken.add(kiid);
+    else taken.delete(kiid);
+    const req = { ...pv.req, take: [...taken] };
+    const token = ++this.token;
+    this.busy = true;
+    this.render();
+    try {
+      await this.deps.session.settled(15_000);
+      const plan = await this.fetchPlan(req);
+      if (token !== this.token) return;
+      this.planView = { ...pv, req };
+      await this.showPlan(plan, token);
+    } catch (e) {
+      this.deps.status(`Couldn't calculate changes: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      this.busy = false;
+      if (token === this.token) {
+        this.render();
+        this.renderBar();
+      }
+    }
+  }
+
+  /** What a plan does, to tell whether a plan made again is still the one the user saw. */
+  private static signature(p: HistoryPlan) {
+    return JSON.stringify([p.diff.map((d) => `${d.change}:${d.kiid}`).sort(), p.conflicts.map((c) => `${c.taken}:${c.kiid}`).sort()]);
+  }
+
+  /** Apply the plan on screen for everyone: one group of this page's (one Ctrl+Z), then DRC. */
+  async applyPlan() {
+    const pv = this.planView;
+    let plan = pv?.plan;
+    if (!pv || !plan || plan.mode === "compare" || !plan.source || this.busy) return;
+    const seen = HistoryPanel.signature(plan);
+    const what = plan.mode === "restore" ? "restore" : plan.mode === "revert" ? "revert" : "replay";
+    this.busy = true;
+    this.renderBar();
+    this.deps.status(`Applying the ${what}…`);
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await this.deps.session.settled(15_000);
+        if (attempt > 0) {
+          // The board moved on: the same change still, or the user looks again
+          plan = await this.fetchPlan(pv.req);
+          if (HistoryPanel.signature(plan) !== seen) {
+            this.busy = false;
+            await this.showPlan(plan, this.token);
+            this.deps.status("Nothing was applied — the live board changed. Review the changes again.");
+            return;
+          }
+        }
+        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops);
+        if (r.ok) {
+          this.busy = false;
+          const title = this.doneTitle(plan);
+          await this.backToLive();
+          this.deps.status(`${title} for everyone (${plural(r.ops, "item")} changed). Press ${UNDO_KEY} to undo.`);
+          void this.drcAfter(plan, title);
+          return;
+        }
+        if (!r.stale) throw new Error(r.error);
+      }
+      throw new Error("the board kept changing. Try again");
+    } catch (e) {
+      this.busy = false;
+      this.renderBar();
+      this.deps.status(`Couldn't apply the ${what}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  private doneTitle(p: HistoryPlan) {
+    return sourceText(p.source, this.nameOf) ?? "Done";
+  }
+
+  /**
+   * Once the operation's group is sequenced: DRC (the server's job, everyone gets the result), then
+   * what it found where the operation made changes, in the panel and ringed on the canvas.
+   */
+  private async drcAfter(plan: HistoryPlan, title: string) {
+    const s = this.deps.session;
+    await s.settled(20_000);
+    const seq = s.serverSeq;
+    this.report = { title: `DRC — ${title}`, running: true };
+    this.deps.focusMarkers([]);
+    this.render();
+    const prior = s.drc;
+    if (!s.runDrc()) {
+      this.report = null;
+      this.render();
+      return;
+    }
+    const drc = await new Promise<NonNullable<CollabSession["drc"]> | null>((resolve) => {
+      const timer = setTimeout(() => (off(), resolve(null)), 180_000);
+      const off = s.onChange(() => {
+        const d = s.drc;
+        if (d && d !== prior && d.seq >= seq) {
+          clearTimeout(timer);
+          off();
+          resolve(d);
+        } else if (s.job?.status === "error") {
+          clearTimeout(timer);
+          off();
+          resolve(null);
+        }
+      });
+    });
+    if (!this.report || !("running" in this.report) || this.report.title !== `DRC — ${title}`) return;
+    if (!drc) {
+      this.report = null;
+      this.render();
+      this.deps.status(`DRC after the change failed${s.job?.error ? `: ${s.job.error}` : ""}.`);
+      return;
+    }
+    const r = opDrcReport(drc, plan);
+    this.report = { ...r, title: `DRC — ${title}` };
+    this.deps.focusMarkers([...r.dangling, ...r.unconnected, ...r.other]);
+    this.render();
   }
 
   // ---- Names and restore
@@ -447,7 +1002,7 @@ export class HistoryPanel {
     }
   }
 
-  /** Restore version @a seq for everyone: one new change of this user's (Ctrl+Z undoes it). */
+  /** Restore all of version @a seq for everyone: one new change of this user's (Ctrl+Z undoes it). */
   async restore(seq: number) {
     this.busy = true;
     this.renderBar();
@@ -456,18 +1011,17 @@ export class HistoryPanel {
       for (let attempt = 0; attempt < 4; attempt++) {
         // This page's own edits reach the server first: the restore is computed against them
         await this.deps.session.settled(15_000);
-        const res = await fetch(`${this.api}/${seq}/restore`);
-        const body = (await res.json().catch(() => ({}))) as { seq?: number; ops?: Parameters<CollabSession["restore"]>[2]; error?: string };
-        if (!res.ok || !body.ops || body.seq === undefined) throw new Error(body.error ?? `HTTP ${res.status}`);
-        const r = await this.deps.session.restore(seq, body.seq, body.ops);
+        const plan = await this.fetchPlan({ mode: "restore", seq });
+        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops);
         if (r.ok) {
           this.busy = false;
           await this.backToLive();
           this.deps.status(
             r.ops
-              ? `Restored version ${seq} for everyone (${plural(r.ops, "item")} changed). Press Ctrl+Z to undo.`
+              ? `Restored version ${seq} for everyone (${plural(r.ops, "item")} changed). Press ${UNDO_KEY} to undo.`
               : `The live board already matches version ${seq}.`,
           );
+          if (r.ops) void this.drcAfter(plan, this.doneTitle(plan));
           return;
         }
         if (!r.stale) throw new Error(r.error);

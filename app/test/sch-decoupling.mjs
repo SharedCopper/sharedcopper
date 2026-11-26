@@ -254,7 +254,7 @@ try {
     const seq0 = (await schServer()).seq;
     await frame(alice, A.capSym.path, centre(A.capSym.bbox), centre(A.partSym.bbox));
     const off = await amber(alice);
-    await alice.page.locator("#sch-decoupling button", { hasText: "Link a Capacitor…" }).click();
+    await alice.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).click();
     const picking = await ev(alice, () => document.getElementById("sch-decoupling").dataset.picking);
     await pick(alice, await client(alice, centre(A.capSym.bbox)));
     const second = await ev(alice, () => document.getElementById("sch-decoupling").dataset.picking);
@@ -287,7 +287,7 @@ try {
     const free = await linkOf(alice, B.cap);
     const seq1 = (await schServer()).seq;
     await frame(alice, B.capSym.path, centre(B.capSym.bbox), free?.to ?? centre(B.partSym.bbox));
-    await alice.page.locator("#sch-decoupling button", { hasText: "Link a Capacitor…" }).click();
+    await alice.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).click();
     await pick(alice, await client(alice, centre(B.capSym.bbox)));
     const at = free?.pin ? await pinPoint(alice, free.to, free.pin) : null;
     if (at) await pick(alice, at);
@@ -390,7 +390,7 @@ try {
     await ev(phone, () => window.kicadweb.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="decoupling"]').tap();
     await phone.page.waitForFunction(() => !document.getElementById("sch-decoupling").hidden, null, { timeout: 30000 });
-    await phone.page.locator("#sch-decoupling button", { hasText: "Link a Capacitor…" }).tap();
+    await phone.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).tap();
     const fit = await ev(phone, () => {
       const d = document.documentElement;
       const r = document.getElementById("sch-decoupling").getBoundingClientRect();

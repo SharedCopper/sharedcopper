@@ -89,6 +89,7 @@ interface KiCadCore {
   viewerPreviewLayer(viewer: number, layer: number): void;
   viewerHitTest(viewer: number, x: number, y: number): string;
   viewerHighlightNet(viewer: number, net: number): void;
+  viewerShowDiff(viewer: number, before: number, json: string): string;
   viewerHighlight(viewer: number): string;
   viewerConfigure(viewer: number, json: string): void;
   saveBoard(board: number): Uint8Array;
@@ -317,6 +318,8 @@ interface SurfaceState {
     sheet?: string;
     schNet?: string;
     selected?: string[];
+    /** The history's visual diff on the board shown (ShowDiff), for a new viewer of the same board. */
+    diff?: { board: number; before: number; json: string };
   };
 }
 
@@ -530,6 +533,10 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   for (const [layer, visible] of st.layers) c.viewerSetLayerVisible(s.viewer, layer, visible);
   if (st.preview >= 0) c.viewerPreviewLayer(s.viewer, st.preview);
   if (s.id === "board" && st.net > 0) c.viewerHighlightNet(s.viewer, st.net);
+  if (s.id === "board" && st.diff) {
+    if (st.diff.board === boardShown) c.viewerShowDiff(s.viewer, st.diff.before, st.diff.json);
+    else delete st.diff;
+  }
   if (previous) {
     const nmpp = previous.nmPerPixel;
     c.viewerSetViewport(s.viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
@@ -616,6 +623,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     // Never the live board, nor the one the canvas draws: the page shows the live board again first
     if (b === board) throw new Error("CloseVersion: that is the live board");
     if (surfaces.board.viewer && b === boardShown) throw new Error("CloseVersion: the canvas still shows that board");
+    // A diff drawn from it goes with it
+    if (surfaces.board.state.diff?.before === b) {
+      delete surfaces.board.state.diff;
+      if (surfaces.board.viewer) need().viewerShowDiff(surfaces.board.viewer, 0, "");
+      scheduleFrame(surfaces.board, true);
+    }
     need().freeBoard(b);
     return {};
   },
@@ -1066,11 +1079,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
     return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
+  // With the project's schematic open, its footprint library table is searched first (the project's
+  // own libraries, as pcbnew's project table)
   "kicadweb.edit.v1.UpdateFootprint"({ kiid }) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }] })));
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }], ...(sch ? { sch } : {}) })));
   },
   "kicadweb.edit.v1.ExchangeFootprints"(request) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify(request)));
+    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ ...request, ...(sch ? { sch } : {}) })));
   },
   "kicadweb.edit.v1.FootprintInfo"(who) {
     return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };
@@ -1263,6 +1278,22 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     surfaces.board.state.net = net;
     scheduleFrame(surfaces.board);
     return {};
+  },
+
+  "kicadweb.viewer.v1.ShowDiff"({ before, added, removed, changed, conflict }) {
+    const t = performance.now();
+    const json = JSON.stringify({ added, removed, changed, conflict });
+    if (before) surfaces.board.state.diff = { board: boardShown, before, json };
+    else delete surfaces.board.state.diff;
+    const r = JSON.parse(need().viewerShowDiff(needViewer(), before, json)) as {
+      ok: boolean;
+      error?: string;
+      shapes?: number;
+      bbox?: [number, number, number, number];
+    };
+    if (!r.ok) throw new Error(`ShowDiff: ${r.error}`);
+    scheduleFrame(surfaces.board, true);
+    return { shapes: r.shapes ?? 0, bbox: r.bbox ?? null, ms: performance.now() - t };
   },
 
   "kicadweb.viewer.v1.Configure"(p) {

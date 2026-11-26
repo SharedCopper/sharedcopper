@@ -35,6 +35,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+class SCHEMATIC;
 class SCH_COMMIT;
 class SCH_SCREEN;
 class SCH_SHEET;
@@ -55,8 +56,13 @@ nlohmann::json              SchPushCaptured( int aSch, SCH_COMMIT& aCommit, cons
 /// @return {"ok":true,"ops":[...]} or {"ok":false,"error":"...","index":n}
 std::string SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture );
 
-/// {"kiid","type","parent","state","fp"} of a top-level item, or "null".
+/// {"kiid","type","parent","state","fp"} of a top-level item, or "null". Two pseudo items are always
+/// there: "erc-exclusions" (sch_erc.h) and "project-file", the whole .kicad_pro (project_file.h).
 std::string SchCollabStateOf( int aSch, const std::string& aKiid );
+
+/// The project file as KiCad saves it (the ERC settings stored into it first): what the save holds
+/// for the .kicad_pro, and the "project-file" item's text.
+std::string SchProjectFileText( SCHEMATIC& aSch );
 
 /// Every sheet file of the hierarchy as KiCad saves it now: {"<path relative to the project>": text}.
 /// What every copy of the document saves, and what a client loads.
@@ -89,8 +95,9 @@ std::string SchEditSetProps( int aSch, const std::string& aKiid, const std::stri
 /// ops name items by KIID. Run once where a document is made; returns how many changed.
 int SchReplaceDuplicateKiids( int aSch );
 
-/// The top-level items of a sheet file ("" for all files): [{"kiid","class","parent","x","y","bbox"}]
-/// (nm), at most @a aLimit (0: all).
+/// The top-level items of a sheet file ("" for all files): [{"kiid","class","parent","x","y","bbox",
+/// "ref"?}] (nm; "ref": a symbol's reference on the first sheet showing it, a sheet's name), at most
+/// @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
 
 /// Base64 as the op states use it.

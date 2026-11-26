@@ -6,3 +6,5 @@
   (`docs/deploy.md`). Check the running revision on the service's `/healthz` after a deploy.
 - Heavy builds and browser tests run on `sentinel` through `rbuild` (`docs/build/README.md`).
 - Plans: `plans/` (`prototype.md` is the main one).
+- Upstream candidates: `docs/upstream/README.md`. A new or dropped patch in `patches/kicad/`, or a
+  fix for another project, updates that list in the same commit.

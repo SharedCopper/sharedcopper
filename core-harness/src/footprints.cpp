@@ -11,6 +11,8 @@
 #include "footprints.h"
 #include "capture.h"
 #include "harness.h"
+#include "project_libs.h"
+#include "sch_netlist.h"
 #include "viewer.h"
 
 #include <board.h>
@@ -34,6 +36,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <ranges>
 
 using json = nlohmann::json;
@@ -536,12 +539,20 @@ std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLi
     }
 
     // As PCB_BASE_FRAME::LoadFootprint: the library footprint as the library adapter loads it
-    // (new UUIDs, the library's nickname, no nets), made ready for this board
-    std::string loadError;
+    // (new UUIDs, the library's nickname, no nets), made ready for this board. With the project's
+    // schematic open in this core ("sch": its handle), its footprint library table first, as
+    // pcbnew's project table hides a global library of the same name (project_libs.h)
+    std::string                     loadError;
+    std::optional<LIBRARY_SOURCE>   source;
+    int                             schHandle = req.value( "sch", 0 );
+
+    if( schHandle && SchProject( schHandle ) )
+        source.emplace( SchProject( schHandle ), aLibRoot );
 
     auto loader = [&]( const LIB_ID& aId ) -> FOOTPRINT*
     {
-        std::string dir = aLibRoot + "/" + utf8( aId.GetLibNickname() ) + ".pretty";
+        std::string dir = source ? source->Dir( aId.GetLibNickname() )
+                                 : aLibRoot + "/" + utf8( aId.GetLibNickname() ) + ".pretty";
         std::unique_ptr<FOOTPRINT> fp = loadFootprint( dir, utf8( aId.GetLibItemName() ), &loadError );
 
         if( !fp )

@@ -287,6 +287,61 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - Undo and redo are the board's (per user, inverse ops against the current state; an `add` inverse
   carries the item's sheet file).
 
+## Project settings (B3a)
+
+The `.kicad_pro` is a pseudo item of **both** documents, KIID `project-file`, type `PROJECT_FILE`
+(`core-harness/src/project_file.h`): its state is the base64 of the whole project file as KiCad's
+`PROJECT_FILE` writes it (on a board, its design settings and net classes stored into it first; on a
+schematic, its ERC settings, as the save does). It is only ever modified. Applying it is what opening
+the project does: the text becomes the project's file in the core's file system and
+`PROJECT_FILE::LoadFromFile()` reads it with every settings object nested in it (the board's
+`BOARD_DESIGN_SETTINGS` and `NET_SETTINGS`, then `SynchronizeNetsAndNetClasses()` as pcbnew does after
+loading; the schematic's settings and ERC settings, then connectivity as for any remote group). So design
+rules and net classes are sequenced, journaled, broadcast, undone and restored like any edit.
+
+- A schematic's save already holds the `.kicad_pro`, so its history needs nothing more. A board's save is
+  its `.kicad_pcb`, which holds no rules: the session keeps the board's project file after each group that
+  changed it (`ProjectFileStore`, `project-files/<seq>.kicad_pro`; one SQLite table, `project_files`, in the
+  hosted design), loads a rebuild's checkpoint with the project file of that seq, and runs DRC, fills,
+  exports and joiners' welcomes (`pro`) with the current one. An entry is written when the group is recorded
+  and again when the journal is replayed past it; entries after the journal's end (a crash between the two
+  writes) are dropped at open.
+- The project's ERC exclusions are inside the project file too: a group with both items applies the
+  project file first, then the exclusions.
+- The two documents each hold a copy. An import sets both; the project download takes the schematic's.
+  A future Board Setup that edits the board's alone must merge the board's `board` section into the
+  download.
+
+## Imports (B3a)
+
+`POST /api/projects/<id>/files` (`server/src/projects.ts` `importFiles`, `server/src/import.ts`; the API in
+[deploy.md](../deploy.md)) turns files changed in desktop KiCad into edits: the server loads the imported
+files with the document's current ones as every copy would (loaded, duplicate KIIDs replaced, saved, loaded
+again), diffs it against the document by KIID, and applies the difference as **one** server group per
+document (`clientId: "server"`, the request's `author`, `source: {doc: "import:<project>", seq: <import>,
+what: "Update files (<source>)"}`), checked first on a copy: it must apply as one commit and save exactly
+as the imported files do (else the answer says where not). Libraries and other files replace the project's
+(`files/`), kept by SHA-256 with the import log (`imports.jsonl`), and every open page gets
+`files {import, files, by}` and reloads once its edits are on the server (its core read them at open).
+
+- **Same item**: compared by `fp` (KiCad's s-expression of the item), not by the state: a board item's
+  protobuf state also names the board it was loaded into, a new id on every load. Junctions, wires and
+  no-connect flags that a file leaves without a UUID get new ones on every load; one of those only the
+  document has and one only the import has, at the same place, are the same item (the import takes the
+  document's id), so importing the same files twice changes nothing.
+- **Sheets** first: a sheet's add carries its files (and so the items in them), a remove takes them; the
+  rest is diffed after.
+- **A modify may change the item's type** (a file whose writer reuses a UUID for another kind of item, as a
+  generator deriving UUIDs from names does): the core replaces the item (a footprint always is). A `props`
+  merge still needs the same type; a type-changing modify has no property list.
+- **Ids in a sheet file**: no two items (or pins) of one sheet file may share an id once a group is in.
+  eeschema's connectivity throws on such a screen after the commit, with the items already in; the core now
+  checks the group's end state first and refuses it. C++ exceptions in an apply come back as a refused group
+  (`the core failed applying the group: ...`) instead of unwinding into the session.
+- **Conflicts**: `base` names the seqs the files were made from; a document that moved on since is a `409`
+  with the versions in between, unless `force`. For a board, only its project settings changing since
+  `base.board` conflicts with a `.kicad_pro` alone.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
@@ -343,11 +398,64 @@ History panels add versions as they happen.
   differs from version N only where items round-trip imperfectly through ops anyway (ISSUES.md:
   rectangle corners in rotated footprints) and in the order items sit in KiCad's lists.
 
+### Selective restore, revert, replay, compare (B1b)
+
+One engine on the server (`DocSession.planHistory`, `server/src/session.ts`) answers every history
+operation with a **plan**: the ops (one group, applied by the client in one commit, sequenced, broadcast and
+undone by one Ctrl+Z like any edit), the diff against the live board, what it skips or conflicts with, and
+the nets KiCad's commit sets. The restore above is its whole-document case.
+
+- **Item states** at the seqs an operation needs come from one rebuild (the nearest checkpoint, then the
+  journal) walked forward; the version a plan rebuilt is kept two minutes for the next plan (a restore after
+  its comparison, a replay planned again after Skip or Take, a plan made again because the document moved on).
+  Only items the journal says changed can differ, and "the same" is KiCad's s-expression of the item, hashed
+  (`collabFingerprint`), not its protobuf state (separate loads give some footprint sub-items new UUIDs).
+- **Restore an area or a selection to version N** (`restore` with `area` [x, y, w, h] nm or `kiids`): the items
+  changed since N whose KiCad bounding box (`GetBoundingBox()`, the core's `itemInfo`) at N **or** now meets the
+  area, or that are among the KIIDs, go back to their state at N: a part moved out of the area comes back,
+  items only at N are recreated, items created since inside the area are deleted. Everything else stays live.
+  Source `{what: "Restore area" | "Restore selection", seq: N}`; listed as "Restored an area to version N".
+- **Revert version k**: the items k touched go back to their state just before k, unless the item now differs
+  from its state right after k (a later version changed or deleted it): then it is **skipped and reported** with
+  the newest version that touched it (seq, author, time). Items already as they were before k need nothing. This
+  is the undo table's "skipped if" rule, made stricter for changes: live undo would write the undone properties
+  over a later edit; an old version never overwrites newer work silently. Source `{what: "Revert", seq: k}`.
+- **Replay versions S** (cherry-pick, e.g. after a restore): each item a chosen version touched gets its state
+  after the newest chosen version that touched it. It is a **conflict** if an unchosen version between the
+  chosen ones touched it (its state would bring that version's change too), or the live item differs from its
+  state just before the oldest chosen version that touched it (the live board changed it since, e.g. a
+  restore). Conflicts are skipped unless the request names them in `take`. Items already as the replay would
+  make them need nothing. Source `{what: "Replay", seq: max(S), seqs: S}`.
+- **Compare** version N with now: the diff only, no ops.
+- **The plan is checked** by applying its ops to a copy of the document now in one capturing commit (the copy
+  is the rebuilt version walked forward when it is at most 50 groups back, else the live save loaded). What
+  that commit makes is the plan's result: its diff (added, removed, changed, KiCad's bounding box and net on
+  each side; items KiCad's commit changes beyond the ops, such as a track taking the net of the pads it ends up
+  on, are in it marked `side`), its **net changes** (a restored item whose net is not the one it had at the
+  version, or a side item whose net changed), and the board the page shows (`GET .../plans/<id>/board`, kept
+  ten minutes). The page applies a plan only at the seq it was computed at, with nothing of its own pending;
+  otherwise it plans again, and asks again if the diff changed.
+- **The visual diff** is KiCad's own diff renderer (`KICAD_DIFF::RenderSceneToOverlay` with
+  `DIFF_COLOR_THEME`'s colours as KiCad's diff canvas draws them: green added, red removed, amber changed,
+  magenta conflict; the panel's swatches use `ForText`'s brightened ones on a dark page) on a `VIEW_OVERLAY` of the board viewer (core `ViewerShowDiff`, request
+  `kicadweb.viewer.v1.ShowDiff`). The canvas shows the board after (the plan's result, read-only; comparing:
+  the live board); items only in the board before are drawn from it as ghosts (their KiCad shapes,
+  `TransformShapeToPolygon`, a footprint's pads and graphics), and a changed item's old shape is outlined.
+  Footprints are boxes, as in KiCad's diff viewer; tracks, vias, zones and graphics their shapes.
+- **DRC after**: once the operation's group is sequenced the page starts the DRC job (everyone gets the result,
+  as any DRC), then reports the violations and unconnected items (kicad-cli's `unconnected_items`, now in the
+  job's result as `unconnectedItems`) that involve an item the operation changed or lie inside one (its box
+  before or after: a deleted track counts where it was), sorted into dangling tracks and vias, unconnected
+  items and the rest, with the plan's net changes; the canvas rings those markers.
+
 HTTP (a project's schematic: the same under `/api/projects/<id>/schematic/history`):
 `GET /api/boards/<id>/history?before=<seq>&limit=<n>` (a page of versions, newest first, `next` for the
 older page, every named version; the last page ends with seq 0, the upload);
 `GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
-`PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path.
+`PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path;
+`POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare",
+seq?, seqs?, area?, kiids?, take?}`: a `HistoryPlan` `{id, seq, ops, diff, counts, conflicts, netChanges, bbox,
+source, ms, phases}`; an area is for boards); `GET /api/boards/<id>/history/plans/<id>/board` (its result board).
 
 ## Wire messages (JSON over one WebSocket, `/collab`)
 
@@ -357,7 +465,7 @@ Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, bas
 `presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
 Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc | lastErc}`
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
-applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `reject {gid, error}`, `presence`, `peer {join|leave}`,
+applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `files {import, files, by}` (B3a), `reject {gid, error}`, `presence`, `peer {join|leave}`,
 `job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410).
 
 ## Runtime: Node, not Bun
@@ -370,7 +478,6 @@ the same module as it does for the M0 tests.
 
 ## Not covered yet
 
-Board setup / design rules / project settings (they bypass commits and need their own op type; a
-schematic's ERC exclusions are the exception);
-groups and generators as ops; net creation and renames; long offline editing (edits made while
+Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
+them in the page yet but an import); groups and generators as ops; net creation and renames; long offline editing (edits made while
 disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control; zone refill as a server job.

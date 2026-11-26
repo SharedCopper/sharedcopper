@@ -164,7 +164,26 @@ bash scripts/history-test.sh           # store level (server/test/history-bench.
                                        # Chromium pages on Cairo and WebGPU: the panel, preview isolation, naming,
                                        # restore on both pages, one Ctrl+Z; a project's schematic history
                                        # (API, restore through the page's session, undo) -> build/history/
-bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh bench     # one part: bench, ops, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh ops       # B1b (results: b1b-results.md): area and selection restore, revert and
+                                       # replay with conflicts, the diff == what the group changed, DRC after a
+                                       # partial restore (server/test/history-ops.ts); plan timings on the bench's
+                                       # 6000-group board and vme-wren. Needs bench's data first; the browser
+                                       # steps then drive the same operations through the History panel
+```
+
+Importing files into a project (B3a, results: [b3a-results.md](b3a-results.md); design: "Project
+settings" and "Imports" in [collab-protocol.md](../design/collab-protocol.md)): `POST
+/api/projects/<id>/files`, the project page's Update Files…, and `scripts/project/update-pcb.ts`:
+
+```bash
+bash scripts/core-image.sh             # the wasm core from the image's `core` stage (a checkout without its own
+                                       # KiCad build: only core-harness/ rebuilds) -> build/wasm/kicad/extra/core-harness
+bash scripts/import-test.sh            # store level (server/test/import-test.ts), the ESP-XB2 flow over HTTP and
+                                       # the CLI (scripts/project/flow-test.ts), Update Files… on Cairo and WebGPU
+                                       # (app/test/update-files.mjs); needs .cache/testboards/esp-xb2-import (live/,
+                                       # new/; not in git) -> build/import/
+bash scripts/compare/b3a-all.sh        # the above, the browser suites around the documents, the image, deploy-test
 ```
 
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's

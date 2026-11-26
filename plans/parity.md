@@ -898,13 +898,18 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     shared and editable by anyone (no accounts yet). Seq 0, the upload, is a version too.
   - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
     project page needs a second schematic in the core and its sheet navigation on it); per-item
-    history ("who changed this footprint", from the journal's kiids); branch from a seq; visual diff
-    between two versions; the restore is exact but for ISSUES.md's rectangle corner order (ops) and
-    item order in KiCad's lists.
+    history ("who changed this footprint", from the journal's kiids); branch from a seq; B1b's
+    operations on the schematic (its panel first); denser checkpoints for big boards (B1b's open
+    question 1); the restore is exact but for ISSUES.md's rectangle corner order (ops) and item order
+    in KiCad's lists.
   - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
     version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
-    confirm and "Compare with now", DRC after each. — in progress, branch
-    `worktree-agent-a110dbe7b3d2de8f8` (2026-11-25; takes over a cancelled thread that left no commits)
+    confirm and "Compare with live", DRC after each. — done 2026-11-25 (branch
+    `worktree-agent-a110dbe7b3d2de8f8`; took over a cancelled thread that left no commits); plan
+    [history-b1b.md](history-b1b.md), results [b1b-results.md](../docs/build/b1b-results.md). One
+    engine on the server (`DocSession.planHistory`, `POST .../history/plan`) for all of them; the diff
+    drawn by KiCad's own diff renderer (`ViewerShowDiff`); DRC's report filtered to what the operation
+    changed. Plans take 0.1–0.4 s on the 6000-group pic_programmer and 4–10 s on vme-wren (rebuilds).
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
@@ -912,8 +917,26 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
   remote question is open until the user picks):
   - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
-    the primitive every later step calls. — in progress, branch `worktree-agent-a5400aa7787045f3e`
-    (2026-11-25; background agent of the main SharedCopper thread).
+    the primitive every later step calls. — done 2026-11-25 (branch `worktree-agent-a5400aa7787045f3e`,
+    background agent of the main SharedCopper thread); results:
+    [docs/build/b3a-results.md](../docs/build/b3a-results.md), API: [deploy.md](../docs/deploy.md).
+    - Decisions (Claude, 2026-11-25): the documents stay the truth, an import is a server group per
+      document (author, `source: {doc: "import:<project>", seq: <n>, what: "Update files (<source>)"}`),
+      undone by restoring the version before (B1; B1b's revert will do it in one click); the `.kicad_pro` is
+      a pseudo item `project-file` in both documents, set by KiCad's own project load, the board's kept by
+      seq (`ProjectFileStore`) since its save holds no rules; libraries are files, every version kept by
+      SHA-256 with an import log saying which import put which in (a version's libraries are the newest
+      import's at or below it), not ops; `base` absent means no check; a `.kicad_pro` alone conflicts on a
+      board only with a later change of its project settings; open pages reload after a library change.
+    - Findings: the ESP-XB2 generator reuses UUIDs across item kinds (a modify may now change type) and
+      gives a wire a pin's id (the end state's ids are checked; eeschema's connectivity throws after the
+      commit otherwise); its board's footprint paths are not the ones KiCad 10 matches, so the first Update
+      PCB needs `relink`; board item states carry a per-load id (ISSUES.md), so imports compare `fp`; a
+      board's project made active unloaded a schematic's opened first (production's trap, ISSUES.md).
+    - Left: a renamed sheet file (items moving between sheet files), adding a board to a project without
+      one, merging instead of refusing (B3b needs none), the schematic's History panel to restore an
+      import from the page, and a Board Setup that edits the board's project file alone (the download
+      would then merge its `board` section).
   - B3b. SharedCopper as a git remote, Overleaf's git-bridge model: `git clone/pull/push` over smart
     HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
     only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected

@@ -22,7 +22,7 @@ const DECOUPLES_FIELD = "Decouples";
 const SHOW_KEY = "kicadweb.schDecoupling.show";
 
 const HOW: Record<SchDecouplingLink["how"], string> = {
-  field: "pin named in the field",
+  field: "pin from field",
   matched: "matched on the board",
   nearest: "nearest supply pin",
   part: "",
@@ -88,7 +88,7 @@ export class DecouplingPanel {
     this.pickButton = document.createElement("button");
     this.pickButton.type = "button";
     this.pickButton.className = "primary-btn";
-    this.pickButton.textContent = "Link a Capacitor…";
+    this.pickButton.textContent = "Link Capacitor";
     this.pickButton.addEventListener("click", () => this.startPick());
     actions.append(this.cancelButton, this.pickButton);
 
@@ -191,7 +191,7 @@ export class DecouplingPanel {
     const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
     if (!step.cap) {
       if (!symbol) {
-        this.status.textContent = "That is not a symbol. Click a capacitor.";
+        this.status.textContent = "That's not a symbol. Click a capacitor.";
         return;
       }
       step.cap = { ref: symbol.reference, uuid: symbol.uuid };
@@ -199,7 +199,7 @@ export class DecouplingPanel {
       return;
     }
     if (!symbol || symbol.reference === step.cap.ref) {
-      this.status.textContent = `Click a pin of the part ${step.cap.ref} decouples, or the part itself.`;
+      this.status.textContent = `Click a pin on the symbol ${step.cap.ref} decouples, or the symbol itself.`;
       return;
     }
     const claim = hit?.pin ? `${symbol.reference}:${hit.pin.number}` : symbol.reference;
@@ -218,13 +218,13 @@ export class DecouplingPanel {
       ? this.summary()
       : !p.cap
         ? "Click a capacitor on the schematic (Esc cancels)."
-        : `Now click the pin ${p.cap.ref} decouples, or the part for its nearest supply pin (Esc cancels).`;
+        : `Click the pin ${p.cap.ref} decouples, or the target symbol for its nearest supply pin (Esc cancels).`;
   }
 
   private summary() {
     const n = this.links.length;
     const problems = this.links.filter((l) => l.problem).length;
-    if (!n) return "No decoupling links yet. Link a capacitor, or set its Decouples field.";
+    if (!n) return "No decoupling links yet. Click Link Capacitor, or set a capacitor's Decouples field.";
     return `${n} link${n === 1 ? "" : "s"}${problems ? `, ${problems} with a problem` : ""}.`;
   }
 
@@ -250,7 +250,7 @@ export class DecouplingPanel {
     d.textContent = l.problem ?? [l.net, HOW[l.how]].filter(Boolean).join(" · ");
     const where = document.createElement("span");
     where.className = "erc-where";
-    const sheets = l.partSheet && l.partSheet !== l.capSheet ? "ends on another sheet · " : "";
+    const sheets = l.partSheet && l.partSheet !== l.capSheet ? "on different sheets · " : "";
     where.textContent = `${sheets}${l.source === "symbol" ? "symbol field" : "footprint field (board)"}: ${l.claim}`;
     go.append(t, d, where);
     go.addEventListener("click", () => void this.host.goTo(l));

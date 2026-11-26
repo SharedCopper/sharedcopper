@@ -106,5 +106,5 @@ Screenshots (from `build/history/<renderer>/` on the build host): the panel
 ## Left (plans/parity.md B1)
 
 The schematic's History panel (the API and the session's restore work; the project page needs a second
-schematic in its core and its sheet navigation on it), per-item history, branching from a seq, and a visual
-diff between two versions.
+schematic in its core and its sheet navigation on it), per-item history, and branching from a seq. The visual
+diff, restoring an area or a selection, revert and replay followed in B1b ([b1b-results.md](b1b-results.md)).

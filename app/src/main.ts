@@ -13,6 +13,7 @@ import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
+import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
@@ -443,6 +444,8 @@ stage.addEventListener("drop", (e) => {
 
 // ---- A project: its schematic next to the board (or alone, for a project without a board)
 let project: Awaited<ReturnType<typeof openProject>> | null = null;
+/** The name this page goes by (the history's author of what it does over HTTP). */
+let pageUser = "";
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -452,6 +455,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 async function showProject(info: ProjectInfo, user: string, board: BoardSide | null) {
+  pageUser = user;
   await ready;
   if (!board) {
     // No board: the schematic is the page
@@ -541,10 +545,12 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Delete board… or Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Update Files… (a project), Delete board… or
+// Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
+let updateFilesDialog: UpdateFilesDialog | null = null;
 
 const projectTarget = (info: ProjectInfo): DeleteTarget => ({ kind: "project", id: info.id, name: info.title || info.name, hasBoard: !!info.board });
 
@@ -565,10 +571,14 @@ function openDocMenu() {
     at: { x: r.right, y: r.bottom + 2 },
     label: "More actions",
     returnFocus: docMenuBtn,
-    items: [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }],
-    onChoose: () => {
+    items: [
+      ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
+      { id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del },
+    ],
+    onChoose: (id) => {
       done();
-      dialog.open();
+      if (id === "update-files") updateFilesDialog?.open();
+      else dialog.open();
     },
     onCancel: done,
   });
@@ -590,12 +600,20 @@ if (projectPath) {
   void (async () => {
     const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(decodeURIComponent(projectPath[1]))}`);
     offerDelete(projectTarget(info));
+    updateFilesDialog = new UpdateFilesDialog({
+      project: { id: info.id, name: info.title || info.name, hasBoard: !!info.board },
+      user: () => pageUser,
+      updatePcb: info.board ? () => void project?.updatePcb.show() : null,
+    });
     if (info.board) {
       params.set("doc", info.board);
       await startBoard(info);
     } else {
       await showProject(info, await resolveName(params), null);
     }
+    // Back after the reload an import caused: its last step (Update PCB from Schematic)
+    const after = UpdateFilesDialog.afterReload();
+    if (after !== null) void updateFilesDialog.reopenAfterImport(after);
   })().catch((err) => failed(err, "Failed to load project"));
 } else if (params.get("doc")) {
   void startBoard(null).catch((err) => failed(err, "Collaboration failed"));

@@ -1238,6 +1238,15 @@ export interface Requests {
   "kicadweb.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
   "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
   "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
+  /**
+   * History (B1b): the visual diff on the board canvas, as KiCad's diff viewer draws one (core viewer.h
+   * ViewerShowDiff): the board shown is the board after, `before` the board before (removed items are
+   * drawn from it as ghosts). before 0 clears it. bbox: around every shape, nm.
+   */
+  "kicadweb.viewer.v1.ShowDiff": [
+    { before: number; added?: string[]; removed?: string[]; changed?: string[]; conflict?: string[] },
+    { shapes: number; bbox: [number, number, number, number] | null; ms: number },
+  ];
   "kicadweb.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
   /** Put world (x0, y0) nm at the top-left corner at nmPerPixel, at width x height pixels. */
   "kicadweb.viewer.v1.SetViewport": [

@@ -19,6 +19,7 @@
  *                           "before"?, "after"?, "props"?, "complete"?}   (as the board's)
  */
 
+#include "project_file.h"
 #include "sch_collab.h"
 #include "sch_erc.h"
 #include "sch_fields_table.h"
@@ -45,10 +46,12 @@
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.h>
 #include <sch_item.h>
+#include <sch_pin.h>
 #include <sch_screen.h>
 #include <sch_selection.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
+#include <sch_sheet_pin.h>
 #include <sch_symbol.h>
 #include <schematic.h>
 #include <schematic_settings.h>
@@ -934,7 +937,9 @@ private:
                         c.before = decodeState( *sch, live.screen, c.beforeState, &err );
                     }
 
-                    if( c.before )
+                    // (An item replaced by one of another type has no property list: the whole
+                    // state is the change)
+                    if( c.before && c.before->Type() == live.item->Type() )
                         diffProps( *sch, live.screen, c.before.get(), live.item, op );
                 }
             }
@@ -1068,8 +1073,36 @@ json KICADWEB::SchPushCaptured( int aSch, SCH_COMMIT& aCommit, const wxString& a
 }
 
 
+namespace
+{
+std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture );
+}
+
+
 std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
 {
+    // KiCad code that throws must not unwind into the caller (the server's or a page's session):
+    // the group is refused with what went wrong
+    try
+    {
+        return schCollabApply( aSch, aOpsJson, aCapture );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorJson( "the core failed applying the group: " + utf8( e.What() ) );
+    }
+    catch( const std::exception& e )
+    {
+        return errorJson( std::string( "the core failed applying the group: " ) + e.what() );
+    }
+}
+
+
+namespace
+{
+std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
+{
+    using namespace KICADWEB;
     SCHEMATIC*    sch = GetSchematic( aSch );
     TOOL_MANAGER* tools = SchToolManager( aSch );
 
@@ -1089,12 +1122,33 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         std::unique_ptr<SCH_ITEM> item;
         std::vector<wxString>     props;
         json                      files;
+        bool                      replace = false;   ///< a modify that changes the item's type
     };
 
-    std::vector<PREPARED> prepared;
-    std::set<std::string> seenAdds;
+    std::vector<PREPARED>      prepared;
+    std::set<std::string>      seenAdds;
+    std::optional<std::string> projectFile;  ///< the project file's new text (project_file.h)
     /// Project items' new states (sch_project_items.h: the ERC exclusions, the BOM presets), in op order
     std::vector<std::pair<const SCH_PROJECT_ITEM*, std::string>> projectStates;
+
+    // The ids an item brings into its sheet file: its KIID and its pins'
+    auto idsOf = []( SCH_ITEM* aItem )
+    {
+        std::vector<KIID> ids = { aItem->m_Uuid };
+
+        if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( aItem ) )
+        {
+            for( const std::unique_ptr<SCH_PIN>& pin : symbol->GetRawPins() )
+                ids.push_back( pin->m_Uuid );
+        }
+        else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( aItem ) )
+        {
+            for( SCH_SHEET_PIN* pin : sheet->GetPins() )
+                ids.push_back( pin->m_Uuid );
+        }
+
+        return ids;
+    };
 
     for( size_t i = 0; i < ops.size(); ++i )
     {
@@ -1107,7 +1161,23 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         if( kiid.empty() )
             return errorJson( "op without kiid", i );
 
-        // A piece of the project file: one item, always there, set as a whole
+        // The whole project file: one item, always there, set as a whole (before the exclusions,
+        // which it holds too: an exclusions op in the same group wins)
+        if( kiid == PROJECT_FILE_KIID )
+        {
+            if( p.kind != "modify" && p.kind != "props" )
+                return errorJson( "project-file can only be modified", i );
+
+            std::string text = b64decode( op.value( "state", "" ) );
+
+            if( !json::parse( text, nullptr, false, true ).is_object() )
+                return errorJson( "project-file: the state is not a KiCad project file (a JSON object)", i );
+
+            projectFile = text;
+            continue;
+        }
+
+        // A piece of the project file (sch_project_items.h): one item, always there, set as a whole
         if( const SCH_PROJECT_ITEM* item = SchProjectItem( kiid ) )
         {
             if( p.kind != "modify" && p.kind != "props" )
@@ -1161,8 +1231,18 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
                 if( !p.item )
                     return errorJson( p.kind + ": " + err, i );
 
-                if( p.item->Type() != existing.item->Type() || p.item->m_Uuid != existing.item->m_Uuid )
-                    return errorJson( p.kind + ": state is of another item or type", i );
+                if( p.item->m_Uuid != existing.item->m_Uuid )
+                    return errorJson( p.kind + ": state is of another item", i );
+
+                // A modify may change the item's type (a file whose writer reuses a UUID for an item
+                // of another kind): the item is replaced. A property merge needs the same type.
+                if( p.item->Type() != existing.item->Type() )
+                {
+                    if( p.kind == "props" || dynamic_cast<SCH_SHEET*>( existing.item ) || dynamic_cast<SCH_SHEET*>( p.item.get() ) )
+                        return errorJson( p.kind + ": state is of another type", i );
+
+                    p.replace = true;
+                }
             }
 
             if( p.kind == "props" )
@@ -1179,6 +1259,75 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         }
 
         prepared.push_back( std::move( p ) );
+    }
+
+    // No two items of a sheet file may share an id once the group is in (an item's KIID or a pin's):
+    // eeschema's connectivity refuses such a screen ("Duplicate connectivity source identity"), and
+    // only after the commit, with the items already in. Checked on the end state, so an item that
+    // takes an id another one gives up in the same group (a symbol whose pins get new ids) is fine.
+    {
+        std::set<SCH_ITEM*>                              changing;
+        std::map<SCH_SCREEN*, std::map<KIID, SCH_ITEM*>> taken;
+
+        for( const PREPARED& p : prepared )
+        {
+            if( p.target )
+                changing.insert( p.target );
+        }
+
+        auto screenIds = [&]( SCH_SCREEN* aScreen ) -> std::map<KIID, SCH_ITEM*>&
+        {
+            auto [it, fresh] = taken.try_emplace( aScreen );
+
+            if( fresh )
+            {
+                for( SCH_ITEM* item : aScreen->Items() )
+                {
+                    if( changing.count( item ) )
+                        continue;
+
+                    for( const KIID& id : idsOf( item ) )
+                        it->second.emplace( id, item );
+                }
+            }
+
+            return it->second;
+        };
+
+        for( size_t i = 0; i < prepared.size(); ++i )
+        {
+            const PREPARED& p = prepared[i];
+
+            if( !p.item || !p.screen )
+                continue;
+
+            std::map<KIID, SCH_ITEM*>& ids = screenIds( p.screen );
+
+            for( const KIID& id : idsOf( p.item.get() ) )
+            {
+                auto [owner, inserted] = ids.emplace( id, p.item.get() );
+
+                if( !inserted )
+                {
+                    return errorJson( p.kind + ": KIID " + kiidStr( id ) + " would be used twice in "
+                                      + relPath( *sch, p.screen ) + ", by " + kiidStr( p.item->m_Uuid ) + " and by "
+                                      + utf8( owner->second->GetClass() ) + " " + kiidStr( owner->second->m_Uuid ) );
+                }
+            }
+        }
+    }
+
+    // The project file first, as opening the project: the commit's connectivity (recalculated after
+    // it) sees its net classes
+    std::string projectBefore;
+
+    if( projectFile )
+    {
+        std::string err;
+        projectBefore = SchProjectFileText( *sch );
+
+        if( !ReloadProjectFile( sch->Project(), *projectFile, &err ) )
+            return errorJson( err );
     }
 
     SCH_CAPTURE_COMMIT commit( aSch, tools );
@@ -1200,6 +1349,14 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         else if( p.kind == "remove" )
         {
             commit.Remove( p.target, p.screen );
+        }
+        else if( p.kind == "modify" && p.replace )
+        {
+            // Another type under the same KIID: the old item goes, the new one takes its place
+            commit.Remove( p.target, p.screen );
+            SCH_ITEM* item = p.item.release();
+            item->SetParent( p.screen );
+            commit.Add( item, p.screen );
         }
         else if( p.kind == "modify" )
         {
@@ -1223,6 +1380,24 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
 
     json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
 
+    if( projectFile )
+    {
+        // Net classes and their colours: the push recalculated connectivity (as for any remote
+        // group); every sheet is drawn again
+        std::set<SCH_SCREEN*> all;
+
+        for( SCH_SCREEN* screen : sheetFiles( *sch ) )
+            all.insert( screen );
+
+        SchViewerAfterEdit( aSch, all );
+        captured.push_back( { { "kind", "modify" },
+                              { "kiid", PROJECT_FILE_KIID },
+                              { "type", "PROJECT_FILE" },
+                              { "parent", SchProjectFileRel( *sch ) },
+                              { "before", b64encode( projectBefore ) },
+                              { "after", b64encode( SchProjectFileText( *sch ) ) } } );
+    }
+
     for( const auto& [item, state] : projectStates )
     {
         std::string err;
@@ -1242,6 +1417,7 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
 
     return opsJson( aCapture ? captured : json::array() );
 }
+} // namespace
 
 
 std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
@@ -1250,6 +1426,17 @@ std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
 
     if( !sch )
         return "null";
+
+    if( aKiid == PROJECT_FILE_KIID )
+    {
+        std::string text = SchProjectFileText( *sch );
+        return json{ { "kiid", aKiid },
+                     { "type", "PROJECT_FILE" },
+                     { "parent", SchProjectFileRel( *sch ) },
+                     { "state", b64encode( text ) },
+                     { "fp", fingerprint( text ) } }
+                .dump();
+    }
 
     if( const SCH_PROJECT_ITEM* item = SchProjectItem( aKiid ) )
     {
@@ -1320,15 +1507,22 @@ json saveAll( SCHEMATIC& aSch )
     }
 
     // The project file as KiCad saves it: it holds the ERC exclusions, which are the document's
-    // (sch_erc.h). The ERC settings are nested in the project file: they write themselves into it
-    // first, as saving the project does (FormatAsString() stores only the file's own parameters)
-    aSch.ErcSettings().SaveToFile();
-    // (and the schematic settings hold the project's BOM presets, sch_fields_table.h)
-    aSch.Settings().SaveToFile();
-    out[KICADWEB::SchProjectFileRel( aSch )] = aSch.Project().GetProjectFile().FormatAsString();
+    // (sch_erc.h), and is the document's "project-file" item (project_file.h)
+    out[KICADWEB::SchProjectFileRel( aSch )] = KICADWEB::SchProjectFileText( aSch );
     return out;
 }
 } // namespace
+
+
+std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
+{
+    // The ERC settings are nested in the project file: they write themselves into it first, as
+    // saving the project does (FormatAsString() stores only the file's own parameters)
+    aSch.ErcSettings().SaveToFile();
+    // (and the schematic settings hold the project's BOM presets, sch_fields_table.h)
+    aSch.Settings().SaveToFile();
+    return aSch.Project().GetProjectFile().FormatAsString();
+}
 
 
 std::string KICADWEB::SchCollabSave( int aSch )
@@ -1821,19 +2015,29 @@ std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLim
         std::sort( items.begin(), items.end(),
                    []( const SCH_ITEM* a, const SCH_ITEM* b ) { return a->m_Uuid < b->m_Uuid; } );
 
+        std::optional<SCH_SHEET_PATH> path = pathOf( *sch, screen );
+
         for( SCH_ITEM* item : items )
         {
             if( aLimit > 0 && (int) out.size() >= aLimit )
                 return out.dump();
 
             BOX2I bb = item->GetBoundingBox();
-            out.push_back( { { "kiid", kiidStr( item->m_Uuid ) },
-                             { "class", utf8( item->GetClass() ) },
-                             { "parent", rel },
-                             { "x", (double) item->GetPosition().x * 100 },
-                             { "y", (double) item->GetPosition().y * 100 },
-                             { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100,
-                                         (double) bb.GetWidth() * 100, (double) bb.GetHeight() * 100 } } } );
+            json  j = { { "kiid", kiidStr( item->m_Uuid ) },
+                        { "class", utf8( item->GetClass() ) },
+                        { "parent", rel },
+                        { "x", (double) item->GetPosition().x * 100 },
+                        { "y", (double) item->GetPosition().y * 100 },
+                        { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100,
+                                    (double) bb.GetWidth() * 100, (double) bb.GetHeight() * 100 } } };
+
+            // A symbol's reference on the first sheet that shows it (with its unit, as eeschema lists it)
+            if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item ); symbol && path )
+                j["ref"] = utf8( symbol->GetRef( &*path, false ) );
+            else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
+                j["ref"] = utf8( sheet->GetName() );
+
+            out.push_back( std::move( j ) );
         }
     }
 
