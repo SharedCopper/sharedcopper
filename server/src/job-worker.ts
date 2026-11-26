@@ -12,14 +12,17 @@ interface DrcReport {
   summary: { violations: number; unconnected: number; timings_ms?: Record<string, number>; error?: string };
   report: {
     coordinate_units?: string;
-    violations?: {
-      type: string;
-      severity: string;
-      description: string;
-      pos?: { x: number; y: number };
-      items?: { uuid: string; pos?: { x: number; y: number } }[];
-    }[];
+    violations?: DrcReportItem[];
+    unconnected_items?: DrcReportItem[];
   };
+}
+
+interface DrcReportItem {
+  type: string;
+  severity: string;
+  description: string;
+  pos?: { x: number; y: number };
+  items?: { uuid: string; pos?: { x: number; y: number } }[];
 }
 
 let core: Promise<KiCadCore> | null = null;
@@ -33,7 +36,7 @@ function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem:
     if (r.summary.error) throw new Error(r.summary.error);
     // The report is kicad-cli's JSON (`pcb drc --format json --units mm`): positions in mm
     const scale = r.report.coordinate_units === "in" ? 25.4e6 : r.report.coordinate_units === "mils" ? 25.4e3 : 1e6;
-    const markers: DrcMarker[] = (r.report.violations ?? []).map((v) => {
+    const marker = (v: DrcReportItem): DrcMarker => {
       const pos = v.pos ?? v.items?.[0]?.pos ?? { x: 0, y: 0 };
       return {
         type: v.type,
@@ -43,12 +46,13 @@ function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem:
         y: Math.round(pos.y * scale),
         items: (v.items ?? []).map((i) => i.uuid),
       };
-    });
+    };
     return {
       seq: job.seq,
       violations: r.summary.violations,
       unconnected: r.summary.unconnected,
-      markers,
+      markers: (r.report.violations ?? []).map(marker),
+      unconnectedItems: (r.report.unconnected_items ?? []).map(marker),
       ms: performance.now() - t,
     };
   } finally {

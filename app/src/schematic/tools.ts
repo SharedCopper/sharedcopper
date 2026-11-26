@@ -38,6 +38,15 @@ export interface SchematicToolEvents {
   onDrawState?(s: SchDrawResult): void;
 }
 
+/**
+ * A tool of the page's own that takes the canvas's clicks instead of eeschema's selection (the
+ * decoupling links' pick tool): clicks go to it, Esc cancels it, nothing is selected meanwhile.
+ */
+export interface SchematicPicker {
+  click(world: Point, css: Point): void;
+  cancel(): void;
+}
+
 /** eeschema's tool hotkeys (immediate: the tool starts where the pointer is). */
 const DRAW_KEYS: Record<string, SchDrawToolName> = {
   w: "wire",
@@ -68,6 +77,8 @@ export class SchematicTools implements ToolHandler {
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
+  /** A page tool taking the clicks (SchematicPicker), or null. */
+  picker: SchematicPicker | null = null;
   /** What this page copied last (KiCad's clipboard text), for a paste the browser does not let the page read. */
   private copiedText: string | null = null;
   private copied: Promise<string | null> = Promise.resolve(null);
@@ -100,7 +111,7 @@ export class SchematicTools implements ToolHandler {
     this.heldMods = modsOf(e);
     this.stopLongPress();
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
-    if (!this.pressAt.second && !this.moving && !this.drawing.active) {
+    if (!this.pressAt.second && !this.moving && !this.drawing.active && !this.picker) {
       const at = this.pressAt;
       this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
     }
@@ -129,6 +140,10 @@ export class SchematicTools implements ToolHandler {
       return;
     }
     if (!at || at.consumed || at.second) return;
+    if (this.picker) {
+      this.picker.click(world, css);
+      return;
+    }
     if (this.drawing.active) {
       void this.drawing.click(world, e.shiftKey);
       return;
@@ -169,7 +184,7 @@ export class SchematicTools implements ToolHandler {
     this.stopLongPress();
     const at = this.pressAt;
     this.pressAt = null;
-    if (!at || at.consumed || this.moving || this.drawing.active) return "none";
+    if (!at || at.consumed || this.moving || this.drawing.active || this.picker) return "none";
     const start = at.world;
     const mods = modsOf(e);
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
@@ -388,6 +403,10 @@ export class SchematicTools implements ToolHandler {
     const k = e.key.toLowerCase();
     if (this.moving && e.key === "Escape") {
       void this.cancelMove();
+      return true;
+    }
+    if (this.picker && e.key === "Escape") {
+      this.picker.cancel();
       return true;
     }
     // eeschema's move loop passes R, X and Y to the edit tool: the moving items turn, the move goes on

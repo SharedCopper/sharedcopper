@@ -72,6 +72,12 @@ edit of its footprint (as KiCad's own undo stack treats it).
   Footprint field changes, all instances of a reused sheet's symbol), so it undoes in one step. The
   footprint list is read-only data (`/fplib/fp-info.json` and the project's libraries): nothing about it
   travels as ops.
+- **Decoupling links on the schematic** (M10 h) are derived, never sent: each page works them out from
+  its own copies of the schematic and the board (the capacitor symbol's `Decouples` field, else the
+  footprint's, ended where the board's link ends). The only edit is the field itself: the pick tool sets
+  the capacitor symbol's field as one schematic op group, as the Properties panel would; the board takes
+  it with Update PCB ("Update footprint fields from symbols"), so the footprint field stays the board's
+  source. Copies that hold the same documents list the same links (the smoke checks it).
 - **Saves are canonical**: every copy saves with `CTL_TRACKS_IN_RELOAD_ORDER` (KiCad patch 0023):
   tracks are written in the order a reload would number their nets, not by in-memory net code,
   so copies loaded at different times (and `kicad-cli` re-saving the file) write the same bytes.
@@ -379,11 +385,64 @@ History panels add versions as they happen.
   differs from version N only where items round-trip imperfectly through ops anyway (ISSUES.md:
   rectangle corners in rotated footprints) and in the order items sit in KiCad's lists.
 
+### Selective restore, revert, replay, compare (B1b)
+
+One engine on the server (`DocSession.planHistory`, `server/src/session.ts`) answers every history
+operation with a **plan**: the ops (one group, applied by the client in one commit, sequenced, broadcast and
+undone by one Ctrl+Z like any edit), the diff against the live board, what it skips or conflicts with, and
+the nets KiCad's commit sets. The restore above is its whole-document case.
+
+- **Item states** at the seqs an operation needs come from one rebuild (the nearest checkpoint, then the
+  journal) walked forward; the version a plan rebuilt is kept two minutes for the next plan (a restore after
+  its comparison, a replay planned again after Skip or Take, a plan made again because the document moved on).
+  Only items the journal says changed can differ, and "the same" is KiCad's s-expression of the item, hashed
+  (`collabFingerprint`), not its protobuf state (separate loads give some footprint sub-items new UUIDs).
+- **Restore an area or a selection to version N** (`restore` with `area` [x, y, w, h] nm or `kiids`): the items
+  changed since N whose KiCad bounding box (`GetBoundingBox()`, the core's `itemInfo`) at N **or** now meets the
+  area, or that are among the KIIDs, go back to their state at N: a part moved out of the area comes back,
+  items only at N are recreated, items created since inside the area are deleted. Everything else stays live.
+  Source `{what: "Restore area" | "Restore selection", seq: N}`; listed as "Restored an area to version N".
+- **Revert version k**: the items k touched go back to their state just before k, unless the item now differs
+  from its state right after k (a later version changed or deleted it): then it is **skipped and reported** with
+  the newest version that touched it (seq, author, time). Items already as they were before k need nothing. This
+  is the undo table's "skipped if" rule, made stricter for changes: live undo would write the undone properties
+  over a later edit; an old version never overwrites newer work silently. Source `{what: "Revert", seq: k}`.
+- **Replay versions S** (cherry-pick, e.g. after a restore): each item a chosen version touched gets its state
+  after the newest chosen version that touched it. It is a **conflict** if an unchosen version between the
+  chosen ones touched it (its state would bring that version's change too), or the live item differs from its
+  state just before the oldest chosen version that touched it (the live board changed it since, e.g. a
+  restore). Conflicts are skipped unless the request names them in `take`. Items already as the replay would
+  make them need nothing. Source `{what: "Replay", seq: max(S), seqs: S}`.
+- **Compare** version N with now: the diff only, no ops.
+- **The plan is checked** by applying its ops to a copy of the document now in one capturing commit (the copy
+  is the rebuilt version walked forward when it is at most 50 groups back, else the live save loaded). What
+  that commit makes is the plan's result: its diff (added, removed, changed, KiCad's bounding box and net on
+  each side; items KiCad's commit changes beyond the ops, such as a track taking the net of the pads it ends up
+  on, are in it marked `side`), its **net changes** (a restored item whose net is not the one it had at the
+  version, or a side item whose net changed), and the board the page shows (`GET .../plans/<id>/board`, kept
+  ten minutes). The page applies a plan only at the seq it was computed at, with nothing of its own pending;
+  otherwise it plans again, and asks again if the diff changed.
+- **The visual diff** is KiCad's own diff renderer (`KICAD_DIFF::RenderSceneToOverlay` with
+  `DIFF_COLOR_THEME`'s colours as KiCad's diff canvas draws them: green added, red removed, amber changed,
+  magenta conflict; the panel's swatches use `ForText`'s brightened ones on a dark page) on a `VIEW_OVERLAY` of the board viewer (core `ViewerShowDiff`, request
+  `kicadweb.viewer.v1.ShowDiff`). The canvas shows the board after (the plan's result, read-only; comparing:
+  the live board); items only in the board before are drawn from it as ghosts (their KiCad shapes,
+  `TransformShapeToPolygon`, a footprint's pads and graphics), and a changed item's old shape is outlined.
+  Footprints are boxes, as in KiCad's diff viewer; tracks, vias, zones and graphics their shapes.
+- **DRC after**: once the operation's group is sequenced the page starts the DRC job (everyone gets the result,
+  as any DRC), then reports the violations and unconnected items (kicad-cli's `unconnected_items`, now in the
+  job's result as `unconnectedItems`) that involve an item the operation changed or lie inside one (its box
+  before or after: a deleted track counts where it was), sorted into dangling tracks and vias, unconnected
+  items and the rest, with the plan's net changes; the canvas rings those markers.
+
 HTTP (a project's schematic: the same under `/api/projects/<id>/schematic/history`):
 `GET /api/boards/<id>/history?before=<seq>&limit=<n>` (a page of versions, newest first, `next` for the
 older page, every named version; the last page ends with seq 0, the upload);
 `GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
-`PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path.
+`PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path;
+`POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare",
+seq?, seqs?, area?, kiids?, take?}`: a `HistoryPlan` `{id, seq, ops, diff, counts, conflicts, netChanges, bbox,
+source, ms, phases}`; an area is for boards); `GET /api/boards/<id>/history/plans/<id>/board` (its result board).
 
 ## Wire messages (JSON over one WebSocket, `/collab`)
 

@@ -18,6 +18,7 @@ import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../proto
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
+import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
@@ -275,6 +276,29 @@ export async function openProject(opts: {
     { core: client, schematic: session, annotate: () => void annotatePanel.show(), onMessage: opts.status },
     panelHost("sch-cvpcb"),
   );
+  // The board's decoupling links on the schematic, and the pick tool that sets them
+  const decoupling = new DecouplingPanel(
+    {
+      core: client,
+      schematic: session,
+      board: board?.session ?? null,
+      tools,
+      hitTest: (css) => pane.hitTest(css),
+      goTo: async (l) => {
+        if (pane.sheet(l.capSheet) && pane.current?.path !== l.capSheet) await pane.showSheet(l.capSheet);
+        // Both ends in view when they are on this sheet, else the capacitor
+        const both = l.partSheet === l.capSheet;
+        const [x0, y0] = l.from;
+        const [x1, y1] = both ? l.to : l.from;
+        const r = $("sch-canvas").getBoundingClientRect();
+        const span = Math.max(Math.abs(x1 - x0) / Math.max(r.width, 1), Math.abs(y1 - y0) / Math.max(r.height, 1)) * 1.6;
+        await pane.setViewport({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, nmPerCssPixel: Math.max(span, 12700) });
+        await tools.select([l.cap]);
+      },
+      onMessage: opts.status,
+    },
+    panelHost("sch-decoupling"),
+  );
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -286,6 +310,7 @@ export async function openProject(opts: {
     updatePcb: () => void updatePcb.toggle(),
     updateSch: () => void updateSch.toggle(),
     assignFootprints: () => void footprints.toggle(),
+    decoupling: () => void decoupling.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -519,6 +544,8 @@ export async function openProject(opts: {
     updateSch,
     /** eeschema's Assign Footprints (CvPcb). */
     footprints,
+    /** The decoupling links on the schematic and their pick tool. */
+    decoupling,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */

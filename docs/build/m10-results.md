@@ -135,3 +135,53 @@ footprints). The exchange test failed: master's `ccafc19` had `collab/session.ts
 `delete-doc.ts` without an extension, which the exchange CLI (Node runs `session.ts`) cannot resolve
 (`ERR_MODULE_NOT_FOUND`). Fixed in its own commit (`3456239`); exchange, the project page, the board
 collaboration test and the Assign Footprints test then passed on the fix.
+
+## Increment h: decoupling links on the schematic
+
+The board's dashed capacitor → pin links ([plans/decoupling-links.md](../../plans/decoupling-links.md))
+drawn over the schematic too, with no KiCad patch: `core-harness/src/sch_decoupling.h` (the schematic's
+half, eeschema's headers: an overlay item on the viewer's `LAYER_UI_START + 3`, the links list) and the
+board's half in `decoupling.cpp`, which resolves the schematic's claims as its own through a second
+backend of the seam (`REFERENCE_DECOUPLING_SOURCE`: the capacitor symbols' `Decouples` fields first, the
+footprints' as fallback). A claim without a pin ends where the board's link ends (the one-to-one matching
+of small capacitors included); where the board does not have the part or pin yet, at the named pin, else
+at the part's pin on the capacitor's non-ground net nearest the capacitor (eeschema's connection graph).
+The page's Decoupling Links panel lists every link and switches the overlay; its pick tool (the
+capacitor, then a pin or the part) sets the capacitor symbol's field as one op group, and Update PCB
+carries it to the footprint.
+
+### Core (`scripts/sch-decoupling/smoke.sh`)
+
+The project-sync smoke with `scripts/project-sync/steps-decoupling.json` (15 steps: Update PCB; the
+links; a part claimed for the board's first candidate, a part and its supply pin for the second, a pin
+the part does not have for the third; a footprint-only claim on the board; undo; Update PCB carrying the
+fields; a symbol's claim cleared, the footprint's taking over) on pic_programmer, video, complex_hierarchy
+and kit-dev-coldfire-xilinx_5213: 15/15 converged on each, every copy lists the same links after every
+step, native == wasm. The links show each way a pin is chosen: `C1->U4:5` nearest (pic_programmer),
+`C50->U23:56` matched on the board (video), `C2->U3:1` named, `C4->U4:999` "has no pin", `C7->P3:32` from
+the footprint's field. complex_hierarchy's C203 and C303 are one symbol on a sheet used twice: KiCad keeps
+one set of fields for both instances, so "U301" fits one and "shares no supply net" with the other.
+
+### Two browsers (`scripts/sch-decoupling-test.sh`, Cairo and WebGPU)
+
+L1–L8 on pic_programmer, 9/9 on both renderers: the edit actions open Decoupling Links with the switch on,
+nothing sent; the pick tool (a click on C1, then on U4's body) is one op group, both pages list C1 → U4
+at its supply pin, and the line is drawn (1,008 amber pixels in the frame, none before); a click on a pin
+names it (`U3:1`); undo is one step everywhere, redo brings it back; Bob's "U999" is listed on Alice's
+page with its problem, and its row shows the capacitor's sheet and selects it; Update PCB carries the
+fields to the footprints (the board's links have them); the switch hides the lines (0 amber pixels) and
+shows them again, nothing sent; at phone width (390 px, touch) the panel fits and taps link a capacitor.
+The KiCad 10.0.8 round trip of the downloaded project: the sheets re-save at 20260306 and ERC runs (exit 0).
+
+### Size
+
+`kicad-web-core.wasm` 48.54 → 48.60 MiB raw (+0.06); the image serves it as 10,262,031 bytes brotli (its
+deploy test's `Content-Length`).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 34 suites, with `sch-decoupling-smoke` and `sch-decoupling`) on the
+increment, 2026-11-25 1:38–3:32 PM PST (21:38–23:32Z): 33 of 34 green at once, the board selection test,
+the image and its deploy test included. The schematic collaboration test failed one step on WebGPU, T3 (a
+box drag from empty space, `"selected":0`), and passed 61/61 on both renderers on a rerun: the box-drag
+flake ISSUES.md records for WebGPU (the layout test's B3 once did the same).

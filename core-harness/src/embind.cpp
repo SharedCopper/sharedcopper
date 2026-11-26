@@ -46,6 +46,7 @@
  *   viewerPreviewLayer(v, layer | -1) (a hidden layer drawn faintly)
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
  *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
+ *   viewerShowDiff(v, beforeBoard, json) -> JSON (the history's visual diff, viewer.h; beforeBoard 0 clears)
  *
  * Schematic viewer (sch_viewer.h), eeschema's SCH_VIEW + SCH_PAINTER on the same two canvases. Its
  * handles are in the same space as the board viewer's: the viewer* calls above that move the camera
@@ -126,7 +127,9 @@
  *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
  *
  * Decoupling links (decoupling.h; the "Decouples" footprint field): listDecouplingLinks(h),
- *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops
+ *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops;
+ *   on the schematic (sch_decoupling.h): schDecouplingLinks(sch) -> JSON, projectDecouplingAttach(sch, h)
+ *   (the project's board resolves the schematic's links; h 0 detaches)
  *
  * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
  * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
@@ -712,6 +715,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerPreviewLayer", &viewerPreviewLayer );
     emscripten::function( "viewerHitTest", &viewerHitTest );
     emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
+    emscripten::function( "viewerShowDiff", &KICADWEB::ViewerShowDiff );
     emscripten::function( "viewerHighlight", &viewerHighlight );
     emscripten::function( "viewerConfigure", &viewerConfigure );
 
@@ -803,6 +807,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "listDecouplingLinks", &KICADWEB::ListDecouplingLinks );
     emscripten::function( "decouplingCandidates", &KICADWEB::DecouplingCandidates );
     emscripten::function( "editSetFields", &KICADWEB::EditSetFields );
+    emscripten::function( "schDecouplingLinks", &KICADWEB::SchListDecouplingLinks );
+    emscripten::function( "projectDecouplingAttach", &KICADWEB::ProjectDecouplingAttach );
 
     emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
     emscripten::function( "selectionClick", &KICADWEB::SelectionClick );

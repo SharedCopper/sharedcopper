@@ -119,6 +119,21 @@ bash scripts/cvpcb-test.sh cairo webgpu   # two browsers: the panel, filters, pr
                                        # width, and the KiCad 10.0.8 round trip of the sheets (ERC)
 ```
 
+Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
+board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
+overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
+where the board's link ends (`ProjectDecouplingAttach()` hands the schematic the board's resolution
+through `REFERENCE_DECOUPLING_SOURCE`), else at the part's nearest pin on the capacitor's supply net:
+
+```bash
+bash scripts/sch-decoupling/smoke.sh   # the project-sync smoke with scripts/project-sync/steps-decoupling.json
+                                       # (fields set and cleared, a footprint-only claim, undo, Update PCB),
+                                       # every copy lists the same links, native == wasm -> build/sch-decoupling/
+bash scripts/sch-decoupling-test.sh cairo webgpu   # two browsers on pic_programmer: the panel, the pick
+                                       # tool, undo, a problem's go-to, Update PCB, the overlay switch,
+                                       # phone width, and the KiCad 10.0.8 round trip of the sheets (ERC)
+```
+
 History (B1, results: [b1-results.md](b1-results.md); design: "History" in
 [collab-protocol.md](../design/collab-protocol.md)): the journal, checkpoints and version names behind a
 storage seam (`server/src/journal.ts`), the history API, and the board page's History panel:
@@ -131,7 +146,12 @@ bash scripts/history-test.sh           # store level (server/test/history-bench.
                                        # Chromium pages on Cairo and WebGPU: the panel, preview isolation, naming,
                                        # restore on both pages, one Ctrl+Z; a project's schematic history
                                        # (API, restore through the page's session, undo) -> build/history/
-bash scripts/history-test.sh bench     # one part: bench, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh bench     # one part: bench, ops, cairo or webgpu (HISTORY_GROUPS, HISTORY_EVERY)
+bash scripts/history-test.sh ops       # B1b (results: b1b-results.md): area and selection restore, revert and
+                                       # replay with conflicts, the diff == what the group changed, DRC after a
+                                       # partial restore (server/test/history-ops.ts); plan timings on the bench's
+                                       # 6000-group board and vme-wren. Needs bench's data first; the browser
+                                       # steps then drive the same operations through the History panel
 ```
 
 Importing files into a project (B3a, results: [b3a-results.md](b3a-results.md); design: "Project
@@ -335,6 +355,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/sch_collab.cpp` | The same for a schematic (SCH_COMMIT, protobuf or s-expression states), the hierarchy's save, the KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
 | `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`); `project_libs.h`: the netlist and library lookup they share with Assign Footprints |
 | `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
+| `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `core-harness/` | The headless program: `core-harness` CLI (native, and wasm under Node) and `kicad-web-core.mjs` (Embind API, including the board viewer in `src/viewer.cpp`, schematics in `src/schematic.cpp`, the schematic viewer in `src/sch_viewer.cpp`, and the canvases both viewers draw on in `src/buffer_gal.cpp` and `src/gpu_canvas.cpp`); `test/` has the Node smoke tests (`embind-smoke.mjs`, `sch-embind-smoke.mjs`, `viewer-smoke.mjs`, `sch-viewer-smoke.mjs`) and size report |

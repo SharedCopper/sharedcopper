@@ -58,12 +58,18 @@ run KiCad's own update code with KiCad's dialog options, preview changes in KiCa
 each update as a single edit that everyone sees and can undo in one step. Board history records which
 schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
 and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
-footprints; and apply all assignments as a single edit. Board history (B1,
+footprints; and apply all assignments as a single edit. Decoupling links appear on the schematic too;
+link a capacitor by clicking it, then the pin it decouples. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
 editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The
 server keeps a permanent checkpoint every 200 edits, so an old version rebuilds in a fraction of a
-second. Update Files (B3a, [results](docs/build/b3a-results.md)): import files edited in desktop KiCad
+second. You can also restore only a box-selected area or the selected items to a version, revert one
+version's changes (items changed later are skipped and listed), replay changes from chosen versions
+(for each conflict, keep the live item or apply the replay), and compare any version with the live
+board ([results](docs/build/b1b-results.md)). Each one previews its changes on the canvas first, in
+KiCad's diff colours with removed items as ghosts, then runs DRC to show what it left unconnected or
+dangling. Update Files (B3a, [results](docs/build/b3a-results.md)): import files edited in desktop KiCad
 into a live project from the project page's `⋯` menu or [the HTTP API](docs/deploy.md). An imported
 schematic sheet adds one version to schematic history, and a `.kicad_pcb` adds one to board history.
 Libraries and settings replace the project's copies (every older copy is kept), and `.kicad_pro` design

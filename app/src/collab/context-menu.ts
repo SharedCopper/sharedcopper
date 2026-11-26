@@ -41,6 +41,7 @@ export const IC = {
   layers: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 14 6 8 9.5 2 6z"/><path d="M2 9.5 8 13l6-3.5"/></svg>`,
   clarify: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4.5" r="1"/><path d="M7 4.5h6"/><circle cx="4" cy="8" r="1"/><path d="M7 8h6"/><circle cx="4" cy="11.5" r="1"/><path d="M7 11.5h6"/></svg>`,
   undo: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>`,
+  history: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.7"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2 1.3"/></svg>`,
 };
 
 export interface ContextMenuDeps {
@@ -62,6 +63,19 @@ export interface ContextMenuDeps {
   /** Whether a net is left out of the ratsnest (the Display panel's hidden nets). */
   isNetHidden(name: string): boolean;
   setNetHidden(name: string, hidden: boolean): Promise<void>;
+  /**
+   * History (B1b): pick a version in the History panel and restore only the area of the last box
+   * selection, or the items selected, to it.
+   */
+  restoreToVersion(what: { area: [number, number, number, number] } | { kiids: string[] }): void;
+}
+
+/** The menus' history entries: the last box selection's area, and the selection (top-level items). */
+function historyItems(tool: SelectMoveTool, selected: ItemInfo[]): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (tool.lastArea) items.push({ id: "restore-area", label: "Restore Area to Version…", icon: IC.history });
+  if (selected.length) items.push({ id: "restore-selection", label: "Restore Selection to Version…", icon: IC.history });
+  return items.length ? ["separator", ...items] : [];
 }
 
 function titleOf(item: ItemInfo): string {
@@ -110,11 +124,16 @@ export class BoardContextMenu {
     tool.menu.cancel();
     const { items: candidates } = await client.request("kicadweb.select.v1.Candidates", { x: world.x, y: world.y });
 
-    // If right-clicking an unselected item, select the top candidate (like KiCad pcbnew)
+    // If right-clicking an unselected item, select the top candidate (like KiCad pcbnew). A right-click
+    // inside the last box selection's area keeps that area for "Restore Area to Version…" (on a board
+    // under a filled zone, the click lands on the zone).
+    const a = tool.lastArea;
+    const inArea = a && world.x >= a[0] && world.x <= a[0] + a[2] && world.y >= a[1] && world.y <= a[1] + a[3] ? a : null;
     const hitInSelection = candidates.some((c: HitItem) => tool.selection.includes(c.uuid) || tool.selection.includes(c.top));
     if (candidates.length > 0 && !hitInSelection) {
       await tool.select([candidates[0].uuid]);
       await tool.settledSelection();
+      tool.lastArea = inArea;
     }
 
     const selected = tool.selectedItems;
@@ -215,6 +234,8 @@ export class BoardContextMenu {
       { id: "delete", label: "Delete", key: "Del", accel: "", danger: true, icon: IC.del, disabled: item.locked },
     );
 
+    items.push(...historyItems(tool, selected));
+
     if (candidates.length > 1) {
       items.push("separator", {
         id: "clarify",
@@ -269,6 +290,7 @@ export class BoardContextMenu {
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: IC.dup },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: IC.copy },
       { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: IC.del },
+      ...historyItems(this.deps.tool, selected),
       "separator",
       { id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: IC.cancel },
     );
@@ -303,6 +325,8 @@ export class BoardContextMenu {
     if (hasSelection) {
       items.push({ id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: IC.cancel });
     }
+    // A box that selected nothing (everything there was deleted, say) can still be restored
+    items.push(...historyItems(this.deps.tool, this.deps.tool.selectedItems));
 
     this.menu.open({
       at: css,
@@ -421,6 +445,13 @@ export class BoardContextMenu {
     switch (id) {
       case "props":
         this.deps.focusProperties();
+        return;
+      case "restore-area":
+        if (tool.lastArea) this.deps.restoreToVersion({ area: tool.lastArea });
+        return;
+      case "restore-selection":
+        // Top-level items: a pad or a field selected on its own restores its footprint
+        this.deps.restoreToVersion({ kiids: [...new Set(tool.selectedItems.map((i) => i.parent ?? i.kiid))] });
         return;
       case "select-parent":
         if (target && !Array.isArray(target) && target.parent) await tool.select([target.parent]);

@@ -55,6 +55,10 @@ void SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched )
 /// Something in the view moved (an interactive tool's step): draw the next frame.
 void SchViewerRefresh( int aSchHandle );
 
+/// The decoupling links changed without a schematic edit (the project's board changed, or another
+/// board was attached; sch_decoupling.h): the viewers draw them again.
+void SchViewerDecouplingChanged( int aSchHandle );
+
 void        SchViewerResize( int aViewer, int aWidth, int aHeight );
 void        SchViewerZoomFit( int aViewer );
 void        SchViewerPan( int aViewer, double aDx, double aDy );
@@ -102,6 +106,7 @@ std::string SchNetSheets( int aSchHandle, const std::string& aNet );
 ///   "print": bool          as kicad-cli's plots (eeschema's printing mode: no page limits, dangling
 ///                          ends, selection shadows or alternate pin icons), for the plot comparison
 ///   "background": "#rrggbb", "drawingSheet": bool, "antialias": "none" | "fast" | "good"
+///   "decoupling": bool     the decoupling links overlay (sch_decoupling.h; on by default)
 void SchViewerConfigure( int aViewer, const std::string& aJson );
 } // namespace KICADWEB
 

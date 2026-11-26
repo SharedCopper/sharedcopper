@@ -1,0 +1,82 @@
+# Upstream candidates
+
+A living list of what SharedCopper could give back, sorted by who it helps. **Nothing here is
+being sent yet** (Cameron, 2026-11-25: no direct contributions for a while). When that changes,
+every issue or merge request needs Cameron's yes on the exact text first, and KiCad wants a
+lead-team-accepted issue before a merge request (prior-art §4.3).
+
+Keep it current: a new patch in `patches/kicad/` gets a line here in the same commit; a patch that
+upstream makes unnecessary moves to "Fixed upstream". Numbers are patch numbers in `patches/kicad/`
+as of KiCad commit `4cf93977` (`kicad.lock`).
+
+## 1. Applies directly to desktop KiCad
+
+Bugs a desktop user can hit, fixable on their own with no web code.
+
+- **0022** IPC API: a text's angle and a zone's lock state are lost through Serialize/Deserialize.
+- **0024** KiCad 10 writer swaps a footprint rectangle's corners in footprints rotated by 90/180/270°.
+- **0032** GAL_MODERN draws pads at non-90° angles mirrored (shader turns the wrong way).
+- **0033** `VIEW::Clear()` leaves items' cached group numbers, so a later view frees the wrong groups.
+- Not yet a patch: `VIEW::Add` stamps the view into items that have no view layers but never stores
+  them, so `VIEW::Clear()` doesn't detach them (prototype.md M1 findings; fix: stamp only after the
+  empty-layers check).
+- **0062** Update PCB from Schematic clears a kept footprint's symbol link outside the commit: undo
+  doesn't restore it.
+- **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
+- **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
+  netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
+  Linux, macOS, and Windows builds can write different netlists for the same schematic.
+- **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
+  after edits (ours is opt-in; upstream could make it the default).
+- **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
+  modules. Small, harmless for desktop.
+
+## 2. Applies indirectly (ideas desktop KiCad could adopt)
+
+Features we built on KiCad's engine that a desktop KiCad could have too; these would be feature
+requests or new code upstream, not our patches.
+
+- **Hover a hidden layer to preview it faintly** ([layer-hover-preview.md](../../plans/layer-hover-preview.md)).
+- **Decoupling links**: which part and pin each bypass capacitor serves, from a "Decouples" field a
+  suggester fills from the schematic ([decoupling-links.md](../../plans/decoupling-links.md)).
+- **Frameless tools** (the "without an edit frame" patches in §3) would let `kicad-cli` and the IPC
+  API run KiCad's own selection, placement, exchange, annotate, and update-from-schematic code
+  headless. Pitch as testability and scripting, not as a web port.
+
+## 3. Applies only to web or collaborative versions
+
+Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not by desktop.
+
+- **Portability for wx/OS without features:** 0002 (`UNIX` true on Emscripten), 0008 (libcontext
+  backend), 0009 (kiway lib path, GLAD vs GLES2), 0010 and 0040 (thread priority/name where the pool
+  can't), 0011 (no GLX/EGL), 0012 (no wxWebView), 0013 and 0039 (no wxFileSystemWatcher), 0016 and
+  0041 (duplicate symbols against static wx), 0038 (eeschema and pcbnew names that collide in one
+  program).
+- **WebGPU renderer:** 0025 (render loop one step at a time), 0026 (shaders to WGSL), 0027 (WebGPU
+  RHI device). Upstream's new RHI is the natural home if KiCad ever wants a web target.
+- **Deterministic results across peers:** 0050 (drag item sets in KIID order), 0063 (write teardrop
+  zones' UUIDs so every load names them alike).
+- **Frameless tools and headless hosts:** 0021, 0045 (layer order outside the canvas), 0028
+  (router), 0029, 0030, 0047, 0049 (selection), 0031 (exchange), 0034 (align), 0035 (placement),
+  0048, 0052, 0053, 0056 (schematic edit, wire, place, sheet tools), 0054 (annotate), 0055
+  (clipboard), 0057, 0059, 0060 (Update PCB from Schematic), 0058 (back-annotation), 0037, 0064,
+  0065 (CvPcb services and assignment), 0046 (schematic downgrade job).
+
+## 4. Applies only to SharedCopper
+
+- **Our build target:** 0003, 0014, 0015, 0017, 0018, 0036 (`KICAD_WEB_CORE` source sets and
+  archives), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
+  EMF/WMF and database libraries from our core).
+- **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
+
+## Other projects
+
+| Project | Fix | Status |
+|---|---|---|
+| Clipper2 | `ProcessIntersectList()` sorts coincident intersections with `std::sort`; results differ by standard library ([draft](clipper2-stable-sort-intersections.md), our 0020) | **Fixed upstream** in [PolyClipping/Clipper2 f774daf](https://github.com/PolyClipping/Clipper2/commit/f774daf12) (2026-11-09). KiCad master still vendors the old code (`std::sort` at `thirdparty/clipper2/.../clipper.engine.cpp:2630`, checked at KiCad `75499699`, 2026-11-25). Item for KiCad: bump the vendored Clipper2; then drop 0020. |
+| naga (wgpu) | SPIR-V → WGSL fails on combined image samplers (`uniform sampler2D`, `invalid id`) in naga 30.0.2 ([webgpu-rhi.md](../design/webgpu-rhi.md)); we split samplers in the shader source instead | Check naga's issues for an existing report before drafting anything. |
+
+## Fixed upstream
+
+- 0020 (Clipper2): see the table; drop once KiCad vendors a Clipper2 with f774daf.

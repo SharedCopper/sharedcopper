@@ -7,10 +7,13 @@
 #include "project_sync_script.h"
 #include "collab.h"
 #include "cvpcb.h"
+#include "decoupling.h"
 #include "harness.h"
 #include "project_sync.h"
 #include "sch_collab.h"
 #include "sch_edit_script.h"
+#include "sch_properties.h"
+#include "sch_viewer.h"
 
 #include <board.h>
 #include <footprint.h>
@@ -23,6 +26,7 @@
 #include <algorithm>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 using json = nlohmann::json;
@@ -327,6 +331,10 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
 
     std::string stage;
 
+    // Each copy's schematic draws the links its own board resolves, as the page attaches them
+    for( int i = 0; i < 3; i++ )
+        ProjectDecouplingAttach( aSchs[i], aBoards[i] );
+
     auto runStep = [&]( const json& step )
     {
         const std::string by = step.value( "by", "a" );
@@ -459,6 +467,99 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                                                                 ? EditSetProps( aBoards[me], kiid,
                                                                                 step.value( "values", json::object() ).dump() )
                                                                 : EditDelete( aBoards[me], json::array( { kiid } ).dump() ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "decouplingLinks" )
+        {
+            // The schematic's decoupling links (nothing changes): every copy must list the same
+            json lists[3];
+
+            for( int i = 0; i < 3; i++ )
+                lists[i] = json::parse( SchListDecouplingLinks( aSchs[i] ) );
+
+            out["result"] = { { "links", lists[me] } };
+            out["linksSame"] = lists[0] == lists[1] && lists[1] == lists[2];
+            out["ok"] = out["linksSame"];
+            stepOk = out["ok"];
+        }
+        else if( what == "decouplingSet" )
+        {
+            // A capacitor symbol's "Decouples" field, as the page's pick tool sets it: one op group. The
+            // capacitor and its claim by reference, or as the n-th of the board's decoupling candidates
+            // (DecouplingCandidates, wrapping round) with its first part and, for "pin", its first pad
+            // on the supply net ("bad": a pin the part does not have)
+            std::string ref = step.value( "ref", "" );
+            std::string claim = step.value( "claim", "" );
+
+            if( step.contains( "candidate" ) )
+            {
+                json caps = json::parse( DecouplingCandidates( aBoards[me] ) )["caps"];
+
+                if( caps.empty() )
+                    throw std::runtime_error( "the board has no decoupling candidates" );
+
+                const json& cap = caps[step["candidate"].get<size_t>() % caps.size()];
+                const json& part = cap["candidates"][0];
+                ref = cap["ref"].get<std::string>();
+                claim = part["ref"].get<std::string>();
+
+                if( step.value( "pin", json( false ) ) == json( "bad" ) )
+                    claim += ":999";
+                else if( step.value( "pin", json( false ) ) == json( true ) )
+                    claim += ":" + part["pads"][0].get<std::string>();
+
+                if( step.value( "clear", false ) )
+                    claim.clear();
+            }
+
+            out["ref"] = ref;
+            out["claim"] = claim;
+            json              found = json::parse( SchFindSymbols( aSchs[me], json::array( { ref } ).dump() ) );
+            json              r = found.empty()
+                                          ? json{ { "ok", false }, { "error", "no symbol " + ref } }
+                                          : json::parse( SchEditSetField(
+                                                    aSchs[me], found[0]["uuid"].get<std::string>(),
+                                                    json{ { "name", DECOUPLES_FIELD }, { "text", claim } }.dump() ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { true, r["ops"] } );
+        }
+        else if( what == "boardFields" )
+        {
+            // A footprint's fields (the board's "Decouples"), as the board's suggester sets them; the
+            // footprint by reference or as the n-th decoupling candidate (its first part, "Decouples")
+            std::string chosen;
+            std::string ref = step.value( "ref", "" );
+            json        fields = step.value( "fields", json::object() );
+
+            if( step.contains( "candidate" ) )
+            {
+                json caps = json::parse( DecouplingCandidates( aBoards[me] ) )["caps"];
+
+                if( caps.empty() )
+                    throw std::runtime_error( "the board has no decoupling candidates" );
+
+                const json& cap = caps[step["candidate"].get<size_t>() % caps.size()];
+                ref = cap["ref"].get<std::string>();
+                fields[DECOUPLES_FIELD] = cap["candidates"][0]["ref"];
+            }
+
+            std::string kiid = footprintKiid( aBoards[me], ref, 0, &chosen );
+            json        r = kiid.empty() ? json{ { "ok", false }, { "error", "no footprint " + step.value( "ref", "" ) } }
+                                         : json::parse( EditSetFields(
+                                                   aBoards[me],
+                                                   json::array( { { { "kiid", kiid }, { "fields", fields } } } )
+                                                           .dump() ) );
+            out["ref"] = chosen;
+            out["claim"] = fields.value( DECOUPLES_FIELD, json() );
             out["result"] = r;
             out["ok"] = r.value( "ok", false );
             stepOk = out["ok"];

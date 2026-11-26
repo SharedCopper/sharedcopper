@@ -391,6 +391,8 @@ export interface ViewerOptions {
   background?: string;
   drawingSheet?: boolean;
   ratsnest?: boolean;
+  /** Schematic: the decoupling links overlay (core-harness/src/sch_decoupling.h; on by default). */
+  decoupling?: boolean;
   antialias?: "none" | "fast" | "good";
   opacity?: Partial<ObjectOpacity>;
   highContrast?: HighContrastMode;
@@ -784,6 +786,32 @@ export interface DecouplingLink {
   problem?: string;
 }
 
+/**
+ * A decoupling link on the schematic (core-harness/src/sch_decoupling.h): a capacitor symbol's
+ * "Decouples" field (else its footprint's) and the pin it ends at, as the board resolves it where the
+ * board has the part, else on the schematic alone. Sheets are paths, points nm.
+ */
+export interface SchDecouplingLink {
+  capRef: string;
+  cap: string;
+  capSheet: string;
+  /** The claim ("U1" or "U1:7"). */
+  claim: string;
+  /** Where the claim is written: the capacitor symbol's field or (only) its footprint's. */
+  source: "symbol" | "footprint";
+  partRef: string | null;
+  /** The part's unit that holds the pin (else its first unit). */
+  part: string | null;
+  partSheet: string | null;
+  pin: string | null;
+  net: string;
+  how: "field" | "matched" | "nearest" | "part";
+  from: [number, number];
+  to: [number, number];
+  /** Why the link is not what the claim asked (no such part or pin, no shared supply net). */
+  problem?: string;
+}
+
 /** A capacitor between a ground and a net that parts share, with those parts (for the suggester). */
 export interface DecouplingCap {
   kiid: string;
@@ -1100,6 +1128,15 @@ export interface Requests {
   "kicadweb.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
   "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
   "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
+  /**
+   * History (B1b): the visual diff on the board canvas, as KiCad's diff viewer draws one (core viewer.h
+   * ViewerShowDiff): the board shown is the board after, `before` the board before (removed items are
+   * drawn from it as ghosts). before 0 clears it. bbox: around every shape, nm.
+   */
+  "kicadweb.viewer.v1.ShowDiff": [
+    { before: number; added?: string[]; removed?: string[]; changed?: string[]; conflict?: string[] },
+    { shapes: number; bbox: [number, number, number, number] | null; ms: number },
+  ];
   "kicadweb.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
   /** Put world (x0, y0) nm at the top-left corner at nmPerPixel, at width x height pixels. */
   "kicadweb.viewer.v1.SetViewport": [
@@ -1129,6 +1166,8 @@ export interface Requests {
   "kicadweb.sch.v1.FindSymbols": [{ refs: string[] }, { symbols: SymbolPlace[] }];
   /** The sheets a net is drawn on, in hierarchy order. */
   "kicadweb.sch.v1.NetSheets": [{ net: string }, { sheets: string[] }];
+  /** The decoupling links on the schematic (the symbols' "Decouples" fields, else the footprints'). */
+  "kicadweb.sch.v1.DecouplingLinks": [Record<string, never>, { links: SchDecouplingLink[] }];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
    *  order (what every copy of a shared document saves). `board`: another board the core has loaded

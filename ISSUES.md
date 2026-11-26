@@ -91,7 +91,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   in M9 increment 5's `m9-all.sh` run (2026-11-25, `~/build/KiCadWeb-563fe3c3`, the machine busy with
   another checkout's tests), green on the rerun. M10 a's `m10-all.sh` run (Cairo): S3
   (`"windowOk":false`), then on a rerun S17 alone (`"drawn":15` of 281 sampled pixels of a selected
-  track), then green.
+  track), then green. M10 h's `m10-all.sh` run: the schematic's box drag too, `sch-collab-test.sh` T3
+  on WebGPU (`"selected":0` of 143), green on the rerun.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
