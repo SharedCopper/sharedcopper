@@ -143,3 +143,21 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** not yet outside production. The probes above, on the live server.
 - **Why it matters:** every project page's schematic and every project download is broken until
   the server restarts, and nothing says so: the server keeps answering `/healthz` as healthy.
+- **Fixed (B3a, to confirm after the next deploy):** reproduced in one core by opening a schematic before
+  the first board: `LoadBoard` made the first board's project active, which unloads the active project
+  (`SETTINGS_MANAGER::LoadProject`, "No MDI yet"), the schematic's, and the next call into it traps in
+  `SCHEMATIC::Settings()` ("function signature mismatch"; symbolized with a `--profiling-funcs` build).
+  A server whose first core call after a start is a schematic's (a page whose schematic hello arrives
+  first) gets there. `LoadBoard` now makes a project active only when none is open, as `SchLoad` does;
+  `server/test/import-test.ts` checks it. If the board's compat still fails after the deploy, it is
+  something else: reopen this.
+
+## A board item's protobuf state differs between two loads of the same board
+
+- **What:** every top-level item's state (`collabStateOf`) ends in a field holding a UUID that is new on
+  every load of the board (the same for all items of one load), so the same item has a different state in
+  two handles of one save (371 of 371 items of the ESP-XB2 head). The s-expression (`fp`) is the same.
+- **Repro:** load one canonical save twice (`loadBoardNamed`) and compare `collabStateOf` of any item.
+- **Why it matters:** anything that compares states across handles sees every item as changed: B1's
+  `restoreOps` sends a modify for every item the journal touched since the target, even unchanged ones, and
+  a footprint's modify replaces it (it moves to the end of KiCad's list). The import (B3a) compares `fp`.

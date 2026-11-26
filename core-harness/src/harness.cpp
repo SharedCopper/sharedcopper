@@ -183,13 +183,12 @@ int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
 
     if( !project )
     {
-        // Only the first project is made active: making another active unloads the active one
-        // (SETTINGS_MANAGER::LoadProject, "No MDI yet"), which would leave the boards already loaded
-        // with a dangling project. Later boards (a server holding several documents, a client's
-        // second board) get passive projects of their own.
-        static bool s_haveActive = false;
-        settingsManager.LoadProject( pro.GetFullPath(), !s_haveActive );
-        s_haveActive = true;
+        // Only a first project is made active: making another active unloads the active one
+        // (SETTINGS_MANAGER::LoadProject, "No MDI yet"), which would leave what was loaded with it
+        // (a board, or a schematic: SchLoad makes its project active the same way) with a dangling
+        // project, and the next call into it traps ("function signature mismatch"). Later documents
+        // (a server holding several, a page's second board) get passive projects of their own.
+        settingsManager.LoadProject( pro.GetFullPath(), !settingsManager.IsProjectOpenNotDummy() );
         project = settingsManager.GetProject( pro.GetFullPath() );
     }
 

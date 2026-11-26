@@ -146,6 +146,25 @@ let status = 0;
 try {
   const live = readTree(join(opt.fixture!, "live"), "esp-xb2-head/");
   const incoming = readTree(join(opt.fixture!, "new"));
+
+  // ---- 0. a schematic opened before the first board keeps its project (the first calls into this
+  // core): a board's project made active used to unload the schematic's ("function signature
+  // mismatch" on its next save, ISSUES.md "Production: schematic saves ... fail")
+  {
+    const files: Record<string, Uint8Array> = {};
+    for (const [p, d] of live) if (!p.endsWith(".kicad_pcb")) files[p.slice("esp-xb2-head/".length)] = d;
+    const hs = core.schLoad(files, "esp-xb2-head.kicad_sch");
+    const hb = core.loadBoardNamed(live.get("esp-xb2-head/esp-xb2-head.kicad_pcb")!, files["esp-xb2-head.kicad_pro"], "first-board");
+    let saved = "";
+    try {
+      saved = core.schCollabSave(hs);
+    } catch (e) {
+      saved = `throws: ${e}`;
+    }
+    check("a schematic opened before the first board still saves", saved.startsWith("{"), saved.slice(0, 120));
+    core.freeBoard(hb);
+    core.schFree(hs);
+  }
   let { boards, projects } = openStores();
 
   // ---- 1. the project as live, then the dry run
