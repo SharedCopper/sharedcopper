@@ -23,6 +23,7 @@ import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
 import { FootprintsPanel } from "./footprints-panel";
+import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
@@ -299,6 +300,18 @@ export async function openProject(opts: {
     },
     panelHost("sch-decoupling"),
   );
+  // eeschema's Symbol Fields Table and its BOM export
+  const fieldsTable = new FieldsPanel(
+    {
+      core: client,
+      schematic: session,
+      project: project.name,
+      api: `/api/projects/${encodeURIComponent(project.id)}`,
+      currentSheet: () => pane.current?.path,
+      onMessage: opts.status,
+    },
+    panelHost("sch-fields"),
+  );
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -310,6 +323,7 @@ export async function openProject(opts: {
     updatePcb: () => void updatePcb.toggle(),
     updateSch: () => void updateSch.toggle(),
     assignFootprints: () => void footprints.toggle(),
+    fieldsTable: () => void fieldsTable.toggle(),
     decoupling: () => void decoupling.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
@@ -331,6 +345,8 @@ export async function openProject(opts: {
     void sheetPins.refresh();
     // (someone's edit may change a symbol's footprint, reference or value: CvPcb's list follows)
     void footprints.refresh();
+    // (the Symbol Fields Table follows everyone's edits, as KiCad's dialog follows the schematic)
+    void fieldsTable.refresh();
     // (an exclusion someone changed: the markers' state follows the document's exclusion set)
     void ercPanel.refresh();
   });
@@ -544,6 +560,8 @@ export async function openProject(opts: {
     updateSch,
     /** eeschema's Assign Footprints (CvPcb). */
     footprints,
+    /** eeschema's Symbol Fields Table and BOM export. */
+    fieldsTable,
     /** The decoupling links on the schematic and their pick tool. */
     decoupling,
     /** The sheets as the core lists them now. */

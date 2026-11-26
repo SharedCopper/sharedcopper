@@ -32,6 +32,23 @@ export interface ErcJob {
   seq: number;
 }
 
+/** A schematic export on a snapshot: kicad-cli's BOM ("bom", its options) or legacy BOM XML ("bomXml"). */
+export interface SchExportJob {
+  files: Record<string, Uint8Array>;
+  root: string;
+  exportKind: "bom" | "bomXml";
+  options: Record<string, string | boolean>;
+}
+
+/** The exported file and kicad-cli's report (core-harness/src/sch_fields_table.h SchBomJob). */
+export interface SchExportResult {
+  ok: boolean;
+  exitCode: number;
+  text: string;
+  report: { severity: string; text: string }[];
+  error?: string;
+}
+
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
 export interface FillResult {
   seq: number;
@@ -86,6 +103,11 @@ export class JobRunner {
   /** eeschema's ERC on a snapshot of a schematic at a seq. */
   erc(job: ErcJob): Promise<ErcResult> {
     return this.run<ErcResult>("erc", job);
+  }
+
+  /** A schematic export (BOM, legacy BOM XML) on a snapshot of a schematic. */
+  schExport(job: SchExportJob): Promise<SchExportResult> {
+    return this.run<SchExportResult>("schExport", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */

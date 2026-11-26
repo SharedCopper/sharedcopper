@@ -47,6 +47,9 @@ export interface KiCadCore {
   schExportOlder(sch: number, target: string, dryRun: boolean, force: boolean): string;
   /** eeschema's ERC on the schematic now (core-harness/src/sch_erc.h): the report JSON. */
   schErcRun(sch: number): string;
+  /** kicad-cli's `sch export bom` (its options) and `sch export python-bom` (core-harness/src/sch_fields_table.h). */
+  schBomJob(sch: number, optionsJson: string): string;
+  schBomXml(sch: number): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

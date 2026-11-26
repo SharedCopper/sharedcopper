@@ -79,6 +79,18 @@ function erc(c: KiCadCore, job: { files: Record<string, Uint8Array>; root: strin
   }
 }
 
+/** kicad-cli's BOM exports (core-harness/src/sch_fields_table.h) on the schematic as the snapshot has it. */
+function schExport(c: KiCadCore, job: { files: Record<string, Uint8Array>; root: string; kind: string; options: Record<string, unknown> }) {
+  const h = c.schLoad(job.files, job.root);
+  try {
+    if (job.kind === "bom") return JSON.parse(c.schBomJob(h, JSON.stringify(job.options ?? {}))) as unknown;
+    if (job.kind === "bomXml") return JSON.parse(c.schBomXml(h)) as unknown;
+    throw new Error(`unknown export ${job.kind}`);
+  } finally {
+    c.schFree(h);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -100,6 +112,8 @@ type JobMessage = {
   force: boolean;
   files: Record<string, Uint8Array>;
   root: string;
+  exportKind: string;
+  options: Record<string, unknown>;
 };
 
 parentPort!.on("message", async (msg: JobMessage) => {
@@ -109,6 +123,8 @@ parentPort!.on("message", async (msg: JobMessage) => {
     if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
     if (msg.kind === "fill") return parentPort!.postMessage({ id: msg.id, ok: true, result: fill(c, msg) });
     if (msg.kind === "erc") return parentPort!.postMessage({ id: msg.id, ok: true, result: erc(c, msg) });
+    if (msg.kind === "schExport")
+      return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);

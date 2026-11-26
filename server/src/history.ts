@@ -74,6 +74,13 @@ const NOUNS: Record<string, [string, string]> = {
   SCH_RULE_AREA: ["rule area", "rule areas"],
   SchematicRuleArea: ["rule area", "rule areas"],
   ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
+  BOM_PRESETS: ["BOM preset list", "BOM preset lists"],
+};
+
+/** Project settings items (one per project, set as a whole): "changed ERC exclusions". */
+const SETTINGS_PHRASES: Record<string, string> = {
+  "ERC exclusion list": "changed ERC exclusions",
+  "BOM preset list": "changed BOM presets",
 };
 
 const nounOf = (type: string): [string, string] =>
@@ -130,7 +137,7 @@ export function summarize(ops: { kind: string; type?: string; props?: string[]; 
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0]);
     if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
-    if (nouns[0] === "ERC exclusion list") verb = "changed";
+    if (SETTINGS_PHRASES[nouns[0]]) verb = "changed";
     const key = `${verb} ${nouns[0]}`;
     const c = counts.get(key);
     if (c) c.n++;
@@ -138,7 +145,7 @@ export function summarize(ops: { kind: string; type?: string; props?: string[]; 
   });
   const parts = [...counts.values()].sort((a, b) => b.n - a.n || a.first - b.first);
   const phrase = (p: (typeof parts)[number]) =>
-    p.nouns[0] === "ERC exclusion list" ? "changed ERC exclusions" : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+    SETTINGS_PHRASES[p.nouns[0]] ?? `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
   const shown = parts.slice(0, 2).map(phrase);
   const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);
   if (rest) shown.push(`${rest} other edit${rest === 1 ? "" : "s"}`);

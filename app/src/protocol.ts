@@ -693,6 +693,116 @@ export interface CvpcbFootprintList {
   footprints?: [string, string, number, string][];
 }
 
+/** A field in a BOM preset (KiCad's BOM_FIELD JSON). */
+export interface BomField {
+  name: string;
+  label: string;
+  show: boolean;
+  group_by: boolean;
+}
+
+/** A BOM view preset (KiCad's BOM_PRESET JSON, as the .kicad_pro stores it). */
+export interface BomPreset {
+  name: string;
+  fields_ordered: BomField[];
+  sort_field: string;
+  sort_asc: boolean;
+  filter_string: string;
+  filter_scope: "reference" | "visible" | "all";
+  group_symbols: boolean;
+  exclude_dnp: boolean;
+  include_excluded_from_bom: boolean;
+  /** One of KiCad's (read-only). */
+  builtIn?: boolean;
+}
+
+/** A BOM format preset (KiCad's BOM_FMT_PRESET JSON). */
+export interface BomFormat {
+  name: string;
+  field_delimiter: string;
+  string_delimiter: string;
+  ref_delimiter: string;
+  ref_range_delimiter: string;
+  keep_tabs: boolean;
+  keep_line_breaks: boolean;
+  include_byte_order_mark?: boolean;
+  builtIn?: boolean;
+}
+
+export interface BomPresets {
+  ok: boolean;
+  error?: string;
+  /** KiCad's built-in presets first, then the project's. */
+  bom: BomPreset[];
+  formats: BomFormat[];
+  /** The view and format the project stores (KiCad's last used). */
+  view: BomPreset;
+  format: BomFormat;
+  /** The project's BOM file name (e.g. "${PROJECTNAME}.csv"). */
+  fileName: string;
+}
+
+/** A column of the Symbol Fields Table (core-harness/src/sch_fields_table.h). */
+export interface FieldsColumn {
+  name: string;
+  label: string;
+  show: boolean;
+  group: boolean;
+  readOnly: boolean;
+  kind: "reference" | "value" | "footprint" | "datasheet" | "description" | "quantity" | "itemNumber" | "attribute" | "field";
+  mandatory: boolean;
+}
+
+export interface FieldsRow {
+  /** The row's items (sheet path + symbol KIID paths): how an edit names the row. */
+  keys: string[];
+  state: "single" | "group" | "groupExpanded" | "parent" | "parentExpanded" | "child";
+  cells: string[];
+  /** Column index -> the value with text variables resolved, where it differs. */
+  resolved?: Record<string, string>;
+  /** Columns with pending edits. */
+  edited?: number[];
+  readOnly?: number[];
+}
+
+export interface FieldsTable {
+  ok: boolean;
+  error?: string;
+  index?: number;
+  columns: FieldsColumn[];
+  rows: FieldsRow[];
+  /** The view as a BOM preset. */
+  settings: BomPreset;
+  /** Edits not applied yet. */
+  edited: boolean;
+  symbols: number;
+  fieldCaseConflicts: number;
+}
+
+/** One of the Symbol Fields Table's actions (sch_fields_table.h SchFieldsTableDo). */
+export type FieldsAction =
+  | { set: { keys: string[]; field: string; value: string } }
+  | { clear: { keys: string[]; field: string } }
+  | { revert: { keys: string[] } }
+  | { expand: { keys: string[] } }
+  | { preset: BomPreset }
+  | { show: [string, boolean] }
+  | { groupBy: [string, boolean] }
+  | { label: [string, string] }
+  | { order: string[] }
+  | { sort: [string, boolean] }
+  | { groupSymbols: boolean }
+  | { filter: string }
+  | { filterScope: "reference" | "visible" | "all" }
+  | { excludeDNP: boolean }
+  | { includeExcludedFromBOM: boolean }
+  | { addField: string }
+  | { removeField: string }
+  | { renameField: [string, string] }
+  | { scope: { scope: FieldsScope; path?: string } };
+
+export type FieldsScope = "all" | "sheet" | "sheetRecursive";
+
 /** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
 export interface RoutePreview {
   /** Polylines: points as [x0, y0, x1, y1, ...] nm. */
@@ -1259,6 +1369,20 @@ export interface Requests {
   "kicadweb.cvpcb.v1.Footprints": [CvpcbFootprintRequest, CvpcbFootprintList];
   "kicadweb.cvpcb.v1.Preview": [{ lib: string; name: string; project: boolean }, { preview: FootprintPreview }];
   "kicadweb.cvpcb.v1.Assign": [{ assignments: { ref: string; fpid: string }[] }, EditResult & { changed?: boolean }];
+  /** eeschema's Symbol Fields Table (core-harness/src/sch_fields_table.h): open it (a view preset, a
+   *  scope), the table as it is now, its actions, Apply (one op group), the Export tab's text, close;
+   *  the BOM presets, saving or deleting one of the project's (one op on its presets item). */
+  "kicadweb.fields.v1.Open": [{ preset?: BomPreset | null; scope?: FieldsScope; path?: string }, FieldsTable];
+  "kicadweb.fields.v1.View": [Record<string, never>, FieldsTable];
+  "kicadweb.fields.v1.Do": [{ do: FieldsAction[] }, FieldsTable];
+  "kicadweb.fields.v1.Apply": [Record<string, never>, EditResult & { changed?: boolean }];
+  "kicadweb.fields.v1.Export": [{ format: BomFormat }, { ok: boolean; error?: string; text: string }];
+  "kicadweb.fields.v1.Close": [Record<string, never>, Record<string, never>];
+  "kicadweb.fields.v1.Presets": [Record<string, never>, BomPresets];
+  "kicadweb.fields.v1.SavePreset": [
+    { bom: BomPreset } | { format: BomFormat } | { deleteBom: string } | { deleteFormat: string },
+    EditResult,
+  ];
   /** eeschema's Sync Sheet Pins: every sheet's lists (or one sheet's), and the dialog's actions. */
   "kicadweb.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
   "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];

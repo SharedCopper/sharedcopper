@@ -36,7 +36,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { JobRunner } from "./jobs.ts";
+import type { JobRunner, SchExportResult } from "./jobs.ts";
 import { checkpointAtOrBelow, type DocStorage, type JournalEntry, type VersionName } from "./journal.ts";
 import { BoardModel, SchematicModel, type DocModel } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
@@ -536,6 +536,17 @@ export class DocSession {
     } catch (e) {
       this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
     }
+  }
+
+  /**
+   * A schematic export as a job pinned to the current seq, on a job worker (the caller downloads it):
+   * kicad-cli's `sch export bom` with its options ("bom") or `sch export python-bom` ("bomXml").
+   */
+  async schExport(kind: "bom" | "bomXml", options: Record<string, string | boolean>): Promise<SchExportResult & { seq: number }> {
+    if (!(this.model instanceof SchematicModel)) throw Object.assign(new Error("not a schematic"), { status: 400 });
+    const seq = this.seq;
+    const r = await this.jobs.schExport({ ...this.model.jobFiles(this.h), exportKind: kind, options });
+    return { ...r, seq };
   }
 
   /** eeschema's ERC as a job pinned to the current seq, on a job worker; the report goes to everyone. */

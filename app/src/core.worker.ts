@@ -47,6 +47,8 @@ import type {
   SymbolPlace,
   CvpcbFootprintList,
   CvpcbSymbols,
+  BomPresets,
+  FieldsTable,
   UpdatePcbOptions,
   UpdatePcbResult,
   UpdateSchematicOptions,
@@ -155,6 +157,14 @@ interface KiCadCore {
   cvpcbFootprints(sch: number, requestJson: string): string;
   cvpcbAssign(sch: number, requestJson: string): string;
   cvpcbLibraryDir(sch: number, libRoot: string, nickname: string): string;
+  schFieldsTableOpen(sch: number, requestJson: string): string;
+  schFieldsTableView(sch: number): string;
+  schFieldsTableDo(sch: number, actionsJson: string): string;
+  schFieldsTableApply(sch: number): string;
+  schFieldsTableExport(sch: number, formatJson: string): string;
+  schFieldsTableClose(sch: number): void;
+  schBomPresets(sch: number): string;
+  schBomPresetSave(sch: number, json: string): string;
   footprintInfo(board: number, kiidOrRef: string): string;
   footprintLibId(board: number, kiid: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
@@ -798,6 +808,33 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.cvpcb.v1.Assign"({ assignments }) {
     const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.cvpcbAssign(s, JSON.stringify({ assignments })));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "kicadweb.fields.v1.Open"(req) {
+    return JSON.parse(need().schFieldsTableOpen(needSch(), JSON.stringify(req))) as FieldsTable;
+  },
+  "kicadweb.fields.v1.View"() {
+    return JSON.parse(need().schFieldsTableView(needSch())) as FieldsTable;
+  },
+  "kicadweb.fields.v1.Do"(req) {
+    return JSON.parse(need().schFieldsTableDo(needSch(), JSON.stringify(req))) as FieldsTable;
+  },
+  "kicadweb.fields.v1.Apply"() {
+    const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.schFieldsTableApply(s));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "kicadweb.fields.v1.Export"({ format }) {
+    return JSON.parse(need().schFieldsTableExport(needSch(), JSON.stringify(format))) as { ok: boolean; error?: string; text: string };
+  },
+  "kicadweb.fields.v1.Close"() {
+    need().schFieldsTableClose(needSch());
+    return {};
+  },
+  "kicadweb.fields.v1.Presets"() {
+    return JSON.parse(need().schBomPresets(needSch())) as BomPresets;
+  },
+  "kicadweb.fields.v1.SavePreset"(req) {
+    const r = JSON.parse(need().schBomPresetSave(needSch(), JSON.stringify(req))) as EditResult;
     return { ...r, ops: r.ops ?? [] };
   },
   "kicadweb.schsheet.v1.Pins"({ path }) {

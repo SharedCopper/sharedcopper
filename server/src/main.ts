@@ -495,6 +495,9 @@ async function readProjectUpload(req: IncomingMessage) {
   return { files, title: text("title"), uploadedBy: text("by") };
 }
 
+/** kicad-cli's `sch export bom` options that are switches (the rest are text). */
+const BOM_FLAGS = new Set(["sort-asc", "exclude-dnp", "keep-tabs", "keep-line-breaks", "include-byte-order-mark"]);
+
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
@@ -568,6 +571,23 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (!sch.ok) return json(res, sch.status, sch.body);
     if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
     return attachment(res, `${meta.name}.zip`, projects.zip(id, board, sch.files), headers);
+  }
+
+  if (what === "export") {
+    // kicad-cli's schematic exports as jobs on the schematic at the current seq: export/bom (`sch export
+    // bom`, its options as query parameters) and export/bom-xml (`sch export python-bom`)
+    const kind = parts[4] === "bom" && parts.length === 5 ? "bom" : parts[4] === "bom-xml" && parts.length === 5 ? "bomXml" : null;
+    if (!kind) return json(res, 404, { error: "unknown export (bom, bom-xml)" });
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const options: Record<string, string | boolean> = {};
+    if (kind === "bom")
+      for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? v === "" || v === "1" || v === "true" : v;
+    const r = await projects.schSession(id)!.schExport(kind, options);
+    if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });
+    return attachment(res, kind === "bom" ? `${meta.name}.csv` : `${meta.name}-bom.xml`, new TextEncoder().encode(r.text), {
+      "Content-Type": kind === "bom" ? "text/csv; charset=utf-8" : "application/xml; charset=utf-8",
+      "X-SharedCopper-Seq": String(r.seq),
+    });
   }
   return json(res, 404, { error: "unknown endpoint" });
 }

@@ -108,6 +108,8 @@ const EDIT_ICONS: Record<string, string> = {
   updateSch: `<rect x="1.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M3.5 8h3M3.5 11h3"/><path d="M14.5 4.5h-5M11 3 9.5 4.5 11 6"/>`,
   // eeschema's icon_cvpcb: a footprint (body and pads)
   assignFootprints: `<rect x="4.5" y="3.5" width="7" height="9" rx="0.5"/><path d="M2 5.5h2.5M2 8h2.5M2 10.5h2.5M11.5 5.5H14M11.5 8H14M11.5 10.5H14"/>`,
+  // eeschema's spreadsheet icon (Symbol Fields Table): a grid with a header row
+  fieldsTable: `<rect x="1.5" y="2.5" width="13" height="11" rx="0.5"/><path d="M1.5 5.5h13M1.5 8.5h13M1.5 11h13M5.5 2.5v11M10 2.5v11"/>`,
   // A capacitor, and a dashed link from it to an IC's pin
   decoupling: `<path d="M1.5 4.5h2M3.5 2v5M5 2v5M5 4.5h1"/><path d="M6.5 6.5 9.5 9.5" stroke-dasharray="1.6 1.4"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/>`,
 };
@@ -123,6 +125,7 @@ export interface EditActions {
   updatePcb(): void;
   updateSch(): void;
   assignFootprints(): void;
+  fieldsTable(): void;
   decoupling(): void;
 }
 
@@ -150,6 +153,7 @@ export class EditBar {
       ["updatePcb", "Update PCB from Schematic", "F8"],
       ["updateSch", "Update Schematic from PCB", ""],
       ["assignFootprints", "Assign Footprints", ""],
+      ["fieldsTable", "Symbol Fields Table", ""],
       ["decoupling", "Decoupling Links", ""],
     ];
     for (const [id, label, key] of items) {

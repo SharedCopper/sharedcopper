@@ -2734,3 +2734,198 @@ dialog::backdrop {
 .cv-actions {
   flex-wrap: wrap;
 }
+
+/* ---- Symbol Fields Table (app/src/schematic/fields-panel.ts) */
+.ft-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ft-chips .chip-user {
+  font-style: italic;
+}
+
+.ft-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ft-note,
+.ft-count {
+  color: var(--muted);
+  margin-right: auto;
+}
+
+.ft-filter {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ft-fields {
+  display: grid;
+  gap: 2px;
+  max-height: 14em;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+  background: var(--panel);
+}
+
+.ft-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ft-field-name {
+  flex: 1 1 8em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.ft-label {
+  flex: 1 1 7em;
+  min-width: 0;
+}
+
+.ft-scroll {
+  max-height: 24em;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.ft-grid {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 12px;
+}
+
+.ft-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-elev);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.ft-sort {
+  font-weight: 600;
+  border: 0;
+  background: none;
+  padding: 3px 6px;
+}
+
+.ft-grid th[aria-sort="ascending"] .ft-sort::after {
+  content: " ▲";
+}
+
+.ft-grid th[aria-sort="descending"] .ft-sort::after {
+  content: " ▼";
+}
+
+.ft-grid td {
+  padding: 2px 6px;
+  white-space: nowrap;
+  max-width: 18em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ft-grid td:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ft-grid td[aria-readonly="true"] {
+  color: var(--muted);
+}
+
+.ft-grid td.ft-edited {
+  background: var(--accent-soft);
+}
+
+.ft-group,
+.ft-groupExpanded,
+.ft-parent,
+.ft-parentExpanded {
+  font-weight: 600;
+}
+
+.ft-child td:first-child {
+  padding-left: 18px;
+}
+
+.ft-expander {
+  border: 0;
+  background: none;
+  padding: 0 4px 0 0;
+  min-width: 0;
+}
+
+.ft-editor {
+  width: 100%;
+  min-width: 8em;
+  box-sizing: border-box;
+}
+
+.ft-check {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.ft-check[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ft-check[aria-checked="mixed"] {
+  background: linear-gradient(var(--accent), var(--accent)) center / 6px 2px no-repeat;
+}
+
+.ft-delims {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9em, 1fr));
+  gap: 4px 8px;
+}
+
+.ft-delim {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ft-delim input {
+  min-width: 0;
+}
+
+.ft-preview {
+  margin: 0;
+  max-height: 16em;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 11px;
+  white-space: pre;
+}
+
+.ft-confirm .dlg-actions {
+  margin-top: 4px;
+}
