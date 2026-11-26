@@ -12,6 +12,7 @@
 #include "project_sync.h"
 #include "sch_collab.h"
 #include "sch_edit_script.h"
+#include "sch_fields_table.h"
 #include "sch_properties.h"
 #include "sch_viewer.h"
 
@@ -566,6 +567,100 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
 
             if( stepOk && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "fieldsTable" )
+        {
+            // The Symbol Fields Table: opened (or as it is), its actions; a "row" in an action names
+            // the n-th row of the table as it is before the actions (its items' keys); with "apply",
+            // the edits applied (one op group). Nothing changes otherwise.
+            json r = step.contains( "open" ) ? json::parse( SchFieldsTableOpen( aSchs[me], step["open"].dump() ) )
+                                             : json::parse( SchFieldsTableView( aSchs[me] ) );
+
+            if( r.value( "ok", false ) && step.contains( "actions" ) )
+            {
+                json actions = step["actions"];
+
+                for( json& a : actions )
+                {
+                    for( auto& [key, arg] : a.items() )
+                    {
+                        if( arg.is_object() && arg.contains( "row" ) )
+                        {
+                            size_t row = arg["row"].get<size_t>();
+                            arg["keys"] = row < r["rows"].size() ? r["rows"][row]["keys"] : json::array();
+                            arg.erase( "row" );
+                        }
+                    }
+                }
+
+                r = json::parse( SchFieldsTableDo( aSchs[me], json{ { "do", actions } }.dump() ) );
+                out["actions"] = actions;
+            }
+
+            if( r.value( "ok", false ) && step.value( "apply", false ) )
+            {
+                json a = json::parse( SchFieldsTableApply( aSchs[me] ) );
+                out["apply"] = a;
+
+                if( !a.value( "ok", false ) )
+                    r = a;
+                else if( !a["ops"].empty() )
+                    made.push_back( { true, a["ops"] } );
+
+                if( a.value( "ok", false ) )
+                    r = json::parse( SchFieldsTableView( aSchs[me] ) );
+            }
+
+            if( r.value( "ok", false ) && step.contains( "export" ) )
+                out["export"] = json::parse( SchFieldsTableExport( aSchs[me], step["export"].dump() ) );
+
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) || step.value( "expectFail", false );
+            stepOk = out["ok"];
+        }
+        else if( what == "bom" || what == "bomXml" )
+        {
+            // kicad-cli's BOM exports on every copy: they must agree
+            json texts[3];
+
+            for( int i = 0; i < 3; i++ )
+            {
+                texts[i] = json::parse( what == "bom" ? SchBomJob( aSchs[i], step.value( "options", json::object() ).dump() )
+                                                     : SchBomXml( aSchs[i] ) );
+
+                // The XML's header names the copy's file and the time: left out
+                if( what == "bomXml" && texts[i].contains( "text" ) )
+                {
+                    std::string t = texts[i]["text"];
+
+                    for( const char* tag : { "date", "source" } )
+                    {
+                        std::string open = std::string( "<" ) + tag + ">", close = std::string( "</" ) + tag + ">";
+                        size_t      a = t.find( open ), b = t.find( close );
+
+                        if( a != std::string::npos && b != std::string::npos && b > a )
+                            t.erase( a + open.size(), b - a - open.size() );
+                    }
+
+                    texts[i]["text"] = t;
+                }
+            }
+
+            out["result"] = texts[me];
+            out["bomSame"] = texts[0]["text"] == texts[1]["text"] && texts[1]["text"] == texts[2]["text"];
+            out["ok"] = texts[me].value( "ok", false ) && out["bomSame"].get<bool>();
+            stepOk = out["ok"];
+        }
+        else if( what == "bomPreset" )
+        {
+            json r = json::parse( SchBomPresetSave( aSchs[me], step.value( "preset", json::object() ).dump() ) );
+            out["result"] = r;
+            out["presets"] = json::parse( SchBomPresets( aSchs[me] ) );
+            out["ok"] = r.value( "ok", false ) || step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { true, r["ops"] } );
         }
         else if( what == "undo" )
         {

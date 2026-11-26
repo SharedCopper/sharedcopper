@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 16:23:51 -0800
+Subject: [PATCH] symbol_fields_data_model: find a symbol's and a sheet's
+ references without the dialog
+
+DIALOG_SYMBOL_FIELDS_TABLE keeps its data model in step with the schematic
+(its listener's OnSchItemsAdded/Removed/Changed) through two helpers that
+pick the references an edited symbol or sheet stands for.  They move
+unchanged to GetSymbolFieldsTableSymbolRefs() and
+GetSymbolFieldsTableSheetRefs() next to the model (the sheet one takes the
+hierarchy instead of reading it from the frame); the dialog's members call
+them.  No behaviour change.
+
+Lets a Symbol Fields Table without the dialog (the KiCadWeb core, whose
+schematic is edited by collaborators while the table is open) follow the
+schematic the same way.
+
+Assisted-by: Claude Code
+---
+ .../dialogs/dialog_symbol_fields_table.cpp    | 47 +---------------
+ eeschema/symbol_fields_data_model.cpp         | 56 +++++++++++++++++++
+ eeschema/symbol_fields_data_model.h           | 13 +++++
+ 3 files changed, 71 insertions(+), 45 deletions(-)
+
+diff --git a/eeschema/dialogs/dialog_symbol_fields_table.cpp b/eeschema/dialogs/dialog_symbol_fields_table.cpp
+index 12b3cbf431c1d20708a2ffc7994a9f53866ff0bb..4a6a519c15c31ceee322f9f77a1f02bae25a84aa 100644
+--- a/eeschema/dialogs/dialog_symbol_fields_table.cpp
++++ b/eeschema/dialogs/dialog_symbol_fields_table.cpp
+@@ -1045,56 +1045,13 @@ void DIALOG_SYMBOL_FIELDS_TABLE::rebuildRowsPreservingSelection( const std::set<
+ SCH_REFERENCE_LIST DIALOG_SYMBOL_FIELDS_TABLE::getSymbolReferences( SCH_SYMBOL* aSymbol,
+                                                                     SCH_REFERENCE_LIST& aCachedRefs )
+ {
+-    SCH_REFERENCE_LIST symbolRefs;
+-
+-    for( size_t i = 0; i < aCachedRefs.GetCount(); i++ )
+-    {
+-        SCH_REFERENCE& ref = aCachedRefs[i];
+-
+-        if( ref.GetSymbol() == aSymbol )
+-        {
+-            ref.Split(); // Figures out if we are annotated or not
+-            symbolRefs.AddItem( ref );
+-        }
+-    }
+-
+-    return symbolRefs;
++    return GetSymbolFieldsTableSymbolRefs( aSymbol, aCachedRefs );
+ }
+ 
+ 
+ SCH_REFERENCE_LIST DIALOG_SYMBOL_FIELDS_TABLE::getSheetSymbolReferences( SCH_SHEET& aSheet )
+ {
+-    SCH_SHEET_LIST     allSheets = m_parent->Schematic().Hierarchy();
+-    SCH_REFERENCE_LIST sheetRefs;
+-
+-    // We need to operate on all instances of the sheet
+-    for( const SCH_SHEET_INSTANCE& instance : aSheet.GetInstances() )
+-    {
+-        // For every sheet instance we need to get the current schematic sheet
+-        // instance that matches that particular sheet path from the root
+-        for( SCH_SHEET_PATH& basePath : allSheets )
+-        {
+-            if( basePath.Path() == instance.m_Path )
+-            {
+-                SCH_SHEET_PATH sheetPath = basePath;
+-                sheetPath.push_back( &aSheet );
+-
+-                // Create a list of all sheets in this path, starting with the path
+-                // of the sheet that we just deleted, then all of its subsheets
+-                SCH_SHEET_LIST subSheets;
+-                subSheets.push_back( sheetPath );
+-                allSheets.GetSheetsWithinPath( subSheets, sheetPath );
+-
+-                subSheets.GetSymbolsWithinPath( sheetRefs, sheetPath, SYMBOL_FILTER_NON_POWER, false );
+-                break;
+-            }
+-        }
+-    }
+-
+-    for( SCH_REFERENCE& ref : sheetRefs )
+-        ref.Split();
+-
+-    return sheetRefs;
++    return GetSymbolFieldsTableSheetRefs( m_parent->Schematic().Hierarchy(), aSheet );
+ }
+ 
+ 
+diff --git a/eeschema/symbol_fields_data_model.cpp b/eeschema/symbol_fields_data_model.cpp
+index 6be59e93fde4c5b254c33ee38717e73b411ce489..11cf4d86fc0132ffcb3f432dc2642a5b8f385be8 100644
+--- a/eeschema/symbol_fields_data_model.cpp
++++ b/eeschema/symbol_fields_data_model.cpp
+@@ -29,6 +29,7 @@
+ #include <sch_commit.h>
+ #include <sch_screen.h>
+ #include <template_fieldnames.h>
++#include <sch_sheet.h>
+ #include <sch_sheet_path.h>
+ #include "string_utils.h"
+ 
+@@ -1035,3 +1036,58 @@ std::vector<FIELD_CASE_CONFLICT> DetectFieldCaseConflicts( const SCH_REFERENCE_L
+ 
+     return conflicts;
+ }
++
++
++SCH_REFERENCE_LIST GetSymbolFieldsTableSymbolRefs( SCH_SYMBOL* aSymbol, SCH_REFERENCE_LIST& aCachedRefs )
++{
++    SCH_REFERENCE_LIST symbolRefs;
++
++    for( size_t i = 0; i < aCachedRefs.GetCount(); i++ )
++    {
++        SCH_REFERENCE& ref = aCachedRefs[i];
++
++        if( ref.GetSymbol() == aSymbol )
++        {
++            ref.Split(); // Figures out if we are annotated or not
++            symbolRefs.AddItem( ref );
++        }
++    }
++
++    return symbolRefs;
++}
++
++
++SCH_REFERENCE_LIST GetSymbolFieldsTableSheetRefs( const SCH_SHEET_LIST& aHierarchy, SCH_SHEET& aSheet )
++{
++    SCH_SHEET_LIST     allSheets = aHierarchy;
++    SCH_REFERENCE_LIST sheetRefs;
++
++    // We need to operate on all instances of the sheet
++    for( const SCH_SHEET_INSTANCE& instance : aSheet.GetInstances() )
++    {
++        // For every sheet instance we need to get the current schematic sheet
++        // instance that matches that particular sheet path from the root
++        for( SCH_SHEET_PATH& basePath : allSheets )
++        {
++            if( basePath.Path() == instance.m_Path )
++            {
++                SCH_SHEET_PATH sheetPath = basePath;
++                sheetPath.push_back( &aSheet );
++
++                // Create a list of all sheets in this path, starting with the path
++                // of the sheet that we just deleted, then all of its subsheets
++                SCH_SHEET_LIST subSheets;
++                subSheets.push_back( sheetPath );
++                allSheets.GetSheetsWithinPath( subSheets, sheetPath );
++
++                subSheets.GetSymbolsWithinPath( sheetRefs, sheetPath, SYMBOL_FILTER_NON_POWER, false );
++                break;
++            }
++        }
++    }
++
++    for( SCH_REFERENCE& ref : sheetRefs )
++        ref.Split();
++
++    return sheetRefs;
++}
+diff --git a/eeschema/symbol_fields_data_model.h b/eeschema/symbol_fields_data_model.h
+index 44973a5b4162516b03fe6232a459a3e479ef5157..ec44d297d4ae43f3d88077cc27b2a502b8335bef 100644
+--- a/eeschema/symbol_fields_data_model.h
++++ b/eeschema/symbol_fields_data_model.h
+@@ -40,6 +40,19 @@ std::vector<FIELD_CASE_CONFLICT> DetectFieldCaseConflicts( const SCH_REFERENCE_L
+ 
+ using SYMBOL_FIELDS_TABLE_DATA_MODEL_ROW = DATA_MODEL_ROW<SCH_REFERENCE>;
+ 
++/**
++ * The references of @a aSymbol in @a aCachedRefs (the hierarchy's non-power symbols), split so that
++ * they know whether they are annotated: what the Symbol Fields Table updates when the symbol changes.
++ */
++SCH_REFERENCE_LIST GetSymbolFieldsTableSymbolRefs( SCH_SYMBOL* aSymbol, SCH_REFERENCE_LIST& aCachedRefs );
++
++/**
++ * The non-power symbols under every instance of @a aSheet in @a aHierarchy (its own and its sub-sheets',
++ * split): what the Symbol Fields Table adds, updates or removes when the sheet does.
++ */
++SCH_REFERENCE_LIST GetSymbolFieldsTableSheetRefs( const SCH_SHEET_LIST& aHierarchy, SCH_SHEET& aSheet );
++
++
+ class SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL : public FIELDS_TABLE_DATA_MODEL<SCH_REFERENCE>
+ {
+ public:

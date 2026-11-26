@@ -1,0 +1,33 @@
+{
+  "steps": [
+    { "do": "bom", "by": "a", "oracle": "original" },
+    { "do": "bom", "by": "a", "oracle": "original", "options": { "preset": "Grouped By Value", "format-preset": "CSV" } },
+    { "do": "bom", "by": "b", "oracle": "original", "options": { "preset": "Grouped By Value and Footprint", "format-preset": "TSV" } },
+    { "do": "bom", "by": "b", "oracle": "original", "options": { "preset": "Attributes", "format-preset": "Semicolons" } },
+    { "do": "bom", "by": "a", "oracle": "original", "options": { "fields": "Reference,Value,Footprint,${QUANTITY},Datasheet", "group-by": "Value,Footprint", "sort-field": "Value", "ref-range-delimiter": "" } },
+    { "do": "bomXml", "by": "a", "oracle": "original" },
+    { "do": "fieldsTable", "by": "a", "open": {}, "export": { "name": "CSV", "field_delimiter": ",", "string_delimiter": "\"", "ref_delimiter": ",", "ref_range_delimiter": "-", "keep_tabs": false, "keep_line_breaks": false, "include_byte_order_mark": false } },
+    { "do": "fieldsTable", "by": "a", "actions": [ { "set": { "row": 3, "field": "Footprint", "value": "Resistor_SMD:R_0603_1608Metric" } } ] },
+    { "do": "fieldsTable", "by": "b", "open": { "scope": "all", "preset": "Default Editing" }, "apply": true, "actions": [
+      { "set": { "row": 0, "field": "Value", "value": "SC-TEST" } },
+      { "addField": "MPN" },
+      { "set": { "row": 1, "field": "MPN", "value": "ABC-123" } },
+      { "set": { "row": 2, "field": "${DNP}", "value": "1" } },
+      { "set": { "row": 2, "field": "${EXCLUDE_FROM_BOM}", "value": "1" } }
+    ] },
+    { "do": "fieldsTable", "by": "a" },
+    { "do": "bom", "by": "a", "options": { "preset": "Default Editing", "format-preset": "CSV" } },
+    { "do": "undo", "by": "b" },
+    { "do": "fieldsTable", "by": "a", "actions": [ { "groupSymbols": false }, { "sort": [ "Value", false ] }, { "filter": "R" }, { "scope": { "scope": "sheetRecursive" } } ] },
+    { "do": "fieldsTable", "by": "a", "apply": true, "actions": [ { "scope": { "scope": "all" } }, { "filter": "" }, { "renameField": [ "Datasheet", "X" ] }, { "groupBy": [ "${QUANTITY}", true ] } ], "expectFail": true },
+    { "do": "fieldsTable", "by": "a", "apply": true, "actions": [ { "groupSymbols": true }, { "expand": { "row": 0 } } ] },
+    { "do": "bomPreset", "by": "a", "preset": { "bom": { "name": "Shared View", "fields_ordered": [ { "name": "Reference", "label": "Refs", "show": true, "group_by": false }, { "name": "Value", "label": "Value", "show": true, "group_by": true }, { "name": "${QUANTITY}", "label": "Qty", "show": true, "group_by": false } ], "sort_field": "Reference", "sort_asc": true, "filter_string": "", "filter_scope": "reference", "group_symbols": true, "exclude_dnp": false, "include_excluded_from_bom": false } } },
+    { "do": "bomPreset", "by": "b", "preset": { "format": { "name": "Pipes", "field_delimiter": "|", "string_delimiter": "", "ref_delimiter": " ", "ref_range_delimiter": "", "keep_tabs": false, "keep_line_breaks": false, "include_byte_order_mark": false } } },
+    { "do": "bom", "by": "b", "options": { "preset": "Shared View", "format-preset": "Pipes" } },
+    { "do": "bomPreset", "by": "b", "preset": { "bom": { "name": "Default Editing", "fields_ordered": [], "sort_field": "", "sort_asc": true, "filter_string": "", "group_symbols": true, "exclude_dnp": false } }, "expectFail": true },
+    { "do": "undo", "by": "a" },
+    { "do": "bom", "by": "a", "oracle": "final" },
+    { "do": "bom", "by": "a", "oracle": "final", "options": { "preset": "Grouped By Value", "format-preset": "CSV" } },
+    { "do": "bomXml", "by": "b", "oracle": "final" }
+  ]
+}

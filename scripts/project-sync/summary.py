@@ -64,6 +64,20 @@ for name in names:
                     f"{x['capRef']}->{x.get('partRef') or '?'}:{x.get('pin') or '-'}[{x['source'][0]}/{x['how']}{'/!' if x.get('problem') else ''}]" for x in links)[:400]
             elif s.get("do") in ("decouplingSet", "boardFields"):
                 extra = f" {s.get('ref')}={s.get('claim', '')!r}"
+            elif s.get("do") == "fieldsTable":
+                shown = sum(1 for c in res.get("columns", []) if c.get("show"))
+                extra = f" rows={len(res.get('rows', []))} symbols={res.get('symbols')} shown={shown}/{len(res.get('columns', []))} edited={res.get('edited')}"
+                if res.get("error"):
+                    extra += f" refused={res.get('error')!r}"
+                if s.get("export"):
+                    extra += f" export={s['export'].get('text', '').count(chr(10))} lines"
+            elif s.get("do") in ("bom", "bomXml"):
+                extra = f" exit={res.get('exitCode')} lines={str(res.get('text', '')).count(chr(10))} same={s.get('bomSame')}"
+            elif s.get("do") == "bomPreset":
+                p = s.get("presets", {})
+                extra = f" user={[x['name'] for x in p.get('bom', []) if not x.get('builtIn')]} formats={[x['name'] for x in p.get('formats', []) if not x.get('builtIn')]}"
+                if res.get("error"):
+                    extra += f" refused={res.get('error')!r}"
             if side == "native":
                 print(f"    {i:2} {s.get('by')} {s.get('do'):<10} dry={res.get('dryRun', '')!s:<5} ops={ops:<4} report={sev}{extra}{flag}")
             elif flag:

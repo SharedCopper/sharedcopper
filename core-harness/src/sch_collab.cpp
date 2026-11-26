@@ -21,6 +21,8 @@
 
 #include "sch_collab.h"
 #include "sch_erc.h"
+#include "sch_fields_table.h"
+#include "sch_project_items.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -49,6 +51,7 @@
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
 #include <schematic.h>
+#include <schematic_settings.h>
 #include <tool/tool_manager.h>
 
 #include <google/protobuf/any.pb.h>
@@ -1088,9 +1091,10 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         json                      files;
     };
 
-    std::vector<PREPARED>      prepared;
-    std::set<std::string>      seenAdds;
-    std::optional<std::string> exclusions;   ///< the ERC exclusion set's new state (sch_erc.h)
+    std::vector<PREPARED> prepared;
+    std::set<std::string> seenAdds;
+    /// Project items' new states (sch_project_items.h: the ERC exclusions, the BOM presets), in op order
+    std::vector<std::pair<const SCH_PROJECT_ITEM*, std::string>> projectStates;
 
     for( size_t i = 0; i < ops.size(); ++i )
     {
@@ -1103,19 +1107,19 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
         if( kiid.empty() )
             return errorJson( "op without kiid", i );
 
-        // The project's ERC exclusions: one item, always there, set as a whole
-        if( kiid == ERC_EXCLUSIONS_KIID )
+        // A piece of the project file: one item, always there, set as a whole
+        if( const SCH_PROJECT_ITEM* item = SchProjectItem( kiid ) )
         {
             if( p.kind != "modify" && p.kind != "props" )
-                return errorJson( "erc-exclusions can only be modified", i );
+                return errorJson( kiid + " can only be modified", i );
 
             std::string state = op.value( "state", "" );
             json        parsed = json::parse( b64decode( state ), nullptr, false );
 
-            if( !parsed.is_array() )
-                return errorJson( "erc-exclusions: the state is not KiCad's exclusion list", i );
+            if( !parsed.is_structured() )
+                return errorJson( kiid + ": the state is not KiCad's settings JSON", i );
 
-            exclusions = state;
+            projectStates.emplace_back( item, state );
             continue;
         }
 
@@ -1219,18 +1223,21 @@ std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, boo
 
     json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
 
-    if( exclusions )
+    for( const auto& [item, state] : projectStates )
     {
         std::string err;
-        std::string before = SchErcExclusionsState( *sch );
-        SchErcSetExclusionsState( *sch, *exclusions, &err );
+        std::string before = item->state( *sch );
+
+        if( !item->setState( *sch, state, &err ) )
+            return errorJson( err );
+
         SchViewerAfterEdit( aSch, {} );
         captured.push_back( { { "kind", "modify" },
-                              { "kiid", ERC_EXCLUSIONS_KIID },
-                              { "type", "ERC_EXCLUSIONS" },
+                              { "kiid", item->kiid },
+                              { "type", item->type },
                               { "parent", SchProjectFileRel( *sch ) },
                               { "before", before },
-                              { "after", SchErcExclusionsState( *sch ) } } );
+                              { "after", item->state( *sch ) } } );
     }
 
     return opsJson( aCapture ? captured : json::array() );
@@ -1244,12 +1251,12 @@ std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
     if( !sch )
         return "null";
 
-    if( aKiid == ERC_EXCLUSIONS_KIID )
+    if( const SCH_PROJECT_ITEM* item = SchProjectItem( aKiid ) )
     {
         return json{ { "kiid", aKiid },
-                     { "type", "ERC_EXCLUSIONS" },
+                     { "type", item->type },
                      { "parent", SchProjectFileRel( *sch ) },
-                     { "state", SchErcExclusionsState( *sch ) } }
+                     { "state", item->state( *sch ) } }
                 .dump();
     }
 
@@ -1316,6 +1323,8 @@ json saveAll( SCHEMATIC& aSch )
     // (sch_erc.h). The ERC settings are nested in the project file: they write themselves into it
     // first, as saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
+    // (and the schematic settings hold the project's BOM presets, sch_fields_table.h)
+    aSch.Settings().SaveToFile();
     out[KICADWEB::SchProjectFileRel( aSch )] = aSch.Project().GetProjectFile().FormatAsString();
     return out;
 }
@@ -1880,4 +1889,26 @@ bool KICADWEB::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aPar
 
     attachScreen( *sch, aSheet, aParentScreen, files );
     return aSheet->GetScreen() != nullptr;
+}
+
+
+const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
+{
+    static const std::vector<SCH_PROJECT_ITEM> items = {
+        { ERC_EXCLUSIONS_KIID, "ERC_EXCLUSIONS", &SchErcExclusionsState, &SchErcSetExclusionsState },
+        { BOM_PRESETS_KIID, "BOM_PRESETS", &SchBomPresetsState, &SchBomSetPresetsState },
+    };
+    return items;
+}
+
+
+const KICADWEB::SCH_PROJECT_ITEM* KICADWEB::SchProjectItem( const std::string& aKiid )
+{
+    for( const SCH_PROJECT_ITEM& item : SchProjectItems() )
+    {
+        if( aKiid == item.kiid )
+            return &item;
+    }
+
+    return nullptr;
 }

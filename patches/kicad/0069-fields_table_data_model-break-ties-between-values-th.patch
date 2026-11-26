@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 16:50:25 -0800
+Subject: [PATCH] fields_table_data_model: break ties between values that
+ compare equal
+
+The fields table sorts its rows with std::sort and cmpRows(), which falls
+back to the item identifier only when the two values are the same text.
+Values written differently that ValueStringCompare() finds equal ("4.7K",
+"4K7" and "4,7K"; "22uF" in rows that differ in another column) compared
+neither less nor greater, without that tie-break, so such rows came out
+in an order that depends on the standard library's sort: a BOM sorted by
+value listed them differently in a libc++ build (the KiCadWeb wasm core)
+and a libstdc++ one.  Break those ties by the item identifier too.
+
+Assisted-by: Claude Code
+---
+ include/fields_table_data_model.h | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/include/fields_table_data_model.h b/include/fields_table_data_model.h
+index 5ff244b34e441b8449fb8f3ae85437adb1374658..f9c285268cb2127517c5848606c0a1d276028f9b 100644
+--- a/include/fields_table_data_model.h
++++ b/include/fields_table_data_model.h
+@@ -952,7 +952,12 @@ protected:
+                                .Trim( true )
+                                .Trim( false );
+ 
+-        if( lhs == rhs || this->ColIsItemIdentifier( aSortCol ) )
++        // Values written differently that compare equal ("4.7K", "4K7", "4,7K") are ties too: they are
++        // broken by the item identifier, or their rows come out in an order that depends on the
++        // standard library's sort
++        int cmp = lhs == rhs ? 0 : ValueStringCompare( lhs, rhs );
++
++        if( cmp == 0 || this->ColIsItemIdentifier( aSortCol ) )
+         {
+             if( aAscending )
+                 return cmpRowItems( lhRow.m_items[0], rhRow.m_items[0] );
+@@ -961,7 +966,7 @@ protected:
+         }
+         else
+         {
+-            return local_cmp( ValueStringCompare( lhs, rhs ), 0 );
++            return local_cmp( cmp, 0 );
+         }
+     }
+ 

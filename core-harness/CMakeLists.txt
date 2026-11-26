@@ -69,6 +69,7 @@ add_library( core_harness_sch STATIC
     src/sch_drawing.cpp
     src/sch_edit_script.cpp
     src/sch_erc.cpp
+    src/sch_fields_table.cpp
     src/sch_hierarchy.cpp
     src/sch_netlist.cpp
     src/sch_properties.cpp

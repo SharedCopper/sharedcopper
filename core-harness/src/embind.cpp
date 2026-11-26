@@ -115,6 +115,12 @@
  *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
  *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname)
  *
+ * Symbol Fields Table and BOM (sch_fields_table.h; the dialog's model, kicad-cli's BOM jobs):
+ *   schFieldsTableOpen(sch, requestJson), schFieldsTableView(sch), schFieldsTableDo(sch, actionsJson)
+ *   -> the table, schFieldsTableApply(sch) -> ops, schFieldsTableExport(sch, formatJson),
+ *   schFieldsTableClose(sch), schBomJob(sch, optionsJson), schBomXml(sch), schBomPresets(sch),
+ *   schBomPresetSave(sch, json) -> ops on the presets item
+ *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  *
@@ -143,6 +149,7 @@
 #include "placement.h"
 #include "collab.h"
 #include "cvpcb.h"
+#include "sch_fields_table.h"
 #include "decoupling.h"
 #include "footprints.h"
 #include "project_sync.h"
@@ -785,6 +792,17 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "cvpcbFootprints", &KICADWEB::CvpcbFootprints );
     emscripten::function( "cvpcbAssign", &KICADWEB::CvpcbAssign );
     emscripten::function( "cvpcbLibraryDir", &KICADWEB::CvpcbLibraryDir );
+    // Symbol Fields Table and BOM (sch_fields_table.h)
+    emscripten::function( "schFieldsTableOpen", &KICADWEB::SchFieldsTableOpen );
+    emscripten::function( "schFieldsTableView", &KICADWEB::SchFieldsTableView );
+    emscripten::function( "schFieldsTableDo", &KICADWEB::SchFieldsTableDo );
+    emscripten::function( "schFieldsTableApply", &KICADWEB::SchFieldsTableApply );
+    emscripten::function( "schFieldsTableExport", &KICADWEB::SchFieldsTableExport );
+    emscripten::function( "schFieldsTableClose", &KICADWEB::SchFieldsTableClose );
+    emscripten::function( "schBomJob", &KICADWEB::SchBomJob );
+    emscripten::function( "schBomXml", &KICADWEB::SchBomXml );
+    emscripten::function( "schBomPresets", &KICADWEB::SchBomPresets );
+    emscripten::function( "schBomPresetSave", &KICADWEB::SchBomPresetSave );
     emscripten::function( "footprintInfo", &KICADWEB::FootprintInfo );
     emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
 

@@ -22,6 +22,13 @@
  *   {"do": "decouplingSet", "by", "candidate": n, "pin"?: bool | "bad", "clear"?}   for the n-th of the
  *                                                         board's DecouplingCandidates and its first part
  *   {"do": "boardFields", "by", "ref" | "candidate", "fields"?}   footprint fields (EditSetFields)
+ *   {"do": "fieldsTable", "by", "open"?, "actions"?, "apply"?, "export"?}   sch_fields_table.h: the Symbol
+ *                                                         Fields Table opened (request) or as it is, its
+ *                                                         actions ({"row": n} names a row), Apply (one
+ *                                                         op group), the Export tab's text (a format)
+ *   {"do": "bom", "by", "options"?}                       SchBomJob (kicad-cli's options) on every copy
+ *   {"do": "bomXml", "by"}                                SchBomXml on every copy (they must agree)
+ *   {"do": "bomPreset", "by", "preset"}                   SchBomPresetSave (one op on the presets item)
  *   {"do": "undo", "by"}                                  the client's last group(s) inverted
  * ]}
  * Output: per step the report, the ops, the server's canonical ops, the copies' fingerprints and

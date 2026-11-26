@@ -1,0 +1,1046 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 25 Nov 2026 16:23:20 -0800
+Subject: [PATCH] eeschema: move the BOM export jobs out of the jobs handler
+
+EESCHEMA_JOBS_HANDLER::JobExportBom() (kicad-cli `sch export bom`,
+Generate Bill of Materials jobs) and JobExportPythonBom() (kicad-cli `sch
+export python-bom`: the XML netlist the legacy BOM generator scripts read)
+move unchanged, from the point where they have the schematic, to
+RunSchBomJob() and RunSchPythonBomJob() in the new
+eeschema/sch_export_jobs.cpp.  The handler's member reporter and kiway
+become parameters.  The handler's functions load the schematic as before
+and call them.  No behaviour change.
+
+Lets code that does not link the jobs handler (the KiCadWeb core, which
+exports a collaborative schematic's BOM on its server) run the same exports
+on a schematic it already has.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt            |   1 +
+ eeschema/eeschema_jobs_handler.cpp | 432 +------------------------
+ eeschema/sch_export_jobs.cpp       | 492 +++++++++++++++++++++++++++++
+ eeschema/sch_export_jobs.h         |  45 +++
+ 4 files changed, 541 insertions(+), 429 deletions(-)
+ create mode 100644 eeschema/sch_export_jobs.cpp
+ create mode 100644 eeschema/sch_export_jobs.h
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index fc720fb2be52d01dce46b370f895a6f9b4313ae1..30522a91bc34236d878d1b9b381cc4f0faab4daa 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -512,6 +512,7 @@ set( EESCHEMA_SRCS
+     sch_render_settings.cpp
+     downgrade/sch_downgrade.cpp
+     downgrade/sch_downgrade_job.cpp
++    sch_export_jobs.cpp
+     sch_io/kicad_sexpr/writers/sch_writer_v9.cpp
+     sch_io/kicad_sexpr/writers/sch_writer_v10.cpp
+     sch_screen.cpp
+diff --git a/eeschema/eeschema_jobs_handler.cpp b/eeschema/eeschema_jobs_handler.cpp
+index 0120afd519b23e8493676ba56a2d93fe91242f7b..9ec61755509d2ea834201927b91673430df08056 100644
+--- a/eeschema/eeschema_jobs_handler.cpp
++++ b/eeschema/eeschema_jobs_handler.cpp
+@@ -40,6 +40,7 @@
+ #include <downgrade_target.h>
+ #include <downgrade/sch_downgrade.h>
+ #include <downgrade/sch_downgrade_job.h>
++#include <sch_export_jobs.h>
+ #include <downgrade_scan.h>
+ #include <downgrade_copy.h>
+ #include <bus_alias.h>
+@@ -629,379 +630,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportBom( JOB* aJob )
+     if( !sch )
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    wxString currentVariant = aBomJob->GetSelectedVariant();
+-
+-    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
+-        sch->SetCurrentVariant( currentVariant );
+-
+-    // Annotation warning check
+-    SCH_REFERENCE_LIST referenceList;
+-    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER, false );
+-
+-    if( referenceList.GetCount() > 0 )
+-    {
+-        SCH_REFERENCE_LIST copy = referenceList;
+-
+-        // Check annotation splits references...
+-        if( copy.CheckAnnotation(
+-                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
+-                    {
+-                        // We're only interested in the end result -- either errors or not
+-                    } )
+-            > 0 )
+-        {
+-            m_reporter->Report( _( "Warning: schematic has annotation errors, please use the schematic "
+-                                   "editor to fix them\n" ),
+-                                RPT_SEVERITY_WARNING );
+-        }
+-    }
+-
+-    // Test duplicate sheet names:
+-    ERC_TESTER erc( sch );
+-
+-    if( erc.TestDuplicateSheetNames( false ) > 0 )
+-        m_reporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
+-
+-    // Build our data model
+-    SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL dataModel( referenceList );
+-    dataModel.SetCurrentVariant( currentVariant );
+-
+-    // Mandatory fields first
+-    for( FIELD_T fieldId : MANDATORY_FIELDS )
+-        dataModel.AddColumn( GetDefaultFieldName( fieldId, UNTRANSLATED ),
+-                             GetDefaultFieldName( fieldId, TRANSLATED ), false );
+-
+-    // Generated/virtual fields (e.g. ${QUANTITY}, ${ITEM_NUMBER}) present only in the fields table
+-    dataModel.AddColumn( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE,
+-                         GetGeneratedFieldDisplayName( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE ),
+-                         false );
+-    dataModel.AddColumn( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE,
+-                         GetGeneratedFieldDisplayName( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE ),
+-                         false );
+-
+-    // Attribute fields (boolean flags on symbols)
+-    dataModel.AddColumn( wxS( "${DNP}" ), GetGeneratedFieldDisplayName( wxS( "${DNP}" ) ), false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOM}" ) ),
+-                         false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOARD}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOARD}" ) ),
+-                         false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_SIM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_SIM}" ) ),
+-                         false );
+-
+-    // User field names in symbols second
+-    std::set<wxString> userFieldNames;
+-
+-    for( size_t i = 0; i < referenceList.GetCount(); ++i )
+-    {
+-        SCH_SYMBOL* symbol = referenceList[i].GetSymbol();
+-
+-        for( SCH_FIELD& field : symbol->GetFields() )
+-        {
+-            if( !field.IsMandatory() && !field.IsPrivate() )
+-                userFieldNames.insert( field.GetName() );
+-        }
+-    }
+-
+-    for( const wxString& fieldName : userFieldNames )
+-        dataModel.AddColumn( fieldName, GetGeneratedFieldDisplayName( fieldName ), true );
+-
+-    // Add any templateFieldNames which aren't already present in the userFieldNames
+-    for( const TEMPLATE_FIELDNAME& templateFieldname :
+-         sch->Project().GetProjectFile().m_TemplateFieldNames.GetResolvedTemplateFieldNames() )
+-    {
+-        if( userFieldNames.count( templateFieldname.m_Name ) == 0 )
+-        {
+-            dataModel.AddColumn( templateFieldname.m_Name, GetGeneratedFieldDisplayName( templateFieldname.m_Name ),
+-                                 false );
+-        }
+-    }
+-
+-    BOM_PRESET preset;
+-
+-    // Load a preset if one is specified
+-    if( !aBomJob->m_bomPresetName.IsEmpty() )
+-    {
+-        // Find the preset
+-        std::optional<BOM_PRESET> schPreset;
+-
+-        for( const BOM_PRESET& p : BOM_PRESET::BuiltInPresets() )
+-        {
+-            if( p.name == aBomJob->m_bomPresetName )
+-            {
+-                schPreset = p;
+-                break;
+-            }
+-        }
+-
+-        for( const BOM_PRESET& p : sch->Settings().m_BomPresets )
+-        {
+-            if( p.name == aBomJob->m_bomPresetName )
+-            {
+-                schPreset = p;
+-                break;
+-            }
+-        }
+-
+-        if( !schPreset )
+-        {
+-            m_reporter->Report(
+-                    wxString::Format( _( "BOM preset '%s' not found" ) + wxS( "\n" ), aBomJob->m_bomPresetName ),
+-                    RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        preset = *schPreset;
+-    }
+-    else
+-    {
+-        // Normalize field names so that bare generated-field tokens (e.g. "QUANTITY") are
+-        // accepted alongside the canonical "${QUANTITY}" form. Shell expansion of ${VAR}
+-        // inside double quotes silently produces an empty string, so this also guards against
+-        // that common CLI pitfall.
+-        auto normalizeFieldName = [&dataModel]( const wxString& aName ) -> wxString
+-        {
+-            if( aName.IsEmpty() )
+-                return wxEmptyString;
+-
+-            if( IsGeneratedField( aName ) )
+-                return aName;
+-
+-            wxString wrapped = wxS( "${" ) + aName + wxS( "}" );
+-
+-            if( IsGeneratedField( wrapped ) && dataModel.GetFieldNameCol( wrapped ) != -1 )
+-                return wrapped;
+-
+-            return aName;
+-        };
+-
+-        size_t i = 0;
+-
+-        for( const wxString& rawFieldName : aBomJob->m_fieldsOrdered )
+-        {
+-            wxString fieldName = normalizeFieldName( rawFieldName );
+-
+-            if( fieldName.IsEmpty() )
+-            {
+-                i++;
+-                continue;
+-            }
+-
+-            // Handle wildcard. We allow the wildcard anywhere in the list, but it needs to respect
+-            // fields that come before and after the wildcard.
+-            if( fieldName == wxS( "*" ) )
+-            {
+-                for( const BOM_FIELD& modelField : dataModel.GetFieldsOrdered() )
+-                {
+-                    struct BOM_FIELD field;
+-
+-                    field.name = modelField.name;
+-                    field.show = true;
+-                    field.groupBy = false;
+-                    field.label = field.name;
+-
+-                    bool fieldAlreadyPresent = false;
+-
+-                    for( BOM_FIELD& presetField : preset.fieldsOrdered )
+-                    {
+-                        if( presetField.name == field.name )
+-                        {
+-                            fieldAlreadyPresent = true;
+-                            break;
+-                        }
+-                    }
+-
+-                    bool fieldLaterInList = false;
+-
+-                    for( const wxString& fieldInList : aBomJob->m_fieldsOrdered )
+-                    {
+-                        if( normalizeFieldName( fieldInList ) == field.name )
+-                        {
+-                            fieldLaterInList = true;
+-                            break;
+-                        }
+-                    }
+-
+-                    if( !fieldAlreadyPresent && !fieldLaterInList )
+-                        preset.fieldsOrdered.emplace_back( field );
+-                }
+-
+-                continue;
+-            }
+-
+-            struct BOM_FIELD field;
+-
+-            field.name = fieldName;
+-            field.show = !fieldName.StartsWith( wxT( "__" ), &field.name );
+-            field.name = normalizeFieldName( field.name );
+-
+-            if( ( aBomJob->m_fieldsLabels.size() > i ) && !aBomJob->m_fieldsLabels[i].IsEmpty() )
+-                field.label = aBomJob->m_fieldsLabels[i];
+-            else if( IsGeneratedField( field.name ) )
+-                field.label = GetGeneratedFieldDisplayName( field.name );
+-            else
+-                field.label = field.name;
+-
+-            preset.fieldsOrdered.emplace_back( field );
+-            i++;
+-        }
+-
+-        for( const wxString& rawFieldName : aBomJob->m_fieldsGroupBy )
+-        {
+-            wxString fieldName = rawFieldName;
+-            fieldName.StartsWith( wxT( "__" ), &fieldName );
+-            fieldName = normalizeFieldName( fieldName );
+-
+-            if( fieldName.IsEmpty() )
+-                continue;
+-
+-            bool fieldAlreadyPresent = false;
+-
+-            for( BOM_FIELD& field : preset.fieldsOrdered )
+-            {
+-                if( field.name == fieldName )
+-                {
+-                    field.groupBy = true;
+-                    fieldAlreadyPresent = true;
+-                    break;
+-                }
+-            }
+-
+-            if( !fieldAlreadyPresent )
+-                preset.fieldsOrdered.push_back( { fieldName, GetGeneratedFieldDisplayName( fieldName ), false, true } );
+-        }
+-
+-        preset.sortAsc = aBomJob->m_sortAsc;
+-        preset.sortField = normalizeFieldName( aBomJob->m_sortField );
+-        preset.filterString = aBomJob->m_filterString;
+-        preset.filterScope = aBomJob->m_filterScope;
+-        preset.groupSymbols = aBomJob->m_groupSymbols;
+-        preset.excludeDNP = aBomJob->m_excludeDNP;
+-    }
+-
+-    BOM_FMT_PRESET fmt;
+-
+-    // Load a format preset if one is specified
+-    if( !aBomJob->m_bomFmtPresetName.IsEmpty() )
+-    {
+-        std::optional<BOM_FMT_PRESET> schFmtPreset;
+-
+-        for( const BOM_FMT_PRESET& p : BOM_FMT_PRESET::BuiltInPresets() )
+-        {
+-            if( p.name == aBomJob->m_bomFmtPresetName )
+-            {
+-                schFmtPreset = p;
+-                break;
+-            }
+-        }
+-
+-        for( const BOM_FMT_PRESET& p : sch->Settings().m_BomFmtPresets )
+-        {
+-            if( p.name == aBomJob->m_bomFmtPresetName )
+-            {
+-                schFmtPreset = p;
+-                break;
+-            }
+-        }
+-
+-        if( !schFmtPreset )
+-        {
+-            m_reporter->Report( wxString::Format( _( "BOM format preset '%s' not found" ) + wxS( "\n" ),
+-                                                  aBomJob->m_bomFmtPresetName ),
+-                                RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        fmt = *schFmtPreset;
+-    }
+-    else
+-    {
+-        fmt.fieldDelimiter = aBomJob->m_fieldDelimiter;
+-        fmt.stringDelimiter = aBomJob->m_stringDelimiter;
+-        fmt.refDelimiter = aBomJob->m_refDelimiter;
+-        fmt.refRangeDelimiter = aBomJob->m_refRangeDelimiter;
+-        fmt.keepTabs = aBomJob->m_keepTabs;
+-        fmt.keepLineBreaks = aBomJob->m_keepLineBreaks;
+-        fmt.includeByteOrderMark = aBomJob->m_includeByteOrderMark;
+-    }
+-
+-    wxFileName defaultFn = sch->GetFileName();
+-    defaultFn.SetExt( FILEEXT::CsvFileExtension );
+-
+-    if( aBomJob->GetConfiguredOutputPath().IsEmpty() )
+-        aBomJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
+-
+-    wxString configuredPath = aBomJob->GetConfiguredOutputPath();
+-    bool     hasVariantPlaceholder = configuredPath.Contains( wxS( "${VARIANT}" ) );
+-
+-    // Determine which variants to process
+-    std::vector<wxString> variantsToProcess;
+-
+-    if( aBomJob->m_variantNames.size() > 1 && hasVariantPlaceholder )
+-    {
+-        variantsToProcess = aBomJob->m_variantNames;
+-    }
+-    else
+-    {
+-        variantsToProcess.push_back( currentVariant );
+-    }
+-
+-    for( const wxString& variantName : variantsToProcess )
+-    {
+-        std::vector<wxString> singleVariant = { variantName };
+-        dataModel.SetVariantNames( singleVariant );
+-        dataModel.SetCurrentVariant( variantName );
+-        dataModel.UpdateReferences( dataModel.GetReferenceList() );
+-        dataModel.ApplyBomPreset( preset );
+-
+-        wxString outPath;
+-
+-        if( hasVariantPlaceholder )
+-        {
+-            wxString variantPath = configuredPath;
+-            variantPath.Replace( wxS( "${VARIANT}" ), variantName );
+-            aBomJob->SetConfiguredOutputPath( variantPath );
+-            outPath = aBomJob->GetFullOutputPath( &sch->Project() );
+-            aBomJob->SetConfiguredOutputPath( configuredPath );
+-        }
+-        else
+-        {
+-            outPath = aBomJob->GetFullOutputPath( &sch->Project() );
+-        }
+-
+-        outPath = JOB::AppendDefaultFileName( outPath, defaultFn.GetFullName() );
+-
+-        if( !PATHS::EnsurePathExists( outPath, true ) )
+-        {
+-            m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-
+-        wxFile f;
+-
+-        if( !f.Open( outPath, wxFile::write ) )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Unable to open destination '%s'" ), outPath ),
+-                                RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-        }
+-
+-        bool res = f.Write( dataModel.Export( fmt ) );
+-
+-        if( !res )
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-        aJob->AddOutput( outPath );
+-
+-        m_reporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
+-    }
+-
+-    return CLI::EXIT_CODES::OK;
++    return RunSchBomJob( aBomJob, sch, m_reporter );
+ }
+ 
+ 
+@@ -1016,62 +645,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportPythonBom( JOB* aJob )
+     if( !sch )
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    // Annotation warning check
+-    SCH_REFERENCE_LIST referenceList;
+-    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER );
+-
+-    if( referenceList.GetCount() > 0 )
+-    {
+-        if( referenceList.CheckAnnotation(
+-                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
+-                    {
+-                        // We're only interested in the end result -- either errors or not
+-                    } )
+-            > 0 )
+-        {
+-            m_reporter->Report( _( "Warning: schematic has annotation errors, please use the "
+-                                   "schematic editor to fix them\n" ),
+-                                RPT_SEVERITY_WARNING );
+-        }
+-    }
+-
+-    // Test duplicate sheet names:
+-    ERC_TESTER erc( sch );
+-
+-    if( erc.TestDuplicateSheetNames( false ) > 0 )
+-        m_reporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
+-
+-    std::unique_ptr<NETLIST_EXPORTER_XML> xmlNetlist = std::make_unique<NETLIST_EXPORTER_XML>( sch, m_kiway );
+-
+-    wxFileName defaultFn = sch->GetFileName();
+-    defaultFn.SetName( defaultFn.GetName() + "-bom" );
+-    defaultFn.SetExt( FILEEXT::XmlFileExtension );
+-
+-    if( aNetJob->GetConfiguredOutputPath().IsEmpty() )
+-        aNetJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
+-
+-    wxString outPath = JOB::AppendDefaultFileName( aNetJob->GetFullOutputPath( &sch->Project() ),
+-                                                   defaultFn.GetFullName() );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    bool res = xmlNetlist->WriteNetlist( outPath, GNL_OPT_BOM, *m_reporter );
+-
+-    if( !res )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    aJob->AddOutput( outPath );
+-
+-    m_reporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
+-
+-    return CLI::EXIT_CODES::OK;
++    return RunSchPythonBomJob( aNetJob, sch, m_kiway, m_reporter );
+ }
+ 
+ 
+diff --git a/eeschema/sch_export_jobs.cpp b/eeschema/sch_export_jobs.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a21e9c4cc20bf6e391640d2303a94ac8f822ecd
+--- /dev/null
++++ b/eeschema/sch_export_jobs.cpp
+@@ -0,0 +1,492 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2022 Mark Roszko <mark.roszko@gmail.com>
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*
++ * Schematic export jobs moved unchanged out of EESCHEMA_JOBS_HANDLER, so that code without the jobs
++ * handler (and without a KIWAY to load the schematic through) can run them on a schematic it has.
++ */
++
++#include <sch_export_jobs.h>
++
++#include <cli/exit_codes.h>
++#include <common.h>
++#include <erc/erc.h>
++#include <jobs/job_export_bom.h>
++#include <jobs/job_export_sch_pythonbom.h>
++#include <netlist.h>
++#include <netlist_exporter_xml.h>
++#include <paths.h>
++#include <project.h>
++#include <project/project_file.h>
++#include <reporter.h>
++#include <sch_reference_list.h>
++#include <sch_screen.h>
++#include <schematic.h>
++#include <schematic_settings.h>
++#include <settings/bom_settings.h>
++#include <symbol_fields_data_model.h>
++#include <template_fieldnames.h>
++#include <wildcards_and_files_ext.h>
++#include <wx/file.h>
++#include <wx/filename.h>
++
++
++int RunSchBomJob( JOB_EXPORT_BOM* aBomJob, SCHEMATIC* sch, REPORTER* aReporter )
++{
++    JOB* aJob = aBomJob;
++
++    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
++    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
++
++    wxString currentVariant = aBomJob->GetSelectedVariant();
++
++    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
++        sch->SetCurrentVariant( currentVariant );
++
++    // Annotation warning check
++    SCH_REFERENCE_LIST referenceList;
++    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER, false );
++
++    if( referenceList.GetCount() > 0 )
++    {
++        SCH_REFERENCE_LIST copy = referenceList;
++
++        // Check annotation splits references...
++        if( copy.CheckAnnotation(
++                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
++                    {
++                        // We're only interested in the end result -- either errors or not
++                    } )
++            > 0 )
++        {
++            aReporter->Report( _( "Warning: schematic has annotation errors, please use the schematic "
++                                   "editor to fix them\n" ),
++                                RPT_SEVERITY_WARNING );
++        }
++    }
++
++    // Test duplicate sheet names:
++    ERC_TESTER erc( sch );
++
++    if( erc.TestDuplicateSheetNames( false ) > 0 )
++        aReporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
++
++    // Build our data model
++    SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL dataModel( referenceList );
++    dataModel.SetCurrentVariant( currentVariant );
++
++    // Mandatory fields first
++    for( FIELD_T fieldId : MANDATORY_FIELDS )
++        dataModel.AddColumn( GetDefaultFieldName( fieldId, UNTRANSLATED ),
++                             GetDefaultFieldName( fieldId, TRANSLATED ), false );
++
++    // Generated/virtual fields (e.g. ${QUANTITY}, ${ITEM_NUMBER}) present only in the fields table
++    dataModel.AddColumn( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE,
++                         GetGeneratedFieldDisplayName( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE ),
++                         false );
++    dataModel.AddColumn( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE,
++                         GetGeneratedFieldDisplayName( SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE ),
++                         false );
++
++    // Attribute fields (boolean flags on symbols)
++    dataModel.AddColumn( wxS( "${DNP}" ), GetGeneratedFieldDisplayName( wxS( "${DNP}" ) ), false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOM}" ) ),
++                         false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOARD}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOARD}" ) ),
++                         false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_SIM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_SIM}" ) ),
++                         false );
++
++    // User field names in symbols second
++    std::set<wxString> userFieldNames;
++
++    for( size_t i = 0; i < referenceList.GetCount(); ++i )
++    {
++        SCH_SYMBOL* symbol = referenceList[i].GetSymbol();
++
++        for( SCH_FIELD& field : symbol->GetFields() )
++        {
++            if( !field.IsMandatory() && !field.IsPrivate() )
++                userFieldNames.insert( field.GetName() );
++        }
++    }
++
++    for( const wxString& fieldName : userFieldNames )
++        dataModel.AddColumn( fieldName, GetGeneratedFieldDisplayName( fieldName ), true );
++
++    // Add any templateFieldNames which aren't already present in the userFieldNames
++    for( const TEMPLATE_FIELDNAME& templateFieldname :
++         sch->Project().GetProjectFile().m_TemplateFieldNames.GetResolvedTemplateFieldNames() )
++    {
++        if( userFieldNames.count( templateFieldname.m_Name ) == 0 )
++        {
++            dataModel.AddColumn( templateFieldname.m_Name, GetGeneratedFieldDisplayName( templateFieldname.m_Name ),
++                                 false );
++        }
++    }
++
++    BOM_PRESET preset;
++
++    // Load a preset if one is specified
++    if( !aBomJob->m_bomPresetName.IsEmpty() )
++    {
++        // Find the preset
++        std::optional<BOM_PRESET> schPreset;
++
++        for( const BOM_PRESET& p : BOM_PRESET::BuiltInPresets() )
++        {
++            if( p.name == aBomJob->m_bomPresetName )
++            {
++                schPreset = p;
++                break;
++            }
++        }
++
++        for( const BOM_PRESET& p : sch->Settings().m_BomPresets )
++        {
++            if( p.name == aBomJob->m_bomPresetName )
++            {
++                schPreset = p;
++                break;
++            }
++        }
++
++        if( !schPreset )
++        {
++            aReporter->Report(
++                    wxString::Format( _( "BOM preset '%s' not found" ) + wxS( "\n" ), aBomJob->m_bomPresetName ),
++                    RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        preset = *schPreset;
++    }
++    else
++    {
++        // Normalize field names so that bare generated-field tokens (e.g. "QUANTITY") are
++        // accepted alongside the canonical "${QUANTITY}" form. Shell expansion of ${VAR}
++        // inside double quotes silently produces an empty string, so this also guards against
++        // that common CLI pitfall.
++        auto normalizeFieldName = [&dataModel]( const wxString& aName ) -> wxString
++        {
++            if( aName.IsEmpty() )
++                return wxEmptyString;
++
++            if( IsGeneratedField( aName ) )
++                return aName;
++
++            wxString wrapped = wxS( "${" ) + aName + wxS( "}" );
++
++            if( IsGeneratedField( wrapped ) && dataModel.GetFieldNameCol( wrapped ) != -1 )
++                return wrapped;
++
++            return aName;
++        };
++
++        size_t i = 0;
++
++        for( const wxString& rawFieldName : aBomJob->m_fieldsOrdered )
++        {
++            wxString fieldName = normalizeFieldName( rawFieldName );
++
++            if( fieldName.IsEmpty() )
++            {
++                i++;
++                continue;
++            }
++
++            // Handle wildcard. We allow the wildcard anywhere in the list, but it needs to respect
++            // fields that come before and after the wildcard.
++            if( fieldName == wxS( "*" ) )
++            {
++                for( const BOM_FIELD& modelField : dataModel.GetFieldsOrdered() )
++                {
++                    struct BOM_FIELD field;
++
++                    field.name = modelField.name;
++                    field.show = true;
++                    field.groupBy = false;
++                    field.label = field.name;
++
++                    bool fieldAlreadyPresent = false;
++
++                    for( BOM_FIELD& presetField : preset.fieldsOrdered )
++                    {
++                        if( presetField.name == field.name )
++                        {
++                            fieldAlreadyPresent = true;
++                            break;
++                        }
++                    }
++
++                    bool fieldLaterInList = false;
++
++                    for( const wxString& fieldInList : aBomJob->m_fieldsOrdered )
++                    {
++                        if( normalizeFieldName( fieldInList ) == field.name )
++                        {
++                            fieldLaterInList = true;
++                            break;
++                        }
++                    }
++
++                    if( !fieldAlreadyPresent && !fieldLaterInList )
++                        preset.fieldsOrdered.emplace_back( field );
++                }
++
++                continue;
++            }
++
++            struct BOM_FIELD field;
++
++            field.name = fieldName;
++            field.show = !fieldName.StartsWith( wxT( "__" ), &field.name );
++            field.name = normalizeFieldName( field.name );
++
++            if( ( aBomJob->m_fieldsLabels.size() > i ) && !aBomJob->m_fieldsLabels[i].IsEmpty() )
++                field.label = aBomJob->m_fieldsLabels[i];
++            else if( IsGeneratedField( field.name ) )
++                field.label = GetGeneratedFieldDisplayName( field.name );
++            else
++                field.label = field.name;
++
++            preset.fieldsOrdered.emplace_back( field );
++            i++;
++        }
++
++        for( const wxString& rawFieldName : aBomJob->m_fieldsGroupBy )
++        {
++            wxString fieldName = rawFieldName;
++            fieldName.StartsWith( wxT( "__" ), &fieldName );
++            fieldName = normalizeFieldName( fieldName );
++
++            if( fieldName.IsEmpty() )
++                continue;
++
++            bool fieldAlreadyPresent = false;
++
++            for( BOM_FIELD& field : preset.fieldsOrdered )
++            {
++                if( field.name == fieldName )
++                {
++                    field.groupBy = true;
++                    fieldAlreadyPresent = true;
++                    break;
++                }
++            }
++
++            if( !fieldAlreadyPresent )
++                preset.fieldsOrdered.push_back( { fieldName, GetGeneratedFieldDisplayName( fieldName ), false, true } );
++        }
++
++        preset.sortAsc = aBomJob->m_sortAsc;
++        preset.sortField = normalizeFieldName( aBomJob->m_sortField );
++        preset.filterString = aBomJob->m_filterString;
++        preset.filterScope = aBomJob->m_filterScope;
++        preset.groupSymbols = aBomJob->m_groupSymbols;
++        preset.excludeDNP = aBomJob->m_excludeDNP;
++    }
++
++    BOM_FMT_PRESET fmt;
++
++    // Load a format preset if one is specified
++    if( !aBomJob->m_bomFmtPresetName.IsEmpty() )
++    {
++        std::optional<BOM_FMT_PRESET> schFmtPreset;
++
++        for( const BOM_FMT_PRESET& p : BOM_FMT_PRESET::BuiltInPresets() )
++        {
++            if( p.name == aBomJob->m_bomFmtPresetName )
++            {
++                schFmtPreset = p;
++                break;
++            }
++        }
++
++        for( const BOM_FMT_PRESET& p : sch->Settings().m_BomFmtPresets )
++        {
++            if( p.name == aBomJob->m_bomFmtPresetName )
++            {
++                schFmtPreset = p;
++                break;
++            }
++        }
++
++        if( !schFmtPreset )
++        {
++            aReporter->Report( wxString::Format( _( "BOM format preset '%s' not found" ) + wxS( "\n" ),
++                                                  aBomJob->m_bomFmtPresetName ),
++                                RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        fmt = *schFmtPreset;
++    }
++    else
++    {
++        fmt.fieldDelimiter = aBomJob->m_fieldDelimiter;
++        fmt.stringDelimiter = aBomJob->m_stringDelimiter;
++        fmt.refDelimiter = aBomJob->m_refDelimiter;
++        fmt.refRangeDelimiter = aBomJob->m_refRangeDelimiter;
++        fmt.keepTabs = aBomJob->m_keepTabs;
++        fmt.keepLineBreaks = aBomJob->m_keepLineBreaks;
++        fmt.includeByteOrderMark = aBomJob->m_includeByteOrderMark;
++    }
++
++    wxFileName defaultFn = sch->GetFileName();
++    defaultFn.SetExt( FILEEXT::CsvFileExtension );
++
++    if( aBomJob->GetConfiguredOutputPath().IsEmpty() )
++        aBomJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
++
++    wxString configuredPath = aBomJob->GetConfiguredOutputPath();
++    bool     hasVariantPlaceholder = configuredPath.Contains( wxS( "${VARIANT}" ) );
++
++    // Determine which variants to process
++    std::vector<wxString> variantsToProcess;
++
++    if( aBomJob->m_variantNames.size() > 1 && hasVariantPlaceholder )
++    {
++        variantsToProcess = aBomJob->m_variantNames;
++    }
++    else
++    {
++        variantsToProcess.push_back( currentVariant );
++    }
++
++    for( const wxString& variantName : variantsToProcess )
++    {
++        std::vector<wxString> singleVariant = { variantName };
++        dataModel.SetVariantNames( singleVariant );
++        dataModel.SetCurrentVariant( variantName );
++        dataModel.UpdateReferences( dataModel.GetReferenceList() );
++        dataModel.ApplyBomPreset( preset );
++
++        wxString outPath;
++
++        if( hasVariantPlaceholder )
++        {
++            wxString variantPath = configuredPath;
++            variantPath.Replace( wxS( "${VARIANT}" ), variantName );
++            aBomJob->SetConfiguredOutputPath( variantPath );
++            outPath = aBomJob->GetFullOutputPath( &sch->Project() );
++            aBomJob->SetConfiguredOutputPath( configuredPath );
++        }
++        else
++        {
++            outPath = aBomJob->GetFullOutputPath( &sch->Project() );
++        }
++
++        outPath = JOB::AppendDefaultFileName( outPath, defaultFn.GetFullName() );
++
++        if( !PATHS::EnsurePathExists( outPath, true ) )
++        {
++            aReporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++
++        wxFile f;
++
++        if( !f.Open( outPath, wxFile::write ) )
++        {
++            aReporter->Report( wxString::Format( _( "Unable to open destination '%s'" ), outPath ),
++                                RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++        }
++
++        bool res = f.Write( dataModel.Export( fmt ) );
++
++        if( !res )
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++        aJob->AddOutput( outPath );
++
++        aReporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
++    }
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int RunSchPythonBomJob( JOB_EXPORT_SCH_PYTHONBOM* aNetJob, SCHEMATIC* sch, KIWAY* aKiway,
++                        REPORTER* aReporter )
++{
++    JOB* aJob = aNetJob;
++
++    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
++    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
++
++    // Annotation warning check
++    SCH_REFERENCE_LIST referenceList;
++    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER );
++
++    if( referenceList.GetCount() > 0 )
++    {
++        if( referenceList.CheckAnnotation(
++                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
++                    {
++                        // We're only interested in the end result -- either errors or not
++                    } )
++            > 0 )
++        {
++            aReporter->Report( _( "Warning: schematic has annotation errors, please use the "
++                                   "schematic editor to fix them\n" ),
++                                RPT_SEVERITY_WARNING );
++        }
++    }
++
++    // Test duplicate sheet names:
++    ERC_TESTER erc( sch );
++
++    if( erc.TestDuplicateSheetNames( false ) > 0 )
++        aReporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
++
++    std::unique_ptr<NETLIST_EXPORTER_XML> xmlNetlist = std::make_unique<NETLIST_EXPORTER_XML>( sch, aKiway );
++
++    wxFileName defaultFn = sch->GetFileName();
++    defaultFn.SetName( defaultFn.GetName() + "-bom" );
++    defaultFn.SetExt( FILEEXT::XmlFileExtension );
++
++    if( aNetJob->GetConfiguredOutputPath().IsEmpty() )
++        aNetJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
++
++    wxString outPath = JOB::AppendDefaultFileName( aNetJob->GetFullOutputPath( &sch->Project() ),
++                                                   defaultFn.GetFullName() );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        aReporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    bool res = xmlNetlist->WriteNetlist( outPath, GNL_OPT_BOM, *aReporter );
++
++    if( !res )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    aJob->AddOutput( outPath );
++
++    aReporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
++
++    return CLI::EXIT_CODES::OK;
++}
+diff --git a/eeschema/sch_export_jobs.h b/eeschema/sch_export_jobs.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff90e8fd064a0dd3551f60bd0ca0667c3e82682b
+--- /dev/null
++++ b/eeschema/sch_export_jobs.h
+@@ -0,0 +1,45 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2022 Mark Roszko <mark.roszko@gmail.com>
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++class JOB_EXPORT_BOM;
++class JOB_EXPORT_SCH_PYTHONBOM;
++class KIWAY;
++class REPORTER;
++class SCHEMATIC;
++
++
++/**
++ * Run a bill of materials export job (what EESCHEMA_JOBS_HANDLER::JobExportBom does once it has the
++ * schematic): the Symbol Fields Table's model with the job's preset, or with its fields, grouping,
++ * sorting and filter, written in the job's format to its output path (one file per variant when the
++ * path names ${VARIANT}).
++ * @return a CLI::EXIT_CODES value; messages go to @a aReporter.
++ */
++int RunSchBomJob( JOB_EXPORT_BOM* aJob, SCHEMATIC* aSch, REPORTER* aReporter );
++
++
++/**
++ * Run a legacy BOM export job (what EESCHEMA_JOBS_HANDLER::JobExportPythonBom does once it has the
++ * schematic): the XML netlist the legacy BOM generator scripts read, written to the job's output path.
++ * @return a CLI::EXIT_CODES value; messages go to @a aReporter.
++ */
++int RunSchPythonBomJob( JOB_EXPORT_SCH_PYTHONBOM* aJob, SCHEMATIC* aSch, KIWAY* aKiway, REPORTER* aReporter );
