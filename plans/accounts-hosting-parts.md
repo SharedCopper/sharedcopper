@@ -100,7 +100,8 @@ migration.
 ## Open questions (recommendation first)
 
 1. Organizations from day one, minimal UI? **Yes** (above).
-2. Public hostname/domain for the hosted service? (User picks.)
+2. ~~Public hostname/domain?~~ **Decided: sharedcopper.com** (Cameron bought it, 2026-11-25); the
+   staging and app hostnames under it are still his to pick.
 3. Cloudflare account and how it deploys: Workers Builds from this repo, or through the ops repo?
    **Workers Builds from this repo** (app deploy), with the account/zone side in ops.
 4. Which account applies for the JLCPCB and LCSC APIs?
