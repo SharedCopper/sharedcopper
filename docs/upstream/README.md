@@ -27,6 +27,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0069** The Symbol Fields Table (and `kicad-cli sch export bom`) leaves rows whose values compare
+  equal but are written differently ("4.7K", "4K7") in the standard library's sort order: a BOM sorted
+  by value lists them differently on different platforms.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
@@ -61,7 +64,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   (router), 0029, 0030, 0047, 0049 (selection), 0031 (exchange), 0034 (align), 0035 (placement),
   0048, 0052, 0053, 0056 (schematic edit, wire, place, sheet tools), 0054 (annotate), 0055
   (clipboard), 0057, 0059, 0060 (Update PCB from Schematic), 0058 (back-annotation), 0037, 0064,
-  0065 (CvPcb services and assignment), 0046 (schematic downgrade job).
+  0065 (CvPcb services and assignment), 0046 (schematic downgrade job), 0067 (BOM export jobs),
+  0068 (the Symbol Fields Table's reference helpers next to its model).
 
 ## 4. Applies only to SharedCopper
 
