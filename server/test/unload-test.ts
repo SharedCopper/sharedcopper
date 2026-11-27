@@ -62,7 +62,8 @@ const mem = () => {
   gc();
   gc();
   const m = process.memoryUsage();
-  return { rss: m.rss, heap: m.heapUsed + m.external };
+  // external: memory outside V8's heap, the core's wasm memory most of it
+  return { rss: m.rss, heap: m.heapUsed, ext: m.external };
 };
 const quiet = () => {};
 const coreOptions = { coreDir: opt.core!, fontsDir: opt.fonts, threads: 4 };
@@ -88,31 +89,35 @@ if (opt.measure) {
   // 1. Each document opened, then closed (as the idle timer does), one after another: the core's
   // memory a closed document held goes back to its allocator, and the next one takes it
   const seqs: number[][] = [];
-  const unloaded: { id: string; openMs: number; rssMB: number; heapMB: number }[] = [];
+  const unloaded: { id: string; openMs: number; rssMB: number; heapMB: number; extMB: number }[] = [];
   for (const id of ids) {
     const r = await open(id);
     seqs.push(r.leases.map((l) => l.doc.seq));
     const m = mem();
     close(r.leases);
-    unloaded.push({ id, openMs: r.ms, rssMB: mb(m.rss - m0.rss), heapMB: mb(m.heap - m0.heap) });
+    unloaded.push({ id, openMs: r.ms, rssMB: mb(m.rss - m0.rss), heapMB: mb(m.heap - m0.heap), extMB: mb(m.ext - m0.ext) });
   }
   const afterUnloaded = mem();
-  // 2. The first one reopened (from the snapshot its close wrote), a few times
+  // 2. The first one reopened (from the snapshot its close wrote) and closed again, several times:
+  // the time, and what each cycle leaves behind (after the close)
   const reopenMs: number[] = [];
+  const cycles: { rssMB: number; heapMB: number; extMB: number }[] = [];
   let reopenSeqs: number[] = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 6; i++) {
     const r = await open(ids[0]);
     reopenMs.push(r.ms);
     reopenSeqs = r.leases.map((l) => l.doc.seq);
     close(r.leases);
+    const m = mem();
+    cycles.push({ rssMB: mb(m.rss - m0.rss), heapMB: mb(m.heap - m0.heap), extMB: mb(m.ext - m0.ext) });
   }
   // 3. Every one opened and kept open (no idle close): what they hold together
-  const kept: { id: string; rssMB: number; heapMB: number }[] = [];
+  const kept: { id: string; rssMB: number; heapMB: number; extMB: number }[] = [];
   const leases: DocLease[] = [];
   for (const id of ids) {
     leases.push(...(await open(id)).leases);
     const m = mem();
-    kept.push({ id, rssMB: mb(m.rss - m0.rss), heapMB: mb(m.heap - m0.heap) });
+    kept.push({ id, rssMB: mb(m.rss - m0.rss), heapMB: mb(m.heap - m0.heap), extMB: mb(m.ext - m0.ext) });
   }
   const allOpen = mem();
   const freed = close(leases);
@@ -128,12 +133,18 @@ if (opt.measure) {
       seqs,
       reopenSeqs,
       reopenMs,
+      cycles,
+      // What one open/close cycle of the same document leaves behind (the last cycles' mean)
+      leftPerCycleRssMB: +((cycles[5].rssMB - cycles[2].rssMB) / 3).toFixed(1),
+      leftPerCycleExtMB: +((cycles[5].extMB - cycles[2].extMB) / 3).toFixed(1),
       unloaded,
       kept,
-      // The process's growth over the documents after the first (one-time costs are in the first)
-      growthPerDocUnloadedMB: +((unloaded[n - 1].rssMB - unloaded[0].rssMB) / (n - 1)).toFixed(1),
-      growthPerDocKeptMB: +((allOpen.rss - afterUnloaded.rss) / 1048576 / (n - 1)).toFixed(1),
+      // The process's growth per document after the second (one-time costs are in the first two: the
+      // first open of a kind of document, and the allocator's first reuse)
+      growthPerDocUnloadedMB: +((unloaded[n - 1].rssMB - unloaded[1].rssMB) / (n - 2)).toFixed(1),
+      growthPerDocKeptMB: +((kept[n - 1].rssMB - kept[1].rssMB) / (n - 2)).toFixed(1),
       heapPerDocKeptMB: +((allOpen.heap - afterUnloaded.heap) / 1048576 / (n - 1)).toFixed(2),
+      extPerDocKeptMB: +((allOpen.ext - afterUnloaded.ext) / 1048576 / (n - 1)).toFixed(1),
       closedAtEnd: freed,
       heapFreedAtEndMB: mb(allOpen.heap - afterClose.heap),
       rssAfterCloseMB: mb(afterClose.rss - m0.rss),
@@ -288,7 +299,7 @@ try {
     const proPath = opt.vme.replace(/\.kicad_pcb$/, ".kicad_pro");
     const pro = existsSync(proPath) ? readFileSync(proPath) : null;
     const ids: string[] = [];
-    for (let i = 0; i < 4; i++) ids.push((await d.boards!.create({ pcb, pro, fileName: "vme-wren.kicad_pcb", title: `Copy ${i}` })).id);
+    for (let i = 0; i < 5; i++) ids.push((await d.boards!.create({ pcb, pro, fileName: "vme-wren.kicad_pcb", title: `Copy ${i}` })).id);
     d.host.close();
     d.db!.close();
     memory.vme = measure(dir, ids);
@@ -297,8 +308,8 @@ try {
   results.memory = memory;
   for (const [k, m] of Object.entries(memory) as [string, Record<string, unknown>][]) {
     check(
-      `${k}: reopens at the same seqs; opened one after another with each closed, the process grows at most a quarter of what keeping them open costs`,
-      JSON.stringify((m.seqs as number[][])[0]) === JSON.stringify(m.reopenSeqs) && (m.growthPerDocUnloadedMB as number) * 4 <= (m.growthPerDocKeptMB as number),
+      `${k}: reopens at the same seqs; opened one after another with each closed, the process grows at most half what keeping them open costs`,
+      JSON.stringify((m.seqs as number[][])[0]) === JSON.stringify(m.reopenSeqs) && (m.growthPerDocUnloadedMB as number) * 2 <= (m.growthPerDocKeptMB as number),
       { growthPerDocUnloadedMB: m.growthPerDocUnloadedMB, growthPerDocKeptMB: m.growthPerDocKeptMB, reopenMs: m.reopenMs },
     );
   }

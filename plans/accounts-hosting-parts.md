@@ -102,10 +102,22 @@ migration.
 
 ## Phases
 
-1. [ ] Seams in the current server (BlobStore, Db, DocHost), no behavior change; self-host suites green.
-       Plus unloading idle documents. — in progress, 2026-11-27 (ordered by the user 2026-11-26, step 3 of 3:
-       "Do all 3 in order"; branch `worktree-agent-a42a742bf3352beac`, background agent of the main
-       SharedCopper thread)
+1. [x] Seams in the current server (BlobStore, Db, DocHost), no behavior change; self-host suites green.
+       Plus unloading idle documents. — done 2026-11-27 (ordered by the user 2026-11-26, step 3 of 3: "Do all 3
+       in order"; branch `worktree-agent-a42a742bf3352beac`, background agent of the main SharedCopper thread);
+       plan [hosting-phase1.md](hosting-phase1.md), design [seams.md](../docs/design/seams.md), results
+       [hosting-phase1-results.md](../docs/build/hosting-phase1-results.md). Not deployed yet (back up `/data` first:
+       the first start takes the metadata files into the database; no way back to an older image but the backup).
+       - Built: `BlobStore` (`FsBlobStore`; a board's upload and every version of a project's files,
+         content-addressed), `MetaDb` (Drizzle 1.0 RC on node:sqlite, `sharedcopper.db`; boards, projects, files,
+         imports, names, git mapping, trash), the legacy files taken in once, losslessly or not at all, and kept;
+         `DocHost` (`LocalDocHost`: leases, WebSocket routing, snapshots), idle close after `DOC_IDLE_S` (600 s).
+       - Findings: the core leaked every loaded document's files in Emscripten's in-memory filesystem (JS memory;
+         70 MB per vme-wren load), fixed; with it, closing documents keeps the process flat (vme-wren: +445 MB per
+         open copy, 2.4 MB per opened-and-closed one; ESP-XB2: +11.8 MB vs 1.3 MB); reopen from the snapshot
+         43–112 ms (ESP-XB2) and 1.4–1.5 s (vme-wren). D1 is asynchronous: the repository's synchronous methods (node:sqlite,
+         a Durable Object's SQLite) become awaited Drizzle statements there (phase 3). An open board still keeps
+         its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
 2. [ ] Accounts + orgs (better-auth, Drizzle; SQLite locally), peers carry user ids, server-side view
        state replaces `BrowserViewStateStore`, project permissions.
 3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.

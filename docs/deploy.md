@@ -12,8 +12,8 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 | | |
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
-| Volume | `/data`: uploaded projects and boards, op journals, snapshots, the trash of deleted ones. Owned by the image's `node` user (uid 1000) |
-| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…}`; the image's `HEALTHCHECK` polls it every 30 s |
+| Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, the trash of deleted ones ([Storage](#storage-and-restarts); back it up before upgrading from a release without the database). Owned by the image's `node` user (uid 1000) |
+| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…}` (`open`: documents open now); the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
 
@@ -23,11 +23,12 @@ Environment (all optional; the image sets the paths):
 |---|---|---|
 | `ALLOWED_HOSTS` | (any) | Comma-separated host names the server answers, e.g. `sharedcopper.tomsawyerlabs.com`. Other `Host` headers get `421`; WebSocket upgrades must also come from a page on the same host. Loopback names always pass (health checks) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address inside the container |
-| `DATA_DIR` | `/data` | Board store |
+| `DATA_DIR` | `/data` | The data: database, boards, projects, trash ([Storage](#storage-and-restarts)) |
 | `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
 | `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
 | `CHECKPOINT_EVERY` | `200` | Keep a permanent save of each board and schematic at most this many edits after the last one: the history panel rebuilds an old version from the nearest one at or below it. A whole number, at least 1; anything else stops the server at startup |
 | `CHECKPOINT_REPLAY_MS` | `1000` | ...and as soon as the edits since the last one take this many milliseconds to replay (each edit's apply time is measured and kept in `journal.cost`), so rebuilding an old version of a big board replays at most about this long after loading a save. Saves are gzipped: about 0.15 MB each for a 600 KB board (one every 200 edits), [about 23 MB each for 70 MB vme-wren](build/b1b-results.md#b1c-cost-based-checkpoints) (one every ~50 edits there: about 0.47 MB of disk per edit, against 0.35 MB for the plain saves every 200 edits before). `0` keeps them by count only; a negative or non-numeric value stops the server at startup |
+| `DOC_IDLE_S` | `600` | Close a document (a board, or a project's schematic) once no page, request or job has used it for this many seconds, its snapshot written first; it reopens on its next use (pages reconnect as after a restart; from its snapshot about 0.1 s for the ESP-XB2 head, 1.5 s for 70 MB vme-wren: [results](build/hosting-phase1-results.md)). Keeps the memory to the documents in use. `0`: never; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
@@ -366,49 +367,90 @@ leaves the lists and the `/healthz` counts.
 
 ## Storage and restarts
 
-Per project, `/data/projects/<id>/` holds `meta.json` (its files, its sheet hierarchy, its board's
-id), `files/` (the project as uploaded, or as last imported), `imports.jsonl` and `blobs/` (B3a: one
-line per import, and every file version imports added, replaced or removed, by SHA-256) and `sch/`, the schematic as a document: `base.json` (every
-sheet file at seq 0, and the `.kicad_pro` for its ERC exclusions), `journal.jsonl` and the newest snapshot, as a board's (projects from before
-M9 get their `sch/` the first time they open); the project's board is a board like any other. Per board,
-`/data/boards/<id>/` holds the upload as sent, its canonical save at seq 0, the op
-journal (`journal.jsonl`, one line per accepted edit, the source of truth) and the newest
-snapshot. A board opens on first use from the snapshot plus the journal entries after it. A
-clean stop (`SIGTERM`) snapshots everything; after a crash (`SIGKILL`) the journal replays the
-edits since the last snapshot, and a torn last line is cut off the file.
+`/data` holds (the seams behind each: [design/seams.md](design/seams.md)):
 
-History (B1) adds, per board and per schematic (`sch/`): `journal.idx` (the byte offset of each
-journal line, so the server reads old edits on demand instead of holding the whole journal in
-memory), `checkpoints/<seq>.kicad_pcb` (`.json` for a schematic: a permanent save every
-`CHECKPOINT_EVERY` edits) and `names.json` (named versions). The journal's format is unchanged:
-a data dir from before B1 opens as it is, `journal.idx` is built from the journal on first open
-(rebuilt whenever it is missing or behind), and checkpoints are kept the first time a rebuild of an
-old version passes their seq. Cost-based checkpoints (B1c) add `journal.cost` (each edit's apply time,
-4 bytes, measured when it is accepted, or for older edits the first time a rebuild replays them) and
-write checkpoints gzipped, `checkpoints/<seq>.kicad_pcb.gz` (`.json.gz`); checkpoints written before stay
-as they are and still load. `journal.idx`, `journal.cost` and `checkpoints/` can be deleted while the server is stopped (or
-left out of a backup): they are rebuilt from the journal (the costs as edits are replayed). A board also gets `project-files/<seq>.kicad_pro`
-(B3a): its project file after each edit that changed it (a board's save holds no design rules), so an
-old version is rebuilt with the rules it had; keep it in backups.
+- `sharedcopper.db` (with `sharedcopper.db-wal` and `-shm` while the server runs): the metadata database
+  (SQLite): every board and project (name, title, who uploaded it and when, a project's sheet hierarchy and its
+  board), each project's file list, its import log, the named versions, the git remote's commit mapping, and the
+  trash's records. Its schema is migrated at start-up.
+- `boards/<id>/`: the board's upload as sent (`upload.kicad_pcb`, `upload.kicad_pro`), its canonical save at
+  seq 0 (`base.kicad_pcb`), the op journal (`journal.jsonl`, one line per accepted edit, the source of truth) and
+  the newest snapshot.
+- `projects/<id>/`: `blobs/<sha256>` (every version of the project's files, the upload's and each import's, by
+  SHA-256; the file list says which version each path has now), `sch/` (the schematic as a document: `base.json`,
+  every sheet file at seq 0 and the `.kicad_pro` for its ERC exclusions, `journal.jsonl` and the newest snapshot,
+  as a board's; projects from before M9 get their `sch/` the first time they open) and `git/` (below). The
+  project's board is a board like any other.
+- `trash/` (below).
 
-The git remote (B3b) adds, per project, `git/`: `repo.git/` (a bare repository: the commits SharedCopper
-made and the ones pushed to it) and `commits.jsonl` (each commit's SHA and the document versions it
-stands for; `master` follows its last line). Keep both in backups: a pushed commit exists only there, and
-commits made again from the history would get new SHAs wherever a fetch had ended a stretch of edits. Both
-appear the first time someone clones or fetches the project.
+A document (a board, or a project's schematic) opens on its first use from its snapshot plus the journal entries
+after it, and closes again once no page, request or job has used it for `DOC_IDLE_S` (10 minutes; its snapshot is
+written first), so the server's memory follows the documents in use. A clean stop (`SIGTERM`) snapshots
+everything; after a crash (`SIGKILL`) the journal replays the edits since the last snapshot, and a torn last line
+is cut off the file.
+
+History (B1) adds, per board and per schematic (`sch/`): `journal.idx` (the byte offset of each journal line, so
+the server reads old edits on demand instead of holding the whole journal in memory) and
+`checkpoints/<seq>.kicad_pcb` (`.json` for a schematic: a permanent save every `CHECKPOINT_EVERY` edits). The
+journal's format is unchanged: a data dir from before B1 opens as it is, `journal.idx` is built from the journal on
+first open (rebuilt whenever it is missing or behind), and checkpoints are kept the first time a rebuild of an old
+version passes their seq. Cost-based checkpoints (B1c) add `journal.cost` (each edit's apply time, 4 bytes,
+measured when it is accepted, or for older edits the first time a rebuild replays them) and write checkpoints
+gzipped, `checkpoints/<seq>.kicad_pcb.gz` (`.json.gz`); checkpoints written before stay as they are and still load.
+`journal.idx`, `journal.cost` and `checkpoints/` can be deleted while the server is stopped (or left out of a
+backup): they are rebuilt from the journal (the costs as edits are replayed). A board also gets
+`project-files/<seq>.kicad_pro` (B3a): its project file after each edit that changed it (a board's save holds no
+design rules), so an old version is rebuilt with the rules it had; keep it in backups.
+
+The git remote (B3b) adds, per project, `git/repo.git/` (a bare repository: the commits SharedCopper made and the
+ones pushed to it); the database maps each commit to the document versions it stands for (`master` follows its
+newest). Keep both in backups: a pushed commit exists only there, and commits made again from the history would get
+new SHAs wherever a fetch had ended a stretch of edits. Removing `git/` (server stopped) makes the commits again from
+the history at the next fetch, with new SHAs where they differ. The repository appears the first time someone clones
+or fetches the project.
+
+### Data dirs from before the database
+
+Before hosting phase 1 the metadata was in files: `meta.json` per board and project, `files/` (a project's files
+now), `imports.jsonl`, `names.json` per document, `git/commits.jsonl` and `git/push-pending.json`, and
+`deleted.json` per trash folder. The first start of a server with the database takes all of them in (each project's
+`files/` into its blobs), in one transaction, and checks every record against its file; the log says what it took
+in (`data dir: took in the metadata files ...`). If anything does not fit (a field the database has no column for, a
+line that doesn't parse, a file a `meta.json` lists that isn't there), the server stops at start-up saying what
+differs, and takes nothing in. The old files stay where they are, no longer read (a later release removes them).
+
+**Back up `/data` before the first start of a server with the database**, with the old server stopped: there is
+no way back to an older server afterwards except that backup (an older server would read the old files, which no
+longer change).
+
+### Backups
+
+Stop the container and copy `/data`, or, while it runs, copy the database with SQLite's `VACUUM INTO` (consistent
+while the server writes) next to a copy of the rest:
+
+```bash
+docker exec sharedcopper node -e "new (require('node:sqlite').DatabaseSync)('/data/sharedcopper.db').exec(\"VACUUM INTO '/data/sharedcopper-backup.db'\")"
+```
+
+then copy `/data` without `sharedcopper.db*` and with `sharedcopper-backup.db` (restore it as `sharedcopper.db`).
+A plain copy of `sharedcopper.db` while the server runs can miss what is still in `sharedcopper.db-wal`.
+
+### The trash
 
 A delete moves, never removes: `/data/trash/<UTC time>-<kind>-<id>/` (e.g.
-`20261125T213045Z-project-0a1b2c3d4e`) holds `deleted.json` (when, and what) and the directories as
-they were, at their paths in `/data` (`projects/<id>/`, `boards/<id>/`). To restore one, move them
-back, remove the emptied folder, and restart the container:
+`20261125T213045Z-project-0a1b2c3d4e`) holds the directories as they were, at their paths in `/data`
+(`projects/<id>/`, `boards/<id>/`), and the database records the deletion. To restore one, stop the container, move
+the directories back, remove the emptied folder, and start it again: at start-up the server finds the directories
+back in place and lists them again (the log says `trash: board <id> (...) is back in boards/<id>: restored`):
 
 ```bash
 t=/data/trash/20261125T213045Z-project-0a1b2c3d4e
 for d in "$t"/projects/* "$t"/boards/*; do [ -e "$d" ] && mv "$d" "/data/${d#"$t"/}"; done
-rm "$t/deleted.json" && rmdir "$t"/* "$t"
+rm -f "$t/deleted.json" && rmdir "$t"/* "$t"
 ```
 
-Nothing empties the trash; remove a folder from it by hand to free its space for good.
+Nothing empties the trash; remove a folder from it by hand (server stopped) to free its space for good: the server
+then forgets what it held.
 
 ## Verified (2026-11-21, on sentinel)
 

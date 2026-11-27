@@ -199,6 +199,17 @@ bash scripts/git-image-test.sh <image> # the image's git remote: clone, a push t
 bash scripts/compare/b3b-all.sh        # the above, the import tests, the suites around the documents, the image, deploy-test
 ```
 
+Hosting phase 1 (results: [hosting-phase1-results.md](hosting-phase1-results.md); design:
+[seams.md](../design/seams.md)): the metadata database, blobs and the document host, idle documents closed:
+
+```bash
+bash scripts/hosting-test.sh           # migrate (server/test/migrate-test.ts: the server code before phase 1 writes a data dir
+                                       # with every feature, this one takes it in, the API says the same) and unload
+                                       # (server/test/unload-test.ts: idle close and reopen on every path, memory, reopen time);
+                                       # .cache/testboards/esp-xb2-live/native.zip (the live project, optional) -> build/hosting/
+bash scripts/compare/phase1-all.sh     # the above, the remote and import tests, the suites around the documents, the image, deploy-test
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel

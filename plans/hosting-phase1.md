@@ -49,13 +49,30 @@ Split the server along the hosting seams with no behaviour change, plus closing 
        (`db-legacy.ts`), trash on the Db, DocHost (`doc-host.ts`, `LocalDocHost`), stores and git on them,
        `data.ts` wiring, `DOC_IDLE_S`.
 3. [x] Store-level tests updated (import, history bench and ops); project.mjs checks the Db's trash record.
-4. [ ] New tests: migration (`server/test/migrate-test.ts`, old server code writes the data dir with every
+4. [x] New tests: migration (`server/test/migrate-test.ts`, old server code writes the data dir with every
        feature) and idle unload (`server/test/unload-test.ts`: reopen paths, jobs, memory, reopen time).
-5. [ ] Every suite on sentinel (b3b-all's list + the new ones), Windows git-test.
-6. [ ] Docs: deploy.md, docs/design/seams.md, accounts-hosting-parts.md, README if needed.
+5. [x] Every suite on sentinel (`scripts/compare/phase1-all.sh`: hosting, git + kicad, import, collab Cairo
+       and WebGPU, project, history, image, deploy, git-image), and git, migrate and unload tests on Windows.
+6. [x] Docs: deploy.md, docs/design/seams.md, docs/build/hosting-phase1-results.md, collab-protocol.md,
+       accounts-hosting-parts.md, README.
 7. [ ] Merge to master, push, CI green.
 
 ## Findings
+
+- **The core leaked every loaded document's files** in Emscripten's in-memory filesystem: `freeBoard()` and
+  `schFree()` left `/work/<n>` (the upload, project file, saves). JS memory (`process.memoryUsage().arrayBuffers`
+  grew by the board's size per load: 0.37 MB for the ESP-XB2 board, ~70 MB for vme-wren), for every open,
+  old-version rebuild and import check, server and browsers. Fixed in `core-harness/src/embind.cpp` (91aecf7):
+  both remove the directory; saves and DRC/ERC reports are removed once read. Before the fix each open-and-close
+  of vme-wren left ~70 MB; after it, six cycles leave nothing.
+- Idle unload measured (sentinel, docs/build/hosting-phase1-results.md): ESP-XB2 +11.8 MB per open copy vs 1.3 MB
+  per opened-and-closed one, reopen 43–112 ms; vme-wren +445 MB vs 2.4 MB, reopen 1.4–1.5 s.
+- An open board still keeps its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open; the
+  core could drop it after the load (not done: KiCad may look for the file; worth a check).
+- One silent server exit in six Windows git-test runs, not reproduced in five more (ISSUES.md).
+- The migration test runs the old server code (`c354219`) itself, so the data dir is exactly what live servers have;
+  `cpSync(..., {preserveTimestamps: true})` keeps file times to about a microsecond only, so the list's
+  `lastChange` (a journal's mtime when the document is closed) is compared to the millisecond.
 
 - 2026-11-27: import-test (store level) and git-test (39/39, Windows, Git for Windows) pass on the new code
   before any other suite ran.
