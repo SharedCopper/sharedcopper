@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// B3c, mirrors on GitHub or another git host, end to end: a server of this checkout
+// (server/src/main.ts) with a copy of the ESP-XB2 head project, a local git host (mirror-host.ts:
+// git http-backend behind token auth, and a fake GitHub API that checks the App's JWT and mints
+// per-repository tokens), and the git command line as the people working on the mirror:
+//
+//   1. the config API: bad settings refused (file://, http to another host, a token in the URL, no
+//      token, a bad repo or branch); the token never comes back and isn't in the database in clear
+//   2. a new token mirror syncs at once: the host's master is SharedCopper's, commit for commit
+//   3. a commit made on the mirror (a fast-forward): imported through B3b's push path as a schematic
+//      version by its author; SharedCopper's master is that commit
+//   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
+//      /git/<id>; a second version with the same name gets "-2"
+//   5. diverged (an import here, a commit there): the mirror's master untouched, SharedCopper's master
+//      on sharedcopper/<Pacific date>, the project list says so; the next sync fast-forwards that
+//      branch; a merge on the mirror then comes back in
+//   6. blocked (a README on the mirror): nothing imported, the reason in the status; removing it
+//      brings the mirror back in
+//   7. a tag the mirror already has elsewhere: refused, never replaced
+//   8. the GitHub App: the installation token asked for that repository with contents:write, git
+//      authenticated with it; a repository without the App installed is an error that says so
+//   9. a server without the App while a project uses it refuses to start; the schedule syncs on its own
+//  10. no token in the server's log; DELETE removes the mirror
+//
+//   node server/test/mirror-test.ts --core <dir> --fonts <dir> --fixture <dir> --out <dir> [--port 8793]
+// --fixture: .cache/testboards/esp-xb2-import (live/: the project). Writes <out>/results.json; exits 1
+// if any check fails.
+
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values: opt } = parseArgs({
+  options: {
+    core: { type: "string" },
+    fonts: { type: "string" },
+    fixture: { type: "string" },
+    out: { type: "string" },
+    port: { type: "string", default: "8793" },
+  },
+});
+for (const k of ["core", "fixture", "out"] as const) if (!opt[k]) throw new Error(`--${k} is required`);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const { zipSync } = createRequire(join(root, "server/src/main.ts"))("fflate") as typeof import("fflate");
+const out = resolve(opt.out!);
+mkdirSync(out, { recursive: true });
+if (readdirSync(out).length) throw new Error(`${out} is not empty`);
+const port = Number(opt.port);
+const hostPort = port + 1;
+const base = `http://127.0.0.1:${port}`;
+const hostBase = `http://127.0.0.1:${hostPort}`;
+
+const checks: { name: string; ok: boolean; detail?: unknown }[] = [];
+const results: Record<string, unknown> = { checks, platform: process.platform, git: spawnSync("git", ["version"], { encoding: "utf8" }).stdout.trim() };
+const check = (name: string, ok: boolean, detail?: unknown) => {
+  checks.push({ name, ok, ...(detail !== undefined ? { detail } : {}) });
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail !== undefined ? ` ${JSON.stringify(detail).slice(0, 700)}` : ""}`);
+};
+const log = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}Z] ${msg}`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function readTree(dir: string) {
+  const files: Record<string, Uint8Array> = {};
+  const walk = (d: string) => {
+    for (const name of readdirSync(d)) {
+      if (name === ".git") continue;
+      const p = join(d, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else files[relative(dir, p).split("\\").join("/")] = new Uint8Array(readFileSync(p));
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+// ---- secrets the test hands out
+const TOKEN = `glpat-${randomBytes(12).toString("hex")}`;
+const ADMIN = `admin-${randomBytes(12).toString("hex")}`;
+const APP_ID = "424242";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+// GitHub hands out PKCS#1 ("BEGIN RSA PRIVATE KEY")
+writeFileSync(join(out, "app.pem"), keys.privateKey.export({ type: "pkcs1", format: "pem" }));
+writeFileSync(join(out, "app.pub.pem"), keys.publicKey.export({ type: "spki", format: "pem" }));
+writeFileSync(join(out, "mirror.key"), `${randomBytes(32).toString("base64")}\n`);
+
+// ---- git, as a user runs it (no system or global config)
+const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
+writeFileSync(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n[advice]\n\tdetachedHead = false\n");
+const gitLog: string[] = [];
+function git(cwd: string, args: string[], who = "Erin") {
+  const r = spawnSync("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...args], { cwd, env: gitEnv, encoding: "utf8" });
+  gitLog.push(`$ git ${args.join(" ")}  (${cwd}, exit ${r.status})\n${r.stdout}${r.stderr}`);
+  return { code: r.status ?? -1, out: r.stdout, err: r.stderr };
+}
+const gitOk = (cwd: string, args: string[], who?: string) => {
+  const r = git(cwd, args, who);
+  if (r.code) throw new Error(`git ${args.join(" ")}: exit ${r.code}: ${r.err}`);
+  return r.out;
+};
+/** The mirror as its owner sees it (the admin credentials, as a header: never in the URL). */
+const admin = ["-c", `http.${hostBase}/.extraHeader=Authorization: Basic ${Buffer.from(`admin:${ADMIN}`).toString("base64")}`];
+const hostGit = (cwd: string, args: string[], who?: string) => gitOk(cwd, [...admin, ...args], who);
+const refsOf = (url: string, asAdmin = false) =>
+  new Map(
+    gitOk(out, [...(asAdmin ? admin : []), "ls-remote", url])
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => {
+        const [sha, ref] = l.split("\t");
+        return [ref, sha] as const;
+      }),
+  );
+const pacificDate = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+// ---- the git host
+mkdirSync(join(out, "host/gl/acme"), { recursive: true });
+mkdirSync(join(out, "host/gh/acme"), { recursive: true });
+for (const r of ["gl/acme/board.git", "gh/acme/board-gh.git", "gh/acme/other.git"]) gitOk(out, ["init", "-q", "--bare", join(out, "host", r)]);
+const hostLogFile = join(out, "host.jsonl");
+writeFileSync(hostLogFile, "");
+const hostLog = () =>
+  readFileSync(hostLogFile, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+let hostProc: ChildProcess | null = null;
+async function startHost() {
+  const h = spawn(process.execPath, [join(root, "server/test/mirror-host.ts"), "--port", String(hostPort), "--root", join(out, "host"), "--token", TOKEN, "--admin", ADMIN, "--app-id", APP_ID, "--public-key", join(out, "app.pub.pem"), "--installed", "acme/board-gh", "--log", hostLogFile], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((ok, fail) => {
+    h.stdout!.on("data", (d) => String(d).includes("listening") && ok());
+    h.on("exit", (code) => fail(new Error(`the host exited ${code}`)));
+  });
+  return h;
+}
+
+// ---- the server
+let server: ChildProcess | null = null;
+const serverLog: string[] = [];
+const appEnv = { GITHUB_APP_ID: APP_ID, GITHUB_APP_PRIVATE_KEY_FILE: join(out, "app.pem"), GITHUB_API_URL: `${hostBase}/api/v3`, GITHUB_URL: `${hostBase}/gh` };
+async function startServer(dataDir: string, extra: Record<string, string>) {
+  const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", MIRROR_KEY_FILE: join(out, "mirror.key"), ...extra };
+  for (const k of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_FILE", "GITHUB_API_URL", "GITHUB_URL", "GIT_MIRROR_EVERY_H"]) if (!(k in extra)) delete env[k];
+  const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], { stdio: ["ignore", "pipe", "pipe"], env });
+  const lines: string[] = [];
+  s.stdout!.on("data", (d) => (lines.push(String(d)), serverLog.push(String(d))));
+  s.stderr!.on("data", (d) => (lines.push(String(d)), serverLog.push(String(d))));
+  await new Promise<void>((ok, fail) => {
+    const t = setInterval(() => {
+      if (lines.join("").includes("listening on")) {
+        clearInterval(t);
+        ok();
+      }
+    }, 50);
+    s.on("exit", (code) => {
+      clearInterval(t);
+      fail(new Error(`server exited ${code}: ${lines.join("").slice(-1500)}`));
+    });
+    setTimeout(() => fail(new Error("the server did not start")), 90000);
+  });
+  return s;
+}
+async function stopServer(s: ChildProcess) {
+  if (s.exitCode !== null) return;
+  const exited = new Promise((r) => s.once("exit", r));
+  s.kill("SIGTERM");
+  await exited;
+}
+
+const api = async <T>(method: string, path: string, body?: unknown) => {
+  const r = await fetch(`${base}${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) });
+  return { status: r.status, body: (await r.json()) as T };
+};
+type Status = { at: number; trigger: string; result: string; message: string; ours?: string; theirs?: string | null; branch?: string | null; lines?: string[]; tags?: { pushed: string[]; refused: string[] } };
+type Info = { kind: string; label: string; webUrl: string; branch: string; lastOk: number | null; nextAt: number; status: Status | null };
+/** Wait for a sync after @a after (ms) by @a trigger. */
+async function nextSync(id: string, after: number, trigger: string, ms = 30000) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) {
+    const r = await api<Info>("GET", `/api/projects/${id}/mirror`);
+    if (r.status === 200 && r.body.status && r.body.status.at >= after && r.body.status.trigger === trigger) return r.body.status;
+  }
+  return null;
+}
+const syncNow = async (id: string) => (await api<Status>("POST", `/api/projects/${id}/mirror/sync`)).body;
+/** A library-only import over HTTP (B3a): a change on SharedCopper's side. */
+async function importFile(id: string, path: string, data: string, author: string) {
+  const form = new FormData();
+  form.append("files", new Blob([data]), path);
+  form.set("source", "local edit");
+  form.set("author", author);
+  const r = await fetch(`${base}/api/projects/${id}/files`, { method: "POST", body: form });
+  if (r.status !== 200) throw new Error(`import ${path}: ${r.status} ${await r.text()}`);
+}
+
+let status = 0;
+try {
+  hostProc = await startHost();
+  const data = join(out, "data");
+  server = await startServer(data, appEnv);
+  const live = readTree(join(opt.fixture!, "live"));
+  const up = new FormData();
+  up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
+  up.set("by", "Uploader");
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
+  const id = created.id;
+  const scUrl = `${base}/git/${id}`;
+  const glUrl = `${hostBase}/gl/acme/board.git`;
+  const fps = Object.keys(live).filter((p) => p.startsWith("lib/ESP-XB2.pretty/") && p.endsWith(".kicad_mod")).sort();
+  log(`project ${id}; footprints ${fps.slice(0, 3).join(", ")}`);
+  const descr = (text: string, tag: string) => text.replace(/\(descr "([^"]*)"/, `(descr "$1 (${tag})"`);
+
+  // ---- 1. the config API
+  const refused = [
+    ["file URL", { kind: "token", url: "file:///etc", token: "x" }],
+    ["http to another host", { kind: "token", url: "http://example.com/a/b.git", token: "x" }],
+    ["a token in the URL", { kind: "token", url: "https://user:secret@gitlab.com/a/b.git", token: "x" }],
+    ["no token", { kind: "token", url: "https://gitlab.com/a/b.git" }],
+    ["ssh", { kind: "token", url: "ssh://git@gitlab.com/a/b.git", token: "x" }],
+    ["a GitHub repo that isn't owner/name", { kind: "github-app", repo: "https://github.com/a" }],
+    ["SharedCopper's own branch prefix", { kind: "github-app", repo: "acme/board-gh", branch: "sharedcopper/x" }],
+    ["an unknown kind", { kind: "ftp" }],
+  ] as const;
+  const answers = [];
+  for (const [what, body] of refused) answers.push([what, await api<{ error: string }>("PUT", `/api/projects/${id}/mirror`, body)] as const);
+  check("config: bad settings are refused (400, saying why)", answers.every(([, r]) => r.status === 400 && r.body.error.length > 10), answers.map(([w, r]) => `${w}: ${r.status} ${r.body.error}`));
+  check("config: no mirror yet (404)", (await api("GET", `/api/projects/${id}/mirror`)).status === 404);
+
+  // ---- 2. a token mirror: synced at once
+  const t2 = Date.now();
+  const set = await api<Info>("PUT", `/api/projects/${id}/mirror`, { kind: "token", url: glUrl, token: TOKEN, username: "sc-bot", by: "Carol" });
+  check("token mirror: set; the answer has no token", set.status === 200 && set.body.kind === "token" && set.body.branch === "master" && !JSON.stringify(set.body).includes(TOKEN), set.body);
+  let st = await nextSync(id, t2, "new");
+  let host = refsOf(glUrl, true);
+  let sc = refsOf(scUrl);
+  check("token mirror: the first sync pushed master", st?.result === "pushed" && host.get("refs/heads/master") === sc.get("refs/heads/master") && !!sc.get("refs/heads/master"), { st, host: [...host], sc: [...sc] });
+  const db = Buffer.concat([join(data, "sharedcopper.db"), join(data, "sharedcopper.db-wal")].filter(existsSync).map((p) => readFileSync(p)));
+  check("token mirror: the token isn't in the database in clear", db.length > 0 && !db.includes(TOKEN));
+  check("token mirror: git authenticated as the token's user", hostLog().some((e) => e.git === "gl/acme/board" && e.user === "sc-bot") && !hostLog().some((e) => e.git === "gl/acme/board" && e.user === "refused" && e.auth === "basic"));
+  st = await syncNow(id);
+  check("token mirror: a second sync has nothing to push", st.result === "up-to-date", st);
+
+  // ---- 3. a commit made on the mirror: imported
+  const m1 = join(out, "mirror-clone");
+  hostGit(out, ["clone", "-q", glUrl, "mirror-clone"]);
+  const schPath = join(m1, "esp-xb2-head.kicad_sch");
+  let text = readFileSync(schPath, "utf8");
+  const inst = text.indexOf("\n\t(symbol\n\t\t(lib_id ");
+  const valueAt = text.indexOf('(property "Value" "', inst);
+  const valueEnd = text.indexOf('"', valueAt + 19);
+  text = `${text.slice(0, valueAt + 19)}FROM-MIRROR-1${text.slice(valueEnd)}`;
+  writeFileSync(schPath, text);
+  hostGit(m1, ["commit", "-qam", "A value changed on the mirror"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const erin1 = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  const schSeq0 = (await api<{ schSeq: number }>("GET", `/api/projects/${id}`)).body.schSeq;
+  st = await syncNow(id);
+  const info3 = (await api<{ schSeq: number }>("GET", `/api/projects/${id}`)).body;
+  const hist = (await api<{ versions: { seq: number; author: string; summary: string }[] }>("GET", `/api/projects/${id}/schematic/history?limit=2`)).body.versions[0];
+  sc = refsOf(scUrl);
+  check("ahead: the mirror's commit is imported as a schematic version", st.result === "imported" && info3.schSeq === schSeq0 + 1 && /SharedCopper: imported [0-9a-f]{12}: schematic version/.test(st.lines?.join("\n") ?? ""), { st, schSeq: info3.schSeq });
+  check("ahead: by its author, labelled with the mirror", hist.author === "Erin" && hist.summary.startsWith(`Update files (mirror 127.0.0.1:${hostPort}/gl/acme/board ${erin1.slice(0, 12)})`), hist);
+  check("ahead: SharedCopper's master is the mirror's commit", sc.get("refs/heads/master") === erin1);
+  const schNow = (await api<{ files: Record<string, string> }>("GET", `/api/projects/${id}/schematic`)).body.files["esp-xb2-head.kicad_sch"];
+  check("ahead: the live schematic has the change", schNow.includes("FROM-MIRROR-1"));
+
+  // ---- 4. named versions are tags
+  let t4 = Date.now();
+  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev A", by: "Alice" });
+  await api("PUT", `/api/boards/${created.board}/history/names/0`, { name: "Rev A", by: "Bob" });
+  st = await nextSync(id, t4, "named");
+  host = refsOf(glUrl, true);
+  sc = refsOf(scUrl);
+  const tagged = (refs: Map<string, string>, tag: string) => refs.get(`refs/tags/${tag}^{}`);
+  const upload = gitOk(m1, ["rev-list", "--max-parents=0", "HEAD"]).trim();
+  check("tags: the names' sync pushed them, once for both names", !!st && st.tags?.pushed.sort().join() === "Rev-A,Rev-A-2", st);
+  check("tags: Rev A (schematic) on the imported commit, Rev-A-2 (the PCB's upload) on the upload", tagged(host, "Rev-A") === erin1 && tagged(host, "Rev-A-2") === upload, [...host].filter(([r]) => r.startsWith("refs/tags")));
+  check("tags: clones of /git/<id> have them too", tagged(sc, "Rev-A") === erin1 && tagged(sc, "Rev-A-2") === upload);
+  hostGit(m1, ["fetch", "-q", "--tags"]);
+  const tagMsg = gitOk(m1, ["cat-file", "tag", "Rev-A"]);
+  check("tags: annotated, by SharedCopper, naming the version", /^tagger SharedCopper <> \d+ \+0000$/m.test(tagMsg) && tagMsg.includes(`Schematic version ${info3.schSeq}, named by Alice.`) && tagMsg.includes(`SharedCopper-Version: schematic ${info3.schSeq}`), tagMsg);
+
+  // ---- 5. diverged
+  const fp0 = fps[0];
+  const fp1 = fps[1];
+  await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "here"), "Dana");
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  writeFileSync(join(m1, fp1), descr(readFileSync(join(m1, fp1), "utf8"), "there"));
+  hostGit(m1, ["commit", "-qam", "A footprint description on the mirror"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const erin2 = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  const t5 = new Date();
+  st = await syncNow(id);
+  const day = pacificDate(t5);
+  host = refsOf(glUrl, true);
+  sc = refsOf(scUrl);
+  check("diverged: nothing forced; the mirror's master is still its own", st.result === "diverged" && host.get("refs/heads/master") === erin2, { st, master: host.get("refs/heads/master") });
+  check(`diverged: SharedCopper's master is on sharedcopper/${day}`, st.branch === `sharedcopper/${day}` && host.get(`refs/heads/sharedcopper/${day}`) === sc.get("refs/heads/master"), [...host].filter(([r]) => r.startsWith("refs/heads")));
+  const listed = (await api<{ id: string; mirror: Info | null }[]>("GET", "/api/projects")).body.find((p) => p.id === id);
+  check("diverged: the project list says so", listed?.mirror?.status?.result === "diverged" && listed.mirror.status.branch === `sharedcopper/${day}` && listed.mirror.label === `127.0.0.1:${hostPort}/gl/acme/board`, listed?.mirror);
+  await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "here again"), "Dana");
+  st = await syncNow(id);
+  host = refsOf(glUrl, true);
+  sc = refsOf(scUrl);
+  check("diverged: the next sync fast-forwards the same branch", st.result === "diverged" && st.branch === `sharedcopper/${day}` && host.get(`refs/heads/sharedcopper/${day}`) === sc.get("refs/heads/master") && host.get("refs/heads/master") === erin2, st);
+  // The mirror's owner merges SharedCopper's branch: a descendant of SharedCopper's master again
+  hostGit(m1, ["fetch", "-q", "origin"]);
+  hostGit(m1, ["merge", "-q", "--no-edit", `origin/sharedcopper/${day}`], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const merged = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  st = await syncNow(id);
+  sc = refsOf(scUrl);
+  const fpNow = await (await fetch(`${base}/api/projects/${id}/files/${fp1}`)).text();
+  check("merged on the mirror: imported; SharedCopper's master is the merge", st.result === "imported" && sc.get("refs/heads/master") === merged && fpNow.includes("(there)"), { st, fp: fpNow.slice(0, 120) });
+
+  // ---- 6. blocked: a file SharedCopper doesn't keep
+  writeFileSync(join(m1, "README.md"), "# Board\n");
+  hostGit(m1, ["add", "README.md"]);
+  hostGit(m1, ["commit", "-qm", "A readme"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  st = await syncNow(id);
+  sc = refsOf(scUrl);
+  check("blocked: a README on the mirror isn't imported; the status says why", st.result === "blocked" && sc.get("refs/heads/master") === merged && (st.lines ?? []).some((l) => /README\.md: not part of the KiCad project/.test(l)) && /^Can't import commits from .*\. README\.md/.test(st.message), st);
+  hostGit(m1, ["rm", "-q", "README.md"]);
+  hostGit(m1, ["commit", "-qm", "No readme"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const noReadme = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  st = await syncNow(id);
+  sc = refsOf(scUrl);
+  check("blocked: removing it brings the mirror back in", st.result === "imported" && sc.get("refs/heads/master") === noReadme, st);
+
+  // ---- 7. a tag the mirror already has elsewhere
+  hostGit(m1, ["tag", "Rev-B", upload]);
+  hostGit(m1, ["push", "-q", "origin", "Rev-B"]);
+  t4 = Date.now();
+  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev B", by: "Alice" });
+  st = await nextSync(id, t4, "named");
+  host = refsOf(glUrl, true);
+  check("tag conflict: refused, the mirror's tag kept", !!st && (st.tags?.refused ?? []).some((t) => t.startsWith("Rev-B")) && host.get("refs/tags/Rev-B") === upload && st.result === "up-to-date", st);
+
+  // ---- 8. the GitHub App
+  const before8 = hostLog().length;
+  const t8 = Date.now();
+  const gh = await api<Info>("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/board-gh" });
+  st = await nextSync(id, t8, "new");
+  const ghUrl = `${hostBase}/gh/acme/board-gh.git`;
+  host = refsOf(ghUrl, true);
+  sc = refsOf(scUrl);
+  const ghLog = hostLog().slice(before8);
+  const tokenAsk = ghLog.find((e) => e.api === "access_tokens");
+  check("GitHub App: set (label from GITHUB_URL)", gh.status === 200 && gh.body.label === `127.0.0.1:${hostPort}/gh/acme/board-gh`, gh.body);
+  check("GitHub App: pushed master and the tags", st?.result === "pushed" && host.get("refs/heads/master") === sc.get("refs/heads/master") && tagged(host, "Rev-A") === erin1, { st, host: [...host] });
+  check("GitHub App: found the installation with a valid App JWT", ghLog.some((e) => e.api === "installation" && e.repo === "acme/board-gh" && e.jwt === "ok"), ghLog.filter((e) => e.api));
+  check("GitHub App: asked for a token for that repository only, contents:write", tokenAsk?.jwt === "ok" && JSON.stringify(tokenAsk.repositories) === '["board-gh"]' && (tokenAsk.permissions as Record<string, string>)?.contents === "write", tokenAsk);
+  check("GitHub App: git authenticated with the installation token", ghLog.some((e) => e.git === "gh/acme/board-gh" && e.user === "app") && !ghLog.some((e) => e.git === "gh/acme/board-gh" && e.user === "refused" && e.auth === "basic"));
+  const t8b = Date.now();
+  await api("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/other" });
+  st = await nextSync(id, t8b, "new");
+  check("GitHub App: a repository without the App says so", st?.result === "error" && /isn't installed on acme\/other/.test(st.message), st);
+  const t8c = Date.now();
+  await api("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/board-gh" });
+  await nextSync(id, t8c, "new");
+
+  // ---- 9. a restart without the App: refused; with it and a short schedule: syncs on its own
+  await stopServer(server);
+  server = null;
+  let startErr = "";
+  try {
+    server = await startServer(data, {});
+  } catch (e) {
+    startErr = String((e as Error).message);
+  }
+  check("restart without the App while a project uses it: the server refuses to start", !server && /GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE aren't set/.test(startErr), startErr.slice(-400));
+  if (server) await stopServer(server);
+  server = await startServer(data, { ...appEnv, GIT_MIRROR_EVERY_H: "0.002" });
+  await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "scheduled"), "Dana");
+  st = await nextSync(id, Date.now(), "daily", 40000);
+  host = refsOf(ghUrl, true);
+  sc = refsOf(scUrl);
+  check("schedule: a sync on its own pushes the import", st?.result === "pushed" && host.get("refs/heads/master") === sc.get("refs/heads/master"), st);
+
+  // ---- 10. secrets and removal
+  const logText = serverLog.join("");
+  check("no token in the server's log", !logText.includes(TOKEN) && !/ghs_[0-9a-f]{10}/.test(logText) && !logText.includes(Buffer.from(`sc-bot:${TOKEN}`).toString("base64")));
+  const del = await api("DELETE", `/api/projects/${id}/mirror`);
+  check("DELETE removes the mirror", del.status === 200 && (await api("GET", `/api/projects/${id}/mirror`)).status === 404);
+} catch (e) {
+  status = 1;
+  check("the test ran to the end", false, String((e as Error).stack ?? e));
+} finally {
+  if (server) await stopServer(server).catch(() => undefined);
+  hostProc?.kill("SIGTERM");
+  writeFileSync(join(out, "git.log"), gitLog.join("\n"));
+  writeFileSync(join(out, "server.log"), serverLog.join(""));
+  const failed = checks.filter((c) => !c.ok);
+  results.summary = `${checks.length - failed.length} of ${checks.length} checks pass`;
+  writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));
+  console.log(results.summary);
+  if (failed.length) status = 1;
+  process.exit(status);
+}

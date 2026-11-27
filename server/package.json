@@ -13,6 +13,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@octokit/auth-app": "8.3.1",
+    "@octokit/request": "10.0.16",
     "drizzle-orm": "1.0.0-rc.6",
     "fflate": "0.8.3",
     "ws": "8.18.3"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The server's metadata (hosting phase 1; docs/design/seams.md "Db"): boards and projects, a
-// project's files (path -> blob) and imports, version names, the git remote's commit mapping, and
-// the trash's records, in SQL through Drizzle (schema: db/schema.ts, migrations: server/drizzle/).
+// project's files (path -> blob) and imports, version names, the git remote's commit mapping, the
+// projects' mirrors (B3c), and the trash's records, in SQL through Drizzle (schema: db/schema.ts, migrations: server/drizzle/).
 // One backend today, a SQLite file in the data directory (<data>/sharedcopper.db, node:sqlite);
 // Cloudflare D1 takes the same schema and migrations.
 //
@@ -44,6 +44,9 @@ export interface TrashRecord {
 }
 
 type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
+
+/** A project's mirror as stored (git-mirror.ts reads it). */
+export type MirrorRow = Row<typeof t.gitMirrors>;
 
 /** A row's nullable column as an optional field (absent when null), as the JSON files had it. */
 const opt = <K extends string, V>(k: K, v: V | null): { [P in K]?: V } => (v === null ? {} : ({ [k]: v } as { [P in K]?: V }));
@@ -392,6 +395,29 @@ export class MetaDb {
     if (!c) return void this.d.delete(t.gitPushPending).where(eq(t.gitPushPending.projectId, project)).run();
     const row = { projectId: project, sha: c.sha, schematic: c.state.schematic, board: c.state.board, imports: c.state.imports, kind: c.kind, at: c.at };
     this.d.insert(t.gitPushPending).values(row).onConflictDoUpdate({ target: t.gitPushPending.projectId, set: row }).run();
+  }
+
+  // ---- Mirrors (B3c)
+
+  mirror(project: string): MirrorRow | undefined {
+    return this.d.select().from(t.gitMirrors).where(eq(t.gitMirrors.projectId, project)).get();
+  }
+
+  mirrors(): MirrorRow[] {
+    return this.d.select().from(t.gitMirrors).orderBy(asc(t.gitMirrors.projectId)).all();
+  }
+
+  /** Set a project's mirror (a new one: its sync history starts over). */
+  setMirror(row: MirrorRow) {
+    this.d.insert(t.gitMirrors).values(row).onConflictDoUpdate({ target: t.gitMirrors.projectId, set: row }).run();
+  }
+
+  removeMirror(project: string) {
+    return this.d.delete(t.gitMirrors).where(eq(t.gitMirrors.projectId, project)).run().changes > 0;
+  }
+
+  setMirrorSync(project: string, fields: Partial<Pick<MirrorRow, "lastAttempt" | "lastOk" | "status">>) {
+    this.d.update(t.gitMirrors).set(fields).where(eq(t.gitMirrors.projectId, project)).run();
   }
 
   // ---- The trash

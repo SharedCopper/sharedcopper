@@ -13,7 +13,7 @@
 #   core        + core-harness: kicad-web-core.mjs/.wasm, precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
-#   server-deps the server's runtime packages (ws, fflate, drizzle-orm)
+#   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
 #   runtime     Node (slim) running server/src/main.ts as a non-root user
 # Configuration and volume: see README.md "Run it" and server/src/main.ts.
 

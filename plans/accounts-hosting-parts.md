@@ -107,8 +107,9 @@ migration.
        in order"; branch `worktree-agent-a42a742bf3352beac`, background agent of the main SharedCopper thread);
        plan [hosting-phase1.md](hosting-phase1.md), design [seams.md](../docs/design/seams.md), results
        [hosting-phase1-results.md](../docs/build/hosting-phase1-results.md); merged to master `713e924`, CI green (run
-       46008992510). Not deployed yet (back up `/data` first:
-       the first start takes the metadata files into the database; no way back to an older image but the backup).
+       46008992510). Deployed 2026-11-27 as `b1474b9` (with M10 g; ops
+       `bb2495c0`), without a volume backup (user: "Backups are independent"); mirror clones of both projects
+       taken just before matched the git remote after the migration, commit for commit.
        - Built: `BlobStore` (`FsBlobStore`; a board's upload and every version of a project's files,
          content-addressed), `MetaDb` (Drizzle 1.0 RC on node:sqlite, `sharedcopper.db`; boards, projects, files,
          imports, names, git mapping, trash), the legacy files taken in once, losslessly or not at all, and kept;
@@ -121,6 +122,8 @@ migration.
          its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
 2. [ ] Accounts + orgs (better-auth, Drizzle; SQLite locally), peers carry user ids, server-side view
        state replaces `BrowserViewStateStore`, project permissions.
+       Namespaced URLs (`/<org-or-user>/<project>`, `.git` for the remote; `/git/<id>` and `/p/<id>` kept as
+       permanent aliases; route prefixes reserved as slugs): https://github.com/cinderblock/SharedCopper/issues/2
 3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.
 4. [ ] Parts DB schema + LCSC/JLCPCB adapter + `.kicad_httplib` + chooser integration. Needs Q4.
 5. [ ] Quote: BOM/CPL/fab jobs (M10/M11) → JLCPCB quote → hand-off to the user's JLC account.

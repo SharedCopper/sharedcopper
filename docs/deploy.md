@@ -30,6 +30,7 @@ Environment (all optional; the image sets the paths):
 | `CHECKPOINT_REPLAY_MS` | `1000` | ...and as soon as the edits since the last one take this many milliseconds to replay (each edit's apply time is measured and kept in `journal.cost`), so rebuilding an old version of a big board replays at most about this long after loading a save. Saves are gzipped: about 0.15 MB each for a 600 KB board (one every 200 edits), [about 23 MB each for 70 MB vme-wren](build/b1b-results.md#b1c-cost-based-checkpoints) (one every ~50 edits there: about 0.47 MB of disk per edit, against 0.35 MB for the plain saves every 200 edits before). `0` keeps them by count only; a negative or non-numeric value stops the server at startup |
 | `DOC_IDLE_S` | `600` | Close a document (a board, or a project's schematic) once no page, request or job has used it for this many seconds, its snapshot written first; it reopens on its next use (pages reconnect as after a restart; from its snapshot about 0.1 s for the ESP-XB2 head, 1.5 s for 70 MB vme-wren: [results](build/hosting-phase1-results.md)). Keeps the memory to the documents in use. `0`: never; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: kicad-symbols 10.0.8), served at `/symlib/` |
@@ -362,6 +363,11 @@ git push                                          # your commits, imported as ed
   lists the versions and ends with the state (`SharedCopper-Schematic: <seq>`, `SharedCopper-PCB: <seq>`,
   `SharedCopper-Imports: <n>`). Commits never change once fetched: the same history gives the same SHAs,
   across restarts. A name given to a version after it was fetched doesn't rename that commit.
+- **Tags**: each named version is an annotated tag (B3c), its name the version's name with what git
+  doesn't allow in a tag name made `-` (`Rev A` → `Rev-A`), on the first commit that has that version,
+  tagged by `SharedCopper` at the time it was named (`SharedCopper-Version: schematic <seq>` in the
+  message). Tags never move or disappear: renaming a version adds a tag for the new name, and a second
+  version with a name already used gets `<name>-2`.
 - **A push** is taken only on `master`, as a fast-forward of the commit for the live state. SharedCopper
   imports the pushed files (as `POST .../files` does) as one version of the schematic and one of the PCB,
   by the pushed commit's author, labelled `Update files (git push <sha>)`, and `master` becomes your
@@ -384,6 +390,77 @@ git push                                          # your commits, imported as ed
   file, or be merged with live edits (pull first).
 - **The server** needs git 2.31 or later (the image has it) and runs git's own `git http-backend`; it
   refuses to start without git or with a hook it can't execute (`server/git-hooks/pre-receive`).
+
+### Mirrors: GitHub or another git host (B3c)
+
+A project can keep its repository (above) on GitHub, through SharedCopper's GitHub App, or on any git host
+over HTTPS with an access token (GitLab, Gitea, Forgejo/Codeberg, or GitHub with a fine-grained token).
+One mirror per project, set through the API until accounts exist:
+
+```bash
+# GitHub, through the App (installed on that repository)
+curl -X PUT https://host/api/projects/<id>/mirror -H 'Content-Type: application/json' \
+  -d '{"kind": "github-app", "repo": "owner/name", "by": "Cameron"}'
+# Another host: its HTTPS URL and a token allowed to push (username: the host's, any for GitLab)
+curl -X PUT https://host/api/projects/<id>/mirror -H 'Content-Type: application/json' \
+  -d '{"kind": "token", "url": "https://gitlab.com/owner/name.git", "token": "glpat-...", "username": "oauth2"}'
+curl https://host/api/projects/<id>/mirror                  # where, when, and how the last sync went
+curl -X POST https://host/api/projects/<id>/mirror/sync     # sync now; answers the outcome
+curl -X DELETE https://host/api/projects/<id>/mirror        # stop (nothing on the mirror is touched)
+```
+
+`branch` (default `master`) is the mirror's branch that follows SharedCopper's `master`. A new mirror
+syncs at once; then each one syncs when its last sync is `GIT_MIRROR_EVERY_H` (24) hours old, and about
+5 seconds after a version is named. The token never comes back from the API; it is kept encrypted with
+`MIRROR_KEY_FILE`.
+
+**A sync** makes the commits and tags up to the live state, fetches the mirror's branches, then:
+
+- the mirror's branch is behind SharedCopper's `master` (or missing): SharedCopper pushes `master` to it;
+- it is ahead (someone committed on the mirror, on top of SharedCopper's commits): its new commits are
+  imported as a `git push` to SharedCopper is (above), labelled `Update files (mirror <host/owner/name>
+  <sha>)`, by the commit's author, and SharedCopper's `master` becomes that commit;
+- they have **diverged** (commits on both sides): SharedCopper never force-pushes. Its `master` goes to a
+  branch `sharedcopper/<date>` (US Pacific date; `-2`, ... when that branch can't take it as a
+  fast-forward), the mirror's branch is left alone, and the project list says so. Merge that branch into
+  the mirror's branch there; the next sync imports the merge;
+- the mirror is ahead with files SharedCopper can't import (a README, say): nothing moves; the project
+  list shows the reason. Fix it on the mirror (one more commit is enough).
+
+Then every tag is pushed; a tag the mirror already has on another commit is refused and left as it is
+(`status.tags.refused`). The project list shows each mirror's last sync on the project's card.
+
+- **Limits**: no accounts yet, so anyone who passes the Host check can set a project's mirror, including
+  to any repository the GitHub App is installed on: install the App only on repositories meant for it, and
+  keep the server on the LAN. No webhooks yet (they need a public URL): commits made on the mirror come in
+  at the next sync. A push from the App or a token starts the mirror's GitHub Actions workflows like any
+  push (billed on private repositories).
+- **Startup**: a server with a project mirrored through the App refuses to start without
+  `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_FILE`, and one with a token mirror without
+  `MIRROR_KEY_FILE` (a changed key can't read the stored tokens: set those mirrors again).
+
+| Variable | Default | |
+|---|---|---|
+| `GITHUB_APP_ID` | (none) | The GitHub App's App ID (its settings page). Both or neither with the next one |
+| `GITHUB_APP_PRIVATE_KEY_FILE` | (none) | Path to the App's private key (`.pem`, as GitHub downloads it), e.g. a Docker secret at `/run/secrets/github-app.pem`, readable by uid 1000 |
+| `GITHUB_API_URL`, `GITHUB_URL` | `https://api.github.com`, `https://github.com` | For GitHub Enterprise Server: its API (`https://<host>/api/v3`) and web origins |
+| `MIRROR_KEY_FILE` | (none) | Path to a file with 32 random bytes, base64 (`openssl rand -base64 32`): encrypts the tokens of token mirrors. Needed only for those |
+| `GIT_MIRROR_EVERY_H` | `24` | Hours between a mirror's syncs (more than 0) |
+
+**Setting up the GitHub App** (once per server; github.com → Settings → Developer settings → GitHub
+Apps → New GitHub App, or the organization's own settings for an org-owned App):
+
+- **GitHub App name**: unique on GitHub, e.g. `SharedCopper Sync (<your server>)`; **Homepage URL**: the
+  server's URL or `https://github.com/cinderblock/SharedCopper`.
+- **Callback URL**: none; **Request user authorization (OAuth) during installation**: off; **Webhook**:
+  **Active** unchecked (no webhook yet).
+- **Repository permissions**: **Contents: Read and write**; **Metadata: Read-only** (required). Nothing
+  else: no account or organization permissions, no events.
+- **Where can this GitHub App be installed?**: Only on this account.
+- After **Create GitHub App**: note the **App ID**; under **Private keys**, **Generate a private key** and
+  put the downloaded `.pem` on the server as a secret file (never in git); set `GITHUB_APP_ID` and
+  `GITHUB_APP_PRIVATE_KEY_FILE`.
+- **Install App** → the account → **Only select repositories**: the repositories projects mirror to.
 
 Deleting: in the app, each row of the board list has Delete (a project's board goes with its project, so
 it has none of its own), confirmed inline in the row; the editor has Delete board… or Delete project… in

@@ -29,6 +29,11 @@
 // private socket and with a per-push token, to check and import the pushed commit; only then does
 // receive-pack move master to it. One lock per project covers syncs and receive-packs.
 //
+// Every sync also tags the named versions (makeTags, B3c), and syncMirror keeps the repository on
+// GitHub or another git host (git-mirror.ts): the mirror's branches fetched into hidden refs
+// (refs/sharedcopper/mirror/), master and the tags pushed as fast-forwards, the mirror's new commits
+// imported as a push is (importCommit), a diverged mirror given master on a dated branch, never forced.
+//
 // In the cloud design (plans/accounts-hosting-parts.md) the same bridge runs in the project's
 // container; the mapping is a table in the project's Durable Object and repo.git packs in R2.
 
@@ -41,7 +46,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MetaDb } from "./db.ts";
-import { COMMITTER, planCommits, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
+import { COMMITTER, gitName, planCommits, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
 
 // ---- The seam
 
@@ -57,7 +62,7 @@ export interface GitBridge {
 export interface GitCommitRecord {
   sha: string;
   state: GitState;
-  kind: CommitKind | "push";
+  kind: CommitKind | "push" | "mirror";
   /** ms since the epoch: the commit's time (made), or when it was pushed. */
   at: number;
 }
@@ -65,6 +70,8 @@ export interface GitCommitRecord {
 /** Which commit is which state, per project (db.ts: git_commits; cloud: a Durable Object table). */
 export interface GitCommitStore {
   last(project: string): GitCommitRecord | null;
+  /** Every commit, oldest first. */
+  list(project: string): GitCommitRecord[];
   append(project: string, r: GitCommitRecord): void;
   /** Forget the project's commits (its repository is gone). */
   clear(project: string): void;
@@ -87,6 +94,17 @@ export interface PushInput {
   /** Every path of the base commit's tree and of the pushed tree. */
   oldPaths: string[];
   paths: string[];
+  /** Where it came from, for the import's source (`<via> <sha12>`): "git push", or a mirror's. */
+  via: string;
+}
+
+/** A version's name (B1), for the tags. */
+export interface GitName {
+  doc: "schematic" | "board";
+  seq: number;
+  name: string;
+  by: string;
+  at: number;
 }
 
 export type PushOutcome = { ok: true; state: GitState; lines: string[] } | { ok: false; lines: string[] };
@@ -100,6 +118,8 @@ export interface GitProjectSource {
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
   steps(project: string, from: GitState, to: GitState): Promise<GitStep[]>;
+  /** The named versions of both documents. */
+  names(project: string): Promise<GitName[]>;
   /** The project's files at a state, by path. Throws GitError when they can't be made. */
   tree(project: string, state: GitState): Promise<Map<string, Uint8Array>>;
   /** Check a push against the live state and import it, the check and the import together (nothing
@@ -122,6 +142,10 @@ export class DbGitCommitStore implements GitCommitStore {
 
   last(project: string) {
     return this.db.lastCommit(project);
+  }
+
+  list(project: string) {
+    return this.db.commits(project);
   }
 
   append(project: string, r: GitCommitRecord) {
@@ -173,6 +197,20 @@ function quotePath(path: string) {
   return `${out}"`;
 }
 
+/** A version's name as a tag name: what git forbids in a ref name becomes "-" ("Rev A" -> "Rev-A"). */
+export function tagName(name: string) {
+  let t = name
+    .normalize("NFC")
+    .replace(/[\s~^:?*[\\/\x00-\x1f\x7f]+/g, "-")
+    .replace(/@\{/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  if (t === "@") t = "";
+  if (t.endsWith(".lock")) t = `${t.slice(0, -5)}-lock`;
+  return t.slice(0, 100).replace(/[-.]+$/, "");
+}
+
 interface Run {
   code: number;
   stdout: Buffer;
@@ -193,15 +231,18 @@ export async function checkGit(git = "git") {
 }
 
 /** Run a command to completion; stdin from @a input. */
-function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: Buffer | string; cwd?: string } = {}): Promise<Run> {
+function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: Buffer | string; cwd?: string; timeoutMs?: number } = {}): Promise<Run> {
   return new Promise((ok, fail) => {
-    const p = spawn(cmd, args, { env: opts.env ?? process.env, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const p = spawn(cmd, args, { env: opts.env ?? process.env, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}) });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     p.stdout.on("data", (d: Buffer) => out.push(d));
     p.stderr.on("data", (d: Buffer) => err.push(d));
     p.on("error", fail);
-    p.on("close", (code) => ok({ code: code ?? -1, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString() }));
+    p.on("close", (code, signal) =>
+      ok({ code: code ?? -1, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString() + (signal && opts.timeoutMs ? `
+(stopped after ${Math.round(opts.timeoutMs / 1000)} s)` : "") }),
+    );
     p.stdin.on("error", () => {
       // the process exited before reading all of it: its exit code says why
     });
@@ -222,9 +263,82 @@ function configEnv(settings: [string, string][]) {
 /** The environment for git processes: this one's, without any repository it may point at. */
 function baseEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_|CONFIG_VALUE_|CONFIG_PARAMETERS|NAMESPACE|QUARANTINE_PATH|PROTOCOL)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_|CONFIG_VALUE_|CONFIG_PARAMETERS|NAMESPACE|QUARANTINE_PATH|PROTOCOL|ASKPASS)|SSH_ASKPASS)/.test(k)) delete env[k];
   return env;
 }
+
+/** A mirror's remote for one sync (git-mirror.ts GitMirror.remote()). */
+export interface MirrorRemote {
+  /** https:// (http:// only to loopback: git-mirror.ts checks). */
+  url: string;
+  username: string;
+  password: string;
+  /** The mirror's branch that follows master. */
+  branch: string;
+  /** For logs and messages, e.g. "github.com/owner/repo". */
+  label: string;
+}
+
+/** What a mirror sync did. */
+export interface MirrorOutcome {
+  /** pushed: master went to the mirror's branch; up-to-date: nothing to push; imported: the mirror's
+   *  new commits came in; diverged: master went to `branch`; blocked: the mirror is ahead, with
+   *  commits that can't be imported (`lines` say why). */
+  result: "pushed" | "up-to-date" | "imported" | "diverged" | "blocked";
+  /** SharedCopper's master after the sync. */
+  ours: string;
+  /** The mirror's branch before the sync (null: it had none). */
+  theirs: string | null;
+  /** diverged: the branch that has SharedCopper's master. */
+  branch: string | null;
+  lines: string[];
+  tags: { pushed: string[]; refused: string[] };
+}
+
+/** Where a fetch puts the mirror's branches: hidden like the staging ref (transfer.hideRefs). */
+const MIRROR_REFS = "refs/sharedcopper/mirror/";
+/** The longest a fetch or push may take. */
+const MIRROR_TIMEOUT_MS = 10 * 60_000;
+
+/** git's environment for a mirror's fetch and push: the credentials as a header for that origin only
+ *  (never in the URL or argv), no credential helpers or prompts, https (and http) only, objects checked. */
+function mirrorEnv(remote: MirrorRemote): NodeJS.ProcessEnv {
+  const origin = new URL(remote.url).origin;
+  const basic = Buffer.from(`${remote.username}:${remote.password}`).toString("base64");
+  return {
+    ...baseEnv(),
+    GIT_TERMINAL_PROMPT: "0",
+    ...configEnv([
+      ["credential.helper", ""],
+      [`http.${origin}/.extraHeader`, `Authorization: Basic ${basic}`],
+      ["protocol.allow", "never"],
+      ["protocol.https.allow", "always"],
+      ["protocol.http.allow", "always"],
+      ["transfer.fsckObjects", "true"],
+      ["http.lowSpeedLimit", "1000"],
+      ["http.lowSpeedTime", "60"],
+    ]),
+  };
+}
+
+/** @a text without the remote's secret (git may echo a header or URL in an error). */
+function scrubSecret(text: string, remote: MirrorRemote) {
+  const basic = Buffer.from(`${remote.username}:${remote.password}`).toString("base64");
+  let out = text;
+  for (const s of [remote.password, basic]) if (s) out = out.split(s).join("***");
+  return out;
+}
+
+/** git's error output as one line, without its "fatal:"/"error:"/"remote:" prefixes. */
+const gitReason = (stderr: string) =>
+  stderr
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^(fatal|error|remote|hint): */i, "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+/** YYYY-MM-DD in US Pacific time (the dated branch of a diverged mirror). */
+export const pacificDate = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 interface PushContext {
   project: string;
@@ -240,6 +354,8 @@ export class FileGitBridge implements GitBridge {
   private readonly log: (msg: string) => void;
   private readonly git: string;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** One mirror sync at a time per project (its network steps run outside `locks`). */
+  private readonly mirrorLocks = new Map<string, Promise<unknown>>();
   private readonly pushes = new Map<string, PushContext>();
   private readonly socket: string;
   private readonly hookServer: Server;
@@ -275,15 +391,15 @@ export class FileGitBridge implements GitBridge {
   }
 
   /** Run @a f with the project's lock (syncs and receive-packs one at a time per project). */
-  private async locked<T>(project: string, f: () => Promise<T>): Promise<T> {
-    const prev = this.locks.get(project) ?? Promise.resolve();
+  private async locked<T>(project: string, f: () => Promise<T>, locks = this.locks): Promise<T> {
+    const prev = locks.get(project) ?? Promise.resolve();
     const next = prev.then(f, f);
     const tail = next.catch(() => undefined);
-    this.locks.set(project, tail);
+    locks.set(project, tail);
     try {
       return await next;
     } finally {
-      if (this.locks.get(project) === tail) this.locks.delete(project);
+      if (locks.get(project) === tail) locks.delete(project);
     }
   }
 
@@ -299,9 +415,13 @@ export class FileGitBridge implements GitBridge {
     return r;
   }
 
-  private async ref(repo: string) {
-    const r = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/master"], { ok: [0, 1] });
+  private async ref(repo: string, name = "refs/heads/master") {
+    const r = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`], { ok: [0, 1] });
     return r.code === 0 ? r.stdout.toString().trim() : null;
+  }
+
+  private async isAncestor(repo: string, a: string, b: string) {
+    return (await this.inRepo(repo, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
   }
 
   /** The project's repository, made when there is none: then the mapping (commits of a repository
@@ -334,7 +454,10 @@ export class FileGitBridge implements GitBridge {
       await this.inRepo(p.repo, ["update-ref", "refs/heads/master", last.sha]);
     }
     const live = await this.source.state(project);
-    if (last && sameState(last.state, live)) return last;
+    if (last && sameState(last.state, live)) {
+      await this.makeTags(project, p.repo);
+      return last;
+    }
 
     const t0 = performance.now();
     const plans: CommitPlan[] = [];
@@ -414,7 +537,72 @@ export class FileGitBridge implements GitBridge {
     await this.inRepo(p.repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
     await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
     this.log(`git ${project}: ${plans.length} commit(s) up to ${JSON.stringify(live)} in ${(performance.now() - t0).toFixed(0)} ms, master ${tip.sha}`);
+    await this.makeTags(project, p.repo);
     return tip;
+  }
+
+  /**
+   * An annotated tag for each named version that has none yet (B3c; clones and mirrors get them).
+   * Tags never move or go away: a renamed version gets another tag, a version whose name another
+   * version's tag already has gets `<name>-2`, ... Each points at the first commit whose state has the
+   * version; tagger SharedCopper at the name's time, so the same names make the same tags.
+   */
+  private async makeTags(project: string, repo: string) {
+    const names = (await this.source.names(project)).sort((a, b) => a.at - b.at || a.doc.localeCompare(b.doc) || a.seq - b.seq);
+    if (!names.length) return;
+    const existing = await this.tags(repo);
+    const done = new Set([...existing.values()].map((t) => `${t.version}\0${t.subject}`));
+    const commits = this.commits.list(project);
+    let made = 0;
+    for (const n of names) {
+      const version = `${n.doc} ${n.seq}`;
+      const subject = n.name.replace(/\s+/g, " ").trim();
+      if (done.has(`${version}\0${subject}`)) continue;
+      const target = commits.find((c) => (n.doc === "schematic" ? c.state.schematic : c.state.board ?? -1) >= n.seq);
+      if (!target) continue; // not committed yet (the next sync makes it)
+      const at = n.doc === "schematic" ? target.state.schematic : target.state.board!;
+      const stem = (await this.validTag(repo, tagName(n.name))) ?? `${n.doc === "board" ? "pcb" : "schematic"}-v${n.seq}`;
+      let name = stem;
+      for (let i = 2; existing.has(name); i++) {
+        const t = existing.get(name)!;
+        if (t.target === target.sha && t.subject === subject) break; // the same version under another document's name
+        name = `${stem}-${i}`;
+      }
+      if (existing.get(name)?.target === target.sha) {
+        done.add(`${version}\0${subject}`);
+        continue;
+      }
+      const doc = n.doc === "schematic" ? "Schematic" : "PCB";
+      const body = [`${doc} version ${n.seq}, named by ${gitName(n.by)}.`];
+      if (at !== n.seq) body.push(`This commit also has the ${doc === "PCB" ? "PCB" : "schematic"}'s edits after it, up to version ${at}.`);
+      const message = `${subject}\n\n${body.join("\n")}\n\nSharedCopper-Version: ${version}\n`;
+      const obj = `object ${target.sha}\ntype commit\ntag ${name}\ntagger ${COMMITTER} <> ${Math.floor(n.at / 1000)} +0000\n\n${message}`;
+      const sha = (await this.inRepo(repo, ["mktag"], { input: obj })).stdout.toString().trim();
+      await this.inRepo(repo, ["update-ref", `refs/tags/${name}`, sha, ZERO]);
+      existing.set(name, { target: target.sha, subject, version });
+      done.add(`${version}\0${subject}`);
+      made++;
+    }
+    if (made) this.log(`git ${project}: ${made} tag(s) for named versions`);
+  }
+
+  /** The repository's tags: what each points at, its subject, and the version it names. */
+  private async tags(repo: string) {
+    const out = (await this.inRepo(repo, ["for-each-ref", "--format=%(refname:strip=2)%00%(*objectname)%00%(contents:subject)%00%(contents:body)%00", "refs/tags"])).stdout.toString("utf8");
+    const tags = new Map<string, { target: string; subject: string; version: string | null }>();
+    for (const rec of out.split("\0\n")) {
+      if (!rec.trim()) continue;
+      const [name, target, subject, body] = rec.split("\0");
+      tags.set(name, { target, subject, version: /^SharedCopper-Version: (.+)$/m.exec(body ?? "")?.[1] ?? null });
+    }
+    return tags;
+  }
+
+  /** @a name if git takes it as a tag name, else null. */
+  private async validTag(repo: string, name: string) {
+    if (!name) return null;
+    const r = await this.inRepo(repo, ["check-ref-format", `refs/tags/${name}`], { ok: [0, 1] });
+    return r.code === 0 ? name : null;
   }
 
   /** A push imported before a crash: master at it means receive-pack finished, so it is the tip. */
@@ -524,11 +712,29 @@ export class FileGitBridge implements GitBridge {
     const alternates = (body.alternates ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean).map(inside);
     if (!objects || alternates.some((a) => !a)) throw new Error("the hook's object directories are not in this repository");
     const env = { ...baseEnv(), GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates.join(process.platform === "win32" ? ";" : ":") };
-    const git = (args: string[], opts: { input?: string; ok?: number[] } = {}) => this.inRepo(ctx.repo, args, { env, ...opts });
 
-    if ((await git(["merge-base", "--is-ancestor", old, sha], { ok: [0, 1] })).code !== 0)
+    if ((await this.inRepo(ctx.repo, ["merge-base", "--is-ancestor", old, sha], { env, ok: [0, 1] })).code !== 0)
       return reject("SharedCopper doesn't allow replacing existing commits.", "Run git pull, then push without --force.");
-    const author = (await git(["log", "-1", "--format=%an", sha])).stdout.toString().trim() || "someone";
+    const { outcome, author } = await this.importCommit(ctx.project, ctx.repo, env, ctx.base, sha, "git push");
+    if (outcome.ok) {
+      ctx.accepted = { sha, state: outcome.state };
+      this.commits.setPending(ctx.project, { sha, state: outcome.state, kind: "push", at: Date.now() });
+      this.log(`git ${ctx.project}: push ${sha} by ${author} imported: ${JSON.stringify(outcome.state)}`);
+    } else this.log(`git ${ctx.project}: push ${sha} by ${author} refused: ${outcome.lines.join(" | ")}`);
+    return outcome;
+  }
+
+  /**
+   * B3b's push path, for a push (onPush) and a mirror's new commits (syncMirror): the files @a sha
+   * changes from @a base (a descendant of it), checked and imported (GitProjectSource.importPush).
+   * @a env: git's environment (a push's objects are still in quarantine).
+   */
+  private async importCommit(project: string, repo: string, env: NodeJS.ProcessEnv, base: GitCommitRecord, sha: string, via: string): Promise<{ outcome: PushOutcome; author: string }> {
+    let author = "someone";
+    const reject = (...lines: string[]) => ({ outcome: { ok: false as const, lines }, author });
+    const git = (args: string[], opts: { input?: string; ok?: number[] } = {}) => this.inRepo(repo, args, { env, ...opts });
+    const old = base.sha;
+    author = (await git(["log", "-1", "--format=%an", sha])).stdout.toString().trim() || "someone";
 
     // What changed: the trees' paths, then the changed files' contents
     const list = async (commit: string) => {
@@ -564,20 +770,114 @@ export class FileGitBridge implements GitBridge {
       }
     }
 
-    const outcome = await this.source.importPush(ctx.project, {
-      base: ctx.base.state,
+    const outcome = await this.source.importPush(project, {
+      base: base.state,
       sha,
       author,
       changed,
       removed,
       oldPaths: before.map((e) => e.path),
       paths: after.map((e) => e.path),
+      via,
     });
-    if (outcome.ok) {
-      ctx.accepted = { sha, state: outcome.state };
-      this.commits.setPending(ctx.project, { sha, state: outcome.state, kind: "push", at: Date.now() });
-      this.log(`git ${ctx.project}: push ${sha} by ${author} imported: ${JSON.stringify(outcome.state)}`);
-    } else this.log(`git ${ctx.project}: push ${sha} by ${author} refused: ${outcome.lines.join(" | ")}`);
+    return { outcome, author };
+  }
+
+  // ---- Mirrors (B3c): the project's master and tags on another git host
+
+  /**
+   * Sync the project with its mirror (git-mirror.ts): make the commits and tags up to the live state,
+   * fetch the mirror, then
+   *  - the mirror's branch is ours or behind it (or missing): push master to it (a fast-forward);
+   *  - it is ahead of ours: import its new commits through B3b's push path (importCommit), so master
+   *    becomes the mirror's tip; if they can't be imported, nothing moves ("blocked");
+   *  - they diverged: never force: push master to `sharedcopper/<Pacific date>` (`-2`, ... when that
+   *    branch can't take it as a fast-forward), the mirror's branch left alone.
+   * Then push every tag (one the mirror has with another target is refused, never replaced). The
+   * network steps run outside the project's lock; a push the mirror refuses because it moved since the
+   * fetch starts over once.
+   */
+  async syncMirror(project: string, remote: MirrorRemote, now = new Date()): Promise<MirrorOutcome> {
+    return this.locked(
+      project,
+      async () => {
+        for (let attempt = 1; ; attempt++) {
+          const r = await this.mirrorOnce(project, remote, now, attempt === 1);
+          if (r !== "again") return r;
+        }
+      },
+      this.mirrorLocks,
+    );
+  }
+
+  private async mirrorOnce(project: string, remote: MirrorRemote, now: Date, first: boolean): Promise<MirrorOutcome | "again"> {
+    const { repo } = this.paths(project);
+    await this.locked(project, () => this.sync(project));
+    const env = mirrorEnv(remote);
+    const scrub = (text: string) => scrubSecret(text, remote);
+    const net = (args: string[]) => run(this.git, ["--git-dir", repo, ...args], { env, timeoutMs: MIRROR_TIMEOUT_MS });
+
+    // The mirror's branches, into hidden refs (fetching changes nothing on the mirror)
+    const f = await net(["fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", remote.url, `+refs/heads/*:${MIRROR_REFS}*`]);
+    if (f.code) throw new GitError(`Fetch failed: ${gitReason(scrub(f.stderr)) || `git exited ${f.code}`}`);
+
+    const plan = await this.locked(project, async () => {
+      const tip = await this.sync(project);
+      const theirs = await this.ref(repo, `${MIRROR_REFS}${remote.branch}`);
+      const base = { tip, theirs, lines: [] as string[] };
+      if (!theirs || theirs === tip.sha || (await this.isAncestor(repo, theirs, tip.sha))) return { ...base, result: "push" as const, target: theirs === tip.sha ? null : remote.branch };
+      if (await this.isAncestor(repo, tip.sha, theirs)) {
+        const { outcome, author } = await this.importCommit(project, repo, baseEnv(), tip, theirs, `mirror ${remote.label}`);
+        if (!outcome.ok) {
+          this.log(`git ${project}: ${remote.label}'s ${theirs} by ${author} not imported: ${outcome.lines.join(" | ")}`);
+          // A live edit came first: the next round makes its commit, and then they have diverged
+          if (first && outcome.lines[0]?.startsWith("SharedCopper has changes you don't have yet")) return "again" as const;
+          return { ...base, result: "blocked" as const, target: null, lines: outcome.lines };
+        }
+        // The mapping first (the truth), then master, as a push
+        this.commits.append(project, { sha: theirs, state: outcome.state, kind: "mirror", at: Date.now() });
+        await this.inRepo(repo, ["update-ref", "refs/heads/master", theirs, tip.sha]);
+        await this.makeTags(project, repo);
+        this.log(`git ${project}: ${remote.label}'s ${theirs} by ${author} imported: ${JSON.stringify(outcome.state)}`);
+        return { ...base, tip: this.commits.last(project)!, result: "imported" as const, target: null, lines: outcome.lines };
+      }
+      const day = pacificDate(now);
+      for (let i = 1; ; i++) {
+        const name = `sharedcopper/${day}${i > 1 ? `-${i}` : ""}`;
+        const there = await this.ref(repo, `${MIRROR_REFS}${name}`);
+        if (!there || there === tip.sha || (await this.isAncestor(repo, there, tip.sha)))
+          return { ...base, result: "diverged" as const, target: there === tip.sha ? null : name, branch: name };
+      }
+    });
+    if (plan === "again") return plan;
+
+    // The push: master (or the dated branch) and the tags, never forced
+    const refspecs = [...(plan.target ? [`${plan.tip.sha}:refs/heads/${plan.target}`] : []), "refs/tags/*:refs/tags/*"];
+    const p = await net(["push", "--porcelain", remote.url, ...refspecs]);
+    const lines = p.stdout.toString("utf8").split("\n");
+    const refs = lines.map((l) => /^([ +\-*!=])\t([^\t]*)\t(.*)$/.exec(l)).filter((m) => m !== null);
+    if (p.code && !refs.length) throw new GitError(`Push failed: ${gitReason(scrub(p.stderr)) || `git exited ${p.code}`}`);
+    const tags = { pushed: [] as string[], refused: [] as string[] };
+    for (const [, flag, spec, summary] of refs) {
+      const to = spec.slice(spec.indexOf(":") + 1);
+      if (to === `refs/heads/${plan.target}`) {
+        if (flag !== "!") continue;
+        if (first) return "again"; // the mirror moved since the fetch
+        throw new GitError(`Push of ${plan.target} refused: ${scrub(summary)}`);
+      }
+      if (!to.startsWith("refs/tags/")) continue;
+      if (flag === "*") tags.pushed.push(to.slice(10));
+      else if (flag === "!") tags.refused.push(`${to.slice(10)} (${scrub(summary)})`);
+    }
+    const outcome: MirrorOutcome = {
+      result: plan.result === "push" ? (plan.target ? "pushed" : "up-to-date") : plan.result,
+      ours: plan.tip.sha,
+      theirs: plan.theirs,
+      branch: "branch" in plan ? (plan.branch ?? null) : null,
+      lines: plan.lines,
+      tags,
+    };
+    this.log(`git ${project}: mirror ${remote.label}: ${outcome.result}${outcome.branch ? ` (${outcome.branch})` : ""}, master ${outcome.ours}, theirs ${outcome.theirs ?? "none"}, tags +${tags.pushed.length}${tags.refused.length ? `, refused ${tags.refused.join(", ")}` : ""}`);
     return outcome;
   }
 

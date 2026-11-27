@@ -1143,8 +1143,30 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       `base`; files B3a would skip or move are refused, so the tree after the import is the pushed one.
     - Left: per-user tokens (accounts phase 2); merging a push that doesn't build on the live state
       (KiCad 11's merge; today: pull first); a one-file repository for a board uploaded alone; git
-      tags for named versions; names given after a version was fetched don't rename its commit.
-  - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
+      tags for named versions (done in B3c); names given after a version was fetched don't rename its commit.
+  - B3c. Automatic sync to GitHub or another git host, daily at least (user, 2026-11-27: "add a feature
+    of share copper to automatically sync to GitHub or similar daily. We could have a GitHub app if it
+    make things easier"; separate from server backups). Design (Claude, 2026-11-27):
+    - Seam `GitMirror` (a remote URL + a credential provider) with two backends: a GitHub App
+      (installation tokens, one install per repo or org, webhooks) and a plain remote with a token or
+      deploy key (GitLab, Gitea, Codeberg). The sync pushes B3b's `master` (named versions as tags).
+    - Daily, plus on each named version. Before pushing, fetch the mirror: a fast-forward of ours is
+      imported through B3b's push path; a diverged mirror is never force-pushed: ours goes to a branch
+      `sharedcopper/<date>` and the project page says so.
+    - Outbound first (works from the LAN); GitHub's webhook for instant pulls needs a public URL, so it
+      waits for hosting phase 3, with the daily fetch until then.
+    - Per-project config through the API until accounts (phase 2); the App's private key is a server
+      secret. The user creates the GitHub App (one manual step, given when the code is ready).
+    - Built 2026-11-27 (sub-agent of the main SharedCopper thread, branch `t3/b3c-git-mirror-sync`); plan
+      [git-sync-b3c.md](git-sync-b3c.md), results [b3c-results.md](../docs/build/b3c-results.md), usage and
+      the GitHub App's settings in [deploy.md](../docs/deploy.md) "Mirrors". `server/src/git-mirror.ts`
+      (the seam, `GitHubAppMirror` over `@octokit/auth-app`, `TokenMirror`, tokens encrypted with
+      `MIRROR_KEY_FILE`, the schedule), `FileGitBridge.syncMirror` and tags in `git.ts` (named versions are
+      annotated tags, in B3b's clones too, which closes B3b's "git tags" item), `/api/projects/<id>/mirror`,
+      a status line on the project's card. Webhooks wait for public hosting. Merged to master `6c2fda2`, CI
+      green (run 46047317135), not deployed yet.
+    - Left: the user creates the GitHub App and sets its env (deploy.md); webhooks (hosting phase 3);
+      config in the UI with accounts; a mirror can't add a board or rename a sheet (B3b's push limits).
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI

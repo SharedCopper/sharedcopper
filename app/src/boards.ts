@@ -44,6 +44,16 @@ interface ProjectRow {
   seq: number | null;
   clients: { name: string; color: string }[];
   lastChange: number | null;
+  /** Its mirror on GitHub or another git host (B3c; server/src/git-mirror.ts MirrorInfo). */
+  mirror: MirrorInfo | null;
+}
+
+interface MirrorInfo {
+  label: string;
+  webUrl: string;
+  branch: string;
+  lastOk: number | null;
+  status: { at: number; result: "pushed" | "up-to-date" | "imported" | "diverged" | "blocked" | "error"; message: string; branch?: string | null; lines?: string[] } | null;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -104,6 +114,27 @@ function plainLink(text: string, href: string, download = false) {
   const a = Object.assign(document.createElement("a"), { textContent: text, href });
   if (download) a.setAttribute("download", "");
   return a;
+}
+
+/** The project's mirror: when it last synced, or what keeps it from syncing. */
+function mirrorLine(m: MirrorInfo) {
+  const line = Object.assign(document.createElement("div"), { className: "mirror small" });
+  const repo = Object.assign(plainLink(m.label, m.webUrl), { target: "_blank", rel: "noopener" });
+  const s = m.status;
+  const span = (text: string) => document.createTextNode(text);
+  if (!s) line.append(span("Not yet synced with "), repo);
+  else if (s.result === "diverged") {
+    line.classList.add("mirror-problem");
+    line.append(repo, span(`: both sides changed. SharedCopper's changes are on ${s.branch}. Merge them into ${m.branch}.`));
+  } else if (s.result === "blocked") {
+    line.classList.add("mirror-problem");
+    const why = (s.lines ?? []).find((l) => l.startsWith("  "))?.trim() ?? s.lines?.[0] ?? "";
+    line.append(span("Can't import from "), repo, span(`.${why ? ` ${why}` : ""} Fix it on ${m.branch}.`));
+  } else if (s.result === "error") {
+    line.classList.add("mirror-problem");
+    line.append(span("Couldn't sync with "), repo, span(` · ${when(s.at).text}: ${s.message}`));
+  } else line.append(span("Synced with "), repo, span(` · ${when(m.lastOk ?? s.at).text}`));
+  return line;
 }
 
 function peers(clients: { name: string; color: string }[]) {
@@ -253,7 +284,7 @@ function renderProjects(projects: ProjectRow[]) {
         list.append(li);
       }
       sheets.append(summary, list);
-      card.append(head, meta, now, sheets);
+      card.append(head, meta, ...(p.mirror ? [mirrorLine(p.mirror)] : []), now, sheets);
       return card;
     }),
   );
