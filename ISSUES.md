@@ -92,7 +92,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   another checkout's tests), green on the rerun. M10 a's `m10-all.sh` run (Cairo): S3
   (`"windowOk":false`), then on a rerun S17 alone (`"drawn":15` of 281 sampled pixels of a selected
   track), then green. M10 h's `m10-all.sh` run: the schematic's box drag too, `sch-collab-test.sh` T3
-  on WebGPU (`"selected":0` of 143), green on the rerun.
+  on WebGPU (`"selected":0` of 143), green on the rerun. M10 c's run (Cairo, XB2 head copy, 2026-11-27):
+  S3 (`"windowOk":false`), then S16 (`timed out in Bob waiting for ... i.locked === false` after the L
+  key), then S3 (`"shiftAdds":false`), then green: four runs.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 

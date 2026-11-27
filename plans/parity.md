@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c → g → d → e → f not started (see "Where to resume" below)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g → d → e → f not started (see "Where to resume" below)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -775,30 +775,46 @@ Steps (increment c):
 3. [x] App: protocol, worker, `app/src/schematic/fields-panel.ts`, the edit action, the server's export
        endpoints and job; e2e F1–F8 (`scripts/fields-table-test.sh`, 10/10 on Cairo and WebGPU); KiCad 10.0.8
        round trip (sheets 20260306, ERC exit 0)
-4. [ ] Every suite (`m10-all.sh`, now 36) on the merge with master; Gemini 4 Neon review of the copy; merge
+4. [x] Every suite (`m10-all.sh`, now 36) on the merge with master (`5585624`, 2026-11-27 2:02–3:53 AM PST
+       (10:02–11:53Z)): 35 of 36 green at once, the image and its deploy test included; the board selection
+       test failed S3, then S16, then S3 again, then passed (ISSUES.md's flake). Gemini 4 Neon review (run
+       directly; the `public-facing-review` skill is not in this session): took its rewrites of the README
+       sentences, the usage paragraph, the preset prompts and messages, "View presets" / "Format presets",
+       "Filter symbols…", "unapplied changes", and no ellipsis on buttons that only confirm; kept KiCad's own
+       "Are you sure you want to remove the field '%s'?". Sentinel disk: 7.4G free (100%) before the run;
+       removed, as the task allows, the merged prototype checkouts' outputs `~/build/KiCadWeb-623d4898/build`
+       and `.cache` (zoom-stutter fix) and `~/build/KiCadWeb-2b22dacf/build` and `.cache` (Change/Update
+       Footprints): 28G free after. Merged.
 
-Where to resume (next: increment c, then g → d → e → f). c is the Symbol Fields Table and BOM export.
-From the source at the pinned commit (Claude, 2026-11-25; not started):
-- The table's model is GUI-free and already in the core's source set:
-  `eeschema/symbol_fields_data_model.{h,cpp}` (`SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL`, over a
-  `SCH_REFERENCE_LIST` from `sch->Hierarchy().GetSymbols( list, SYMBOL_FILTER_NON_POWER, false )`; base
-  `FIELDS_TABLE_DATA_MODEL_BASE : WX_GRID_TABLE_BASE` in `include/fields_table_data_model.h`):
-  `AddColumn`, grouping and sorting, `SetValue( row, col, text )`, `RebuildRows()`, and
-  `ApplyData( SCH_COMMIT&, TEMPLATES& )`, which `DIALOG_SYMBOL_FIELDS_TABLE::TransferDataFromWindow()` calls
-  with one commit: give it a capturing commit (as cvpcb's Apply) and the whole table edit is one op group.
-- BOM export is `EESCHEMA_JOBS_HANDLER::JobExportBom()` (`eeschema_jobs_handler.cpp`:621, the same model
-  with the preset's columns, `${QUANTITY}`, `${ITEM_NUMBER}`, `${DNP}`, `${EXCLUDE_FROM_BOM}`…), but the core
-  leaves `eeschema_jobs_handler.cpp` out (patch 0036): split it into a frameless function as patch 0046 did
-  for the downgrade job, run it in the page and as a server job (as ERC's), download the CSV. The legacy
-  generator formats (`bom_plugins.cpp`, xsltproc/Python scripts) need a runner: the XML netlist
-  (`NETLIST_EXPORTER_XML`) as the download, the scripts left out unless the user says otherwise.
-- Presets: the built-ins (`include/settings/bom_settings.h`: `BOM_PRESET::BuiltInPresets()`,
-  `BOM_FMT_PRESET::CSV()` …) and the user's (`FIELDS_TABLE_BOM_SETTINGS`, `m_BomPresets` / `m_BomSettings`,
-  saved by `common/dialogs/dialog_fields_table.cpp`:520; check whether they live in the project file
-  (then a preset change is a project-settings edit, as ERC's exclusions) or in the app's settings (then
-  per user, in the page).
+Where to resume (next: increment g, then d → e → f). From the source at the pinned commit (Claude,
+2026-11-27; g not started):
+- **Annotation options** are done (M9 increment 5: the Annotate panel has the dialog's scope, order,
+  numbering and reset options, `core-harness/src/sch_hierarchy.h`): g only needs a check that nothing is
+  missing (e.g. "Allow reference reuse", "Recursive").
+- **Change Symbols / Update Symbols from Library**: the logic is `DIALOG_CHANGE_SYMBOLS::processSymbols()` /
+  `processSymbol()` (`eeschema/dialogs/dialog_change_symbols.cpp`:564–, 969 lines; reached from
+  `SCH_EDIT_TOOL::ChangeSymbols()`, `tools/sch_edit_tool.cpp`:2731): split it frameless (as 0031 did for
+  pcbnew's Change/Update Footprints), one capturing commit; the symbols come from the project's and the
+  official symbol libraries the page already fetches for placement (`sch_symbols.h`).
+- **Unit swap and pin swap**: `SCH_EDIT_TOOL::Swap()` (1734), `SwapPins()` (1944), `SwapPinLabels()` (2159),
+  `SwapUnitLabels()` (2210): tool actions, run as the M9 edit tools are (patches 0048/0049).
+- **Alternate pin functions**: `SCH_PIN::SetAlt()` through the pin's properties (the Properties panel's
+  path, `sch_properties.h`), as the symbol properties dialog's pin table sets it.
+- **DNP / exclude flags**: `SCH_EDIT_TOOL::SetAttribute()` (4060) for a selection; per symbol they are
+  properties already (check the Properties panel shows them), and the Symbol Fields Table (c) edits them.
+- **Edit Symbol Fields**: the symbol properties dialog's fields grid; the Properties panel edits fields one
+  by one (M9): add what the grid has beyond it (field order, show name, font/size if needed).
+- **Variants** exist at the pinned commit (`SCHEMATIC::GetVariantNames()`, `AddVariant()`,
+  `SetCurrentVariant()`, schematic.h:723–770; the fields table's variant list,
+  `DIALOG_SYMBOL_FIELDS_TABLE::onAddVariant()` and friends): the variant set and the current variant are
+  project/schematic data (decide what is an op and what is per user, as c did for the table's view), and
+  the fields table's variant columns follow (`SetCurrentVariant()` on its model).
+- d (Schematic Setup) can use the project item registry c added (`sch_project_items.h`) for pieces, or
+  master's whole-file item (`project-file`, B3a); decide by merge granularity (two people editing
+  different settings at once).
 Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
-`setsid -f`) and `scripts/compare/m10-all.sh` (34 suites).
+`setsid -f`) and `scripts/compare/m10-all.sh` (36 suites). Sentinel disk: check `df -h ~` first (26G free
+after c's run; `~/build/KiCadWeb-623d4898` and `-2b22dacf` outputs already removed).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -1302,6 +1318,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       suite passed (sch-collab's T3 on its rerun; after merging master's B1, the touched suites and the
       history test green again): `a2b4d9d`, `ec3bbf5`, `c8db3d2`, merge `186f5b7`; CI "Build image" run
       45723984143 succeeded
+- [x] M10 increment c (Symbol Fields Table and BOM export; patches 0067–0069): merged into master after every
+      suite passed (the selection test on its fourth run): `6e365c6`, `72b6cfd`, `05bae94`, `e7f40e6`, merges
+      `76dfe68`, `294431b`, `e73bcba`
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.

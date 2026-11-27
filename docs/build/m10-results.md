@@ -238,4 +238,12 @@ downloaded project: the sheets re-save at 20260306 and ERC runs (exit 0).
 ### Size
 
 `kicad-web-core.wasm` 48.60 MiB raw after h, 48.87 MiB on the increment merged with master (which brought
-B3a's core changes too).
+B3a's core changes too); the image serves it as 10,339,423 bytes brotli (10,262,031 after h).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 36 suites, with `fields-table-smoke` and `fields-table`) on the increment
+merged with master, 2026-11-27 2:02–3:53 AM PST (10:02–11:53Z): 35 of 36 green at once, the image and its
+deploy test included. The board selection test failed one step on the XB2 head copy (S3, then S16's lock
+round trip, then S3 again) and passed on the fourth run: the flake ISSUES.md records, nothing this
+increment touches.
