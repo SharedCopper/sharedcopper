@@ -385,3 +385,52 @@ Gemini 4 Neon review of the README sentence, the usage paragraph and the panel's
 names in the README, the usage rewrite, "and" in the pin map cells' names (the map is symmetric, "to" read as a
 direction), "Start after" for the first number, "Applied changes to <page>.", the error and status lines,
 "no conflict" in the map's note, Move Up / Move Down; kept "Format" inside the Inter-sheet References group.
+
+## Increment d2: Schematic Setup (Project and Schematic Data pages)
+
+No KiCad patch. Five more project items (`core-harness/src/sch_setup.h`): `net-settings` (Net Classes and the
+net chain classes: NET_SETTINGS' `classes`, keyed by name, `netclass_patterns`, `net_chain_classes`),
+`bus-aliases`, `text-variables`, and two pieces of the root sheet file, `net-chains` and `embedded-files`. The
+net settings and text variables are the board's too (`core-harness/src/project_pieces.h`): the same two pseudo
+items on the board's document, the same change sent to both, the board's nets taking their classes again
+(`SynchronizeNetsAndNetClasses()`).
+
+### Core (`scripts/sch-setup/smoke.sh`)
+
+The steps file now has 10 project-level steps before d1's schematic script and 22 more schematic steps in it.
+Project level: a net class added with a pattern assignment and the Default's wire thickness and colour changed, on
+the schematic and the board at once; KiCad's refusals ("Netclass name already in use." for `highspeed` against
+`HighSpeed`, "The default net class is required."); text variables; undo of one client's change; every copy's
+board holds what every copy's schematic holds (`piecesState`, three times). Schematic: bus aliases set, added to,
+one refused ("Member net/alias name cannot be empty."), one removed and put back; two clients changing text
+variables at once (both kept); an empty variable name refused; two files embedded (their bytes read back), "embed
+fonts", one removed and put back; a potential net chain committed, given a net class and a colour, an invalid name
+refused, renamed, a second committed and deleted. On pic_programmer, video, complex_hierarchy and
+kit-dev-coldfire-xilinx_5213: 12/12 project steps and 45/45 schematic steps converged, native == wasm.
+
+KiCad reading the result (`scripts/sch-setup/oracle.py`): the final project file holds all 152 values of the nine
+`.kicad_pro` pages as the last state; the root sheet file holds the net chain and both embedded files and
+`(embedded_fonts yes)`; the pristine kicad-cli's XML netlist (`sch export python-bom`) of the final files gives every
+net the class ours does (pic_programmer 111 nets, 2 in `HighSpeed,Default`; video 588, 9; complex_hierarchy 52;
+kit-dev-coldfire 278, 8: the new class's `*VCC*` / `*CLK*` patterns took effect), and its ERC equals ours.
+
+Found on the way: the first runs had the schematic's project file without the net settings (the schematic's
+save stored the ERC settings into the file but not `NET_SETTINGS`, a nested settings object of its own:
+`SchProjectFileText()` now saves it too, as the board's did); the potential net chains came in another order
+native vs wasm (which end an inferred chain starts from depends on the walk: the list now names the smaller
+terminal first, and committing one matches either orientation; the committed chain keeps the given order, as
+`resolveTerminals()` takes the saved references); KiCad writes an opaque colour as `rgb(r, g, b)`, not
+`rgba(..., 1.000)` (`COLOR4D::ToCSSString()`), so the page stores colours that way.
+
+### Two browsers (`scripts/sch-setup-test.sh`, Cairo and WebGPU)
+
+D10–D16 added, 17/17 on both renderers: a net class added from the page (Add Net Class, named, wire thickness,
+colour, an assignment) is one op on the schematic and one group on the board, Bob's panel, both pages' boards and
+the project file have it; a name in use is refused with KiCad's message and two people changing different classes
+both keep theirs, on the schematic and the board; Bob's text variable reaches the project file and the board, an
+empty name is refused; Alice's bus alias reaches Bob and the file; two files embedded at once, Bob downloads one
+(same bytes), removes the other and embeds fonts, the root sheet file holds them; a net chain made through the
+core is renamed by Bob with a chain class and a colour (one group of two ops: the chain, its class), the class
+reaches the board, an invalid name is refused; at phone width the Net Classes and Net Chains pages fit. The first
+run found the eleven page chips squeezed into one row (each 19 px wide: a click on Formatting landed on Annotation):
+they now wrap at their own width. KiCad 10.0.8 round trip: the sheets re-save at 20260306, ERC exit 0.

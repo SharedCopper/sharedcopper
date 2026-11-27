@@ -928,6 +928,67 @@ Steps (increment d1):
        test and the project test re-run green on the merge. Sentinel disk: 23G free before the suite, 13G after
        (the image builds; nothing removed, Docker pruning is the user's)
 
+d2 → e → f run in worktree `.claude/worktrees/agent-a2a94634ac6fecd08` (branch `worktree-agent-a2a94634ac6fecd08`, off
+`102db08`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`
+with `git am`), the same sentinel checkout and `m10-run.sh`. Sentinel disk at the start: 1.8T, 36G free (98%).
+
+Decisions (increment d2, Claude, 2026-11-27, from the source at the pinned commit; no KiCad patch):
+- **Five more project items** (`sch_setup.h`): `net-settings` (Net Classes: NET_SETTINGS' `classes`,
+  `netclass_patterns` and the Net Chains page's `net_chain_classes`), `bus-aliases` (PROJECT_FILE's
+  `schematic.bus_aliases`), `net-chains` (the committed chains the root sheet file keeps), `text-variables`
+  (PROJECT_FILE's `text_variables`), `embedded-files` (the schematic's files and "embed fonts", root sheet file).
+  Same d1 machinery: KiCad's JSON through its PARAMs (`project_pieces.h` now holds the parameter helpers both use),
+  `props`/`complete` ops, the per-value merge, null inside a parameter removes a key (a class, a variable, a file).
+  The net classes are **keyed by name** in the state (KiCad's list, Default first then by name, back on set), so
+  two people changing different classes both keep theirs; the priority (the grid's row order) is a value of each.
+- **Shared with the board** (`core-harness/src/project_pieces.{h,cpp}`, common headers only): `net-settings` and
+  `text-variables` are pseudo items of the board's document too (KiCad's two frames share one PROJECT; here each
+  document holds a copy of the `.kicad_pro`). The page sends the same change to the board's session
+  (`BoardProjectPieceSet`, one board group), the board applies them after a whole `project-file` op, then
+  `SynchronizeNetsAndNetClasses()` and every item drawn again; the server keeps the board's project file after
+  such a group (`changesProject`). Board Setup (M11 e) reuses them. Bus aliases, net chains and embedded files
+  are the schematic's only.
+- **Net chains**: state `{"chains": {name: {from: [ref, pin], to, net_class?, color?, nets?}}}` as
+  `SCH_IO_KICAD_SEXPR` writes `(net_chain ...)`. Setting a state does what a load does: chains gone (or whose
+  terminals or nets differ) deleted (`DeleteCommittedNetChain`), the four override maps set as the parser sets
+  them, the existing chains' class and colour set, and a connectivity rebuild without clean-up
+  (`RefreshProjectSettings( true )`'s) recreates the new ones from their terminals. A rename is the old name
+  removed and the new one added with the same terminals (every copy runs the same set), plus the class
+  assignment moved in `net-settings`: one Apply is one group of two ops, chains first (deleting a chain clears its
+  class assignment, as KiCad's does). Create Net Chain (Tools menu, `DIALOG_CREATE_NET_CHAIN`) is not a Setup page:
+  the core can commit a potential chain (`SchNetChainCreate`, a test hook `createNetChain`), the page has no tool
+  for it yet.
+- **Embedded files**: state per file `{type, checksum, data}` (KiCad's compressed base64), the page's view gives
+  the size instead of the data. Add is at once (one edit per file: `EMBEDDED_FILES::AddFile()` on the uploaded
+  bytes); Remove and "Embed fonts" wait for Apply; Download is the file's bytes. "Embed fonts" is the flag only:
+  embedding the fonts used happens in desktop KiCad's save (`EmbedFonts()`), not in the collaborative save.
+- **After a set** (as `RefreshProjectSettings()`): net settings: caches cleared, the netclasses ticker, the
+  chain-derived assignments again; text variables: the text vars ticker and the adapter's
+  `InvalidateProjectScoped()`; bus aliases: `ReloadProjectBusAliases()` and the rebuild; every viewer redraws.
+- **Checks**: PANEL_SETUP_NETCLASSES' ("Netclass must have a name.", "Netclass name already in use." case aside,
+  "The default net class is required.", the 500 mm clearance), PANEL_TEXT_VARIABLES' ("Variable name cannot be
+  empty."), PANEL_SETUP_BUSES' ("Member net/alias name cannot be empty."; names are keys), PANEL_SETUP_NET_CHAINS'
+  (`SCH_NETCHAIN::IsValidName()`: "Net chain name '%s' contains invalid characters.").
+- **The panel**: five more pages. Net Classes shows eeschema's columns (name, wire and bus thickness in mils, colour,
+  line style; empty = unset, as the grid's optional cells), Move Up / Move Down (priority), the assignments (pattern
+  and class); Net Chains: name, member count, chain class, net class override, colour, Delete. Colours are entered
+  as `#rrggbb` or `rgb()` and stored as KiCad writes them (`COLOR4D::ToCSSString()`). Reset to Defaults is off for
+  the two schematic-data pages.
+- Left out of d2: Create Net Chain in the page (above), the netclass panel's "Nets matching" preview and its board
+  columns (Board Setup, M11 e), Import Settings from Another Project (d1's reason).
+
+Steps (increment d2):
+1. [x] Core: `project_pieces`, the five items, the board's pieces in `CollabApply`/`CollabStateOf`, Embind, script
+       steps (`embedFile`, `netChain`, `renameChain`/`ifChain`; project level `projectSetup`, `piecesState`); wasm
+       and native link on the first try
+2. [x] Smoke (`scripts/sch-setup/smoke.sh`, steps.json extended) and its oracle (the root sheet's chains and files,
+       kicad-cli's XML netlist: every net's class equals ours): all green on the third run (Findings)
+3. [x] App: protocol, worker, the five pages; e2e D10–D16 (17/17 on Cairo and WebGPU), KiCad 10.0.8 round trip
+4. [ ] Every suite (`m10-all.sh` on `6ccacd0d`, started 2026-11-27 2:03 PM PST (22:03Z)), docs, Gemini 4 Neon
+       review (done: took the colour error, "Saved to the schematic, but updating the board failed: …", the notes'
+       rewrites, the usage rewrite, "schematic and project settings" in the README, the net chains' empty state and
+       plurals, quoted file names; kept KiCad's "Member net/alias name cannot be empty."), merge
+
 Where to resume (next: increment d2, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after d1):
 - **d2, Setup's Project and Schematic Data pages** (`eeschema/dialogs/dialog_schematic_setup.cpp`:117–160): Net
@@ -1497,6 +1558,17 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - M10 d1: `SCHEMATIC::RecomputeIntersheetRefs()` shows or hides the inter-sheet references of the **current
   sheet's** global labels only (and autoplaces their fields): run on one copy it leaves the copies
   different (each shows its own sheet; the server's is the root). The Setup change runs it on every sheet.
+- M10 d2: the schematic's saved project file lacked every Net Classes change (oracle: `net-settings
+  net_settings.classes.Default.wire_width: file 6, state 9`): `SchProjectFileText()` stored the ERC settings into the
+  file but not `NET_SETTINGS`, a nested settings object that `FormatAsString()` leaves out; it saves it now, as the
+  board's `projectFileText()` already did.
+- M10 d2: native vs wasm, the first potential net chain differed (`"from": ["Q1", "1"]` vs `["P1", "2"]`): which end
+  an inferred chain starts from depends on the walk. Potentials list the smaller terminal first; committing matches
+  either orientation; the chain keeps the given order (`resolveTerminals()` takes the saved references).
+- M10 d2: `"/classes/HighSpeed: out of range"`: KiCad stores an opaque colour as `rgb(r, g, b)` (`COLOR4D::ToCSSString()`),
+  so a state with `rgba(..., 1.000)` never reads back equal. The page converts entries to KiCad's form.
+- M10 d2 e2e: Setup's eleven page chips squeezed into one row (19 px each, `flex: 1 1 0; min-width: 0`), so a click on
+  Formatting landed on Annotation; the pager's chips now take their own width and wrap.
 - M10 d1: `reuse_designators` is a `PARAM_LAMBDA` on `m_refDesTracker`, which a settings object with no file
   never creates (its getter says false while the default is true): defaults are read after
   `ResetToDefaults()`, or every save would have added the key to files that lack it.
