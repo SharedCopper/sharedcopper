@@ -85,6 +85,9 @@ Footprints, and DRC. Git (B3b, [results](docs/build/b3b-results.md)): `git clone
 checks out the project in KiCad 10.0 format, `git pull` fetches live edits as commits (one per named version,
 import, and stretch of edits, plus the live state at fetch time), and `git push` imports your commits as live
 edits. Pushes must build on the latest live state; otherwise, SharedCopper refuses them and asks you to pull first.
+Named versions become git tags. A project can also sync both ways with a GitHub repository (through SharedCopper's
+GitHub App) or another git host; sync runs daily and after each named version (B3c,
+[usage](docs/deploy.md#mirrors-github-or-another-git-host-b3c)).
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.
