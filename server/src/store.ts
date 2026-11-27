@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Boards on disk (the data volume), one directory each:
+// Boards: each one's metadata (name, title, who uploaded it and when, the uploaded file's format) is
+// a row of the metadata database (db.ts: boards), its upload is in the blob store (blobs.ts), and its
+// document's storage (journal.ts) is a directory of the data volume:
 //
 //   <data>/boards/<id>/
-//     meta.json                 name, title, who uploaded it and when, the uploaded file's format
-//     upload.kicad_pcb          the file as uploaded (never modified)
-//     upload.kicad_pro          its project, if one was uploaded
+//     upload.kicad_pcb          the file as uploaded (never modified; blob boards/<id>/upload.kicad_pcb)
+//     upload.kicad_pro          its project, if one was uploaded (blob)
 //     base.kicad_pcb            the canonical save at seq 0 (checkpoint 0)
 //     journal.jsonl             one line per accepted op group (seq 1..n): the source of truth
 //     journal.idx               the journal's line offsets (B1; rebuilt when missing)
@@ -14,23 +15,25 @@
 //                               .kicad_pcb before): at most CHECKPOINT_EVERY groups apart and once
 //                               the groups since the last cost CHECKPOINT_REPLAY_MS to replay (B1c);
 //                               any seq is rebuilt from the nearest one at or below it
+//     project-files/<seq>.kicad_pro    its project file after each edit that changed it (B3a)
 //     snapshot.json             {seq, file}: the newest snapshot
 //     snapshot-<seq>.kicad_pcb  the canonical save at that seq (start-up shortcut only)
-//     names.json                named versions (B1)
+//     meta.json, names.json     the metadata before hosting phase 1 (read once into the database by
+//                               db-legacy.ts; kept, no longer written)
 //
-// (journal.ts has the storage seam these files are one backend of.) A document opens (into the
-// server's core) on first use and stays open. A snapshot is written when a document has changed and
-// either enough groups or enough time have passed, and for every changed document at shutdown, so a
-// restart replays at most a short journal tail. Every write that replaces a file goes through a
-// temporary file and a rename. A deleted board's directory moves to the trash (trash.ts), its open
-// document closed.
+// The document host (doc-host.ts) opens a board's document on first use (openSession()), writes its
+// snapshots and closes it when idle; this store makes, lists and deletes boards. A deleted board's
+// directory moves to the trash (trash.ts), its open document closed.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
+import type { MetaDb } from "./db.ts";
+import type { DocHost } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
-import { fileDocStorage } from "./journal.ts";
+import { DbNameStore, fileDocStorage, fileJournalLast, writeFileDocBase } from "./journal.ts";
 import { DocSession } from "./session.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
@@ -55,10 +58,10 @@ export interface StoreOptions {
   dataDir: string;
   core: KiCadCore;
   jobs: JobRunner;
-  /** Snapshot after this many groups since the last one... */
-  snapshotEvery: number;
-  /** ...or when a changed document has had no snapshot for this long (ms). */
-  snapshotIntervalMs: number;
+  db: MetaDb;
+  blobs: BlobStore;
+  /** Where the documents are open (doc-host.ts). */
+  host: DocHost;
   /** A permanent checkpoint at most this many groups apart (history rebuilds start from them)... */
   checkpointEvery: number;
   /** ...and once the groups since the last one cost this long to replay (ms; default
@@ -69,13 +72,8 @@ export interface StoreOptions {
   log?: (msg: string) => void;
 }
 
-const ID_RE = /^[a-z0-9]{6,32}$/;
-
-function writeAtomic(path: string, data: string | Uint8Array) {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, data);
-  renameSync(tmp, path);
-}
+export const ID_RE = /^[a-z0-9]{6,32}$/;
+const BASE = "base.kicad_pcb";
 
 /** The header fields of a .kicad_pcb file that say which KiCad wrote it. */
 export function fileVersionOf(pcb: Uint8Array) {
@@ -93,16 +91,10 @@ export class BoardStore {
 
   private readonly dir: string;
   private readonly opts: StoreOptions;
-  private readonly open = new Map<string, DocSession>();
-  private readonly snapshotAt = new Map<string, number>();
-  private timer: NodeJS.Timeout | null = null;
 
   constructor(opts: StoreOptions) {
     this.opts = opts;
     this.dir = join(opts.dataDir, "boards");
-    mkdirSync(this.dir, { recursive: true });
-    this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
-    this.timer.unref();
   }
 
   private log(msg: string) {
@@ -115,36 +107,38 @@ export class BoardStore {
   }
 
   has(id: string) {
-    return ID_RE.test(id) && existsSync(join(this.dir, id, "meta.json"));
+    return ID_RE.test(id) && !!this.opts.db.board(id);
   }
 
   meta(id: string): BoardMeta {
-    return JSON.parse(readFileSync(join(this.boardDir(id), "meta.json"), "utf8")) as BoardMeta;
+    const meta = ID_RE.test(id) ? this.opts.db.board(id) : undefined;
+    if (!meta) throw new Error(`no board ${id}`);
+    return meta;
+  }
+
+  count() {
+    return this.opts.db.boardCount();
   }
 
   /** Every board, newest first, with live state where the document is open. */
   list() {
-    const out = [];
-    for (const id of readdirSync(this.dir)) {
-      if (!this.has(id)) continue;
-      const meta = this.meta(id);
-      const s = this.open.get(id);
-      const journal = join(this.boardDir(id), "journal.jsonl");
+    return this.opts.db.boards().map((meta) => {
+      const s = this.opts.host.peek(meta.id);
+      const journal = join(this.boardDir(meta.id), "journal.jsonl");
       const lastChange = s?.lastChange || (existsSync(journal) && statSync(journal).size ? statSync(journal).mtimeMs : null);
-      out.push({ ...meta, open: !!s, seq: s?.seq ?? null, clients: s ? s.info().clients : [], lastChange });
-    }
-    return out.sort((a, b) => b.createdAt - a.createdAt);
+      return { ...meta, open: !!s, seq: s?.seq ?? null, clients: s ? s.info().clients : [], lastChange };
+    });
   }
 
   /** Add a board: check that the core loads it, store it and its seq-0 base. Returns its meta. */
-  create(input: {
+  async create(input: {
     pcb: Uint8Array;
     pro: Uint8Array | null;
     fileName: string;
     title?: string;
     uploadedBy?: string;
     project?: string;
-  }): BoardMeta {
+  }): Promise<BoardMeta> {
     const header = fileVersionOf(input.pcb);
     if (!header) throw new Error("not a KiCad board file (no (kicad_pcb ...) header)");
     let name = input.fileName.replace(/^.*[\\/]/, "").replace(/\.kicad_pcb$/i, "");
@@ -154,11 +148,10 @@ export class BoardStore {
     const base = DocSession.baseOf(this.opts.core, input.pcb, input.pro, name);
 
     const id = randomBytes(8).toString("hex").slice(0, 10);
-    const d = this.boardDir(id);
-    mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, "upload.kicad_pcb"), input.pcb);
-    if (input.pro) writeFileSync(join(d, "upload.kicad_pro"), input.pro);
-    writeAtomic(join(d, "base.kicad_pcb"), base);
+    const { blobs } = this.opts;
+    await blobs.put(`boards/${id}/upload.kicad_pcb`, input.pcb);
+    if (input.pro) await blobs.put(`boards/${id}/upload.kicad_pro`, input.pro);
+    writeFileDocBase(this.boardDir(id), BASE, base);
     const meta: BoardMeta = {
       id,
       name,
@@ -171,20 +164,20 @@ export class BoardStore {
       bytes: input.pcb.length,
       project: input.project,
     };
-    writeAtomic(join(d, "meta.json"), JSON.stringify(meta, null, 2));
+    this.opts.db.addBoard(meta);
     this.log(`board ${id} created: ${name} (${input.pcb.length} bytes, version ${header.fileVersion})`);
     return meta;
   }
 
-  /** The open document, opening it (base or snapshot + journal replay) on first use. */
-  session(id: string): DocSession | null {
-    const s = this.open.get(id);
-    if (s) return s;
+  /** The board's document, opened (base or snapshot + journal replay): the host's opener, once per
+   *  opening. Null if there is no such board. */
+  async openSession(id: string): Promise<DocSession | null> {
     if (!this.has(id)) return null;
     const d = this.boardDir(id);
     const meta = this.meta(id);
+    const pro = meta.hasPro ? await this.opts.blobs.get(`boards/${id}/upload.kicad_pro`) : null;
+    if (meta.hasPro && !pro) throw new Error(`board ${id}: its upload.kicad_pro is missing`);
     const t0 = performance.now();
-    const pro = existsSync(join(d, "upload.kicad_pro")) ? readFileSync(join(d, "upload.kicad_pro")) : null;
     const log = (msg: string) => this.log(`board ${id}: ${msg}`);
     const session = new DocSession({
       core: this.opts.core,
@@ -192,14 +185,12 @@ export class BoardStore {
       name: meta.name,
       pro,
       jobs: this.opts.jobs,
-      storage: fileDocStorage(d, { ext: ".kicad_pcb", baseFile: "base.kicad_pcb", log }),
+      storage: fileDocStorage(d, { ext: ".kicad_pcb", baseFile: BASE, names: new DbNameStore(this.opts.db, id), log }),
       checkpointEvery: this.opts.checkpointEvery,
       checkpointReplayMs: this.opts.checkpointReplayMs,
       seqOf: (doc) => this.seqOf(doc),
       log,
     });
-    this.open.set(id, session);
-    this.snapshotAt.set(id, Date.now());
     const from = session.startedFrom ? `save at seq ${session.startedFrom}` : "base";
     this.log(`board ${id} (${meta.name}) opened at seq ${session.seq} from ${from} + journal in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
@@ -211,63 +202,24 @@ export class BoardStore {
     return { kind: "board", id, name: meta.name, title: meta.title ?? null };
   }
 
+  /** The board's seq now, without opening its document. */
+  lastSeq(id: string) {
+    return this.opts.host.peek(id)?.seq ?? fileJournalLast(this.boardDir(id));
+  }
+
   /** The board's directory relative to the data dir (for the trash). */
   relDir(id: string) {
     this.boardDir(id);
-    return join("boards", id);
-  }
-
-  /** Before the board's directory moves: a snapshot of its open document's unsnapshotted edits. */
-  flush(id: string) {
-    const s = this.open.get(id);
-    if (!s?.groupsSinceSnapshot) return;
-    try {
-      this.writeSnapshot(id, s);
-    } catch (e) {
-      this.log(`board ${id}: snapshot failed: ${e}`);
-    }
-  }
-
-  /** After the board's directory moved: close its open document, telling its clients @a what was deleted. */
-  unload(id: string, what: DeletedItem) {
-    const s = this.open.get(id);
-    this.open.delete(id);
-    this.snapshotAt.delete(id);
-    s?.deleted(what);
+    return `boards/${id}`;
   }
 
   /** Delete a board (not one of a project's: the caller checks): into the trash, its document closed. */
   remove(id: string): TrashEntry {
     const what = this.item(id);
-    this.flush(id);
+    this.opts.host.flush(id);
     const entry = this.opts.trash.move([what], [this.relDir(id)]);
-    this.unload(id, what);
+    this.opts.host.drop(id, what);
     this.log(`board ${id} (${what.name}) deleted: trash/${entry.folder}`);
     return entry;
-  }
-
-  private writeSnapshot(id: string, s: DocSession) {
-    if (s.writeSnapshot()) this.snapshotAt.set(id, Date.now());
-  }
-
-  /** Snapshot the documents that are due (or, with @a all, every changed one). */
-  snapshotDue(all: boolean) {
-    const now = Date.now();
-    for (const [id, s] of this.open) {
-      const n = s.groupsSinceSnapshot;
-      if (!n) continue;
-      if (all || n >= this.opts.snapshotEvery || now - (this.snapshotAt.get(id) ?? 0) >= this.opts.snapshotIntervalMs) {
-        try {
-          this.writeSnapshot(id, s);
-        } catch (e) {
-          this.log(`board ${id}: snapshot failed: ${e}`);
-        }
-      }
-    }
-  }
-
-  close() {
-    if (this.timer) clearInterval(this.timer);
-    this.snapshotDue(true);
   }
 }

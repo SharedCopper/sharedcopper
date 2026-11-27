@@ -39,12 +39,15 @@
 //                              once the groups since the last cost CHECKPOINT_REPLAY_MS to replay);
 //   checkpoints/<seq>.<ext>    the same, uncompressed, as written before B1c
 //   snapshot.json + snapshot-<seq>.<ext>   the newest save (start-up shortcut; replaced each time)
-//   names.json                 named versions
+//
+// Version names are metadata: they are in the server's database (db.ts; DbNameStore below), and were
+// in names.json here before hosting phase 1 (db-legacy.ts reads that once into the database).
 
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplyOp, OpSource, VersionName } from "../../app/src/collab/protocol.ts";
+import type { MetaDb } from "./db.ts";
 
 /** One accepted op group, as journaled (one line of journal.jsonl). */
 export interface JournalEntry {
@@ -533,31 +536,26 @@ export class FileCheckpointStore implements CheckpointStore {
   }
 }
 
-/** names.json in the document's directory. */
-export class FileNameStore implements VersionNameStore {
-  private readonly path: string;
-  private names: VersionName[];
+/** A document's names in the server's metadata database (db.ts: version_names). */
+export class DbNameStore implements VersionNameStore {
+  private readonly db: MetaDb;
+  private readonly doc: string;
 
-  constructor(path: string) {
-    this.path = path;
-    this.names = existsSync(path) ? ((JSON.parse(readFileSync(path, "utf8")) as { names: VersionName[] }).names ?? []) : [];
+  constructor(db: MetaDb, doc: string) {
+    this.db = db;
+    this.doc = doc;
   }
 
   list() {
-    return [...this.names].sort((a, b) => b.seq - a.seq);
+    return this.db.names(this.doc);
   }
 
   set(v: VersionName) {
-    this.names = [...this.names.filter((n) => n.seq !== v.seq), v];
-    writeAtomic(this.path, JSON.stringify({ names: this.names }, null, 2));
+    this.db.setName(this.doc, v);
   }
 
   remove(seq: number) {
-    const before = this.names.length;
-    this.names = this.names.filter((n) => n.seq !== seq);
-    if (this.names.length === before) return false;
-    writeAtomic(this.path, JSON.stringify({ names: this.names }, null, 2));
-    return true;
+    return this.db.removeName(this.doc, seq);
   }
 }
 
@@ -601,15 +599,28 @@ export class FileProjectFileStore implements ProjectFileStore {
   }
 }
 
-/** A document directory's storage (layout at the top). */
-export function fileDocStorage(dir: string, opts: { ext: string; baseFile: string; log?: (msg: string) => void }): DocStorage {
+/** A document directory's storage (layout at the top), with its version names in @a names. */
+export function fileDocStorage(dir: string, opts: { ext: string; baseFile: string; names: VersionNameStore; log?: (msg: string) => void }): DocStorage {
   return {
     journal: new FileJournalStore(join(dir, "journal.jsonl"), { log: opts.log }),
     checkpoints: new FileCheckpointStore(dir, opts),
-    names: new FileNameStore(join(dir, "names.json")),
+    names: opts.names,
     projectFiles: new FileProjectFileStore(join(dir, "project-files")),
   };
 }
+
+/** Write a new document's seq-0 base (its checkpoint 0) into its directory. */
+export function writeFileDocBase(dir: string, baseFile: string, data: Uint8Array) {
+  mkdirSync(dir, { recursive: true });
+  writeAtomic(join(dir, baseFile), data);
+}
+
+/** Whether a document directory has its base yet. */
+export const hasFileDocBase = (dir: string, baseFile: string) => existsSync(join(dir, baseFile));
+
+/** The newest seq of a document's journal (0: none yet), without opening the document. */
+export const fileJournalLast = (dir: string, log?: (msg: string) => void) =>
+  existsSync(join(dir, "journal.jsonl")) ? new FileJournalStore(join(dir, "journal.jsonl"), { log }).last : 0;
 
 // ---- Memory (documents without a directory; tests)
 

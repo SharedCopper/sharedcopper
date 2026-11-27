@@ -31,10 +31,10 @@ import { loadCore, type KiCadCore } from "../src/core.ts";
 import { ImportError, type ImportInput, type ImportResult } from "../src/import.ts";
 import { JobRunner } from "../src/jobs.ts";
 import { decodeSheets, PROJECT_FILE_KIID } from "../src/model.ts";
-import { ProjectStore } from "../src/projects.ts";
+import { openData } from "../src/data.ts";
+import type { DocHost } from "../src/doc-host.ts";
+import type { ProjectStore } from "../src/projects.ts";
 import type { DocSession } from "../src/session.ts";
-import { BoardStore } from "../src/store.ts";
-import { Trash } from "../src/trash.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -82,14 +82,21 @@ function readTree(dir: string, prefix = "") {
 }
 
 const dataDir = join(out, "data");
-const storeOpts = { core, jobs, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 2, log: keep };
-function openStores() {
-  const trash = new Trash(dataDir);
-  const boards = new BoardStore({ ...storeOpts, dataDir, trash });
-  const projects = new ProjectStore({ ...storeOpts, dataDir, boards, trash });
-  boards.seqOf = (doc) => (doc.startsWith("sch:") ? projects.schSession(doc.slice(4))?.seq : undefined);
-  return { boards, projects };
+/** The data dir's stores (data.ts), as the server opens them; idle documents stay open. */
+async function openStores() {
+  const d = await openData({ dataDir, core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 2, idleMs: 0, log: keep });
+  const close = () => {
+    d.host.close();
+    d.db!.close();
+  };
+  return { boards: d.boards!, projects: d.projects!, host: d.host, close };
 }
+/** A document, open (its lease is the test's for good). */
+const open = async (host: DocHost, id: string) => {
+  const l = await host.acquire(id);
+  if (!l) throw new Error(`no document ${id}`);
+  return l.doc;
+};
 
 // ---- A client: a socket that keeps what the server sends, and a copy of the document in the core
 interface Client {
@@ -131,9 +138,9 @@ function restore(s: DocSession, c: Client, target: number) {
   c.msgs.splice(0); // its own echo: the copy already has it
   return r.ops.length;
 }
-function importOrError(projects: ProjectStore, id: string, input: ImportInput): ImportResult | ImportError {
+async function importOrError(projects: ProjectStore, id: string, input: ImportInput): Promise<ImportResult | ImportError> {
   try {
-    return projects.importFiles(id, input);
+    return await projects.importFiles(id, input);
   } catch (e) {
     if (e instanceof ImportError) return e;
     throw e;
@@ -165,13 +172,13 @@ try {
     core.freeBoard(hb);
     core.schFree(hs);
   }
-  let { boards, projects } = openStores();
+  let { boards, projects, host, close } = await openStores();
 
   // ---- 1. the project as live, then the dry run
-  const meta = projects.create({ files: live, title: "ESP-XB2 head (copy)", uploadedBy: "test" });
+  const meta = await projects.create({ files: live, title: "ESP-XB2 head (copy)", uploadedBy: "test" });
   const id = meta.id;
-  let sch = projects.schSession(id)!;
-  let board = boards.session(meta.board!)!;
+  let sch = await open(host, `sch:${id}`);
+  let board = await open(host, meta.board!);
   const schBefore = sch.save().data;
   const boardBefore = board.save().data;
   const proBefore = board.pro!;
@@ -185,7 +192,7 @@ try {
   log(`project ${id}: schematic at ${sch.seq}, board at ${board.seq} (${footprintsBefore} footprints)`);
 
   const input: ImportInput = { files: incoming, base: { schematic: 0, board: 0 }, source: "ESP-XB2@9e93807", author: "ESP-XB2 thread" };
-  const dry = projects.importFiles(id, { ...input, dryRun: true });
+  const dry = await projects.importFiles(id, { ...input, dryRun: true });
   results.dryRun = { ...dry, documents: Object.fromEntries(Object.entries(dry.documents).map(([k, d]) => [k, { ...d, changes: d.changes.length }])) };
   const s = dry.documents.schematic!;
   const want = ["U8", "C33", "C34", "C35", "C36", "R45", "D9"];
@@ -203,7 +210,7 @@ try {
   );
 
   // ---- the import
-  const done = projects.importFiles(id, input);
+  const done = await projects.importFiles(id, input);
   results.import = { ...done, documents: Object.fromEntries(Object.entries(done.documents).map(([k, d]) => [k, { ...d, changes: d.changes.length }])) };
   check("import: one schematic version and one board version", done.versions.schematic === 1 && done.versions.board === 1 && sch.seq === 1 && board.seq === 1, done.versions);
   const hs = sch.history().versions[0];
@@ -213,7 +220,7 @@ try {
     hs.author === "ESP-XB2 thread" && hs.summary.startsWith("Update files (ESP-XB2@9e93807): ") && hb.author === "ESP-XB2 thread" && hb.summary === "Update files (ESP-XB2@9e93807): changed the project settings",
     { schematic: hs, board: hb },
   );
-  const target = projects.importFiles(id, { ...input, base: undefined, dryRun: true });
+  const target = await projects.importFiles(id, { ...input, base: undefined, dryRun: true });
   check("import: importing the same files again changes nothing", !target.documents.schematic?.ops && !target.documents.board?.ops && target.files.every((f) => f.action === "unchanged"), target.documents);
   const rules = proRules(board.pro!);
   check("import: the board's design rules are the imported ones", rules.min_clearance === 0.09 && rules.min_track_width === 0.09 && proRules(proBefore).min_clearance === 0.15, rules);
@@ -230,21 +237,20 @@ try {
   check(
     "import log: one entry with the files' versions",
     imp.length === 1 && rec.source === "ESP-XB2@9e93807" && rec.files.some((f) => f.path === "lib/ESP-XB2.kicad_sym" && f.action === "replaced" && !!f.sha256 && !!f.previous) &&
-      !!projects.blob(id, rec.files.find((f) => f.path === "lib/ESP-XB2.kicad_sym")!.previous!),
+      !!(await projects.blob(id, rec.files.find((f) => f.path === "lib/ESP-XB2.kicad_sym")!.previous!)),
     rec,
   );
-  check("files: the project's library is the imported one", same(projects.file(id, "lib/ESP-XB2.kicad_sym")!, incoming.get("lib/ESP-XB2.kicad_sym")!));
+  check("files: the project's library is the imported one", same((await projects.file(id, "lib/ESP-XB2.kicad_sym"))!, incoming.get("lib/ESP-XB2.kicad_sym")!));
 
   // ---- 2. DRC with the new rules; restart
   const drcOld = await jobs.drc({ pcb: boardBefore, pro: proBefore, stem: board.name, seq: 0 });
   const drcNew = await jobs.drc({ pcb: board.save().data, pro: board.pro, stem: board.name, seq: board.seq });
   results.drc = { before: { violations: drcOld.violations, unconnected: drcOld.unconnected }, after: { violations: drcNew.violations, unconnected: drcNew.unconnected } };
   check("DRC runs with the board's project file now", drcNew.seq === board.seq, results.drc);
-  boards.close();
-  projects.close();
-  ({ boards, projects } = openStores());
-  sch = projects.schSession(id)!;
-  board = boards.session(meta.board!)!;
+  close();
+  ({ boards, projects, host, close } = await openStores());
+  sch = await open(host, `sch:${id}`);
+  board = await open(host, meta.board!);
   check("restart: the board keeps the imported rules", proRules(board.pro!).min_clearance === 0.09);
   const back = board.restoreOps(0);
   const proOp = back.ops.find((o) => o.kiid === PROJECT_FILE_KIID);
@@ -259,14 +265,14 @@ try {
   check("undo: the board is back, with the old rules", same(board.save().data, boardBefore) && proRules(board.pro!).min_clearance === 0.15, { ops: nBoard });
 
   // ---- 4. 409 on a stale base, then force
-  const stale = importOrError(projects, id, { ...input, base: { schematic: 1 } });
+  const stale = await importOrError(projects, id, { ...input, base: { schematic: 1 } });
   check(
     "conflict: an import based on version 1 is refused (409) with what changed since",
     stale instanceof ImportError && stale.status === 409 && ((stale.body.conflicts as ImportResult["conflicts"])?.schematic?.versions ?? []).some((v) => v.seq === 2),
     stale instanceof ImportError ? { status: stale.status, error: stale.body.error, conflicts: stale.body.conflicts } : "accepted",
   );
   check("conflict: nothing changed", sch.seq === 2 && projects.imports(id).length === 1);
-  const forced = importOrError(projects, id, { ...input, base: { schematic: 1, board: 1 }, force: true });
+  const forced = await importOrError(projects, id, { ...input, base: { schematic: 1, board: 1 }, force: true });
   check("conflict: with force the import goes in", !(forced instanceof ImportError) && forced.versions.schematic === 3 && proRules(board.pro!).min_clearance === 0.09, forced instanceof ImportError ? forced.body : forced.versions);
 
   // ---- 5. a board file
@@ -276,19 +282,19 @@ try {
   const pcb = board.model.save(copy);
   board.model.free(copy);
   const pcbIn = { files: new Map([["esp-xb2-head.kicad_pcb", pcb]]), base: { board: board.seq }, source: "desktop", author: "Bob" };
-  const bdry = projects.importFiles(id, { ...pcbIn, dryRun: true });
+  const bdry = await projects.importFiles(id, { ...pcbIn, dryRun: true });
   check(`board file: the dry run is one modify of ${fp.ref}`, edited.ok && bdry.documents.board?.ops === 1 && bdry.documents.board.named.modified.join() === fp.ref && bdry.documents.board.exact, bdry.documents.board);
   const bseq = board.seq;
-  const bdone = projects.importFiles(id, pcbIn);
+  const bdone = await projects.importFiles(id, pcbIn);
   check("board file: one board group, the board as the file", bdone.versions.board === bseq + 1 && same(board.save().data, pcb), bdone.versions);
-  const bstale = importOrError(projects, id, { ...pcbIn, base: { board: bseq } });
+  const bstale = await importOrError(projects, id, { ...pcbIn, base: { board: bseq } });
   check("board file: a stale base is refused (409)", bstale instanceof ImportError && bstale.status === 409);
 
   // ---- 6. sheets: remove one from a hierarchy, add it back
   if (opt.demos) {
     const demo = readTree(join(opt.demos, "complex_hierarchy"), "complex_hierarchy/");
-    const pm = projects.create({ files: demo, uploadedBy: "test" });
-    const ds = projects.schSession(pm.id)!;
+    const pm = await projects.create({ files: demo, uploadedBy: "test" });
+    const ds = await open(host, `sch:${pm.id}`);
     const orig = decodeSheets(ds.save().data);
     const sheetsBefore = projects.meta(pm.id).sheets.length;
     const h = ds.copyNow("sheet-edit");
@@ -298,11 +304,11 @@ try {
     const without = decodeSheets(ds.model.save(h));
     ds.model.free(h);
     const enc = new TextEncoder();
-    const rm = projects.importFiles(pm.id, { files: new Map([[pm.root, enc.encode(without[pm.root])]]), author: "test" });
+    const rm = await projects.importFiles(pm.id, { files: new Map([[pm.root, enc.encode(without[pm.root])]]), author: "test" });
     const rmPlan = rm.documents.schematic!;
     check("sheets: importing a root sheet without a sheet removes it (and its file's items)", r.ok && rmPlan.removed >= 1 && rmPlan.named.removed.includes(sheet.ref!) && projects.meta(pm.id).sheets.length < sheetsBefore, { removed: rmPlan.named.removed, ops: rmPlan.ops, exact: rmPlan.exact });
     const files = new Map(Object.entries(orig).map(([p, t]) => [p, enc.encode(t)]));
-    const add = projects.importFiles(pm.id, { files, author: "test" });
+    const add = await projects.importFiles(pm.id, { files, author: "test" });
     const addPlan = add.documents.schematic!;
     const now = decodeSheets(ds.save().data);
     check(
@@ -312,8 +318,8 @@ try {
     );
   }
 
-  boards.close();
-  projects.close();
+  void boards;
+  close();
 } catch (e) {
   check("no exception", false, String((e as Error).stack ?? e));
 }

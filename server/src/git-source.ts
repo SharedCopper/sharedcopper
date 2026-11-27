@@ -3,15 +3,16 @@
 // A project as the git remote sees it (B3b; git.ts GitProjectSource): its state now, its history as
 // steps (git-plan.ts), the files of any state as KiCad lays them out (for KiCad 10.0, as the project
 // download), and a push imported through B3a (projects.ts importFiles) as one version per document.
+// Each call holds its documents open (doc-host.ts leases) while it runs.
 
 import { posix } from "node:path";
+import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
-import { isLeftover, kindOf, type ProjectStore } from "./projects.ts";
+import { isLeftover, kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import type { DocSession } from "./session.ts";
-import type { BoardStore } from "./store.ts";
 
 /** The KiCad version a clone's files are saved for (the project download's default). */
 export const GIT_TARGET = "10.0";
@@ -30,17 +31,26 @@ const listText = (items: string[]) => (items.length < 3 ? items.join(" and ") : 
 const versionLine = (doc: string, v: { seq: number; author: string | null; summary: string }) =>
   `${doc} version ${v.seq} by ${v.author ?? "someone"} (${v.summary})`;
 
+/** A project's documents, open. */
+interface Docs {
+  meta: ProjectMeta;
+  sch: DocSession;
+  board: DocSession | null;
+}
+
 export class ProjectGitSource implements GitProjectSource {
   private readonly projects: ProjectStore;
-  private readonly boards: BoardStore;
+  private readonly host: DocHost;
   private readonly jobs: JobRunner;
-  /** The last export of each document of each project, for consecutive commits of the same seq. */
+  /** The last export of each document (by its id), for consecutive commits of the same seq; dropped
+   *  when the document closes. */
   private readonly exported = new Map<string, { seq: number; files: Map<string, Uint8Array> }>();
 
-  constructor(opts: { projects: ProjectStore; boards: BoardStore; jobs: JobRunner }) {
+  constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner }) {
     this.projects = opts.projects;
-    this.boards = opts.boards;
+    this.host = opts.host;
     this.jobs = opts.jobs;
+    this.host.onClose((doc) => this.exported.delete(doc));
   }
 
   has(id: string) {
@@ -51,44 +61,59 @@ export class ProjectGitSource implements GitProjectSource {
     return this.projects.dirOf(id);
   }
 
-  private docs(id: string) {
+  /** Run @a f with the project's documents open. */
+  private async withDocs<T>(id: string, f: (d: Docs) => T | Promise<T>): Promise<T> {
     const meta = this.projects.meta(id);
-    const sch = this.projects.schSession(id);
-    if (!sch) throw new Error(`project ${id} has no schematic`);
-    const board = meta.board ? this.boards.session(meta.board) : null;
-    if (meta.board && !board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
-    return { meta, sch, board };
+    const leases: DocLease[] = [];
+    try {
+      const sch = await this.host.acquire(`${SCH_DOC_PREFIX}${id}`);
+      if (!sch) throw new Error(`project ${id} has no schematic`);
+      leases.push(sch);
+      let board: DocLease | null = null;
+      if (meta.board) {
+        board = await this.host.acquire(meta.board);
+        if (!board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
+        leases.push(board);
+      }
+      return await f({ meta, sch: sch.doc, board: board?.doc ?? null });
+    } finally {
+      for (const l of leases) l.release();
+    }
   }
 
-  state(id: string): GitState {
-    const { sch, board } = this.docs(id);
-    return { schematic: sch.seq, board: board?.seq ?? null, imports: this.projects.imports(id).length };
+  private stateOf(id: string, d: Docs): GitState {
+    return { schematic: d.sch.seq, board: d.board?.seq ?? null, imports: this.projects.importCount(id) };
+  }
+
+  state(id: string) {
+    return this.withDocs(id, (d) => this.stateOf(id, d));
   }
 
   initial(id: string) {
-    const { meta, sch, board } = this.docs(id);
-    const state: GitState = { schematic: 0, board: board ? 0 : null, imports: 0 };
-    const name = sch.names().find((n) => n.seq === 0)?.name ?? board?.names().find((n) => n.seq === 0)?.name;
-    return { state, plan: uploadCommit({ state, at: meta.createdAt, by: meta.uploadedBy, title: meta.title || meta.name, name }) };
+    return this.withDocs(id, ({ meta, sch, board }) => {
+      const state: GitState = { schematic: 0, board: board ? 0 : null, imports: 0 };
+      const name = sch.names().find((n) => n.seq === 0)?.name ?? board?.names().find((n) => n.seq === 0)?.name;
+      return { state, plan: uploadCommit({ state, at: meta.createdAt, by: meta.uploadedBy, title: meta.title || meta.name, name }) };
+    });
   }
 
-  steps(id: string, from: GitState, to: GitState): GitStep[] {
-    const { sch, board } = this.docs(id);
-    const versions = (s: DocSession | null, doc: GitVersion["doc"], a: number | null, b: number | null): GitVersion[] =>
-      s && a !== null && b !== null
-        ? s.versions(a, b).map((v) => ({ doc, seq: v.seq, at: v.at, author: v.author, summary: v.summary, ...(v.name ? { name: v.name } : {}) }))
-        : [];
-    const imports: GitImport[] = this.projects
-      .imports(id)
-      .filter((r) => r.n > from.imports && r.n <= to.imports)
-      .map((r) => ({ n: r.n, at: r.at, author: r.author, source: r.source, versions: r.versions, seqsBefore: r.seqsBefore, files: r.files.map((f) => ({ path: f.path, action: f.action })) }));
-    return timeline(from, versions(sch, "schematic", from.schematic, to.schematic), versions(board, "board", from.board, to.board), imports);
+  steps(id: string, from: GitState, to: GitState): Promise<GitStep[]> {
+    return this.withDocs(id, ({ sch, board }) => {
+      const versions = (s: DocSession | null, doc: GitVersion["doc"], a: number | null, b: number | null): GitVersion[] =>
+        s && a !== null && b !== null
+          ? s.versions(a, b).map((v) => ({ doc, seq: v.seq, at: v.at, author: v.author, summary: v.summary, ...(v.name ? { name: v.name } : {}) }))
+          : [];
+      const imports: GitImport[] = this.projects
+        .imports(id)
+        .filter((r) => r.n > from.imports && r.n <= to.imports)
+        .map((r) => ({ n: r.n, at: r.at, author: r.author, source: r.source, versions: r.versions, seqsBefore: r.seqsBefore, files: r.files.map((f) => ({ path: f.path, action: f.action })) }));
+      return timeline(from, versions(sch, "schematic", from.schematic, to.schematic), versions(board, "board", from.board, to.board), imports);
+    });
   }
 
   /** Each document's files at a seq, saved for KiCad 10.0 (the last one kept). */
-  private async exportDoc(id: string, doc: "schematic" | "board", s: DocSession, seq: number): Promise<Map<string, Uint8Array>> {
-    const key = `${id}:${doc}`;
-    const hit = this.exported.get(key);
+  private async exportDoc(meta: ProjectMeta, doc: "schematic" | "board", s: DocSession, seq: number): Promise<Map<string, Uint8Array>> {
+    const hit = this.exported.get(s.id);
     if (hit?.seq === seq) return hit.files;
     const files = new Map<string, Uint8Array>();
     if (doc === "schematic") {
@@ -103,23 +128,24 @@ export class ProjectGitSource implements GitProjectSource {
       const r = await this.jobs.exportOlder({ pcb: saved.data, pro: s.projectFileAt(seq), stem: s.name, target: GIT_TARGET, force: false });
       if (!r.report.ok || !r.data)
         throw new GitError(`SharedCopper can't export PCB version ${seq} for ${TARGET_NAME}: ${r.report.error ?? "the export refused it"}. ${NATIVE}`);
-      files.set(`${this.projects.meta(id).name}.kicad_pcb`, r.data);
+      files.set(`${meta.name}.kicad_pcb`, r.data);
     }
-    this.exported.set(key, { seq, files });
+    // Kept only while the document is open (its close drops the entry)
+    if (this.host.peek(s.id) === s) this.exported.set(s.id, { seq, files });
     return files;
   }
 
   async tree(id: string, state: GitState) {
-    const { sch, board } = this.docs(id);
-    const tree = new Map(this.projects.filesAt(id, state.imports));
-    for (const [p, d] of await this.exportDoc(id, "schematic", sch, state.schematic)) tree.set(p, d);
-    if (board && state.board !== null) for (const [p, d] of await this.exportDoc(id, "board", board, state.board)) tree.set(p, d);
-    return tree;
+    const tree = new Map(await this.projects.filesAt(id, state.imports));
+    return this.withDocs(id, async ({ meta, sch, board }) => {
+      for (const [p, d] of await this.exportDoc(meta, "schematic", sch, state.schematic)) tree.set(p, d);
+      if (board && state.board !== null) for (const [p, d] of await this.exportDoc(meta, "board", board, state.board)) tree.set(p, d);
+      return tree;
+    });
   }
 
   /** Everything after @a state, one line per version (for "pull first"). */
-  private newer(id: string, state: GitState) {
-    const { sch, board } = this.docs(id);
+  private newer(id: string, { sch, board }: Docs, state: GitState) {
     const lines = sch.versions(state.schematic, sch.seq).map((v) => versionLine("schematic", v));
     if (board && state.board !== null) lines.push(...board.versions(state.board, board.seq).map((v) => versionLine("PCB", v)));
     const imports = this.projects.imports(id).filter((r) => r.n > state.imports && !r.versions.schematic && !r.versions.board);
@@ -127,22 +153,27 @@ export class ProjectGitSource implements GitProjectSource {
     return lines;
   }
 
-  importPush(id: string, push: PushInput): PushOutcome {
-    const { meta } = this.docs(id);
+  importPush(id: string, push: PushInput): Promise<PushOutcome> {
+    return this.withDocs(id, (d) => this.importPushNow(id, d, push));
+  }
+
+  private async importPushNow(id: string, d: Docs, push: PushInput): Promise<PushOutcome> {
+    const { meta } = d;
     const reject = (...lines: string[]): PushOutcome => ({ ok: false, lines });
     const sha = push.sha.slice(0, 12);
-
-    // The push must start from the live state: anything newer is the pusher's to pull first
-    const live = this.state(id);
-    if (!sameState(live, push.base)) {
-      const lines = this.newer(id, push.base);
+    const pullFirst = () => {
+      const lines = this.newer(id, d, push.base);
       return reject(
         "SharedCopper has changes you don't have yet:",
         ...lines.slice(0, 5).map((l) => `  ${l}`),
         ...(lines.length > 5 ? [`  ... and ${lines.length - 5} more`] : []),
         PULL,
       );
-    }
+    };
+
+    // The push must start from the live state: anything newer is the pusher's to pull first
+    const live = this.stateOf(id, d);
+    if (!sameState(live, push.base)) return pullFirst();
 
     // Every changed path must be a file of the project that B3a keeps at that path
     const problems: string[] = [];
@@ -210,17 +241,27 @@ export class ProjectGitSource implements GitProjectSource {
     }
 
     let result: ImportResult;
+    let moved = false;
     try {
-      result = this.projects.importFiles(id, {
+      result = await this.projects.importFiles(id, {
         files: push.changed,
         remove: removedFiles,
         base: { schematic: push.base.schematic, ...(push.base.board !== null ? { board: push.base.board } : {}) },
         source: `git push ${sha}`,
         author: push.author,
-        accept: check,
+        // The live state again, now that nothing can change until the import is in: the project's
+        // files were read meanwhile, and an import may have come first
+        accept: (r) => {
+          if (!sameState(this.stateOf(id, d), push.base)) {
+            moved = true;
+            throw new ImportError(409, "the project changed meanwhile");
+          }
+          check(r);
+        },
       });
     } catch (e) {
       if (!(e instanceof ImportError)) throw e;
+      if (moved) return pullFirst();
       if (e.status === 409) return reject("SharedCopper has changes you don't have yet.", PULL);
       const lines = e.message.split("\n");
       return reject(...(lines[0].startsWith("SharedCopper") ? lines : [`SharedCopper can't import this push: ${e.message}${/[.?!]$/.test(e.message) ? "" : "."}`, "Fix the files, commit, and push again."]));
@@ -233,7 +274,7 @@ export class ProjectGitSource implements GitProjectSource {
     if (files) made.push(`${files} library or settings file${files === 1 ? "" : "s"}`);
     return {
       ok: true,
-      state: this.state(id),
+      state: this.stateOf(id, d),
       lines: [`SharedCopper: imported ${sha}: ${listText(made)}.`, ...result.warnings.map((w) => `  warning: ${w}`)],
     };
   }

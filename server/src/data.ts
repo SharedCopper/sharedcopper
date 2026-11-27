@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The server's documents and data, put together (main.ts, and the store-level tests): the document
+// host (doc-host.ts) and, with a data directory, the metadata database (db.ts; the directory's older
+// metadata files taken in on the first start, db-legacy.ts), the blobs (blobs.ts), the trash
+// (trash.ts, with what was done to it by hand taken in), and the boards and projects on them.
+
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { FsBlobStore } from "./blobs.ts";
+import type { KiCadCore } from "./core.ts";
+import { DB_FILE, MetaDb } from "./db.ts";
+import { importLegacy } from "./db-legacy.ts";
+import { LocalDocHost } from "./doc-host.ts";
+import type { JobRunner } from "./jobs.ts";
+import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
+import { BoardStore } from "./store.ts";
+import { Trash } from "./trash.ts";
+
+export interface DataOptions {
+  /** The data directory (null: none, only documents from the command line, in memory). */
+  dataDir: string | null;
+  core: KiCadCore;
+  jobs: JobRunner;
+  /** The server's source commit, sent to clients. */
+  revision: string | null;
+  snapshotEvery: number;
+  snapshotIntervalMs: number;
+  checkpointEvery: number;
+  checkpointReplayMs?: number;
+  /** Close a document idle this long (ms); 0: never. */
+  idleMs: number;
+  log?: (msg: string) => void;
+}
+
+export async function openData(opts: DataOptions) {
+  const log = opts.log ?? console.log;
+  let boards: BoardStore | null = null;
+  let projects: ProjectStore | null = null;
+  let trash: Trash | null = null;
+  const host = new LocalDocHost({
+    open: async (id) =>
+      id.startsWith(SCH_DOC_PREFIX) ? ((await projects?.openSchematic(id.slice(SCH_DOC_PREFIX.length))) ?? null) : ((await boards?.openSession(id)) ?? null),
+    // What took a document that is in the trash (the board, or its project), if it is
+    deleted: (id) => (id.startsWith(SCH_DOC_PREFIX) ? trash?.find("project", id.slice(SCH_DOC_PREFIX.length)) : trash?.find("board", id))?.deleted[0] ?? null,
+    revision: opts.revision,
+    snapshotEvery: opts.snapshotEvery,
+    snapshotIntervalMs: opts.snapshotIntervalMs,
+    idleMs: opts.idleMs,
+    log,
+  });
+  if (!opts.dataDir) return { host, db: null, blobs: null, trash: null, boards: null, projects: null };
+
+  const dataDir = resolve(opts.dataDir);
+  mkdirSync(dataDir, { recursive: true });
+  const db = new MetaDb(join(dataDir, DB_FILE));
+  const blobs = new FsBlobStore(dataDir);
+  await importLegacy(dataDir, db, blobs, log);
+  trash = new Trash(dataDir, db, log);
+  trash.reconcile();
+  const common = { dataDir, core: opts.core, jobs: opts.jobs, db, blobs, host, trash, checkpointEvery: opts.checkpointEvery, checkpointReplayMs: opts.checkpointReplayMs, log };
+  const b = new BoardStore(common);
+  const p = new ProjectStore({ ...common, boards: b });
+  // Update PCB from Schematic's group on a board names the schematic's seq it was computed from
+  b.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? p.schLastSeq(doc.slice(SCH_DOC_PREFIX.length)) : undefined);
+  boards = b;
+  projects = p;
+  return { host, db, blobs, trash, boards: b, projects: p };
+}
+
+export type Data = Awaited<ReturnType<typeof openData>>;

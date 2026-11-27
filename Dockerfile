@@ -13,7 +13,7 @@
 #   core        + core-harness: kicad-web-core.mjs/.wasm, precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
-#   server-deps the server's runtime packages (ws, fflate)
+#   server-deps the server's runtime packages (ws, fflate, drizzle-orm)
 #   runtime     Node (slim) running server/src/main.ts as a non-root user
 # Configuration and volume: see README.md "Run it" and server/src/main.ts.
 
@@ -146,6 +146,7 @@ COPY --from=web /src/app/dist web
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
 COPY server/src server/src
+COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
 # The server imports the wire protocol's types from the app; Node strips type-only imports, the
