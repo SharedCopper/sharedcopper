@@ -3,6 +3,8 @@
 // one core holds three copies of a board, "server", "a" (with a viewer: the router needs one) and
 // "b". Routes and drags are made on a, their captured ops go through the server copy as the real
 // server applies them, the canonical result is applied on b, and all three saves must match.
+// Then a project-file op from the server (a net class, presets), on a and b as on a live client,
+// and a route on the new class's net (issue #1).
 // Also measures the time per router call (the work behind one pointer move).
 //
 //   [OUT=report.json] node router-smoke.mjs <kicad-web-core.mjs> <board.kicad_pcb>
@@ -181,6 +183,85 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
     break;
   }
   check("drag: found a draggable track", done);
+}
+
+// 7. A peer changes the project file (issue #1): a new net class for one net, track width and via
+//    presets. a receives it as a live client does (the server's canonical op) and routes that net at
+//    once: the new class's width, clearance and via, and the new presets, with no reload. Then the
+//    op's undo (its "before"): the old widths, and the preset chosen meanwhile falls back to the
+//    net class's.
+{
+  const mm = (v) => Math.round(v * 1e6);
+  const free = ratsnest().filter((x) => x.aType === "PAD" && x.bType === "PAD" && x.aLayer === x.bLayer && x.length > 1_000_000 && x.netName && !/[*?[\]]/.test(x.netName));
+  const e = free.sort((x, y) => x.length - y.length)[0];
+  check("project file: found an unrouted net", !!e, { n: free.length });
+  const startOn = () => {
+    const s = J(core.routerStart(A, e.a[0], e.a[1], e.aLayer ?? 0, 0));
+    // Along the way to the far pad, short of it: the preview is the route so far
+    for (let i = 1; i <= 9; i++) s.last = J(core.routerMove(A, e.a[0] + ((e.b[0] - e.a[0]) * i) / 10, e.a[1] + ((e.b[1] - e.a[1]) * i) / 10, 0));
+    return s;
+  };
+  J(core.routerConfigure(A, JSON.stringify({ mode: "walkaround", trackWidthIndex: 0, viaSizeIndex: 0 })));
+  const old = startOn();
+  J(core.routerCancel(A));
+  const pf = J(core.collabStateOf(A, "project-file"));
+  const text = Buffer.from(pf.state, "base64").toString("utf8");
+  const pro = JSON.parse(text);
+  const base = pro.net_settings.classes.find((c) => c.name === "Default");
+  const cls = { ...base, name: "Power_Test", priority: 0, track_width: 0.5, clearance: 0.3, via_diameter: 0.9, via_drill: 0.45 };
+  check("project file: the new class differs from the old width", old.ok && old.state.width !== mm(cls.track_width), old);
+  pro.net_settings.classes.push(cls);
+  pro.net_settings.netclass_patterns = [...(pro.net_settings.netclass_patterns ?? []), { netclass: cls.name, pattern: e.netName }];
+  pro.board.design_settings.track_widths = [0.0, 0.35, 0.6];
+  pro.board.design_settings.via_dimensions = [{ diameter: 0.0, drill: 0.0 }, { diameter: 1.0, drill: 0.5 }];
+  const op = { kind: "modify", kiid: "project-file", state: Buffer.from(JSON.stringify(pro, null, 2)).toString("base64") };
+  const rs = J(core.collabApply(S, JSON.stringify([op]), true));
+  check("project file: server applies the op", rs.ok && rs.ops.length === 1 && rs.ops[0].kiid === "project-file", rs);
+  const canonical = rs.ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
+  for (const [h, n] of [[A, "a"], [B, "b"]]) {
+    const r = J(core.collabApply(h, JSON.stringify(canonical), false));
+    check(`project file: ${n} applies the server's op`, r.ok, r);
+  }
+
+  const info2 = J(core.routerInfo(A));
+  check("project file: the router's presets are the new ones, no reload",
+    JSON.stringify(info2.trackWidths) === JSON.stringify([0, mm(0.35), mm(0.6)])
+      && info2.viaSizes.length === 2 && info2.viaSizes[1].diameter === mm(1.0) && info2.viaSizes[1].drill === mm(0.5),
+    { trackWidths: info2.trackWidths, viaSizes: info2.viaSizes });
+
+  const s = startOn();
+  const preview = s.last ?? s;
+  const widths = [...new Set((preview.state?.preview?.tracks ?? []).map((t) => t.width))];
+  out.projectFile = { net: e.netName, oldWidth: old.state?.width, width: s.state?.width, widthSource: s.state?.widthSource,
+    clearance: s.state?.clearance, via: s.state?.via, previewWidths: widths };
+  check("project file: routing the net uses the new class's width", s.ok && s.state.width === mm(cls.track_width) && s.state.net === e.netName, out.projectFile);
+  check("project file: ...its clearance and via", s.ok && s.state.clearance === mm(cls.clearance)
+    && s.state.via.diameter === mm(cls.via_diameter) && s.state.via.drill === mm(cls.via_drill), out.projectFile);
+  check("project file: the preview is drawn at that width", widths.length === 1 && widths[0] === mm(cls.track_width), out.projectFile);
+
+  // A preset chosen while routing: the new list's
+  const c = J(core.routerConfigure(A, JSON.stringify({ trackWidthIndex: 2 })));
+  check("project file: a new preset applies to the route", c.ok && c.state?.width === mm(0.6), c.state);
+  J(core.routerCancel(A));
+  J(core.routerConfigure(A, JSON.stringify({ trackWidthIndex: 0 })));
+  const { rec, ops } = route(e);
+  check("project file: the route commits", ops.some((o) => o.type === "PCB_TRACK"), rec);
+  share("project file route", ops);
+
+  // The op's undo, on the live client: the class and presets are gone, a chosen preset with them
+  J(core.routerConfigure(A, JSON.stringify({ trackWidthIndex: 2, viaSizeIndex: 1 })));
+  const undo = [{ kind: "modify", kiid: "project-file", state: rs.ops[0].before }];
+  const ru = J(core.collabApply(S, JSON.stringify(undo), true));
+  for (const h of [A, B]) J(core.collabApply(h, JSON.stringify(ru.ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }))), false));
+  const info3 = J(core.routerInfo(A));
+  check("project file undone: presets back, the chosen ones fall back to the net class's",
+    ru.ok && info3.trackWidths.length <= 1 && info3.trackWidthIndex === 0 && info3.viaSizeIndex === 0,
+    { trackWidths: info3.trackWidths, trackWidthIndex: info3.trackWidthIndex, viaSizeIndex: info3.viaSizeIndex });
+  const back = startOn();
+  J(core.routerCancel(A));
+  check("project file undone: the net routes at its old width again", back.ok && back.state.width === old.state.width,
+    { old: old.state?.width, now: back.state?.width });
+  check("project file: server, a and b converge", converged().same, converged());
 }
 
 // 6. Undo everything this client did (inverse ops in reverse order), board back to the original

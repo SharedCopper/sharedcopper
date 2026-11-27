@@ -306,7 +306,8 @@ Layout tools (M4, results: [m4-results.md](m4-results.md)):
 
 ```bash
 bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-XB2 head test copy, routes,
-                                       # via, shove, cancel, drag 45°; 3 copies converge; router timings
+                                       # via, shove, cancel, drag 45°; a project-file op (net class, presets)
+                                       # routed on at once; 3 copies converge; router timings
 bash scripts/zones/smoke.sh            # core-level: draw a zone, settings, corners, fills, a fill job; converge
 bash scripts/basics/smoke.sh           # core-level: rotate, flip, box selection, copy/paste (KiCad's format)
 bash scripts/fplib/fetch.sh            # KiCad's footprint libraries (fplib.lock) bundled for the server:

@@ -109,6 +109,9 @@ const parentOf = (op: { parent?: string; files?: Record<string, string> }) => ({
   ...(op.files ? { files: op.files } : {}),
 });
 
+/** The project file's pseudo item (core-harness/src/project_file.h): the board's design rules and net classes. */
+export const PROJECT_FILE_KIID = "project-file";
+
 /** The core requests of a document kind. */
 const API = {
   board: { apply: "kicadweb.collab.v1.Apply", stateOf: "kicadweb.collab.v1.StateOf" },
@@ -181,6 +184,7 @@ export class CollabSession {
   /** The document's named versions, newest first, as the server last sent them (B1). */
   names: VersionName[] = [];
   private readonly versionListeners = new Set<(v: VersionInfo) => void>();
+  private readonly projectFileListeners = new Set<Listener>();
 
   private ws: WebSocket | null = null;
   private url = "";
@@ -401,6 +405,15 @@ export class CollabSession {
     return () => this.versionListeners.delete(l);
   }
 
+  /**
+   * The project file changed in this page's core: a peer's op, this client's undo or redo, a restore
+   * or a rebase set it (design rules, net classes, the track width and via presets).
+   */
+  onProjectFile(l: Listener) {
+    this.projectFileListeners.add(l);
+    return () => this.projectFileListeners.delete(l);
+  }
+
   onChange(l: Listener) {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
@@ -425,6 +438,13 @@ export class CollabSession {
     if (!this.connected) return;
     if (this.holding) this.held.push(msg);
     else this.sendNow(msg);
+  }
+
+  /** Apply @a ops in the core; tells the project file's listeners when they set it. */
+  private async applyCore(ops: ApplyOp[], capture: boolean) {
+    const r = await this.core.request(this.api.apply, { ops, capture });
+    if (r.ok && ops.some((o) => o.kiid === PROJECT_FILE_KIID)) for (const l of this.projectFileListeners) l();
+    return r;
   }
 
   /** Serialize all core work. */
@@ -532,7 +552,7 @@ export class CollabSession {
       else this.note(`${origin}: nothing to do for ${op.kind} ${op.kiid} (changed by someone else)`);
     }
     if (!apply.length) return false;
-    const r = await this.core.request(this.api.apply, { ops: apply, capture: true });
+    const r = await this.applyCore(apply, true);
     if (!r.ok) {
       this.note(`${origin} failed: ${r.error}`);
       return false;
@@ -611,7 +631,7 @@ export class CollabSession {
       if (!this.connected) return { ok: false as const, error: "not connected to the server" };
       if (this.serverSeq !== at || this.pending.length) return { ok: false as const, stale: true, error: "the document changed meanwhile" };
       if (!ops.length) return { ok: true as const, ops: 0 };
-      const r = await this.core.request(this.api.apply, { ops, capture: true });
+      const r = await this.applyCore(ops, true);
       if (!r.ok) return { ok: false as const, error: r.error ?? `the ${source.what.toLowerCase()} did not apply` };
       const gid = this.commitLocal(r.ops, "edit", { ...source, doc: this.doc });
       return { ok: true as const, ops: r.ops.length, gid };
@@ -828,7 +848,7 @@ export class CollabSession {
         ? local === null ? null : { kind: "remove", kiid }
         : local === null ? { kind: "add", kiid, state, ...parentOf({ parent, files }) } : { kind: "modify", kiid, state };
     if (!op) return;
-    const r = await this.core.request(this.api.apply, { ops: [op], capture: false });
+    const r = await this.applyCore([op], false);
     if (!r.ok) this.note(`setTo ${kiid} failed: ${r.error}`);
   }
 
@@ -844,7 +864,7 @@ export class CollabSession {
           ? { kind: "props", kiid, state: op.after, props: op.props }
           : { kind: "modify", kiid, state: op.after };
       if (apply) {
-        const r = await this.core.request(this.api.apply, { ops: [apply], capture: false });
+        const r = await this.applyCore([apply], false);
         if (!r.ok) this.note(`rebase of ${op.kind} ${kiid} failed: ${r.error}`);
       }
     }
@@ -873,7 +893,7 @@ export class CollabSession {
 
     // Untouched items: apply the server's result as is, in one commit
     if (direct.length) {
-      const r = await this.core.request(this.api.apply, { ops: direct, capture: false });
+      const r = await this.applyCore(direct, false);
       if (!r.ok) {
         this.note(`server ops did not apply (${r.error}); applying one by one`);
         for (const op of msg.ops)
