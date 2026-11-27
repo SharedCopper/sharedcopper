@@ -424,7 +424,7 @@ try {
   r = git(c3, ["push"]);
   check("non-fast-forward: git itself refuses (pull first)", r.code !== 0 && /non-fast-forward|fetch first|rejected/.test(r.err) && remoteTip(url) === tip0, r.err);
   r = git(c3, ["push", "--force"]);
-  check("forced non-fast-forward: SharedCopper refuses, pull first", r.code !== 0 && /would replace commits SharedCopper already has/.test(r.err) && /git pull/.test(r.err) && remoteTip(url) === tip0, r.err);
+  check("forced non-fast-forward: SharedCopper refuses, pull first", r.code !== 0 && /SharedCopper doesn't allow replacing existing commits/.test(r.err) && /Run git pull, then push without --force/.test(r.err) && remoteTip(url) === tip0, r.err);
 
   // ---- 9. live edits after the fetch, before the push
   writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-1"', '(property "Value" "PUSHED-2"'));
@@ -487,20 +487,20 @@ try {
   gitOk(c1, ["add", "README.md"]);
   gitOk(c1, ["commit", "-m", "A readme"], "Carol");
   r = git(c1, ["push"]);
-  check("unsupported file: refused, with what SharedCopper keeps", r.code !== 0 && /README\.md: not part of the KiCad project/.test(r.err) && remoteTip(url) === tipNow, r.err);
+  check("unsupported file: refused, with what SharedCopper keeps", r.code !== 0 && /SharedCopper can't accept this push:/.test(r.err) && /README\.md: not part of the KiCad project/.test(r.err) && /SharedCopper keeps only the project file, schematic sheets, PCB, libraries, library tables, and settings/.test(r.err) && remoteTip(url) === tipNow, r.err);
   gitOk(c1, ["reset", "--hard", "origin/master"]);
   writeFileSync(schPath, "(kicad_sch (version 20250114) (this is not a schematic\n");
   gitOk(c1, ["commit", "-am", "A broken sheet"], "Carol");
   r = git(c1, ["push"]);
-  check("a sheet KiCad can't read: refused with KiCad's reason (B3a's 422)", r.code !== 0 && /can't import this push as edits: KiCad could not read the imported schematic/.test(r.err) && remoteTip(url) === tipNow, r.err);
+  check("a sheet KiCad can't read: refused with KiCad's reason (B3a's 422)", r.code !== 0 && /SharedCopper can't import this push: KiCad couldn't read the imported schematic/.test(r.err) && remoteTip(url) === tipNow, r.err);
   gitOk(c1, ["reset", "--hard", "origin/master"]);
   gitOk(c1, ["rm", "-q", "esp-xb2-head.kicad_sch"]);
   gitOk(c1, ["commit", "-m", "No root sheet"], "Carol");
   r = git(c1, ["push"]);
-  check("a deleted sheet the hierarchy still uses: refused", r.code !== 0 && /esp-xb2-head\.kicad_sch: deleted, but a sheet of the schematic still uses it/.test(r.err) && remoteTip(url) === tipNow, r.err);
+  check("a deleted sheet the hierarchy still uses: refused", r.code !== 0 && /esp-xb2-head\.kicad_sch: deleted, but still referenced by a schematic sheet/.test(r.err) && remoteTip(url) === tipNow, r.err);
   gitOk(c1, ["reset", "--hard", "origin/master"]);
   r = git(c1, ["push", "origin", "HEAD:refs/heads/other"]);
-  check("another branch: refused (one branch, master)", r.code !== 0 && /one branch, master/.test(r.err), r.err);
+  check("another branch: refused (one branch, master)", r.code !== 0 && /only accepts pushes to master/.test(r.err), r.err);
 
   // ---- 12. the last clone, for kicad-cli 10.0 (scripts/git-test.sh)
   gitOk(out, ["clone", url, "clone-final"]);

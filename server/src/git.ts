@@ -412,12 +412,12 @@ export class FileGitBridge implements GitBridge {
     if (rest === "info/refs") {
       const service = query.get("service") ?? "";
       if (req.method !== "GET" || !SERVICES.has(service))
-        return text(res, 403, "SharedCopper's git remote speaks git's smart HTTP protocol only (git 1.6.6 or later).\n");
+        return text(res, 403, "SharedCopper requires Git's smart HTTP protocol (Git 1.6.6 or later). Update Git and try again.\n");
       try {
         await this.locked(project, () => this.sync(project));
       } catch (e) {
         if (!(e instanceof GitError)) this.log(`git ${project}: sync failed: ${(e as Error).stack ?? e}`);
-        const msg = e instanceof GitError ? e.message : `SharedCopper could not make the commits: ${(e as Error).message}`;
+        const msg = e instanceof GitError ? e.message : `SharedCopper couldn't build the git history: ${(e as Error).message}. Try again later.`;
         res.writeHead(200, { "Content-Type": `application/x-${service}-advertisement`, "Cache-Control": "no-cache" });
         return void res.end(`${pkt(`# service=${service}\n`)}0000${pkt(`ERR ${msg}`)}`);
       }
@@ -477,21 +477,21 @@ export class FileGitBridge implements GitBridge {
         alternates: string | null;
       };
       const ctx = this.pushes.get(body.token);
-      if (!ctx) return reply(false, ["SharedCopper: this push is not one the server is receiving."]);
+      if (!ctx) return reply(false, ["SharedCopper couldn't check this push: the server isn't expecting it. Try again later."]);
       const r = await this.onPush(ctx, body);
       return reply(r.ok, r.lines);
     } catch (e) {
       this.log(`git push: ${(e as Error).stack ?? e}`);
-      return reply(false, [`SharedCopper could not take this push: ${(e as Error).message}`]);
+      return reply(false, [`SharedCopper couldn't import this push: ${(e as Error).message}. Try again later.`]);
     }
   }
 
   /** Check a push (the pre-receive hook's ref updates, objects still in quarantine) and import it. */
   private async onPush(ctx: PushContext, body: { updates: { old: string; new: string; ref: string }[]; objects: string | null; alternates: string | null }) {
     const reject = (...lines: string[]) => ({ ok: false, lines });
-    const pull = "Pull them (git pull), then push again.";
+    const pull = "Run git pull, then push again.";
     if (body.updates.length !== 1 || body.updates[0].ref !== "refs/heads/master")
-      return reject("SharedCopper keeps one branch, master. Push to it: git push origin HEAD:master");
+      return reject("SharedCopper only accepts pushes to master. Run: git push <remote> HEAD:master");
     const { old, new: sha } = body.updates[0];
     if (sha === ZERO) return reject("SharedCopper's master branch can't be deleted.");
     if (!ctx.base || old !== ctx.base.sha) return reject("SharedCopper has changes you don't have yet.", pull);
@@ -510,7 +510,7 @@ export class FileGitBridge implements GitBridge {
     const git = (args: string[], opts: { input?: string; ok?: number[] } = {}) => this.inRepo(ctx.repo, args, { env, ...opts });
 
     if ((await git(["merge-base", "--is-ancestor", old, sha], { ok: [0, 1] })).code !== 0)
-      return reject("This push would replace commits SharedCopper already has.", pull);
+      return reject("SharedCopper doesn't allow replacing existing commits.", "Run git pull, then push without --force.");
     const author = (await git(["log", "-1", "--format=%an", sha])).stdout.toString().trim() || "someone";
 
     // What changed: the trees' paths, then the changed files' contents
@@ -526,7 +526,7 @@ export class FileGitBridge implements GitBridge {
     const after = await list(sha);
     const was = new Map(before.map((e) => [e.path, e.blob]));
     const odd = after.filter((e) => e.mode !== "100644" && e.mode !== "100755").map((e) => e.path);
-    if (odd.length) return reject("SharedCopper can't take this push:", ...odd.map((p) => `  ${p}: a link or submodule, not a file.`), "Change the commit, then push again.");
+    if (odd.length) return reject("SharedCopper can't accept this push:", ...odd.map((p) => `  ${p}: symlink or submodule, not a regular file.`), "Fix the files above, commit, and push again.");
     const changedEntries = after.filter((e) => was.get(e.path) !== e.blob);
     const now = new Set(after.map((e) => e.path));
     const removed = before.filter((e) => !now.has(e.path)).map((e) => e.path);
@@ -541,7 +541,7 @@ export class FileGitBridge implements GitBridge {
         if (blob !== e.blob || type !== "blob") throw new Error(`cat-file: expected blob ${e.blob}, got ${blob} ${type}`);
         const n = Number(size);
         total += n;
-        if (total > this.maxBytes) return reject(`SharedCopper can't take this push: its changed files are larger than ${this.maxBytes >> 20} MB.`);
+        if (total > this.maxBytes) return reject(`SharedCopper can't accept this push: changed files total more than ${this.maxBytes >> 20} MB.`, "Remove or shrink large files, commit, and push again.");
         changed.set(e.path, new Uint8Array(out.subarray(nl + 1, nl + 1 + n)));
         at = nl + 1 + n + 1;
       }

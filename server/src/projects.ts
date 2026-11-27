@@ -16,6 +16,7 @@
 //                        at or below it (the upload's before the first).
 //     blobs/<sha256>     every version of a file an import added or replaced, and the version it
 //                        replaced (content-addressed: what imports.jsonl names)
+//     git/               the project as a git remote (B3b, git.ts): repo.git, commits.jsonl
 //
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
@@ -191,12 +192,12 @@ export function selectProject(input: Map<string, Uint8Array>) {
 }
 
 /**
- * A load error from the core as text. A C++ exception from deeper in KiCad reaches JavaScript without its
+ * A load error from the core, as the end of a sentence. A C++ exception from deeper in KiCad reaches JavaScript without its
  * message (ISSUES.md), so that one says only that the file did not load.
  */
 function loadError(e: unknown, prefix: RegExp) {
-  if (String(e) === "[object WebAssembly.Exception]") return "it is not a file KiCad can load";
-  return String((e as Error).message ?? e).replace(prefix, "");
+  if (String(e) === "[object WebAssembly.Exception]") return " (it isn't a file KiCad can load)";
+  return `: ${String((e as Error).message ?? e).replace(prefix, "")}`;
 }
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -312,7 +313,7 @@ export class ProjectStore {
       h = this.core.schLoad(schFiles, p.root);
       sheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
     } catch (e) {
-      throw new Error(`KiCad could not read the schematic: ${loadError(e, /^schLoad: /)}`);
+      throw new Error(`KiCad couldn't read the schematic${loadError(e, /^schLoad: /)}`);
     } finally {
       if (h) this.core.schFree(h);
     }
@@ -624,7 +625,7 @@ export class ProjectStore {
         first = sch.model.save(h);
         targetSheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
       } catch (e) {
-        throw new ImportError(422, `KiCad could not read the imported schematic: ${loadError(e, /^schLoad: /)}`);
+        throw new ImportError(422, `KiCad couldn't read the imported schematic${loadError(e, /^schLoad: /)}`);
       } finally {
         if (h) this.core.schFree(h);
       }
@@ -651,7 +652,7 @@ export class ProjectStore {
         try {
           canonical = DocSession.baseOf(this.core, pcb, proText, `${board.name}-import`);
         } catch (e) {
-          throw new ImportError(422, `KiCad could not read the imported board: ${loadError(e, /^loadBoard: /)}`);
+          throw new ImportError(422, `KiCad couldn't read the imported board${loadError(e, /^loadBoard: /)}`);
         }
         target = board.model.load(canonical, `${board.name}-import`, proText);
       } else {

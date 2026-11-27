@@ -169,6 +169,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   JavaScript as `[object WebAssembly.Exception]`, without KiCad's message (the core is built without
   Emscripten's exception helpers, and `schLoad`/`loadBoardNamed` don't catch it). B3a's import (and a
   git push, B3b) said "KiCad could not read the imported schematic: [object WebAssembly.Exception]";
-  the server now says "it is not a file KiCad can load" instead (`projects.ts` `loadError`).
+  the server now says "(it isn't a file KiCad can load)" instead (`projects.ts` `loadError`).
 - **Repro:** `POST /api/projects/<id>/files` with a `.kicad_sch` holding `(kicad_sch (version 20250114) (this is not`.
 - **Why it matters:** the user gets no line number or reason for a file KiCad desktop would explain.

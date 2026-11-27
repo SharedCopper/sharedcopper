@@ -12,7 +12,7 @@ const env = process.env;
 const say = (line: string) => process.stderr.write(`${line}\n`);
 
 if (!env.SHAREDCOPPER_GIT_SOCKET || !env.SHAREDCOPPER_GIT_PUSH) {
-  say("SharedCopper: push through the SharedCopper server, not into this repository directly.");
+  say("SharedCopper accepts pushes only through its server, not into this repository directly.");
   process.exit(1);
 }
 
@@ -56,6 +56,6 @@ try {
   for (const line of answer.lines) say(line);
   process.exit(answer.ok ? 0 : 1);
 } catch (e) {
-  say(`SharedCopper could not check this push: ${(e as Error).message}`);
+  say(`SharedCopper couldn't check this push: ${(e as Error).message}. Try again later.`);
   process.exit(1);
 }

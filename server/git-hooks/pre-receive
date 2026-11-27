@@ -3,7 +3,7 @@
 # its own receive-packs only, with the variables below; src/git-hook.ts asks the server whether to
 # take the push (and imports it), then prints its answer for the git client.
 if [ -z "$SHAREDCOPPER_NODE" ] || [ -z "$SHAREDCOPPER_GIT_HOOK" ]; then
-  echo "SharedCopper: push through the SharedCopper server, not into this repository directly." >&2
+  echo "SharedCopper accepts pushes only through its server, not into this repository directly." >&2
   exit 1
 fi
 exec "$SHAREDCOPPER_NODE" "$SHAREDCOPPER_GIT_HOOK"
