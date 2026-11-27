@@ -122,14 +122,6 @@ async function converge(pages) {
   return { converged: false, ...last };
 }
 
-    const item = (await api.items()).find((i) => i.class === "SCH_SYMBOL" && i.ref === r);
-    if (!item) return null;
-    const { state } = await api.stateOf(item.kiid);
-    const text = state ? new TextDecoder().decode(Uint8Array.from(atob(state), (c) => c.charCodeAt(0))) : "";
-    return { kiid: item.kiid, x: item.x, y: item.y, text };
-  }, ref);
-  return { actions: i.actions, shown: i.shown ? { kiid: i.shown.kiid, pin: i.shown.pin ?? null } : null };
-});
 const fit = (p, id) => ev(p, (panel) => {
   const d = document.documentElement;
   const r = document.getElementById(panel).getBoundingClientRect();
