@@ -56,6 +56,10 @@ nlohmann::json ProjectPieceDefault( const std::string& aKiid );
 /// Set the parameters @a aState has, as loading them does. The JSON paths that changed.
 std::set<std::string> ProjectPieceSet( PROJECT& aProject, const std::string& aKiid, const nlohmann::json& aState );
 
+/// Write the net settings piece's parameters into the project file's JSON (as their save would, the rest of
+/// the net settings as the file has them): the schematic's save (sch_collab.h SchProjectFileText()).
+void ProjectPiecesStoreToProjectFile( PROJECT& aProject );
+
 /// The panels' checks (PANEL_SETUP_NETCLASSES::Validate(), PANEL_TEXT_VARIABLES::TransferDataFromWindow()):
 /// KiCad's message, @a aInvalid the pointer refused; empty when the state is fine.
 std::string ProjectPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid );

@@ -1560,9 +1560,10 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     // saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
 
-    // (and the net settings, Schematic Setup's Net Classes: sch_setup.h, project_pieces.h)
-    if( std::shared_ptr<NET_SETTINGS> net = aSch.Project().GetProjectFile().NetSettings() )
-        net->SaveToFile();
+    // (and Schematic Setup's Net Classes, project_pieces.h: only its parameters, not the whole net settings,
+    // whose label assignments the connectivity derives, with names that can differ between cores while the
+    // schematic is not annotated)
+    ProjectPiecesStoreToProjectFile( aSch.Project() );
 
     // The project's BOM presets are the document's too (sch_fields_table.h), the variants
     // (sch_symbol_edits.h) and Schematic Setup's pages (sch_setup.h): only they, not the whole schematic

@@ -231,6 +231,26 @@ std::set<std::string> KICADWEB::ProjectPieceSet( PROJECT& aProject, const std::s
 }
 
 
+void KICADWEB::ProjectPiecesStoreToProjectFile( PROJECT& aProject )
+{
+    PROJECT_FILE&                 pro = aProject.GetProjectFile();
+    std::shared_ptr<NET_SETTINGS> net = pro.NetSettings();
+
+    if( !net )
+        return;
+
+    json now = SettingsParamsJson( *net, NET_PATHS );
+
+    for( const std::string& path : NET_PATHS )
+    {
+        json::json_pointer ptr = SettingsPointer( path );
+
+        if( now.contains( ptr ) )
+            pro.Set( "net_settings." + path, now[ptr] );
+    }
+}
+
+
 std::string KICADWEB::ProjectPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
 {
     if( aKiid == TEXT_VARIABLES_KIID )
