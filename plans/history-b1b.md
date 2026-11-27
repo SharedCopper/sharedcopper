@@ -80,4 +80,6 @@ from B1's `…-3aae0330`; the wasm core built cold there, since this increment a
 
 1. Checkpoints for big boards: keep one when the groups since the last took more than ~1 s to replay, as
    well as every 200? Bounds vme-wren's rebuild to ~2.5 s; costs disk (~3 MB a checkpoint there).
-   Recommendation: yes, as its own increment.
+   Recommendation: yes, as its own increment. — Answered: the user ordered it 2026-11-26; done as B1c
+   (results: [b1b-results.md](../docs/build/b1b-results.md), "B1c"; a vme-wren checkpoint is 23 MB gzipped,
+   not ~3 MB).
