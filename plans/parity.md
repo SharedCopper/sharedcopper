@@ -1074,7 +1074,19 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     - Left: per-user tokens (accounts phase 2); merging a push that doesn't build on the live state
       (KiCad 11's merge; today: pull first); a one-file repository for a board uploaded alone; git
       tags for named versions; names given after a version was fetched don't rename its commit.
-  - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
+  - B3c. Automatic sync to GitHub or another git host, daily at least (user, 2026-11-27: "add a feature
+    of share copper to automatically sync to GitHub or similar daily. We could have a GitHub app if it
+    make things easier"; separate from server backups). Design (Claude, 2026-11-27):
+    - Seam `GitMirror` (a remote URL + a credential provider) with two backends: a GitHub App
+      (installation tokens, one install per repo or org, webhooks) and a plain remote with a token or
+      deploy key (GitLab, Gitea, Codeberg). The sync pushes B3b's `master` (named versions as tags).
+    - Daily, plus on each named version. Before pushing, fetch the mirror: a fast-forward of ours is
+      imported through B3b's push path; a diverged mirror is never force-pushed: ours goes to a branch
+      `sharedcopper/<date>` and the project page says so.
+    - Outbound first (works from the LAN); GitHub's webhook for instant pulls needs a public URL, so it
+      waits for hosting phase 3, with the daily fetch until then.
+    - Per-project config through the API until accounts (phase 2); the App's private key is a server
+      secret. The user creates the GitHub App (one manual step, given when the code is ready).
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
