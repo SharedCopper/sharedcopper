@@ -65,7 +65,7 @@ the project for everyone), matching `kicad-cli sch export bom` output. Decouplin
 link a capacitor by clicking it, then the pin it decouples. Update Symbols from Library and Change Symbols
 work like KiCad's, each applied as a single edit with KiCad's report. Selected symbols, pins, and pin or unit labels
 can be swapped, pins set to an alternate function, and Do not Populate (DNP) and exclude flags toggled. Design variants belong to the
-project, and each person chooses which variant to view and edit. Schematic Setup edits project-wide settings
+project, and each person chooses which variant to view and edit. Schematic Setup edits schematic and project settings
 (Formatting, Annotation, Field Name Templates, Violation Severity, Compare Symbol with Library, Pin Conflicts
 Map, Net Classes, Bus Alias Definitions, Net Chains, Text Variables, and Embedded Files); applying a page makes a
 single edit, and changes two people make to different settings on the same page are merged. Net classes and text

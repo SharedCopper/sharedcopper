@@ -150,15 +150,15 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   order and numbering for everyone. The settings are saved in the project file, so desktop KiCad and
   `kicad-cli` (for example, its ERC) read them.
   The Project pages work the same way. Net Classes lists each class's name, wire and bus thickness
-  (mils), colour, and line style, in priority order (Move Up / Move Down), and the netclass
-  assignments (a pattern such as `/VCC*` and the class its nets take). Net classes and text variables
-  belong to the board too: applying them updates the board for everyone as well. Bus Alias
-  Definitions names a group of nets (members separated by spaces). Net Chains lists the project's
-  net chains (made in desktop KiCad) to rename, delete, or give a chain class, a net class, or a
-  colour. Text Variables defines `${NAME}` substitutions. Embedded Files keeps files inside the
-  schematic: Add File… embeds files at once, Download saves a copy, Remove takes effect when you
-  select Apply, and Embed fonts is saved with the project. Colours are entered as `#rrggbb` or
-  `rgb(r, g, b)`; leave a net class's colour empty to use the default.
+  (mils), color, and line style in priority order (Move Up / Move Down), along with net class
+  assignments (a pattern such as `/VCC*` and the class assigned to matching nets). Bus Alias
+  Definitions names a group of nets or aliases (members separated by spaces). Net Chains lists the
+  project's net chains (created in desktop KiCad) so you can rename or delete them, or set their
+  chain class, net class, or color. Text Variables defines `${NAME}` substitutions. Net classes and
+  text variables also apply to the board: applying them updates the board for everyone. Embedded
+  Files keeps files inside the schematic: Add File… embeds files immediately, Download saves a copy,
+  and Remove and Embed fonts take effect when you select Apply. Colors are entered as `#rrggbb` or
+  `rgb(r, g, b)`; leave a color empty to use the default.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

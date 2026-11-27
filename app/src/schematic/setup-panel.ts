@@ -84,6 +84,8 @@ export function kicadColor(text: string): string | null {
 /** KiCad's "transparent" (a net class drawn in the default colour). */
 const NO_COLOR = "rgba(0, 0, 0, 0.000)";
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function bytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`;
 }
@@ -379,7 +381,7 @@ export class SchematicSetupPanel {
     for (const req of board ? shared : []) {
       const b = await board!.edit(() => this.deps.core.request("kicadweb.schsetup.v1.BoardSet", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
       if (!b.ok) {
-        this.status.textContent = `The board did not take the change: ${b.error ?? "unknown error"}`;
+        this.status.textContent = `Saved to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`;
         return b;
       }
     }
@@ -496,7 +498,7 @@ export class SchematicSetupPanel {
     const t = this.parsed(label, value && value !== NO_COLOR ? value : "", key, (text) => {
       if (text.trim() === "") return { value: empty ?? undefined };
       const c = kicadColor(text);
-      return c ? { value: c } : { problem: `${label}: enter a colour as #rrggbb or rgb(r, g, b).` };
+      return c ? { value: c } : { problem: `${label} must be #rrggbb or rgb(r, g, b).` };
     }, (v) => {
       show(v as string | undefined);
       write(v as string | undefined);
@@ -654,9 +656,9 @@ export class SchematicSetupPanel {
       writePatterns([...patterns, { pattern: "", netclass: "Default" }]);
       this.body.querySelector<HTMLInputElement>(`li[data-pattern="${patterns.length}"] input`)?.focus();
     });
-    const board = this.deps.board ? " The board's net classes change with them." : "";
+    const board = this.deps.board ? " Changes here also update the board's net classes." : "";
     return [
-      group("Netclasses", list, this.actions(add), note(`Wire and bus thickness are in mils; an empty value takes the Default net class's.${board}`)),
+      group("Netclasses", list, this.actions(add), note(`Wire and bus thickness are in mils; leave blank to inherit from Default.${board}`)),
       group("Netclass assignments", plist, this.actions(addPattern), note("Nets whose names match a pattern (wildcards * and ?) take its net class.")),
     ];
   }
@@ -753,7 +755,7 @@ export class SchematicSetupPanel {
         else cls[key] = v.trim();
         this.set("/net_chain_classes", cls);
       });
-      const members = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `${counts[key] ?? (c.nets as string[] | undefined)?.length ?? 0} nets` });
+      const members = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: plural(counts[key] ?? (c.nets as string[] | undefined)?.length ?? 0, "net") });
       li.append(
         name.row,
         members,
@@ -774,8 +776,8 @@ export class SchematicSetupPanel {
       list.append(li);
     });
     const n = Object.keys(chains()).length;
-    if (!n) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "This project has no net chains." }));
-    return [group(`${n} net chain(s)`, list, note("A chain class groups chains for the board's design rules; the net class applies to every net of the chain."))];
+    if (!n) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No net chains. Create net chains in desktop KiCad." }));
+    return [group(`${n} net ${n === 1 ? "chain" : "chains"}`, list, note("A chain class groups chains for the board's design rules; the net class applies to every net in the chain."))];
   }
 
   private textVariables() {
@@ -821,7 +823,7 @@ export class SchematicSetupPanel {
       this.body.querySelector<HTMLInputElement>(`li[data-variable="${CSS.escape(name)}"] input`)?.focus();
     });
     const board = this.deps.board ? " The board uses the same variables." : "";
-    return [group("Text Variables", list, this.actions(add), note(`Write \${NAME} in a text or field to show the variable's text.${board}`))];
+    return [group("Text Variables", list, this.actions(add), note(`Use \${NAME} in text or fields to insert its value.${board}`))];
   }
 
   // ---- Schematic Data: Embedded Files
@@ -858,7 +860,7 @@ export class SchematicSetupPanel {
     const add = button("Add File…", () => picker.click());
     return [
       group("Embedded Files", list, this.actions(add), picker,
-        note("Added files are saved in the schematic at once. Removed files go when you select Apply.")),
+        note("Added files are saved in the schematic immediately. Removals and Embed fonts take effect when you select Apply.")),
       group("Fonts", this.toggle_("/embedded_fonts", "Embed fonts")),
     ];
   }
@@ -874,7 +876,7 @@ export class SchematicSetupPanel {
         this.status.textContent = r.error ?? `Failed to add file '${f.name}'.`;
         return r;
       }
-      this.deps.onMessage(`Embedded ${f.name}.`);
+      this.deps.onMessage(`Embedded '${f.name}'.`);
     }
     await this.refresh();
     return { ok: true, ops: [] } as EditResult;
