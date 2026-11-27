@@ -270,8 +270,7 @@ The answer (`200`; `409` and `422` carry the same body with `error`):
 versions: [{seq, author, at, summary}]}`. `422`: the files can't be expressed as edits (KiCad can't read
 them, or an item moved to another sheet file). An import is one version per document, so it is undone
 by restoring the version before it (the History panel, or `GET .../history/<seq>/restore` applied by a
-page). This is the primitive a git remote will call (plans/parity.md B3b: a push taken only as a
-fast-forward, with the pushed commit's parent as `base`).
+page). A `git push` (below) is imported through the same code, with the pushed commit's parent as `base`.
 
 ```bash
 # What would change (nothing is changed)
@@ -299,6 +298,49 @@ runs DRC on the server with the board's rules, and checks that every footprint t
 kept its place and every track and via is unchanged. A board whose footprints are not linked to the
 schematic's symbols (KiCad would add each again) is refused until `--options '{"relink": true}'`
 (pcbnew's "Re-link footprints to schematic symbols based on their reference designators").
+
+### Git: clone, pull and push a project (B3b)
+
+Every project is a git repository at `https://host/git/<project id>` (git's smart HTTP; the id is the one
+in the project's `/p/<id>` link):
+
+```bash
+git clone https://host/git/<id> esp-xb2-head     # the project's files, as KiCad 10.0 opens them
+git pull                                          # live edits since, as new commits
+git push                                          # your commits, imported as edits (one version per document)
+```
+
+- **The files** are the project download's: the `.kicad_pro`, the sheets and the `.kicad_pcb` saved for
+  KiCad 10.0, and the project's libraries, library tables and settings, at the paths KiCad uses.
+- **The commits** come from the history: the upload, then one commit per named version, one per import
+  ("Update files (<source>)"), one per stretch of edits (a new one after 30 minutes without an edit), and
+  one for the live state when you fetch. A commit's author is whoever made most of its versions (the
+  others as `Co-authored-by`), its date the last version's; the committer is `SharedCopper`. The message
+  lists the versions and ends with the state (`SharedCopper-Schematic: <seq>`, `SharedCopper-PCB: <seq>`,
+  `SharedCopper-Imports: <n>`). Commits never change once fetched: the same history gives the same SHAs,
+  across restarts. A name given to a version after it was fetched doesn't rename that commit.
+- **A push** is taken only on `master`, as a fast-forward of the commit for the live state. SharedCopper
+  imports the pushed files (as `POST .../files` does) as one version of the schematic and one of the PCB,
+  by the pushed commit's author, labelled `Update files (git push <sha>)`, and `master` becomes your
+  commit, so your clone is clean. Everyone editing live sees the change at once (pages reload for library
+  changes).
+- **Refused pushes** say why in git's output (`remote: ...`):
+  - SharedCopper has changes you don't have yet (an edit since your last pull, even one made while you
+    pushed): `git pull` (or `git pull --rebase`), then push again;
+  - not a fast-forward (`git push --force`): pull, then push without `--force`;
+  - a file SharedCopper doesn't keep (a README, anything not part of the KiCad project, a symlink or a
+    submodule), a schematic file no sheet references, a deleted file the project still needs, or files
+    KiCad can't read or the import can't express as edits (B3a's 422): fix the files, commit, and push
+    again (only the pushed commit's files are checked, so a follow-up commit is enough);
+  - another branch or a tag: SharedCopper only accepts pushes to `master`.
+- **Limits**: no accounts yet, so no authentication: anyone who passes the Host check can clone and push,
+  as anyone can upload (LAN only, like the rest; per-user tokens come with accounts). Pushes and fetch
+  requests are limited to `MAX_UPLOAD_MB`. A version KiCad 10.0 can't hold without loss can't be fetched
+  (the fetch fails with what would be lost); download it with **Zip (Nightly)** on the project list instead. Projects only (a board
+  uploaded alone has no repository yet). A push can't add a board to a project without one, rename a sheet
+  file, or be merged with live edits (pull first).
+- **The server** needs git 2.31 or later (the image has it) and runs git's own `git http-backend`; it
+  refuses to start without git or with a hook it can't execute (`server/git-hooks/pre-receive`).
 
 Deleting: in the app, each row of the board list has Delete (a project's board goes with its project, so
 it has none of its own), confirmed inline in the row; the editor has Delete board… or Delete project… in
@@ -335,6 +377,12 @@ as they are and still load. `journal.idx`, `journal.cost` and `checkpoints/` can
 left out of a backup): they are rebuilt from the journal (the costs as edits are replayed). A board also gets `project-files/<seq>.kicad_pro`
 (B3a): its project file after each edit that changed it (a board's save holds no design rules), so an
 old version is rebuilt with the rules it had; keep it in backups.
+
+The git remote (B3b) adds, per project, `git/`: `repo.git/` (a bare repository: the commits SharedCopper
+made and the ones pushed to it) and `commits.jsonl` (each commit's SHA and the document versions it
+stands for; `master` follows its last line). Keep both in backups: a pushed commit exists only there, and
+commits made again from the history would get new SHAs wherever a fetch had ended a stretch of edits. Both
+appear the first time someone clones or fetches the project.
 
 A delete moves, never removes: `/data/trash/<UTC time>-<kind>-<id>/` (e.g.
 `20261125T213045Z-project-0a1b2c3d4e`) holds `deleted.json` (when, and what) and the directories as

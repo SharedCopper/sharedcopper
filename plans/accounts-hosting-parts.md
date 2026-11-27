@@ -62,6 +62,18 @@ Browser ──HTTPS/WS──> Worker (routing, sessions, static app; core .wasm 
   - `Db` via Drizzle: SQLite (self-host) / D1 (cloud). Same schema, same migrations.
   - `Auth`: better-auth (current stack default) on both; Worker in the cloud, Node in the container.
   - `DocHost`: in-process `DocSession` (self-host) / DO + Container (cloud).
+  - `GitBridge` (B3b, `server/src/git.ts`; built 2026-11-27): `FileGitBridge`, git's own `git http-backend`
+    over a bare repository per project on the data volume, with `GitCommitStore` (`commits.jsonl`: each
+    commit's SHA and the document seqs it stands for) and `GitProjectSource` (state, history steps, trees,
+    the import of a push). In the cloud the Worker routes `/git/<id>/*` to the project's DO like any
+    document request; the bridge runs in the project's container (it needs git, and the core for the
+    trees: each commit's files are a rebuild saved for KiCad 10.0), the repository restored from R2 when
+    the container starts and its new packs and `refs/heads/master` written back to R2 after each sync or
+    accepted push; `GitCommitStore` becomes a DO SQLite table `git_commits (sha, sch_seq, board_seq,
+    imports, kind, at)` and `push-pending.json` a DO row; the per-project lock is the container's own
+    (one container per project). The pre-receive hook's socket stays inside the container. Auth: phase 2
+    adds per-user tokens (HTTP basic auth with a token as the password, as GitHub does), checked before
+    any git request; push needs the edit role.
   - `SupplierAdapter`: `search`, `offers`, `cart/quote`, `account` (linked supplier account);
     first real backend LCSC/JLCPCB.
 - Cold start: a container takes seconds to boot. The DO serves the latest snapshot + journal to

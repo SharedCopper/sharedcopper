@@ -332,6 +332,53 @@ as the imported files do (else the answer says where not). Libraries and other f
   with the versions in between, unless `force`. For a board, only its project settings changing since
   `base.board` conflicts with a `.kicad_pro` alone.
 
+## Git remote (B3b)
+
+`/git/<project id>` is the project as a git repository over git's smart HTTP protocol (Overleaf's
+git-bridge model; `server/src/git.ts`, `git-plan.ts`, `git-source.ts`; usage in [deploy.md](../deploy.md)).
+The documents stay the truth: commits are made from their history, and a push is an import (B3a).
+
+- **A commit is a state**: (schematic seq, board seq, imports applied). Its tree is the project's files at
+  that state, as the project download lays them out for KiCad 10.0: the sheets and `.kicad_pro` from the
+  schematic document (`schExportOlder` on a rebuild of that seq), the `.kicad_pcb` from the board's (the
+  export job), libraries and settings as of that import (`ProjectStore.filesAt`: the files now with later
+  imports undone from `blobs/`). A version KiCad 10.0 can't hold without loss fails the fetch with the
+  export's report rather than make a lossy copy (pushed back, it would import the loss).
+- **Which commits** (`git-plan.ts`): the schematic's and the board's versions merged by time, each import
+  where it happened (after the seqs it was computed from). An import is a commit of its own (its author,
+  `Update files (<source>)`); a named version ends a commit and names it; 30 minutes without an edit
+  starts a new one; the live tip at fetch time ends the last. A commit's author is its most frequent
+  author, the others `Co-authored-by` trailers; the committer is `SharedCopper`; author and commit times
+  are the last version's, in UTC; emails are empty until accounts. The message lists every version and
+  ends with `SharedCopper-Schematic`, `SharedCopper-PCB` and `SharedCopper-Imports` trailers (the state).
+  No clock or random input: the same history makes the same commits.
+- **The mapping** (`GitCommitStore`; `commits.jsonl`): each commit's SHA and state, appended once, the
+  truth about the branch. Before every ref advertisement the server makes the commits from the mapping's
+  newest up to the live state (`git fast-import` to a hidden ref, then the mapping, then `master`), so
+  fetches and restarts see the same SHAs. A name given after its version was fetched doesn't change that
+  commit.
+- **A push** runs git's own `receive-pack`, whose `pre-receive` hook asks the server (a private socket,
+  a per-push token) while the pushed objects are still in quarantine. Taken only if: it updates `master`
+  alone; it builds on the mapping's newest commit, **and that commit is still the live state** (else
+  "pull first", naming the versions since); it is a fast-forward; every changed file is one B3a keeps at
+  that path (not a README, a link or a submodule; not a sheet no sheet uses; not a deleted file the
+  project still needs). Then it is imported through B3a (`importFiles`, `base` = the commit's seqs,
+  `source: "git push <sha>"`, author = the pushed commit's author) as one version per document, the last
+  checks running in `importFiles`'s `accept` right before anything changes. The check against the live
+  state and the import run in one synchronous call, so no live edit can land between them; one that lands
+  after it is simply newer than the pushed commit. When the hook says yes, receive-pack moves `master` to
+  the pushed commit and the mapping takes it for the new state, so the pusher's clone is clean and the next
+  live edit's commit has the pushed one as its parent. A push that changes no file is taken without an
+  import; one whose files B3a refuses (KiCad can't read them, an item moved to another sheet file) is
+  refused with B3a's reason.
+- **Races**: one lock per project around syncs and receive-packs. A live edit between the push's fetch and
+  the push makes the next advertisement's tip newer, so git itself refuses ("fetch first"); one between the
+  advertisement and the hook fails the live-state check ("pull first"). Crash safety: the mapping is written
+  before `master` moves, and `master` is reset to the mapping's newest commit when they differ; a push
+  imported before receive-pack moved `master` is kept in `push-pending.json` until it settles. If `master`
+  ever moves without the hook taking the push (a hook git could not run), the server moves it back; it
+  refuses to start if the hook is not executable.
+
 ## Jobs
 
 Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapshots the board (the
@@ -475,4 +522,6 @@ the same module as it does for the M0 tests.
 
 Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
 them in the page yet but an import); groups and generators as ops; net creation and renames; long offline editing (edits made while
-disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control; zone refill as a server job.
+disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control (the git remote included:
+per-user tokens come with accounts); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
+for a board uploaded alone; zone refill as a server job.

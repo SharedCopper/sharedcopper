@@ -75,7 +75,10 @@ schematic sheet adds one version to schematic history, and a `.kicad_pcb` adds o
 Libraries and settings replace the project's copies (every older copy is kept), and `.kicad_pro` design
 rules and net classes apply to the board as a recorded, restorable edit. A Node CLI
 (`scripts/project/update-pcb.ts`) joins as a collaborator to run Update PCB from Schematic, Update
-Footprints, and DRC.
+Footprints, and DRC. Git (B3b, [results](docs/build/b3b-results.md)): `git clone https://<host>/git/<project id>`
+checks out the project in KiCad 10.0 format, `git pull` fetches live edits as commits (one per named version,
+import, and stretch of edits, plus the live state at fetch time), and `git push` imports your commits as live
+edits. Pushes must build on the latest live state; otherwise, SharedCopper refuses them and asks you to pull first.
 See:
 
 - [Feasibility report](docs/feasibility-report.md): architecture and recommendation.

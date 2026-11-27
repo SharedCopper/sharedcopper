@@ -893,8 +893,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
   op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] User said yes
-  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
-  remote question is open until the user picks):
+  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25); the
+  remote model, B3b below, approved by the user 2026-11-25:
   - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
     the primitive every later step calls. — done 2026-11-25 (branch `worktree-agent-a5400aa7787045f3e`,
     background agent of the main SharedCopper thread); results:
@@ -920,9 +920,24 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
     only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
     ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
-    (accounts plan phase 2); LAN-only until then, like upload. — in progress (ordered by the user
-    2026-11-26, step 2 of 3: "Do all 3 in order"), branch `worktree-agent-a05a6262944c54c60`
-    (background agent of the main SharedCopper thread)
+    (accounts plan phase 2); LAN-only until then, like upload. — done 2026-11-27 (ordered by the user
+    2026-11-26, step 2 of 3: "Do all 3 in order"; branch `worktree-agent-a05a6262944c54c60`, background
+    agent of the main SharedCopper thread); plan [git-remote-b3b.md](git-remote-b3b.md), results
+    [b3b-results.md](../docs/build/b3b-results.md), usage in [deploy.md](../docs/deploy.md), design in
+    collab-protocol.md "Git remote".
+    - Built: `/git/<project id>` over git's own `git http-backend` behind a `GitBridge` seam
+      (`server/src/git.ts`); commits from history (`git-plan.ts`: the upload, named versions, imports,
+      stretches of edits split by 30-minute gaps, the live tip at fetch), files saved for KiCad 10.0 as
+      the download, a commit = (schematic seq, board seq, imports), the SHA ↔ state mapping
+      (`commits.jsonl`) the truth and `master` following it; a push checked and imported by the
+      `pre-receive` hook through B3a in one synchronous call, `master` then the pushed commit.
+    - Decisions (Claude, 2026-11-27): KiCad 10.0 format (a lossy version fails the fetch instead of
+      a lossy copy); empty emails (`Name <>`) until accounts; one branch, `master`; a push must build
+      on the commit for the live state exactly (both documents and the imports), stricter than B3a's
+      `base`; files B3a would skip or move are refused, so the tree after the import is the pushed one.
+    - Left: per-user tokens (accounts phase 2); merging a push that doesn't build on the live state
+      (KiCad 11's merge; today: pull first); a one-file repository for a board uploaded alone; git
+      tags for named versions; names given after a version was fetched don't rename its commit.
   - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.

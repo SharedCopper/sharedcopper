@@ -168,6 +168,19 @@ bash scripts/import-test.sh            # store level (server/test/import-test.ts
 bash scripts/compare/b3a-all.sh        # the above, the browser suites around the documents, the image, deploy-test
 ```
 
+SharedCopper as a git remote (B3b, results: [b3b-results.md](b3b-results.md); design: "Git remote" in
+[collab-protocol.md](../design/collab-protocol.md)): `/git/<project id>` over git's own `http-backend`:
+
+```bash
+bash scripts/git-test.sh               # server/test/git-test.ts: the git command line against a server of this
+                                       # checkout with live collaborators (clone, pull, named versions, imports, pushes,
+                                       # restarts, races, refusals), then kicad-cli 10.0.8's ERC and DRC on its clone;
+                                       # needs .cache/testboards/esp-xb2-import -> build/git-test/ (also runs on Windows:
+                                       # node server/test/git-test.ts --core <dir> --fixture <dir> --out <dir>)
+bash scripts/git-image-test.sh <image> # the image's git remote: clone, a push through its hook, a new clone
+bash scripts/compare/b3b-all.sh        # the above, the import tests, the suites around the documents, the image, deploy-test
+```
+
 Symbols come from the pinned libraries through the core (`core-harness/src/sch_symbols.h`: KiCad's
 s-expression library plugin on a `.kicad_symdir` the Worker writes, eeschema's SVG plot as the chooser's
 preview) and are placed with eeschema's `PlaceSymbol()` steps (KiCad patch 0053); the Properties panel

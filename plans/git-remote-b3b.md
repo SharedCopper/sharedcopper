@@ -49,16 +49,30 @@ Claude, 2026-11-27 (this thread):
 ## Plan / steps
 
 1. [x] Claim (5db54bb), plan.
-2. [ ] Server: DocSession (`versions`, `projectFileAt`, `exportSchematicAt`), ProjectStore (`filesAt`,
+2. [x] Server: DocSession (`versions`, `projectFileAt`, `exportSchematicAt`), ProjectStore (`filesAt`,
    import `accept` + `sheets`), `git-plan.ts` (timeline, grouping, messages), `git.ts` (seam, file
-   backend, http-backend, sync, push), hook, main.ts route, Dockerfile git. ← current
-3. [ ] Tests: `server/test/git-test.ts` + `scripts/git-test.sh` on sentinel; Windows run on noook.
-4. [ ] Docs: deploy.md, collab-protocol.md, README, b3b-results.md, parity.md B3, accounts plan.
-5. [ ] Copy review (public-facing-review), regression suites, merge, CI.
+   backend, http-backend, sync, push), hook, main.ts route, Dockerfile git (b372efd).
+3. [x] Tests: `server/test/git-test.ts` + `scripts/git-test.sh`: 39/39 on sentinel and on noook (Git for
+   Windows); kicad-cli 10.0.8 ERC and DRC run on the clone.
+4. [x] Docs: deploy.md, collab-protocol.md, README, b3b-results.md, parity.md B3, accounts plan.
+5. [x] Copy review (Gemini 4 Neon, every suggestion applied: 4139afd), regression suites
+   (`scripts/compare/b3b-all.sh`: all pass, git/collab/image/git-image again on 4139afd).
+6. [ ] Merge to master, push, CI green. ← current
 
 ## Findings / gotchas
 
 - fast-import and `git fsck --strict` accept empty emails (`Alice <>`) (Git for Windows 2.56).
+- **git skips a hook without its executable bit and takes the push** (first sentinel run: "hint: The
+  '.../pre-receive' hook was ignored because it's not set as executable", master moved, nothing
+  imported). A file added on Windows has no x bit unless `git update-index --chmod=+x`. Now the server
+  refuses to start without it, and moves master back if it moves without the hook's yes.
+- The test's proxy (the race) must not share a process with `spawnSync("git")`: the push waits on a proxy
+  whose event loop is blocked (deadlock).
+- In the playwright image the test's output dir sits in an rbuild checkout whose `.git` points outside the
+  container: `git ls-remote` there fails ("not a git repository"); `GIT_CEILING_DIRECTORIES` fixes it.
+- KiCad's parse errors reach JavaScript as a bare `WebAssembly.Exception` (ISSUES.md; fed689c).
+- Editing `(property "Value" ...)` inside `lib_symbols` (the sheet's library cache) is not an item edit:
+  B3a imports it with "differs" (the push is taken with a warning).
 
 ## Open questions
 
