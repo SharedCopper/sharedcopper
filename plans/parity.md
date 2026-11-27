@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 in progress (branch `worktree-agent-a53e50e3b432b4d53`); d2 → e → f not started (see "Where to resume" below)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 merged (branch `worktree-agent-a53e50e3b432b4d53`, 2026-11-27); d2 → e → f not started (see "Where to resume" below)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -916,9 +916,17 @@ Steps (increment d1):
        the final project files hold all 101 values as the last state, and the pristine kicad-cli's ERC on the
        final files equals our core's on all 4 (and differs from the originals': pic_programmer 64 → 275
        violations, video 184 → 2491, complex_hierarchy 70 → 187, coldfire 59 → 975)
-3. [ ] App: protocol, worker, the Setup panel, the edit action; e2e D1–D9 (`scripts/sch-setup-test.sh`),
-       KiCad 10.0.8 round trip
-4. [ ] Every suite (`m10-all.sh`, now 40), docs, Gemini 4 Neon review, merge
+3. [x] App: protocol, worker, the Setup panel, the edit action; e2e D1–D9 (`scripts/sch-setup-test.sh`, 10/10
+       on Cairo and WebGPU), KiCad 10.0.8 round trip (sheets 20260306, ERC exit 0)
+4. [x] Every suite (`m10-all.sh`, now 40, on `75e01bc`, 2026-11-27 9:07–10:56 AM PST (17:07–18:56Z)): 40 of 40
+       green at once, the image and its deploy test included (the board selection flake did not show).
+       Gemini 4 Neon review (the `tsl:public-facing-review` skill): took its README sentence (KiCad's page
+       names), the usage paragraph's rewrite (Oxford comma, "matching", "without saving them", "desktop
+       KiCad"), "and" for the pin map cells (the map is symmetric), "Start after", "Applied changes to
+       <page>.", the error and status lines, "no conflict" in the map's note, Move Up / Move Down; kept "Format"
+       (it sits in the Inter-sheet References group). Then merged master's B3c; the Setup smoke and browser
+       test and the project test re-run green on the merge. Sentinel disk: 23G free before the suite, 13G after
+       (the image builds; nothing removed, Docker pruning is the user's)
 
 Where to resume (next: increment d2, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after d1):

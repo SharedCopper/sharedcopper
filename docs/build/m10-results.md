@@ -371,4 +371,17 @@ settings): the sheets re-save at 20260306 and ERC runs (exit 0, 46 violations).
 
 ### Size
 
-`kicad-web-core.wasm` 49.13 MiB raw (51,517,587 bytes; +58,564 bytes over g).
+`kicad-web-core.wasm` 49.12 MiB raw in the image (51,510,754 bytes; 51,459,023 after g); the image serves it as
+10,384,045 bytes brotli (10,367,514 after g).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 40 suites, with `sch-setup-smoke` and `sch-setup`) on `75e01bc`, 2026-11-27
+9:07–10:56 AM PST (17:07–18:56Z): 40 of 40 green at once, the image and its deploy test included; the board
+selection test's flake (ISSUES.md) did not show. After merging master's B3c the Setup smoke, the Setup browser
+test (with the reviewed copy) and the project test passed again.
+
+Gemini 4 Neon review of the README sentence, the usage paragraph and the panel's own text: took KiCad's page
+names in the README, the usage rewrite, "and" in the pin map cells' names (the map is symmetric, "to" read as a
+direction), "Start after" for the first number, "Applied changes to <page>.", the error and status lines,
+"no conflict" in the map's note, Move Up / Move Down; kept "Format" inside the Inter-sheet References group.
