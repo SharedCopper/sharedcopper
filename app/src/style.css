@@ -2622,6 +2622,12 @@ dialog::backdrop {
   flex-wrap: wrap;
 }
 
+/* Schematic Setup's eleven pages: each chip its own width, wrapping onto more rows */
+.segmented.setup-pager button {
+  flex: 1 1 auto;
+  border-bottom: 1px solid var(--border);
+}
+
 /* eeschema's symbol chooser */
 .sym-list {
   flex: 1 1 50%;

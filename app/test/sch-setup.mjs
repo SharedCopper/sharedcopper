@@ -151,13 +151,17 @@ const openSetup = async (p, label, tap = false) => {
   await p.page.waitForFunction(() => window.kicadweb.project.setup.shown && window.kicadweb.project.setup.setup, null, { timeout: 30000 });
   // (the panel scrolls into view once it has its pages: let it settle before aiming at a chip)
   if (opening) await p.page.waitForTimeout(400);
+  const before = await ev(p, () => window.kicadweb.project.setup.page);
   const tab = p.page.locator("#sch-setup .segmented [role=radio]", { hasText: label });
   await (tap ? tab.first().tap() : tab.first().click());
   await p.page
     .waitForFunction((l) => document.querySelector("#sch-setup .segmented [role=radio][aria-checked=true]")?.textContent === l, label, { timeout: 10000 })
     .catch(async (e) => {
-      const pager = await ev(p, () => [...document.querySelectorAll("#sch-setup .segmented")].slice(0, 2).map((s) => s.outerHTML.slice(0, 600)));
-      throw new Error(`${e.message}: the page chips ${JSON.stringify(pager)}`);
+      const pager = await ev(p, () => [...document.querySelectorAll("#sch-setup .segmented")[0].children].map((b) => {
+        const r = b.getBoundingClientRect();
+        return `${b.textContent}:${b.getAttribute("aria-checked")}@${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`;
+      }));
+      throw new Error(`${e.message}: page before ${before}, after ${await ev(p, () => window.kicadweb.project.setup.page)}; the page chips ${JSON.stringify(pager)}`);
     });
 };
 const applySetup = async (p) => {

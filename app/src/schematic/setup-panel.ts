@@ -220,7 +220,7 @@ export class SchematicSetupPanel {
       this.confirm.hidden = true;
       this.render();
     });
-    this.pager.el.classList.add("wrap");
+    this.pager.el.classList.add("wrap", "setup-pager");
     this.body = document.createElement("div");
     this.body.className = "setup-body";
     this.confirm = document.createElement("div");
