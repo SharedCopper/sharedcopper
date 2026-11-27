@@ -59,6 +59,9 @@ export interface ImportInput {
   /** Replace what changed since `base` instead of refusing (409). */
   force?: boolean;
   dryRun?: boolean;
+  /** Called with the result, once every check passed, right before anything is applied: throw an
+   *  ImportError to refuse (the git remote's last checks, git.ts; nothing can change in between). */
+  accept?: (result: ImportResult) => void;
 }
 
 export interface FileChange {
@@ -99,6 +102,9 @@ export interface ImportResult {
   versions: { schematic?: number; board?: number };
   warnings: string[];
   conflicts: { schematic?: DocConflict; board?: DocConflict } | null;
+  /** The schematic's sheet files after the import (paths in the project), when it imports sheets or
+   *  the project file. */
+  sheets?: string[];
 }
 
 /** One line of a project's imports.jsonl. */

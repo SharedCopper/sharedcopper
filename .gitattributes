@@ -2,3 +2,5 @@
 *.sh text eol=lf
 # Patch series must keep their exact bytes (KiCad files may contain CRLF or trailing spaces).
 *.patch -text
+# Git hooks run under sh, also on Linux from a Windows checkout
+server/git-hooks/* text eol=lf

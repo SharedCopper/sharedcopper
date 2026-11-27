@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Where a document's history lives (B1): the op journal, the checkpoints rebuilds start from, and the
-// names people give versions. Three small interfaces, so the session (session.ts) never touches a
+// names people give versions; with each group, what replaying it costs (B1c: the time its ops took to
+// apply, which decides where checkpoints go). Three small interfaces, so the session (session.ts) never touches a
 // file, with one backend today (files in the document's directory, below) and an in-memory one for
 // documents that have no directory (`--doc` without `--journal`, tests).
 //
@@ -10,15 +11,19 @@
 // the DO's `ctx.storage.sql`:
 //
 //   journal     (seq INTEGER PRIMARY KEY, gid TEXT UNIQUE, client_id TEXT, author TEXT,
-//                base_seq INTEGER, at INTEGER, ops TEXT, source TEXT, summary TEXT)
-//                append = INSERT; get = WHERE seq = ?; range = WHERE seq > ? AND seq <= ? ORDER BY seq
+//                base_seq INTEGER, at INTEGER, ops TEXT, source TEXT, summary TEXT, apply_ms REAL)
+//                append = INSERT; get = WHERE seq = ?; range = WHERE seq > ? AND seq <= ? ORDER BY seq;
+//                cost = SELECT apply_ms WHERE seq = ?; setCost = UPDATE SET apply_ms = ? WHERE seq = ?;
+//                costOf = SELECT TOTAL(apply_ms), COUNT(*) - COUNT(apply_ms) WHERE seq > ? AND seq <= ?
 //   checkpoints (seq INTEGER PRIMARY KEY, data BLOB)   (seq 0: the base; the latest start-up
-//                snapshot is the row with the highest seq; saves over SQLite's 2 MB row limit are
-//                chunked, or kept in R2 through BlobStore with the key in the row)
+//                snapshot is the row with the highest seq; data gzip-compressed; saves still over
+//                SQLite's 2 MB row limit are chunked, or kept in R2 through BlobStore with the key in
+//                the row)
 //   names       (seq INTEGER PRIMARY KEY, name TEXT, by TEXT, at INTEGER)
 //
 // Nothing here holds a document's whole history in memory: the file journal keeps an index of line
-// offsets (8 bytes per group, also on disk as journal.idx) and reads ranges on demand.
+// offsets (8 bytes per group, also on disk as journal.idx) and the groups' costs (4 bytes each, on
+// disk as journal.cost), and reads ranges on demand.
 //
 // File layout (in the document's directory, next to its meta.json):
 //
@@ -26,13 +31,19 @@
 //                              format unchanged since M2, so older data dirs open as they are)
 //   journal.idx                the byte offset of each line, float64 LE (rebuilt from the journal
 //                              when missing or behind, e.g. a data dir from before B1)
+//   journal.cost               each group's cost (ms to apply its ops), float32 LE, NaN where not
+//                              measured yet (groups from before B1c, until a rebuild replays them)
 //   <base file>                the canonical save at seq 0 (base.kicad_pcb, sch/base.json)
-//   checkpoints/<seq>.<ext>    permanent canonical saves every CHECKPOINT_EVERY groups
+//   checkpoints/<seq>.<ext>.gz permanent canonical saves, gzip-compressed (B1c), where the session's
+//                              rule puts them (session.ts: at most CHECKPOINT_EVERY groups apart, and
+//                              once the groups since the last cost CHECKPOINT_REPLAY_MS to replay);
+//   checkpoints/<seq>.<ext>    the same, uncompressed, as written before B1c
 //   snapshot.json + snapshot-<seq>.<ext>   the newest save (start-up shortcut; replaced each time)
 //   names.json                 named versions
 
-import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplyOp, OpSource, VersionName } from "../../app/src/collab/protocol.ts";
 
 /** One accepted op group, as journaled (one line of journal.jsonl). */
@@ -57,11 +68,18 @@ export interface JournalEntry {
 export interface JournalStore {
   /** The newest seq (0: no groups yet). */
   readonly last: number;
-  /** Append the next group (its seq must be last + 1). */
-  append(entry: JournalEntry): void;
+  /** Append the next group (its seq must be last + 1), with its cost if measured. */
+  append(entry: JournalEntry, costMs?: number): void;
   get(seq: number): JournalEntry | undefined;
   /** The groups with after < seq <= upTo, in order, read as they are iterated. */
   range(after: number, upTo: number): Iterable<JournalEntry>;
+  /** What replaying group @a seq costs (B1c): the ms its ops took to apply, measured when it was
+   *  accepted or first replayed; undefined if not measured yet (groups from before B1c). */
+  cost(seq: number): number | undefined;
+  /** Record group @a seq's cost. */
+  setCost(seq: number, ms: number): void;
+  /** The groups with after < seq <= upTo: their measured costs summed, and how many have none. */
+  costOf(after: number, upTo: number): { ms: number; unknown: number };
 }
 
 export interface CheckpointStore {
@@ -112,6 +130,18 @@ export interface DocStorage {
   projectFiles?: ProjectFileStore;
 }
 
+/** costOf() over costs indexed by seq - 1 (NaN: not measured), @a n of them. */
+function sumCosts(costs: ArrayLike<number>, n: number, after: number, upTo: number) {
+  let ms = 0;
+  let unknown = 0;
+  for (let i = Math.max(0, after); i < Math.min(upTo, n); i++) {
+    const c = costs[i];
+    if (Number.isNaN(c)) unknown++;
+    else ms += c;
+  }
+  return { ms, unknown };
+}
+
 /** The largest checkpoint seq <= @a seq (binary search over ascending seqs). */
 export function checkpointAtOrBelow(seqs: readonly number[], seq: number) {
   let lo = 0;
@@ -147,7 +177,10 @@ const NL = 0x0a;
 export class FileJournalStore implements JournalStore {
   readonly path: string;
   private readonly idxPath: string;
+  private readonly costPath: string;
   private offsets = new Float64Array(1024);
+  /** Each group's cost by seq - 1 (NaN: not measured), as long as offsets. */
+  private costs = new Float32Array(1024).fill(NaN);
   private n = 0;
   /** Bytes of the journal up to the end of its last complete line. */
   private size = 0;
@@ -159,15 +192,33 @@ export class FileJournalStore implements JournalStore {
   constructor(path: string, opts: { restart?: Record<string, unknown>; log?: (msg: string) => void } = {}) {
     this.path = path;
     this.idxPath = path.replace(/\.jsonl$/, "") + ".idx";
+    this.costPath = path.replace(/\.jsonl$/, "") + ".cost";
     const log = opts.log ?? console.log;
     if (opts.restart && existsSync(path) && statSync(path).size) {
       this.cutTornTail(log);
       appendFileSync(path, JSON.stringify(opts.restart) + "\n");
       this.size = statSync(path).size;
       writeAtomic(this.idxPath, new Uint8Array(0));
+      writeAtomic(this.costPath, new Uint8Array(0));
       return;
     }
     this.open(log);
+    this.openCosts();
+  }
+
+  /**
+   * journal.cost, made as long as the journal: cut where it runs past it (the journal lost a torn
+   * line, or a restart began a new history) and padded with NaN where it falls short (a data dir from
+   * before B1c, or a crash between the journal's append and the cost's).
+   */
+  private openCosts() {
+    if (existsSync(this.costPath)) {
+      const raw = readFileSync(this.costPath);
+      const have = Math.min(Math.floor(raw.length / 4), this.n);
+      this.costs.set(new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + have * 4)));
+      if (raw.length === this.n * 4) return;
+    }
+    writeAtomic(this.costPath, new Uint8Array(this.costs.buffer, 0, this.n * 4));
   }
 
   get last() {
@@ -211,7 +262,11 @@ export class FileJournalStore implements JournalStore {
       const grown = new Float64Array(this.offsets.length * 2);
       grown.set(this.offsets);
       this.offsets = grown;
+      const costs = new Float32Array(grown.length).fill(NaN);
+      costs.set(this.costs);
+      this.costs = costs;
     }
+    this.costs[this.n] = NaN;
     this.offsets[this.n++] = offset;
   }
 
@@ -339,7 +394,7 @@ export class FileJournalStore implements JournalStore {
     }
   }
 
-  append(entry: JournalEntry) {
+  append(entry: JournalEntry, costMs?: number) {
     if (entry.seq !== this.n + 1) throw new Error(`${this.path}: append seq ${entry.seq} after ${this.n}`);
     const line = Buffer.from(JSON.stringify(entry) + "\n", "utf8");
     appendFileSync(this.path, line);
@@ -347,6 +402,29 @@ export class FileJournalStore implements JournalStore {
     this.push(this.size);
     this.size += line.length;
     appendFileSync(this.idxPath, new Uint8Array(off.buffer));
+    this.costs[this.n - 1] = costMs ?? NaN;
+    appendFileSync(this.costPath, new Uint8Array(this.costs.buffer, (this.n - 1) * 4, 4));
+  }
+
+  cost(seq: number) {
+    if (!Number.isInteger(seq) || seq < 1 || seq > this.n) return undefined;
+    const c = this.costs[seq - 1];
+    return Number.isNaN(c) ? undefined : c;
+  }
+
+  setCost(seq: number, ms: number) {
+    if (!Number.isInteger(seq) || seq < 1 || seq > this.n) throw new Error(`${this.path}: no seq ${seq} to cost`);
+    this.costs[seq - 1] = ms;
+    const fd = openSync(this.costPath, "r+");
+    try {
+      writeSync(fd, new Uint8Array(this.costs.buffer, (seq - 1) * 4, 4), 0, 4, (seq - 1) * 4);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  costOf(after: number, upTo: number) {
+    return sumCosts(this.costs, this.n, after, upTo);
   }
 
   get(seq: number): JournalEntry | undefined {
@@ -393,6 +471,8 @@ export class FileCheckpointStore implements CheckpointStore {
   private readonly ext: string;
   private readonly baseFile: string;
   private readonly list: number[];
+  /** The checkpoints written before B1c, uncompressed. */
+  private readonly plain = new Set<number>();
 
   /** @a ext: ".kicad_pcb" (a board) or ".json" (a schematic's sheet files); @a baseFile: the seq-0 save. */
   constructor(dir: string, opts: { ext: string; baseFile: string }) {
@@ -400,28 +480,38 @@ export class FileCheckpointStore implements CheckpointStore {
     this.ext = opts.ext;
     this.baseFile = opts.baseFile;
     const cps = join(dir, "checkpoints");
-    const re = new RegExp(`^(\\d+)${opts.ext.replace(/\./g, "\\.")}$`);
-    this.list = [0];
+    const re = new RegExp(`^(\\d+)${opts.ext.replace(/\./g, "\\.")}(\\.gz)?$`);
+    const seqs = new Set<number>();
     if (existsSync(cps))
       for (const f of readdirSync(cps)) {
         const m = re.exec(f);
-        if (m && Number(m[1]) > 0) this.list.push(Number(m[1]));
+        if (!m || !(Number(m[1]) > 0)) continue;
+        seqs.add(Number(m[1]));
+        if (!m[2]) this.plain.add(Number(m[1]));
       }
-    this.list.sort((a, b) => a - b);
+    this.list = [0, ...[...seqs].sort((a, b) => a - b)];
   }
 
   seqs() {
     return this.list;
   }
 
+  private file(seq: number) {
+    return join(this.dir, "checkpoints", `${seq}${this.ext}${this.plain.has(seq) ? "" : ".gz"}`);
+  }
+
   read(seq: number) {
-    return readFileSync(seq === 0 ? join(this.dir, this.baseFile) : join(this.dir, "checkpoints", `${seq}${this.ext}`));
+    if (seq === 0) return readFileSync(join(this.dir, this.baseFile));
+    const data = readFileSync(this.file(seq));
+    return this.plain.has(seq) ? data : gunzipSync(data);
   }
 
   write(seq: number, data: Uint8Array) {
     if (seq <= 0 || this.list.includes(seq)) return;
     mkdirSync(join(this.dir, "checkpoints"), { recursive: true });
-    writeAtomic(join(this.dir, "checkpoints", `${seq}${this.ext}`), data);
+    // Level 1: on vme-wren's 70.6 MB save, 0.4 s and 3.05x (level 6: 0.9 s, 3.36x); the save is written
+    // while the group's sender waits (docs/build/b1b-results.md, B1c)
+    writeAtomic(this.file(seq), gzipSync(data, { level: 1 }));
     this.list.push(seq);
     this.list.sort((a, b) => a - b);
   }
@@ -525,14 +615,30 @@ export function fileDocStorage(dir: string, opts: { ext: string; baseFile: strin
 
 export class MemoryJournalStore implements JournalStore {
   private readonly entries: JournalEntry[] = [];
+  private readonly costs: number[] = [];
 
   get last() {
     return this.entries.length;
   }
 
-  append(entry: JournalEntry) {
+  append(entry: JournalEntry, costMs?: number) {
     if (entry.seq !== this.entries.length + 1) throw new Error(`append seq ${entry.seq} after ${this.entries.length}`);
     this.entries.push(entry);
+    this.costs.push(costMs ?? NaN);
+  }
+
+  cost(seq: number) {
+    const c = this.costs[seq - 1];
+    return c === undefined || Number.isNaN(c) ? undefined : c;
+  }
+
+  setCost(seq: number, ms: number) {
+    if (!Number.isInteger(seq) || seq < 1 || seq > this.entries.length) throw new Error(`no seq ${seq} to cost`);
+    this.costs[seq - 1] = ms;
+  }
+
+  costOf(after: number, upTo: number) {
+    return sumCosts(this.costs, this.costs.length, after, upTo);
   }
 
   get(seq: number) {

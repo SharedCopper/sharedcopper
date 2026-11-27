@@ -16,12 +16,15 @@
 //                        at or below it (the upload's before the first).
 //     blobs/<sha256>     every version of a file an import added or replaced, and the version it
 //                        replaced (content-addressed: what imports.jsonl names)
+//     git/               the project as a git remote (B3b, git.ts): repo.git, commits.jsonl
 //
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
 //                        increment 6) as KiCad saved it when the document was made (seq 0)
-//       journal.jsonl    one line per accepted op group (journal.idx: its line offsets)
-//       checkpoints/<seq>.json   permanent saves every CHECKPOINT_EVERY groups (B1 history)
+//       journal.jsonl    one line per accepted op group (journal.idx: its line offsets, journal.cost:
+//                        each group's cost, B1c)
+//       checkpoints/<seq>.json.gz   permanent saves (B1 history; plain .json before B1c), placed as a
+//                        board's are (store.ts)
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
 //       names.json       named versions (B1)
 //
@@ -188,6 +191,15 @@ export function selectProject(input: Map<string, Uint8Array>) {
   return { name, root, files, kinds, skipped: skipped.sort(), board: files.get(`${name}.kicad_pcb`) ?? null };
 }
 
+/**
+ * A load error from the core, as the end of a sentence. A C++ exception from deeper in KiCad reaches JavaScript without its
+ * message (ISSUES.md), so that one says only that the file did not load.
+ */
+function loadError(e: unknown, prefix: RegExp) {
+  if (String(e) === "[object WebAssembly.Exception]") return " (it isn't a file KiCad can load)";
+  return `: ${String((e as Error).message ?? e).replace(prefix, "")}`;
+}
+
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 function writeAtomic(path: string, data: string | Uint8Array) {
@@ -209,6 +221,7 @@ export class ProjectStore {
   private readonly snapshotEvery: number;
   private readonly snapshotIntervalMs: number;
   private readonly checkpointEvery: number;
+  private readonly checkpointReplayMs: number | undefined;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
@@ -218,8 +231,10 @@ export class ProjectStore {
     jobs: JobRunner;
     snapshotEvery: number;
     snapshotIntervalMs: number;
-    /** A permanent checkpoint every this many groups (history rebuilds start from them). */
+    /** A permanent checkpoint at most this many groups apart (history rebuilds start from them)... */
     checkpointEvery: number;
+    /** ...and once the groups since the last one cost this long to replay (ms; see store.ts). */
+    checkpointReplayMs?: number;
     /** Where deleted projects go (with their boards). */
     trash: Trash;
     log?: (msg: string) => void;
@@ -232,6 +247,7 @@ export class ProjectStore {
     this.snapshotEvery = opts.snapshotEvery;
     this.snapshotIntervalMs = opts.snapshotIntervalMs;
     this.checkpointEvery = opts.checkpointEvery;
+    this.checkpointReplayMs = opts.checkpointReplayMs;
     this.dir = join(opts.dataDir, "projects");
     mkdirSync(this.dir, { recursive: true });
     this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
@@ -245,6 +261,11 @@ export class ProjectStore {
 
   has(id: string) {
     return ID_RE.test(id) && existsSync(join(this.dir, id, "meta.json"));
+  }
+
+  /** The project's directory (its git remote keeps `git/` there: git.ts). */
+  dirOf(id: string) {
+    return this.projectDir(id);
   }
 
   meta(id: string): ProjectMeta {
@@ -292,7 +313,7 @@ export class ProjectStore {
       h = this.core.schLoad(schFiles, p.root);
       sheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
     } catch (e) {
-      throw new Error(`KiCad could not read the schematic: ${String((e as Error).message ?? e).replace(/^schLoad: /, "")}`);
+      throw new Error(`KiCad couldn't read the schematic${loadError(e, /^schLoad: /)}`);
     } finally {
       if (h) this.core.schFree(h);
     }
@@ -429,6 +450,7 @@ export class ProjectStore {
       jobs: this.jobs,
       storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", log }),
       checkpointEvery: this.checkpointEvery,
+      checkpointReplayMs: this.checkpointReplayMs,
       log,
     });
     this.open.set(id, session);
@@ -454,6 +476,33 @@ export class ProjectStore {
     if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
     const path = join(this.projectDir(id), "blobs", sha256);
     return existsSync(path) ? readFileSync(path) : null;
+  }
+
+  /**
+   * The project's library and settings files (everything but its sheets, .kicad_pro and board, which
+   * the documents hold) as they were after its first @a n imports: the files now, with each later
+   * import undone from the versions it recorded (blobs/). The git remote's commits (git.ts).
+   */
+  filesAt(id: string, n: number): Map<string, Uint8Array> {
+    const meta = this.meta(id);
+    const docKinds = new Set<string>(["schematic", "project", "board"]);
+    const files = new Map<string, Uint8Array>();
+    for (const f of meta.files) if (!docKinds.has(f.kind)) files.set(f.path, this.file(id, f.path)!);
+    const log = this.imports(id);
+    if (!Number.isInteger(n) || n < 0 || n > log.length) throw new Error(`project ${id} has no import ${n} (it has ${log.length})`);
+    const blob = (sha: string | undefined, path: string) => {
+      const data = sha ? this.blob(id, sha) : null;
+      if (!data) throw new Error(`project ${id}: the version of ${path} before an import is missing (blobs/${sha})`);
+      return data;
+    };
+    for (const r of log.slice(n).reverse()) {
+      for (const f of r.files) {
+        if (docKinds.has(f.kind)) continue;
+        if (f.action === "added") files.delete(f.path);
+        else files.set(f.path, blob(f.previous, f.path));
+      }
+    }
+    return files;
   }
 
   private keepBlob(id: string, data: Uint8Array) {
@@ -576,7 +625,7 @@ export class ProjectStore {
         first = sch.model.save(h);
         targetSheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
       } catch (e) {
-        throw new ImportError(422, `KiCad could not read the imported schematic: ${String((e as Error).message ?? e).replace(/^schLoad: /, "")}`);
+        throw new ImportError(422, `KiCad couldn't read the imported schematic${loadError(e, /^schLoad: /)}`);
       } finally {
         if (h) this.core.schFree(h);
       }
@@ -603,7 +652,7 @@ export class ProjectStore {
         try {
           canonical = DocSession.baseOf(this.core, pcb, proText, `${board.name}-import`);
         } catch (e) {
-          throw new ImportError(422, `KiCad could not read the imported board: ${String((e as Error).message ?? e).replace(/^loadBoard: /, "")}`);
+          throw new ImportError(422, `KiCad couldn't read the imported board${loadError(e, /^loadBoard: /)}`);
         }
         target = board.model.load(canonical, `${board.name}-import`, proText);
       } else {
@@ -647,12 +696,14 @@ export class ProjectStore {
       versions: {},
       warnings,
       conflicts: Object.keys(conflicts).length ? (conflicts as ImportResult["conflicts"]) : null,
+      ...(targetSheets ? { sheets: [...new Set(targetSheets.map((s) => s.file))].sort() } : {}),
     };
     if (input.dryRun) return result;
     if (result.conflicts && !input.force)
       throw new ImportError(409, "the project changed since the files' base version: pull those changes first, or import with force to replace them", {
         ...result,
       });
+    input.accept?.(result);
 
     // ---- Apply: the document groups (each checked above against the seq it is applied at), then the
     // files and the record

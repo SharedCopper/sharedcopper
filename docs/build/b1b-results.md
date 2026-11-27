@@ -116,10 +116,105 @@ on vme-wren. End to end on vme-wren (plan, result board fetched and loaded, diff
   in the report.
 - Big boards rebuild slowly (vme-wren ~21 ms a group, ~1.5 s to load or save): with a checkpoint every 200
   groups a plan can take 4–10 s there. Denser checkpoints by replay time would bound it
-  ([history-b1b.md](../../plans/history-b1b.md), open question 1).
+  ([history-b1b.md](../../plans/history-b1b.md), open question 1): done in B1c, below.
 
 ## Left
 
 Per-item history ("who changed this footprint"), branching from a seq, the schematic's History panel and these
-operations on it (the engine works for schematics except areas; the page needs a second schematic in its core),
-and denser checkpoints for big boards.
+operations on it (the engine works for schematics except areas; the page needs a second schematic in its core).
+
+## B1c: cost-based checkpoints
+
+Ordered by the user 2026-11-26 (step 1 of 3); B1b's open question 1. Plan: B1 in
+[parity.md](../../plans/parity.md). Everything below ran on `sentinel` (24 threads, Docker), rbuild checkout
+`~/build/KiCadWeb-bcbc3f44`, with the wasm core of master `1c1da6d` (B1c changes no KiCad or core code), on
+2026-11-27 (Pacific).
+
+### What was built
+
+- **Costs**: every group's apply time (ms) is measured when the server accepts it, and for a group from
+  before B1c the first time a replay applies it, and kept with the journal: `JournalStore.cost`, `setCost`,
+  `costOf` (`server/src/journal.ts`; on disk `journal.cost`, 4 bytes a group, NaN until measured; in the DO
+  SQLite design an `apply_ms` column on `journal`, `costOf` one `SELECT TOTAL(apply_ms), COUNT(*) -
+  COUNT(apply_ms)`).
+- **The rule** (`DocSession.checkpointRule`): a checkpoint as soon as the groups since the last one cost
+  `CHECKPOINT_REPLAY_MS` (default 1000; `0` turns it off) and at most `CHECKPOINT_EVERY` (200) groups after
+  it. It runs after every accepted group and in every replay, so a rebuild through an old range keeps that
+  range's checkpoints (and measures its costs) the first time. A live checkpoint is also where the document
+  opens from next, so no snapshot save follows it.
+- **Disk**: checkpoints are written gzipped (`<seq>.kicad_pcb.gz`, level 1); plain ones from before still load.
+- **Plans** use the measured costs and the measured load and save times to pick how they get a version or a
+  copy of now: walk the rebuilt version forward, rebuild from the nearest save, or save and load, whichever is
+  cheapest (B1b used fixed 200- and 50-group rules).
+- Existing data dirs open unchanged: `journal.cost` is made (unmeasured) on first open; tested with a data dir
+  shaped as B1b leaves it (no costs, a plain checkpoint at 200).
+
+### Measurements
+
+vme-wren (70.6 MB board, 1508 footprints) after 300 edits from two peers (`history-ops.ts`), ms. Before is
+master `1c1da6d`'s server code, after is B1c's; run back to back on the same host, alternating, two rounds each
+(`build/paired.sh` there; load average 5–6 from other jobs). Cold: no version kept from an earlier plan.
+
+| vme-wren, 300 groups | Before (2 runs) | After (2 runs) |
+|---|---|---|
+| Compare with live, 10 back | 2,850 / 2,981 | 2,126 / 1,967 |
+| Area restore (a quarter), 10 back | 4,692 / 4,726 | 3,592 / 3,503 |
+| Compare with live, 150 back | 4,171 / 4,013 | 2,584 / 2,214 |
+| Area restore, 150 back (cold) | 8,448 / 8,578 | 6,351 / 5,699 |
+| Area restore, 150 back (the same version again) | 4,412 / 4,405 | 3,888 / 3,602 |
+| Whole restore, 150 back | 8,668 / 8,917 | 6,461 / 5,969 |
+| Revert, 10 back | 4,879 / 4,796 | 3,745 / 3,401 |
+| Replay of 3 versions | 4,885 / 4,780 | 3,510 / 3,476 |
+| Open, from the snapshot | | 1,583 / 1,565 |
+| Open after a crash (no snapshot: newest checkpoint + journal) | 4,709 / 5,033 | 2,542 / 2,566 |
+| Accepting the 300 groups (no snapshots in the test) | 18,810 / 18,811 | 27,247 / 27,305 |
+
+Where the time goes now (area restore 150 back): the version rebuilt 2.0–2.3 s (the checkpoint loaded, ~1.4 s,
+then at most ~1 s of groups), the copy of now 2.0–2.3 s (a rebuild from the newest checkpoint instead of a save
+and load, 2.8 s), the result board's save 1.4 s (the page needs it). A plan's floor on this board is one load and
+one save. The before numbers for "open after a crash" are B1c's code with the cost rule off on the B1b-shaped
+data dir (a plain checkpoint at 200 only), which opens the way B1b did.
+
+- **Rebuild bound**: `save(seq)` (rebuild plus the save) at 29–31 seqs per run: 2.9–3.2 s at a checkpoint, at
+  most 3.8–4.2 s one group before the next (the slowest of all), so replaying up to the next checkpoint adds at
+  most ~1.1 s to loading one. Before, a rebuild replayed up to 199 groups at ~21 ms (~4.2 s).
+- **Placement**: 5–6 checkpoints in 300 groups, one every 49–58 groups (54, 103, 154, 206, 251, 298 in one run),
+  each at the first group where the costs since the last reached 1 s. Groups cost 19–20 ms (median) when
+  accepted; replaying them right after a load is a little slower, which is the ~1.1 s above.
+- **The live cost**: a group that keeps a checkpoint takes 1.8 s to sequence on vme-wren (the save, 1.4 s, and
+  its gzip, 0.4 s) against a 21 ms median, once every ~50 groups; that is the 8.4 s above. In the server, such a
+  checkpoint stands in for the start-up snapshot, which `SNAPSHOT_EVERY` (50) already saved about as often, so
+  the extra on a live board is mostly the gzip.
+- **Disk**: 23.15 MB a checkpoint gzipped (70.63 MB plain, 3.05×), one every ~50 edits: ~0.47 MB a vme-wren edit,
+  against 0.35 MB with B1b's plain checkpoint every 200; the journal is 26 KB an edit. pic_programmer (6438
+  groups): 30 checkpoints, all at multiples of 200 (its groups cost ~1 ms), 4.53 MB against 18.56 MB plain. Gzip
+  levels on the 70.6 MB save (Node 24): level 1 0.41 s, 3.05×; level 6 0.91 s, 3.36×; unzip 0.11–0.14 s.
+  Level 1, because the save is made while the group's sender waits. zstd (level 1: 0.11 s, 3.46×) is
+  better on both, but Node 24 still marks `zlib.zstdCompressSync` experimental. No retention option: every
+  checkpoint is kept, and `CHECKPOINT_REPLAY_MS` trades disk for rebuild time (2000 about halves the checkpoints).
+- **The upgrade**: on the B1b-shaped data dir, the first rebuild 150 groups past the checkpoint took 9.0–9.4 s
+  (it replays them from 200 and keeps two checkpoints, each a save), then 3.4–3.8 s.
+- **pic_programmer** (6000 groups, `history-bench.ts` and `history-ops.ts`): unchanged within the host's noise:
+  open 24.6 ms (25.7), rebuilds 39–269 ms (38–226), plans 108–303 ms (92–269); the first rebuild through an
+  old range (keeping its checkpoints, now gzipped, and measuring costs) 0.8–2.2 s once (0.7–1.8 s).
+
+### Tests
+
+- **Store level** (`scripts/history-test.sh bench ops`): bench 26/26, now checking the rule (checkpoints at most
+  200 apart, closer only by cost) and one cost per group; ops 39/39, with B1c's 14 checks on vme-wren: a cost
+  measured for every group; checkpoints placed by cost, each at the first group past 1 s, at most 200 apart;
+  gzip files; **rebuild == replay from the base, byte for byte, at 29–31 seqs** (each checkpoint and its
+  neighbours, every 25th, the newest); the costs survive a restart and the rule counts across it (a checkpoint
+  after the restart from costs before it); opening from the snapshot and without one; the B1b-shaped data dir
+  upgraded (costs made unmeasured, a rebuild measures the groups it replays and keeps checkpoints by cost there,
+  its result equals the new data dir's, the plain checkpoint loads).
+- **Browser** (`scripts/history-test.sh cairo webgpu`): 40/40 on both.
+- **Regressions**, same checkout: `collab-test.sh` on Cairo and WebGPU (green, kicad-cli re-save of the final
+  board identical), `project-test.sh` (20/20 on Cairo and on WebGPU). `cd server && bun run typecheck` passes.
+
+### Findings
+
+- vme-wren's canonical save is 70.6 MB (its zone fills), not the ~3 MB the plan estimated: a checkpoint there is
+  23 MB even gzipped.
+- A rebuild's first group after a load costs more than its accepted cost, so a checkpoint at 1 s of measured
+  cost bounds the replay at ~1.1 s, not 1.0 s.

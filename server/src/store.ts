@@ -9,7 +9,10 @@
 //     base.kicad_pcb            the canonical save at seq 0 (checkpoint 0)
 //     journal.jsonl             one line per accepted op group (seq 1..n): the source of truth
 //     journal.idx               the journal's line offsets (B1; rebuilt when missing)
-//     checkpoints/<seq>.kicad_pcb   permanent canonical saves every CHECKPOINT_EVERY groups (B1):
+//     journal.cost              each group's cost, the ms to apply it (B1c; NaN until measured)
+//     checkpoints/<seq>.kicad_pcb.gz   permanent canonical saves (B1; gzip since B1c, plain
+//                               .kicad_pcb before): at most CHECKPOINT_EVERY groups apart and once
+//                               the groups since the last cost CHECKPOINT_REPLAY_MS to replay (B1c);
 //                               any seq is rebuilt from the nearest one at or below it
 //     snapshot.json             {seq, file}: the newest snapshot
 //     snapshot-<seq>.kicad_pcb  the canonical save at that seq (start-up shortcut only)
@@ -56,8 +59,11 @@ export interface StoreOptions {
   snapshotEvery: number;
   /** ...or when a changed document has had no snapshot for this long (ms). */
   snapshotIntervalMs: number;
-  /** A permanent checkpoint every this many groups (history rebuilds start from them). */
+  /** A permanent checkpoint at most this many groups apart (history rebuilds start from them)... */
   checkpointEvery: number;
+  /** ...and once the groups since the last one cost this long to replay (ms; default
+   *  CHECKPOINT_REPLAY_MS in session.ts; 0: by the number of groups only). */
+  checkpointReplayMs?: number;
   /** Where deleted boards go. */
   trash: Trash;
   log?: (msg: string) => void;
@@ -188,6 +194,7 @@ export class BoardStore {
       jobs: this.opts.jobs,
       storage: fileDocStorage(d, { ext: ".kicad_pcb", baseFile: "base.kicad_pcb", log }),
       checkpointEvery: this.opts.checkpointEvery,
+      checkpointReplayMs: this.opts.checkpointReplayMs,
       seqOf: (doc) => this.seqOf(doc),
       log,
     });

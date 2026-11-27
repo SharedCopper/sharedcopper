@@ -1,0 +1,9 @@
+#!/bin/sh
+# SharedCopper's pre-receive hook (B3b). The server (src/git.ts) points core.hooksPath here for
+# its own receive-packs only, with the variables below; src/git-hook.ts asks the server whether to
+# take the push (and imports it), then prints its answer for the git client.
+if [ -z "$SHAREDCOPPER_NODE" ] || [ -z "$SHAREDCOPPER_GIT_HOOK" ]; then
+  echo "SharedCopper accepts pushes only through its server, not into this repository directly." >&2
+  exit 1
+fi
+exec "$SHAREDCOPPER_NODE" "$SHAREDCOPPER_GIT_HOOK"

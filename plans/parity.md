@@ -928,9 +928,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
     project page needs a second schematic in the core and its sheet navigation on it); per-item
     history ("who changed this footprint", from the journal's kiids); branch from a seq; B1b's
-    operations on the schematic (its panel first); denser checkpoints for big boards (B1b's open
-    question 1); the restore is exact but for ISSUES.md's rectangle corner order (ops) and item order
-    in KiCad's lists.
+    operations on the schematic (its panel first); the restore is exact but for ISSUES.md's rectangle
+    corner order (ops) and item order in KiCad's lists.
   - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
     version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
     confirm and "Compare with live", DRC after each. — done 2026-11-25 (branch
@@ -941,14 +940,32 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     changed. Plans take 0.1–0.4 s on the 6000-group pic_programmer and 4–10 s on vme-wren (rebuilds).
   - B1c: cost-based checkpoints (ordered by the user 2026-11-26, step 1 of 3: "Do all 3 in order"; B1b's
     open question 1): a checkpoint also when the measured replay time since the last one passes ~1 s
-    (configurable), the 200-group rule kept as the upper bound, costs stored per group. — in progress,
-    branch `worktree-agent-ab6797c98bcc105ea` (background agent of the main SharedCopper thread)
+    (configurable), the 200-group rule kept as the upper bound, costs stored per group. — done 2026-11-27
+    (branch `worktree-agent-ab6797c98bcc105ea`, background agent of the main SharedCopper thread);
+    results: [b1b-results.md](../docs/build/b1b-results.md), "B1c".
+    - Built: each group's apply time kept with the journal (`JournalStore.cost`/`setCost`/`costOf`,
+      `journal.cost`; an `apply_ms` column in the DO SQLite design), measured when accepted or first
+      replayed; a checkpoint once the groups since the last cost `CHECKPOINT_REPLAY_MS` (1000) and at most
+      `CHECKPOINT_EVERY` (200) after it, live and in every replay (old ranges get theirs on the first
+      rebuild through them); a live checkpoint stands in for the next snapshot; checkpoints gzipped
+      (level 1; plain ones still load); plans pick walk forward, rebuild or save-and-load by measured cost.
+    - Measured (vme-wren, 300 edits, before → after, paired runs): compare 10 back 2.9 → 2.0 s, 150 back
+      4.1 → 2.4 s; area restore 10 back 4.7 → 3.5 s, 150 back 8.5 → 6.0 s; revert 4.8 → 3.6 s; replay
+      4.8 → 3.5 s; open without a snapshot 4.9 → 2.6 s; a rebuild replays at most ~1.1 s after loading a
+      checkpoint. pic_programmer unchanged within noise.
+    - Costs: a vme-wren checkpoint is 23 MB gzipped (70.6 MB plain; the plan's ~3 MB estimate was wrong),
+      one every ~50 edits: 0.47 MB of disk an edit against B1b's 0.35 MB; the group that keeps one waits
+      1.8 s (save and gzip), where the snapshot it replaces already cost 1.4 s. No retention option (every
+      checkpoint kept; `CHECKPOINT_REPLAY_MS` is the knob).
+    - Left: zstd instead of gzip once Node marks it stable (0.11 s and 3.46× against gzip 1's 0.41 s and
+      3.05× on vme-wren's save); saving checkpoints off the request path (a worker) if the 1.8 s pause
+      matters on big boards.
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
   op groups, KiCad 11's merge engine for branches made offline. [PCBJam: roadmap] User said yes
-  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25; the
-  remote question is open until the user picks):
+  2026-11-25 ("yes", to import first, then git). Order (Claude's recommendation, 2026-11-25); the
+  remote model, B3b below, approved by the user 2026-11-25:
   - B3a. Import files into a project (`POST /api/projects/<id>/files`, dry run, base/409, source):
     the primitive every later step calls. — done 2026-11-25 (branch `worktree-agent-a5400aa7787045f3e`,
     background agent of the main SharedCopper thread); results:
@@ -974,7 +991,24 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
     only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
     ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
-    (accounts plan phase 2); LAN-only until then, like upload.
+    (accounts plan phase 2); LAN-only until then, like upload. — done 2026-11-27 (ordered by the user
+    2026-11-26, step 2 of 3: "Do all 3 in order"; branch `worktree-agent-a05a6262944c54c60`, background
+    agent of the main SharedCopper thread); plan [git-remote-b3b.md](git-remote-b3b.md), results
+    [b3b-results.md](../docs/build/b3b-results.md), usage in [deploy.md](../docs/deploy.md), design in
+    collab-protocol.md "Git remote".
+    - Built: `/git/<project id>` over git's own `git http-backend` behind a `GitBridge` seam
+      (`server/src/git.ts`); commits from history (`git-plan.ts`: the upload, named versions, imports,
+      stretches of edits split by 30-minute gaps, the live tip at fetch), files saved for KiCad 10.0 as
+      the download, a commit = (schematic seq, board seq, imports), the SHA ↔ state mapping
+      (`commits.jsonl`) the truth and `master` following it; a push checked and imported by the
+      `pre-receive` hook through B3a in one synchronous call, `master` then the pushed commit.
+    - Decisions (Claude, 2026-11-27): KiCad 10.0 format (a lossy version fails the fetch instead of
+      a lossy copy); empty emails (`Name <>`) until accounts; one branch, `master`; a push must build
+      on the commit for the live state exactly (both documents and the imports), stricter than B3a's
+      `base`; files B3a would skip or move are refused, so the tree after the import is the pushed one.
+    - Left: per-user tokens (accounts phase 2); merging a push that doesn't build on the live state
+      (KiCad 11's merge; today: pull first); a one-file repository for a board uploaded alone; git
+      tags for named versions; names given after a version was fetched don't rename its commit.
   - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
@@ -1325,6 +1359,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
       Not deployed (the user deploys); the ESP-XB2 thread imports into the live project after that
+- [x] B1c (cost-based checkpoints): `9381fa5` and its results commit, merged into master after the history
+      suites (bench 26/26, ops 39/39, Cairo and WebGPU 40/40), `collab-test.sh` on both renderers and
+      `project-test.sh` (20/20 on both) passed. Not deployed (the user deploys)
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

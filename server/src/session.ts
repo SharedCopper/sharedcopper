@@ -20,6 +20,11 @@
 //    and are read on demand; the session keeps only a window of recent groups in memory. Any seq is
 //    rebuilt from the nearest checkpoint at or below it. A restore is the target seq's state applied
 //    as one new group by the client that asked, so it is sequenced, broadcast and undone like any edit
+//  - checkpoints (B1c): every group's cost (the time its ops take to apply) is measured when it is
+//    accepted or first replayed and kept with the journal; a checkpoint is kept once the groups since
+//    the last one cost checkpointReplayMs to replay, or checkpointEvery groups after it, whichever is
+//    first, live or during a rebuild (old ranges get theirs the first time a rebuild passes there).
+//    Measured costs also choose between walking a rebuilt version forward and loading another save
 
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
@@ -83,9 +88,9 @@ const PLAN_KEEP_MS = 10 * 60_000;
 const PLANS_KEPT = 8;
 /** How long a version a plan rebuilt is kept for the next plan. */
 const PLAN_SPARE_MS = 2 * 60_000;
-/** A plan's copy of the document now is its rebuilt version walked forward when it is at most this
- *  many groups back (replaying a few groups is cheaper than saving and loading a big board). */
-const PLAN_WALK_GROUPS = 50;
+/** The default for checkpointReplayMs: a checkpoint once the groups since the last cost this long
+ *  to replay (ms). */
+export const CHECKPOINT_REPLAY_MS = 1000;
 
 /** Do two boxes [x, y, w, h] overlap (touching counts)? */
 const intersects = (a: Box, b: Box) => a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3];
@@ -143,8 +148,13 @@ export class DocSession {
    *  (save(seq)) and the version names. Loading a save is deterministic (every item has a KIID);
    *  loading the original file may not be (items without UUIDs get random ones). */
   private readonly storage: DocStorage;
-  /** A permanent checkpoint every this many groups. */
+  /** A permanent checkpoint at most this many groups after the last one... */
   readonly checkpointEvery: number;
+  /** ...and once the groups since the last one cost this long to replay (ms; 0: groups only). */
+  readonly checkpointReplayMs: number;
+  /** Measured in this process, to choose between replaying groups and loading a save: the groups'
+   *  apply times (their sum and count), and the last load and save of the whole document (ms). */
+  private readonly measured = { groupMs: 0, groups: 0, loadMs: 0, saveMs: 0 };
   /** The newest groups (seq > recentFrom), oldest first; older ones are read from the journal. */
   private readonly recent: RecentGroup[] = [];
   private recentFrom = 0;
@@ -178,8 +188,11 @@ export class DocSession {
     jobs: JobRunner;
     /** The journal, checkpoints (seq 0: the canonical save every rebuild can start from) and names. */
     storage: DocStorage;
-    /** A permanent checkpoint every this many groups (default 200). */
+    /** A permanent checkpoint at most this many groups after the last one (default 200)... */
     checkpointEvery?: number;
+    /** ...and once the groups since the last one cost this long to replay (ms; default
+     *  CHECKPOINT_REPLAY_MS; 0: by the number of groups only). */
+    checkpointReplayMs?: number;
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
@@ -195,6 +208,8 @@ export class DocSession {
     this.storage = opts.storage;
     this.projectFiles = opts.storage.projectFiles ?? new MemoryProjectFileStore();
     this.checkpointEvery = Math.max(1, Math.floor(opts.checkpointEvery ?? 200));
+    this.checkpointReplayMs = opts.checkpointReplayMs ?? CHECKPOINT_REPLAY_MS;
+    if (!(this.checkpointReplayMs >= 0)) throw new Error(`checkpointReplayMs must be 0 or more (got ${opts.checkpointReplayMs})`);
     this.log = opts.log ?? console.log;
 
     // Start from the newest save the journal reaches (the start-up snapshot, else the newest
@@ -207,8 +222,12 @@ export class DocSession {
     const cp = checkpointAtOrBelow(checkpoints.seqs(), last);
     const start = snap && snap.seq <= last && snap.seq >= cp ? { seq: snap.seq, data: snap.data() } : { seq: cp, data: checkpoints.read(cp) };
     this.proNow = this.proAt(start.seq);
-    this.h = this.model.load(start.data, this.name, this.proNow);
+    this.h = this.timedLoad(start.data, this.name, this.proNow);
     this.seq = start.seq;
+    // Opened from a snapshot where the rule wants a checkpoint (a crash before it was kept, or a data
+    // dir from before B1c): it is that checkpoint
+    if (start.seq > 0 && !checkpoints.seqs().includes(start.seq) && this.checkpointRule(cp, start.seq, journal.costOf(cp, start.seq).ms))
+      this.keepCheckpoint(start.seq, () => start.data);
     try {
       this.replay(this.h, start.seq, last, (e) => {
         this.seq = e.seq;
@@ -220,9 +239,6 @@ export class DocSession {
       throw e;
     }
     if (start.seq === last && last > 0) this.lastGid = journal.get(last)?.gid ?? null;
-    // Opened from a snapshot that falls on a checkpoint's seq: it is that checkpoint
-    if (start.seq > 0 && start.seq % this.checkpointEvery === 0 && !checkpoints.seqs().includes(start.seq))
-      this.keepCheckpoint(start.seq, () => start.data);
     this.recentFrom = this.seq;
     this.snapshotSeq = start.seq;
     this.startedFrom = start.seq;
@@ -267,17 +283,36 @@ export class DocSession {
 
   /**
    * Apply the journal's groups after @a from up to @a to onto @a h, calling @a each after each one.
-   * A checkpoint is kept at every multiple of checkpointEvery that has none yet, so documents from
-   * before checkpoints get theirs the first time a rebuild passes there.
+   * Each group's apply is timed, and its cost recorded if it had none (a group from before B1c). A
+   * checkpoint is kept where the rule wants one and there is none yet, so documents from before
+   * checkpoints (or before cost-based ones) get theirs the first time a rebuild passes there.
    */
   private replay(h: number, from: number, to: number, each?: (e: JournalEntry) => void) {
-    const have = new Set(this.storage.checkpoints.seqs());
-    for (const e of this.storage.journal.range(from, to)) {
+    const { journal, checkpoints } = this.storage;
+    const have = new Set(checkpoints.seqs());
+    let last = checkpointAtOrBelow(checkpoints.seqs(), from);
+    let since = journal.costOf(last, from).ms;
+    for (const e of journal.range(from, to)) {
+      const t = performance.now();
       const r = JSON.parse(this.model.apply(h, JSON.stringify(e.ops), false)) as { ok: boolean; error?: string };
+      const ms = performance.now() - t;
       if (!r.ok) throw new Error(`${this.id}: journal replay failed at seq ${e.seq}: ${r.error}`);
+      this.noteGroup(ms);
+      let cost = journal.cost(e.seq);
+      if (cost === undefined) journal.setCost(e.seq, (cost = ms));
       each?.(e);
-      if (e.seq % this.checkpointEvery === 0 && !have.has(e.seq)) this.keepCheckpoint(e.seq, () => this.model.save(h));
+      since += cost;
+      if (have.has(e.seq) || this.checkpointRule(last, e.seq, since)) {
+        if (!have.has(e.seq)) this.keepCheckpoint(e.seq, () => this.timedSave(h));
+        last = e.seq;
+        since = 0;
+      }
     }
+  }
+
+  /** Is a checkpoint due at @a seq, the last one being at @a last and the groups since costing @a ms? */
+  private checkpointRule(last: number, seq: number, ms: number) {
+    return seq - last >= this.checkpointEvery || (this.checkpointReplayMs > 0 && ms >= this.checkpointReplayMs);
   }
 
   private keepCheckpoint(seq: number, save: () => Uint8Array) {
@@ -288,20 +323,63 @@ export class DocSession {
     }
   }
 
+  private noteGroup(ms: number) {
+    this.measured.groupMs += ms;
+    this.measured.groups++;
+  }
+
+  private timedLoad(data: Uint8Array, name: string, pro: Uint8Array | null) {
+    const t = performance.now();
+    const h = this.model.load(data, name, pro);
+    this.measured.loadMs = performance.now() - t;
+    return h;
+  }
+
+  private timedSave(h: number) {
+    const t = performance.now();
+    const data = this.model.save(h);
+    this.measured.saveMs = performance.now() - t;
+    return data;
+  }
+
+  /** The save a rebuild of @a seq starts from: the nearest checkpoint at or below it, or the start-up
+   *  snapshot when that is nearer. */
+  private rebuildBase(seq: number) {
+    const cps = this.storage.checkpoints;
+    const cp = checkpointAtOrBelow(cps.seqs(), seq);
+    const snap = cps.latest();
+    return snap && snap.seq <= seq && snap.seq > cp ? { seq: snap.seq, data: snap.data } : { seq: cp, data: () => cps.read(cp) };
+  }
+
+  /** About how long replaying the groups after @a after up to @a upTo takes (ms): their measured costs,
+   *  and the mean of what this process measured for any group not measured yet. */
+  private replayMs(after: number, upTo: number) {
+    if (upTo <= after) return 0;
+    const c = this.storage.journal.costOf(after, upTo);
+    if (!c.unknown) return c.ms;
+    const known = upTo - after - c.unknown;
+    const mean = this.measured.groups ? this.measured.groupMs / this.measured.groups : known > 0 ? c.ms / known : 0;
+    return c.ms + c.unknown * mean;
+  }
+
+  /** About how long a new handle on the document at @a seq takes (ms): a rebuild, or for the seq now,
+   *  the cheaper of a rebuild and a copy (save and load). */
+  private loadMs(seq: number) {
+    const rebuild = this.measured.loadMs + this.replayMs(this.rebuildBase(seq).seq, seq);
+    return seq === this.seq ? Math.min(rebuild, this.copyMs()) : rebuild;
+  }
+
+  private copyMs() {
+    return (this.measured.saveMs || this.measured.loadMs) + this.measured.loadMs;
+  }
+
   /** The document at @a seq in a new handle (the caller frees it): the nearest save at or below it,
    *  then the journal from there. */
   private rebuild(seq: number) {
-    const cps = this.storage.checkpoints;
-    const snap = cps.latest();
-    let from = checkpointAtOrBelow(cps.seqs(), seq);
-    let data: Uint8Array;
-    if (snap && snap.seq <= seq && snap.seq > from) {
-      from = snap.seq;
-      data = snap.data();
-    } else data = cps.read(from);
-    const h = this.model.load(data, `${this.name}-at-${seq}`, this.proAt(from));
+    const base = this.rebuildBase(seq);
+    const h = this.timedLoad(base.data(), `${this.name}-at-${seq}`, this.proAt(base.seq));
     try {
-      this.replay(h, from, seq);
+      this.replay(h, base.seq, seq);
     } catch (e) {
       this.model.free(h);
       throw e;
@@ -309,10 +387,17 @@ export class DocSession {
     return h;
   }
 
+  /** The document now in a new handle (the caller frees it): rebuilt from the nearest save when that
+   *  is cheaper than saving and loading it. */
+  private nowHandle(name: string) {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    return this.loadMs(this.seq) < this.copyMs() ? this.rebuild(this.seq) : this.copyNow(name);
+  }
+
   /** The board as KiCad's formatter writes it now, if it changed since the last snapshot. */
   takeSnapshot(): { seq: number; data: Uint8Array } | null {
     if (this.seq === this.snapshotSeq) return null;
-    const snap = { seq: this.seq, data: this.model.save(this.h) };
+    const snap = { seq: this.seq, data: this.timedSave(this.h) };
     this.snapshotSeq = snap.seq;
     return snap;
   }
@@ -357,6 +442,27 @@ export class DocSession {
       error?: string;
       files: Record<string, string>;
     };
+  }
+
+  /**
+   * The schematic at @a seq for an older KiCad (exportSchematic on a rebuild of that version; the git
+   * remote's commits, git.ts). Never forced: a lossy export comes back `ok: false` with its report.
+   */
+  exportSchematicAt(seq: number, target: string) {
+    if (this.model.kind !== "schematic") throw new Error("not a schematic");
+    if (seq === this.seq) return this.exportSchematic(target, false, false);
+    if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
+    const h = this.rebuild(seq);
+    try {
+      return JSON.parse(this.core.schExportOlder(h, target, false, false)) as ReturnType<DocSession["exportSchematic"]>;
+    } finally {
+      this.model.free(h);
+    }
+  }
+
+  /** A board's project file at @a seq (the upload's until a group changed it); null for a schematic. */
+  projectFileAt(seq: number): Uint8Array | null {
+    return this.proAt(seq);
   }
 
   /** Close: free the board (the session must not be used afterwards). */
@@ -555,11 +661,13 @@ export class DocSession {
     } catch (e) {
       return reject(String(e));
     }
+    const ta = performance.now();
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(planned.apply), true)) as {
       ok: boolean;
       error?: string;
       ops?: CapturedOp[];
     };
+    const cost = performance.now() - ta;
     if (!r.ok) return reject(r.error ?? "rejected");
     const seq = this.seq + 1;
     const canonical = canonicalOps(r.ops ?? []);
@@ -574,7 +682,7 @@ export class DocSession {
       summary: summaryOf(this.id, msg.ops, { source: msg.source }),
     };
     if (msg.source) entry.source = msg.source;
-    this.record(entry, canonical);
+    this.record(entry, canonical, cost);
     const applyMs = performance.now() - t0;
     this.stats.merged += planned.merged.length;
     this.stats.applyMs.push(applyMs);
@@ -596,9 +704,10 @@ export class DocSession {
     this.checkpointDue();
   }
 
-  /** An accepted group: journaled, in the recent window, the document at its seq. */
-  private record(entry: JournalEntry, canonical: CanonicalOp[]) {
-    this.storage.journal.append(entry);
+  /** An accepted group: journaled with its @a cost (ms to apply), in the recent window, the document at its seq. */
+  private record(entry: JournalEntry, canonical: CanonicalOp[], cost: number) {
+    this.storage.journal.append(entry, cost);
+    this.noteGroup(cost);
     if (this.changesProject(canonical)) this.proNow = this.keepProjectFile(entry.seq, this.h);
     this.seq = entry.seq;
     this.lastGid = entry.gid;
@@ -608,9 +717,14 @@ export class DocSession {
     this.stats.groups++;
   }
 
-  /** A permanent checkpoint at every multiple of checkpointEvery (after the group is broadcast). */
+  /** A permanent checkpoint where the rule wants one (after the group is broadcast). It is also where
+   *  the document opens from next (the newer of it and the snapshot), so no snapshot is due for it. */
   private checkpointDue() {
-    if (this.seq % this.checkpointEvery === 0) this.keepCheckpoint(this.seq, () => this.model.save(this.h));
+    const { journal, checkpoints } = this.storage;
+    const last = checkpointAtOrBelow(checkpoints.seqs(), this.seq);
+    if (last === this.seq || !this.checkpointRule(last, this.seq, journal.costOf(last, this.seq).ms)) return;
+    this.keepCheckpoint(this.seq, () => this.timedSave(this.h));
+    if (checkpoints.seqs().includes(this.seq)) this.snapshotSeq = this.seq;
   }
 
   /** Full DRC as a job pinned to the current seq, on a job worker; the result goes to everyone. */
@@ -692,6 +806,7 @@ export class DocSession {
     if (this.closed) return { ok: false, error: `${this.id} is closed` };
     const t0 = performance.now();
     const r = JSON.parse(this.model.apply(this.h, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+    const cost = performance.now() - t0;
     if (!r.ok) return { ok: false, error: r.error ?? "rejected" };
     const seq = this.seq + 1;
     const canonical = canonicalOps(r.ops ?? []);
@@ -706,7 +821,7 @@ export class DocSession {
       summary: summaryOf(this.id, r.ops ?? [], { fill: gid.startsWith("fill-"), source }),
     };
     if (source) entry.source = source;
-    this.record(entry, canonical);
+    this.record(entry, canonical, cost);
     this.broadcast({
       t: "ops",
       seq,
@@ -741,7 +856,7 @@ export class DocSession {
   /** The document now in a new handle of the core (the caller frees it with model.free). */
   copyNow(name = `${this.name}-copy`) {
     if (this.closed) throw new Error(`${this.id} is closed`);
-    return this.model.load(this.model.save(this.h), name, this.proNow);
+    return this.timedLoad(this.timedSave(this.h), name, this.proNow);
   }
 
   /** What changed after @a base: each version (seq, who, when, what) and every item it touched. */
@@ -792,6 +907,14 @@ export class DocSession {
     return { doc: this.id, seq: this.seq, versions, next: from > 0 ? from + 1 : null, names: named, checkpointEvery: this.checkpointEvery };
   }
 
+  /** The versions after @a after up to @a upTo, oldest first, as the history lists them. */
+  versions(after: number, upTo: number): VersionInfo[] {
+    const byName = new Map(this.storage.names.list().map((v) => [v.seq, v]));
+    const out: VersionInfo[] = [];
+    for (const e of this.storage.journal.range(after, Math.min(upTo, this.seq))) out.push(versionOf(this.id, e, byName));
+    return out;
+  }
+
   names(): VersionName[] {
     return this.storage.names.list();
   }
@@ -834,16 +957,16 @@ export class DocSession {
   }
 
   /** A handle on the document at @a seq that walks forward (goto) by replaying the journal, or
-   *  rebuilds from the nearest checkpoint when that is shorter. The caller frees it. */
+   *  loads a nearer save when that costs less (measured). The caller frees it. */
   private cursor(seq: number) {
-    const load = (s: number) => (s === this.seq ? this.copyNow(`${this.name}-at-${s}`) : this.rebuild(s));
+    const load = (s: number) => (s === this.seq ? this.nowHandle(`${this.name}-at-${s}`) : this.rebuild(s));
     // The version the last plan rebuilt, if it is at or a little before this one
     const sp = this.takeSpare(seq);
     let h = sp ? sp.h : load(seq);
     let at = sp ? sp.at : seq;
     const goto = (t: number) => {
       if (t === at) return;
-      if (t < at || t - at > this.checkpointEvery) {
+      if (t < at || this.replayMs(at, t) > this.loadMs(t)) {
         this.model.free(h);
         h = 0;
         h = load(t);
@@ -888,7 +1011,7 @@ export class DocSession {
 
   private takeSpare(seq: number) {
     const sp = this.spare;
-    if (!sp || sp.at > seq || seq - sp.at > this.checkpointEvery) return null;
+    if (!sp || sp.at > seq || this.replayMs(sp.at, seq) > this.loadMs(seq)) return null;
     clearTimeout(sp.timer);
     this.spare = null;
     return sp;
@@ -1125,13 +1248,14 @@ export class DocSession {
       }
       // ---- the ops must apply as one commit to the document as it is; what that commit makes
       lap("states");
-      // A copy of the document now: the version walked forward when it is close, else a save loaded
-      // (and the version kept for the next plan)
+      // A copy of the document now: the version walked forward when that costs less (measured) than
+      // a rebuild from the nearest save or a copy (save and load); otherwise the version is kept for
+      // the next plan
       const cur = cursors[0];
       let scratch: number;
-      if (cur && this.seq - cur.at <= PLAN_WALK_GROUPS) scratch = cur.takeNow();
+      if (cur && this.replayMs(cur.at, this.seq) <= this.loadMs(this.seq)) scratch = cur.takeNow();
       else {
-        scratch = m.load(m.save(this.h), `${this.name}-plan`);
+        scratch = this.nowHandle(`${this.name}-plan`);
         cur?.keep();
       }
       scratches.push(scratch);

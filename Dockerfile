@@ -132,6 +132,11 @@ RUN bun install --frozen-lockfile --production
 
 # ---- runtime
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
+# git: the projects' git remote (B3b) is git's own http-backend over a bare repository per project
+ARG APT_SNAPSHOT=20261115T000000Z
+RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts
@@ -141,6 +146,7 @@ COPY --from=web /src/app/dist web
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
 COPY server/src server/src
+COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
 # The server imports the wire protocol's types from the app; Node strips type-only imports, the
 # file is here for readers and tools.

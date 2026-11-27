@@ -16,19 +16,27 @@
 //     operation's DRC report (app/src/collab/history-report.ts) says so
 //  6. timings: compare, area restore, selection restore, revert and replay on --groups-data (a copy of
 //     history-bench's 6000-group data dir) and on --vme (KiCad's vme-wren, --vme-groups edits)
+//  7. cost-based checkpoints (B1c), on vme-wren's history: every group's cost recorded; checkpoints at
+//     most 200 groups apart and closer where the groups between cost CHECKPOINT_REPLAY_MS, each at the
+//     first group past it; rebuilds byte-identical to replaying the journal from the base (each
+//     checkpoint and its neighbours, every 25th seq); costs surviving a restart and the rule counting
+//     across it; open times (from the snapshot, and without one against B1b's checkpoints); a data dir
+//     from before B1c (no costs, plain checkpoints every 200) upgraded: a rebuild measures the groups it
+//     replays and keeps checkpoints by cost there; disk use
 //
 //   node server/test/history-ops.ts --core <dir> --fonts <dir> --board <pcb> --out <dir>
 //     [--groups-data <history-bench after-data dir>] [--vme <vme-wren.kicad_pcb>] [--vme-groups 300]
 // Writes <out>/results.json; exits 1 if any check fails.
 
-import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Box, CapturedOp, ClientMessage, DrcMarker, DrcResult, HistoryPlan, OpSource, Peer, PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import type { JobRunner } from "../src/jobs.ts";
-import type { DocSession } from "../src/session.ts";
+import { FileCheckpointStore } from "../src/journal.ts";
+import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
 import { BoardStore } from "../src/store.ts";
 import { Trash } from "../src/trash.ts";
 
@@ -459,8 +467,174 @@ if (opt.vme) {
   }
   log(`vme-wren: ${n} groups in ${Math.round(performance.now() - t0)} ms`);
   (results.timings as Record<string, unknown>).vmeWren = timePlans("vme-wren", s2, pg.h);
+  checkpointsB1c(st, m.id, dir, vpro, who);
   pg.free();
-  st.unload(m.id, { kind: "board", id: m.id, name: m.name, title: null });
+}
+
+// ---- 7. Cost-based checkpoints (B1c), on vme-wren's history
+/** The checkpoints of a board directory, ascending, 0 first. */
+function checkpointsOf(bdir: string) {
+  const cps = existsSync(join(bdir, "checkpoints")) ? readdirSync(join(bdir, "checkpoints")).map((f) => Number(f.replace(/\..*$/, ""))) : [];
+  return [0, ...cps].sort((a, b) => a - b);
+}
+function costsOf(bdir: string) {
+  const raw = readFileSync(join(bdir, "journal.cost"));
+  return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+}
+function sumOf(costs: Float32Array, a: number, b: number) {
+  return costs.slice(a, b).reduce((n, c) => n + (Number.isNaN(c) ? 0 : c), 0);
+}
+function sha(d: Uint8Array) {
+  return createHash("sha256").update(d).digest("hex");
+}
+
+/**
+ * The rule on a board directory's checkpoints: at most 200 groups apart, closer only where the groups
+ * between cost CHECKPOINT_REPLAY_MS, and (@a first: every cost known when they were placed) each at the
+ * first group where the cost since the last one reached it.
+ */
+function checkRule(what: string, bdir: string, upTo: number, first: boolean) {
+  const cps = checkpointsOf(bdir).filter((q) => q <= upTo);
+  const costs = costsOf(bdir);
+  const gaps = cps.slice(1).map((b, i) => ({ a: cps[i], b, ms: +sumOf(costs, cps[i], b).toFixed(1), before: +sumOf(costs, cps[i], b - 1).toFixed(1) }));
+  const bad = gaps.filter((g) => g.b - g.a > 200 || (g.b - g.a < 200 && g.ms < CHECKPOINT_REPLAY_MS) || (first && g.b - g.a < 200 && g.before >= CHECKPOINT_REPLAY_MS));
+  check(`${what}: checkpoints at most 200 groups apart, closer only by cost${first ? ", each at the first group past it" : ""}`, !bad.length && upTo - cps[cps.length - 1] <= 200, { bad, cps });
+  return { cps, gaps };
+}
+
+function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8Array | null, who: Peer_[]) {
+  const t: Record<string, unknown> = {};
+  (results.timings as Record<string, unknown>).checkpoints = t;
+  const bdir = join(dataDir, "boards", id);
+  const what = { kind: "board" as const, id, name: "vme-wren", title: null };
+  let s = st.session(id)!;
+  const n = s.seq;
+  // Costs: one per group, all measured
+  const costs = costsOf(bdir);
+  check("B1c: journal.cost holds a measured cost for every group", costs.length === n && costs.every((c) => c > 0), { length: costs.length, n });
+  t.groupMs = { median: +[...costs].sort((a, b) => a - b)[costs.length >> 1].toFixed(1), total: +sumOf(costs, 0, n).toFixed(0) };
+  const { cps, gaps } = checkRule("B1c live", bdir, n, true);
+  check("B1c: checkpoints appear by cost (some closer than 200 groups)", gaps.some((g) => g.b - g.a < 200), gaps);
+  const files = readdirSync(join(bdir, "checkpoints"));
+  check("B1c: checkpoints are gzip files", files.every((f) => f.endsWith(".kicad_pcb.gz")), files);
+  const bytes = files.reduce((k, f) => k + statSync(join(bdir, "checkpoints", f)).size, 0);
+  const plain = s.save(cps[1]).data.length;
+  t.disk = { checkpoints: cps.length - 1, bytes, perCheckpoint: Math.round(bytes / (cps.length - 1)), uncompressed: plain, journalBytes: statSync(join(bdir, "journal.jsonl")).size };
+  t.gaps = gaps;
+  log(`B1c: ${cps.length - 1} checkpoints at ${cps.slice(1).join(", ")}; ${(bytes / 1e6).toFixed(2)} MB (${(plain / 1e6).toFixed(2)} MB each uncompressed); journal ${(statSync(join(bdir, "journal.jsonl")).size / 1e6).toFixed(2)} MB`);
+
+  // Rebuilds: byte-identical to replaying the journal from the base, at each checkpoint and its
+  // neighbours and every 25th seq; the time of each
+  const want = new Set<number>([n]);
+  for (const q of cps) for (const d of [-1, 0, 1]) if (q + d >= 0 && q + d <= n) want.add(q + d);
+  for (let q = 0; q <= n; q += 25) want.add(q);
+  const h = core.loadBoardNamed(readFileSync(join(bdir, "base.kicad_pcb")), vpro, "vme-replay");
+  const lines = readFileSync(join(bdir, "journal.jsonl"), "utf8").split("\n").filter(Boolean);
+  const bad: number[] = [];
+  const rebuildMs: Record<number, number> = {};
+  let compared = 0;
+  for (let q = 0; q <= n; q++) {
+    if (q > 0) {
+      const r = J(core.collabApply(h, JSON.stringify((J(lines[q - 1]) as { ops: unknown[] }).ops), false)) as { ok: boolean; error?: string };
+      if (!r.ok) throw new Error(`replay from base failed at ${q}: ${r.error}`);
+    }
+    if (!want.has(q)) continue;
+    compared++;
+    const [r, ms] = timed(() => s.save(q));
+    if (q < n) rebuildMs[q] = ms;
+    if (sha(core.collabSave(h)) !== sha(r.data)) bad.push(q);
+  }
+  core.freeBoard(h);
+  check(`B1c: rebuild == replay from the base at ${compared} seqs`, !bad.length, { bad });
+  const worst = Object.entries(rebuildMs).sort((a, b) => b[1] - a[1])[0];
+  t.rebuild = { compared, worstSeq: Number(worst[0]), worstMs: worst[1], ms: rebuildMs };
+  log(`B1c: rebuilds ${compared} seqs, the slowest ${worst[1]} ms (seq ${worst[0]})`);
+
+  // A restart: the costs survive, and the rule goes on counting from before it
+  st.flush(id);
+  st.unload(id, what);
+  const st2 = new BoardStore({ ...storeOpts, dataDir, trash: new Trash(dataDir) });
+  const [s2, openMs] = timed(() => st2.session(id)!);
+  s = s2;
+  check("B1c: the costs survive a restart", sha(new Uint8Array(costsOf(bdir).buffer)) === sha(new Uint8Array(costs.buffer)));
+  const pg2 = new Page(s, vpro);
+  const who2 = who.map((w) => new Peer_(s, w.peer.name));
+  const fpl = items(pg2.h, "FOOTPRINT").filter((f) => !f.locked);
+  // How long a group takes to sequence, and the ones that kept a checkpoint (its save, compressed)
+  const sendMs: number[] = [];
+  const keptMs: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const f = fpl[(i * 104729) % fpl.length];
+    const ops = pg2.move([f.kiid], 254000, -254000);
+    const had = checkpointsOf(bdir).length;
+    const [, ms] = timed(() => who2[i % 2].send(ops));
+    (checkpointsOf(bdir).length > had ? keptMs : sendMs).push(ms);
+  }
+  pg2.free();
+  const median = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  t.live = { groupMedianMs: median(sendMs), checkpointGroupMs: keptMs };
+  log(`B1c: a group takes ${median(sendMs)} ms to sequence (median), one that keeps a checkpoint ${keptMs.join(", ")} ms`);
+  checkRule("B1c after a restart", bdir, s.seq, true);
+  check("B1c: a checkpoint after the restart, counted from before it", checkpointsOf(bdir).some((q) => q > n), checkpointsOf(bdir));
+  const n2 = s.seq;
+  const q = n2 - 10;
+  const shaN = sha(s.save(n2).data);
+  const shaQ = sha(s.save(q).data);
+  const snapshot = s.save(n2).data;
+  const at200 = s.save(200).data;
+  st2.flush(id);
+  st2.unload(id, what);
+  // Opening: from the snapshot, and after a crash (no snapshot: the newest checkpoint and the groups after it)
+  const reopen = (dir: string, replayMs?: number) => {
+    const st3 = new BoardStore({ ...storeOpts, checkpointReplayMs: replayMs, dataDir: dir, trash: new Trash(dir) });
+    const [s3, ms] = timed(() => st3.session(id)!);
+    const seq = s3.seq;
+    st3.unload(id, what);
+    return { ms, seq };
+  };
+  const noSnapshot = (dir: string) => {
+    const b = join(dir, "boards", id);
+    for (const f of readdirSync(b)) if (/^snapshot/.test(f)) unlinkSync(join(b, f));
+  };
+
+  // A data dir from before B1c: no journal.cost, a plain checkpoint at seq 200 only (as B1b kept)
+  const oldDir = join(out, "vme-old");
+  cpSync(dataDir, oldDir, { recursive: true });
+  const ob = join(oldDir, "boards", id);
+  unlinkSync(join(ob, "journal.cost"));
+  for (const f of readdirSync(join(ob, "checkpoints"))) unlinkSync(join(ob, "checkpoints", f));
+  writeFileSync(join(ob, "checkpoints", "200.kicad_pcb"), at200);
+  // Its start-up snapshot at the newest seq (the last checkpoint may have stood in for one)
+  new FileCheckpointStore(ob, { ext: ".kicad_pcb", baseFile: "base.kicad_pcb" }).writeLatest(n2, snapshot);
+  const crashDir = join(out, "vme-old-crash");
+  cpSync(oldDir, crashDir, { recursive: true });
+  noSnapshot(crashDir);
+  const crashBefore = reopen(crashDir, 0); // as B1b: a checkpoint every 200 groups, nothing by cost
+  const crashNew = join(out, "vme-crash");
+  cpSync(dataDir, crashNew, { recursive: true });
+  noSnapshot(crashNew);
+  const crashAfter = reopen(crashNew);
+  const snapAfter = reopen(dataDir);
+  check("B1c: opens at its seq (snapshot, and without one)", crashBefore.seq === n2 && crashAfter.seq === n2 && snapAfter.seq === n2, { crashBefore, crashAfter, snapAfter });
+  t.open = { afterRestartMs: openMs, snapshotMs: snapAfter.ms, noSnapshotB1bMs: crashBefore.ms, noSnapshotMs: crashAfter.ms };
+  log(`B1c: open ${snapAfter.ms} ms from the snapshot; without one ${crashAfter.ms} ms (B1b's checkpoints: ${crashBefore.ms} ms)`);
+
+  // The upgrade: the old data dir opens, its costs unknown; a rebuild measures them and keeps
+  // checkpoints by cost in the range it replays; the plain checkpoints still load
+  const st4 = new BoardStore({ ...storeOpts, dataDir: oldDir, trash: new Trash(oldDir) });
+  const s4 = st4.session(id)!;
+  check("B1c upgrade: journal.cost made, nothing measured", costsOf(ob).length === n2 && costsOf(ob).every((c) => Number.isNaN(c)), { length: costsOf(ob).length });
+  const fresh = sha(s4.save(n2).data);
+  const [r1, firstMs] = timed(() => s4.save(q));
+  const [r2, againMs] = timed(() => s4.save(q));
+  const plainCps = readdirSync(join(ob, "checkpoints")).filter((f) => f.endsWith(".kicad_pcb"));
+  check("B1c upgrade: a rebuild keeps checkpoints by cost in the range it replays", checkpointsOf(ob).some((c) => c > 200 && c < q && c % 200 !== 0), checkpointsOf(ob));
+  check("B1c upgrade: the rebuild equals the new data dir's", sha(r1.data) === sha(r2.data) && sha(r1.data) === shaQ && fresh === shaN);
+  check("B1c upgrade: costs measured for the groups it replayed", costsOf(ob).slice(200, q).every((c) => c > 0));
+  checkRule("B1c upgrade", ob, q, false);
+  t.upgrade = { rebuildSeq: q, firstMs, againMs, plainCheckpoints: plainCps.length, checkpoints: checkpointsOf(ob) };
+  log(`B1c upgrade: rebuild of seq ${q} ${firstMs} ms the first time (keeping checkpoints), then ${againMs} ms`);
+  st4.unload(id, what);
 }
 
 writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 2));
