@@ -26,7 +26,8 @@ Environment (all optional; the image sets the paths):
 | `DATA_DIR` | `/data` | Board store |
 | `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
 | `SNAPSHOT_INTERVAL_S` | `60` | ...or this long after its last snapshot, if it changed |
-| `CHECKPOINT_EVERY` | `200` | Keep a permanent save of each board and schematic every this many edits: the history panel rebuilds an old version from the nearest one at or below it (about 0.6 MB each for a 600 KB board). A whole number, at least 1; anything else stops the server at startup |
+| `CHECKPOINT_EVERY` | `200` | Keep a permanent save of each board and schematic at most this many edits after the last one: the history panel rebuilds an old version from the nearest one at or below it. A whole number, at least 1; anything else stops the server at startup |
+| `CHECKPOINT_REPLAY_MS` | `1000` | ...and as soon as the edits since the last one take this many milliseconds to replay (each edit's apply time is measured and kept in `journal.cost`), so rebuilding an old version of a big board replays at most about this long after loading a save. Saves are gzipped: about 0.15 MB each for a 600 KB board (one every 200 edits), [about 23 MB each for 70 MB vme-wren](build/b1b-results.md#b1c-cost-based-checkpoints) (one every ~50 edits there: about 0.47 MB of disk per edit, against 0.35 MB for the plain saves every 200 edits before). `0` keeps them by count only; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
@@ -327,8 +328,11 @@ memory), `checkpoints/<seq>.kicad_pcb` (`.json` for a schematic: a permanent sav
 `CHECKPOINT_EVERY` edits) and `names.json` (named versions). The journal's format is unchanged:
 a data dir from before B1 opens as it is, `journal.idx` is built from the journal on first open
 (rebuilt whenever it is missing or behind), and checkpoints are kept the first time a rebuild of an
-old version passes their seq. `journal.idx` and `checkpoints/` can be deleted while the server is stopped (or
-left out of a backup): they are rebuilt from the journal. A board also gets `project-files/<seq>.kicad_pro`
+old version passes their seq. Cost-based checkpoints (B1c) add `journal.cost` (each edit's apply time,
+4 bytes, measured when it is accepted, or for older edits the first time a rebuild replays them) and
+write checkpoints gzipped, `checkpoints/<seq>.kicad_pcb.gz` (`.json.gz`); checkpoints written before stay
+as they are and still load. `journal.idx`, `journal.cost` and `checkpoints/` can be deleted while the server is stopped (or
+left out of a backup): they are rebuilt from the journal (the costs as edits are replayed). A board also gets `project-files/<seq>.kicad_pro`
 (B3a): its project file after each edit that changed it (a board's save holds no design rules), so an
 old version is rebuilt with the rules it had; keep it in backups.
 

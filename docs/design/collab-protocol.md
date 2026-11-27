@@ -353,19 +353,27 @@ class names and changed properties, e.g. "Moved 3 footprints, routed 2 tracks, a
 get one from their journaled ops). The ops broadcast carries `author`, `at` and `summary`, so open
 History panels add versions as they happen.
 
-- **Storage seam** (`server/src/journal.ts`): `JournalStore` (append, get, range), `CheckpointStore`
+- **Storage seam** (`server/src/journal.ts`): `JournalStore` (append, get, range; each group's cost, B1c), `CheckpointStore`
   (permanent saves by seq, seq 0 the base, plus the start-up snapshot) and `VersionNameStore`. The
   backend today is files in the document's directory (`journal.jsonl` unchanged, `journal.idx` with
-  each line's offset, `checkpoints/<seq>.<ext>`, `names.json`; layout in `docs/deploy.md`); the methods
+  each line's offset, `journal.cost`, `checkpoints/<seq>.<ext>.gz`, `names.json`; layout in `docs/deploy.md`); the methods
   are one indexed statement each on the planned Durable Object's SQLite tables (`journal`,
   `checkpoints`, `names`; `plans/accounts-hosting-parts.md`). Nothing holds a document's history in
   memory: the session keeps the newest 2048 groups (who changed which items, their gids) for the
   concurrency rule, resent groups and resumes, and reads older ones from the journal when a client's
   `baseSeq` or resume point is older.
-- **Checkpoints**: a permanent canonical save every `CHECKPOINT_EVERY` (200) groups, at multiples of it.
-  Any seq is rebuilt from the nearest checkpoint (or the start-up snapshot) at or below it, so a
-  rebuild replays fewer than 200 groups. Documents from before B1 get their checkpoints the first
-  time a rebuild passes there. A rebuild equals replay from the base byte for byte (tested).
+- **Checkpoints**: a permanent canonical save (gzipped) at most `CHECKPOINT_EVERY` (200) groups after the
+  last one, and sooner, as soon as the groups since the last one cost `CHECKPOINT_REPLAY_MS` (1000) to
+  replay (B1c). A group's cost is the time its ops took to apply, measured when it is accepted, or for a
+  group from before B1c the first time a rebuild replays it, and kept with the journal
+  (`JournalStore.cost`/`setCost`/`costOf`: an `apply_ms` column in the hosted design). Any seq is rebuilt
+  from the nearest checkpoint (or the start-up snapshot) at or below it, so a rebuild replays fewer than
+  200 groups and about a second at most. The rule runs live (after each group; the save is then also the
+  start-up point, so no snapshot follows it) and in every replay, so documents from before B1 or B1c get
+  their checkpoints the first time a rebuild passes there. A rebuild equals replay from the base byte for
+  byte (tested). The same costs, with the measured time to load and save the document, choose how a
+  plan gets a version or a copy of now: walking a rebuilt version forward, a rebuild from the nearest
+  save, or a save loaded, whichever is cheapest.
 - **Named versions**: any user can name, rename or unname any seq (`PUT`/`DELETE
   .../history/names/<seq>`); everyone with the document open gets the new list (`names`).
 - **Preview** is the client's alone: it loads the canonical save at that seq

@@ -29,7 +29,7 @@ import type { CapturedOp, ClientMessage, Peer } from "../../app/src/collab/proto
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import type { JobRunner } from "../src/jobs.ts";
 import { BoardStore } from "../src/store.ts";
-import type { DocSession } from "../src/session.ts";
+import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
 import { Trash } from "../src/trash.ts";
 
 const { values: opt } = parseArgs({
@@ -236,7 +236,7 @@ const what = { kind: "board" as const, id, name: meta.name, title: null };
 }
 
 // ---- 2b. After: this code opens the same data (the upgrade: the journal indexed), rebuilds the
-// same versions (the first rebuild past each multiple of K keeps a checkpoint), then again
+// same versions (the first rebuild past a checkpoint's place keeps it: at most K apart, B1c), then again
 const storeOpts = { core, jobs, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: K, log: quiet };
 const before = results.before as { rebuild: Record<number, { sha: string }>; nowSha: string };
 {
@@ -284,7 +284,10 @@ const before = results.before as { rebuild: Record<number, { sha: string }>; now
   const s = store.session(id)!;
   const want = new Set<number>();
   for (let q = 0; q <= N; q += 53) want.add(q);
-  for (let q = K; q <= N; q += K) for (const d of [-1, 0, 1]) if (q + d >= 0 && q + d <= N) want.add(q + d);
+  for (const f of readdirSync(join(boardDir(afterDir), "checkpoints"))) {
+    const q = Number(f.replace(/\..*$/, ""));
+    for (const d of [-1, 0, 1]) if (q + d >= 0 && q + d <= N) want.add(q + d);
+  }
   want.add(N);
   const h = core.loadBoardNamed(readFileSync(join(boardDir(afterDir), "base.kicad_pcb")), pro, meta.name);
   let compared = 0;
@@ -313,10 +316,16 @@ const M = 2 * K + 37;
   const store = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
   const s = store.session(id)!;
   generate(s, pro, M);
-  const cps = readdirSync(join(boardDir(afterDir), "checkpoints")).map((f) => Number(f.replace(/\..*$/, ""))).sort((a, b) => a - b);
-  const expected: number[] = [];
-  for (let q = K; q <= N + M; q += K) expected.push(q);
-  check("a checkpoint at every multiple of K (backfilled and live)", JSON.stringify(cps) === JSON.stringify(expected), { cps, expected });
+  const cps = [0, ...readdirSync(join(boardDir(afterDir), "checkpoints")).map((f) => Number(f.replace(/\..*$/, "")))].sort((a, b) => a - b);
+  // B1c: at most K apart, and closer only where the groups between cost CHECKPOINT_REPLAY_MS to replay
+  const raw = readFileSync(join(boardDir(afterDir), "journal.cost"));
+  const costs = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  const costOf = (a: number, b: number) => costs.slice(a, b).reduce((n, c) => n + (Number.isNaN(c) ? 0 : c), 0);
+  const gaps = cps.slice(1).map((b, i) => ({ a: cps[i], b, ms: +costOf(cps[i], b).toFixed(1) }));
+  const bad = gaps.filter((g) => g.b - g.a > K || (g.b - g.a < K && g.ms < CHECKPOINT_REPLAY_MS));
+  check("checkpoints at most K apart, closer only by cost (backfilled and live)", !bad.length && cps[cps.length - 1] > N + M - K, { bad, last: cps[cps.length - 1] });
+  check("journal.cost: one cost per group", costs.length === N + M, { costs: costs.length });
+  results.checkpointGaps = { count: cps.length - 1, byCost: gaps.filter((g) => g.b - g.a < K).length };
   const seen: number[] = [];
   let before: number | undefined;
   let pages = 0;

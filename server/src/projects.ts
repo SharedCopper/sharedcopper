@@ -20,8 +20,10 @@
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
 //                        increment 6) as KiCad saved it when the document was made (seq 0)
-//       journal.jsonl    one line per accepted op group (journal.idx: its line offsets)
-//       checkpoints/<seq>.json   permanent saves every CHECKPOINT_EVERY groups (B1 history)
+//       journal.jsonl    one line per accepted op group (journal.idx: its line offsets, journal.cost:
+//                        each group's cost, B1c)
+//       checkpoints/<seq>.json.gz   permanent saves (B1 history; plain .json before B1c), placed as a
+//                        board's are (store.ts)
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
 //       names.json       named versions (B1)
 //
@@ -209,6 +211,7 @@ export class ProjectStore {
   private readonly snapshotEvery: number;
   private readonly snapshotIntervalMs: number;
   private readonly checkpointEvery: number;
+  private readonly checkpointReplayMs: number | undefined;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
@@ -218,8 +221,10 @@ export class ProjectStore {
     jobs: JobRunner;
     snapshotEvery: number;
     snapshotIntervalMs: number;
-    /** A permanent checkpoint every this many groups (history rebuilds start from them). */
+    /** A permanent checkpoint at most this many groups apart (history rebuilds start from them)... */
     checkpointEvery: number;
+    /** ...and once the groups since the last one cost this long to replay (ms; see store.ts). */
+    checkpointReplayMs?: number;
     /** Where deleted projects go (with their boards). */
     trash: Trash;
     log?: (msg: string) => void;
@@ -232,6 +237,7 @@ export class ProjectStore {
     this.snapshotEvery = opts.snapshotEvery;
     this.snapshotIntervalMs = opts.snapshotIntervalMs;
     this.checkpointEvery = opts.checkpointEvery;
+    this.checkpointReplayMs = opts.checkpointReplayMs;
     this.dir = join(opts.dataDir, "projects");
     mkdirSync(this.dir, { recursive: true });
     this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
@@ -429,6 +435,7 @@ export class ProjectStore {
       jobs: this.jobs,
       storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", log }),
       checkpointEvery: this.checkpointEvery,
+      checkpointReplayMs: this.checkpointReplayMs,
       log,
     });
     this.open.set(id, session);
