@@ -1,5 +1,18 @@
 {
   "steps": [
+    { "by": "a", "do": "piecesState" },
+    { "by": "a", "do": "projectSetup", "kiid": "net-settings", "changes": {
+      "/classes/HighSpeed": { "name": "HighSpeed", "priority": 0, "schematic_color": "rgb(0, 0, 194)", "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "tuning_profile": "", "wire_width": 10, "bus_width": 14, "line_style": 1, "clearance": 0.25, "track_width": 0.3 },
+      "/netclass_patterns": [ { "netclass": "HighSpeed", "pattern": "*CLK*" }, { "netclass": "HighSpeed", "pattern": "*VCC*" } ] } },
+    { "by": "b", "do": "projectSetup", "kiid": "net-settings", "changes": { "/classes/Default/wire_width": 8, "/classes/Default/schematic_color": "rgb(132, 0, 0)" } },
+    { "by": "b", "do": "projectSetup", "kiid": "net-settings", "changes": { "/classes/highspeed": { "name": "highspeed", "priority": 1, "schematic_color": "rgba(0, 0, 0, 0.000)", "pcb_color": "rgba(0, 0, 0, 0.000)", "tuning_profile": "" } }, "expectFail": true },
+    { "by": "a", "do": "projectSetup", "kiid": "net-settings", "changes": { "/classes/Default": null }, "expectFail": true },
+    { "by": "a", "do": "projectSetup", "kiid": "text-variables", "changes": { "/text_variables/REVISION": "B", "/text_variables/PROJECT_NOTE": "SharedCopper test" } },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "piecesState" },
+    { "by": "b", "do": "projectSetup", "kiid": "net-settings", "changes": { "/classes/Default/wire_width": 9 } },
+    { "by": "a", "do": "piecesState" },
     { "do": "sch", "script": { "steps": [
       { "by": "a", "do": "setupState" },
       { "by": "a", "do": "setup", "kiid": "sch-formatting", "changes": { "/drawing/default_text_size": 60, "/drawing/label_size_ratio": 0.3, "/drawing/junction_size_choice": 4, "/connection_grid_size": 100, "/drawing/show_dnp_markers": false } },
@@ -26,7 +39,33 @@
       { "by": "b", "do": "undo" },
       { "by": "b", "do": "setupState" },
       { "by": "b", "do": "redo" },
-      { "by": "b", "do": "setupState" }
-    ] } }
+      { "by": "b", "do": "setupState" },
+
+      { "by": "a", "do": "setup", "kiid": "bus-aliases", "changes": { "/schematic/bus_aliases": { "DATA": ["D0", "D1", "D2", "D3"], "CTRL": ["RD", "WR", "CS"] } } },
+      { "by": "b", "do": "setup", "kiid": "bus-aliases", "changes": { "/schematic/bus_aliases/ADDR": ["A0", "A1"] } },
+      { "by": "b", "do": "setup", "kiid": "bus-aliases", "changes": { "/schematic/bus_aliases/BAD": ["", "X"] }, "expectFail": true },
+      { "by": "a", "do": "setup", "kiid": "bus-aliases", "changes": { "/schematic/bus_aliases/CTRL": null } },
+      { "by": "a", "do": "undo" },
+      { "by": "a", "do": "setupState" },
+      { "by": "b", "do": "setupConcurrent",
+        "a": { "kiid": "text-variables", "changes": { "/text_variables/REVISION": "C" } },
+        "b": { "kiid": "text-variables", "changes": { "/text_variables/CHECKED_BY": "B. Reviewer" } } },
+      { "by": "a", "do": "setup", "kiid": "text-variables", "changes": { "/text_variables/": "empty" }, "expectFail": true },
+      { "by": "b", "do": "embedFile", "name": "notes.txt", "text": "SharedCopper embedded file\nsecond line\n" },
+      { "by": "a", "do": "embedFile", "name": "rev-b.txt", "text": "Revision B notes\n" },
+      { "by": "a", "do": "setup", "kiid": "embedded-files", "changes": { "/embedded_fonts": true } },
+      { "by": "b", "do": "setup", "kiid": "embedded-files", "changes": { "/files/rev-b.txt": null } },
+      { "by": "b", "do": "undo" },
+      { "by": "a", "do": "setupState" },
+      { "by": "a", "do": "netChain", "name": "CHAIN_A", "potential": 0, "ifAny": true },
+      { "by": "b", "do": "setup", "kiid": "net-chains", "ifChain": "CHAIN_A", "changes": { "/chains/CHAIN_A/color": "rgb(200, 30, 30)", "/chains/CHAIN_A/net_class": "Default" } },
+      { "by": "a", "do": "setup", "kiid": "net-chains", "ifChain": "CHAIN_A", "changes": { "/chains/CHAIN A": { "from": ["R1", "1"], "to": ["R1", "2"] } }, "expectFail": true },
+      { "by": "a", "do": "setup", "kiid": "net-chains", "renameChain": ["CHAIN_A", "CHAIN_B"] },
+      { "by": "b", "do": "netChain", "name": "CHAIN_C", "potential": 1, "ifAny": true },
+      { "by": "a", "do": "setupState" },
+      { "by": "b", "do": "setup", "kiid": "net-chains", "ifChain": "CHAIN_C", "changes": { "/chains/CHAIN_C": null } },
+      { "by": "a", "do": "setupState" }
+    ] } },
+    { "by": "a", "do": "bomXml" }
   ]
 }

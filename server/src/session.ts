@@ -51,7 +51,7 @@ import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, HISTORY_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner, SchExportResult } from "./jobs.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
-import { BoardModel, PROJECT_FILE_KIID, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
+import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -254,9 +254,10 @@ export class DocSession {
     return this.proNow;
   }
 
-  /** Does a group of these ops set a board's project file? */
+  /** Does a group of these ops set a board's project file (the whole file, or a piece the schematic's Setup
+   *  shares: core-harness/src/project_pieces.h)? */
   private changesProject(ops: { kiid: string }[]) {
-    return this.model.kind === "board" && ops.some((o) => o.kiid === PROJECT_FILE_KIID);
+    return this.model.kind === "board" && ops.some((o) => o.kiid === PROJECT_FILE_KIID || PROJECT_PIECE_KIIDS.has(o.kiid));
   }
 
   /** A board's project file at @a seq: the newest one recorded at or below it, else the upload's. */

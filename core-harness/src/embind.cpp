@@ -81,7 +81,10 @@
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
  *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
- * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops
+ * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
+ *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
+ *   schNetChainCreate(sch, json) -> ops; the board's share of the project file (project_pieces.h, collab.h):
+ *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -718,6 +721,12 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
     emscripten::function( "schSetup", &KICADWEB::SchSetup );
     emscripten::function( "schSetupSet", &KICADWEB::SchSetupSet );
+    emscripten::function( "schEmbeddedFileAdd", &KICADWEB::SchEmbeddedFileAdd );
+    emscripten::function( "schEmbeddedFileData", &KICADWEB::SchEmbeddedFileData );
+    emscripten::function( "schNetChainPotentials", &KICADWEB::SchNetChainPotentials );
+    emscripten::function( "schNetChainCreate", &KICADWEB::SchNetChainCreate );
+    emscripten::function( "boardProjectPieces", &KICADWEB::BoardProjectPieces );
+    emscripten::function( "boardProjectPieceSet", &KICADWEB::BoardProjectPieceSet );
     emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
     emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
     emscripten::function( "schDrawState", &KICADWEB::SchDrawState );

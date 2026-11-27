@@ -2,39 +2,50 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * KiCadWeb: Schematic Setup's pages as project-settings ops (see sch_setup.h). The parameters are
- * KiCad's own PARAM objects of SCHEMATIC_SETTINGS, ERC_SETTINGS and PROJECT_FILE; the checks are the
- * panels' (PANEL_SETUP_FORMATTING's connection grid binder, PANEL_TEMPLATE_FIELDNAMES'
- * TransferDataFromWindow(), the parameters' own ranges). Derived from KiCad sources (Copyright The
- * KiCad Developers, GPL-3.0-or-later). Compiled against eeschema's headers only (as schematic.cpp).
+ * KiCad's own PARAM objects of SCHEMATIC_SETTINGS, ERC_SETTINGS, PROJECT_FILE and NET_SETTINGS; the
+ * schematic data (net chains, embedded files) is read and set through SCHEMATIC's own calls; the checks
+ * are the panels' (PANEL_SETUP_FORMATTING's connection grid binder, PANEL_TEMPLATE_FIELDNAMES'
+ * TransferDataFromWindow(), PANEL_SETUP_BUSES', PANEL_SETUP_NET_CHAINS' Validate(), the parameters' own
+ * ranges). Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later). Compiled
+ * against eeschema's headers only (as schematic.cpp).
  */
 
 #include "sch_setup.h"
+#include "project_pieces.h"
 #include "sch_collab.h"
 #include "sch_project_items.h"
 #include "sch_symbol_edits.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
+#include <connection_graph.h>
+#include <connectivity/conn_netchain_manager.h>
+#include <embedded_files.h>
 #include <erc/erc.h>
 #include <erc/erc_item.h>
 #include <erc/erc_settings.h>
 #include <pin_type.h>
 #include <project.h>
 #include <project/project_file.h>
+#include <sch_netchain.h>
 #include <sch_sheet_path.h>
 #include <schematic.h>
 #include <schematic_settings.h>
+#include <schematic_text_var_adapter.h>
 #include <settings/json_settings.h>
 #include <settings/parameters.h>
 #include <template_fieldnames.h>
 
 #include <nlohmann/json.hpp>
+#include <wx/ffile.h>
+#include <wx/filename.h>
 
 #include <algorithm>
 #include <cmath>
 #include <set>
 
 using json = nlohmann::json;
+using KICADWEB::SettingsPointer;
 
 namespace
 {
@@ -43,7 +54,9 @@ enum class OWNER
 {
     SCHEMATIC_SETTINGS, ///< nested at "schematic" in the project file
     ERC_SETTINGS,       ///< nested at "erc"
-    PROJECT_FILE        ///< the project file's own parameters
+    PROJECT_FILE,       ///< the project file's own parameters
+    SHARED,             ///< a piece the board has too (project_pieces.h)
+    SCHEMATIC_DATA      ///< kept in the root sheet file (net chains, embedded files)
 };
 
 struct PIECE
@@ -82,6 +95,14 @@ const std::vector<PIECE>& pieces()
             "compare_symbols.dnp_flags", "compare_symbols.exclude_from_bom_flags",
             "compare_symbols.exclude_from_position_file_flags" } },
         { KICADWEB::PIN_MAP_KIID, "ERC_PIN_MAP", OWNER::ERC_SETTINGS, { "pin_map" } },
+        // The Project and Schematic Data pages (M10 d2)
+        { KICADWEB::NET_SETTINGS_KIID, "NET_SETTINGS", OWNER::SHARED,
+          KICADWEB::ProjectPiecePaths( KICADWEB::NET_SETTINGS_KIID ) },
+        { KICADWEB::BUS_ALIASES_KIID, "BUS_ALIASES", OWNER::PROJECT_FILE, { "schematic.bus_aliases" } },
+        { KICADWEB::NET_CHAINS_KIID, "NET_CHAINS", OWNER::SCHEMATIC_DATA, { "chains" } },
+        { KICADWEB::TEXT_VARIABLES_KIID, "TEXT_VARIABLES", OWNER::SHARED,
+          KICADWEB::ProjectPiecePaths( KICADWEB::TEXT_VARIABLES_KIID ) },
+        { KICADWEB::EMBEDDED_FILES_KIID, "EMBEDDED_FILES", OWNER::SCHEMATIC_DATA, { "embedded_fonts", "files" } },
     };
     return all;
 }
@@ -99,22 +120,15 @@ const PIECE* pieceOf( const std::string& aKiid )
 }
 
 
-/// JSON_SETTINGS keeps its parameters protected; a pointer to member through a derived class reads them
-struct PARAMS_OF : JSON_SETTINGS
+std::string utf8( const wxString& aText )
 {
-    static std::vector<PARAM_BASE*>& Of( JSON_SETTINGS& aSettings ) { return aSettings.*( &PARAMS_OF::m_params ); }
-};
+    return std::string( aText.utf8_str() );
+}
 
 
-PARAM_BASE* paramOf( JSON_SETTINGS& aSettings, const std::string& aPath )
+wxString wx( const std::string& aText )
 {
-    for( PARAM_BASE* param : PARAMS_OF::Of( aSettings ) )
-    {
-        if( param->GetJsonPath() == aPath )
-            return param;
-    }
-
-    return nullptr;
+    return wxString::FromUTF8( aText );
 }
 
 
@@ -161,66 +175,327 @@ JSON_SETTINGS* defaultsOf( OWNER aOwner )
 }
 
 
-json::json_pointer pointerOf( const std::string& aPath )
+// ---- Net Chains: the committed chains as the root sheet file keeps them (SCH_IO_KICAD_SEXPR::Format)
+
+json netChainsJson( SCHEMATIC& aSch )
 {
-    std::string p = "/";
+    SCH_CONNECTIVITY::NETCHAIN_MANAGER& manager = aSch.NetChains();
+    json                                chains = json::object();
 
-    for( char c : aPath )
-        p += c == '.' ? '/' : c;
+    // (as the save: the terminals' references follow annotation)
+    manager.RefreshTerminalReferences();
 
-    return json::json_pointer( p );
-}
-
-
-/// The piece's parameters as KiCad stores them (each parameter's Store(), then its JSON).
-json pieceJson( JSON_SETTINGS& aOwner, const PIECE& aPiece )
-{
-    json out = json::object();
-
-    for( const std::string& path : aPiece.paths )
+    for( const std::unique_ptr<SCH_NETCHAIN>& chain : manager.GetCommittedNetChains() )
     {
-        PARAM_BASE* param = paramOf( aOwner, path );
-
-        if( !param )
+        // A chain without both terminals is not saved
+        if( !chain || chain->GetTerminalRefDes( 0 ).IsEmpty() || chain->GetTerminalRefDes( 1 ).IsEmpty() )
             continue;
 
-        param->Store( &aOwner );
+        json j = { { "from", { utf8( chain->GetTerminalRefDes( 0 ) ), utf8( chain->GetTerminalPinNum( 0 ) ) } },
+                   { "to", { utf8( chain->GetTerminalRefDes( 1 ) ), utf8( chain->GetTerminalPinNum( 1 ) ) } } };
 
-        if( std::optional<json> v = aOwner.GetJson( path ) )
-            out[pointerOf( path )] = *v;
+        if( !chain->GetNetClass().IsEmpty() )
+            j["net_class"] = utf8( chain->GetNetClass() );
+
+        if( chain->GetColor() != KIGFX::COLOR4D::UNSPECIFIED )
+            j["color"] = utf8( chain->GetColor().ToCSSString() );
+
+        json nets = json::array();
+
+        for( const wxString& n : chain->GetNets() )
+        {
+            if( SCH_NETCHAIN::IsPersistableNet( n ) )
+                nets.push_back( utf8( n ) );
+        }
+
+        if( !nets.empty() )
+            j["nets"] = nets;
+
+        chains[utf8( chain->GetName() )] = j;
     }
 
-    return out;
+    return json{ { "chains", chains } };
 }
 
 
-json defaultJson( const PIECE& aPiece )
+/// Make the committed chains @a aState's, as a load of a file with them does: the chains that are gone
+/// (or whose terminals or nets differ) deleted, every chain's terminals, nets, class and colour put
+/// where the file's parser puts them, the new ones made by the connectivity rebuild that restores them.
+std::set<std::string> setNetChains( SCHEMATIC& aSch, const json& aState )
 {
-    if( aPiece.owner == OWNER::PROJECT_FILE )
+    if( !aState.contains( "chains" ) )
+        return {};
+
+    json now = netChainsJson( aSch )["chains"];
+    json want = aState["chains"].is_object() ? aState["chains"] : json::object();
+
+    if( now == want )
+        return {};
+
+    SCH_CONNECTIVITY::NETCHAIN_MANAGER& manager = aSch.NetChains();
+    bool                                rebuild = false;
+
+    auto structural = []( const json& a, const json& b )
+    {
+        return a.value( "from", json() ) != b.value( "from", json() ) || a.value( "to", json() ) != b.value( "to", json() )
+               || a.value( "nets", json::array() ) != b.value( "nets", json::array() );
+    };
+
+    std::vector<wxString> names;
+
+    for( const std::unique_ptr<SCH_NETCHAIN>& chain : manager.GetCommittedNetChains() )
+    {
+        if( chain )
+            names.push_back( chain->GetName() );
+    }
+
+    for( const wxString& name : names )
+    {
+        std::string key = utf8( name );
+
+        // (a committed chain the file would not keep is not in the state: left alone)
+        if( !now.contains( key ) )
+            continue;
+
+        if( !want.contains( key ) || structural( now[key], want[key] ) )
+        {
+            manager.DeleteCommittedNetChain( name );
+            rebuild = true;
+        }
+    }
+
+    std::map<wxString, SCH_CONNECTIVITY::NETCHAIN_MANAGER::CHAIN_TERMINAL_REFS> terms = manager.GetNetChainTerminalRefOverrides();
+    std::map<wxString, wxString>        classes = manager.GetNetChainNetClassOverrides();
+    std::map<wxString, KIGFX::COLOR4D>  colors = manager.GetNetChainColorOverrides();
+    std::map<wxString, std::set<wxString>> members = manager.GetNetChainMemberNetOverrides();
+
+    for( const auto& [key, c] : want.items() )
+    {
+        wxString   name = wx( key );
+        const json from = c.value( "from", json::array() ), to = c.value( "to", json::array() );
+
+        if( from.size() == 2 && to.size() == 2 )
+        {
+            terms[name] = { { wx( from[0].get<std::string>() ), wx( from[1].get<std::string>() ) },
+                            { wx( to[0].get<std::string>() ), wx( to[1].get<std::string>() ) } };
+        }
+
+        if( c.contains( "net_class" ) )
+            classes[name] = wx( c["net_class"].get<std::string>() );
+        else
+            classes.erase( name );
+
+        if( c.contains( "color" ) )
+            colors[name] = KIGFX::COLOR4D( wx( c["color"].get<std::string>() ) );
+        else
+            colors.erase( name );
+
+        std::set<wxString> nets;
+
+        for( const json& n : c.value( "nets", json::array() ) )
+            nets.insert( wx( n.get<std::string>() ) );
+
+        if( nets.empty() )
+            members.erase( name );
+        else
+            members[name] = nets;
+
+        if( SCH_NETCHAIN* chain = manager.GetNetChainByName( name ) )
+        {
+            chain->SetNetClass( classes.count( name ) ? classes[name] : wxString() );
+            chain->SetColor( colors.count( name ) ? colors[name] : KIGFX::COLOR4D::UNSPECIFIED );
+        }
+        else
+        {
+            rebuild = true;
+        }
+    }
+
+    manager.SetNetChainTerminalRefOverrides( terms );
+    manager.SetNetChainNetClassOverrides( classes );
+    manager.SetNetChainColorOverrides( colors );
+    manager.SetNetChainMemberNetOverrides( members );
+
+    if( rebuild )
+    {
+        // SCH_EDIT_FRAME::RefreshProjectSettings(): a rebuild without the clean-up (which could edit wires)
+        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, KICADWEB::SchToolManager( KICADWEB::SchHandleOf( &aSch ) ),
+                                     nullptr, nullptr, nullptr, nullptr, true );
+    }
+    else if( CONNECTION_GRAPH* graph = aSch.ConnectionGraph() )
+    {
+        graph->ApplyNetChainNetclasses();
+    }
+
+    return { "chains" };
+}
+
+
+// ---- Embedded Files: the schematic's files as the root sheet file keeps them (WriteEmbeddedFiles)
+
+const char* fileTypeName( EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE aType )
+{
+    using FT = EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE;
+
+    switch( aType )
+    {
+    case FT::DATASHEET: return "datasheet";
+    case FT::FONT: return "font";
+    case FT::MODEL: return "model";
+    case FT::WORKSHEET: return "worksheet";
+    default: return "other";
+    }
+}
+
+
+EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE fileTypeOf( const std::string& aName )
+{
+    using FT = EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE;
+
+    return aName == "datasheet" ? FT::DATASHEET
+           : aName == "font"    ? FT::FONT
+           : aName == "model"   ? FT::MODEL
+           : aName == "worksheet" ? FT::WORKSHEET
+                                  : FT::OTHER;
+}
+
+
+json embeddedJson( SCHEMATIC& aSch )
+{
+    json files = json::object();
+
+    for( const auto& [name, file] : aSch.EmbeddedFileMap() )
+    {
+        // (the save skips a file without data)
+        if( !file || file->compressedEncodedData.empty() )
+            continue;
+
+        files[utf8( name )] = { { "type", fileTypeName( file->type ) },
+                                { "checksum", file->data_hash },
+                                { "data", file->compressedEncodedData } };
+    }
+
+    return json{ { "embedded_fonts", aSch.GetAreFontsEmbedded() }, { "files", files } };
+}
+
+
+/// The page's view: the data left out (the size instead), as the panel lists the files
+json embeddedView( SCHEMATIC& aSch, json aState )
+{
+    for( auto& [name, file] : aState["files"].items() )
+    {
+        EMBEDDED_FILES::EMBEDDED_FILE* f = aSch.GetEmbeddedFile( wx( name ) );
+        file.erase( "data" );
+        file["size"] = f ? (double) f->decompressedData.size() : 0.0;
+    }
+
+    return aState;
+}
+
+
+std::set<std::string> setEmbedded( SCHEMATIC& aSch, const json& aState )
+{
+    std::set<std::string> changed;
+
+    if( aState.contains( "embedded_fonts" ) && aState["embedded_fonts"].is_boolean()
+        && aState["embedded_fonts"].get<bool>() != aSch.GetAreFontsEmbedded() )
+    {
+        aSch.SetAreFontsEmbedded( aState["embedded_fonts"].get<bool>() );
+        changed.insert( "embedded_fonts" );
+    }
+
+    if( !aState.contains( "files" ) || !aState["files"].is_object() )
+        return changed;
+
+    json now = embeddedJson( aSch )["files"];
+    const json& want = aState["files"];
+
+    for( const auto& [name, file] : now.items() )
+    {
+        if( !want.contains( name ) )
+        {
+            aSch.RemoveFile( wx( name ) );
+            changed.insert( "files" );
+        }
+    }
+
+    for( const auto& [name, file] : want.items() )
+    {
+        if( now.contains( name ) && now[name] == file )
+            continue;
+
+        // As the file's parser reads one (SCH_IO_KICAD_SEXPR_PARSER: name, type, data, checksum)
+        auto f = std::make_shared<EMBEDDED_FILES::EMBEDDED_FILE>();
+        f->name = wx( name );
+        f->type = fileTypeOf( file.value( "type", "other" ) );
+        f->compressedEncodedData = file.value( "data", "" );
+        f->data_hash = file.value( "checksum", "" );
+
+        if( EMBEDDED_FILES::DecompressAndDecode( *f ) != EMBEDDED_FILES::RETURN_CODE::OK )
+            continue;
+
+        aSch.RemoveFile( f->name );
+        aSch.AddFile( f );
+        changed.insert( "files" );
+    }
+
+    return changed;
+}
+
+
+json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
+{
+    switch( aPiece.owner )
+    {
+    case OWNER::SHARED: return KICADWEB::ProjectPieceJson( aSch.Project(), aPiece.kiid );
+    case OWNER::SCHEMATIC_DATA:
+        return std::string( aPiece.kiid ) == KICADWEB::NET_CHAINS_KIID ? netChainsJson( aSch ) : embeddedJson( aSch );
+    default: return KICADWEB::SettingsParamsJson( ownerOf( aSch, aPiece.owner ), aPiece.paths );
+    }
+}
+
+
+/// What the page shows of a state (Setup's pages, a Set's reply)
+json pageView( SCHEMATIC& aSch, const PIECE& aPiece, const json& aState )
+{
+    return std::string( aPiece.kiid ) == KICADWEB::EMBEDDED_FILES_KIID ? embeddedView( aSch, aState ) : aState;
+}
+
+
+/// KiCad's defaults for the page's Reset to Defaults (none for the schematic's data)
+std::optional<json> defaultJson( const PIECE& aPiece )
+{
+    const std::string kiid = aPiece.kiid;
+
+    if( aPiece.owner == OWNER::SHARED )
+        return KICADWEB::ProjectPieceDefault( kiid );
+
+    if( aPiece.owner == OWNER::SCHEMATIC_DATA )
+        return std::nullopt;
+
+    if( kiid == KICADWEB::FIELD_TEMPLATES_KIID )
         return json{ { "schematic", { { "drawing", { { "field_names", json::array() } } } } } };
 
-    return pieceJson( *defaultsOf( aPiece.owner ), aPiece );
+    if( kiid == KICADWEB::BUS_ALIASES_KIID )
+        return json{ { "schematic", { { "bus_aliases", json::object() } } } };
+
+    return KICADWEB::SettingsParamsJson( *defaultsOf( aPiece.owner ), aPiece.paths );
 }
 
 
 /// Set the parameters @a aState has (as loading them from the file does); what changed.
 std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json& aState )
 {
-    JSON_SETTINGS&        owner = ownerOf( aSch, aPiece.owner );
-    json                  now = pieceJson( owner, aPiece );
     std::set<std::string> changed;
+    const std::string     kiid = aPiece.kiid;
 
-    for( const std::string& path : aPiece.paths )
+    switch( aPiece.owner )
     {
-        json::json_pointer ptr = pointerOf( path );
-        PARAM_BASE*        param = paramOf( owner, path );
-
-        if( !param || !aState.contains( ptr ) || ( now.contains( ptr ) && now[ptr] == aState[ptr] ) )
-            continue;
-
-        owner.Set( path, aState[ptr] );
-        param->Load( owner, false );
-        changed.insert( path );
+    case OWNER::SHARED: changed = KICADWEB::ProjectPieceSet( aSch.Project(), kiid, aState ); break;
+    case OWNER::SCHEMATIC_DATA:
+        changed = kiid == KICADWEB::NET_CHAINS_KIID ? setNetChains( aSch, aState ) : setEmbedded( aSch, aState );
+        break;
+    default: changed = KICADWEB::SettingsParamsSet( ownerOf( aSch, aPiece.owner ), aPiece.paths, aState );
     }
 
     if( changed.empty() )
@@ -250,6 +525,29 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
         }
 
         aSch.SetCurrentSheet( current );
+    }
+
+    if( kiid == KICADWEB::TEXT_VARIABLES_KIID )
+    {
+        // RefreshProjectSettings(): text that names a project variable is resolved again
+        if( SCHEMATIC_TEXT_VAR_ADAPTER* adapter = aSch.GetTextVarAdapter() )
+            adapter->Tracker().InvalidateProjectScoped();
+    }
+
+    if( kiid == KICADWEB::NET_SETTINGS_KIID )
+    {
+        // RefreshProjectSettings() without an alias change: the chain-derived class assignments again
+        if( CONNECTION_GRAPH* graph = aSch.ConnectionGraph() )
+            graph->ApplyNetChainNetclasses();
+    }
+
+    if( kiid == KICADWEB::BUS_ALIASES_KIID )
+    {
+        // ReloadProjectFileSettings() / RefreshProjectSettings( true ): the aliases from the project,
+        // then a connectivity rebuild without the clean-up
+        aSch.ReloadProjectBusAliases();
+        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, KICADWEB::SchToolManager( KICADWEB::SchHandleOf( &aSch ) ),
+                                     nullptr, nullptr, nullptr, nullptr, true );
     }
 
     return changed;
@@ -297,6 +595,9 @@ bool sameValue( const json& a, const json& b )
 std::string check( const PIECE& aPiece, const json& aState, std::string* aInvalid )
 {
     const std::string kiid = aPiece.kiid;
+
+    if( aPiece.owner == OWNER::SHARED )
+        return KICADWEB::ProjectPieceCheck( kiid, aState, aInvalid );
 
     if( kiid == KICADWEB::FORMATTING_KIID )
     {
@@ -349,7 +650,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
                 return "A field name template without a name.";
             }
 
-            wxString name = wxString::FromUTF8( f["name"].get<std::string>() );
+            wxString name = wx( f["name"].get<std::string>() );
 
             if( name.IsEmpty() )
                 continue;
@@ -359,14 +660,14 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
                 if( name.CmpNoCase( GetDefaultFieldName( fieldId, UNTRANSLATED ) ) == 0 )
                 {
                     *aInvalid = ptr.to_string() + "/" + std::to_string( i );
-                    return "Field name template '" + std::string( name.utf8_str() ) + "' already exists as a mandatory field.";
+                    return "Field name template '" + utf8( name ) + "' already exists as a mandatory field.";
                 }
             }
 
             if( !names.insert( name ).second )
             {
                 *aInvalid = ptr.to_string() + "/" + std::to_string( i );
-                return "Field name template '" + std::string( name.utf8_str() ) + "' already exists.";
+                return "Field name template '" + utf8( name ) + "' already exists.";
             }
         }
     }
@@ -411,6 +712,107 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
+    else if( kiid == KICADWEB::BUS_ALIASES_KIID )
+    {
+        // PANEL_SETUP_BUSES: names unique (they are keys here), members not empty
+        json::json_pointer ptr( "/schematic/bus_aliases" );
+
+        if( aState.contains( ptr ) && !aState[ptr].is_null() )
+        {
+            if( !aState[ptr].is_object() )
+            {
+                *aInvalid = ptr.to_string();
+                return "Bus aliases are a list of names and members.";
+            }
+
+            for( const auto& [name, members] : aState[ptr].items() )
+            {
+                wxString trimmed = wx( name );
+
+                if( trimmed.Trim( true ).Trim( false ).IsEmpty() )
+                {
+                    *aInvalid = ( ptr / name ).to_string();
+                    return "Alias name cannot be empty.";
+                }
+
+                if( !members.is_array() )
+                {
+                    *aInvalid = ( ptr / name ).to_string();
+                    return "An alias's members are a list.";
+                }
+
+                for( const json& m : members )
+                {
+                    wxString member = m.is_string() ? wx( m.get<std::string>() ) : wxString();
+
+                    if( member.Trim( true ).Trim( false ).IsEmpty() )
+                    {
+                        *aInvalid = ( ptr / name ).to_string();
+                        return "Member net/alias name cannot be empty.";
+                    }
+                }
+            }
+        }
+    }
+    else if( kiid == KICADWEB::NET_CHAINS_KIID )
+    {
+        // PANEL_SETUP_NET_CHAINS::Validate(): names valid (and unique: they are keys here)
+        json::json_pointer ptr( "/chains" );
+
+        if( !aState.contains( ptr ) || !aState[ptr].is_object() )
+        {
+            *aInvalid = ptr.to_string();
+            return "Net chains are a list.";
+        }
+
+        for( const auto& [name, chain] : aState[ptr].items() )
+        {
+            if( name.empty() )
+            {
+                *aInvalid = ( ptr / name ).to_string();
+                return "Net chain cannot have an empty name.";
+            }
+
+            if( !SCH_NETCHAIN::IsValidName( wx( name ) ) )
+            {
+                *aInvalid = ( ptr / name ).to_string();
+                return "Net chain name '" + name + "' contains invalid characters.";
+            }
+
+            auto terminal = []( const json& t ) { return t.is_array() && t.size() == 2 && t[0].is_string() && t[1].is_string(); };
+
+            if( !chain.is_object() || !terminal( chain.value( "from", json() ) ) || !terminal( chain.value( "to", json() ) ) )
+            {
+                *aInvalid = ( ptr / name ).to_string();
+                return "A net chain runs from a pin to a pin.";
+            }
+
+            for( const char* key : { "net_class", "color" } )
+            {
+                if( chain.contains( key ) && !chain[key].is_string() )
+                {
+                    *aInvalid = ( ptr / name / key ).to_string();
+                    return std::string( "A net chain's " ) + ( key[0] == 'n' ? "net class is a name." : "colour is a CSS colour." );
+                }
+            }
+        }
+    }
+    else if( kiid == KICADWEB::EMBEDDED_FILES_KIID )
+    {
+        json::json_pointer ptr( "/files" );
+
+        if( aState.contains( ptr ) && !aState[ptr].is_object() )
+        {
+            *aInvalid = ptr.to_string();
+            return "Embedded files are a list.";
+        }
+
+        if( aState.contains( "embedded_fonts" ) && !aState["embedded_fonts"].is_boolean() )
+        {
+            *aInvalid = "/embedded_fonts";
+            return "Embed fonts is on or off.";
+        }
+    }
 
     return "";
 }
@@ -442,6 +844,43 @@ void diffInto( const json& a, const json& b, const json::json_pointer& at, std::
     }
 }
 
+
+/// Set @a aWant (the page's whole new state) with the checks; the op appended to @a aOps. An error reply,
+/// or null when it is done.
+json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aBefore, const json& aWant,
+                 const std::vector<std::string>& aChanged, json& aOps )
+{
+    std::string invalid;
+    std::string problem = check( aPiece, aWant, &invalid );
+
+    if( !problem.empty() )
+        return errorReply( problem, invalid );
+
+    std::string beforeState = KICADWEB::SchBase64Encode( aBefore.dump() );
+    setPiece( aSch_, aPiece, aWant );
+
+    // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), and what
+    // KiCad's own set kept (a net chain whose terminals it cannot find)
+    json after = pieceJson( aSch_, aPiece );
+
+    for( const std::string& pointer : aChanged )
+    {
+        json::json_pointer ptr( pointer );
+        bool               kept = aWant.contains( ptr ) ? after.contains( ptr ) && sameValue( after[ptr], aWant[ptr] )
+                                                        : !after.contains( ptr );
+
+        if( !kept )
+        {
+            setPiece( aSch_, aPiece, aBefore );
+            return errorReply( pointer + ": out of range", pointer );
+        }
+    }
+
+    KICADWEB::SchAppendProjectItemOp( aSch_, aPiece.kiid, beforeState, aOps );
+    KICADWEB::SchViewerSettingsChanged( aSch );
+    return json();
+}
+
 } // namespace
 
 
@@ -459,39 +898,12 @@ std::optional<std::string> KICADWEB::SchProjectItemMergeState( const std::string
     json now = json::parse( SchBase64Decode( aNow ), nullptr, false );
     json theirs = json::parse( SchBase64Decode( aState ), nullptr, false );
 
-    if( !now.is_object() || !theirs.is_object() )
+    std::optional<json> merged = MergeJsonProps( now, theirs, aProps );
+
+    if( !merged )
         return std::nullopt;
 
-    for( const std::string& prop : aProps )
-    {
-        json::json_pointer ptr;
-
-        try
-        {
-            ptr = json::json_pointer( prop );
-        }
-        catch( const std::exception& )
-        {
-            return std::nullopt;
-        }
-
-        if( ptr.empty() )
-            return std::nullopt;
-
-        if( theirs.contains( ptr ) )
-        {
-            now[ptr] = theirs[ptr];
-        }
-        else if( now.contains( ptr ) )
-        {
-            json& parent = now[ptr.parent_pointer()];
-
-            if( parent.is_object() )
-                parent.erase( ptr.back() );
-        }
-    }
-
-    return SchBase64Encode( now.dump() );
+    return SchBase64Encode( merged->dump() );
 }
 
 
@@ -504,7 +916,7 @@ bool KICADWEB::SchSetupIsPiece( const std::string& aKiid )
 std::string KICADWEB::SchSetupPieceState( SCHEMATIC& aSch, const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
-    return piece ? SchBase64Encode( pieceJson( ownerOf( aSch, piece->owner ), *piece ).dump() ) : "";
+    return piece ? SchBase64Encode( pieceJson( aSch, *piece ).dump() ) : "";
 }
 
 
@@ -534,12 +946,12 @@ void KICADWEB::SchSetupStoreToProjectFile( SCHEMATIC& aSch )
         if( piece.owner != OWNER::SCHEMATIC_SETTINGS )
             continue; // the ERC settings save themselves whole, the project file's own parameters too
 
-        json now = pieceJson( aSch.Settings(), piece );
-        json dflt = defaultJson( piece );
+        json now = pieceJson( aSch, piece );
+        json dflt = *defaultJson( piece );
 
         for( const std::string& path : piece.paths )
         {
-            json::json_pointer ptr = pointerOf( path );
+            json::json_pointer ptr = SettingsPointer( path );
             const std::string  key = "schematic." + path;
 
             if( !now.contains( ptr ) )
@@ -563,8 +975,10 @@ std::string KICADWEB::SchSetup( int aSch )
 
     for( const PIECE& piece : pieces() )
     {
-        pages[piece.kiid] = pieceJson( ownerOf( *sch, piece.owner ), piece );
-        defaults[piece.kiid] = defaultJson( piece );
+        pages[piece.kiid] = pageView( *sch, piece, pieceJson( *sch, piece ) );
+
+        if( std::optional<json> d = defaultJson( piece ) )
+            defaults[piece.kiid] = *d;
     }
 
     // PANEL_SETUP_SEVERITIES' rows: headings (code 0), the items with a message, the pin conflicts
@@ -575,11 +989,11 @@ std::string KICADWEB::SchSetup( int aSch )
     for( const std::reference_wrapper<RC_ITEM>& ref : ERC_ITEM::GetItemsWithSeverities() )
     {
         const RC_ITEM& item = ref.get();
-        std::string    title = std::string( item.GetErrorText( false ).utf8_str() );
+        std::string    title = utf8( item.GetErrorText( false ) );
 
         if( item.GetErrorCode() == ERCE_PIN_TO_PIN_WARNING )
         {
-            pinMapRow = { { "key", std::string( item.GetSettingsKey().utf8_str() ) }, { "title", title }, { "pinMap", true } };
+            pinMapRow = { { "key", utf8( item.GetSettingsKey() ) }, { "title", title }, { "pinMap", true } };
         }
         else if( item.GetErrorCode() == 0 )
         {
@@ -587,7 +1001,7 @@ std::string KICADWEB::SchSetup( int aSch )
         }
         else if( !title.empty() )
         {
-            severities.push_back( { { "key", std::string( item.GetSettingsKey().utf8_str() ) }, { "title", title } } );
+            severities.push_back( { { "key", utf8( item.GetSettingsKey() ) }, { "title", title } } );
         }
     }
 
@@ -597,10 +1011,19 @@ std::string KICADWEB::SchSetup( int aSch )
     json pinTypes = json::array();
 
     for( int i = 0; i < ELECTRICAL_PINTYPES_TOTAL; i++ )
-        pinTypes.push_back( std::string( CommentERC_H[i].utf8_str() ) );
+        pinTypes.push_back( utf8( CommentERC_H[i] ) );
+
+    // The Net Chains page's member counts: each chain's nets (synthetic ones too, as the panel counts)
+    json chainNets = json::object();
+
+    for( const std::unique_ptr<SCH_NETCHAIN>& chain : sch->NetChains().GetCommittedNetChains() )
+    {
+        if( chain )
+            chainNets[utf8( chain->GetName() )] = (double) chain->GetNets().size();
+    }
 
     return json{ { "ok", true }, { "pages", pages }, { "defaults", defaults }, { "severities", severities },
-                 { "pinTypes", pinTypes } }
+                 { "pinTypes", pinTypes }, { "chainNets", chainNets } }
             .dump();
 }
 
@@ -622,9 +1045,9 @@ std::string KICADWEB::SchSetupSet( int aSch, const std::string& aJson )
     if( !in.contains( "changes" ) || !in["changes"].is_object() )
         return errorReply( "changes: {\"<JSON pointer>\": value}" ).dump();
 
-    JSON_SETTINGS& owner = ownerOf( *sch, piece->owner );
-    json           before = pieceJson( owner, *piece );
-    json           want = before;
+    json                     before = pieceJson( *sch, *piece );
+    json                     want = before;
+    std::vector<std::string> changed;
 
     for( const auto& [pointer, value] : in["changes"].items() )
     {
@@ -640,45 +1063,188 @@ std::string KICADWEB::SchSetupSet( int aSch, const std::string& aJson )
         }
 
         // Only the page's own parameters (or values inside them)
-        bool ours = false;
+        bool ours = false, inside = false;
 
         for( const std::string& path : piece->paths )
         {
-            std::string p = pointerOf( path ).to_string();
+            std::string p = SettingsPointer( path ).to_string();
             ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
+            inside |= pointer.rfind( p + "/", 0 ) == 0;
         }
 
         if( !ours )
             return errorReply( pointer + " is not a setting of this page", pointer ).dump();
 
-        want[ptr] = value;
-    }
-
-    std::string invalid;
-    std::string problem = check( *piece, want, &invalid );
-
-    if( !problem.empty() )
-        return errorReply( problem, invalid ).dump();
-
-    std::string beforeState = SchBase64Encode( before.dump() );
-    setPiece( *sch, *piece, want );
-
-    // The parameters' own ranges (PARAM's min and max: a value outside loads as the default)
-    json after = pieceJson( owner, *piece );
-
-    for( const auto& [pointer, value] : in["changes"].items() )
-    {
-        json::json_pointer ptr( pointer );
-
-        if( !after.contains( ptr ) || !sameValue( after[ptr], want[ptr] ) )
+        if( value.is_null() && inside )
         {
-            setPiece( *sch, *piece, before );
-            return errorReply( pointer + ": out of range", pointer ).dump();
+            // null inside a parameter: that key goes (a net class, a variable, an alias, a file)
+            if( want.contains( ptr ) && want[ptr.parent_pointer()].is_object() )
+                want[ptr.parent_pointer()].erase( ptr.back() );
         }
+        else
+        {
+            want[ptr] = value;
+        }
+
+        changed.push_back( pointer );
     }
 
     json ops = json::array();
-    SchAppendProjectItemOp( *sch, piece->kiid, beforeState, ops );
-    SchViewerSettingsChanged( aSch );
-    return json{ { "ok", true }, { "ops", ops }, { "state", after } }.dump();
+    json err = setChecked( aSch, *sch, *piece, before, want, changed, ops );
+
+    if( !err.is_null() )
+        return err.dump();
+
+    return json{ { "ok", true }, { "ops", ops }, { "state", pageView( *sch, *piece, pieceJson( *sch, *piece ) ) } }.dump();
+}
+
+
+std::string KICADWEB::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    json        in = json::parse( aJson, nullptr, false );
+    std::string name = in.is_object() ? in.value( "name", "" ) : "";
+
+    if( name.empty() || name.find( '/' ) != std::string::npos || name.find( '\\' ) != std::string::npos )
+        return errorReply( "Failed to add file '" + name + "'." ).dump();
+
+    // PANEL_EMBEDDED_FILES::AddEmbeddedFile(): the file as EMBEDDED_FILES::AddFile() reads it from disk
+    std::string bytes = SchBase64Decode( in.value( "data", "" ) );
+    wxFileName  fn( wxFileName::GetTempDir(), wx( name ) );
+
+    {
+        wxFFile out( fn.GetFullPath(), wxS( "wb" ) );
+
+        if( !out.IsOpened() || out.Write( bytes.data(), bytes.size() ) != bytes.size() )
+            return errorReply( "Failed to read file '" + name + "'." ).dump();
+    }
+
+    const PIECE* piece = pieceOf( EMBEDDED_FILES_KIID );
+    json         before = pieceJson( *sch, *piece );
+    EMBEDDED_FILES scratch;
+    EMBEDDED_FILES::EMBEDDED_FILE* added = scratch.AddFile( fn, true );
+    wxRemoveFile( fn.GetFullPath() );
+
+    if( !added )
+        return errorReply( "Failed to add file '" + name + "'." ).dump();
+
+    json want = before;
+    want["files"][name] = { { "type", fileTypeName( added->type ) },
+                            { "checksum", added->data_hash },
+                            { "data", added->compressedEncodedData } };
+
+    json ops = json::array();
+    json err = setChecked( aSch, *sch, *piece, before, want, { ( json::json_pointer( "/files" ) / name ).to_string() }, ops );
+
+    if( !err.is_null() )
+        return err.dump();
+
+    return json{ { "ok", true }, { "ops", ops }, { "state", pageView( *sch, *piece, pieceJson( *sch, *piece ) ) } }.dump();
+}
+
+
+std::string KICADWEB::SchEmbeddedFileData( int aSch, const std::string& aName )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    EMBEDDED_FILES::EMBEDDED_FILE* file = sch->GetEmbeddedFile( wx( aName ) );
+
+    if( !file )
+        return errorReply( "Failed to open file '" + aName + "'." ).dump();
+
+    std::string bytes( file->decompressedData.begin(), file->decompressedData.end() );
+    return json{ { "ok", true }, { "name", aName }, { "data", SchBase64Encode( bytes ) } }.dump();
+}
+
+
+std::string KICADWEB::SchNetChainPotentials( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    // DIALOG_CREATE_NET_CHAIN::loadPotentials(), in a stable order (by terminals)
+    json list = json::array();
+
+    for( const std::unique_ptr<SCH_NETCHAIN>& chain : sch->NetChains().GetPotentialNetChains() )
+    {
+        if( !chain || chain->GetTerminalRefDes( 0 ).IsEmpty() || chain->GetTerminalRefDes( 1 ).IsEmpty() )
+            continue;
+
+        json nets = json::array();
+
+        for( const wxString& n : chain->GetNets() )
+        {
+            if( SCH_NETCHAIN::IsPersistableNet( n ) )
+                nets.push_back( utf8( n ) );
+        }
+
+        // (which end the inferred chain starts from depends on the walk: the smaller first)
+        json a = { utf8( chain->GetTerminalRefDes( 0 ) ), utf8( chain->GetTerminalPinNum( 0 ) ) };
+        json b = { utf8( chain->GetTerminalRefDes( 1 ) ), utf8( chain->GetTerminalPinNum( 1 ) ) };
+
+        if( b < a )
+            std::swap( a, b );
+
+        list.push_back( { { "from", a }, { "to", b }, { "nets", nets } } );
+    }
+
+    std::sort( list.begin(), list.end(),
+               []( const json& a, const json& b ) { return std::tie( a["from"], a["to"] ) < std::tie( b["from"], b["to"] ); } );
+    return json{ { "ok", true }, { "potentials", list } }.dump();
+}
+
+
+std::string KICADWEB::SchNetChainCreate( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    json        in = json::parse( aJson, nullptr, false );
+    std::string name = in.is_object() ? in.value( "name", "" ) : "";
+    json        potentials = json::parse( SchNetChainPotentials( aSch ) )["potentials"];
+    json        chosen;
+
+    for( const json& p : potentials )
+    {
+        const json from = in.value( "from", json() ), to = in.value( "to", json() );
+
+        if( ( p["from"] == from && p["to"] == to ) || ( p["from"] == to && p["to"] == from ) )
+            chosen = p;
+    }
+
+    if( chosen.is_null() )
+        return errorReply( "No potential net chain between those pins." ).dump();
+
+    const PIECE* piece = pieceOf( NET_CHAINS_KIID );
+    json         before = pieceJson( *sch, *piece );
+
+    if( before["chains"].contains( name ) )
+        return errorReply( "Net chain '" + name + "' already exists." ).dump();
+
+    json want = before;
+    json chain = { { "from", chosen["from"] }, { "to", chosen["to"] } };
+
+    if( !chosen["nets"].empty() )
+        chain["nets"] = chosen["nets"];
+
+    want["chains"][name] = chain;
+
+    json ops = json::array();
+    json err = setChecked( aSch, *sch, *piece, before, want, { ( json::json_pointer( "/chains" ) / name ).to_string() }, ops );
+
+    if( !err.is_null() )
+        return err.dump();
+
+    return json{ { "ok", true }, { "ops", ops }, { "state", pieceJson( *sch, *piece ) } }.dump();
 }

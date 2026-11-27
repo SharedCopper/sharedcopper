@@ -6,10 +6,16 @@
 #     text size out of its range, an unknown severity, a mandatory or repeated field name); undo and redo
 #     put back only what the op changed; two people changing one page at once both keep theirs (the
 #     server's per-value merge); Annotate's order and numbering join its op group as the project's:
-#     every step converges, every copy holds the same Setup, native == wasm.
+#     every step converges, every copy holds the same Setup, native == wasm. M10 d2: Net Classes and Text
+#     Variables changed on the schematic and the board at once (every copy's board holds what its schematic
+#     holds; KiCad's refusals: a class name in use, the Default removed, an empty variable name), Bus Alias
+#     Definitions, Embedded Files (two added, the bytes read back, one removed and put back, fonts on), Net
+#     Chains (potential chains committed, a class and a colour, a rename, a delete, an invalid name refused).
 #  2. KiCad reading the result (scripts/sch-setup/oracle.py): the server copy's project file holds every
-#     page under KiCad's own keys, and the pristine pinned kicad-cli's ERC on the final files equals our
-#     core's (and differs from the original's: the severities and the pin map took effect).
+#     page under KiCad's own keys, its root sheet file the net chains and embedded files, the pristine pinned
+#     kicad-cli's XML netlist gives every net the class ours does (the new class's pattern took effect) and
+#     its ERC on the final files equals our core's (and differs from the original's: the severities and the
+#     pin map took effect).
 #
 #   scripts/sch-setup/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
 # Output: build/sch-setup/ (sync/: the project-sync smoke's files; oracle/; summary.txt)

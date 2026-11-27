@@ -59,6 +59,9 @@ DS_PROXY_VIEW_ITEM* SchDrawingSheetProxy( SCHEMATIC* aSch );
 /// The schematic's tool manager (model: the schematic; no frame): what its commits run in.
 TOOL_MANAGER* SchToolManager( int aHandle );
 
+/// The handle of a loaded schematic (0: none).
+int SchHandleOf( const SCHEMATIC* aSch );
+
 void SchFree( int aHandle );
 } // namespace KICADWEB
 

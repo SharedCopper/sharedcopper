@@ -541,6 +541,18 @@ TOOL_MANAGER* KICADWEB::SchToolManager( int aHandle )
 }
 
 
+int KICADWEB::SchHandleOf( const SCHEMATIC* aSch )
+{
+    for( const auto& [handle, s] : g_sessions )
+    {
+        if( s && s->schematic.get() == aSch )
+            return handle;
+    }
+
+    return 0;
+}
+
+
 void KICADWEB::SchFree( int aHandle )
 {
     // Its viewers hold its items; what was copied from it points into it

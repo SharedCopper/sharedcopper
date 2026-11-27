@@ -1237,6 +1237,20 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
 }
 
 
+void KICADWEB::ViewerProjectSettingsChanged( int aBoardHandle )
+{
+    // PCB_EDIT_FRAME after Board Setup: every item drawn again (text variables, net class colours)
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        v->view->UpdateAllItems( KIGFX::GEOMETRY | KIGFX::REPAINT );
+        v->view->MarkDirty();
+    }
+}
+
+
 void KICADWEB::ViewerAfterCommit( int aBoardHandle )
 {
     for( auto& [handle, v] : g_viewers )

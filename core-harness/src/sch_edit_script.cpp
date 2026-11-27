@@ -1206,9 +1206,31 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
         {
             // M10 d: a Schematic Setup page's changes (one op on the page's project item)
             stage = "setup";
-            result = json::parse( SchSetupSet( me, json{ { "kiid", step.value( "kiid", "" ) },
-                                                         { "changes", step.value( "changes", json::object() ) } }
-                                                           .dump() ) );
+            json changes = step.value( "changes", json::object() );
+
+            // (M10 d2: a step on a net chain the project may not have: "ifChain"; "renameChain" names
+            // [from, to], the changes are the chain under its new name)
+            json chains = json::parse( SchSetup( me ) )["pages"][NET_CHAINS_KIID]["chains"];
+            std::string needs = step.contains( "renameChain" ) ? step["renameChain"][0].get<std::string>()
+                                                              : step.value( "ifChain", "" );
+
+            if( !needs.empty() && !chains.contains( needs ) )
+            {
+                out["ok"] = true;
+                out["skipped"] = "no net chain " + needs;
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            if( step.contains( "renameChain" ) )
+            {
+                std::string to = step["renameChain"][1];
+                changes[( json::json_pointer( "/chains" ) / needs ).to_string()] = nullptr;
+                changes[( json::json_pointer( "/chains" ) / to ).to_string()] = chains[needs];
+            }
+
+            result = json::parse( SchSetupSet( me, json{ { "kiid", step.value( "kiid", "" ) }, { "changes", changes } }.dump() ) );
 
             if( step.value( "expectFail", false ) )
             {
@@ -1218,6 +1240,53 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
                 ok &= out["ok"].get<bool>();
                 steps.push_back( out );
                 return;
+            }
+
+            out["state"] = result.value( "state", json() );
+        }
+        else if( what == "embedFile" )
+        {
+            // M10 d2: Embedded Files' Add, a file of the step's text
+            stage = "embedFile";
+            result = json::parse( SchEmbeddedFileAdd( me, json{ { "name", step.value( "name", "" ) },
+                                                                { "data", SchBase64Encode( step.value( "text", "" ) ) } }
+                                                                  .dump() ) );
+            out["state"] = result.value( "state", json() );
+
+            // Every copy holds the file's bytes
+            json data = json::parse( SchEmbeddedFileData( me, step.value( "name", "" ) ) );
+            out["roundTrip"] = SchBase64Decode( data.value( "data", "" ) ) == step.value( "text", "" );
+
+            if( !out["roundTrip"].get<bool>() )
+                result = { { "ok", false }, { "error", "the embedded file's bytes differ from the file's" } };
+        }
+        else if( what == "netChain" )
+        {
+            // M10 d2: commit a potential net chain (the n-th, in terminal order) under a name
+            stage = "netChain";
+            json potentials = json::parse( SchNetChainPotentials( me ) )["potentials"];
+            size_t n = step.value( "potential", 0 );
+            out["potentials"] = potentials.size();
+
+            if( n >= potentials.size() && step.value( "ifAny", false ) )
+            {
+                out["ok"] = true;
+                out["skipped"] = "no potential net chain";
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            if( n >= potentials.size() )
+            {
+                result = { { "ok", false }, { "error", "no potential net chain #" + std::to_string( n ) } };
+            }
+            else
+            {
+                result = json::parse( SchNetChainCreate( me, json{ { "name", step.value( "name", "" ) },
+                                                                   { "from", potentials[n]["from"] },
+                                                                   { "to", potentials[n]["to"] } }
+                                                                     .dump() ) );
             }
 
             out["state"] = result.value( "state", json() );

@@ -27,6 +27,7 @@
 #include "sch_project_items.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
+#include "project_pieces.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
@@ -40,6 +41,7 @@
 #include <diff_merge/property_diff.h>
 #include <lib_symbol.h>
 #include <project.h>
+#include <project/net_settings.h>
 #include <project/project_file.h>
 #include <erc/erc_settings.h>
 #include <properties/property_mgr.h>
@@ -1558,6 +1560,10 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     // saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
 
+    // (and the net settings, Schematic Setup's Net Classes: sch_setup.h, project_pieces.h)
+    if( std::shared_ptr<NET_SETTINGS> net = aSch.Project().GetProjectFile().NetSettings() )
+        net->SaveToFile();
+
     // The project's BOM presets are the document's too (sch_fields_table.h), the variants
     // (sch_symbol_edits.h) and Schematic Setup's pages (sch_setup.h): only they, not the whole schematic
     // settings, which hold local state that is no op (the reference designator tracker's list)
@@ -2175,6 +2181,13 @@ const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
         setup( ERC_SEVERITIES_KIID, "ERC_SEVERITIES" ),
         setup( SYMBOL_PARITY_KIID, "SYMBOL_PARITY" ),
         setup( PIN_MAP_KIID, "ERC_PIN_MAP" ),
+        // its Project and Schematic Data pages (M10 d2; the net settings and text variables are the
+        // board's too, project_pieces.h)
+        setup( NET_SETTINGS_KIID, "NET_SETTINGS" ),
+        setup( BUS_ALIASES_KIID, "BUS_ALIASES" ),
+        setup( NET_CHAINS_KIID, "NET_CHAINS" ),
+        setup( TEXT_VARIABLES_KIID, "TEXT_VARIABLES" ),
+        setup( EMBEDDED_FILES_KIID, "EMBEDDED_FILES" ),
     };
     return items;
 }

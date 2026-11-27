@@ -9,8 +9,10 @@
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "harness.h"
+#include "project_pieces.h"
 #include "project_sync.h"
 #include "sch_collab.h"
+#include "sch_setup.h"
 #include "sch_edit_script.h"
 #include "sch_fields_table.h"
 #include "sch_properties.h"
@@ -661,6 +663,54 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
 
             if( stepOk && !r["ops"].empty() )
                 made.push_back( { true, r["ops"] } );
+        }
+        else if( what == "projectSetup" )
+        {
+            // M10 d2: a Schematic Setup change of a piece the board shares (project_pieces.h): the
+            // schematic's group, then the same change to the board, as the page sends both
+            json req = { { "kiid", step.value( "kiid", "" ) }, { "changes", step.value( "changes", json::object() ) } };
+            json rs = json::parse( SchSetupSet( aSchs[me], req.dump() ) );
+            json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
+            out["sch"] = rs;
+            out["board"] = rb;
+
+            if( step.value( "expectFail", false ) )
+            {
+                out["ok"] = !rs.value( "ok", false ) && !rb.value( "ok", false );
+                stepOk = out["ok"];
+            }
+            else
+            {
+                out["ok"] = rs.value( "ok", false ) && rb.value( "ok", false );
+                stepOk = out["ok"];
+
+                if( stepOk && !rs["ops"].empty() )
+                    made.push_back( { true, rs["ops"] } );
+
+                if( stepOk && !rb["ops"].empty() )
+                    made.push_back( { false, rb["ops"] } );
+            }
+        }
+        else if( what == "piecesState" )
+        {
+            // Every copy's board holds the shared pieces as every copy's schematic does
+            json first;
+            bool same = true;
+
+            for( int i = 0; i < 3; i++ )
+            {
+                json pages = json::parse( SchSetup( aSchs[i] ) )["pages"];
+                json pieces = json::parse( BoardProjectPieces( aBoards[i] ) )["pieces"];
+                json sch = { { NET_SETTINGS_KIID, pages[NET_SETTINGS_KIID] }, { TEXT_VARIABLES_KIID, pages[TEXT_VARIABLES_KIID] } };
+                same &= sch == pieces && ( i == 0 || pieces == first );
+
+                if( i == 0 )
+                    first = pieces;
+            }
+
+            out["pieces"] = first;
+            out["ok"] = same;
+            stepOk = same;
         }
         else if( what == "undo" )
         {

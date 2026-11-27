@@ -17,6 +17,9 @@
  *                       {"kind":"modify", "kiid":"project-file", "state"}   the board's .kicad_pro
  *                                                    (project_file.h): loaded as opening the
  *                                                    project does (design rules, net classes)
+ *                       {"kind":"modify|props", "kiid":"net-settings"|"text-variables", "state",
+ *                        "props"?}                   the pieces the schematic's Setup shares
+ *                                                    (project_pieces.h), after the whole file
  *   out (captured):     {"kind":"add|modify|remove","kiid","type",
  *                        "before"?: state, "after"?: state,
  *                        "props"?: [names of the properties that changed (modify)],
@@ -29,6 +32,7 @@
 #include "capture.h"
 #include "harness.h"
 #include "project_file.h"
+#include "project_pieces.h"
 #include "viewer.h"
 
 #include <api/api_pcb_utils.h>
@@ -1016,6 +1020,15 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     std::set<std::string>      seenAdds;
     std::optional<std::string> projectFile;   ///< the project file's new text (project_file.h)
 
+    struct PIECE_STATE
+    {
+        std::string              kiid;
+        json                     state;
+        std::vector<std::string> props;   ///< a props op's values (empty: the whole state)
+    };
+
+    std::vector<PIECE_STATE> pieceStates;   ///< in op order
+
     for( size_t i = 0; i < ops.size(); ++i )
     {
         const json& op = ops[i];
@@ -1042,6 +1055,36 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
                 return errorJson( "project-file: the state is not a KiCad project file (a JSON object)", i );
 
             projectFile = text;
+            continue;
+        }
+
+        // The project file's pieces the schematic shares (project_pieces.h): set after the whole file,
+        // a props op (the server's per-property merge, undo) only on the values it names
+        if( KICADWEB::ProjectPieceIs( kiid ) )
+        {
+            if( p.kind != "modify" && p.kind != "props" )
+                return errorJson( kiid + " can only be modified", i );
+
+            if( !board->GetProject() )
+                return errorJson( kiid + ": the board has no project", i );
+
+            json state = json::parse( b64decode( op.value( "state", "" ) ), nullptr, false );
+
+            if( !state.is_object() )
+                return errorJson( kiid + ": the state is not KiCad's settings JSON", i );
+
+            std::vector<std::string> props;
+
+            if( p.kind == "props" )
+            {
+                for( const json& name : op.value( "props", json::array() ) )
+                {
+                    if( name.is_string() )
+                        props.push_back( name.get<std::string>() );
+                }
+            }
+
+            pieceStates.push_back( { kiid, state, props } );
             continue;
         }
 
@@ -1136,6 +1179,40 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         board->SynchronizeNetsAndNetClasses( false );
     }
 
+    // Then the pieces, as the schematic's Setup set them (and pcbnew after a change to the project's
+    // net classes or text variables: the nets take their classes again, every item is drawn again)
+    json pieceOps = json::array();
+
+    for( const PIECE_STATE& ps : pieceStates )
+    {
+        PROJECT& project = *board->GetProject();
+        json     now = KICADWEB::ProjectPieceJson( project, ps.kiid );
+        json     state = ps.state;
+
+        if( !ps.props.empty() )
+        {
+            std::optional<json> merged = KICADWEB::MergeJsonProps( now, ps.state, ps.props );
+
+            if( !merged )
+                return errorJson( ps.kiid + ": a props op needs JSON states and pointers" );
+
+            state = *merged;
+        }
+
+        KICADWEB::ProjectPieceSet( project, ps.kiid, state );
+        pieceOps.push_back( { { "kind", "modify" },
+                              { "kiid", ps.kiid },
+                              { "type", KICADWEB::ProjectPieceType( ps.kiid ) },
+                              { "before", b64encode( now.dump() ) },
+                              { "after", b64encode( KICADWEB::ProjectPieceJson( project, ps.kiid ).dump() ) } } );
+    }
+
+    if( !pieceStates.empty() )
+    {
+        board->SynchronizeNetsAndNetClasses( false );
+        KICADWEB::ViewerProjectSettingsChanged( aBoard );
+    }
+
     // Apply in one commit. Remote ops are not the local user's edits: no undo entry, and none of a
     // local edit's side effects (teardrops; zone refill needs a frame, so never runs here).
     CAPTURE_COMMIT commit( tools );
@@ -1196,9 +1273,153 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
                               { "after", b64encode( projectFileText( board ) ) } } );
     }
 
+    for( const json& op : pieceOps )
+        captured.push_back( op );
+
     return opsJson( aCapture ? captured : json::array() );
 }
 } // namespace
+
+
+std::string KICADWEB::BoardProjectPieces( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !board->GetProject() )
+        return R"({"ok":false,"error":"the board has no project"})";
+
+    json pieces = json::object();
+
+    for( const char* kiid : { NET_SETTINGS_KIID, TEXT_VARIABLES_KIID } )
+        pieces[kiid] = ProjectPieceJson( *board->GetProject(), kiid );
+
+    return json{ { "ok", true }, { "pieces", pieces } }.dump();
+}
+
+
+std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !board->GetProject() )
+        return R"({"ok":false,"error":"the board has no project","ops":[]})";
+
+    json        in = json::parse( aJson, nullptr, false );
+    std::string kiid = in.is_object() ? in.value( "kiid", "" ) : "";
+
+    auto fail = []( const std::string& aError, const std::string& aInvalid = "" )
+    {
+        json j = { { "ok", false }, { "error", aError }, { "ops", json::array() } };
+
+        if( !aInvalid.empty() )
+            j["invalid"] = aInvalid;
+
+        return j.dump();
+    };
+
+    if( !ProjectPieceIs( kiid ) )
+        return fail( "no shared project setting '" + kiid + "'" );
+
+    if( !in.contains( "changes" ) || !in["changes"].is_object() )
+        return fail( "changes: {\"<JSON pointer>\": value}" );
+
+    // As the schematic's SchSetupSet() (sch_setup.h): the changes on the piece as it is here, the same
+    // checks, one op with the pointers that changed
+    PROJECT& project = *board->GetProject();
+    json     before = ProjectPieceJson( project, kiid );
+    json     want = before;
+
+    for( const auto& [pointer, value] : in["changes"].items() )
+    {
+        json::json_pointer ptr;
+
+        try
+        {
+            ptr = json::json_pointer( pointer );
+        }
+        catch( const std::exception& )
+        {
+            return fail( "not a JSON pointer: " + pointer, pointer );
+        }
+
+        bool ours = false, inside = false;
+
+        for( const std::string& path : ProjectPiecePaths( kiid ) )
+        {
+            std::string p = SettingsPointer( path ).to_string();
+            ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
+            inside |= pointer.rfind( p + "/", 0 ) == 0;
+        }
+
+        if( !ours )
+            return fail( pointer + " is not a setting of " + kiid, pointer );
+
+        if( value.is_null() && inside )
+        {
+            if( want.contains( ptr ) && want[ptr.parent_pointer()].is_object() )
+                want[ptr.parent_pointer()].erase( ptr.back() );
+        }
+        else
+        {
+            want[ptr] = value;
+        }
+    }
+
+    std::string invalid;
+    std::string problem = ProjectPieceCheck( kiid, want, &invalid );
+
+    if( !problem.empty() )
+        return fail( problem, invalid );
+
+    ProjectPieceSet( project, kiid, want );
+    board->SynchronizeNetsAndNetClasses( false );
+    ViewerProjectSettingsChanged( aBoard );
+
+    json after = ProjectPieceJson( project, kiid );
+    json ops = json::array();
+
+    if( after != before )
+    {
+        std::vector<std::string> props;
+        std::function<void( const json&, const json&, const json::json_pointer& )> diff =
+                [&]( const json& a, const json& b, const json::json_pointer& at )
+        {
+            if( a.is_object() && b.is_object() )
+            {
+                std::set<std::string> keys;
+
+                for( const auto& [k, v] : a.items() )
+                    keys.insert( k );
+
+                for( const auto& [k, v] : b.items() )
+                    keys.insert( k );
+
+                for( const std::string& k : keys )
+                {
+                    if( !a.contains( k ) || !b.contains( k ) )
+                        props.push_back( ( at / k ).to_string() );
+                    else
+                        diff( a[k], b[k], at / k );
+                }
+            }
+            else if( a != b )
+            {
+                props.push_back( at.to_string() );
+            }
+        };
+
+        diff( before, after, json::json_pointer() );
+        ops.push_back( { { "kind", "modify" },
+                         { "kiid", kiid },
+                         { "type", ProjectPieceType( kiid ) },
+                         { "before", b64encode( before.dump() ) },
+                         { "after", b64encode( after.dump() ) },
+                         { "props", props },
+                         { "complete", true } } );
+    }
+
+    return json{ { "ok", true }, { "ops", ops }, { "state", after } }.dump();
+}
 
 
 std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
@@ -1215,6 +1436,17 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
 
         std::string text = projectFileText( board );
         return json{ { "kiid", aKiid }, { "type", "PROJECT_FILE" }, { "state", b64encode( text ) }, { "fp", fingerprint( text ) } }
+                .dump();
+    }
+
+    if( KICADWEB::ProjectPieceIs( aKiid ) )
+    {
+        if( !board->GetProject() )
+            return "null";
+
+        std::string text = KICADWEB::ProjectPieceJson( *board->GetProject(), aKiid ).dump();
+        return json{ { "kiid", aKiid }, { "type", KICADWEB::ProjectPieceType( aKiid ) }, { "state", b64encode( text ) },
+                     { "fp", fingerprint( text ) } }
                 .dump();
     }
 
@@ -1238,6 +1470,9 @@ std::string KICADWEB::CollabFingerprint( int aBoard, const std::string& aKiid )
 
     if( board && board->GetProject() && aKiid == KICADWEB::PROJECT_FILE_KIID )
         return fingerprint( projectFileText( board ) );
+
+    if( board && board->GetProject() && KICADWEB::ProjectPieceIs( aKiid ) )
+        return fingerprint( KICADWEB::ProjectPieceJson( *board->GetProject(), aKiid ).dump() );
 
     BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
     return item ? fingerprint( formatItem( item ) ) : "";

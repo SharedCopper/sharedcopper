@@ -78,6 +78,9 @@ export interface ItemRow {
 /** The pseudo item holding the document's .kicad_pro (core-harness/src/project_file.h). */
 export const PROJECT_FILE_KIID = "project-file";
 
+/** The pieces of the .kicad_pro the board shares with the schematic's Setup (core-harness/src/project_pieces.h). */
+export const PROJECT_PIECE_KIIDS = new Set(["net-settings", "text-variables"]);
+
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
 export class BoardModel implements DocModel {
   readonly kind = "board" as const;

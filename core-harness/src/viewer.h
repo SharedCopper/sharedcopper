@@ -116,6 +116,9 @@ void ViewerConfigure( int aViewer, const std::string& aJson );
 /// manager).
 void ViewerAfterCommit( int aBoardHandle );
 
+/// The board's project settings changed (project_pieces.h): every viewer of it draws every item again.
+void ViewerProjectSettingsChanged( int aBoardHandle );
+
 /// The board's local ratsnest (the lines of items being moved, CONNECTIVITY_DATA::GetLocalRatsnest)
 /// changed: redraw it on every viewer of the board.
 void ViewerLocalRatsnestChanged( int aBoardHandle );

@@ -31,6 +31,12 @@ std::string CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 /// "project-file" (project_file.h) is the board's .kicad_pro, type PROJECT_FILE.
 std::string CollabStateOf( int aBoard, const std::string& aKiid );
 
+/// The board's share of the project file the schematic sets too (project_pieces.h): {"ok", "pieces":
+/// {"net-settings", "text-variables"}}; and a change to one, {"kiid", "changes": {"<JSON pointer>": value}}
+/// (null inside a parameter removes that key), with the schematic's checks: {"ok", "ops", "state"}.
+std::string BoardProjectPieces( int aBoard );
+std::string BoardProjectPieceSet( int aBoard, const std::string& aJson );
+
 /// Fingerprint (hash of KiCad's s-expression for the item) of a live item, "" if absent.
 std::string CollabFingerprint( int aBoard, const std::string& aKiid );
 
