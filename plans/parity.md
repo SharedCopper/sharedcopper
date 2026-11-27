@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d → e → f not started (see "Where to resume" below)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 in progress (branch `worktree-agent-a53e50e3b432b4d53`); d2 → e → f not started (see "Where to resume" below)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -852,6 +852,73 @@ Steps (increment g):
        Reused Sheets choices word for word, the attribute names), the variant panel's prompts and messages,
        its Swap Unit Labels correction; kept the usage text as one block. Sentinel disk: 26G free before the
        run, 23G after (nothing removed). Docs, merged (`b1474b9`); CI "Build image" run 46028122646: success.
+
+d is split by settings page (task: "split it into d1/d2 by settings page"): **d1** = Setup's General and
+Electrical Rules pages (Formatting, Annotation, Field Name Templates, Violation Severity, Compare Symbol
+with Library, Pin Conflicts Map; BOM Presets is c's), **d2** = its Project and Schematic Data pages (Net
+Classes, Bus Alias Definitions, Net Chains, Text Variables, Embedded Files). d1 runs in worktree
+`.claude/worktrees/agent-a53e50e3b432b4d53` (branch `worktree-agent-a53e50e3b432b4d53`, off `d70f6f1`), KiCad
+clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/` with `git
+am`), the same sentinel checkout and `m10-run.sh`. Sentinel disk at the start: 1.8T, 23G free (99%).
+
+Decisions (increment d1, Claude, 2026-11-27, from the source at the pinned commit; no KiCad patch):
+- **Each page is one project item** (`core-harness/src/sch_setup.h`, registered in `sch_project_items.h`):
+  `sch-formatting`, `annotation` (g's item, extended to the whole Annotation page), `field-templates`,
+  `erc-severities`, `symbol-parity`, `erc-pin-map`. The state is base64 of KiCad's JSON for the page's
+  parameters, nested as their owner (`SCHEMATIC_SETTINGS`, `ERC_SETTINGS`, `PROJECT_FILE`) stores them, read
+  and set through KiCad's own `PARAM` objects one by one (each parameter's `Store()` / `Load()`, as the file
+  load and save do): a state is exactly what KiCad writes, and nothing else in those settings objects is
+  touched (their local state, the reference designator tracker's list, stays out). A pointer to member
+  through a derived class reads `JSON_SETTINGS::m_params` (protected) without a KiCad patch.
+- **Per-value merge**: a page's Apply is one `modify` with `props` = the JSON pointers of the values that
+  changed (objects descended into, arrays and values whole) and `complete`; a `props` op on a mergeable
+  project item takes only those pointers from its state (`SchProjectItemMergeState()`). So the server's
+  existing per-property merge and per-user undo work on settings unchanged: two people changing different
+  values of one page both keep theirs, undo puts back only the op's values. Pages as items (not one item
+  per value) keep a page's Apply one op and its state KiCad's JSON; the pointers give the merge anyway.
+- **Shared vs per person (the question the task asked to settle)**: everything on Setup's pages is the
+  project's (eeschema keeps it in the `.kicad_pro` and every copy draws, annotates and checks with it), so
+  each is a shared op. Annotate's order, numbering method and first number are Setup's Annotation values:
+  they now join the annotation's group when Annotate changes them, as `~DIALOG_ANNOTATE()` stores them into
+  the project (this replaces c's "the panel's other options stay per browser" for these three). Per
+  person, as in eeschema: Annotate's scope, recursion, regrouping and reset (eeschema's own settings), which
+  page the panel shows and its unapplied changes. (d2's Net Classes are also the board's: see "Where to
+  resume".)
+- **The save** writes the schematic settings' pieces into the project file as KiCad does: each key the
+  file has, or one whose value is not KiCad's default (defaults from `SCHEMATIC_SETTINGS( nullptr, "" )` +
+  `ResetToDefaults()`, so a lambda's default runs as a load of a file without the key does). The ERC
+  settings save whole (as before), the project file's own parameters with it. This replaces g's one-key
+  rule for `reused_sheet_suffixes`.
+- **After a set** every copy does what eeschema does after the dialog: the viewers take the drawing
+  settings again and redraw every item (`SchViewerSettingsChanged()`, also after a whole `project-file`
+  op); unit notation and reused-sheet changes `RefreshRefSuffixes()`; an inter-sheet reference change runs
+  `RecomputeIntersheetRefs()` on **every** sheet in turn (KiCad's only touches the current sheet's labels,
+  and each copy shows its own sheet: they would end differently).
+- **Checks** are the panels': the connection grid binder (25–10000 mils, KiCad's "Connection grid must be at
+  least 25 mils."), `PANEL_TEMPLATE_FIELDNAMES` (mandatory and repeated names with KiCad's messages; the
+  white-space question is the page's, inline, KiCad's text and buttons), severities error / warning /
+  ignore, a 12×12 pin map of 0–2; the parameters' own ranges after the set (a value KiCad's `PARAM` would
+  load as its default is refused, `invalid` names the pointer).
+- **The panel** (`app/src/schematic/setup-panel.ts`, the edit row's Schematic Setup): KiCad's pages as chips,
+  KiCad's labels and units (mils, as KiCad's Formatting page), unapplied changes per page until Apply
+  (Revert, Reset to Defaults); someone else's change while a page has unapplied changes is taken in under
+  them and said. The Pin Conflicts Map is KiCad's lower triangle with numbered rows and columns and a
+  legend (fits 390 px). Fixed KiCad's typo "exlucde" in "Compare exclude from bill of materials flags".
+- Left out of d1: "Import Settings from Another Project…" (it reads another project's file from disk; a
+  SharedCopper project picker would be a new surface), the Global field name templates (eeschema's own
+  settings, per person: not Setup's project page).
+
+Steps (increment d1):
+1. [x] Core: `sch_setup`, the registry's six Setup items, props merge in `SchCollabApply`, the save, the
+       viewers' refresh, Annotate storing its options, Embind (`schSetup`, `schSetupSet`), script steps
+       (`setup`, `setupState`, `setupConcurrent`); wasm and native link (second try: Findings)
+2. [x] Smoke (`scripts/sch-setup/smoke.sh`, steps.json on 4 projects): 23/23 converged each, native == wasm;
+       the final project files hold all 101 values as the last state, and the pristine kicad-cli's ERC on the
+       final files equals our core's on all 4 (and differs from the originals': pic_programmer 64 → 275
+       violations, video 184 → 2491, complex_hierarchy 70 → 187, coldfire 59 → 975)
+3. [ ] App: protocol, worker, the Setup panel, the edit action; e2e D1–D9 (`scripts/sch-setup-test.sh`),
+       KiCad 10.0.8 round trip
+4. [ ] Every suite (`m10-all.sh`, now 40), docs, Gemini 4 Neon review, merge
 
 Where to resume (next: increment d, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after g):
@@ -1391,6 +1458,15 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   expands `${KIPRJMOD}` from the process environment, set by the project loaded last (the page's board, in its
   own directory). The symbol library lookup substitutes the schematic's project directory; the footprint
   side (`LIBRARY_SOURCE`) is in ISSUES.md.
+- M10 d1: the first wasm build failed on `GetDefaultFieldName( fieldId, false )` (`error: no matching function
+  for call to 'GetDefaultFieldName'`, `no known conversion from 'bool' to 'TRANSLATION'`): KiCad 10 takes the
+  `TRANSLATION` enum (`UNTRANSLATED`). Then the smoke and the kicad-cli ERC oracle passed at once.
+- M10 d1: `SCHEMATIC::RecomputeIntersheetRefs()` shows or hides the inter-sheet references of the **current
+  sheet's** global labels only (and autoplaces their fields): run on one copy it leaves the copies
+  different (each shows its own sheet; the server's is the root). The Setup change runs it on every sheet.
+- M10 d1: `reuse_designators` is a `PARAM_LAMBDA` on `m_refDesTracker`, which a settings object with no file
+  never creates (its getter says false while the default is true): defaults are read after
+  `ResetToDefaults()`, or every save would have added the key to files that lack it.
 
 ## Progress
 

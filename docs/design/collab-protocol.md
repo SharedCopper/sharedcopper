@@ -281,6 +281,28 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   copying or describing a variant is one group: the `variants` modify plus the symbols KiCad's
   `SCHEMATIC` calls changed (a symbol's per-variant values are in its own state). Annotate with a changed
   Reused Sheets choice puts the `annotation` modify in the annotation's group.
+- **Schematic Setup** (M10 d, `core-harness/src/sch_setup.h`): every page of eeschema's Schematic Setup is a
+  project item whose state is base64 of KiCad's own JSON for the page's parameters, nested as the settings
+  object that owns them stores them: `sch-formatting` (`SCHEMATIC_FORMATTING`: `schematic.drawing.*` and
+  `connection_grid_size`), `annotation` (g's item, now Setup's Annotation page: unit notation, order,
+  numbering and its first number, reference reuse, reused and pasted sheets; a state with only g's
+  `{"reused_sheet_suffixes"}` still applies), `field-templates` (`TEMPLATE_FIELDNAMES`: the project file's
+  `schematic.drawing.field_names`), `erc-severities` (`ERC_SEVERITIES`: `erc.rule_severities`),
+  `symbol-parity` (`SYMBOL_PARITY`: `schematic.compare_symbols.*`) and `erc-pin-map` (`ERC_PIN_MAP`:
+  `erc.pin_map`). Values are read and set through KiCad's own `PARAM` objects (Store / Load), so a state is
+  what KiCad writes. A page's Apply is one `modify` with **`props`: the JSON pointers of the values that
+  changed** (objects descended into; arrays and values whole, e.g. `/rule_severities/pin_not_connected`,
+  `/pin_map`) and `complete`. So the server's per-property merge and undo work on settings as on items:
+  two people applying different values of one page both keep theirs, and undo puts back only the op's
+  values. A `props` op on a project item takes those pointers from its state and keeps the rest as the
+  item is. Every copy redraws with the new drawing settings (`ApplyProjectFileSettings()`); a change of
+  the inter-sheet reference settings shows or hides the references on every sheet (KiCad does the
+  current sheet), so every copy ends the same. The save writes these keys as KiCad does (each the file
+  has, or one not at KiCad's default). Shared or per person: everything on these pages is the
+  project's (eeschema keeps it in the `.kicad_pro`); Annotate's order, numbering and first number are
+  Setup's Annotation values too and join the annotation's group when Annotate changes them, as
+  `~DIALOG_ANNOTATE()` stores them. What stays each browser's: Annotate's scope, recursion, regrouping and
+  reset choices (eeschema's own settings), the page a panel shows and its unapplied changes.
 - **Design variants**: which variant a page shows and edits is that browser's own (eeschema keeps it per
   window), never an op; edits made while a variant is shown carry that variant's values in the symbols'
   states like any other edit. A copy whose shown variant is removed or renamed by someone else falls back
