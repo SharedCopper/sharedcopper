@@ -995,7 +995,7 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     2026-11-26, step 2 of 3: "Do all 3 in order"; branch `worktree-agent-a05a6262944c54c60`, background
     agent of the main SharedCopper thread); plan [git-remote-b3b.md](git-remote-b3b.md), results
     [b3b-results.md](../docs/build/b3b-results.md), usage in [deploy.md](../docs/deploy.md), design in
-    collab-protocol.md "Git remote".
+    collab-protocol.md "Git remote"; merged to master `67c4613`, CI green (run 45996260781), not deployed yet.
     - Built: `/git/<project id>` over git's own `git http-backend` behind a `GitBridge` seam
       (`server/src/git.ts`); commits from history (`git-plan.ts`: the upload, named versions, imports,
       stretches of edits split by 30-minute gaps, the live tip at fetch), files saved for KiCad 10.0 as
