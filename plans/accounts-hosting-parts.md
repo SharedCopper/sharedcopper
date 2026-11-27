@@ -103,6 +103,9 @@ migration.
 ## Phases
 
 1. [ ] Seams in the current server (BlobStore, Db, DocHost), no behavior change; self-host suites green.
+       Plus unloading idle documents. — in progress, 2026-11-27 (ordered by the user 2026-11-26, step 3 of 3:
+       "Do all 3 in order"; branch `worktree-agent-a42a742bf3352beac`, background agent of the main
+       SharedCopper thread)
 2. [ ] Accounts + orgs (better-auth, Drizzle; SQLite locally), peers carry user ids, server-side view
        state replaces `BrowserViewStateStore`, project permissions.
 3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.

@@ -57,7 +57,7 @@ Claude, 2026-11-27 (this thread):
 4. [x] Docs: deploy.md, collab-protocol.md, README, b3b-results.md, parity.md B3, accounts plan.
 5. [x] Copy review (Gemini 4 Neon, every suggestion applied: 4139afd), regression suites
    (`scripts/compare/b3b-all.sh`: all pass, git/collab/image/git-image again on 4139afd).
-6. [ ] Merge to master, push, CI green. ← current
+6. [x] Merged to master (`67c4613`), CI green: https://github.com/cinderblock/SharedCopper/actions/runs/45996260781 (2026-11-27). Not deployed (the user deploys).
 
 ## Findings / gotchas
 
