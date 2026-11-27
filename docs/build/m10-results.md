@@ -3,7 +3,7 @@
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M10). Collaboration design:
 [collab-protocol.md](../design/collab-protocol.md). Everything below ran on `sentinel` (24 threads,
 Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3` (M9's, reused), KiCad at the pinned commit
-`4cf93977` with the patch series through 0063 (0069 from increment c on).
+`4cf93977` with the patch series through 0063 (0069 from increment c on, 0072 from g on).
 
 ## Increment a: Update PCB from Schematic, Update Schematic from PCB
 
@@ -247,3 +247,57 @@ merged with master, 2026-11-27 2:02–3:53 AM PST (10:02–11:53Z): 35 of 36 gre
 deploy test included. The board selection test failed one step on the XB2 head copy (S3, then S16's lock
 round trip, then S3 again) and passed on the fourth run: the flake ISSUES.md records, nothing this
 increment touches.
+
+## Increment g: symbol edits, variants, the rest of the annotation options
+
+KiCad patches 0070 (`DIALOG_CHANGE_SYMBOLS`' matching, field list and `processSymbols()` moved unchanged into
+`CHANGE_SYMBOLS`; the dialog runs it), 0071 (`SCH_EDIT_TOOL`'s Swap, Swap Pins, Swap Pin Labels, Swap Unit
+Labels and `SetAttribute()` without a frame, on the caller's commit) and 0072 (Change Symbols walked the
+symbols in address order: the report, and the numbers given when a prefix changes, differed between the
+wasm and native cores; now reference order). `core-harness/src/sch_symbol_edits.h`: Change / Update Symbols
+with the project's `sym-lib-table` first, then the official libraries the page fetched; a pin's alternate
+function; design variants (`SCHEMATIC`'s own calls, the IPC API's checks) with the variant list a project item
+(`variants`) and the variant shown each copy's own; Annotate's Reused Sheets choice a project item
+(`annotation`). The Annotate panel had every other option of KiCad's dialog.
+
+### Core (`scripts/sch-symbols/smoke.sh`)
+
+The project-sync smoke with `scripts/sch-symbols/steps.json` (35 schematic steps and four project steps): two
+variants added on different copies, a name differing only in case refused (KiCad's message), DNP set on a
+selection in one copy's variant, exclude-from-BOM and -board in another's default, a variant renamed, copied
+with a description, described, deleted and the delete undone; Swap (two symbols of one library), Swap Pins
+(KiCad's preference off: nothing), Swap Pin Labels (video: done; elsewhere KiCad's refusal "Each selected pin
+must have exactly one attached net label and no other pin connections."), Swap Unit Labels; Update Symbols
+from Library on every symbol with the dialog's defaults and with resets (pic_programmer: 124 symbols, 3 and
+123 changed), undone; Change Symbols on the selection, by reference to `Device:R`, by wildcard to a Tag-Connect
+SWD connector (official libraries written as the page fetches them), a pin's alternate function set by one
+copy and cleared by the other, a library that does not exist (KiCad's report); Annotate with each Reused
+Sheets choice (complex_hierarchy: KiCad refuses the suffix numbering while both sheet instances have the same
+suffix, its message kept); DNP in a third variant; then kicad-cli-option BOMs (`--variant` among them) and
+Update PCB as a dry run. On pic_programmer, video, complex_hierarchy and kit-dev-coldfire-xilinx_5213: every
+step converged, native == wasm (reports, ops, canonical results, final files), every copy lists the same
+variants. Before 0072 the Update Symbols reports listed the symbols in different orders in the two cores.
+
+KiCad's own BOM of the server copy's final files: the pristine pinned kicad-cli's `sch export bom` with the
+same options (the Attributes preset, `--variant Assembly-2`, the DNP and exclude columns with `--variant
+Assembly-1`) equals what the steps exported, on all four projects: KiCad reads our variants and their flags
+from the files we save as it reads its own.
+
+### Two browsers (`scripts/sch-symbols-test.sh`, Cairo and WebGPU)
+
+G1–G8 on complex_hierarchy, 9/9 on both renderers: a variant added from the Design Variants panel is one op,
+Bob lists it, Alice shows it while Bob shows the default (no op); the Properties panel's selection actions set
+DNP on two capacitors for Alice's variant only (one group; Bob's copy has it in that variant, not in the
+default; the switch checked); Swap from the selection's actions and Alt+S trade the two symbols' places and back
+(a group each); Change Symbol from the selection's actions changes C103 to `Device:C` (the library fetched
+first; KiCad's report line); Update Symbols from Library on every symbol is one group with 73 report lines,
+undone in one step; a pin's function set from the Properties panel (C104 changed to the SWD connector, pin 2
+SWDIO → TMS) is one group and Bob has it; Annotate's Reused Sheets choice is the `annotation` op in the
+annotation's group and Bob's panel opens with it; at phone width (390 px, touch) the Design Variants and Update
+Symbols panels fit and a tap shows a variant. The KiCad 10.0.8 round trip of the downloaded project (its
+`.kicad_pro` lists the variant, its sheets carry the variant's DNP): the sheets re-save at 20260306 and ERC
+runs (exit 0).
+
+The first browser run found the project's own library missing (every symbol "*** symbol not found ***"):
+KiCad expands `${KIPRJMOD}` from the process environment, which in a page names the board's directory; the
+core now gives the schematic's own project directory (ISSUES.md has the footprint side).

@@ -122,7 +122,7 @@ export class VariantsPanel {
     // A variant someone removed or renamed while it was shown: the default is shown (KiCad's rule)
     if (before !== this.state.current) {
       this.deps.onCurrent(this.state.current);
-      if (before) this.status.textContent = `"${before}" is gone: showing the default variant.`;
+      if (before) this.status.textContent = `Variant "${before}" was removed or renamed. Showing the default variant.`;
     }
     this.render();
   }
@@ -198,7 +198,7 @@ export class VariantsPanel {
         acts.append(
           button("Rename…", () => this.askName("rename", v.name)),
           button("Copy…", () => this.askName("copy", v.name)),
-          button("Description…", () => this.askDescription(v.name, v.description ?? "")),
+          button("Edit Description…", () => this.askDescription(v.name, v.description ?? "")),
           button("Delete…", () => this.askDelete(v.name)),
         );
         li.append(text, acts);
@@ -206,7 +206,7 @@ export class VariantsPanel {
       }),
     );
     if (!this.state.variants.length) {
-      this.list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "This project has no variants yet." }));
+      this.list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No design variants yet." }));
     }
   }
 
@@ -232,12 +232,12 @@ export class VariantsPanel {
     const name = entry(action === "add" ? "Name" : "New name");
     const desc = entry("Description");
     const fields = action === "rename" ? [name.row] : [name.row, desc.row];
-    const question = action === "add" ? "Add a design variant:" : action === "rename" ? `Rename "${from}":` : `Copy "${from}" to a new variant:`;
+    const question = action === "add" ? "Add a design variant:" : action === "rename" ? `Rename "${from}" to:` : `Copy "${from}" to:`;
     const yes = action === "add" ? "Add Variant" : action === "rename" ? "Rename" : "Copy";
     this.ask(question, fields, yes, () => {
       const n = name.input.value.trim();
       if (!n) {
-        this.status.textContent = "A variant needs a name.";
+        this.status.textContent = "Enter a variant name.";
         return;
       }
       const request: SchVariantEditRequest =
@@ -249,11 +249,11 @@ export class VariantsPanel {
 
   private askDescription(name: string, now: string) {
     const desc = entry("Description", now);
-    this.ask(`Description of "${name}":`, [desc.row], "Save", () => void this.edit({ action: "describe", name, description: desc.input.value.trim() }));
+    this.ask(`Description for "${name}":`, [desc.row], "Save", () => void this.edit({ action: "describe", name, description: desc.input.value.trim() }));
   }
 
   private askDelete(name: string) {
-    this.ask(`Delete "${name}"? Its symbols' values for this variant are removed too.`, [], "Delete Variant", () =>
+    this.ask(`Delete "${name}"? All field values and attribute overrides for this variant will be removed.`, [], "Delete Variant", () =>
       void this.edit({ action: "delete", name }),
     );
   }

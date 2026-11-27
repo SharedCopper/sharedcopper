@@ -831,45 +831,49 @@ Decisions (increment g, Claude, 2026-11-27, from the source at the pinned commit
   put back).
 
 Steps (increment g):
-1. [ ] Patches 0070 (Change/Update Symbols without the dialog), 0071 (swaps and attributes without a frame);
+1. [x] Patches 0070 (Change/Update Symbols without the dialog), 0071 (swaps and attributes without a frame),
+       0072 (Change Symbols in reference order, not by address);
        core `sch_symbol_edits`, swaps/attributes/actions in `sch_selection`, the pin's functions in
        `sch_properties`, the `variants` and `annotation` project items, script steps, Embind
-2. [ ] Smoke (`scripts/sch-symbols/smoke.sh`) native == wasm, converged; kicad-cli's BOM (`--variant`) on the
-       final files
-3. [ ] App: protocol, worker, Change/Update Symbols panel, selection actions (swaps, attributes), pin
-       functions, the variant switcher and variant management, Annotate's Reused Sheets; e2e; KiCad 10.0.8
-       round trip
-4. [ ] Every suite, docs, Gemini 4 Neon review, merge
+2. [x] Smoke (`scripts/sch-symbols/smoke.sh`: 35 schematic and 4 project steps on 4 projects, every step
+       converged, native == wasm); kicad-cli's BOM (`--variant` among them) on the final files equal (12/12)
+3. [x] App: protocol, worker, the Update Symbols / Change Symbols panel, the selection's actions (swaps,
+       attributes, the pin swap preference), a pin's functions, the Design Variants panel, Annotate's Reused
+       Sheets, Alt+S; e2e G1–G8 (`scripts/sch-symbols-test.sh`, 9/9 on Cairo and WebGPU); KiCad 10.0.8 round
+       trip (sheets 20260306, ERC exit 0)
+   Left out of g: "Edit Symbol Fields" beyond the Properties panel (the symbol dialog's field grid: order,
+   show name, font) and Set / Clear Variant Symbol (a variant's own library symbol: needs the chooser's
+   compatibility check, `ValidateVariantSymbolCompatibility()`); neither was in the task's list for g.
+4. [ ] Every suite (`m10-all.sh`, now 38) on the merge with master (`ad71581`), docs, Gemini 4 Neon review,
+       merge  <- current
 
-Where to resume (next: increment g, then d → e → f). From the source at the pinned commit (Claude,
-2026-11-27; g not started):
-- **Annotation options** are done (M9 increment 5: the Annotate panel has the dialog's scope, order,
-  numbering and reset options, `core-harness/src/sch_hierarchy.h`): g only needs a check that nothing is
-  missing (e.g. "Allow reference reuse", "Recursive").
-- **Change Symbols / Update Symbols from Library**: the logic is `DIALOG_CHANGE_SYMBOLS::processSymbols()` /
-  `processSymbol()` (`eeschema/dialogs/dialog_change_symbols.cpp`:564–, 969 lines; reached from
-  `SCH_EDIT_TOOL::ChangeSymbols()`, `tools/sch_edit_tool.cpp`:2731): split it frameless (as 0031 did for
-  pcbnew's Change/Update Footprints), one capturing commit; the symbols come from the project's and the
-  official symbol libraries the page already fetches for placement (`sch_symbols.h`).
-- **Unit swap and pin swap**: `SCH_EDIT_TOOL::Swap()` (1734), `SwapPins()` (1944), `SwapPinLabels()` (2159),
-  `SwapUnitLabels()` (2210): tool actions, run as the M9 edit tools are (patches 0048/0049).
-- **Alternate pin functions**: `SCH_PIN::SetAlt()` through the pin's properties (the Properties panel's
-  path, `sch_properties.h`), as the symbol properties dialog's pin table sets it.
-- **DNP / exclude flags**: `SCH_EDIT_TOOL::SetAttribute()` (4060) for a selection; per symbol they are
-  properties already (check the Properties panel shows them), and the Symbol Fields Table (c) edits them.
-- **Edit Symbol Fields**: the symbol properties dialog's fields grid; the Properties panel edits fields one
-  by one (M9): add what the grid has beyond it (field order, show name, font/size if needed).
-- **Variants** exist at the pinned commit (`SCHEMATIC::GetVariantNames()`, `AddVariant()`,
-  `SetCurrentVariant()`, schematic.h:723–770; the fields table's variant list,
-  `DIALOG_SYMBOL_FIELDS_TABLE::onAddVariant()` and friends): the variant set and the current variant are
-  project/schematic data (decide what is an op and what is per user, as c did for the table's view), and
-  the fields table's variant columns follow (`SetCurrentVariant()` on its model).
-- d (Schematic Setup) can use the project item registry c added (`sch_project_items.h`) for pieces, or
-  master's whole-file item (`project-file`, B3a); decide by merge granularity (two people editing
-  different settings at once).
+Where to resume (next: increment d, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
+after g):
+- **d, Schematic Setup** is `DIALOG_SCHEMATIC_SETUP` (`eeschema/dialogs/dialog_schematic_setup.cpp`:60–170),
+  pages: General / Formatting (`PANEL_SETUP_FORMATTING`), Annotation (`PANEL_EESCHEMA_ANNOTATION_OPTIONS`: sort
+  order, method, start number, reused sheets; g made reused sheets the `annotation` project item: extend it
+  there, and decide whether the other three become shared now that they are Setup's, c kept them per
+  browser), Field Name Templates (`PANEL_TEMPLATE_FIELDNAMES` on `project.m_TemplateFieldNames`), BOM Presets
+  (c's `bom-presets` item already); Electrical Rules / Violation Severity (`PANEL_SETUP_SEVERITIES` on
+  `ERC_ITEM::GetItemsWithSeverities()`), Compare Symbol with Library (`PANEL_SETUP_SYMBOL_PARITY`), Pin Conflicts
+  Map (`PANEL_SETUP_PINMAP`); Project / Net Classes (`PANEL_SETUP_NETCLASSES` on the project file's
+  `NetSettings()`, shared with the board), Bus Alias Definitions (`PANEL_SETUP_BUSES`), Net Chains, Text Variables
+  (`PANEL_TEXT_VARIABLES` on `Prj()`); Schematic Data / Embedded Files. Each page reads and writes settings
+  objects (no frame needed for the data): every piece a project item in `sch_project_items.h` (KIID, KiCad's
+  JSON as its state), or master's whole-file `project-file` item (B3a): pieces merge two people's edits of
+  different settings, the whole file does not. The save writes only the keys the document owns
+  (`SchProjectFileText()`, sch_collab.cpp: BOM presets, variants, reused-sheet numbering so far); net classes
+  are the board's too (its own project-file handling), so check what B3a does there first.
+- **e, Find / Replace and the net navigator**: eeschema's `SCH_FIND_REPLACE_TOOL` (`tools/sch_find_replace_tool.cpp`)
+  on `EDA_SEARCH_DATA`; Replace edits are commits. Net navigator: `SCH_EDIT_FRAME::RefreshNetNavigator()` data.
+- **f, plots and netlists as jobs**: as c's BOM jobs (`eeschema/sch_export_jobs.cpp`, the server's
+  `/api/projects/<id>/export/...` family, kicad-cli's options): `JobExportPlot()` (PDF, SVG, DXF, HPGL, PS),
+  `JobExportNetlist()` (KiCad, OrCAD, Allegro, PADS, Cadstar, SPICE, XML); move them out of the jobs handler as
+  0046/0067 did, compare with the pinned kicad-cli.
 Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
-`setsid -f`) and `scripts/compare/m10-all.sh` (36 suites). Sentinel disk: check `df -h ~` first (26G free
-after c's run; `~/build/KiCadWeb-623d4898` and `-2b22dacf` outputs already removed).
+`setsid -f`) and `scripts/compare/m10-all.sh` (38 suites). Sentinel disk: check `df -h ~` first (26G free
+before g's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
+hosting, the GPU and collab-reconnect work).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -1366,6 +1370,21 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   the editing copy only after Duplicate and Annotate): the settings hold local state (the Annotate panel's
   options) that is not an op. The save now writes only `schematic.bom_presets` / `bom_fmt_presets` (when the
   file has them or the project has presets); the project-sync, fields-table and sch-collab smokes pass.
+- M10 g: the first wasm build failed on names KiCad's headers take: `MATCH::SELECTED` (`error: expected
+  unqualified-id`, `eda_item_flags.h:43: #define SELECTED (1UL << 11)`) and `MATCH::LIB_ID` (the class); the
+  enumerators are now `ALL_SYMBOLS`, `SELECTED_SYMBOLS`, `REFERENCE`, `VALUE`, `LIBRARY_ID`.
+- M10 g: the first smoke's Update Symbols reports differed between the cores (`native ... "Update symbol #PWR07
+  ..."`, `wasm ... "Update symbol J1 ..."`): `DIALOG_CHANGE_SYMBOLS` keeps the symbols in a
+  `std::map<SCH_SYMBOL*, ...>` (address order), which also decides the numbers given when a reference's
+  prefix changes. Patch 0072: reference order, KIIDs for ties. Annotate's message naming a sheet file by its
+  full path (the copy's run directory) is compared with the project directory as `${KIPRJMOD}/`.
+- M10 g: the official `MCU_Microchip_ATtiny` library has no alternate pin functions; the tests use
+  `Connector:Conn_ARM_SWD_TagConnect_TC2030` (pin 2: SWDIO / TMS).
+- M10 g: in the page, Update Symbols from Library found none of the project's own symbols (every one `***
+  symbol not found ***`, the library `{"available":false,"project":true}`) while both CLI cores did: KiCad
+  expands `${KIPRJMOD}` from the process environment, set by the project loaded last (the page's board, in its
+  own directory). The symbol library lookup substitutes the schematic's project directory; the footprint
+  side (`LIBRARY_SOURCE`) is in ISSUES.md.
 
 ## Progress
 

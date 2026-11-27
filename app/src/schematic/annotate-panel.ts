@@ -87,8 +87,8 @@ export class AnnotatePanel {
     this.regroup = new Switch("Regroup units", false);
     // KiCad 10's Reused Sheets choice: a project setting, so everyone's references follow it
     this.reused = new Segmented("Reused sheets", [
-      ["separate", "Number each instance separately (R1, R2 …)"],
-      ["suffix", "Number each file once, add the sheet's suffix (R1_M1, R1_M2 …)"],
+      ["separate", "Number each sheet instance separately (R1, R2 ...)"],
+      ["suffix", "Number each file once and add the sheet's reference suffix (R1_M1, R1_M2 ...)"],
     ], "separate");
     this.reused.el.classList.add("wrap", "stack");
 

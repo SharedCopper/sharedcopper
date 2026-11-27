@@ -63,8 +63,8 @@ across individual symbols or grouped rows, add or remove fields, toggle DNP or E
 changes as a single edit. Export a BOM with KiCad's View presets and Format presets (or save your own presets to
 the project for everyone), matching `kicad-cli sch export bom` output. Decoupling links appear on the schematic too;
 link a capacitor by clicking it, then the pin it decouples. Update Symbols from Library and Change Symbols
-work like KiCad's, each applied as a single edit with KiCad's report; selected symbols, pins, and labels can be
-swapped, pins set to an alternate function, and DNP and exclude flags toggled. Design variants belong to the
+work like KiCad's, each applied as a single edit with KiCad's report. Selected symbols, pins, and pin or unit labels
+can be swapped, pins set to an alternate function, and Do not Populate (DNP) and exclude flags toggled. Design variants belong to the
 project, and each person chooses which variant to view and edit. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps

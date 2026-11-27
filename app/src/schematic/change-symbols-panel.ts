@@ -105,7 +105,7 @@ export class ChangeSymbolsPanel {
 
     this.modeSwitch = new Segmented<Mode>("Action", [
       ["update", "Update from Library"],
-      ["change", "Change to Another Symbol"],
+      ["change", "Change Symbols"],
     ], "update", (m) => void this.setMode(m));
     this.modeSwitch.el.classList.add("wrap");
 
@@ -304,7 +304,7 @@ export class ChangeSymbolsPanel {
   /** The dialog's Update / Change button: one edit; KiCad's report under it. */
   async apply() {
     if (this.mode === "change" && !this.newId.value.includes(":")) {
-      this.status.textContent = "Enter the new symbol's library identifier (library:symbol), or choose one.";
+      this.status.textContent = "Enter a library identifier (library:symbol) or choose a symbol.";
       this.newId.focus();
       return null;
     }

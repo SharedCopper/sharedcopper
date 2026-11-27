@@ -356,7 +356,7 @@ export async function openProject(opts: {
       schematic: session,
       project: project.id,
       onCurrent: (name) => {
-        opts.status(name ? `Showing variant ${name}` : "Showing the default variant");
+        opts.status(name ? `Showing variant "${name}"` : "Showing the default variant");
         void fieldsTable.refresh();
         void inspector?.refresh();
       },
