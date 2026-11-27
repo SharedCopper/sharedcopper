@@ -172,6 +172,11 @@ bash scripts/sch-setup-test.sh cairo webgpu   # two browsers: the Setup panel's 
                                        # people on one page, undo, a reload, phone width, KiCad 10.0.8 round trip
 ```
 
+M10 d2 added the Project and Schematic Data pages to both: Net Classes and Text Variables, which the board
+shares (`core-harness/src/project_pieces.h`: the same change goes to the board's document), Bus Alias
+Definitions, Net Chains and Embedded Files (pieces of the root sheet file). The smoke's oracle also reads the
+root sheet file and compares kicad-cli's XML netlist (each net's class, the chains) with ours.
+
 Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
 board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
 overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
@@ -434,7 +439,8 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
 | `core-harness/src/sch_fields_table.cpp` | The Symbol Fields Table (the dialog's model, its actions, Apply), BOM export (the Export tab's, kicad-cli's jobs), the project's BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
 | `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, a pin's alternate function, design variants, the `variants` project item |
-| `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), their per-value merge, what the save writes |
+| `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), their per-value merge, what the save writes; net chains and embedded files |
+| `core-harness/src/project_pieces.cpp` | the project file's pieces the schematic and the board share (net settings, text variables), KiCad's `PARAM` helpers |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |

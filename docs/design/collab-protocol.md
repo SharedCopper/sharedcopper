@@ -303,6 +303,18 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   Setup's Annotation values too and join the annotation's group when Annotate changes them, as
   `~DIALOG_ANNOTATE()` stores them. What stays each browser's: Annotate's scope, recursion, regrouping and
   reset choices (eeschema's own settings), the page a panel shows and its unapplied changes.
+- **Setup's Project and Schematic Data pages** (M10 d2): `net-settings` (`NET_SETTINGS`: the net classes,
+  **keyed by name** in the state so classes merge one by one, their `netclass_patterns` and the
+  `net_chain_classes`), `bus-aliases` (`BUS_ALIASES`: `schematic.bus_aliases`), `text-variables`
+  (`TEXT_VARIABLES`: `text_variables`), and two pieces of the root sheet file: `net-chains` (`NET_CHAINS`: the
+  committed chains, `{name: {from, to, net_class?, color?, nets?}}` as `(net_chain ...)` stores them; a set
+  deletes the chains that went, puts terminals, classes and colours where the file's parser puts them and lets
+  a connectivity rebuild recreate the new ones) and `embedded-files` (`EMBEDDED_FILES`: `{embedded_fonts,
+  files: {name: {type, checksum, data}}}`, the data as KiCad stores it). Inside a parameter, a change of a key
+  to null removes it (a class, a variable, an alias, a file, a chain). **The net settings and text variables
+  are the board's too** (`core-harness/src/project_pieces.h`): the board's document has the same two pseudo
+  items, applied after a whole `project-file` op (then `SynchronizeNetsAndNetClasses()`), and the page sends
+  the same change to the board's session; the server keeps the board's project file after such a group.
 - **Design variants**: which variant a page shows and edits is that browser's own (eeschema keeps it per
   window), never an op; edits made while a variant is shown carry that variant's values in the symbols'
   states like any other edit. A copy whose shown variant is removed or renamed by someone else falls back

@@ -14,6 +14,16 @@
 //   D7  Annotation: the unit notation; Annotate's order joins its group as the project's setting
 //   D8  after a reload the settings come from the server's copy
 //   D9  phone width (390 px): the panel and the pin map fit; a tap changes a page
+//   D10 Net Classes (M10 d2): a class added, named, with a wire thickness, a colour and an assignment: one op on
+//       the schematic and the same change on the board; Bob's panel, both boards and the project file have it
+//   D11 a class name in use is refused with KiCad's message; two people changing different classes keep both
+//   D12 Text Variables: Bob's variable is in the project file and on the board; an empty name is refused
+//   D13 Bus Alias Definitions: Alice's alias reaches Bob and the project file
+//   D14 Embedded Files: two files embedded at once; Bob downloads one (same bytes), removes the other, embeds
+//       fonts; the root sheet file holds them
+//   D15 Net Chains: a chain made through the core (Create Net Chain) is renamed and given a chain class and a
+//       colour by Bob (one group of two ops); the class reaches the board; an invalid name is refused
+//   D16 phone width: the Net Classes and Net Chains pages fit
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh; its .kicad_pro has the settings.
 //
@@ -136,11 +146,19 @@ const setupOf = (p) => ev(p, () => {
 const proOf = (srv) => JSON.parse(srv.files[`${PROJECT}.kicad_pro`] ?? "{}");
 const openSetup = async (p, label, tap = false) => {
   const btn = p.page.locator('#sch-draw [data-action="setup"]');
-  if (!(await ev(p, () => window.kicadweb.project.setup.shown))) await (tap ? btn.tap() : btn.click());
+  const opening = !(await ev(p, () => window.kicadweb.project.setup.shown));
+  if (opening) await (tap ? btn.tap() : btn.click());
   await p.page.waitForFunction(() => window.kicadweb.project.setup.shown && window.kicadweb.project.setup.setup, null, { timeout: 30000 });
+  // (the panel scrolls into view once it has its pages: let it settle before aiming at a chip)
+  if (opening) await p.page.waitForTimeout(400);
   const tab = p.page.locator("#sch-setup .segmented [role=radio]", { hasText: label });
   await (tap ? tab.first().tap() : tab.first().click());
-  await p.page.waitForFunction((l) => document.querySelector("#sch-setup .segmented [role=radio][aria-checked=true]")?.textContent === l, label, { timeout: 10000 });
+  await p.page
+    .waitForFunction((l) => document.querySelector("#sch-setup .segmented [role=radio][aria-checked=true]")?.textContent === l, label, { timeout: 10000 })
+    .catch(async (e) => {
+      const pager = await ev(p, () => [...document.querySelectorAll("#sch-setup .segmented")].slice(0, 2).map((s) => s.outerHTML.slice(0, 600)));
+      throw new Error(`${e.message}: the page chips ${JSON.stringify(pager)}`);
+    });
 };
 const applySetup = async (p) => {
   const seq0 = await ev(p, () => window.kicadweb.project.session.serverSeq);
@@ -393,6 +411,235 @@ try {
       f2,
       table,
     });
+    await phone.ctx.close();
+  }
+
+  // ---- M10 d2: the Project and Schematic Data pages
+  const boardSeq = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+  const boardSettled = async (pages) => {
+    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+    const t = Date.now();
+    while (Date.now() - t < 20000) {
+      const seqs = await Promise.all(pages.map(boardSeq));
+      if (seqs.every((s) => s === seqs[0])) return seqs[0];
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return -1;
+  };
+  const piecesOf = (p) => ev(p, () => window.kicadweb.project.boardPieces().then((r) => r.pieces));
+  const li = (p, attr, value) => p.page.locator(`#sch-setup li[${attr}="${value}"]`);
+  const entry = (loc, label) => loc.locator(".entry", { has: loc.page().locator("label", { hasText: exact(label) }) }).locator("input");
+
+  // D10 Net Classes: a class added, named, given a wire thickness and a colour, an assignment to it; one
+  // op on the schematic and the same change on the board; Bob's panel, both boards and the file have it
+  {
+    const seq0 = (await schServer()).seq;
+    const b0 = await boardSeq(alice);
+    await openSetup(alice, "Net Classes");
+    await alice.page.locator("#sch-setup button", { hasText: "Add Net Class" }).click();
+    const row0 = li(alice, "data-netclass", "Untitled Net Class");
+    await entry(row0, "Name").fill("HighSpeed");
+    const row1 = li(alice, "data-netclass", "HighSpeed");
+    await entry(row1, "Wire thickness (mils)").fill("10");
+    await entry(row1, "Color").fill("#0000c2");
+    await alice.page.locator("#sch-setup button", { hasText: "Add Assignment" }).click();
+    await entry(li(alice, "data-pattern", "0"), "Pattern").fill("/VCC*");
+    await ev(alice, () => {
+      const s = window.kicadweb.project.setup;
+      s.set("/netclass_patterns", s.get("/netclass_patterns").map((p, i) => (i === 0 ? { ...p, netclass: "HighSpeed" } : p)));
+    });
+    await applySetup(alice);
+    const c = await converge([alice, bob]);
+    const bs = await boardSettled([alice, bob]);
+    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
+    const [pa, pb] = [await piecesOf(alice), await piecesOf(bob)];
+    await openSetup(bob, "Net Classes");
+    const sb = await setupOf(bob);
+    const pro = proOf(await schServer());
+    const hs = pro.net_settings?.classes?.find((x) => x.name === "HighSpeed");
+    step({
+      name: "D10 Net Classes: a class added with a wire thickness, a colour and an assignment is one op on the schematic and the same change on the board; Bob's panel, both boards and the project file have it",
+      ...checked({
+        converged: c.converged,
+        oneGroup: (await schServer()).seq === seq0 + 1,
+        oneOp: ops.length === 1 && ops[0].kiid === "net-settings",
+        boardGroup: bs === b0 + 1,
+        boards: pa?.["net-settings"]?.classes?.HighSpeed?.wire_width === 10 && JSON.stringify(pa) === JSON.stringify(pb),
+        bobPanel: sb.base["net-settings"].classes.HighSpeed?.schematic_color === "rgb(0, 0, 194)",
+        file: hs?.wire_width === 10 && pro.net_settings?.netclass_patterns?.some((p) => p.pattern === "/VCC*" && p.netclass === "HighSpeed"),
+      }),
+      ops,
+      bs,
+      b0,
+    });
+  }
+
+  // D11 Net Classes, KiCad's checks: a name in use (case aside) is refused with KiCad's message; two people
+  // change different classes and both keep theirs
+  {
+    const seq0 = (await schServer()).seq;
+    await alice.page.locator("#sch-setup button", { hasText: "Add Net Class" }).click();
+    await entry(li(alice, "data-netclass", "Untitled Net Class"), "Name").fill("highspeed");
+    await alice.page.locator("#sch-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
+    await alice.page.waitForTimeout(300);
+    const msg = await statusOf(alice);
+    await alice.page.locator("#sch-setup .dlg-actions button", { hasText: "Revert" }).click();
+    await entry(li(alice, "data-netclass", "HighSpeed"), "Bus thickness (mils)").fill("16");
+    await entry(li(bob, "data-netclass", "Default"), "Wire thickness (mils)").fill("8");
+    await applySetup(bob);
+    await converge([alice, bob]);
+    await alice.page.waitForFunction(() => window.kicadweb.project.setup.base["net-settings"].classes.Default.wire_width === 8, null, { timeout: 30000 });
+    await applySetup(alice);
+    const c = await converge([alice, bob]);
+    await boardSettled([alice, bob]);
+    const pro = proOf(await schServer());
+    const cls = Object.fromEntries((pro.net_settings?.classes ?? []).map((x) => [x.name, x]));
+    const pa = await piecesOf(alice);
+    step({
+      name: "D11 Net Classes: a name already in use is refused with KiCad's message; two people changing different classes both keep theirs (schematic and board)",
+      ...checked({
+        message: msg === "Netclass name already in use.",
+        converged: c.converged,
+        twoGroups: (await schServer()).seq === seq0 + 2,
+        both: cls.Default?.wire_width === 8 && cls.HighSpeed?.bus_width === 16,
+        board: pa?.["net-settings"]?.classes?.Default?.wire_width === 8 && pa?.["net-settings"]?.classes?.HighSpeed?.bus_width === 16,
+      }),
+      msg,
+    });
+  }
+
+  // D12 Text Variables: Bob adds a variable; the schematic and the board have it; an empty name is refused
+  {
+    await openSetup(bob, "Text Variables");
+    await bob.page.locator("#sch-setup button", { hasText: "Add Variable" }).click();
+    const row0 = li(bob, "data-variable", "VARIABLE");
+    await entry(row0, "Text Substitution").fill("B");
+    await entry(row0, "Variable Name").fill("REVISION");
+    await applySetup(bob);
+    const c = await converge([alice, bob]);
+    await boardSettled([alice, bob]);
+    const pro = proOf(await schServer());
+    const pa = await piecesOf(alice);
+    await bob.page.locator("#sch-setup button", { hasText: "Add Variable" }).click();
+    await entry(li(bob, "data-variable", "VARIABLE"), "Variable Name").fill("");
+    await bob.page.locator("#sch-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
+    await bob.page.waitForTimeout(300);
+    const msg = await statusOf(bob);
+    await bob.page.locator("#sch-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "D12 Text Variables: Bob's variable is in the schematic's project file and on the board; an empty name is refused with KiCad's message",
+      ...checked({
+        converged: c.converged,
+        file: pro.text_variables?.REVISION === "B",
+        board: pa?.["text-variables"]?.text_variables?.REVISION === "B",
+        message: msg === "Variable name cannot be empty.",
+      }),
+      msg,
+    });
+  }
+
+  // D13 Bus Alias Definitions: Alice's alias reaches Bob's copy and the project file
+  {
+    await openSetup(alice, "Bus Alias Definitions");
+    await alice.page.locator("#sch-setup button", { hasText: "Add Alias" }).click();
+    const row0 = li(alice, "data-alias", "ALIAS");
+    await entry(row0, "Members").fill("D0 D1 D2 D3");
+    await entry(row0, "Alias").fill("DATA");
+    await applySetup(alice);
+    const c = await converge([alice, bob]);
+    await openSetup(bob, "Bus Alias Definitions");
+    const sb = await setupOf(bob);
+    const pro = proOf(await schServer());
+    step({
+      name: "D13 Bus Alias Definitions: Alice's alias reaches Bob's copy and panel and the project file",
+      ...checked({
+        converged: c.converged,
+        bob: JSON.stringify(sb.base["bus-aliases"].schematic?.bus_aliases?.DATA) === JSON.stringify(["D0", "D1", "D2", "D3"]),
+        file: JSON.stringify(pro.schematic?.bus_aliases?.DATA) === JSON.stringify(["D0", "D1", "D2", "D3"]),
+      }),
+    });
+  }
+
+  // D14 Embedded Files: Alice embeds two files (at once); Bob downloads one with the same bytes; Bob removes the
+  // other and turns on "Embed fonts" (Apply); the root sheet file holds them
+  {
+    const text = "SharedCopper embedded file\nsecond line\n";
+    await openSetup(alice, "Embedded Files");
+    await alice.page.locator("#sch-setup input[type=file]").setInputFiles([
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(text) },
+      { name: "spare.txt", mimeType: "text/plain", buffer: Buffer.from("spare\n") },
+    ]);
+    await alice.page.waitForFunction(() => Object.keys(window.kicadweb.project.setup.base["embedded-files"].files).length === 2, null, { timeout: 30000 });
+    let c = await converge([alice, bob]);
+    await openSetup(bob, "Embedded Files");
+    const [download] = await Promise.all([bob.page.waitForEvent("download"), li(bob, "data-file", "notes.txt").locator("button", { hasText: "Download" }).click()]);
+    const got = await readFile(await download.path(), "utf8");
+    await li(bob, "data-file", "spare.txt").locator("button", { hasText: "Remove" }).click();
+    await bob.page.locator('#sch-setup [data-ptr="/embedded_fonts"]').click();
+    await applySetup(bob);
+    const c2 = await converge([alice, bob]);
+    const root = (await schServer()).files[`${PROJECT}.kicad_sch`] ?? "";
+    step({
+      name: "D14 Embedded Files: two files embedded at once reach Bob, who downloads one (same bytes), removes the other and embeds fonts; the root sheet file holds them",
+      ...checked({
+        converged: c.converged && c2.converged,
+        download: got === text,
+        rootHas: root.includes('(name "notes.txt")') && !root.includes('(name "spare.txt")'),
+        fonts: root.includes("(embedded_fonts yes)"),
+      }),
+    });
+  }
+
+  // D15 Net Chains: a chain made by Alice (desktop KiCad's Create Net Chain, through the core) is listed for
+  // Bob, who renames it, gives it a chain class and a colour; one group of two ops (the chain, its class) and
+  // the class on the board too; an invalid name is refused with KiCad's message
+  {
+    const made = await ev(alice, () => window.kicadweb.project.createNetChain("CHAIN_A"));
+    let c = await converge([alice, bob]);
+    await openSetup(bob, "Net Chains");
+    const listed = (await setupOf(bob)).base["net-chains"].chains;
+    let renamed = false, cls = false, color = false, board = false, oneGroup = false, msg = "";
+    if (made.ok && listed.CHAIN_A) {
+      const seq0 = (await schServer()).seq;
+      const row0 = li(bob, "data-chain", "CHAIN_A");
+      await entry(row0, "Name").fill("CHAIN A");
+      await bob.page.locator("#sch-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
+      await bob.page.waitForTimeout(300);
+      msg = await statusOf(bob);
+      await entry(row0, "Name").fill("CHAIN_B");
+      const row1 = li(bob, "data-chain", "CHAIN_B");
+      await entry(row1, "Chain class").fill("Clocks");
+      await entry(row1, "Color").fill("#c81e1e");
+      await applySetup(bob);
+      c = await converge([alice, bob]);
+      await boardSettled([alice, bob]);
+      const sa = await setupOf(alice);
+      const pa = await piecesOf(alice);
+      oneGroup = (await schServer()).seq === seq0 + 1;
+      renamed = !!sa.base["net-chains"].chains.CHAIN_B && !sa.base["net-chains"].chains.CHAIN_A;
+      cls = sa.base["net-chains"].net_chain_classes.CHAIN_B === "Clocks";
+      color = sa.base["net-chains"].chains.CHAIN_B?.color === "rgb(200, 30, 30)";
+      board = pa?.["net-settings"]?.net_chain_classes?.CHAIN_B === "Clocks";
+    }
+    const root = (await schServer()).files[`${PROJECT}.kicad_sch`] ?? "";
+    step({
+      name: "D15 Net Chains: a chain Alice makes is listed for Bob, who renames it and gives it a chain class and a colour (one group); the class is on the board too; an invalid name is refused",
+      ...checked({ made: made.ok === true, listed: !!listed.CHAIN_A, converged: c.converged, oneGroup, renamed, cls, color, board,
+        message: msg === "Net chain name 'CHAIN A' contains invalid characters.", file: root.includes('(net_chain "CHAIN_B"') }),
+      made,
+      msg,
+    });
+  }
+
+  // D16 phone width: the Net Classes and Net Chains pages fit
+  {
+    const phone = await open("Phone", { width: 390, height: 844 }, true);
+    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await openSetup(phone, "Net Classes", true);
+    const f1 = await fit(phone, "sch-setup");
+    await openSetup(phone, "Net Chains", true);
+    const f2 = await fit(phone, "sch-setup");
+    step({ name: "D16 phone width (390 px): the Net Classes and Net Chains pages fit", ...checked({ netClasses: fits(f1), netChains: fits(f2) }), f1, f2 });
     await phone.ctx.close();
   }
 

@@ -368,7 +368,11 @@ export async function openProject(opts: {
   );
   await variants.restore();
   // eeschema's Schematic Setup: the project's settings, one op group per page's Apply
-  const setup = new SchematicSetupPanel({ core: client, schematic: session, onMessage: opts.status }, panelHost("sch-setup"), document.body);
+  const setup = new SchematicSetupPanel(
+    { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status },
+    panelHost("sch-setup"),
+    document.body,
+  );
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -677,6 +681,15 @@ export async function openProject(opts: {
     annotate: (options: Partial<SchAnnotateOptions>) => session.edit(() => client.request("kicadweb.schannotate.v1.Annotate", options)),
     undo: () => session.undo(),
     redo: () => session.redo(),
+    /** Commit a potential net chain under a name (desktop KiCad's Create Net Chain; the page has no tool for it yet). */
+    createNetChain: async (name: string, index = 0) => {
+      const { potentials } = await client.request("kicadweb.schsetup.v1.NetChainPotentials", {});
+      const p = potentials[index];
+      if (!p) return { ok: false, ops: [], error: "no potential net chain" };
+      return session.edit(() => client.request("kicadweb.schsetup.v1.NetChainCreate", { name, from: p.from, to: p.to }));
+    },
+    /** The board's copy of the project file's shared pieces (net classes, text variables). */
+    boardPieces: () => client.request("kicadweb.schsetup.v1.BoardPieces", {}),
     viewState,
     setMode,
     mode: () => mode,

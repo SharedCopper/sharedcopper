@@ -241,6 +241,12 @@ interface KiCadCore {
   schSetCurrentVariant(sch: number, name: string): string;
   schSetup(sch: number): string;
   schSetupSet(sch: number, json: string): string;
+  schEmbeddedFileAdd(sch: number, json: string): string;
+  schEmbeddedFileData(sch: number, name: string): string;
+  schNetChainPotentials(sch: number): string;
+  schNetChainCreate(sch: number, json: string): string;
+  boardProjectPieces(board: number): string;
+  boardProjectPieceSet(board: number, json: string): string;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -770,6 +776,24 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schsetup.v1.Set"(request) {
     return schEdit((c, s) => c.schSetupSet(s, JSON.stringify(request)));
+  },
+  "kicadweb.schsetup.v1.EmbedFile"(request) {
+    return schEdit((c, s) => c.schEmbeddedFileAdd(s, JSON.stringify(request)));
+  },
+  "kicadweb.schsetup.v1.EmbeddedFile"({ name }) {
+    return JSON.parse(need().schEmbeddedFileData(needSch(), name));
+  },
+  "kicadweb.schsetup.v1.NetChainPotentials"() {
+    return JSON.parse(need().schNetChainPotentials(needSch()));
+  },
+  "kicadweb.schsetup.v1.NetChainCreate"(request) {
+    return schEdit((c, s) => c.schNetChainCreate(s, JSON.stringify(request)));
+  },
+  "kicadweb.schsetup.v1.BoardPieces"() {
+    return board ? JSON.parse(need().boardProjectPieces(board)) : { ok: false, error: "no board open" };
+  },
+  "kicadweb.schsetup.v1.BoardSet"(request) {
+    return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
   },
   "kicadweb.schdraw.v1.Tool"({ tool }) {
     return schEdit((c, s) => c.schDrawTool(s, tool));

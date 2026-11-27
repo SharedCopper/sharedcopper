@@ -1135,17 +1135,35 @@ export interface SchVariants {
 
 /** Schematic Setup's pages (core-harness/src/sch_setup.h): each page's settings as KiCad stores them,
  *  KiCad's defaults (Reset to Defaults), the Violation Severity rows and the Pin Conflicts Map's pin types. */
-export type SchSetupPage = "sch-formatting" | "annotation" | "field-templates" | "erc-severities" | "symbol-parity" | "erc-pin-map";
+export type SchSetupPage =
+  | "sch-formatting"
+  | "annotation"
+  | "field-templates"
+  | "erc-severities"
+  | "symbol-parity"
+  | "erc-pin-map"
+  // the Project and Schematic Data pages (M10 d2): the net settings and text variables are the board's too
+  | "net-settings"
+  | "bus-aliases"
+  | "net-chains"
+  | "text-variables"
+  | "embedded-files";
+/** The pieces of the project file the board shares (core-harness/src/project_pieces.h). */
+export type SharedSetupPage = "net-settings" | "text-variables";
 export interface SchSetup {
   ok: boolean;
   error?: string;
   pages: Record<SchSetupPage, Record<string, unknown>>;
-  defaults: Record<SchSetupPage, Record<string, unknown>>;
+  /** KiCad's defaults (none for the net chains and embedded files: Reset to Defaults is off there). */
+  defaults: Partial<Record<SchSetupPage, Record<string, unknown>>>;
   severities: { key: string; title: string; heading?: boolean; pinMap?: boolean }[];
   pinTypes: string[];
+  /** The Net Chains page's member counts: each committed chain's nets. */
+  chainNets: Record<string, number>;
 }
 
-/** A page's changes: JSON pointers into its state, each with its new value. */
+/** A page's changes: JSON pointers into its state, each with its new value (null inside a parameter
+ *  removes that key: a net class, a variable, a file). */
 export interface SchSetupSetRequest {
   kiid: SchSetupPage;
   changes: Record<string, unknown>;
@@ -1451,6 +1469,15 @@ export interface Requests {
   /** Schematic Setup: every page, and a page's changes (one op group; `invalid`: the pointer refused). */
   "kicadweb.schsetup.v1.Get": [Record<string, never>, SchSetup];
   "kicadweb.schsetup.v1.Set": [SchSetupSetRequest, EditResult & { state?: Record<string, unknown>; invalid?: string }];
+  /** Embedded Files' Add (the file's bytes as base64; a file of that name is replaced) and a file's bytes. */
+  "kicadweb.schsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { state?: Record<string, unknown> }];
+  "kicadweb.schsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
+  /** The potential net chains (Create Net Chain's list) and committing one under a name (a net-chains op). */
+  "kicadweb.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
+  "kicadweb.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];
+  /** The board's copy of the shared pieces, and the same change to it (one op group on the board). */
+  "kicadweb.schsetup.v1.BoardPieces": [Record<string, never>, { ok: boolean; error?: string; pieces?: Record<SharedSetupPage, Record<string, unknown>> }];
+  "kicadweb.schsetup.v1.BoardSet": [{ kiid: SharedSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string }];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
   "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];
