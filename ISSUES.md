@@ -18,6 +18,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** project footprint libraries could be missing in Update PCB and Assign Footprints in
   the page while the CLI tests pass.
 
+## The server exited silently once during the git remote test on Windows
+
+- **What:** 2026-11-27 (hosting phase 1 branch, core with the virtual-filesystem fix), noook: one run of
+  `server/test/git-test.ts` of six failed with `TypeError: fetch failed` at step 5: the server process had ended
+  with nothing in its stdout or stderr (the core's own log was off), right after the import's commit was made.
+  The other five runs (four with `KICADWEB_CORE_LOG=1`) and every run on sentinel passed.
+- **Repro:** run `node server/test/git-test.ts --core <dir> --fonts <dir> --fixture .cache/testboards/esp-xb2-import
+  --out <dir>` on Windows repeatedly, with `KICADWEB_CORE_LOG=1`, and keep the server's exit code.
+- **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
+
 ## Image build fails when ftp.gnu.org is unreachable
 
 - **What:** CI "Build image" run 45523352347 (`7429044`, 2026-11-24 5:52 PM PST (01:52Z)) failed in

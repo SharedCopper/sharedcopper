@@ -25,7 +25,7 @@
 //       ('Delete "video"? This removes it for everyone.'), which a list refresh keeps, Cancel and Esc
 //       back out; then Delete: the row goes, 'Deleted "video". …'; the open page says "This board was
 //       deleted. An admin can restore it." and opens no new socket, the board 404s and leaves /healthz, its directory is in
-//       <data>/trash. A project's board has no row (and no Delete) of its own
+//       <data>/trash and the deletion in the metadata database. A project's board has no row (and no Delete) of its own
 //   P15 DELETE a project's board: 409 naming the project
 //   P16 delete a project (pic_programmer) from the list page while its page is open: its board and
 //       schematic go with it
@@ -43,6 +43,7 @@
 import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 
@@ -492,6 +493,17 @@ try {
     projects: (await api("GET", "/api/projects")).body.map((p) => p.id),
   });
   const exists = (p) => stat(p).then(() => true, () => false);
+  /** The metadata database's record of a deletion: its folder holds what it names, each marked deleted into it. */
+  const trashRecorded = (folder) => {
+    const db = new DatabaseSync(join(dataDir, "sharedcopper.db"), { readOnly: true });
+    try {
+      const r = db.prepare("SELECT deleted FROM trash WHERE folder = ?").get(folder);
+      if (!r) return false;
+      return JSON.parse(r.deleted).every((d) => db.prepare(`SELECT trash FROM ${d.kind === "board" ? "boards" : "projects"} WHERE id = ?`).get(d.id)?.trash === folder);
+    } finally {
+      db.close();
+    }
+  };
   /** A page open on @a path, counting the WebSockets it opens to /collab. */
   async function livePage(path, ready) {
     const { ctx, page } = await newPage();
@@ -575,9 +587,9 @@ try {
     const folder = r.body?.trash ?? "";
     const trashed = join(dataDir, "trash", folder);
     const files = {
-      meta: await exists(join(trashed, "boards", boardAloneId, "meta.json")),
+      base: await exists(join(trashed, "boards", boardAloneId, "base.kicad_pcb")),
       upload: await exists(join(trashed, "boards", boardAloneId, "upload.kicad_pcb")),
-      record: await exists(join(trashed, "deleted.json")),
+      record: trashRecorded(folder),
       gone: !(await exists(join(dataDir, "boards", boardAloneId))),
     };
     const after = { info: (await api("GET", `/api/boards/${boardAloneId}`)).status, download: (await api("GET", `/api/boards/${boardAloneId}/download?format=native`)).status };
@@ -639,9 +651,10 @@ try {
     const folder = r.body?.trash ?? "";
     const trashed = join(dataDir, "trash", folder);
     const files = {
-      project: await exists(join(trashed, "projects", folderId, "meta.json")),
+      project: await exists(join(trashed, "projects", folderId, "blobs")),
       schematic: await exists(join(trashed, "projects", folderId, "sch", "base.json")),
-      board: await exists(join(trashed, "boards", folderBoard, "meta.json")),
+      board: await exists(join(trashed, "boards", folderBoard, "base.kicad_pcb")),
+      record: trashRecorded(folder),
       projectGone: !(await exists(join(dataDir, "projects", folderId))),
       boardGone: !(await exists(join(dataDir, "boards", folderBoard))),
     };

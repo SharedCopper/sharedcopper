@@ -27,10 +27,18 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { CapturedOp, ClientMessage, Peer } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
+import { openData } from "../src/data.ts";
+import type { DocLease } from "../src/doc-host.ts";
 import type { JobRunner } from "../src/jobs.ts";
-import { BoardStore } from "../src/store.ts";
 import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
-import { Trash } from "../src/trash.ts";
+
+/** The board store of the server code before B1 (--legacy), as this test drives it. */
+interface LegacyStore {
+  create(input: { pcb: Uint8Array; pro: Uint8Array | null; fileName: string }): { id: string; name: string };
+  session(id: string): DocSession | null;
+  unload(id: string, what: unknown): void;
+  close(): void;
+}
 
 const { values: opt } = parseArgs({
   options: {
@@ -189,9 +197,10 @@ const pro = existsSync(proPath) ? readFileSync(proPath) : null;
 
 // ---- 1. The old server code writes the data dir
 const legacyDir = join(out, "legacy-data");
-const L = (await import(pathToFileURL(join(opt.legacy!, "store.ts")).href)) as { BoardStore: typeof BoardStore };
+const L = (await import(pathToFileURL(join(opt.legacy!, "store.ts")).href)) as { BoardStore: new (opts: unknown) => LegacyStore };
 const legacyOpts = { core, jobs, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, log: quiet };
-let ls: BoardStore | null = new L.BoardStore({ ...legacyOpts, dataDir: legacyDir, trash: new Trash(legacyDir) } as never);
+// Its trash is never used here (no board is deleted)
+let ls: LegacyStore | null = new L.BoardStore({ ...legacyOpts, dataDir: legacyDir, trash: null });
 const meta = ls.create({ pcb, pro, fileName: opt.board!.replace(/^.*[\\/]/, "") });
 const id = meta.id;
 log(`generating ${N} groups with the old server code (board ${id})`);
@@ -217,11 +226,16 @@ const timed = <T>(fn: () => T): [T, number] => {
   const r = fn();
   return [r, +(performance.now() - t).toFixed(1)];
 };
+const timedAsync = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
+  const t = performance.now();
+  const r = await fn();
+  return [r, +(performance.now() - t).toFixed(1)];
+};
 const what = { kind: "board" as const, id, name: meta.name, title: null };
 
 // ---- 2a. Before: the old code opens the board and rebuilds old versions
 {
-  const store = new L.BoardStore({ ...legacyOpts, dataDir: beforeDir, trash: new Trash(beforeDir) } as never);
+  const store = new L.BoardStore({ ...legacyOpts, dataDir: beforeDir, trash: null });
   const m0 = mem();
   const [s, openMs] = timed(() => store.session(id)!);
   const m1 = mem();
@@ -237,12 +251,33 @@ const what = { kind: "board" as const, id, name: meta.name, title: null };
 
 // ---- 2b. After: this code opens the same data (the upgrade: the journal indexed), rebuilds the
 // same versions (the first rebuild past a checkpoint's place keeps it: at most K apart, B1c), then again
-const storeOpts = { core, jobs, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: K, log: quiet };
+const storeOpts = { core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: K, idleMs: 0, log: quiet };
+/** This code's stores on @a dataDir (data.ts: the first open takes the old metadata files in). */
+async function openStore(dataDir: string) {
+  const d = await openData({ ...storeOpts, dataDir });
+  const leases: DocLease[] = [];
+  return {
+    /** The document, open, held until close(). */
+    session: async (doc: string) => {
+      const l = await d.host.acquire(doc);
+      if (!l) throw new Error(`no document ${doc}`);
+      leases.push(l);
+      return l.doc;
+    },
+    /** Unload every document (no snapshot unless changed, as a host does) and close the store. */
+    close: () => {
+      for (const l of leases.splice(0)) l.release();
+      d.host.closeIdle(Date.now(), 0);
+      d.host.close();
+      d.db!.close();
+    },
+  };
+}
 const before = results.before as { rebuild: Record<number, { sha: string }>; nowSha: string };
 {
-  const store = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
+  const store = await openStore(afterDir);
   const m0 = mem();
-  const [s, upgradeOpenMs] = timed(() => store.session(id)!);
+  const [s, upgradeOpenMs] = await timedAsync(() => store.session(id));
   const m1 = mem();
   check("upgrade: opens at the old code's seq", s.seq === N, { seq: s.seq });
   check("upgrade: the board now equals the old code's", sha(s.save().data) === before.nowSha);
@@ -255,11 +290,11 @@ const before = results.before as { rebuild: Record<number, { sha: string }>; now
     check(`rebuild of seq ${q} equals the old code's`, sha(r.data) === before.rebuild[q].sha);
   }
   for (const q of samples) again[q] = timed(() => s.save(q))[1];
-  store.unload(id, what);
+  store.close();
   // Steady state: a second open (index on disk)
-  const store2 = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
+  const store2 = await openStore(afterDir);
   const m2 = mem();
-  const [s2, openMs] = timed(() => store2.session(id)!);
+  const [s2, openMs] = await timedAsync(() => store2.session(id));
   const m3 = mem();
   const nearCheckpoint = timed(() => s2.save(Math.floor(N / 2 / K) * K + 1))[1];
   results.after = {
@@ -274,14 +309,14 @@ const before = results.before as { rebuild: Record<number, { sha: string }>; now
     checkpoints: readdirSync(join(boardDir(afterDir), "checkpoints")).length,
     checkpointMB: mb(readdirSync(join(boardDir(afterDir), "checkpoints")).reduce((n, f) => n + statSync(join(boardDir(afterDir), "checkpoints", f)).size, 0)),
   };
-  store2.unload(id, what);
+  store2.close();
   log(`after: open ${openMs} ms (upgrade ${upgradeOpenMs} ms), +${mb(m3.heapUsed - m2.heapUsed)} MB heap; rebuilds ${JSON.stringify(Object.values(again))} ms (first ${JSON.stringify(Object.values(first))})`);
 }
 
 // ---- 3. Checkpoint rebuilds equal replay from the base, at many seqs
 {
-  const store = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
-  const s = store.session(id)!;
+  const store = await openStore(afterDir);
+  const s = await store.session(id);
   const want = new Set<number>();
   for (let q = 0; q <= N; q += 53) want.add(q);
   for (const f of readdirSync(join(boardDir(afterDir), "checkpoints"))) {
@@ -307,14 +342,14 @@ const before = results.before as { rebuild: Record<number, { sha: string }>; now
   core.freeBoard(h);
   results.equivalence = { compared, mismatches: bad };
   check(`checkpoint rebuild == replay from base at ${compared} seqs`, bad.length === 0, { bad: bad.slice(0, 20) });
-  store.unload(id, what);
+  store.close();
 }
 
 // ---- 4. More groups with this code; the history, paged
 const M = 2 * K + 37;
 {
-  const store = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
-  const s = store.session(id)!;
+  const store = await openStore(afterDir);
+  const s = await store.session(id);
   generate(s, pro, M);
   const cps = [0, ...readdirSync(join(boardDir(afterDir), "checkpoints")).map((f) => Number(f.replace(/\..*$/, "")))].sort((a, b) => a - b);
   // B1c: at most K apart, and closer only where the groups between cost CHECKPOINT_REPLAY_MS to replay
@@ -403,11 +438,10 @@ const M = 2 * K + 37;
   const endSeq = s.seq;
   const endSha = sha(s.save().data);
   store.close();
-  store.unload(id, what);
 
   // ---- Restart: names, seq and board survive
-  const store2 = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
-  const s2 = store2.session(id)!;
+  const store2 = await openStore(afterDir);
+  const s2 = await store2.session(id);
   check("restart: same seq and board", s2.seq === endSeq && sha(s2.save().data) === endSha, { seq: s2.seq });
   const names = s2.names().map((n) => [n.seq, n.name, n.by]);
   check(
@@ -415,7 +449,7 @@ const M = 2 * K + 37;
     JSON.stringify(names) === JSON.stringify([[N + 5, "After the upgrade", "Bob"], [10, "First pass, renamed", "Bob"]]),
     names,
   );
-  store2.unload(id, what);
+  store2.close();
 }
 
 // ---- A torn last line (a crash mid-append) is cut, and the index follows
@@ -424,10 +458,10 @@ const M = 2 * K + 37;
   const size = statSync(j).size;
   writeFileSync(j, readFileSync(j).subarray(0, size), { flag: "w" });
   writeFileSync(j, '{"seq":999999,"gid":"torn', { flag: "a" });
-  const store = new BoardStore({ ...storeOpts, dataDir: afterDir, trash: new Trash(afterDir) });
-  const s = store.session(id)!;
+  const store = await openStore(afterDir);
+  const s = await store.session(id);
   check("torn line: cut on open, the document opens at its last whole group", s.seq === N + M + 1 && statSync(j).size === size, { seq: s.seq });
-  store.unload(id, what);
+  store.close();
 }
 
 writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 2));

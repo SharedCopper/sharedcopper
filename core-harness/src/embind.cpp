@@ -17,7 +17,8 @@
  *                                 {"target": "10.0", "dryRun": bool, "force": bool}; data is the
  *                                 file in the target's format (null for a dry run or a refusal)
  *   stats(h), selfCheck(), version()
- *   freeBoard(h)                  also frees the board's viewers
+ *   freeBoard(h)                  also frees the board's viewers, and removes its files from the
+ *                                 virtual filesystem (the upload and saves under /work/<n>)
  *   setEnv(name, value)           process environment for the core (e.g. KICAD_WEB_FONT_DIRS),
  *                                 before init()
  *
@@ -182,6 +183,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -219,6 +221,24 @@ std::string readText( const std::string& aPath )
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+
+/// A file's contents, the file removed: a save read back is not kept in the virtual filesystem (its
+/// files are JS memory, and a big board's save is tens of MB).
+std::string takeText( const std::string& aPath )
+{
+    std::string data = readText( aPath );
+    unlink( aPath.c_str() );
+    return data;
+}
+
+
+/// Remove a handle's directory of the virtual filesystem and everything in it.
+void removeTree( const std::string& aDir )
+{
+    std::error_code ec;
+    std::filesystem::remove_all( aDir, ec );
 }
 
 
@@ -290,7 +310,7 @@ val saveBoardWith( int aHandle, bool aReloadOrder )
     if( !KICADWEB::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err, aReloadOrder ) )
         throw std::runtime_error( "saveBoard: " + err.ToStdString() );
 
-    return toUint8Array( readText( out ) );
+    return toUint8Array( takeText( out ) );
 }
 
 
@@ -306,7 +326,7 @@ std::string runDrc( int aHandle, std::string aOptsJson )
     bool        refill = aOptsJson.find( "\"refillZones\":true" ) != std::string::npos;
     std::string report = g_paths[aHandle] + "/drc.json";
     std::string summary = KICADWEB::RunDrc( aHandle, refill, wxString::FromUTF8( report ) );
-    return "{\"summary\":" + summary + ",\"report\":" + readText( report ) + "}";
+    return "{\"summary\":" + summary + ",\"report\":" + takeText( report ) + "}";
 }
 
 
@@ -370,6 +390,13 @@ void freeBoard( int aHandle )
 {
     KICADWEB::ViewerFreeAllOf( aHandle );
     KICADWEB::FreeBoard( aHandle );
+
+    // The board's files (upload, project file, exports) are JS memory in the virtual filesystem:
+    // without this every board ever loaded stays there (a server reopening documents, rebuilding old
+    // versions or checking imports would grow by each board's size every time)
+    if( auto it = g_paths.find( aHandle ); it != g_paths.end() )
+        removeTree( it->second );
+
     g_paths.erase( aHandle );
     g_stems.erase( aHandle );
 }
@@ -449,7 +476,7 @@ std::string schErc( int aHandle )
 {
     std::string report = g_schDirs[aHandle] + "/erc.json";
     std::string summary = KICADWEB::SchErc( aHandle, wxString::FromUTF8( report ) );
-    return "{\"summary\":" + summary + ",\"report\":" + readText( report ) + "}";
+    return "{\"summary\":" + summary + ",\"report\":" + takeText( report ) + "}";
 }
 
 
@@ -462,7 +489,7 @@ std::string schNetlist( int aHandle )
     if( !nlohmann::json::parse( summary, nullptr, false ).value( "ok", false ) )
         throw std::runtime_error( "schNetlist: " + summary );
 
-    return readText( out );
+    return takeText( out );
 }
 
 
@@ -470,6 +497,11 @@ void schFree( int aHandle )
 {
     KICADWEB::SchMoveCancel( aHandle );
     KICADWEB::SchFree( aHandle );
+
+    // The project's files, as for a board (freeBoard)
+    if( auto it = g_schDirs.find( aHandle ); it != g_schDirs.end() )
+        removeTree( it->second );
+
     g_schDirs.erase( aHandle );
     g_schRoots.erase( aHandle );
 }

@@ -107,7 +107,8 @@ export interface ImportResult {
   sheets?: string[];
 }
 
-/** One line of a project's imports.jsonl. */
+/** One import of a project (db.ts: imports and import_files; one line of imports.jsonl before hosting
+ *  phase 1). */
 export interface ImportRecord {
   n: number;
   at: number;

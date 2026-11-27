@@ -36,9 +36,9 @@ import type { Box, CapturedOp, ClientMessage, DrcMarker, DrcResult, HistoryPlan,
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import type { JobRunner } from "../src/jobs.ts";
 import { FileCheckpointStore } from "../src/journal.ts";
+import { openData } from "../src/data.ts";
+import type { DocLease } from "../src/doc-host.ts";
 import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
-import { BoardStore } from "../src/store.ts";
-import { Trash } from "../src/trash.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -77,7 +77,31 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const log = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}Z] ${msg}`);
 const quiet = () => {};
 const jobs = {} as JobRunner;
-const storeOpts = { core, jobs, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 200, log: quiet };
+const storeOpts = { core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 200, idleMs: 0, log: quiet };
+/** The server's stores on @a dataDir (data.ts), documents held open until close(). */
+async function openStore(dataDir: string, checkpointReplayMs?: number) {
+  const d = await openData({ ...storeOpts, checkpointReplayMs, dataDir });
+  const leases: DocLease[] = [];
+  return {
+    create: (input: { pcb: Uint8Array; pro: Uint8Array | null; fileName: string }) => d.boards!.create(input),
+    session: async (doc: string) => {
+      const l = await d.host.acquire(doc);
+      if (!l) throw new Error(`no document ${doc}`);
+      leases.push(l);
+      return l.doc;
+    },
+    /** Write the snapshot of a document's unsnapshotted edits. */
+    flush: (doc: string) => d.host.flush(doc),
+    /** Unload every document (a changed one's snapshot first, as the host does) and close. */
+    close: () => {
+      for (const l of leases.splice(0)) l.release();
+      d.host.closeIdle(Date.now(), 0);
+      d.host.close();
+      d.db!.close();
+    },
+  };
+}
+type Store = Awaited<ReturnType<typeof openStore>>;
 const mm = 1_000_000;
 
 // ---- Peers: a fake WebSocket each, and their own copy of the board (as a page's core)
@@ -173,6 +197,11 @@ interface Item {
 const items = (h: number, cls: string) => J(core.listItems(h, cls, 0)) as Item[];
 const fp = (s: DocSession, kiid: string) => core.collabFingerprint((s as unknown as { h: number }).h, kiid);
 const intersects = (a: Box, b: Box) => a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3];
+const timedAsync = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
+  const t = performance.now();
+  const r = await fn();
+  return [r, +(performance.now() - t).toFixed(1)];
+};
 const timed = <T>(fn: () => T): [T, number] => {
   const t = performance.now();
   const r = fn();
@@ -195,9 +224,9 @@ const pcb = readFileSync(opt.board!);
 const proPath = opt.board!.replace(/\.kicad_pcb$/, ".kicad_pro");
 const pro = existsSync(proPath) ? readFileSync(proPath) : null;
 const dataDir = join(out, "data");
-const store = new BoardStore({ ...storeOpts, dataDir, trash: new Trash(dataDir) });
-const meta = store.create({ pcb, pro, fileName: opt.board!.replace(/^.*[\\/]/, "") });
-const s = store.session(meta.id)!;
+const store = await openStore(dataDir);
+const meta = await store.create({ pcb, pro, fileName: opt.board!.replace(/^.*[\\/]/, "") });
+const s = await store.session(meta.id);
 const alice = new Peer_(s, "Alice");
 const bob = new Peer_(s, "Bob");
 const page = new Page(s, pro);
@@ -370,7 +399,7 @@ try {
   check(`scenario error: ${(e as Error).stack ?? e}`, false);
 }
 page.free();
-store.unload(meta.id, { kind: "board", id: meta.id, name: meta.name, title: null });
+store.close();
 
 /** DRC as the server's job worker runs it (server/src/job-worker.ts drc). */
 function runDrc(data: Uint8Array, proFile: Uint8Array | null, seq: number): DrcResult {
@@ -440,21 +469,21 @@ if (opt["groups-data"]) {
   const dir = join(out, "groups-data");
   cpSync(src, dir, { recursive: true });
   const id = readdirSync(join(dir, "boards"))[0];
-  const st = new BoardStore({ ...storeOpts, dataDir: dir, trash: new Trash(dir) });
-  const s2 = st.session(id)!;
+  const st = await openStore(dir);
+  const s2 = await st.session(id);
   const h = core.loadBoardNamed(s2.save().data, pro, "bench-page");
   (results.timings as Record<string, unknown>).groups6000 = timePlans(`${s2.seq}-group board`, s2, h);
   core.freeBoard(h);
-  st.unload(id, { kind: "board", id, name: "bench", title: null });
+  st.close();
 }
 
 if (opt.vme) {
   const vpcb = readFileSync(opt.vme);
   const vpro = existsSync(opt.vme.replace(/\.kicad_pcb$/, ".kicad_pro")) ? readFileSync(opt.vme.replace(/\.kicad_pcb$/, ".kicad_pro")) : null;
   const dir = join(out, "vme-data");
-  const st = new BoardStore({ ...storeOpts, dataDir: dir, trash: new Trash(dir) });
-  const m = st.create({ pcb: vpcb, pro: vpro, fileName: "vme-wren.kicad_pcb" });
-  const s2 = st.session(m.id)!;
+  const st = await openStore(dir);
+  const m = await st.create({ pcb: vpcb, pro: vpro, fileName: "vme-wren.kicad_pcb" });
+  const s2 = await st.session(m.id);
   const pg = new Page(s2, vpro);
   const who = [new Peer_(s2, "Alice"), new Peer_(s2, "Bob")];
   const fpl = items(pg.h, "FOOTPRINT").filter((f) => !f.locked);
@@ -467,7 +496,7 @@ if (opt.vme) {
   }
   log(`vme-wren: ${n} groups in ${Math.round(performance.now() - t0)} ms`);
   (results.timings as Record<string, unknown>).vmeWren = timePlans("vme-wren", s2, pg.h);
-  checkpointsB1c(st, m.id, dir, vpro, who);
+  await checkpointsB1c(st, m.id, dir, vpro, who);
   pg.free();
 }
 
@@ -502,12 +531,11 @@ function checkRule(what: string, bdir: string, upTo: number, first: boolean) {
   return { cps, gaps };
 }
 
-function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8Array | null, who: Peer_[]) {
+async function checkpointsB1c(st: Store, id: string, dataDir: string, vpro: Uint8Array | null, who: Peer_[]) {
   const t: Record<string, unknown> = {};
   (results.timings as Record<string, unknown>).checkpoints = t;
   const bdir = join(dataDir, "boards", id);
-  const what = { kind: "board" as const, id, name: "vme-wren", title: null };
-  let s = st.session(id)!;
+  let s = await st.session(id);
   const n = s.seq;
   // Costs: one per group, all measured
   const costs = costsOf(bdir);
@@ -552,9 +580,9 @@ function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8
 
   // A restart: the costs survive, and the rule goes on counting from before it
   st.flush(id);
-  st.unload(id, what);
-  const st2 = new BoardStore({ ...storeOpts, dataDir, trash: new Trash(dataDir) });
-  const [s2, openMs] = timed(() => st2.session(id)!);
+  st.close();
+  const st2 = await openStore(dataDir);
+  const [s2, openMs] = await timedAsync(() => st2.session(id));
   s = s2;
   check("B1c: the costs survive a restart", sha(new Uint8Array(costsOf(bdir).buffer)) === sha(new Uint8Array(costs.buffer)));
   const pg2 = new Page(s, vpro);
@@ -583,13 +611,13 @@ function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8
   const snapshot = s.save(n2).data;
   const at200 = s.save(200).data;
   st2.flush(id);
-  st2.unload(id, what);
+  st2.close();
   // Opening: from the snapshot, and after a crash (no snapshot: the newest checkpoint and the groups after it)
-  const reopen = (dir: string, replayMs?: number) => {
-    const st3 = new BoardStore({ ...storeOpts, checkpointReplayMs: replayMs, dataDir: dir, trash: new Trash(dir) });
-    const [s3, ms] = timed(() => st3.session(id)!);
+  const reopen = async (dir: string, replayMs?: number) => {
+    const st3 = await openStore(dir, replayMs);
+    const [s3, ms] = await timedAsync(() => st3.session(id));
     const seq = s3.seq;
-    st3.unload(id, what);
+    st3.close();
     return { ms, seq };
   };
   const noSnapshot = (dir: string) => {
@@ -609,20 +637,20 @@ function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8
   const crashDir = join(out, "vme-old-crash");
   cpSync(oldDir, crashDir, { recursive: true });
   noSnapshot(crashDir);
-  const crashBefore = reopen(crashDir, 0); // as B1b: a checkpoint every 200 groups, nothing by cost
+  const crashBefore = await reopen(crashDir, 0); // as B1b: a checkpoint every 200 groups, nothing by cost
   const crashNew = join(out, "vme-crash");
   cpSync(dataDir, crashNew, { recursive: true });
   noSnapshot(crashNew);
-  const crashAfter = reopen(crashNew);
-  const snapAfter = reopen(dataDir);
+  const crashAfter = await reopen(crashNew);
+  const snapAfter = await reopen(dataDir);
   check("B1c: opens at its seq (snapshot, and without one)", crashBefore.seq === n2 && crashAfter.seq === n2 && snapAfter.seq === n2, { crashBefore, crashAfter, snapAfter });
   t.open = { afterRestartMs: openMs, snapshotMs: snapAfter.ms, noSnapshotB1bMs: crashBefore.ms, noSnapshotMs: crashAfter.ms };
   log(`B1c: open ${snapAfter.ms} ms from the snapshot; without one ${crashAfter.ms} ms (B1b's checkpoints: ${crashBefore.ms} ms)`);
 
   // The upgrade: the old data dir opens, its costs unknown; a rebuild measures them and keeps
   // checkpoints by cost in the range it replays; the plain checkpoints still load
-  const st4 = new BoardStore({ ...storeOpts, dataDir: oldDir, trash: new Trash(oldDir) });
-  const s4 = st4.session(id)!;
+  const st4 = await openStore(oldDir);
+  const s4 = await st4.session(id);
   check("B1c upgrade: journal.cost made, nothing measured", costsOf(ob).length === n2 && costsOf(ob).every((c) => Number.isNaN(c)), { length: costsOf(ob).length });
   const fresh = sha(s4.save(n2).data);
   const [r1, firstMs] = timed(() => s4.save(q));
@@ -634,7 +662,7 @@ function checkpointsB1c(st: BoardStore, id: string, dataDir: string, vpro: Uint8
   checkRule("B1c upgrade", ob, q, false);
   t.upgrade = { rebuildSeq: q, firstMs, againMs, plainCheckpoints: plainCps.length, checkpoints: checkpointsOf(ob) };
   log(`B1c upgrade: rebuild of seq ${q} ${firstMs} ms the first time (keeping checkpoints), then ${againMs} ms`);
-  st4.unload(id, what);
+  st4.close();
 }
 
 writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 2));

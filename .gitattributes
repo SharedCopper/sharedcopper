@@ -4,3 +4,5 @@
 *.patch -text
 # Git hooks run under sh, also on Linux from a Windows checkout
 server/git-hooks/* text eol=lf
+# Drizzle migrations: the migrator hashes their bytes
+server/drizzle/** text eol=lf

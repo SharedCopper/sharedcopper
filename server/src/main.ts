@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// SharedCopper document server: one session per open document (session.ts), the wasm core
-// in-process, clients over a WebSocket at /collab, heavy jobs (DRC, export for older KiCad) on a
+// SharedCopper document server: one session per open document (session.ts) in the document host
+// (doc-host.ts), the wasm core in-process, clients over a WebSocket at /collab, heavy jobs (DRC,
+// export for older KiCad) on a
 // job worker (jobs.ts). It also serves the web app, the core and the fonts with the cross-origin
 // isolation headers the core's threads need, so one origin (one container) is the whole service.
 //
@@ -9,8 +10,9 @@
 //
 //   PORT / --port               8080           listen port
 //   HOST / --host               127.0.0.1      listen address (the image sets 0.0.0.0)
-//   DATA_DIR / --data           (none)         board store: uploads, journals, snapshots (store.ts);
-//                                              without it only --doc documents exist, in memory
+//   DATA_DIR / --data           (none)         boards and projects: the metadata database
+//                                              (sharedcopper.db, db.ts), blobs, journals, snapshots
+//                                              (data.ts); without it only --doc documents exist, in memory
 //   ALLOWED_HOSTS / --allowed-hosts  (any)     comma list of Host names to answer (DNS rebinding /
 //                                              cross-site WebSocket guard); loopback always allowed
 //   CORE_DIR / --core                          kicad-web-core.mjs/.wasm (+ precompressed .br/.gz)
@@ -26,6 +28,9 @@
 //                                              document: rebuilding an old version (history) starts there
 //   CHECKPOINT_REPLAY_MS (1000)                ...and once the groups since the last one take this
 //                                              long to replay (measured per group; 0: by count only)
+//   DOC_IDLE_S (600)                           close a document (snapshot first) after this long
+//                                              with no clients, requests or jobs; it reopens on its
+//                                              next use (doc-host.ts; 0: never)
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
@@ -67,19 +72,20 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientMessage, Peer, PlanRequest, ServerMessage } from "../../app/src/collab/protocol.ts";
+import type { PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
+import { openData } from "./data.ts";
+import { withDoc } from "./doc-host.ts";
 import { JobRunner } from "./jobs.ts";
-import { checkGit, FileGitBridge } from "./git.ts";
+import { checkGit, DbGitCommitStore, FileGitBridge } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
-import { CHECKPOINT_REPLAY_MS, CLOSE_DELETED, DocSession } from "./session.ts";
+import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
 import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
-import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
-import { BoardStore } from "./store.ts";
-import { Trash, type TrashEntry } from "./trash.ts";
+import { SCH_DOC_PREFIX } from "./projects.ts";
+import type { TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
   options: {
@@ -115,6 +121,7 @@ const cfg = {
   snapshotIntervalMs: Number(env.SNAPSHOT_INTERVAL_S ?? 60) * 1000,
   checkpointEvery: Number(env.CHECKPOINT_EVERY ?? 200),
   checkpointReplayMs: Number(env.CHECKPOINT_REPLAY_MS ?? CHECKPOINT_REPLAY_MS),
+  docIdleS: Number(env.DOC_IDLE_S ?? 600),
   maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
   threads: Number(env.CORE_THREADS ?? 8),
   revision: env.SHAREDCOPPER_REVISION || null,
@@ -126,6 +133,8 @@ if (!Number.isInteger(cfg.checkpointEvery) || cfg.checkpointEvery < 1)
   throw new Error(`CHECKPOINT_EVERY must be a whole number of op groups, at least 1 (got ${JSON.stringify(env.CHECKPOINT_EVERY)})`);
 if (!Number.isFinite(cfg.checkpointReplayMs) || cfg.checkpointReplayMs < 0)
   throw new Error(`CHECKPOINT_REPLAY_MS must be a number of milliseconds, 0 or more (got ${JSON.stringify(env.CHECKPOINT_REPLAY_MS)})`);
+if (!Number.isFinite(cfg.docIdleS) || cfg.docIdleS < 0)
+  throw new Error(`DOC_IDLE_S must be a number of seconds, 0 or more (0: never close idle documents; got ${JSON.stringify(env.DOC_IDLE_S)})`);
 const coreOptions = {
   coreDir: resolve(cfg.coreDir),
   fontsDir: cfg.fontsDir ? resolve(cfg.fontsDir) : undefined,
@@ -143,41 +152,23 @@ const core = await loadCore(coreOptions);
 const jobs = new JobRunner(coreOptions);
 jobs.warm();
 
-const trash = cfg.dataDir ? new Trash(resolve(cfg.dataDir)) : null;
-const store = trash
-  ? new BoardStore({
-      dataDir: resolve(cfg.dataDir!),
-      core,
-      jobs,
-      trash,
-      snapshotEvery: cfg.snapshotEvery,
-      snapshotIntervalMs: cfg.snapshotIntervalMs,
-      checkpointEvery: cfg.checkpointEvery,
-      checkpointReplayMs: cfg.checkpointReplayMs,
-    })
-  : null;
-const projects = store && trash
-  ? new ProjectStore({
-      dataDir: resolve(cfg.dataDir!),
-      core,
-      boards: store,
-      jobs,
-      trash,
-      snapshotEvery: cfg.snapshotEvery,
-      snapshotIntervalMs: cfg.snapshotIntervalMs,
-      checkpointEvery: cfg.checkpointEvery,
-      checkpointReplayMs: cfg.checkpointReplayMs,
-    })
-  : null;
+// The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
+const { host, db, boards: store, projects } = await openData({
+  dataDir: cfg.dataDir ?? null,
+  core,
+  jobs,
+  revision: cfg.revision,
+  snapshotEvery: cfg.snapshotEvery,
+  snapshotIntervalMs: cfg.snapshotIntervalMs,
+  checkpointEvery: cfg.checkpointEvery,
+  checkpointReplayMs: cfg.checkpointReplayMs,
+  idleMs: cfg.docIdleS * 1000,
+});
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
-if (projects && store) {
+if (projects && db) {
   console.log(`git remote: ${await checkGit()}`);
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, boards: store, jobs }), maxBytes: cfg.maxUploadBytes });
-}
-// Update PCB from Schematic's group on a board names the schematic's seq it was computed from
-if (store && projects) {
-  store.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? projects.schSession(doc.slice(SCH_DOC_PREFIX.length))?.seq : undefined);
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes });
 }
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
@@ -196,15 +187,11 @@ for (const spec of values.doc) {
     : new MemoryJournalStore();
   const base = DocSession.baseOf(core, readFileSync(path), pro, name);
   const storage = { journal, checkpoints: new MemoryCheckpointStore(base), names: new MemoryNameStore() };
-  fileDocs.set(id, new DocSession({ core, id, name, pro, jobs, storage, checkpointEvery: cfg.checkpointEvery, checkpointReplayMs: cfg.checkpointReplayMs }));
+  const doc = new DocSession({ core, id, name, pro, jobs, storage, checkpointEvery: cfg.checkpointEvery, checkpointReplayMs: cfg.checkpointReplayMs });
+  fileDocs.set(id, doc);
+  host.pin(id, doc);
 }
 
-/** A document by id: a board, or a project's schematic ("sch:<project id>"). */
-const session = (id: string) =>
-  fileDocs.get(id) ?? (id.startsWith(SCH_DOC_PREFIX) ? projects?.schSession(id.slice(SCH_DOC_PREFIX.length)) : store?.session(id)) ?? null;
-/** What took a document that is in the trash (the board, or its project), if it is. */
-const deletedDoc = (id: string) =>
-  (id.startsWith(SCH_DOC_PREFIX) ? trash?.find("project", id.slice(SCH_DOC_PREFIX.length)) : trash?.find("board", id))?.deleted[0] ?? null;
 const deletedBody = (e: TrashEntry) => ({ deleted: e.deleted, trash: e.folder });
 console.log(
   `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
@@ -414,7 +401,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
       const upload = await readUpload(req);
       try {
-        const meta = store.create(upload);
+        const meta = await store.create(upload);
         return json(res, 201, { ...meta, url: `/b/${meta.id}` });
       } catch (e) {
         return json(res, 400, { error: String((e as Error).message ?? e) });
@@ -438,8 +425,12 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     }
     return json(res, 200, deletedBody(store.remove(id)));
   }
-  const doc = session(id);
-  if (!doc) return json(res, 404, { error: "no such board" });
+  const found = await withDoc(host, id, (doc) => boardApi(req, res, id, doc, parts, query));
+  if (found === null) return json(res, 404, { error: "no such board" });
+}
+
+/** /api/boards/<id>/... on the open document. */
+async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, doc: DocSession, parts: string[], query: URLSearchParams) {
   const what = parts[3] ?? "";
 
   if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info() });
@@ -599,7 +590,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (req.method === "POST") {
       const upload = await readProjectUpload(req);
       try {
-        const meta = projects.create(upload);
+        const meta = await projects.create(upload);
         return json(res, 201, { ...meta, url: `/p/${meta.id}` });
       } catch (e) {
         return json(res, 400, { error: String((e as Error).message ?? e) });
@@ -616,34 +607,41 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
   const meta = projects.meta(id);
   const what = parts[3] ?? "";
+  const schDoc = `${SCH_DOC_PREFIX}${id}`;
+  /** @a f on the project's schematic, open; a project whose schematic is gone meanwhile is a 404. */
+  const onSchematic = async (f: (doc: DocSession) => unknown) => {
+    if ((await withDoc(host, schDoc, f)) === null) json(res, 404, { error: "no such project" });
+  };
 
   if (what === "") {
-    const doc = meta.board ? session(meta.board) : null;
-    const sch = projects.schSession(id);
-    return json(res, 200, { ...meta, seq: doc?.seq ?? null, clients: doc?.info().clients ?? [], schSeq: sch?.seq ?? null });
+    // The documents' seqs without opening them
+    const board = meta.board ? host.peek(meta.board) : undefined;
+    return json(res, 200, { ...meta, seq: meta.board ? store.lastSeq(meta.board) : null, clients: board?.info().clients ?? [], schSeq: projects.schLastSeq(id) ?? null });
   }
 
   if (what === "schematic" && parts[4] === "history")
-    return historyApi(req, res, projects.schSession(id)!, parts.slice(5), query, {
-      at: meta.createdAt,
-      by: meta.uploadedBy ?? null,
-      what: "Uploaded project",
-    });
+    return onSchematic((doc) =>
+      historyApi(req, res, doc, parts.slice(5), query, {
+        at: meta.createdAt,
+        by: meta.uploadedBy ?? null,
+        what: "Uploaded project",
+      }),
+    );
 
-  if (what === "schematic") {
+  if (what === "schematic")
     // The schematic document's sheet files now, or rebuilt at an earlier ?seq= (as a board's save)
-    const doc = projects.schSession(id)!;
-    const at = query.get("seq");
-    const { seq, data } = doc.save(at === null ? doc.seq : Number(at));
-    return json(res, 200, { seq, files: decodeSheets(data) });
-  }
+    return onSchematic((doc) => {
+      const at = query.get("seq");
+      const { seq, data } = doc.save(at === null ? doc.seq : Number(at));
+      return json(res, 200, { seq, files: decodeSheets(data) });
+    });
 
   if (what === "files" && parts.length === 4) {
     // Import changed files (B3a): POST them; a dry run says what would change
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed (GET a file at /files/<path>)" });
     const input = await readImport(req, query);
     try {
-      return json(res, 200, projects.importFiles(id, input));
+      return json(res, 200, await projects.importFiles(id, input));
     } catch (e) {
       if (e instanceof ImportError) return json(res, e.status, e.body);
       throw e;
@@ -654,7 +652,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     // The import log (B3a), and a file version an import recorded
     if (parts.length === 4) return json(res, 200, projects.imports(id));
     if (parts.length === 6 && parts[4] === "blobs") {
-      const data = projects.blob(id, parts[5]);
+      const data = await projects.blob(id, parts[5]);
       if (!data) return json(res, 404, { error: "no such file version" });
       res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), "Cache-Control": "no-cache" });
       return res.end(data);
@@ -663,7 +661,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "files") {
-    const data = projects.file(id, parts.slice(4).join("/"));
+    const data = await projects.file(id, parts.slice(4).join("/"));
     if (!data) return json(res, 404, { error: "no such file in the project" });
     res.writeHead(200, {
       ...isolation,
@@ -678,17 +676,18 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     let board: Uint8Array | null = null;
     const headers: Record<string, string> = {};
     if (meta.board) {
-      const doc = session(meta.board);
-      if (!doc) return json(res, 500, { error: "the project's board is missing" });
-      const r = await boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
+      const r = await withDoc(host, meta.board, (doc) => boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1"));
+      if (!r) return json(res, 500, { error: "the project's board is missing" });
       if (!r.ok) return json(res, r.status, r.body);
       board = r.data;
       Object.assign(headers, r.headers);
     }
-    const sch = projects.schematicFiles(id, query.get("format") ?? "kicad10", query.get("force") === "1");
-    if (!sch.ok) return json(res, sch.status, sch.body);
-    if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
-    return attachment(res, `${meta.name}.zip`, projects.zip(id, board, sch.files), headers);
+    return onSchematic(async (doc) => {
+      const sch = projects!.schematicFiles(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
+      if (!sch.ok) return json(res, sch.status, sch.body);
+      if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
+      return attachment(res, `${meta.name}.zip`, await projects!.zip(id, board, sch.files), headers);
+    });
   }
 
   if (what === "export") {
@@ -700,11 +699,13 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const options: Record<string, string | boolean> = {};
     if (kind === "bom")
       for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? v === "" || v === "1" || v === "true" : v;
-    const r = await projects.schSession(id)!.schExport(kind, options);
-    if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });
-    return attachment(res, kind === "bom" ? `${meta.name}.csv` : `${meta.name}-bom.xml`, new TextEncoder().encode(r.text), {
-      "Content-Type": kind === "bom" ? "text/csv; charset=utf-8" : "application/xml; charset=utf-8",
-      "X-SharedCopper-Seq": String(r.seq),
+    return onSchematic(async (doc) => {
+      const r = await doc.schExport(kind, options);
+      if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });
+      return attachment(res, kind === "bom" ? `${meta.name}.csv` : `${meta.name}-bom.xml`, new TextEncoder().encode(r.text), {
+        "Content-Type": kind === "bom" ? "text/csv; charset=utf-8" : "application/xml; charset=utf-8",
+        "X-SharedCopper-Seq": String(r.seq),
+      });
     });
   }
   return json(res, 404, { error: "unknown endpoint" });
@@ -722,8 +723,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       revision: cfg.revision,
       source: sourceUrl,
       uptimeS: Math.round((Date.now() - started) / 1000),
-      boards: store ? store.list().length : fileDocs.size,
-      projects: projects ? projects.list().length : 0,
+      boards: store ? store.count() : fileDocs.size,
+      projects: projects ? projects.count() : 0,
+      open: host.openIds().length,
     });
   }
   if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
@@ -823,50 +825,9 @@ const keepalive = setInterval(() => {
 }, 30_000);
 
 wss.on("connection", (ws: WebSocket) => {
-  let doc: DocSession | null = null;
-  let client: ReturnType<DocSession["join"]> | null = null;
   alive.set(ws, true);
   ws.on("pong", () => alive.set(ws, true));
-
-  ws.on("message", (data) => {
-    let msg: ClientMessage;
-    try {
-      msg = JSON.parse(String(data)) as ClientMessage;
-    } catch {
-      return ws.send(JSON.stringify({ t: "error", error: "bad JSON" }));
-    }
-    if (msg.t === "hello") {
-      if (client) return ws.send(JSON.stringify({ t: "error", error: "already joined: one hello per connection" }));
-      try {
-        doc = session(msg.doc);
-      } catch (e) {
-        return ws.send(JSON.stringify({ t: "error", error: `cannot open ${msg.doc}: ${e}` }));
-      }
-      if (!doc) {
-        // A page still open on a deleted document (it missed the notice): tell it, so it stops
-        const what = deletedDoc(String(msg.doc));
-        if (!what) return ws.send(JSON.stringify({ t: "error", error: `no document ${msg.doc}` }));
-        ws.send(JSON.stringify({ t: "deleted", doc: msg.doc, what } satisfies ServerMessage));
-        return ws.close(CLOSE_DELETED, "document deleted");
-      }
-      const peer: Peer = {
-        clientId: String(msg.clientId).slice(0, 64),
-        name: String(msg.name).slice(0, 64),
-        color: /^#[0-9a-f]{3,8}$/i.test(msg.color) ? msg.color : "#888888",
-      };
-      client = doc.join(ws, peer, { resume: msg.resume, revision: cfg.revision });
-      return;
-    }
-    if (!doc || !client) return ws.send(JSON.stringify({ t: "error", error: "say hello first" }));
-    try {
-      doc.handle(client, msg);
-    } catch (e) {
-      ws.send(JSON.stringify({ t: "error", error: String(e) }));
-    }
-  });
-  ws.on("close", () => {
-    if (doc && client) doc.leave(client);
-  });
+  host.accept(ws);
 });
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
@@ -876,14 +837,14 @@ const stop = async (signal: string) => {
   if (stopping) return;
   stopping = true;
   console.log(`${signal}: writing snapshots and stopping`);
-  store?.close();
-  projects?.close();
+  host.close();
   clearInterval(keepalive);
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();
   await gitBridge?.close();
   await jobs.close();
+  db?.close();
   process.exit(0);
 };
 process.on("SIGTERM", () => void stop("SIGTERM"));

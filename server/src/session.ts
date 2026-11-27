@@ -174,6 +174,10 @@ export class DocSession {
   lastChange = 0;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
+  /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
+   *  since the epoch; 0: none yet): the host keeps a document open while it has jobs (doc-host.ts). */
+  jobsRunning = 0;
+  lastJobEnd = 0;
   /** Recent plans' result boards (B1b), by plan id, oldest first. */
   private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
 
@@ -727,18 +731,31 @@ export class DocSession {
     if (checkpoints.seqs().includes(this.seq)) this.snapshotSeq = this.seq;
   }
 
-  /** Full DRC as a job pinned to the current seq, on a job worker; the result goes to everyone. */
-  private async runJob(c: Client, jid: string) {
-    const seq = this.seq;
-    const by = c.peer.clientId;
-    this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
+  /** Run a job on the document, counted in jobsRunning while it runs. */
+  private async job<T>(f: () => Promise<T>): Promise<T> {
+    this.jobsRunning++;
     try {
-      const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
-      if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
-      this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
-    } catch (e) {
-      this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
+      return await f();
+    } finally {
+      this.jobsRunning--;
+      this.lastJobEnd = Date.now();
     }
+  }
+
+  /** Full DRC as a job pinned to the current seq, on a job worker; the result goes to everyone. */
+  private runJob(c: Client, jid: string) {
+    return this.job(async () => {
+      const seq = this.seq;
+      const by = c.peer.clientId;
+      this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
+      try {
+        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
+        if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
+        this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
+      } catch (e) {
+        this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
+      }
+    });
   }
 
   /**
@@ -748,22 +765,25 @@ export class DocSession {
   async schExport(kind: "bom" | "bomXml", options: Record<string, string | boolean>): Promise<SchExportResult & { seq: number }> {
     if (!(this.model instanceof SchematicModel)) throw Object.assign(new Error("not a schematic"), { status: 400 });
     const seq = this.seq;
-    const r = await this.jobs.schExport({ ...this.model.jobFiles(this.h), exportKind: kind, options });
+    const files = this.model.jobFiles(this.h);
+    const r = await this.job(() => this.jobs.schExport({ ...files, exportKind: kind, options }));
     return { ...r, seq };
   }
 
   /** eeschema's ERC as a job pinned to the current seq, on a job worker; the report goes to everyone. */
-  private async runErcJob(c: Client, jid: string, model: SchematicModel) {
-    const seq = this.seq;
-    const by = c.peer.clientId;
-    this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq });
-    try {
-      const erc = await this.jobs.erc({ ...model.jobFiles(this.h), seq });
-      if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
-      this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc });
-    } catch (e) {
-      this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e) });
-    }
+  private runErcJob(c: Client, jid: string, model: SchematicModel) {
+    return this.job(async () => {
+      const seq = this.seq;
+      const by = c.peer.clientId;
+      this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq });
+      try {
+        const erc = await this.jobs.erc({ ...model.jobFiles(this.h), seq });
+        if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
+        this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc });
+      } catch (e) {
+        this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e) });
+      }
+    });
   }
 
   /**
@@ -773,7 +793,11 @@ export class DocSession {
    * edit, so every copy of the board gets the same fill; if the board moved on, the job runs again on
    * the newer snapshot (a few times, then gives up as stale).
    */
-  private async runFillJob(c: Client, jid: string) {
+  private runFillJob(c: Client, jid: string) {
+    return this.job(() => this.fillJob(c, jid));
+  }
+
+  private async fillJob(c: Client, jid: string) {
     const by = c.peer.clientId;
     for (let attempt = 0; attempt < 3; attempt++) {
       const seq = this.seq;

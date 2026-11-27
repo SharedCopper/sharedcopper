@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// KiCad projects on disk (the data volume): a project is what KiCad opens, its .kicad_pro with the
-// root schematic of the same name, the rest of the sheet hierarchy, the board of the same name and
-// the project's own libraries. One directory each:
+// KiCad projects: a project is what KiCad opens, its .kicad_pro with the root schematic of the same
+// name, the rest of the sheet hierarchy, the board of the same name and the project's own libraries.
+//
+// Its metadata is in the metadata database (db.ts): the project (name, title, who uploaded it and
+// when, the sheet hierarchy as the core read it at upload or after the last import, its board's
+// document id), its files (each path and the SHA-256 of its version now), and its imports. The files'
+// contents are in the blob store (blobs.ts), content-addressed, and its documents' storage in its
+// directory of the data volume:
 //
 //   <data>/projects/<id>/
-//     meta.json          name, title, who uploaded it and when, the files, the sheet hierarchy (as the
-//                        core read it at upload, or after the last import), the board's document id
-//     files/<path>       the project's files as uploaded or last imported (B3a), paths relative to
-//                        the .kicad_pro's directory. For the sheets, the .kicad_pro and the board
-//                        the documents below are what counts; files/ has their last imported copy.
-//     imports.jsonl      one line per import (B3a, importFiles()): who, when, from what (`source`),
-//                        each file it added, replaced or removed (by SHA-256), and the document
-//                        versions it made. A version's libraries are the files of the newest import
-//                        at or below it (the upload's before the first).
-//     blobs/<sha256>     every version of a file an import added or replaced, and the version it
-//                        replaced (content-addressed: what imports.jsonl names)
-//     git/               the project as a git remote (B3b, git.ts): repo.git, commits.jsonl
-//
+//     blobs/<sha256>     every version of the project's files: the upload's, and each one an import
+//                        added or replaced (B3a). The file list names the versions now; the import
+//                        log (imports and import_files) which import put which version in, and the one
+//                        it replaced. A version's libraries are the files of the newest import at or
+//                        below it (the upload's before the first).
+//     git/               the project as a git remote (B3b, git.ts): repo.git
 //     sch/               the schematic as a collaborative document (M9), as a board's directory:
 //       base.json        every sheet file (and the .kicad_pro, for its ERC exclusions, since M9
 //                        increment 6) as KiCad saved it when the document was made (seq 0)
@@ -26,23 +24,31 @@
 //       checkpoints/<seq>.json.gz   permanent saves (B1 history; plain .json before B1c), placed as a
 //                        board's are (store.ts)
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
-//       names.json       named versions (B1)
+//     meta.json, files/, imports.jsonl, sch/names.json   the metadata and files before hosting phase 1
+//                        (read once into the database and the blobs by db-legacy.ts; kept, no longer
+//                        written)
+//
+// For the sheets, the .kicad_pro and the board the documents are what counts; the file list has their
+// last imported copy.
 //
 // The board is a document of the board store (store.ts: boards/<id>/, its own op journal), so every
 // board tool works on it unchanged and a board uploaded alone is the same thing without a project.
 // The schematic is one more document, "sch:<id>": the whole hierarchy with one sequence of ops for
 // all its sheets, because KiCad's schematic edits span sheets (annotation, a hierarchical label and
 // its sheet pin, shared sheets) and the connection graph and ERC are the whole hierarchy's. See
-// plans/parity.md, M8 and M9 decisions.
+// plans/parity.md, M8 and M9 decisions. The document host (doc-host.ts) opens the schematic on first
+// use (openSchematic()) and closes it when idle.
 //
 // Deleting a project (remove()) moves its directory and its board's into one trash folder (trash.ts)
 // and closes both documents.
 
-import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { randomBytes } from "node:crypto";
+import { join, posix } from "node:path";
 import { zipSync, type Zippable } from "fflate";
+import { putAddressed, sha256, type BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
+import type { MetaDb, StoredFile } from "./db.ts";
+import type { DocHost, DocLease } from "./doc-host.ts";
 import {
   describePlan,
   diffDocument,
@@ -55,10 +61,10 @@ import {
   type ImportResult,
 } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
-import { fileDocStorage } from "./journal.ts";
+import { DbNameStore, fileDocStorage, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
 import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
-import type { BoardStore } from "./store.ts";
+import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
 /** A project's schematic document id: "sch:<project id>". */
@@ -103,8 +109,6 @@ export interface ProjectMeta {
   /** The project's board: a document of the board store, or null. */
   board: string | null;
 }
-
-const ID_RE = /^[a-z0-9]{6,32}$/;
 
 /** What a project upload keeps: KiCad's own project, schematic, board, library and settings files. */
 export function kindOf(path: string): FileKind | null {
@@ -200,37 +204,32 @@ function loadError(e: unknown, prefix: RegExp) {
   return `: ${String((e as Error).message ?? e).replace(prefix, "")}`;
 }
 
-const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-
-function writeAtomic(path: string, data: string | Uint8Array) {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, data);
-  renameSync(tmp, path);
-}
+/** The document kinds whose files the documents hold (not the project's other files). */
+const DOC_KINDS = new Set<string>(["schematic", "project", "board"]);
 
 export class ProjectStore {
   private readonly dir: string;
   private readonly core: KiCadCore;
   private readonly boards: BoardStore;
   private readonly jobs: JobRunner;
+  private readonly db: MetaDb;
+  private readonly blobs: BlobStore;
+  private readonly host: DocHost;
   private readonly trash: Trash;
   private readonly log: (msg: string) => void;
-  /** Open schematic documents by project id, and when each was last snapshotted. */
-  private readonly open = new Map<string, DocSession>();
-  private readonly snapshotAt = new Map<string, number>();
-  private readonly snapshotEvery: number;
-  private readonly snapshotIntervalMs: number;
   private readonly checkpointEvery: number;
   private readonly checkpointReplayMs: number | undefined;
-  private timer: NodeJS.Timeout | null = null;
+  /** Imports one at a time per project (they read the project's files, then change them). */
+  private readonly locks = new Map<string, Promise<unknown>>();
 
   constructor(opts: {
     dataDir: string;
     core: KiCadCore;
     boards: BoardStore;
     jobs: JobRunner;
-    snapshotEvery: number;
-    snapshotIntervalMs: number;
+    db: MetaDb;
+    blobs: BlobStore;
+    host: DocHost;
     /** A permanent checkpoint at most this many groups apart (history rebuilds start from them)... */
     checkpointEvery: number;
     /** ...and once the groups since the last one cost this long to replay (ms; see store.ts). */
@@ -243,15 +242,13 @@ export class ProjectStore {
     this.trash = opts.trash;
     this.boards = opts.boards;
     this.jobs = opts.jobs;
+    this.db = opts.db;
+    this.blobs = opts.blobs;
+    this.host = opts.host;
     this.log = opts.log ?? console.log;
-    this.snapshotEvery = opts.snapshotEvery;
-    this.snapshotIntervalMs = opts.snapshotIntervalMs;
     this.checkpointEvery = opts.checkpointEvery;
     this.checkpointReplayMs = opts.checkpointReplayMs;
     this.dir = join(opts.dataDir, "projects");
-    mkdirSync(this.dir, { recursive: true });
-    this.timer = setInterval(() => this.snapshotDue(false), Math.min(opts.snapshotIntervalMs, 10_000));
-    this.timer.unref();
   }
 
   private projectDir(id: string) {
@@ -260,7 +257,7 @@ export class ProjectStore {
   }
 
   has(id: string) {
-    return ID_RE.test(id) && existsSync(join(this.dir, id, "meta.json"));
+    return ID_RE.test(id) && !!this.db.project(id);
   }
 
   /** The project's directory (its git remote keeps `git/` there: git.ts). */
@@ -269,39 +266,56 @@ export class ProjectStore {
   }
 
   meta(id: string): ProjectMeta {
-    return JSON.parse(readFileSync(join(this.projectDir(id), "meta.json"), "utf8")) as ProjectMeta;
+    const meta = ID_RE.test(id) ? this.db.project(id) : undefined;
+    if (!meta) throw new Error(`no project ${id}`);
+    return meta;
+  }
+
+  count() {
+    return this.db.projectCount();
   }
 
   /** Every project, newest first, with its board's live state. */
   list() {
     const boards = new Map(this.boards.list().map((b) => [b.id, b]));
-    const out = [];
-    for (const id of readdirSync(this.dir)) {
-      if (!this.has(id)) continue;
-      const meta = this.meta(id);
+    return this.db.projects().map((meta) => {
       const b = meta.board ? boards.get(meta.board) : undefined;
-      out.push({
-        ...meta,
-        seq: b?.seq ?? null,
-        clients: b?.clients ?? [],
-        lastChange: b?.lastChange ?? null,
-      });
-    }
-    return out.sort((a, b) => b.createdAt - a.createdAt);
+      return { ...meta, seq: b?.seq ?? null, clients: b?.clients ?? [], lastChange: b?.lastChange ?? null };
+    });
   }
 
-  /** One of the project's files as uploaded, or null. */
-  file(id: string, path: string): Uint8Array | null {
-    const meta = this.meta(id);
-    if (!meta.files.some((f) => f.path === path)) return null;
-    return readFileSync(join(this.projectDir(id), "files", ...path.split("/")));
+  /** A version of one of the project's files by its SHA-256 (its blob), or null. */
+  blob(id: string, sha: string): Promise<Uint8Array | null> {
+    if (!/^[0-9a-f]{64}$/.test(sha)) return Promise.resolve(null);
+    this.projectDir(id);
+    return this.blobs.get(`projects/${id}/blobs/${sha}`);
+  }
+
+  /** A blob the metadata names, which must be there. */
+  private async need(id: string, sha: string, what: string) {
+    const data = await this.blob(id, sha);
+    if (!data) throw new Error(`project ${id}: ${what} is missing (blobs/${sha})`);
+    return data;
+  }
+
+  /** One of the project's files as uploaded or last imported, or null. */
+  async file(id: string, path: string): Promise<Uint8Array | null> {
+    const f = this.db.projectFiles(id).find((x) => x.path === path);
+    return f ? this.need(id, f.sha256, path) : null;
+  }
+
+  /** The project's files (as uploaded or last imported) whose kind @a want takes, by path. */
+  private async readFiles(id: string, want: (kind: FileKind) => boolean) {
+    const files = new Map<string, Uint8Array>();
+    for (const f of this.db.projectFiles(id)) if (want(f.kind)) files.set(f.path, await this.need(id, f.sha256, f.path));
+    return files;
   }
 
   /**
    * Add a project: check that the core reads its schematic (and board), store its files and make
    * its board a document. Throws with KiCad's error when it cannot.
    */
-  create(upload: ProjectUpload): ProjectMeta {
+  async create(upload: ProjectUpload): Promise<ProjectMeta> {
     const p = selectProject(upload.files);
 
     // The schematic as the browsers will load it: sheets, project, libraries and settings
@@ -320,55 +334,49 @@ export class ProjectStore {
 
     const id = randomBytes(8).toString("hex").slice(0, 10);
     const board = p.board
-      ? this.boards.create({
-          pcb: p.board,
-          pro: p.files.get(`${p.name}.kicad_pro`) ?? null,
-          fileName: `${p.name}.kicad_pcb`,
-          title: upload.title,
-          uploadedBy: upload.uploadedBy,
-          project: id,
-        }).id
+      ? (
+          await this.boards.create({
+            pcb: p.board,
+            pro: p.files.get(`${p.name}.kicad_pro`) ?? null,
+            fileName: `${p.name}.kicad_pcb`,
+            title: upload.title,
+            uploadedBy: upload.uploadedBy,
+            project: id,
+          })
+        ).id
       : null;
 
-    const d = this.projectDir(id);
-    try {
-      for (const [path, data] of p.files) {
-        const target = join(d, "files", ...path.split("/"));
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, data);
-      }
-      const header = fileVersionOf(p.files.get(p.root)!);
-      const meta: ProjectMeta = {
-        id,
-        name: p.name,
-        title: upload.title?.trim().slice(0, 200) || undefined,
-        createdAt: Date.now(),
-        uploadedBy: upload.uploadedBy?.trim().slice(0, 100) || undefined,
-        root: p.root,
-        files: [...p.files].map(([path, data]) => ({ path, bytes: data.length, kind: p.kinds.get(path)! })).sort((a, b) => a.path.localeCompare(b.path)),
-        skipped: p.skipped,
-        sheets,
-        fileVersion: header.fileVersion,
-        generatorVersion: header.generatorVersion,
-        board,
-      };
-      writeAtomic(join(d, "meta.json"), JSON.stringify(meta, null, 2));
-      this.log(`project ${id} created: ${p.name} (${p.files.size} files, ${sheets.length} sheets, board ${board ?? "none"})`);
-      return meta;
-    } catch (e) {
-      rmSync(d, { recursive: true, force: true });
-      throw e;
-    }
+    const files: StoredFile[] = [];
+    for (const [path, data] of p.files)
+      files.push({ path, bytes: data.length, kind: p.kinds.get(path)!, sha256: await putAddressed(this.blobs, `projects/${id}/blobs`, data) });
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    const header = fileVersionOf(p.files.get(p.root)!);
+    const meta: ProjectMeta = {
+      id,
+      name: p.name,
+      title: upload.title?.trim().slice(0, 200) || undefined,
+      createdAt: Date.now(),
+      uploadedBy: upload.uploadedBy?.trim().slice(0, 100) || undefined,
+      root: p.root,
+      files: files.map(({ sha256: _, ...f }) => f),
+      skipped: p.skipped,
+      sheets,
+      fileVersion: header.fileVersion,
+      generatorVersion: header.generatorVersion,
+      board,
+    };
+    this.db.addProject(meta, files);
+    this.log(`project ${id} created: ${p.name} (${p.files.size} files, ${sheets.length} sheets, board ${board ?? "none"})`);
+    return meta;
   }
 
   /**
    * The project's schematic files for a download: the sheet files and the .kicad_pro as the schematic
-   * document holds them now ("native"), or exported for KiCad 10 / 9 (the .kicad_pro downgraded).
+   * document @a doc holds them now ("native"), or exported for KiCad 10 / 9 (the .kicad_pro downgraded).
    */
-  schematicFiles(id: string, format: string, force: boolean):
+  schematicFiles(doc: DocSession, format: string, force: boolean):
     | { ok: true; files: Record<string, string>; format?: string }
     | { ok: false; status: number; body: object } {
-    const doc = this.schSession(id)!;
     if (format === "native") return { ok: true, files: decodeSheets(doc.save().data) };
     if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
     const r = doc.exportSchematic(format === "kicad10" ? "10.0" : "9.0", false, force);
@@ -381,8 +389,9 @@ export class ProjectStore {
    * live document's save) when given, and the schematic files (schematicFiles()) in place of the
    * uploaded ones.
    */
-  zip(id: string, board: Uint8Array | null, sch: Record<string, string>): Uint8Array {
+  async zip(id: string, board: Uint8Array | null, sch: Record<string, string>): Promise<Uint8Array> {
     const meta = this.meta(id);
+    const shas = new Map(this.db.projectFiles(id).map((f) => [f.path, f.sha256]));
     const entries: Zippable = {};
     const enc = new TextEncoder();
     for (const f of meta.files) {
@@ -390,7 +399,7 @@ export class ProjectStore {
       const data =
         f.kind === "board" && board ? board
         : f.path in sch ? enc.encode(sch[f.path])
-        : readFileSync(join(this.projectDir(id), "files", ...f.path.split("/")));
+        : await this.need(id, shas.get(f.path)!, f.path);
       entries[`${meta.name}/${f.path}`] = [data, { mtime: new Date() }];
     }
     for (const [path, text] of Object.entries(sch))
@@ -398,30 +407,25 @@ export class ProjectStore {
     return zipSync(entries, { level: 6 });
   }
 
-  /** The project's files KiCad reads for its schematic (everything but the board), as uploaded. */
-  private schematicInputs(id: string) {
-    const meta = this.meta(id);
-    const files: Record<string, Uint8Array> = {};
-    for (const f of meta.files)
-      if (f.kind !== "board") files[f.path] = readFileSync(join(this.projectDir(id), "files", ...f.path.split("/")));
-    return { meta, files };
+  /** The seq of the project's schematic now, without opening it. */
+  schLastSeq(id: string) {
+    if (!this.has(id)) return undefined;
+    return this.host.peek(`${SCH_DOC_PREFIX}${id}`)?.seq ?? fileJournalLast(join(this.projectDir(id), "sch"));
   }
 
   /**
-   * The project's schematic as a collaborative document, opening it (base or snapshot + journal
-   * replay) on first use. Projects made before M9 get their seq-0 base (the sheets as uploaded,
-   * saved by KiCad) the first time.
+   * The project's schematic as a collaborative document, opened (base or snapshot + journal replay):
+   * the host's opener, once per opening. Projects made before M9 get their seq-0 base (the sheets as
+   * uploaded, saved by KiCad) the first time. Null if there is no such project.
    */
-  schSession(id: string): DocSession | null {
-    const open = this.open.get(id);
-    if (open) return open;
+  async openSchematic(id: string): Promise<DocSession | null> {
     if (!this.has(id)) return null;
     const t0 = performance.now();
-    const { meta, files } = this.schematicInputs(id);
+    const meta = this.meta(id);
+    const files = Object.fromEntries(await this.readFiles(id, (k) => k !== "board"));
     const model = new SchematicModel(this.core, files, meta.root);
     const d = join(this.projectDir(id), "sch");
-    mkdirSync(d, { recursive: true });
-    if (!existsSync(join(d, "base.json"))) {
+    if (!hasFileDocBase(d, "base.json")) {
       // The sheets as uploaded, every item with its own KIID (ops name items by KIID), saved; then
       // that save loaded and saved again, so the base is what loading a save gives (KiCad's save of
       // a file it loaded is not always a fixed point: it can add fields the next load drops)
@@ -438,92 +442,117 @@ export class ProjectStore {
         }
       };
       const first = roundTrip(encodeSheets({}), true);
-      writeAtomic(join(d, "base.json"), roundTrip(first, false));
+      writeFileDocBase(d, "base.json", roundTrip(first, false));
     }
+    const doc = `${SCH_DOC_PREFIX}${id}`;
     const log = (msg: string) => this.log(`schematic of project ${id}: ${msg}`);
     const session = new DocSession({
       core: this.core,
       model,
-      id: `${SCH_DOC_PREFIX}${id}`,
+      id: doc,
       name: meta.name,
       pro: null,
       jobs: this.jobs,
-      storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", log }),
+      storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", names: new DbNameStore(this.db, doc), log }),
       checkpointEvery: this.checkpointEvery,
       checkpointReplayMs: this.checkpointReplayMs,
       log,
     });
-    this.open.set(id, session);
-    this.snapshotAt.set(id, Date.now());
     this.log(`schematic of project ${id} (${meta.name}) opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
   }
 
   // ---- Imports (B3a)
 
-  /** Every import of the project, oldest first (imports.jsonl). */
+  /** Every import of the project, oldest first. */
   imports(id: string): ImportRecord[] {
-    const path = join(this.projectDir(id), "imports.jsonl");
-    if (!existsSync(path)) return [];
-    return readFileSync(path, "utf8")
-      .split("\n")
-      .filter((l) => l.trim())
-      .map((l) => JSON.parse(l) as ImportRecord);
+    return this.db.imports(id);
   }
 
-  /** A version of one of the project's files an import recorded, by its SHA-256, or null. */
-  blob(id: string, sha256: string): Uint8Array | null {
-    if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
-    const path = join(this.projectDir(id), "blobs", sha256);
-    return existsSync(path) ? readFileSync(path) : null;
+  importCount(id: string) {
+    return this.db.importCount(id);
   }
 
   /**
    * The project's library and settings files (everything but its sheets, .kicad_pro and board, which
    * the documents hold) as they were after its first @a n imports: the files now, with each later
-   * import undone from the versions it recorded (blobs/). The git remote's commits (git.ts).
+   * import undone from the versions it recorded (its blobs). The git remote's commits (git.ts).
    */
-  filesAt(id: string, n: number): Map<string, Uint8Array> {
-    const meta = this.meta(id);
-    const docKinds = new Set<string>(["schematic", "project", "board"]);
-    const files = new Map<string, Uint8Array>();
-    for (const f of meta.files) if (!docKinds.has(f.kind)) files.set(f.path, this.file(id, f.path)!);
+  async filesAt(id: string, n: number): Promise<Map<string, Uint8Array>> {
+    const files = await this.readFiles(id, (k) => !DOC_KINDS.has(k));
     const log = this.imports(id);
     if (!Number.isInteger(n) || n < 0 || n > log.length) throw new Error(`project ${id} has no import ${n} (it has ${log.length})`);
-    const blob = (sha: string | undefined, path: string) => {
-      const data = sha ? this.blob(id, sha) : null;
+    const before = async (sha: string | undefined, path: string) => {
+      const data = sha ? await this.blob(id, sha) : null;
       if (!data) throw new Error(`project ${id}: the version of ${path} before an import is missing (blobs/${sha})`);
       return data;
     };
     for (const r of log.slice(n).reverse()) {
       for (const f of r.files) {
-        if (docKinds.has(f.kind)) continue;
+        if (DOC_KINDS.has(f.kind)) continue;
         if (f.action === "added") files.delete(f.path);
-        else files.set(f.path, blob(f.previous, f.path));
+        else files.set(f.path, await before(f.previous, f.path));
       }
     }
     return files;
   }
 
-  private keepBlob(id: string, data: Uint8Array) {
-    const sha = sha256(data);
-    const d = join(this.projectDir(id), "blobs");
-    mkdirSync(d, { recursive: true });
-    if (!existsSync(join(d, sha))) writeAtomic(join(d, sha), data);
-    return sha;
+  /** Run @a f with the project's lock (one import at a time per project). */
+  private async locked<T>(id: string, f: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(id) ?? Promise.resolve();
+    const next = prev.then(f, f);
+    const tail = next.catch(() => undefined);
+    this.locks.set(id, tail);
+    try {
+      return await next;
+    } finally {
+      if (this.locks.get(id) === tail) this.locks.delete(id);
+    }
   }
 
   /**
    * Import changed files into the project (B3a; the API is POST /api/projects/<id>/files, docs/deploy.md):
    * the sheets (and the .kicad_pro) become one op group on the schematic, a board file (and the
    * .kicad_pro's design rules and net classes) one op group on the board, and everything else
-   * (libraries, library tables, settings) replaces the project's files, recorded in imports.jsonl. A
+   * (libraries, library tables, settings) replaces the project's files, recorded in the import log. A
    * dry run computes and checks everything and changes nothing. Throws ImportError: 400 for a bad
    * request, 409 when a document changed since @a input.base (unless @a input.force), 422 when the
    * files cannot be imported as ops.
+   *
+   * The project's files are read, and the new versions stored (content-addressed: an import refused
+   * later leaves unused blobs, never a changed file), before the import itself, which then runs
+   * without a pause: from its checks to the documents' groups and the new file list and import record
+   * (one database transaction), nothing else can change the project.
    */
-  importFiles(id: string, input: ImportInput): ImportResult {
+  importFiles(id: string, input: ImportInput): Promise<ImportResult> {
+    return this.locked(id, async () => {
+      const sch = await this.host.acquire(`${SCH_DOC_PREFIX}${id}`);
+      if (!sch) throw new ImportError(404, `no project ${id}`);
+      let board: DocLease | null = null;
+      try {
+        const meta = this.meta(id);
+        if (meta.board) {
+          board = await this.host.acquire(meta.board);
+          if (!board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
+        }
+        const current = await this.readFiles(id, (k) => k !== "board");
+        if (!input.dryRun)
+          for (const [raw, data] of input.files) {
+            const p = cleanPath(raw);
+            if (p && kindOf(p) && !isLeftover(p)) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
+          }
+        return this.importNow(id, input, sch.doc, board?.doc ?? null, current);
+      } finally {
+        board?.release();
+        sch.release();
+      }
+    });
+  }
+
+  /** importFiles() once the files are read (@a current: every file but the board) and stored. */
+  private importNow(id: string, input: ImportInput, sch: DocSession, board: DocSession | null, current: Map<string, Uint8Array>): ImportResult {
     const meta = this.meta(id);
+    const stored = new Map(this.db.projectFiles(id).map((f) => [f.path, f]));
     const warnings: string[] = [];
     const author = input.author?.trim().slice(0, 64) || "someone";
     const source = input.source?.trim().slice(0, 200) || undefined;
@@ -582,8 +611,6 @@ export class ProjectStore {
     }
     if (!sheets.size && !pro && !pcb && !others.size && !removals.size) throw new ImportError(400, "nothing to import: no KiCad project files in the request");
 
-    const sch = this.schSession(id)!;
-    const board = meta.board ? this.boards.session(meta.board) : null;
     const base = input.base ?? {};
     for (const [doc, s] of [["schematic", sch], ["board", board]] as const) {
       const b = base[doc];
@@ -593,16 +620,15 @@ export class ProjectStore {
 
     // ---- The other files: added, replaced or unchanged; the new set the documents load with
     const fileChanges: FileChange[] = [];
-    const current = new Map(meta.files.map((f) => [f.path, f]));
     const projectFiles: Record<string, Uint8Array> = {};
-    for (const f of meta.files) if (f.kind !== "board" && !removals.has(f.path)) projectFiles[f.path] = this.file(id, f.path)!;
+    for (const [p, data] of current) if (!removals.has(p)) projectFiles[p] = data;
     for (const [p, { data, kind }] of others) {
-      const old = current.get(p) ? this.file(id, p) : null;
-      const action = !old ? "added" : Buffer.compare(Buffer.from(old), Buffer.from(data)) ? "replaced" : "unchanged";
-      fileChanges.push({ path: p, kind, action, bytes: data.length, ...(old ? { previousBytes: old.length } : {}) });
+      const old = stored.get(p);
+      const action = !old ? "added" : old.sha256 !== sha256(data) ? "replaced" : "unchanged";
+      fileChanges.push({ path: p, kind, action, bytes: data.length, ...(old ? { previousBytes: old.bytes } : {}) });
       projectFiles[p] = data;
     }
-    for (const p of removals) fileChanges.push({ path: p, kind: current.get(p)!.kind, action: "removed", bytes: 0, previousBytes: current.get(p)!.bytes });
+    for (const p of removals) fileChanges.push({ path: p, kind: stored.get(p)!.kind, action: "removed", bytes: 0, previousBytes: stored.get(p)!.bytes });
 
     // ---- The schematic: the live sheets and .kicad_pro with the imported ones in place
     const docs: ImportResult["documents"] = {};
@@ -706,8 +732,8 @@ export class ProjectStore {
     input.accept?.(result);
 
     // ---- Apply: the document groups (each checked above against the seq it is applied at), then the
-    // files and the record
-    const n = this.imports(id).length + 1;
+    // file list and the record
+    const n = this.db.importCount(id) + 1;
     const what = source ? `Update files (${source})` : "Update files";
     const seqsBefore = { schematic: sch.seq, board: board?.seq ?? null };
     for (const [doc, plan] of Object.entries(plans) as [keyof typeof plans, DocPlan][]) {
@@ -720,53 +746,53 @@ export class ProjectStore {
     }
 
     const recorded: ImportRecord["files"] = [];
-    const filesDir = join(this.projectDir(id), "files");
-    const write = (p: string, data: Uint8Array) => {
-      const target = join(filesDir, ...p.split("/"));
-      mkdirSync(dirname(target), { recursive: true });
-      writeAtomic(target, data);
-    };
+    const byPath = new Map<string, StoredFile>(stored);
     for (const f of changedFiles) {
-      const old = current.get(f.path) ? this.file(id, f.path) : null;
-      const previous = old ? this.keepBlob(id, old) : undefined;
+      const old = stored.get(f.path);
+      const previous = old?.sha256;
       if (f.action === "removed") {
-        rmSync(join(filesDir, ...f.path.split("/")));
         recorded.push({ path: f.path, kind: f.kind, action: "removed", previous });
+        byPath.delete(f.path);
       } else {
         const data = others.get(f.path)!.data;
-        recorded.push({ path: f.path, kind: f.kind, action: f.action as "added" | "replaced", sha256: this.keepBlob(id, data), bytes: data.length, previous });
-        write(f.path, data);
+        const sha = sha256(data);
+        recorded.push({ path: f.path, kind: f.kind, action: f.action as "added" | "replaced", sha256: sha, bytes: data.length, previous });
+        byPath.set(f.path, { path: f.path, bytes: data.length, kind: f.kind as FileKind, sha256: sha });
       }
     }
-    // The documents' imported files too (files/ keeps the last imported copy), for the record
+    // The documents' imported files too (the file list keeps the last imported copy), for the record
     const docFiles: [string, Uint8Array, FileKind][] = [...sheets].filter(([p]) => targetSheets?.some((s) => s.file === p)).map(([p, d]) => [p, d, "schematic"]);
     if (pro) docFiles.push([`${meta.name}.kicad_pro`, pro, "project"]);
     if (pcb) docFiles.push([`${meta.name}.kicad_pcb`, pcb, "board"]);
     for (const [p, data, kind] of docFiles) {
-      const old = current.get(p) ? this.file(id, p) : null;
-      if (old && !Buffer.compare(Buffer.from(old), Buffer.from(data))) continue;
-      recorded.push({ path: p, kind, action: old ? "replaced" : "added", sha256: this.keepBlob(id, data), bytes: data.length, ...(old ? { previous: this.keepBlob(id, old) } : {}) });
-      write(p, data);
+      const old = stored.get(p);
+      const sha = sha256(data);
+      if (old && old.sha256 === sha) continue;
+      recorded.push({ path: p, kind, action: old ? "replaced" : "added", sha256: sha, bytes: data.length, ...(old ? { previous: old.sha256 } : {}) });
+      byPath.set(p, { path: p, bytes: data.length, kind, sha256: sha });
     }
 
-    // meta.json: the file list and the sheet hierarchy now
-    const byPath = new Map(meta.files.map((f) => [f.path, f]));
-    for (const r of recorded) {
-      if (r.action === "removed") byPath.delete(r.path);
-      else byPath.set(r.path, { path: r.path, bytes: r.bytes!, kind: r.kind as FileKind });
-    }
-    if (targetSheets) meta.sheets = targetSheets;
-    meta.files = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
-    writeAtomic(join(this.projectDir(id), "meta.json"), JSON.stringify(meta, null, 2));
-
+    // The file list and the sheet hierarchy now, and the record, together
     const record: ImportRecord = { n, at: Date.now(), author, source: source ?? null, base, force: !!input.force, files: recorded, versions: result.versions, seqsBefore };
-    appendFileSync(join(this.projectDir(id), "imports.jsonl"), JSON.stringify(record) + "\n");
+    const newFiles = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+    this.db.transaction(() => {
+      this.db.setProjectFiles(id, newFiles);
+      if (targetSheets) this.db.setSheets(id, targetSheets);
+      this.db.addImport(id, record);
+    });
     result.import = n;
 
     // The schematic loads (jobs, rebuilds) with the new files; open pages reload them
     if (changedFiles.length) {
+      // Every file of the new list but the board: imported now, or as it was
+      const imported = new Map<string, Uint8Array>([...[...others].map(([p, o]) => [p, o.data] as const), ...docFiles.map(([p, d]) => [p, d] as const)]);
       const now: Record<string, Uint8Array> = {};
-      for (const f of meta.files) if (f.kind !== "board") now[f.path] = this.file(id, f.path)!;
+      for (const f of newFiles) {
+        if (f.kind === "board") continue;
+        const data = imported.get(f.path) ?? current.get(f.path);
+        if (!data) throw new Error(`project ${id}: ${f.path} is in the file list but was not read`);
+        now[f.path] = data;
+      }
       (sch.model as SchematicModel).setProjectFiles(now);
       const change = { import: n, files: changedFiles.map((f) => f.path), by: author };
       sch.filesChanged(change);
@@ -788,49 +814,16 @@ export class ProjectStore {
     const meta = this.meta(id);
     const what: DeletedItem = { kind: "project", id, name: meta.name, title: meta.title ?? null };
     const board = meta.board && this.boards.has(meta.board) ? meta.board : null;
-    const sch = this.open.get(id);
-    if (sch?.groupsSinceSnapshot) {
-      try {
-        this.writeSnapshot(id, sch);
-      } catch (e) {
-        this.log(`schematic of project ${id}: snapshot failed: ${e}`);
-      }
-    }
-    if (board) this.boards.flush(board);
+    const doc = `${SCH_DOC_PREFIX}${id}`;
+    this.host.flush(doc);
+    if (board) this.host.flush(board);
     const entry = this.trash.move(
       [what, ...(board ? [this.boards.item(board)] : [])],
-      [join("projects", id), ...(board ? [this.boards.relDir(board)] : [])],
+      [`projects/${id}`, ...(board ? [this.boards.relDir(board)] : [])],
     );
-    this.open.delete(id);
-    this.snapshotAt.delete(id);
-    sch?.deleted(what);
-    if (board) this.boards.unload(board, what);
+    this.host.drop(doc, what);
+    if (board) this.host.drop(board, what);
     this.log(`project ${id} (${meta.name}) deleted${board ? ` with board ${board}` : ""}: trash/${entry.folder}`);
     return entry;
-  }
-
-  private writeSnapshot(id: string, s: DocSession) {
-    if (s.writeSnapshot()) this.snapshotAt.set(id, Date.now());
-  }
-
-  /** Snapshot the schematic documents that are due (or, with @a all, every changed one). */
-  snapshotDue(all: boolean) {
-    const now = Date.now();
-    for (const [id, s] of this.open) {
-      const n = s.groupsSinceSnapshot;
-      if (!n) continue;
-      if (all || n >= this.snapshotEvery || now - (this.snapshotAt.get(id) ?? 0) >= this.snapshotIntervalMs) {
-        try {
-          this.writeSnapshot(id, s);
-        } catch (e) {
-          this.log(`schematic of project ${id}: snapshot failed: ${e}`);
-        }
-      }
-    }
-  }
-
-  close() {
-    if (this.timer) clearInterval(this.timer);
-    this.snapshotDue(true);
   }
 }

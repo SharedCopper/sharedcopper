@@ -9,16 +9,20 @@
 //
 // The seam is GitBridge (serve one smart-HTTP request) over a GitProjectSource (a project's state,
 // history steps, trees, and the import of a push: git-source.ts) and a GitCommitStore (which commit
-// is which state). FileGitBridge is the backend for one server with a data volume: per project,
+// is which state, and a push imported while receive-pack still had to move master: a crash then
+// leaves it for the next sync to settle). FileGitBridge is the backend for one server with a data
+// volume: per project,
 //
 //   <data>/projects/<id>/git/
-//     repo.git/          a bare repository; `master` is the newest commit of commits.jsonl
-//     commits.jsonl      one line per commit SharedCopper made or took: {sha, state, kind, at}; the
-//                        truth about which commit is which state (master follows it)
-//     push-pending.json  a push imported while receive-pack still had to move master (a crash then
-//                        leaves it for the next sync to settle)
+//     repo.git/          a bare repository; `master` is the newest commit of the mapping
+//     commits.jsonl, push-pending.json   the mapping before hosting phase 1 (read once into the
+//                        database by db-legacy.ts; kept, no longer written)
 //
-// served by git's own `git http-backend` (the protocol, packs, protocol v2, gzip). A sync before
+// with the mapping in the metadata database (db.ts: git_commits, one row per commit SharedCopper made
+// or took, {sha, state, kind, at}, the truth about which commit is which state, master following it;
+// git_push_pending), served by git's own `git http-backend` (the protocol, packs, protocol v2, gzip).
+// The mapping belongs to its repository: a sync that finds no repository (a new project, or git/
+// removed to make the commits again) forgets the project's mapping and starts from the upload. A sync before
 // every ref advertisement makes the commits up to the live state (`git fast-import`, to a hidden
 // staging ref, then the mapping, then master). A push runs receive-pack with SharedCopper's
 // pre-receive hook (server/git-hooks/pre-receive -> git-hook.ts), which asks this process, over a
@@ -26,16 +30,17 @@
 // receive-pack move master to it. One lock per project covers syncs and receive-packs.
 //
 // In the cloud design (plans/accounts-hosting-parts.md) the same bridge runs in the project's
-// container; commits.jsonl maps to a table in the project's Durable Object and repo.git to packs in R2.
+// container; the mapping is a table in the project's Durable Object and repo.git packs in R2.
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { MetaDb } from "./db.ts";
 import { COMMITTER, planCommits, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
 
 // ---- The seam
@@ -57,10 +62,15 @@ export interface GitCommitRecord {
   at: number;
 }
 
-/** Which commit is which state (file: commits.jsonl; cloud: a Durable Object table). */
+/** Which commit is which state, per project (db.ts: git_commits; cloud: a Durable Object table). */
 export interface GitCommitStore {
-  last(): GitCommitRecord | null;
-  append(r: GitCommitRecord): void;
+  last(project: string): GitCommitRecord | null;
+  append(project: string, r: GitCommitRecord): void;
+  /** Forget the project's commits (its repository is gone). */
+  clear(project: string): void;
+  /** A push imported before receive-pack moved master (null: none). */
+  pending(project: string): GitCommitRecord | null;
+  setPending(project: string, r: GitCommitRecord | null): void;
 }
 
 /** What a push brings, for GitProjectSource.importPush. */
@@ -86,47 +96,48 @@ export interface GitProjectSource {
   has(project: string): boolean;
   /** Where the file backend keeps the project's repository (`<dir>/git`). */
   dir(project: string): string;
-  state(project: string): GitState;
+  state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
-  initial(project: string): { state: GitState; plan: CommitPlan };
-  steps(project: string, from: GitState, to: GitState): GitStep[];
+  initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
+  steps(project: string, from: GitState, to: GitState): Promise<GitStep[]>;
   /** The project's files at a state, by path. Throws GitError when they can't be made. */
   tree(project: string, state: GitState): Promise<Map<string, Uint8Array>>;
-  /** Check a push against the live state and import it, synchronously (nothing can change in between). */
-  importPush(project: string, push: PushInput): PushOutcome;
+  /** Check a push against the live state and import it, the check and the import together (nothing
+   *  can change in between). */
+  importPush(project: string, push: PushInput): Promise<PushOutcome>;
 }
 
 /** A failure the git client should show (as "remote error: ..."). */
 export class GitError extends Error {}
 
-// ---- The file backend
+// ---- The backends
 
-export class FileGitCommitStore implements GitCommitStore {
-  private readonly path: string;
-  private tail: GitCommitRecord | null = null;
+/** The mapping in the metadata database. */
+export class DbGitCommitStore implements GitCommitStore {
+  private readonly db: MetaDb;
 
-  constructor(path: string) {
-    this.path = path;
-    if (existsSync(path)) {
-      const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim());
-      // A torn last line (a crash while appending) is not a commit
-      for (let i = lines.length - 1; i >= 0 && !this.tail; i--) {
-        try {
-          this.tail = JSON.parse(lines[i]) as GitCommitRecord;
-        } catch {
-          // older line
-        }
-      }
-    }
+  constructor(db: MetaDb) {
+    this.db = db;
   }
 
-  last() {
-    return this.tail;
+  last(project: string) {
+    return this.db.lastCommit(project);
   }
 
-  append(r: GitCommitRecord) {
-    appendFileSync(this.path, `${JSON.stringify(r)}\n`);
-    this.tail = r;
+  append(project: string, r: GitCommitRecord) {
+    this.db.appendCommit(project, r);
+  }
+
+  clear(project: string) {
+    this.db.clearCommits(project);
+  }
+
+  pending(project: string) {
+    return this.db.pendingPush(project);
+  }
+
+  setPending(project: string, r: GitCommitRecord | null) {
+    this.db.setPendingPush(project, r);
   }
 }
 
@@ -224,6 +235,7 @@ interface PushContext {
 
 export class FileGitBridge implements GitBridge {
   private readonly source: GitProjectSource;
+  private readonly commits: GitCommitStore;
   private readonly maxBytes: number;
   private readonly log: (msg: string) => void;
   private readonly git: string;
@@ -233,8 +245,9 @@ export class FileGitBridge implements GitBridge {
   private readonly hookServer: Server;
   private readonly listening: Promise<void>;
 
-  constructor(opts: { source: GitProjectSource; maxBytes: number; log?: (msg: string) => void; git?: string }) {
+  constructor(opts: { source: GitProjectSource; commits: GitCommitStore; maxBytes: number; log?: (msg: string) => void; git?: string }) {
     this.source = opts.source;
+    this.commits = opts.commits;
     this.maxBytes = opts.maxBytes;
     this.log = opts.log ?? console.log;
     this.git = opts.git ?? "git";
@@ -276,7 +289,7 @@ export class FileGitBridge implements GitBridge {
 
   private paths(project: string) {
     const dir = join(this.source.dir(project), "git");
-    return { dir, repo: join(dir, "repo.git"), commits: join(dir, "commits.jsonl"), pending: join(dir, "push-pending.json") };
+    return { dir, repo: join(dir, "repo.git") };
   }
 
   /** git in the project's repository. */
@@ -291,8 +304,14 @@ export class FileGitBridge implements GitBridge {
     return r.code === 0 ? r.stdout.toString().trim() : null;
   }
 
-  private async ensureRepo(repo: string) {
+  /** The project's repository, made when there is none: then the mapping (commits of a repository
+   *  that is gone) is forgotten, and the commits are made again from the upload. */
+  private async ensureRepo(project: string, repo: string) {
     if (existsSync(join(repo, "HEAD"))) return;
+    if (this.commits.last(project) || this.commits.pending(project)) {
+      this.log(`git ${project}: no repository, but a mapping of its commits: forgotten (its commits are made again from the history)`);
+      this.commits.clear(project);
+    }
     mkdirSync(repo, { recursive: true });
     const r = await run(this.git, ["init", "--quiet", "--bare", "--initial-branch=master", repo], { env: baseEnv() });
     if (r.code) throw new Error(`git init ${repo}: ${r.stderr.trim()}`);
@@ -305,26 +324,25 @@ export class FileGitBridge implements GitBridge {
    */
   private async sync(project: string) {
     const p = this.paths(project);
-    await this.ensureRepo(p.repo);
-    const store = new FileGitCommitStore(p.commits);
-    await this.settlePending(p, store);
-    let last = store.last();
+    await this.ensureRepo(project, p.repo);
+    await this.settlePending(project, p.repo);
+    const last = this.commits.last(project);
     // master follows the mapping (a crash between the two writes)
     const ref = await this.ref(p.repo);
     if (last && ref !== last.sha) {
       this.log(`git ${project}: master was ${ref ?? "missing"}, the mapping's newest commit is ${last.sha}: master moved there`);
       await this.inRepo(p.repo, ["update-ref", "refs/heads/master", last.sha]);
     }
-    const live = this.source.state(project);
+    const live = await this.source.state(project);
     if (last && sameState(last.state, live)) return last;
 
     const t0 = performance.now();
     const plans: CommitPlan[] = [];
     if (!last) {
-      const first = this.source.initial(project);
+      const first = await this.source.initial(project);
       plans.push(first.plan);
-      if (!sameState(first.state, live)) plans.push(...planCommits(this.source.steps(project, first.state, live)));
-    } else plans.push(...planCommits(this.source.steps(project, last.state, live)));
+      if (!sameState(first.state, live)) plans.push(...planCommits(await this.source.steps(project, first.state, live)));
+    } else plans.push(...planCommits(await this.source.steps(project, last.state, live)));
     if (!plans.length) throw new Error(`git ${project}: the state moved (${JSON.stringify(last?.state)} -> ${JSON.stringify(live)}) without a version or import in between`);
 
     // The commits, through fast-import to the hidden staging ref
@@ -389,9 +407,9 @@ export class FileGitBridge implements GitBridge {
     for (let i = 0; i < plans.length; i++) {
       const sha = shas.get(i + 1);
       if (!sha) throw new Error(`git fast-import gave no commit for mark ${i + 1}`);
-      store.append({ sha, state: plans[i].state, kind: plans[i].kind, at: plans[i].at });
+      this.commits.append(project, { sha, state: plans[i].state, kind: plans[i].kind, at: plans[i].at });
     }
-    const tip = store.last()!;
+    const tip = this.commits.last(project)!;
     await this.inRepo(p.repo, ["update-ref", "refs/heads/master", tip.sha, last?.sha ?? ZERO]);
     await this.inRepo(p.repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
     await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
@@ -400,11 +418,11 @@ export class FileGitBridge implements GitBridge {
   }
 
   /** A push imported before a crash: master at it means receive-pack finished, so it is the tip. */
-  private async settlePending(p: ReturnType<FileGitBridge["paths"]>, store: FileGitCommitStore) {
-    if (!existsSync(p.pending)) return;
-    const pending = JSON.parse(readFileSync(p.pending, "utf8")) as GitCommitRecord;
-    if ((await this.ref(p.repo)) === pending.sha && store.last()?.sha !== pending.sha) store.append(pending);
-    unlinkSync(p.pending);
+  private async settlePending(project: string, repo: string) {
+    const pending = this.commits.pending(project);
+    if (!pending) return;
+    if ((await this.ref(repo)) === pending.sha && this.commits.last(project)?.sha !== pending.sha) this.commits.append(project, pending);
+    this.commits.setPending(project, null);
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams) {
@@ -436,9 +454,8 @@ export class FileGitBridge implements GitBridge {
     await this.listening;
     const p = this.paths(project);
     if (!existsSync(join(p.repo, "HEAD"))) return text(res, 404, "fetch the refs first (git clone or git fetch)\n");
-    const store = new FileGitCommitStore(p.commits);
     const token = randomUUID();
-    const ctx: PushContext = { project, repo: p.repo, base: store.last(), accepted: null };
+    const ctx: PushContext = { project, repo: p.repo, base: this.commits.last(project), accepted: null };
     this.pushes.set(token, ctx);
     try {
       await this.backend(req, res, project, rest, query, {
@@ -451,9 +468,9 @@ export class FileGitBridge implements GitBridge {
       this.pushes.delete(token);
       const ref = await this.ref(p.repo);
       if (ctx.accepted) {
-        if (ref === ctx.accepted.sha) store.append({ sha: ref, state: ctx.accepted.state, kind: "push", at: Date.now() });
+        if (ref === ctx.accepted.sha) this.commits.append(project, { sha: ref, state: ctx.accepted.state, kind: "push", at: Date.now() });
         else this.log(`git ${project}: push ${ctx.accepted.sha} was imported, but receive-pack left master at ${ref}: the next fetch makes a commit for the import`);
-        rmSync(p.pending, { force: true });
+        this.commits.setPending(project, null);
       } else if (ctx.base && ref !== ctx.base.sha) {
         // master moved without the hook taking the push (it did not run): never keep that
         this.log(`git ${project}: master moved to ${ref} without SharedCopper's hook taking the push: moved back to ${ctx.base.sha}`);
@@ -547,7 +564,7 @@ export class FileGitBridge implements GitBridge {
       }
     }
 
-    const outcome = this.source.importPush(ctx.project, {
+    const outcome = await this.source.importPush(ctx.project, {
       base: ctx.base.state,
       sha,
       author,
@@ -558,7 +575,7 @@ export class FileGitBridge implements GitBridge {
     });
     if (outcome.ok) {
       ctx.accepted = { sha, state: outcome.state };
-      writeFileSync(this.paths(ctx.project).pending, JSON.stringify({ sha, state: outcome.state, kind: "push", at: Date.now() } satisfies GitCommitRecord));
+      this.commits.setPending(ctx.project, { sha, state: outcome.state, kind: "push", at: Date.now() });
       this.log(`git ${ctx.project}: push ${sha} by ${author} imported: ${JSON.stringify(outcome.state)}`);
     } else this.log(`git ${ctx.project}: push ${sha} by ${author} refused: ${outcome.lines.join(" | ")}`);
     return outcome;

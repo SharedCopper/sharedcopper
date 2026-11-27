@@ -121,6 +121,11 @@ A page left open must never need a manual refresh (`plans/collab-reconnect.md`).
   top, as for a server group), then resends the rest with their original `baseSeq`, so a
   concurrent edit of the same item merges per property as it would have live. The server applies
   a gid at most once. A new connection with the same `clientId` replaces a stale one.
+- **Idle close** (hosting phase 1, `server/src/doc-host.ts`): a document with no client, request or running job
+  for `DOC_IDLE_S` (10 minutes) is closed on the server, its snapshot written first, and reopens on its next
+  use (a hello, a request, a git fetch) from that snapshot and its journal. A resume works across it as across
+  a restart: the journal answers which gids were sequenced and what changed since `seq`. Its last DRC and ERC
+  reports are not kept (a reconnecting page keeps its own).
 - **Reload**: if the resume point is not in the server's history (its data was reset), or the
   server's `revision` (its build) differs from the one the page started with (a deploy), the
   page reloads itself; after a deploy only once its pending edits are on the server. The view
@@ -331,7 +336,8 @@ again), diffs it against the document by KIID, and applies the difference as **o
 document (`clientId: "server"`, the request's `author`, `source: {doc: "import:<project>", seq: <import>,
 what: "Update files (<source>)"}`), checked first on a copy: it must apply as one commit and save exactly
 as the imported files do (else the answer says where not). Libraries and other files replace the project's
-(`files/`), kept by SHA-256 with the import log (`imports.jsonl`), and every open page gets
+(its file list: each path's version, a blob by SHA-256), every version kept, with the import log (the metadata
+database since hosting phase 1; `imports.jsonl` before), and every open page gets
 `files {import, files, by}` and reloads once its edits are on the server (its core read them at open).
 
 - **Same item**: compared by `fp` (KiCad's s-expression of the item), not by the state: a board item's
@@ -372,7 +378,7 @@ The documents stay the truth: commits are made from their history, and a push is
   are the last version's, in UTC; emails are empty until accounts. The message lists every version and
   ends with `SharedCopper-Schematic`, `SharedCopper-PCB` and `SharedCopper-Imports` trailers (the state).
   No clock or random input: the same history makes the same commits.
-- **The mapping** (`GitCommitStore`; `commits.jsonl`): each commit's SHA and state, appended once, the
+- **The mapping** (`GitCommitStore`; the metadata database since hosting phase 1, `commits.jsonl` before): each commit's SHA and state, appended once, the
   truth about the branch. Before every ref advertisement the server makes the commits from the mapping's
   newest up to the live state (`git fast-import` to a hidden ref, then the mapping, then `master`), so
   fetches and restarts see the same SHAs. A name given after its version was fetched doesn't change that
@@ -426,7 +432,8 @@ History panels add versions as they happen.
 - **Storage seam** (`server/src/journal.ts`): `JournalStore` (append, get, range; each group's cost, B1c), `CheckpointStore`
   (permanent saves by seq, seq 0 the base, plus the start-up snapshot) and `VersionNameStore`. The
   backend today is files in the document's directory (`journal.jsonl` unchanged, `journal.idx` with
-  each line's offset, `journal.cost`, `checkpoints/<seq>.<ext>.gz`, `names.json`; layout in `docs/deploy.md`); the methods
+  each line's offset, `journal.cost`, `checkpoints/<seq>.<ext>.gz`; names in the metadata database since
+  hosting phase 1, `names.json` before; layout in `docs/deploy.md`, seams in `docs/design/seams.md`); the methods
   are one indexed statement each on the planned Durable Object's SQLite tables (`journal`,
   `checkpoints`, `names`; `plans/accounts-hosting-parts.md`). Nothing holds a document's history in
   memory: the session keeps the newest 2048 groups (who changed which items, their gids) for the
