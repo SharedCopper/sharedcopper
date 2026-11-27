@@ -1184,7 +1184,7 @@ std::string KICADWEB::SchBomPresetSave( int aSch, const std::string& aJson )
             return errorReply( "a preset needs a name" ).dump();
 
         if( builtIn( p.name, false ) )
-            return errorReply( "'" + utf8( p.name ) + "' is one of KiCad's built-in presets" ).dump();
+            return errorReply( "'" + utf8( p.name ) + "' is a built-in KiCad preset. Choose a different name." ).dump();
 
         // DIALOG_FIELDS_TABLE's Save preset...: a preset of that name is replaced
         p.readOnly = false;
@@ -1202,7 +1202,7 @@ std::string KICADWEB::SchBomPresetSave( int aSch, const std::string& aJson )
             return errorReply( "a preset needs a name" ).dump();
 
         if( builtIn( p.name, true ) )
-            return errorReply( "'" + utf8( p.name ) + "' is one of KiCad's built-in presets" ).dump();
+            return errorReply( "'" + utf8( p.name ) + "' is a built-in KiCad preset. Choose a different name." ).dump();
 
         p.readOnly = false;
         std::erase_if( s.m_BomFmtPresets, [&]( const BOM_FMT_PRESET& q ) { return q.name == p.name; } );

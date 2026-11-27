@@ -182,7 +182,7 @@ export class FieldsPanel {
     this.viewChips = new PresetChips<BomPreset>("View presets", (p) => void this.applyPreset(p));
     this.viewNote = el("span", "ft-note");
     const saveView = button("Save Preset…", () => this.askPresetName(false));
-    this.deleteView = button("Delete Preset…", () => this.askDelete(false));
+    this.deleteView = button("Delete Preset", () => this.askDelete(false));
     const viewActions = el("div", "dlg-actions ft-actions");
     viewActions.append(this.viewNote, saveView, this.deleteView);
 
@@ -190,7 +190,7 @@ export class FieldsPanel {
     this.filter.type = "search";
     this.filter.spellcheck = false;
     this.filter.autocomplete = "off";
-    this.filter.placeholder = "Filter";
+    this.filter.placeholder = "Filter symbols…";
     this.filter.setAttribute("aria-label", "Filter symbols");
     this.filter.addEventListener("keydown", (e) => e.stopPropagation());
     this.filter.addEventListener("input", () => {
@@ -240,7 +240,7 @@ export class FieldsPanel {
     };
     this.editTab = el("div", "ft-tab");
     this.editTab.append(
-      group("View Presets", this.viewChips.el, viewActions),
+      group("View presets", this.viewChips.el, viewActions),
       group("Filter", this.filter, this.filterScope.el),
       group("Scope", this.scope.el, this.groupSymbols.el, this.excludeDnp.el),
       group("Fields", this.fieldsList, addField),
@@ -252,7 +252,7 @@ export class FieldsPanel {
     this.formatChips = new PresetChips<BomFormat>("Format presets", (f) => this.applyFormat(f));
     this.formatNote = el("span", "ft-note");
     const saveFormat = button("Save Preset…", () => this.askPresetName(true));
-    this.deleteFormat = button("Delete Preset…", () => this.askDelete(true));
+    this.deleteFormat = button("Delete Preset", () => this.askDelete(true));
     const formatActions = el("div", "dlg-actions ft-actions");
     formatActions.append(this.formatNote, saveFormat, this.deleteFormat);
     const delim = (label: string) => {
@@ -283,7 +283,7 @@ export class FieldsPanel {
     this.exportTab = el("div", "ft-tab");
     this.exportTab.hidden = true;
     this.exportTab.append(
-      group("Format Presets", this.formatChips.el, formatActions),
+      group("Format presets", this.formatChips.el, formatActions),
       group("Format", delims, this.keepTabs.el, this.keepLineBreaks.el, this.bom.el),
       group("Preview", this.previewEl),
       exportActions,
@@ -332,7 +332,7 @@ export class FieldsPanel {
     if (start && !this.applied) this.applied = { name: start.name, view: viewOf(t.settings) };
     this.show_(t);
     this.status.textContent = t.fieldCaseConflicts
-      ? `${t.fieldCaseConflicts} symbol${t.fieldCaseConflicts === 1 ? " has" : "s have"} fields whose names differ only in case; they are shown as separate columns.`
+      ? `${t.fieldCaseConflicts} symbol${t.fieldCaseConflicts === 1 ? " has" : "s have"} field names that differ only in case; they are shown as separate columns.`
       : "";
   }
 
@@ -414,7 +414,7 @@ export class FieldsPanel {
     this.discardButton.disabled = !edited;
     if (this.table) {
       const n = this.table.rows.length;
-      this.count.textContent = `${n} row${n === 1 ? "" : "s"}, ${this.table.symbols} symbol${this.table.symbols === 1 ? "" : "s"}${edited ? " · changes not applied" : ""}`;
+      this.count.textContent = `${n} row${n === 1 ? "" : "s"}, ${this.table.symbols} symbol${this.table.symbols === 1 ? "" : "s"}${edited ? " · unapplied changes" : ""}`;
     }
   }
 
@@ -443,7 +443,7 @@ export class FieldsPanel {
       if (!c.mandatory && c.kind === "field") {
         row.append(
           button("Rename…", () => this.askField(c.name)),
-          button("Remove…", () =>
+          button("Remove", () =>
             this.ask(`Are you sure you want to remove the field '${c.name}'?`, "Remove Field", () => void this.act([{ removeField: c.name }])),
           ),
         );
@@ -592,7 +592,7 @@ export class FieldsPanel {
     this.status.textContent = "Applying…";
     const r = (await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.fields.v1.Apply", {}))) as EditResult & { changed?: boolean };
     if (!r.ok) {
-      this.status.textContent = `Could not apply the field changes: ${r.error ?? "refused"}`;
+      this.status.textContent = `Could not apply field changes: ${r.error ?? "refused"}`;
       this.syncButtons();
       return r;
     }
@@ -655,19 +655,19 @@ export class FieldsPanel {
         run();
       }
     });
-    this.ask(format ? "Save this format as a preset of the project." : "Save this view as a preset of the project.", "Save Preset", run, wrap);
+    this.ask(format ? "Save this format preset to the project for everyone." : "Save this view preset to the project for everyone.", "Save Preset", run, wrap);
   }
 
   private askDelete(format: boolean) {
     const name = format ? this.appliedFormat?.name : this.applied?.name;
     if (!name) return;
-    this.ask(`Delete the preset '${name}'?`, "Delete Preset", () => void this.savePreset(format, name, true));
+    this.ask(`Delete preset '${name}' for everyone?`, "Delete Preset", () => void this.savePreset(format, name, true));
   }
 
   /** Save (or delete) one of the project's presets: an edit everyone gets. */
   async savePreset(format: boolean, name: string, remove = false) {
     if (!name) {
-      this.status.textContent = "A preset needs a name.";
+      this.status.textContent = "Enter a preset name.";
       return;
     }
     const req = remove
@@ -685,7 +685,7 @@ export class FieldsPanel {
     if (format) this.appliedFormat = remove ? null : { name, format: formatOf(this.currentFormat()) };
     else this.applied = remove ? null : { name, view: viewOf(this.table!.settings) };
     await this.loadPresets();
-    this.status.textContent = remove ? `Deleted the preset '${name}'.` : `Saved the preset '${name}'.`;
+    this.status.textContent = remove ? `Deleted preset '${name}'.` : `Saved preset '${name}'.`;
     return r;
   }
 

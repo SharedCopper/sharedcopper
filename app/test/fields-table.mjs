@@ -415,7 +415,7 @@ try {
     await tableSettled(bob);
     const sb = await panelOf(bob);
     const pro = (await schServer()).files[`${PROJECT}.kicad_pro`] ?? "";
-    await bob.page.locator("#sch-fields button", { hasText: "Delete Preset…" }).first().click();
+    await bob.page.locator("#sch-fields .ft-actions button", { hasText: "Delete Preset" }).first().click();
     await bob.page.locator("#sch-fields .ft-confirm .primary-btn").click();
     await bob.page.waitForFunction(() => !window.kicadweb.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
     const c2 = await converge([alice, bob]);

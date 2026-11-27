@@ -96,6 +96,19 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   symbol's footprint filters or pin count, by library, or by search text; select a footprint to preview
   it. Assign Footprint (or a double-click) stages the assignment, and Apply writes all pending changes
   to the schematic as a single edit (one undo step) for everyone.
+  Symbol Fields Table (the same row) works like KiCad's: it opens with the project's saved view and lists
+  every symbol's fields, grouped the same way. Pick a view preset, choose which fields to show or group
+  symbols by, filter, sort by clicking a column header, or limit the scope to the current sheet (and its
+  subsheets). Add, rename, or remove fields, or double-click or double-tap a cell to edit it; editing a
+  grouped row changes every symbol in the group, and clicking a DNP or Exclude from BOM cell toggles it.
+  Pending edits stay marked in the table until Apply writes them to the schematic as a single edit (one
+  undo step) for everyone; Discard Changes drops them. Save Preset… stores the current view (or format, on
+  the Export tab) in the project for everyone. The Export tab previews the BOM with KiCad's Format presets
+  (CSV, TSV, Semicolons) or your own delimiters; Download BOM saves it, and Download XML for BOM Scripts
+  saves the XML netlist that KiCad's legacy BOM generator scripts read. You can also fetch the same
+  exports from the server: `GET /api/projects/<id>/export/bom` accepts `kicad-cli sch export bom` options
+  as query parameters (for example, `?preset=Grouped%20By%20Value&format-preset=CSV`), and
+  `/export/bom-xml` returns the XML.
   Decoupling Links (the same row) lists every link and draws the board's amber dashed lines on the
   schematic too, from each bypass capacitor to the pin it decouples. Links across different sheets
   are listed but not drawn; clicking a row jumps to its capacitor, and Show on schematic toggles the

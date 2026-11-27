@@ -58,7 +58,10 @@ run KiCad's own update code with KiCad's dialog options, preview changes in KiCa
 each update as a single edit that everyone sees and can undo in one step. Board history records which
 schematic revision each PCB update came from. Assign Footprints works like KiCad's CvPcb: filter official
 and project footprint libraries by symbol footprint filters, pin count, library, or search text; preview
-footprints; and apply all assignments as a single edit. Decoupling links appear on the schematic too;
+footprints; and apply all assignments as a single edit. The Symbol Fields Table works like KiCad's: edit any field
+across individual symbols or grouped rows, add or remove fields, toggle DNP or Exclude from BOM, and apply all
+changes as a single edit. Export a BOM with KiCad's View presets and Format presets (or save your own presets to
+the project for everyone), matching `kicad-cli sch export bom` output. Decoupling links appear on the schematic too;
 link a capacitor by clicking it, then the pin it decouples. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps

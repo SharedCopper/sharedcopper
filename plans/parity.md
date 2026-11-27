@@ -746,7 +746,7 @@ Decisions (increment c, Claude, 2026-11-25, from the source at the pinned commit
   the second piece of the `.kicad_pro` in the document after the ERC exclusions. Both are now entries of one
   registry, `sch_project_items.h` (KIID, type, state getter, setter), which `SchCollabApply` and `StateOf`
   use: Schematic Setup (increment d) adds its settings there. The schematic's save now also writes the
-  schematic settings into the project file (`Settings().SaveToFile()`, as KiCad's project save does). The view
+  BOM presets into the project file (only those keys: see Findings). The view
   itself (last preset applied and changes since) is per browser (localStorage), not an op: two people looking
   at different views must not fight over the project's `bom_settings`, which stays as uploaded.
 - **BOM export**: the panel's Export tab is the dialog's (`PreviewRefresh()`: the model's `Export()` with a
@@ -763,6 +763,19 @@ Decisions (increment c, Claude, 2026-11-25, from the source at the pinned commit
 - Left out: the field case conflict resolver dialog (the conflicts are reported; KiCad keeps such names as
   separate columns anyway), the Selection scope, variants (increment g), the column width memory, "Apply, Save
   Schematic & Continue" (the server keeps the document).
+- Merged with master's B3a, which made the whole `.kicad_pro` a document item too (`project-file`,
+  `core-harness/src/project_file.h`): a group applies the whole file first, then the pieces
+  (`sch_project_items.h`), so a piece's op in the same group wins, as B3a already did for the exclusions.
+
+Steps (increment c):
+1. [x] Patches 0067–0069; core `sch_fields_table`, the project item registry, script steps (`fieldsTable`,
+       `bom`, `bomXml`, `bomPreset`), Embind; wasm and native link (first try)
+2. [x] Smoke (`scripts/fields-table/smoke.sh`: 23/23 converged on 4 projects, native == wasm) and kicad-cli's
+       exports on the same inputs (equal but for 0043's unit order and 0069's ties)
+3. [x] App: protocol, worker, `app/src/schematic/fields-panel.ts`, the edit action, the server's export
+       endpoints and job; e2e F1–F8 (`scripts/fields-table-test.sh`, 10/10 on Cairo and WebGPU); KiCad 10.0.8
+       round trip (sheets 20260306, ERC exit 0)
+4. [ ] Every suite (`m10-all.sh`, now 36) on the merge with master; Gemini 4 Neon review of the copy; merge
 
 Where to resume (next: increment c, then g → d → e → f). c is the Symbol Fields Table and BOM export.
 From the source at the pinned commit (Claude, 2026-11-25; not started):
@@ -1229,6 +1242,21 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - Two runs on the one sentinel checkout overlapped (a new snapshot checked out under a running browser
   test): `~/build/m10-run.sh` now takes a lock. Waiting with `pgrep -f "<pattern>"` inside `ssh` matches
   the waiting shell itself: wait on the status file instead.
+- M10 c: the core built on the first try. The first smoke: b's table could not set DNP (`refused='no column
+  ${DNP}'`): the demos' `.kicad_pro`s store a view (`bom_settings`) without the attribute columns, and the
+  dialog adds a column only through a preset; tables now open (and the preset action applies) a preset by
+  name too, as kicad-cli's `--preset`. A BOM sorted by value differed between the wasm and native cores
+  (video: `"C52","22uF",...` and `"L4","22uF",...` swapped; kit-dev-coldfire: `"4,7K"`, `"4K7"`, `"4.7K"`
+  rows in another order): `cmpRows()` falls back to the reference only when the values are the same text, so
+  values `ValueStringCompare()` finds equal were neither less nor greater and `std::sort` (libc++ vs
+  libstdc++) chose: patch 0069. The XML differs from stock kicad-cli in `<tstamps>` order only (0043, M7).
+  The page's own XML had `<libraries/>` where the server's lists the project's symbol libraries (the page
+  has no symbol library table): the page downloads the server's.
+- M10 c: writing all of the schematic settings into the saved project file (`Settings().SaveToFile()`) broke
+  the project-sync smoke after the merge (`sch steps 3/6 converged`, `pic_programmer.kicad_pro` differing on
+  the editing copy only after Duplicate and Annotate): the settings hold local state (the Annotate panel's
+  options) that is not an op. The save now writes only `schematic.bom_presets` / `bom_fmt_presets` (when the
+  file has them or the project has presets); the project-sync, fields-table and sch-collab smokes pass.
 
 ## Progress
 

@@ -1519,9 +1519,19 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     // The ERC settings are nested in the project file: they write themselves into it first, as
     // saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
-    // (and the schematic settings hold the project's BOM presets, sch_fields_table.h)
-    aSch.Settings().SaveToFile();
-    return aSch.Project().GetProjectFile().FormatAsString();
+
+    // The project's BOM presets are the document's too (sch_fields_table.h): only they, not the whole
+    // schematic settings, whose local state (the Annotate panel's options) would make copies differ
+    PROJECT_FILE& pro = aSch.Project().GetProjectFile();
+    const SCHEMATIC_SETTINGS& s = aSch.Settings();
+
+    if( !s.m_BomPresets.empty() || pro.Get<nlohmann::json>( "schematic.bom_presets" ) )
+        pro.Set( "schematic.bom_presets", nlohmann::json( s.m_BomPresets ) );
+
+    if( !s.m_BomFmtPresets.empty() || pro.Get<nlohmann::json>( "schematic.bom_fmt_presets" ) )
+        pro.Set( "schematic.bom_fmt_presets", nlohmann::json( s.m_BomFmtPresets ) );
+
+    return pro.FormatAsString();
 }
 
 

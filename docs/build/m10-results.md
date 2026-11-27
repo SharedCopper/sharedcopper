@@ -3,7 +3,7 @@
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M10). Collaboration design:
 [collab-protocol.md](../design/collab-protocol.md). Everything below ran on `sentinel` (24 threads,
 Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3` (M9's, reused), KiCad at the pinned commit
-`4cf93977` with the patch series through 0063.
+`4cf93977` with the patch series through 0063 (0069 from increment c on).
 
 ## Increment a: Update PCB from Schematic, Update Schematic from PCB
 
@@ -185,3 +185,57 @@ increment, 2026-11-25 1:38–3:32 PM PST (21:38–23:32Z): 33 of 34 green at onc
 the image and its deploy test included. The schematic collaboration test failed one step on WebGPU, T3 (a
 box drag from empty space, `"selected":0`), and passed 61/61 on both renderers on a rerun: the box-drag
 flake ISSUES.md records for WebGPU (the layout test's B3 once did the same).
+
+
+## Increment c: the Symbol Fields Table and BOM export
+
+eeschema's `SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL` without its dialog (`core-harness/src/sch_fields_table.h`):
+the dialog's columns, a BOM preset as the view, its scopes and actions, its edits kept in the model until
+Apply (`ApplyData()` into one capturing commit: one op group). While open, the table follows every commit
+as the dialog's schematic listener does (KiCad patch 0068 moves the dialog's two reference helpers next to
+the model), so pending edits survive collaborators' edits and undo. The BOM is the Export tab's `Export()`
+in the page, and kicad-cli's `sch export bom` / `sch export python-bom` on the server (patch 0067 moves
+`JobExportBom()` and `JobExportPythonBom()` out of the jobs handler): `GET /api/projects/<id>/export/bom`
+takes kicad-cli's options as query parameters, `/export/bom-xml` returns the XML the legacy BOM scripts read.
+The project's own BOM presets are a document item (`bom-presets`), saved and deleted as edits.
+
+### Core (`scripts/fields-table/smoke.sh`)
+
+The project-sync smoke with `scripts/fields-table/steps.json` (23 steps: kicad-cli's BOM with its defaults,
+the four built-in presets with the three format presets, its own fields, grouping and sort options, the
+XML; the table opened; a pending edit on one copy while the other opens its own table, edits a group row's
+value (every member), adds a field, sets DNP and Exclude from BOM, and applies; the first copy's table
+after that; undo; the view's actions (grouping off, a sort, the filter, the sheet scope, a group row
+expanded) and KiCad's refusals (a mandatory field renamed, the quantity grouped by); the first copy's
+apply; a view preset and a format preset saved on different copies and used by a third; a built-in name
+refused; undo; the exports again) on pic_programmer, video, complex_hierarchy and
+kit-dev-coldfire-xilinx_5213: 23/23 converged on each, every copy exports the same text, native == wasm
+(tables, ops, exports, final files). The tables: 56, 64, 23 and 51 rows for 66, 189, 70 and 165 symbols;
+an Apply that adds a field is one group with every symbol (KiCad adds it to each).
+
+KiCad's own exports on the same inputs: the pristine pinned kicad-cli's `sch export bom` with the same
+options and `sch export python-bom`, on the projects as uploaded and on the server copy's final files,
+equal every export the steps tagged (nine per project), but for two known differences: a package's units'
+timestamps in the XML are in (unit, UUID) order in ours (patch 0043, M7), and on video and kit-dev-coldfire
+the export sorted by value lists rows whose values compare equal but are written differently ("4.7K",
+"4K7", "4,7K") by reference (patch 0069; stock KiCad leaves them in the standard library's sort order,
+which made the wasm core's BOM differ from the native one's before the patch).
+
+### Two browsers (`scripts/fields-table-test.sh`, Cairo and WebGPU)
+
+F1–F8 on complex_hierarchy, 10/10 on both renderers: the edit actions open the table with the project's
+stored view and KiCad's built-in presets, nothing sent; a preset chip, Group symbols off, a column header's
+sort and the filter change the view, nothing sent; a group row's value, a DNP cell and a new MPN field are
+edited (marked, nothing sent) while Bob's table has an edit of his own; Apply is one op group, Bob's
+schematic and open table have Alice's values and his edit is still pending; undo is one step everywhere,
+redo brings it back; a preset Alice saves is in the project file and on Bob's chips (one op), he applies and
+deletes it, Alice's chips follow; the Export tab's TSV and CSV previews, Download BOM equals the preview and
+the server's kicad-cli export with the same preset equals it too, the XML for BOM scripts downloads from
+the server, an unknown preset is refused (422, KiCad's "BOM preset 'Nope' not found"); at phone width
+(390 px, touch) the panel fits, taps edit a cell and apply it. The KiCad 10.0.8 round trip of the
+downloaded project: the sheets re-save at 20260306 and ERC runs (exit 0).
+
+### Size
+
+`kicad-web-core.wasm` 48.60 MiB raw after h, 48.87 MiB on the increment merged with master (which brought
+B3a's core changes too).

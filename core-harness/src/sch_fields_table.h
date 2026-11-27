@@ -40,8 +40,8 @@ namespace KICADWEB
 /// The collaborative item that is the project's own BOM presets and format presets.
 inline constexpr const char* BOM_PRESETS_KIID = "bom-presets";
 
-/// Open the table (closing one that was open): request {"preset"? (BOM_PRESET JSON; none: the project's
-/// stored view, else KiCad's "Default Editing"), "scope"? ("all" | "sheet" | "sheetRecursive"), "path"?
+/// Open the table (closing one that was open): request {"preset"? (BOM_PRESET JSON, or a built-in or
+/// project preset's name; none: the project's stored view, else KiCad's "Default Editing"),"scope"? ("all" | "sheet" | "sheetRecursive"), "path"?
 /// (the sheet shown, a KIID path, for the sheet scopes)}. The view, or {"ok": false, "error"}.
 std::string SchFieldsTableOpen( int aSch, const std::string& aRequestJson );
 
@@ -50,7 +50,7 @@ std::string SchFieldsTableView( int aSch );
 
 /// Change the table, in order: {"do": [action, ...]}; each action an object with one key:
 /// "set" {"keys", "field", "value"} (a cell, the row by its items' KIID paths), "clear" {"keys", "field"},
-/// "revert" {"keys"} (a row's edits), "expand" {"keys"} (a group row), "preset" (BOM_PRESET JSON),
+/// "revert" {"keys"} (a row's edits), "expand" {"keys"} (a group row), "preset" (JSON or a name),
 /// "show" [field, bool], "groupBy" [field, bool], "label" [field, text], "order" [fields], "sort"
 /// [field, ascending], "groupSymbols" bool, "filter" text, "filterScope" ("reference" | "visible" |
 /// "all"), "excludeDNP" bool, "includeExcludedFromBOM" bool, "addField" name, "removeField" name,
