@@ -174,7 +174,7 @@ try {
     await openSetup(alice, "Formatting");
     await row(alice, "Junction dot size").locator("[role=radio]", { hasText: "Largest" }).click();
     await alice.page.locator('#sch-setup [data-ptr="/drawing/default_text_size"] input').fill("60");
-    await alice.page.locator('#sch-setup [data-ptr="/drawing/label_size_ratio"] input').fill("30");
+    await alice.page.locator('#sch-setup [data-ptr="/drawing/label_size_ratio"] input').fill("40");
     await applySetup(alice);
     const c = await converge([alice, bob]);
     const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props, complete: o.complete })) ?? []);
@@ -190,7 +190,7 @@ try {
         props: JSON.stringify([...(ops[0]?.props ?? [])].sort()) === JSON.stringify(["/drawing/default_text_size", "/drawing/junction_size_choice", "/drawing/label_size_ratio"]),
         bobPanel: sb.base["sch-formatting"].drawing.junction_size_choice === 5 && sb.base["sch-formatting"].drawing.default_text_size === 60,
         bobChip: (await row(bob, "Junction dot size").locator("[role=radio][aria-checked=true]").textContent()) === "Largest",
-        file: pro.schematic?.drawing?.default_text_size === 60 && pro.schematic?.drawing?.junction_size_choice === 5 && Math.abs(pro.schematic?.drawing?.label_size_ratio - 0.3) < 1e-9,
+        file: pro.schematic?.drawing?.default_text_size === 60 && pro.schematic?.drawing?.junction_size_choice === 5 && Math.abs(pro.schematic?.drawing?.label_size_ratio - 0.4) < 1e-9,
       }),
       ops,
     });

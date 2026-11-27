@@ -228,9 +228,10 @@ export class SchematicSetupPanel {
   }
 
   private sync() {
-    const dirty = this.dirty();
-    this.apply.disabled = !dirty;
-    this.revert.disabled = !dirty;
+    // (an entry that does not read as a number keeps Apply on, so Apply can say what is wrong with it)
+    const changed = this.dirty() || this.numbers.some(({ spec, entry }) => this.readNumber(spec, entry, false) !== null);
+    this.apply.disabled = !changed;
+    this.revert.disabled = !changed;
   }
 
   private revertPage() {
@@ -313,14 +314,14 @@ export class SchematicSetupPanel {
   }
 
   /** A number entry's value into the draft, or what is wrong with it (UNIT_BINDER's messages). */
-  private readNumber(spec: NumberSpec, entry: Entry): string | null {
+  private readNumber(spec: NumberSpec, entry: Entry, write = true): string | null {
     const v = entry.value();
     const unit = spec.unit === "%" ? "%" : spec.unit ? ` ${spec.unit}` : "";
     if (v === null || (spec.integer && !Number.isInteger(v))) return `${spec.label} must be a${spec.integer ? " whole" : ""} number.`;
     if (spec.min !== undefined && v < spec.min) return `${spec.label} must be at least ${spec.min}${unit}.`;
     if (spec.max !== undefined && v > spec.max) return `${spec.label} must be less than ${spec.max}${unit}.`;
     const value = spec.scale ? +(v / spec.scale).toFixed(10) : v;
-    if (getAt(this.draft[this.page], spec.ptr) !== value) setAt(this.draft[this.page], spec.ptr, value);
+    if (write && getAt(this.draft[this.page], spec.ptr) !== value) setAt(this.draft[this.page], spec.ptr, value);
     return null;
   }
 
@@ -349,7 +350,8 @@ export class SchematicSetupPanel {
     entry.el.dataset.label = spec.label;
     entry.input.addEventListener("keydown", (e) => e.stopPropagation());
     entry.input.addEventListener("input", () => {
-      if (!this.readNumber(spec, entry)) this.sync();
+      this.readNumber(spec, entry);
+      this.sync();
     });
     this.numbers.push({ spec, entry });
     return entry.el;
