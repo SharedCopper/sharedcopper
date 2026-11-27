@@ -19,6 +19,7 @@ export class AnnotatePanel {
   private readonly existing: Segmented<"keep" | "reset">;
   private readonly recursive: Switch;
   private readonly regroup: Switch;
+  private readonly reused: Segmented<SchAnnotateOptions["reusedSheets"]>;
   readonly start: HTMLInputElement;
   private readonly startRow: HTMLDivElement;
   private readonly messages: HTMLUListElement;
@@ -84,6 +85,12 @@ export class AnnotatePanel {
       ["reset", "Reset Existing"],
     ], "keep", () => this.sync());
     this.regroup = new Switch("Regroup units", false);
+    // KiCad 10's Reused Sheets choice: a project setting, so everyone's references follow it
+    this.reused = new Segmented("Reused sheets", [
+      ["separate", "Number each instance separately (R1, R2 …)"],
+      ["suffix", "Number each file once, add the sheet's suffix (R1_M1, R1_M2 …)"],
+    ], "separate");
+    this.reused.el.classList.add("wrap", "stack");
 
     const group = (label: string, ...children: HTMLElement[]) => {
       const g = document.createElement("div");
@@ -121,6 +128,7 @@ export class AnnotatePanel {
       group("Order", this.order.el),
       group("Numbering", this.method.el, this.startRow),
       group("Options", this.existing.el, this.regroup.el),
+      group("Reused Sheets", this.reused.el),
       actions,
       this.status,
       this.messages,
@@ -143,6 +151,7 @@ export class AnnotatePanel {
     this.start.value = String(o.startNumber);
     this.existing.set(o.reset ? "reset" : "keep");
     this.regroup.set(o.regroup);
+    this.reused.set(o.reusedSheets);
     this.sync();
     this.host.hidden = false;
     this.host.scrollIntoView({ block: "nearest" });
@@ -168,6 +177,7 @@ export class AnnotatePanel {
       startNumber: Number.isFinite(start) && start >= 0 ? start : (this.options?.startNumber ?? 0),
       reset: this.existing.get() === "reset",
       regroup: this.existing.get() === "reset" && this.regroup.get(),
+      reusedSheets: this.reused.get(),
     };
   }
 

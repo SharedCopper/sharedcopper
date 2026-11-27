@@ -35,6 +35,8 @@ step sch-decoupling-smoke bash "$S/sch-decoupling/smoke.sh"
 step sch-decoupling bash "$S/sch-decoupling-test.sh" cairo webgpu
 step fields-table-smoke bash "$S/fields-table/smoke.sh"
 step fields-table bash "$S/fields-table-test.sh" cairo webgpu
+step sch-symbols-smoke bash "$S/sch-symbols/smoke.sh"
+step sch-symbols bash "$S/sch-symbols-test.sh" cairo webgpu
 # M9
 step sch-collab-smoke bash "$S/sch-collab/smoke.sh"
 step sch-collab bash "$S/sch-collab-test.sh" cairo webgpu

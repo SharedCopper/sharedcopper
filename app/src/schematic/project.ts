@@ -18,6 +18,8 @@ import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../proto
 import type { BoardView, RendererInfo } from "../view";
 import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
+import { ChangeSymbolsPanel } from "./change-symbols-panel";
+import { VariantsPanel } from "./variants-panel";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
@@ -58,6 +60,8 @@ export interface BoardSide {
 export type ViewMode = "board" | "sch" | "split";
 
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+/** eeschema's "allow unconstrained pin swaps" preference, per browser (KiCad keeps it in its settings). */
+const PIN_SWAPS_KEY = "sharedcopper.sch.allowPinSwaps";
 
 /** The board's references in a selection: footprints, and the footprints of pads and fields. */
 function refsOf(items: ItemInfo[]) {
@@ -185,8 +189,9 @@ export async function openProject(opts: {
       },
       onSelection: (r) => {
         presence({ selection: r.selection, boxes: r.boxes ?? [] });
-        // The Properties panel shows one selected item (eeschema's shows the selection's common ones)
-        void inspector?.show(r.selection.length === 1 ? r.selection[0] : "");
+        // The Properties panel shows one selected item (eeschema's shows the selection's common ones),
+        // and what the selection's context menus offer
+        void inspector?.select(r.selection);
       },
       onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
       onMoving: (from, to) => {
@@ -217,7 +222,27 @@ export async function openProject(opts: {
   const chooser = new SymbolChooser(symbols);
   tools.drawing.chooseSymbol = (power) => chooser.choose(power);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
-  inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status);
+  let changeSymbols: ChangeSymbolsPanel | null = null;
+  inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, {
+    swap: (kind) => tools.swap(kind),
+    toggleAttribute: (name) => tools.toggleAttribute(name),
+    changeSymbols: (mode) => void changeSymbols?.show(mode),
+    allowPinSwaps: async (on) => {
+      try {
+        localStorage.setItem(PIN_SWAPS_KEY, on ? "1" : "0");
+      } catch {
+        // (not remembered)
+      }
+      await client.request("kicadweb.schselect.v1.Configure", { allowPinSwaps: on });
+      await inspector?.refresh();
+    },
+  });
+  // eeschema's pin swap preference as this browser left it
+  try {
+    if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("kicadweb.schselect.v1.Configure", { allowPinSwaps: true });
+  } catch {
+    // (KiCad's default: off)
+  }
   let inspectedSeq = session.serverSeq;
   session.onChange(() => {
     if (session.serverSeq === inspectedSeq) return;
@@ -312,6 +337,35 @@ export async function openProject(opts: {
     },
     panelHost("sch-fields"),
   );
+  // eeschema's Update Symbols from Library / Change Symbols
+  changeSymbols = new ChangeSymbolsPanel(
+    {
+      core: client,
+      schematic: session,
+      ensureLibrary: (lib) => symbols.ensure(lib),
+      chooseSymbol: () => chooser.choose(false),
+      selectedSymbol: () => (inspector?.actions?.symbols ? (tools.selection[0] ?? null) : null),
+      onMessage: opts.status,
+    },
+    panelHost("sch-change-symbols"),
+  );
+  // KiCad 10's design variants: the project's, and the one this browser shows
+  const variants = new VariantsPanel(
+    {
+      core: client,
+      schematic: session,
+      project: project.id,
+      onCurrent: (name) => {
+        opts.status(name ? `Showing variant ${name}` : "Showing the default variant");
+        void fieldsTable.refresh();
+        void inspector?.refresh();
+      },
+      onMessage: opts.status,
+    },
+    panelHost("sch-variants"),
+    document.body,
+  );
+  await variants.restore();
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -325,6 +379,8 @@ export async function openProject(opts: {
     assignFootprints: () => void footprints.toggle(),
     fieldsTable: () => void fieldsTable.toggle(),
     decoupling: () => void decoupling.toggle(),
+    changeSymbols: () => void changeSymbols?.toggle(),
+    variants: () => void variants.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -349,6 +405,8 @@ export async function openProject(opts: {
     void fieldsTable.refresh();
     // (an exclusion someone changed: the markers' state follows the document's exclusion set)
     void ercPanel.refresh();
+    // (someone's variant change: the list follows, and a variant removed while shown falls back)
+    void variants.refresh();
   });
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
@@ -564,6 +622,9 @@ export async function openProject(opts: {
     fieldsTable,
     /** The decoupling links on the schematic and their pick tool. */
     decoupling,
+    /** eeschema's Update Symbols from Library / Change Symbols, and the design variants. */
+    changeSymbols,
+    variants,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */

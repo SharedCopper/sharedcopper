@@ -24,7 +24,7 @@ const SEVERITIES: [ReportLine["severity"], string][] = [
 ];
 
 /** KiCad's report panel: the lines in order, filtered by severity (all shown at first). */
-class ReportView {
+export class ReportView {
   readonly el: HTMLDivElement;
   readonly label: HTMLDivElement;
   private readonly list: HTMLUListElement;
@@ -86,7 +86,7 @@ class ReportView {
 }
 
 /** The panel's frame: title, close button, option groups, actions, status line, report. */
-function panelFrame(host: HTMLElement, id: string, title: string, onClose: () => void) {
+export function panelFrame(host: HTMLElement, id: string, title: string, onClose: () => void) {
   host.setAttribute("aria-labelledby", `${id}-title`);
   const head = document.createElement("div");
   head.className = "panel-head";
@@ -103,7 +103,7 @@ function panelFrame(host: HTMLElement, id: string, title: string, onClose: () =>
   return head;
 }
 
-function group(label: string, ...children: HTMLElement[]) {
+export function group(label: string, ...children: HTMLElement[]) {
   const g = document.createElement("div");
   g.className = "panel-group";
   const l = document.createElement("div");

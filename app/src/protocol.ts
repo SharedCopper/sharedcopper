@@ -181,6 +181,9 @@ export interface SchAnnotateOptions {
   reset: boolean;
   /** With reset: regroup the units of multi-unit symbols. */
   regroup: boolean;
+  /** Reused sheets: each instance numbered separately, or each file once with the sheet's suffix
+   *  (a project setting: its op joins the annotation's group). */
+  reusedSheets: "separate" | "suffix";
 }
 
 export interface SchAnnotateMessage {
@@ -281,6 +284,8 @@ export interface SchSelectionChoice {
 export interface SchSelectionSettings {
   dragAction?: "select" | "dragSelected" | "dragAny";
   dragIsMove?: boolean;
+  /** eeschema's "allow unconstrained pin swaps" preference (Swap Pins). */
+  allowPinSwaps?: boolean;
   filter?: Record<string, boolean>;
 }
 
@@ -1061,6 +1066,78 @@ export interface SchProperties {
   description: string;
   properties: SchProperty[];
   fields?: { name: string; text: string; visible: boolean; mandatory: boolean }[];
+  /** A symbol pin was asked for: its function and the functions it offers (its own name first). */
+  pin?: { kiid: string; number: string; name: string; alt: string; functions: string[] };
+}
+
+/** What the selection's context menus offer (core-harness/src/sch_selection.h SchSelectionActions). */
+export interface SchSelectionActions {
+  ok: boolean;
+  error?: string;
+  swap: boolean;
+  swapPins: boolean;
+  swapPinLabels: boolean;
+  swapUnitLabels: boolean;
+  /** The Attributes menu's toggles, each checked when every item has it (absent: no menu). */
+  attributes: Partial<Record<SchAttribute, boolean>>;
+  /** A selection of symbols only: how many (Change / Update Symbol(s)). */
+  symbols: number;
+}
+
+export type SchAttribute = "excludeFromSim" | "excludeFromBOM" | "excludeFromBoard" | "excludeFromPosFiles" | "dnp";
+export type SchSwapKind = "swap" | "swapPins" | "swapPinLabels" | "swapUnitLabels";
+
+/** Change Symbols / Update Symbols from Library's choices (core-harness/src/sch_symbol_edits.h). */
+export interface ChangeSymbolsRequest {
+  mode: "update" | "change";
+  match: "all" | "selected" | "reference" | "value" | "libId";
+  reference?: string;
+  value?: string;
+  matchId?: string;
+  newId?: string;
+  /** The symbol the dialog was opened on. */
+  kiid?: string;
+  fields?: string[];
+  options?: Partial<ChangeSymbolsOptions>;
+}
+
+export interface ChangeSymbolsOptions {
+  removeExtraFields: boolean;
+  resetEmptyFields: boolean;
+  resetFieldText: boolean;
+  resetFieldVisibilities: boolean;
+  resetFieldEffects: boolean;
+  resetFieldPositions: boolean;
+  resetAttributes: boolean;
+  resetPinTextVisibility: boolean;
+  resetAlternatePin: boolean;
+  resetPinMapOverrides: boolean;
+  resetCustomPower: boolean;
+}
+
+export interface ChangeSymbolsInfo {
+  ok: boolean;
+  error?: string;
+  symbol?: { kiid: string; reference: string; value: string; libId: string };
+  options: ChangeSymbolsOptions;
+  fields: { name: string; mandatory: boolean; checked: boolean }[];
+  matches: { kiid: string; references: string[]; libId: string }[];
+  libraries: { nickname: string; project: boolean; available: boolean }[];
+}
+
+/** The project's design variants and the one this browser views ("" is KiCad's default). */
+export interface SchVariants {
+  ok: boolean;
+  error?: string;
+  variants: { name: string; description?: string }[];
+  current: string;
+}
+
+export interface SchVariantEditRequest {
+  action: "add" | "delete" | "rename" | "copy" | "describe";
+  name: string;
+  newName?: string;
+  description?: string;
 }
 
 export interface FpIndex {
@@ -1334,6 +1411,25 @@ export interface Requests {
   "kicadweb.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "kicadweb.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
+  /** eeschema's Swap / Swap Pins / Swap Pin Labels / Swap Unit Labels on the selection; `message` is
+   *  eeschema's info-bar reason when it refuses. During a move, Swap swaps the moving items. */
+  "kicadweb.schedit.v1.Swap": [
+    { kind: SchSwapKind; x: number; y: number },
+    EditResult & SchSelectionResult & { message?: string; moving?: boolean },
+  ];
+  /** The Attributes menu's toggles on the selection (for the variant this browser views). */
+  "kicadweb.schedit.v1.ToggleAttribute": [{ name: SchAttribute; x: number; y: number }, EditResult & SchSelectionResult];
+  "kicadweb.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
+  /** A symbol pin's alternate function ("" or the pin's own name: its default). */
+  "kicadweb.schedit.v1.SetPinAlt": [{ kiid: string; alt: string }, EditResult];
+  /** Change Symbols / Update Symbols from Library: the dialog's state for its choices (the libraries
+   *  it needs; the official ones not yet in the core are fetched first), then the change (one group). */
+  "kicadweb.schchange.v1.Info": [ChangeSymbolsRequest, ChangeSymbolsInfo];
+  "kicadweb.schchange.v1.Apply": [ChangeSymbolsRequest, EditResult & { processed?: number; messages?: ReportLine[] }];
+  /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
+  "kicadweb.schvariant.v1.List": [Record<string, never>, SchVariants];
+  "kicadweb.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
+  "kicadweb.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
   "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];

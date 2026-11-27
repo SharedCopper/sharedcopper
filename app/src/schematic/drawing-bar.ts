@@ -112,6 +112,10 @@ const EDIT_ICONS: Record<string, string> = {
   fieldsTable: `<rect x="1.5" y="2.5" width="13" height="11" rx="0.5"/><path d="M1.5 5.5h13M1.5 8.5h13M1.5 11h13M5.5 2.5v11M10 2.5v11"/>`,
   // A capacitor, and a dashed link from it to an IC's pin
   decoupling: `<path d="M1.5 4.5h2M3.5 2v5M5 2v5M5 4.5h1"/><path d="M6.5 6.5 9.5 9.5" stroke-dasharray="1.6 1.4"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/>`,
+  // A symbol and a circular arrow (eeschema's update_sch_from_lib-style icon)
+  changeSymbols: `<path d="M2.5 3.5v6l5-3z"/><path d="M13.5 9.5a4 4 0 0 1-6.6 3"/><path d="M13.5 13V9.5H10"/>`,
+  // Two stacked boards with a branch: design variants
+  variants: `<rect x="1.5" y="2.5" width="8" height="6" rx="0.5"/><rect x="6.5" y="7.5" width="8" height="6" rx="0.5"/>`,
 };
 
 export interface EditActions {
@@ -127,6 +131,8 @@ export interface EditActions {
   assignFootprints(): void;
   fieldsTable(): void;
   decoupling(): void;
+  changeSymbols(): void;
+  variants(): void;
 }
 
 /**
@@ -155,6 +161,8 @@ export class EditBar {
       ["assignFootprints", "Assign Footprints", ""],
       ["fieldsTable", "Symbol Fields Table", ""],
       ["decoupling", "Decoupling Links", ""],
+      ["changeSymbols", "Update Symbols from Library", ""],
+      ["variants", "Design Variants", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

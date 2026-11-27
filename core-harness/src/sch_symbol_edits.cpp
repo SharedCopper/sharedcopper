@@ -116,6 +116,15 @@ public:
                 }
             }
 
+            // ${KIPRJMOD} is this schematic's project directory: KiCad reads it from the process
+            // environment, which names the project loaded last (in a page, the board's)
+            wxString dir = prj.GetProjectPath();
+
+            if( dir.EndsWith( wxS( "/" ) ) )
+                dir.RemoveLast();
+
+            uri.Replace( wxS( "${KIPRJMOD}" ), dir );
+            uri.Replace( wxS( "$(KIPRJMOD)" ), dir );
             m_rows[row.Nickname()] = utf8( LIBRARY_MANAGER::ExpandURI( uri, prj ) );
         }
     }

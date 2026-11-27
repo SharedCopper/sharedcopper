@@ -230,6 +230,15 @@ interface KiCadCore {
   schEditRotate(sch: number, clockwise: boolean, x: number, y: number): string;
   schEditMirror(sch: number, vertical: boolean, x: number, y: number): string;
   schEditDeleteSelection(sch: number, x: number, y: number): string;
+  schEditSwap(sch: number, kind: string, x: number, y: number): string;
+  schEditToggleAttribute(sch: number, name: string, x: number, y: number): string;
+  schSelectionActions(sch: number): string;
+  schEditSetPinAlt(sch: number, pinKiid: string, alt: string): string;
+  schChangeSymbolsInfo(sch: number, json: string): string;
+  schChangeSymbols(sch: number, json: string): string;
+  schVariants(sch: number): string;
+  schVariantEdit(sch: number, json: string): string;
+  schSetCurrentVariant(sch: number, name: string): string;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -726,6 +735,33 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schedit.v1.Delete"({ x, y }) {
     return schEdit((c, s) => c.schEditDeleteSelection(s, x, y));
+  },
+  "kicadweb.schedit.v1.Swap"({ kind, x, y }) {
+    return schEdit((c, s) => c.schEditSwap(s, kind, x, y));
+  },
+  "kicadweb.schedit.v1.ToggleAttribute"({ name, x, y }) {
+    return schEdit((c, s) => c.schEditToggleAttribute(s, name, x, y));
+  },
+  "kicadweb.schselect.v1.Actions"() {
+    return JSON.parse(need().schSelectionActions(needSch()));
+  },
+  "kicadweb.schedit.v1.SetPinAlt"({ kiid, alt }) {
+    return schEdit((c, s) => c.schEditSetPinAlt(s, kiid, alt));
+  },
+  "kicadweb.schchange.v1.Info"(request) {
+    return JSON.parse(need().schChangeSymbolsInfo(needSch(), JSON.stringify({ ...request, libRoot: "/symlib" })));
+  },
+  "kicadweb.schchange.v1.Apply"(request) {
+    return schEdit((c, s) => c.schChangeSymbols(s, JSON.stringify({ ...request, libRoot: "/symlib" })));
+  },
+  "kicadweb.schvariant.v1.List"() {
+    return JSON.parse(need().schVariants(needSch()));
+  },
+  "kicadweb.schvariant.v1.Edit"(request) {
+    return schEdit((c, s) => c.schVariantEdit(s, JSON.stringify(request)));
+  },
+  "kicadweb.schvariant.v1.SetCurrent"({ name }) {
+    return schEdit((c, s) => c.schSetCurrentVariant(s, name));
   },
   "kicadweb.schdraw.v1.Tool"({ tool }) {
     return schEdit((c, s) => c.schDrawTool(s, tool));

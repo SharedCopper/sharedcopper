@@ -2998,3 +2998,67 @@ dialog::backdrop {
 .ft-confirm .dlg-actions {
   margin-top: 4px;
 }
+
+/* M10 g: a stacked segmented control (long choices, one per line) */
+.segmented.stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.segmented.stack button {
+  text-align: left;
+  white-space: normal;
+}
+
+.segmented.stack button + button {
+  border-left: none;
+  border-top: 1px solid var(--border);
+}
+
+/* The Properties panel's selection actions (eeschema's context menu items) */
+.props-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Update Symbols from Library / Change Symbols: the fields to update */
+.chsym-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10em, 1fr));
+  gap: 2px 8px;
+}
+
+/* Design variants */
+.variant-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.variant-list li {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.variant-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.variant-text span {
+  font-size: 12px;
+  color: var(--muted, inherit);
+}
+
+.variant-form {
+  display: grid;
+  gap: 6px;
+}

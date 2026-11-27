@@ -3,6 +3,21 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## A project's own footprint libraries may resolve against the wrong project in the page
+
+- **What:** in the browser, a project's `sym-lib-table` row `${KIPRJMOD}/complex_hierarchy.kicad_sym` was
+  not found by Update Symbols from Library (M10 g's first browser run: every symbol "*** symbol not
+  found ***", the library `{"available":false,"project":true}`), while the CLI smokes found it. KiCad
+  expands `${KIPRJMOD}` from the process environment, which the project loaded last sets (in a page, the
+  board's, loaded from its own directory). `sch_symbol_edits.cpp` now substitutes the schematic's own
+  project directory. `LIBRARY_SOURCE` (`core-harness/src/project_sync.cpp`: Update PCB's and Assign
+  Footprints' project `fp-lib-table` rows) still uses `LIBRARY_MANAGER::ExpandURI()` as is.
+- **Repro:** a project whose `fp-lib-table` names `${KIPRJMOD}/<lib>.pretty`, opened in the page with its
+  board; Assign Footprints' library list (is the project library available?) or Update PCB with a symbol
+  using one of its footprints.
+- **Why it matters:** project footprint libraries could be missing in Update PCB and Assign Footprints in
+  the page while the CLI tests pass.
+
 ## Image build fails when ftp.gnu.org is unreachable
 
 - **What:** CI "Build image" run 45523352347 (`7429044`, 2026-11-24 5:52 PM PST (01:52Z)) failed in

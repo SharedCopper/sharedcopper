@@ -4,7 +4,7 @@
 // SCH_SELECTION_TOOL in the core (core-harness/src/sch_selection.h), asked once per UI event as
 // eeschema's selection tool handles each mouse event; a drag of the selection is eeschema's Drag
 // (the wires follow) or Move, by its "drag is move" preference; M and G start a move or a drag that
-// follows the pointer until a click (Esc cancels); R / Shift+R rotate, X / Y mirror, Delete deletes,
+// follows the pointer until a click (Esc cancels); R / Shift+R rotate, X / Y mirror, Alt+S swaps, Delete deletes,
 // Ctrl+Z / Ctrl+Y undo and redo this user's edits (R, X and Y also turn items while they move). The
 // drawing tools (wires, buses, labels, flags, junctions: drawing.ts) take the pointer and the keys while
 // one is active; a click on a pin or a wire's end starts a wire there, as eeschema's does. Every change
@@ -12,7 +12,15 @@
 // keys are eeschema's.
 
 import type { CoreClient } from "../client";
-import type { EditResult, SchDrawResult, SchDrawToolName, SchSelectionChoice, SchSelectionResult } from "../protocol";
+import type {
+  EditResult,
+  SchAttribute,
+  SchDrawResult,
+  SchDrawToolName,
+  SchSelectionChoice,
+  SchSelectionResult,
+  SchSwapKind,
+} from "../protocol";
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
@@ -422,6 +430,17 @@ export class SchematicTools implements ToolHandler {
       });
       return true;
     }
+    // Alt+S: eeschema's Swap (during a move the moving items swap and the move goes on). By the key's
+    // code: Option+S types "ß" on a Mac
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyS") {
+      if (this.moving) {
+        const at = this.pointer;
+        void this.moving.began.then(async (ok) => {
+          if (ok) this.publish(await this.core.request("kicadweb.schedit.v1.Swap", { kind: "swap", x: at.x, y: at.y }));
+        });
+      } else void this.swap("swap");
+      return true;
+    }
     if (!this.moving && this.drawing.key(e)) return true;
     // The drawing tools' keys: the tool starts where the pointer is (a wire's first point, a label's
     // dialog, a flag placed), as eeschema's immediate actions; the key again while drawing clicks
@@ -485,6 +504,23 @@ export class SchematicTools implements ToolHandler {
 
   async refresh() {
     this.publish(await this.core.request("kicadweb.schselect.v1.Get", {}));
+  }
+
+  /** eeschema's Swap (Alt+S), Swap Pins, Swap Pin Labels or Swap Unit Labels on the selection; why
+   *  eeschema refused (its info bar's message) goes to the status line. */
+  swap(kind: SchSwapKind) {
+    const at = this.pointer;
+    return this.edit(async () => {
+      const r = await this.core.request("kicadweb.schedit.v1.Swap", { kind, x: at.x, y: at.y });
+      if (r.message) this.events.onMessage?.(r.message);
+      return r;
+    });
+  }
+
+  /** One of the Attributes menu's toggles on the selection. */
+  toggleAttribute(name: SchAttribute) {
+    const at = this.pointer;
+    return this.edit(() => this.core.request("kicadweb.schedit.v1.ToggleAttribute", { name, x: at.x, y: at.y }));
   }
 
   /** An edit through the collaboration session; the selection after it. */
