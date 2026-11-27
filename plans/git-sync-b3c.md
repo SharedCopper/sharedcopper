@@ -64,7 +64,8 @@ Claude, 2026-11-27 (this thread):
 5. [x] Docs: deploy.md (usage, env, GitHub App setup), parity.md B3c, b3c-results.md, README.
 6. [x] Copy review (Gemini 4 Neon): shorter card lines, no "SharedCopper ... SharedCopper's", a period
    instead of a double colon, "both ways" in the README, git's "fatal:" prefixes dropped from errors.
-7. [ ] Merge to master, CI green (current).
+7. [x] Merged to master (`eefe277`, `6c2fda2`), CI green: https://github.com/cinderblock/SharedCopper/actions/runs/46047317135
+   (2026-11-27). Not deployed; the GitHub App is the user's to create (deploy.md "Mirrors").
 
 ## Findings / gotchas
 

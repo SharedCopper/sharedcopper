@@ -1093,7 +1093,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       (the seam, `GitHubAppMirror` over `@octokit/auth-app`, `TokenMirror`, tokens encrypted with
       `MIRROR_KEY_FILE`, the schedule), `FileGitBridge.syncMirror` and tags in `git.ts` (named versions are
       annotated tags, in B3b's clones too, which closes B3b's "git tags" item), `/api/projects/<id>/mirror`,
-      a status line on the project's card. Webhooks wait for public hosting.
+      a status line on the project's card. Webhooks wait for public hosting. Merged to master `6c2fda2`, CI
+      green (run 46047317135), not deployed yet.
     - Left: the user creates the GitHub App and sets its env (deploy.md); webhooks (hosting phase 3);
       config in the UI with accounts; a mirror can't add a board or rename a sheet (B3b's push limits).
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
