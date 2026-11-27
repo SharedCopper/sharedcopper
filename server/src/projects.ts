@@ -262,6 +262,11 @@ export class ProjectStore {
     return ID_RE.test(id) && existsSync(join(this.dir, id, "meta.json"));
   }
 
+  /** The project's directory (its git remote keeps `git/` there: git.ts). */
+  dirOf(id: string) {
+    return this.projectDir(id);
+  }
+
   meta(id: string): ProjectMeta {
     return JSON.parse(readFileSync(join(this.projectDir(id), "meta.json"), "utf8")) as ProjectMeta;
   }
@@ -472,6 +477,33 @@ export class ProjectStore {
     return existsSync(path) ? readFileSync(path) : null;
   }
 
+  /**
+   * The project's library and settings files (everything but its sheets, .kicad_pro and board, which
+   * the documents hold) as they were after its first @a n imports: the files now, with each later
+   * import undone from the versions it recorded (blobs/). The git remote's commits (git.ts).
+   */
+  filesAt(id: string, n: number): Map<string, Uint8Array> {
+    const meta = this.meta(id);
+    const docKinds = new Set<string>(["schematic", "project", "board"]);
+    const files = new Map<string, Uint8Array>();
+    for (const f of meta.files) if (!docKinds.has(f.kind)) files.set(f.path, this.file(id, f.path)!);
+    const log = this.imports(id);
+    if (!Number.isInteger(n) || n < 0 || n > log.length) throw new Error(`project ${id} has no import ${n} (it has ${log.length})`);
+    const blob = (sha: string | undefined, path: string) => {
+      const data = sha ? this.blob(id, sha) : null;
+      if (!data) throw new Error(`project ${id}: the version of ${path} before an import is missing (blobs/${sha})`);
+      return data;
+    };
+    for (const r of log.slice(n).reverse()) {
+      for (const f of r.files) {
+        if (docKinds.has(f.kind)) continue;
+        if (f.action === "added") files.delete(f.path);
+        else files.set(f.path, blob(f.previous, f.path));
+      }
+    }
+    return files;
+  }
+
   private keepBlob(id: string, data: Uint8Array) {
     const sha = sha256(data);
     const d = join(this.projectDir(id), "blobs");
@@ -663,12 +695,14 @@ export class ProjectStore {
       versions: {},
       warnings,
       conflicts: Object.keys(conflicts).length ? (conflicts as ImportResult["conflicts"]) : null,
+      ...(targetSheets ? { sheets: [...new Set(targetSheets.map((s) => s.file))].sort() } : {}),
     };
     if (input.dryRun) return result;
     if (result.conflicts && !input.force)
       throw new ImportError(409, "the project changed since the files' base version: pull those changes first, or import with force to replace them", {
         ...result,
       });
+    input.accept?.(result);
 
     // ---- Apply: the document groups (each checked above against the seq it is applied at), then the
     // files and the record

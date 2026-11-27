@@ -444,6 +444,27 @@ export class DocSession {
     };
   }
 
+  /**
+   * The schematic at @a seq for an older KiCad (exportSchematic on a rebuild of that version; the git
+   * remote's commits, git.ts). Never forced: a lossy export comes back `ok: false` with its report.
+   */
+  exportSchematicAt(seq: number, target: string) {
+    if (this.model.kind !== "schematic") throw new Error("not a schematic");
+    if (seq === this.seq) return this.exportSchematic(target, false, false);
+    if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
+    const h = this.rebuild(seq);
+    try {
+      return JSON.parse(this.core.schExportOlder(h, target, false, false)) as ReturnType<DocSession["exportSchematic"]>;
+    } finally {
+      this.model.free(h);
+    }
+  }
+
+  /** A board's project file at @a seq (the upload's until a group changed it); null for a schematic. */
+  projectFileAt(seq: number): Uint8Array | null {
+    return this.proAt(seq);
+  }
+
   /** Close: free the board (the session must not be used afterwards). */
   close() {
     this.end(1001, "document closed");
@@ -873,6 +894,14 @@ export class DocSession {
     for (const e of this.storage.journal.range(from, top)) versions.push(versionOf(this.id, e, byName));
     versions.reverse();
     return { doc: this.id, seq: this.seq, versions, next: from > 0 ? from + 1 : null, names: named, checkpointEvery: this.checkpointEvery };
+  }
+
+  /** The versions after @a after up to @a upTo, oldest first, as the history lists them. */
+  versions(after: number, upTo: number): VersionInfo[] {
+    const byName = new Map(this.storage.names.list().map((v) => [v.seq, v]));
+    const out: VersionInfo[] = [];
+    for (const e of this.storage.journal.range(after, Math.min(upTo, this.seq))) out.push(versionOf(this.id, e, byName));
+    return out;
   }
 
   names(): VersionName[] {

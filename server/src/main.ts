@@ -55,6 +55,8 @@
 // GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document);
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
+// Git (B3b, git.ts): /git/<project id> is the project as a git repository over smart HTTP (clone, fetch,
+// pull; push of a fast-forward of the live tip, imported as with POST .../files).
 // Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
@@ -68,6 +70,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMessage, Peer, PlanRequest, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { JobRunner } from "./jobs.ts";
+import { checkGit, FileGitBridge } from "./git.ts";
+import { ProjectGitSource } from "./git-source.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, CLOSE_DELETED, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
@@ -165,6 +169,12 @@ const projects = store && trash
       checkpointReplayMs: cfg.checkpointReplayMs,
     })
   : null;
+// The projects as git repositories (B3b): git's own http-backend, so git must be installed
+let gitBridge: FileGitBridge | null = null;
+if (projects && store) {
+  console.log(`git remote: ${await checkGit()}`);
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, boards: store, jobs }), maxBytes: cfg.maxUploadBytes });
+}
 // Update PCB from Schematic's group on a board names the schematic's seq it was computed from
 if (store && projects) {
   store.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? projects.schSession(doc.slice(SCH_DOC_PREFIX.length))?.seq : undefined);
@@ -708,6 +718,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
 
+  // A project as a git repository (B3b): /git/<id>[.git]/info/refs, git-upload-pack, git-receive-pack
+  if (parts[0] === "git" && parts.length >= 2) {
+    if (!gitBridge) return json(res, 400, { error: "this server has no data dir; projects are off" });
+    return gitBridge.handle(req, res, parts[1].replace(/\.git$/, ""), parts.slice(2).join("/"), url.searchParams);
+  }
+
   // The M2 endpoints (/api/doc/<id>/save|info) are the same as /api/boards/<id>/...
   if (parts[0] === "api" && (parts[1] === "boards" || parts[1] === "doc" || parts[1] === "docs")) {
     if (parts[1] === "docs") return boardsApi(req, res, ["api", "boards"], url.searchParams);
@@ -846,6 +862,7 @@ const stop = async (signal: string) => {
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();
+  await gitBridge?.close();
   await jobs.close();
   process.exit(0);
 };
