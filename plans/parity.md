@@ -923,6 +923,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     engine on the server (`DocSession.planHistory`, `POST .../history/plan`) for all of them; the diff
     drawn by KiCad's own diff renderer (`ViewerShowDiff`); DRC's report filtered to what the operation
     changed. Plans take 0.1–0.4 s on the 6000-group pic_programmer and 4–10 s on vme-wren (rebuilds).
+  - B1c: cost-based checkpoints (ordered by the user 2026-11-26, step 1 of 3: "Do all 3 in order"; B1b's
+    open question 1): a checkpoint also when the measured replay time since the last one passes ~1 s
+    (configurable), the 200-group rule kept as the upper bound, costs stored per group. — in progress,
+    branch `worktree-agent-ab6797c98bcc105ea` (background agent of the main SharedCopper thread)
 - B2. Comments and review: comments pinned to items or locations on board and schematic, threads,
   resolve, comment-only role, "review requested". [PCBJam: roadmap] (needs P1)
 - B3. Git: link a project to a GitHub repo, push named versions as commits, pull external commits as
