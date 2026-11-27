@@ -55,7 +55,8 @@ Split the server along the hosting seams with no behaviour change, plus closing 
        and WebGPU, project, history, image, deploy, git-image), and git, migrate and unload tests on Windows.
 6. [x] Docs: deploy.md, docs/design/seams.md, docs/build/hosting-phase1-results.md, collab-protocol.md,
        accounts-hosting-parts.md, README.
-7. [ ] Merge to master, push, CI green.
+7. [x] Merge to master, push, CI green: master `713e924`, CI run 46008992510 success. Not deployed (the user deploys;
+       back up `/data` first).
 
 ## Findings
 
