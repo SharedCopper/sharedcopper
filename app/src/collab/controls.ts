@@ -154,7 +154,8 @@ export class Switch {
   }
 }
 
-export type EntryKind = "length" | "angle" | "count";
+/** "number": a decimal in a unit of its own (opts.unit: eeschema's mils, %, or none). */
+export type EntryKind = "length" | "angle" | "count" | "number";
 
 /**
  * A labelled entry (a text input with its unit), with an optional reset button (pcbnew's "Reset"
@@ -166,9 +167,11 @@ export class Entry {
   private readonly labelEl: HTMLLabelElement;
   private readonly unitEl: HTMLSpanElement;
   private kindNow: EntryKind;
+  private readonly unitText: string;
 
-  constructor(label: string, kind: EntryKind, value: number, opts: { reset?: { label: string; run(): void }; min?: number } = {}) {
+  constructor(label: string, kind: EntryKind, value: number, opts: { reset?: { label: string; run(): void }; min?: number; unit?: string } = {}) {
     this.kindNow = kind;
+    this.unitText = opts.unit ?? "";
     this.el = document.createElement("div");
     this.el.className = "entry";
     const id = uid("entry");
@@ -209,13 +212,13 @@ export class Entry {
 
   setKind(kind: EntryKind) {
     this.kindNow = kind;
-    this.unitEl.textContent = kind === "length" ? "mm" : kind === "angle" ? "°" : "";
+    this.unitEl.textContent = kind === "length" ? "mm" : kind === "angle" ? "°" : kind === "number" ? this.unitText : "";
     this.input.inputMode = kind === "count" ? "numeric" : "decimal";
   }
 
-  /** nm for lengths, degrees for angles, a whole number for counts. */
+  /** nm for lengths, degrees for angles, a whole number for counts, a number in its unit. */
   setValue(v: number) {
-    this.input.value = this.kindNow === "length" ? mmValue(v) : String(+v.toFixed(this.kindNow === "angle" ? 4 : 0));
+    this.input.value = this.kindNow === "length" ? mmValue(v) : String(+v.toFixed(this.kindNow === "count" ? 0 : 4));
     this.input.removeAttribute("aria-invalid");
   }
 

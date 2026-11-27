@@ -3062,3 +3062,93 @@ dialog::backdrop {
   display: grid;
   gap: 6px;
 }
+
+/* Schematic Setup */
+.setup-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setup-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.setup-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.setup-off {
+  opacity: 0.5;
+}
+
+.setup-confirm {
+  display: grid;
+  gap: 6px;
+}
+
+.setup-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.setup-fields li {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* The Pin Conflicts Map: numbered rows and columns, the lower triangle of cells */
+.pinmap {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.pinmap th {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: center;
+}
+
+.pinmap td {
+  padding: 1px;
+}
+
+.pinmap-cell {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ok) 18%, var(--panel));
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pinmap-cell.lvl-1 {
+  background: color-mix(in srgb, var(--warn) 30%, var(--panel));
+}
+
+.pinmap-cell.lvl-2 {
+  background: color-mix(in srgb, var(--danger) 30%, var(--panel));
+}
+
+.pinmap-legend {
+  margin: 0;
+  padding-left: 2.2em;
+  font-size: 12px;
+  columns: 2 9em;
+}

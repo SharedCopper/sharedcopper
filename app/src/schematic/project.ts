@@ -20,6 +20,7 @@ import { BrowserViewStateStore, ViewStateController, type SchematicView } from "
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
+import { SchematicSetupPanel } from "./setup-panel";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
@@ -366,6 +367,8 @@ export async function openProject(opts: {
     document.body,
   );
   await variants.restore();
+  // eeschema's Schematic Setup: the project's settings, one op group per page's Apply
+  const setup = new SchematicSetupPanel({ core: client, schematic: session, onMessage: opts.status }, panelHost("sch-setup"), document.body);
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -381,6 +384,7 @@ export async function openProject(opts: {
     decoupling: () => void decoupling.toggle(),
     changeSymbols: () => void changeSymbols?.toggle(),
     variants: () => void variants.toggle(),
+    setup: () => void setup.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -407,6 +411,8 @@ export async function openProject(opts: {
     void ercPanel.refresh();
     // (someone's variant change: the list follows, and a variant removed while shown falls back)
     void variants.refresh();
+    // (someone's Schematic Setup change: the open page follows, unapplied changes kept on top)
+    void setup.refresh();
   });
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
@@ -625,6 +631,8 @@ export async function openProject(opts: {
     /** eeschema's Update Symbols from Library / Change Symbols, and the design variants. */
     changeSymbols,
     variants,
+    /** eeschema's Schematic Setup. */
+    setup,
     /** The sheets as the core lists them now. */
     coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */

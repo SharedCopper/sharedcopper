@@ -37,6 +37,8 @@ step fields-table-smoke bash "$S/fields-table/smoke.sh"
 step fields-table bash "$S/fields-table-test.sh" cairo webgpu
 step sch-symbols-smoke bash "$S/sch-symbols/smoke.sh"
 step sch-symbols bash "$S/sch-symbols-test.sh" cairo webgpu
+step sch-setup-smoke bash "$S/sch-setup/smoke.sh"
+step sch-setup bash "$S/sch-setup-test.sh" cairo webgpu
 # M9
 step sch-collab-smoke bash "$S/sch-collab/smoke.sh"
 step sch-collab bash "$S/sch-collab-test.sh" cairo webgpu

@@ -116,6 +116,8 @@ const EDIT_ICONS: Record<string, string> = {
   changeSymbols: `<path d="M2.5 3.5v6l5-3z"/><path d="M13.5 9.5a4 4 0 0 1-6.6 3"/><path d="M13.5 13V9.5H10"/>`,
   // Two stacked boards with a branch: design variants
   variants: `<rect x="1.5" y="2.5" width="8" height="6" rx="0.5"/><rect x="6.5" y="7.5" width="8" height="6" rx="0.5"/>`,
+  // Schematic Setup: a sheet and a gear (eeschema's options icon)
+  setup: `<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/>`,
 };
 
 export interface EditActions {
@@ -133,6 +135,7 @@ export interface EditActions {
   decoupling(): void;
   changeSymbols(): void;
   variants(): void;
+  setup(): void;
 }
 
 /**
@@ -163,6 +166,7 @@ export class EditBar {
       ["decoupling", "Decoupling Links", ""],
       ["changeSymbols", "Update Symbols from Library", ""],
       ["variants", "Design Variants", ""],
+      ["setup", "Schematic Setup", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

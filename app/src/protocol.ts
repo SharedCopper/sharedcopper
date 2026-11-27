@@ -1133,6 +1133,24 @@ export interface SchVariants {
   current: string;
 }
 
+/** Schematic Setup's pages (core-harness/src/sch_setup.h): each page's settings as KiCad stores them,
+ *  KiCad's defaults (Reset to Defaults), the Violation Severity rows and the Pin Conflicts Map's pin types. */
+export type SchSetupPage = "sch-formatting" | "annotation" | "field-templates" | "erc-severities" | "symbol-parity" | "erc-pin-map";
+export interface SchSetup {
+  ok: boolean;
+  error?: string;
+  pages: Record<SchSetupPage, Record<string, unknown>>;
+  defaults: Record<SchSetupPage, Record<string, unknown>>;
+  severities: { key: string; title: string; heading?: boolean; pinMap?: boolean }[];
+  pinTypes: string[];
+}
+
+/** A page's changes: JSON pointers into its state, each with its new value. */
+export interface SchSetupSetRequest {
+  kiid: SchSetupPage;
+  changes: Record<string, unknown>;
+}
+
 export interface SchVariantEditRequest {
   action: "add" | "delete" | "rename" | "copy" | "describe";
   name: string;
@@ -1430,6 +1448,9 @@ export interface Requests {
   "kicadweb.schvariant.v1.List": [Record<string, never>, SchVariants];
   "kicadweb.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
   "kicadweb.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
+  /** Schematic Setup: every page, and a page's changes (one op group; `invalid`: the pointer refused). */
+  "kicadweb.schsetup.v1.Get": [Record<string, never>, SchSetup];
+  "kicadweb.schsetup.v1.Set": [SchSetupSetRequest, EditResult & { state?: Record<string, unknown>; invalid?: string }];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
   "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];

@@ -239,6 +239,8 @@ interface KiCadCore {
   schVariants(sch: number): string;
   schVariantEdit(sch: number, json: string): string;
   schSetCurrentVariant(sch: number, name: string): string;
+  schSetup(sch: number): string;
+  schSetupSet(sch: number, json: string): string;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -762,6 +764,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schvariant.v1.SetCurrent"({ name }) {
     return schEdit((c, s) => c.schSetCurrentVariant(s, name));
+  },
+  "kicadweb.schsetup.v1.Get"() {
+    return JSON.parse(need().schSetup(needSch()));
+  },
+  "kicadweb.schsetup.v1.Set"(request) {
+    return schEdit((c, s) => c.schSetupSet(s, JSON.stringify(request)));
   },
   "kicadweb.schdraw.v1.Tool"({ tool }) {
     return schEdit((c, s) => c.schDrawTool(s, tool));
