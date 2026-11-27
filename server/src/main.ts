@@ -31,6 +31,11 @@
 //   DOC_IDLE_S (600)                           close a document (snapshot first) after this long
 //                                              with no clients, requests or jobs; it reopens on its
 //                                              next use (doc-host.ts; 0: never)
+//   GIT_MIRROR_EVERY_H (24)                    sync each project's mirror (B3c, git-mirror.ts) this often
+//   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
+//   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
+//                                              https://github.com; GitHub Enterprise Server's instead)
+//   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
 //   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
@@ -61,7 +66,10 @@
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Git (B3b, git.ts): /git/<project id> is the project as a git repository over smart HTTP (clone, fetch,
-// pull; push of a fast-forward of the live tip, imported as with POST .../files).
+// pull; push of a fast-forward of the live tip, imported as with POST .../files); named versions are tags.
+// Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
+// or {kind: "token", url, token, username?}, branch?, by?); POST /api/projects/<id>/mirror/sync (sync now,
+// answers the outcome). Synced daily and after each named version; see docs/deploy.md "Mirrors".
 // Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
@@ -79,6 +87,7 @@ import { withDoc } from "./doc-host.ts";
 import { JobRunner } from "./jobs.ts";
 import { checkGit, DbGitCommitStore, FileGitBridge } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
+import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync } from "fflate";
@@ -124,6 +133,12 @@ const cfg = {
   docIdleS: Number(env.DOC_IDLE_S ?? 600),
   maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
   threads: Number(env.CORE_THREADS ?? 8),
+  mirrorEveryH: Number(env.GIT_MIRROR_EVERY_H ?? 24),
+  githubAppId: env.GITHUB_APP_ID || null,
+  githubAppKeyFile: env.GITHUB_APP_PRIVATE_KEY_FILE || null,
+  githubApiUrl: env.GITHUB_API_URL || "https://api.github.com",
+  githubUrl: env.GITHUB_URL || "https://github.com",
+  mirrorKeyFile: env.MIRROR_KEY_FILE || null,
   revision: env.SHAREDCOPPER_REVISION || null,
   source: env.SHAREDCOPPER_SOURCE?.replace(/\/+$/, "") || null,
 };
@@ -133,6 +148,12 @@ if (!Number.isInteger(cfg.checkpointEvery) || cfg.checkpointEvery < 1)
   throw new Error(`CHECKPOINT_EVERY must be a whole number of op groups, at least 1 (got ${JSON.stringify(env.CHECKPOINT_EVERY)})`);
 if (!Number.isFinite(cfg.checkpointReplayMs) || cfg.checkpointReplayMs < 0)
   throw new Error(`CHECKPOINT_REPLAY_MS must be a number of milliseconds, 0 or more (got ${JSON.stringify(env.CHECKPOINT_REPLAY_MS)})`);
+if (!Number.isFinite(cfg.mirrorEveryH) || cfg.mirrorEveryH <= 0)
+  throw new Error(`GIT_MIRROR_EVERY_H must be a number of hours, more than 0 (got ${JSON.stringify(env.GIT_MIRROR_EVERY_H)})`);
+if (!cfg.githubAppId !== !cfg.githubAppKeyFile)
+  throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE go together: set both (a GitHub App for mirrors) or neither");
+for (const [k, v] of [["GITHUB_API_URL", cfg.githubApiUrl], ["GITHUB_URL", cfg.githubUrl]] as const)
+  if (!/^https?:\/\/[^/]/.test(v)) throw new Error(`${k} must be an http(s) URL (got ${JSON.stringify(v)})`);
 if (!Number.isFinite(cfg.docIdleS) || cfg.docIdleS < 0)
   throw new Error(`DOC_IDLE_S must be a number of seconds, 0 or more (0: never close idle documents; got ${JSON.stringify(env.DOC_IDLE_S)})`);
 const coreOptions = {
@@ -169,6 +190,19 @@ let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}`);
   gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes });
+}
+// Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
+// server lacks stops it here
+let mirrors: MirrorService | null = null;
+if (gitBridge && db && projects) {
+  const app =
+    cfg.githubAppId && cfg.githubAppKeyFile
+      ? new GitHubApp({ appId: cfg.githubAppId, privateKey: readFileSync(cfg.githubAppKeyFile, "utf8"), apiUrl: cfg.githubApiUrl, webUrl: cfg.githubUrl })
+      : null;
+  const secrets = cfg.mirrorKeyFile ? MirrorSecrets.fromFile(cfg.mirrorKeyFile) : null;
+  const known = projects;
+  mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
+  console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
@@ -341,6 +375,8 @@ async function historyApi(
   rest: string[],
   query: URLSearchParams,
   origin: { at: number; by: string | null; what: string },
+  /** A version was named (its project's mirror syncs). */
+  onNamed?: () => void,
 ) {
   const seqArg = (s: string | undefined) => {
     const n = Number(s);
@@ -363,7 +399,9 @@ async function historyApi(
     if (req.method === "PUT") {
       const body = await readJson(req);
       if (typeof body.name !== "string") throw bad(400, "send {name, by}");
-      return json(res, 200, { named: doc.nameVersion(seq, body.name, typeof body.by === "string" ? body.by : ""), names: doc.names() });
+      const named = doc.nameVersion(seq, body.name, typeof body.by === "string" ? body.by : "");
+      onNamed?.();
+      return json(res, 200, { named, names: doc.names() });
     }
     if (req.method === "DELETE") {
       if (!doc.unnameVersion(seq)) return json(res, 404, { error: `version ${seq} has no name` });
@@ -439,11 +477,16 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
 
   if (what === "history") {
     const meta = store?.has(id) ? store.meta(id) : null;
-    return historyApi(req, res, doc, parts.slice(4), query, {
-      at: meta?.createdAt ?? started,
-      by: meta?.uploadedBy ?? null,
-      what: "Uploaded board",
-    });
+    const project = meta?.project ?? null;
+    return historyApi(
+      req,
+      res,
+      doc,
+      parts.slice(4),
+      query,
+      { at: meta?.createdAt ?? started, by: meta?.uploadedBy ?? null, what: "Uploaded board" },
+      project ? () => mirrors?.soon(project) : undefined,
+    );
   }
 
   if (what === "download" || what === "save") {
@@ -586,7 +629,7 @@ const BOM_FLAGS = new Set(["sort-asc", "exclude-dnp", "keep-tabs", "keep-line-br
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
-    if (req.method === "GET") return json(res, 200, projects.list());
+    if (req.method === "GET") return json(res, 200, projects.list().map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null })));
     if (req.method === "POST") {
       const upload = await readProjectUpload(req);
       try {
@@ -601,7 +644,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   const id = parts[2] ?? "";
   if (!projects.has(id)) return json(res, 404, { error: "no such project" });
-  if (req.method === "DELETE" && !(parts[3] === "schematic" && parts[4] === "history")) {
+  if (req.method === "DELETE" && !(parts[3] === "schematic" && parts[4] === "history") && parts[3] !== "mirror") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     return json(res, 200, deletedBody(projects.remove(id)));
   }
@@ -616,16 +659,51 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   if (what === "") {
     // The documents' seqs without opening them
     const board = meta.board ? host.peek(meta.board) : undefined;
-    return json(res, 200, { ...meta, seq: meta.board ? store.lastSeq(meta.board) : null, clients: board?.info().clients ?? [], schSeq: projects.schLastSeq(id) ?? null });
+    return json(res, 200, {
+      ...meta,
+      seq: meta.board ? store.lastSeq(meta.board) : null,
+      clients: board?.info().clients ?? [],
+      schSeq: projects.schLastSeq(id) ?? null,
+      mirror: mirrors?.info(id) ?? null,
+    });
+  }
+
+  if (what === "mirror") {
+    // The project's mirror on GitHub or another git host (B3c)
+    if (!mirrors) return json(res, 400, { error: "this server has no git remote; mirrors are off" });
+    if (parts.length === 5 && parts[4] === "sync") {
+      if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (!mirrors.info(id)) return json(res, 404, { error: "this project has no mirror" });
+      return json(res, 200, await mirrors.sync(id, "api"));
+    }
+    if (parts.length !== 4) return json(res, 404, { error: "unknown endpoint" });
+    if (req.method === "GET") {
+      const info = mirrors.info(id);
+      return info ? json(res, 200, info) : json(res, 404, { error: "this project has no mirror" });
+    }
+    if (req.method === "PUT") {
+      try {
+        return json(res, 200, mirrors.set(id, await readJson(req)));
+      } catch (e) {
+        if (e instanceof MirrorConfigError) return json(res, 400, { error: e.message });
+        throw e;
+      }
+    }
+    if (req.method === "DELETE") return mirrors.remove(id) ? json(res, 200, { removed: true }) : json(res, 404, { error: "this project has no mirror" });
+    return json(res, 405, { error: "method not allowed" });
   }
 
   if (what === "schematic" && parts[4] === "history")
     return onSchematic((doc) =>
-      historyApi(req, res, doc, parts.slice(5), query, {
-        at: meta.createdAt,
-        by: meta.uploadedBy ?? null,
-        what: "Uploaded project",
-      }),
+      historyApi(
+        req,
+        res,
+        doc,
+        parts.slice(5),
+        query,
+        { at: meta.createdAt, by: meta.uploadedBy ?? null, what: "Uploaded project" },
+        () => mirrors?.soon(id),
+      ),
     );
 
   if (what === "schematic")
@@ -831,6 +909,7 @@ wss.on("connection", (ws: WebSocket) => {
 });
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
+mirrors?.start();
 
 let stopping = false;
 const stop = async (signal: string) => {
@@ -842,6 +921,7 @@ const stop = async (signal: string) => {
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();
+  await mirrors?.stop();
   await gitBridge?.close();
   await jobs.close();
   db?.close();

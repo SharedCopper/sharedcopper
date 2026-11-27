@@ -7,7 +7,7 @@
 
 import { posix } from "node:path";
 import type { DocHost, DocLease } from "./doc-host.ts";
-import { GitError, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
+import { GitError, type GitName, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
@@ -109,6 +109,13 @@ export class ProjectGitSource implements GitProjectSource {
         .map((r) => ({ n: r.n, at: r.at, author: r.author, source: r.source, versions: r.versions, seqsBefore: r.seqsBefore, files: r.files.map((f) => ({ path: f.path, action: f.action })) }));
       return timeline(from, versions(sch, "schematic", from.schematic, to.schematic), versions(board, "board", from.board, to.board), imports);
     });
+  }
+
+  names(id: string): Promise<GitName[]> {
+    return this.withDocs(id, ({ sch, board }) => [
+      ...sch.names().map((n) => ({ doc: "schematic" as const, ...n })),
+      ...(board?.names().map((n) => ({ doc: "board" as const, ...n })) ?? []),
+    ]);
   }
 
   /** Each document's files at a seq, saved for KiCad 10.0 (the last one kept). */
@@ -247,7 +254,7 @@ export class ProjectGitSource implements GitProjectSource {
         files: push.changed,
         remove: removedFiles,
         base: { schematic: push.base.schematic, ...(push.base.board !== null ? { board: push.base.board } : {}) },
-        source: `git push ${sha}`,
+        source: `${push.via} ${sha}`,
         author: push.author,
         // The live state again, now that nothing can change until the import is in: the project's
         // files were read meanwhile, and an import may have come first

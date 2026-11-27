@@ -149,6 +149,31 @@ export const gitPushPending = sqliteTable("git_push_pending", {
   at: real().notNull(),
 });
 
+/** A project's mirror on GitHub or another git host (B3c, git-mirror.ts): where, and how its last sync went. */
+export const gitMirrors = sqliteTable("git_mirrors", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** "github-app" (repo) or "token" (url, username, secret). */
+  kind: text().notNull().$type<"github-app" | "token">(),
+  /** owner/name, for the GitHub App. */
+  repo: text(),
+  /** The remote's HTTPS URL, for a token. */
+  url: text(),
+  username: text(),
+  /** The token, encrypted with the server's MIRROR_KEY_FILE (git-mirror.ts MirrorSecrets). */
+  secret: text(),
+  /** The mirror's branch that follows SharedCopper's master. */
+  branch: text().notNull(),
+  createdAt: real("created_at").notNull(),
+  createdBy: text("created_by"),
+  /** ms since the epoch: the last sync's start, and the last one that succeeded. */
+  lastAttempt: real("last_attempt"),
+  lastOk: real("last_ok"),
+  /** The last sync's outcome (git-mirror.ts MirrorStatus). */
+  status: text({ mode: "json" }).$type<unknown>(),
+});
+
 /** Deletions (trash.ts): one per folder of <data>/trash. */
 export const trash = sqliteTable("trash", {
   folder: text().primaryKey(),

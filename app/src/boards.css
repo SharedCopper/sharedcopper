@@ -378,3 +378,13 @@ summary:focus-visible {
     margin-left: 0;
   }
 }
+
+/* A project's mirror (B3c): one line under its details; a problem in the danger colour */
+.mirror {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.mirror-problem {
+  color: var(--danger);
+}

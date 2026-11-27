@@ -279,8 +279,13 @@ async function view(ids: Ids, clone: string) {
   // (a copy keeps file times to about a microsecond)
   const ms = <T extends { lastChange?: number | null }>(list: T[]) => list.map((x) => ({ ...x, lastChange: x.lastChange == null ? x.lastChange : Math.floor(x.lastChange) }));
   v.boards = ms(await getJson<{ lastChange?: number | null }[]>("/api/boards"));
-  v.projects = ms(await getJson<{ lastChange?: number | null }[]>("/api/projects"));
-  v.project = await getJson(`/api/projects/${ids.project}`);
+  // `mirror` (B3c) is newer than the old server: not part of what the migration must keep
+  const noMirror = <T extends { mirror?: unknown }>(p: T) => {
+    const { mirror: _, ...rest } = p;
+    return rest;
+  };
+  v.projects = ms(await getJson<{ lastChange?: number | null; mirror?: unknown }[]>("/api/projects")).map(noMirror);
+  v.project = noMirror(await getJson<{ mirror?: unknown }>(`/api/projects/${ids.project}`));
   v.board = await getJson<Record<string, unknown>>(`/api/boards/${ids.alone}`);
   delete (v.board as Record<string, unknown>).applyMsMedian;
   delete (v.board as Record<string, unknown>).applyMsMax;
