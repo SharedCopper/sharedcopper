@@ -236,7 +236,7 @@ try {
         converged: c.converged,
         twoGroups: (await schServer()).seq === seq0 + 2,
         keptWhileOpen: kept.pin_not_connected === "warning" && kept.power_pin_not_driven === "ignore",
-        told: note === "Someone else changed these settings. Your unapplied changes are kept.",
+        told: note === "Someone else updated these settings. Your unapplied changes were kept.",
         both: pro.erc?.rule_severities?.pin_not_connected === "warning" && pro.erc?.rule_severities?.power_pin_not_driven === "ignore",
       }),
       note,
@@ -317,7 +317,7 @@ try {
       ...checked({
         converged: c.converged,
         twoGroups: (await schServer()).seq === seq0 + 2,
-        label: label === "Output Pin to Input Pin: Generate warning",
+        label: label === "Output Pin and Input Pin: Generate warning",
         both: pro.erc?.pin_map?.[1]?.[0] === 1 && pro.erc?.pin_map?.[0]?.[1] === 1,
         parity: pro.schematic?.compare_symbols?.field_texts === false,
       }),

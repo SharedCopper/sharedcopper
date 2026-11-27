@@ -138,15 +138,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   values set while a variant is shown apply only to that variant. The BOM export accepts a `variant`
   option, as `kicad-cli sch export bom --variant` does. Annotate's Reused Sheets option is a project
   setting: running Annotate saves the selected choice for everyone.
-  Schematic Setup (the same row) holds the project's settings, with KiCad's pages: Formatting,
-  Annotation, Field Name Templates, Violation Severity, Compare Symbol with Library and Pin Conflicts
-  Map. Changes stay in the panel until you press Apply, which applies that page as a single edit for
-  everyone; only the values you changed are sent, so two people changing different settings on the
-  same page both keep their changes. Revert discards your unapplied changes, and Reset to Defaults
-  fills in KiCad's defaults for you to apply. KiCad's checks apply (a connection grid of at least 25
-  mils, no field name template named like a mandatory field). Annotate's order and numbering are the
-  project's Annotation settings too: running Annotate saves them for everyone. The settings are saved
-  in the project file, so KiCad and `kicad-cli` (for example, its ERC) read them.
+  Schematic Setup (the same row) holds the project's schematic settings on KiCad's pages: Formatting,
+  Annotation, Field Name Templates, Violation Severity, Compare Symbol with Library, and Pin Conflicts
+  Map. Changes stay in the panel until you select Apply, which saves that page as a single edit for
+  everyone; only the settings you changed are sent, so two people editing different settings on the
+  same page both keep their changes. Revert discards your unapplied changes on the current page, and
+  Reset to Defaults loads KiCad's defaults for that page without saving them. KiCad's validation rules
+  are enforced (such as a connection grid of at least 25 mils, and no field name template matching a
+  mandatory field name). Annotate shares the project's Annotation settings: running it saves its sort
+  order and numbering for everyone. The settings are saved in the project file, so desktop KiCad and
+  `kicad-cli` (for example, its ERC) read them.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

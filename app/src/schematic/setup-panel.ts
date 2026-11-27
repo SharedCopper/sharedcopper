@@ -198,7 +198,7 @@ export class SchematicSetupPanel {
     if (!this.shown && this.setup) return;
     const setup = await this.deps.core.request("kicadweb.schsetup.v1.Get", {});
     if (!setup.ok) {
-      this.status.textContent = setup.error ?? "Could not read the schematic setup.";
+      this.status.textContent = setup.error ?? "Could not load Schematic Setup.";
       return;
     }
     let taken = false;
@@ -213,7 +213,7 @@ export class SchematicSetupPanel {
       this.draft[p] = draft;
     }
     this.setup = setup;
-    if (taken) this.status.textContent = "Someone else changed these settings. Your unapplied changes are kept.";
+    if (taken) this.status.textContent = "Someone else updated these settings. Your unapplied changes were kept.";
     this.render();
   }
 
@@ -244,7 +244,7 @@ export class SchematicSetupPanel {
     if (!this.setup) return;
     // PAGED_DIALOG's Reset to Defaults: the page's controls take KiCad's defaults; Apply sets them
     this.draft[this.page] = clone(this.setup.defaults[this.page] as State);
-    this.status.textContent = "Defaults shown. Apply to use them.";
+    this.status.textContent = "Defaults shown. Select Apply to save them.";
     this.render();
   }
 
@@ -277,11 +277,11 @@ export class SchematicSetupPanel {
     });
     if (!r.ok) {
       const label = res.invalid ? this.body.querySelector<HTMLElement>(`[data-ptr="${res.invalid}"]`)?.dataset.label : undefined;
-      this.status.textContent = res.error?.endsWith(": out of range") && label ? `${label} is out of range.` : (r.error ?? "The settings could not be changed.");
+      this.status.textContent = res.error?.endsWith(": out of range") && label ? `${label} is out of range.` : (r.error ?? "Could not apply settings.");
       return r;
     }
     this.status.textContent = "";
-    this.deps.onMessage(`${PAGES.find(([p]) => p === page)![1]} settings applied.`);
+    this.deps.onMessage(`Applied changes to ${PAGES.find(([p]) => p === page)![1]}.`);
     this.base[page] = clone(this.draft[page]);
     await this.refresh();
     return r;
@@ -478,7 +478,7 @@ export class SchematicSetupPanel {
     const method = this.choice("/annotation/method", "Numbering",
       [["0", "Use first free number after:"], ["1", "First free after sheet number X 100"], ["2", "First free after sheet number X 1000"]],
       Number, (v) => String(v ?? 0));
-    const start = this.number({ ptr: "/annotate_start_num", label: "First number after", unit: "", integer: true, min: 0 });
+    const start = this.number({ ptr: "/annotate_start_num", label: "Start after", unit: "", integer: true, min: 0 });
     return [
       group("Units", labelled("Symbol unit notation", units.el)),
       group("Order", this.choice("/annotation/sort_order", "Order",
@@ -512,8 +512,8 @@ export class SchematicSetupPanel {
       const url = new Switch("URL", f.url, (on) => write(fields.map((g, j) => (j === i ? { ...g, url: on } : g)), false));
       const acts = document.createElement("div");
       acts.className = "props-actions";
-      const up = button("Move up", () => write(fields.map((g, j) => (j === i - 1 ? fields[i] : j === i ? fields[i - 1] : g))));
-      const down = button("Move down", () => write(fields.map((g, j) => (j === i + 1 ? fields[i] : j === i ? fields[i + 1] : g))));
+      const up = button("Move Up", () => write(fields.map((g, j) => (j === i - 1 ? fields[i] : j === i ? fields[i - 1] : g))));
+      const down = button("Move Down", () => write(fields.map((g, j) => (j === i + 1 ? fields[i] : j === i ? fields[i + 1] : g))));
       up.disabled = i === 0;
       down.disabled = i === fields.length - 1;
       acts.append(up, down, button("Delete", () => write(fields.filter((_, j) => j !== i))));
@@ -605,7 +605,7 @@ export class SchematicSetupPanel {
         const b = Object.assign(document.createElement("button"), { type: "button", className: `pinmap-cell lvl-${v}` });
         b.dataset.ptr = `/pin_map/${r}/${c}`;
         b.textContent = v === 2 ? "E" : v === 1 ? "W" : "";
-        b.setAttribute("aria-label", `${rowName} to ${colName}: ${level[v]}`);
+        b.setAttribute("aria-label", `${rowName} and ${colName}: ${level[v]}`);
         b.addEventListener("click", () => {
           const next = clone(map);
           next[r][c] = (v + 1) % 3;
@@ -620,6 +620,6 @@ export class SchematicSetupPanel {
     const legend = document.createElement("ol");
     legend.className = "pinmap-legend";
     for (const n of names) legend.append(Object.assign(document.createElement("li"), { textContent: n }));
-    return [group("Pin Conflicts Map", table, note("E: error, W: warning, blank: no error or warning. Select a cell to change it."), legend)];
+    return [group("Pin Conflicts Map", table, note("E: error; W: warning; blank: no conflict. Select a cell to change it."), legend)];
   }
 }

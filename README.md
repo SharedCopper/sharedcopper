@@ -65,9 +65,9 @@ the project for everyone), matching `kicad-cli sch export bom` output. Decouplin
 link a capacitor by clicking it, then the pin it decouples. Update Symbols from Library and Change Symbols
 work like KiCad's, each applied as a single edit with KiCad's report. Selected symbols, pins, and pin or unit labels
 can be swapped, pins set to an alternate function, and Do not Populate (DNP) and exclude flags toggled. Design variants belong to the
-project, and each person chooses which variant to view and edit. Schematic Setup's formatting,
-annotation, field name template, violation severity, symbol comparison, and pin conflict settings belong to the
-project; each page applies as a single edit, and changes two people make to different settings on one page are
+project, and each person chooses which variant to view and edit. Schematic Setup edits project-wide settings
+(Formatting, Annotation, Field Name Templates, Violation Severity, Compare Symbol with Library, and Pin Conflicts
+Map); applying a page makes a single edit, and changes two people make to different settings on the same page are
 merged. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
