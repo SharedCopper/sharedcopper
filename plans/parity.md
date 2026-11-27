@@ -920,7 +920,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
     HTTP; commits are made from history on fetch (named versions and the live tip); a push is taken
     only as a fast-forward of the tip and imported through B3a as one version, otherwise rejected
     ("pull first"); KiCad 11's merge for the pulled side. Needs per-user tokens once accounts exist
-    (accounts plan phase 2); LAN-only until then, like upload.
+    (accounts plan phase 2); LAN-only until then, like upload. — in progress (ordered by the user
+    2026-11-26, step 2 of 3: "Do all 3 in order"), branch `worktree-agent-a05a6262944c54c60`
+    (background agent of the main SharedCopper thread)
   - B3c. GitHub sync on top: webhook pull through B3a, named versions pushed as commits.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
