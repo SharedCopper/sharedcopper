@@ -190,6 +190,15 @@ export function selectProject(input: Map<string, Uint8Array>) {
   return { name, root, files, kinds, skipped: skipped.sort(), board: files.get(`${name}.kicad_pcb`) ?? null };
 }
 
+/**
+ * A load error from the core as text. A C++ exception from deeper in KiCad reaches JavaScript without its
+ * message (ISSUES.md), so that one says only that the file did not load.
+ */
+function loadError(e: unknown, prefix: RegExp) {
+  if (String(e) === "[object WebAssembly.Exception]") return "it is not a file KiCad can load";
+  return String((e as Error).message ?? e).replace(prefix, "");
+}
+
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 function writeAtomic(path: string, data: string | Uint8Array) {
@@ -298,7 +307,7 @@ export class ProjectStore {
       h = this.core.schLoad(schFiles, p.root);
       sheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
     } catch (e) {
-      throw new Error(`KiCad could not read the schematic: ${String((e as Error).message ?? e).replace(/^schLoad: /, "")}`);
+      throw new Error(`KiCad could not read the schematic: ${loadError(e, /^schLoad: /)}`);
     } finally {
       if (h) this.core.schFree(h);
     }
@@ -583,7 +592,7 @@ export class ProjectStore {
         first = sch.model.save(h);
         targetSheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
       } catch (e) {
-        throw new ImportError(422, `KiCad could not read the imported schematic: ${String((e as Error).message ?? e).replace(/^schLoad: /, "")}`);
+        throw new ImportError(422, `KiCad could not read the imported schematic: ${loadError(e, /^schLoad: /)}`);
       } finally {
         if (h) this.core.schFree(h);
       }
@@ -610,7 +619,7 @@ export class ProjectStore {
         try {
           canonical = DocSession.baseOf(this.core, pcb, proText, `${board.name}-import`);
         } catch (e) {
-          throw new ImportError(422, `KiCad could not read the imported board: ${String((e as Error).message ?? e).replace(/^loadBoard: /, "")}`);
+          throw new ImportError(422, `KiCad could not read the imported board: ${loadError(e, /^loadBoard: /)}`);
         }
         target = board.model.load(canonical, `${board.name}-import`, proText);
       } else {

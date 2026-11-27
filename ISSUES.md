@@ -162,3 +162,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** anything that compares states across handles sees every item as changed: B1's
   `restoreOps` sends a modify for every item the journal touched since the target, even unchanged ones, and
   a footprint's modify replaces it (it moves to the end of KiCad's list). The import (B3a) compares `fp`.
+
+## KiCad's load errors don't reach the server (a file that won't load says only that)
+
+- **What:** a sheet or board KiCad can't parse makes the core throw a C++ exception that reaches
+  JavaScript as `[object WebAssembly.Exception]`, without KiCad's message (the core is built without
+  Emscripten's exception helpers, and `schLoad`/`loadBoardNamed` don't catch it). B3a's import (and a
+  git push, B3b) said "KiCad could not read the imported schematic: [object WebAssembly.Exception]";
+  the server now says "it is not a file KiCad can load" instead (`projects.ts` `loadError`).
+- **Repro:** `POST /api/projects/<id>/files` with a `.kicad_sch` holding `(kicad_sch (version 20250114) (this is not`.
+- **Why it matters:** the user gets no line number or reason for a file KiCad desktop would explain.
