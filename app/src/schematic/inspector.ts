@@ -144,7 +144,8 @@ export class SchematicInspector {
         buttons.append(b);
       }
     }
-    const attrs = ATTRIBUTES.filter(([name]) => name in a.attributes);
+    // (one item: its properties have the same switches, as eeschema's Properties panel)
+    const attrs = this.selection.length > 1 ? ATTRIBUTES.filter(([name]) => name in a.attributes) : [];
     if (!buttons.childElementCount && !attrs.length) return out;
     out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: "Selection" }));
     if (buttons.childElementCount) out.push(buttons);
