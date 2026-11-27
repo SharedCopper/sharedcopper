@@ -65,6 +65,10 @@ std::string SchFieldsTableApply( int aSch );
 /// out) in a format: BOM_FMT_PRESET JSON. {"ok", "text"}.
 std::string SchFieldsTableExport( int aSch, const std::string& aFormatJson );
 
+/// The variant this copy shows changed, or the variant set did: the table shows the current variant's
+/// values (DIALOG_SYMBOL_FIELDS_TABLE::showSelectedVariant()).
+void SchFieldsTableVariantsChanged( int aSch );
+
 /// Close the table (pending edits dropped, as Cancel).
 void SchFieldsTableClose( int aSch );
 
@@ -74,8 +78,9 @@ void SchFieldsTableForget( int aSch );
 /// kicad-cli's `sch export bom` on the schematic as it is (RunSchBomJob(), KiCad patch 0067): options
 /// named as kicad-cli's ({"preset", "format-preset", "fields", "labels", "group-by", "sort-field",
 /// "sort-asc", "filter", "filter-scope", "exclude-dnp", "field-delimiter", "string-delimiter",
-/// "ref-delimiter", "ref-range-delimiter", "keep-tabs", "keep-line-breaks", "include-byte-order-mark"},
-/// kicad-cli's defaults for any left out). {"ok", "exitCode", "text", "report": [{"severity", "text"}]}.
+/// "ref-delimiter", "ref-range-delimiter", "keep-tabs", "keep-line-breaks", "include-byte-order-mark",
+/// "variant" (one design variant)}, kicad-cli's defaults for any left out; run in the default variant
+/// as kicad-cli loads the schematic, this copy's own variant put back after). {"ok", "exitCode", "text", "report": [{"severity", "text"}]}.
 std::string SchBomJob( int aSch, const std::string& aOptionsJson );
 
 /// kicad-cli's `sch export python-bom` (RunSchPythonBomJob(), patch 0067): the XML netlist the legacy

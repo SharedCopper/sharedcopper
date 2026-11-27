@@ -12,10 +12,18 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
+#include "sch_symbol_edits.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
+#include "schematic.h"
 
 #include <kiid.h>
+#include <sch_pin.h>
+#include <sch_screen.h>
+#include <sch_sheet_path.h>
+#include <sch_symbol.h>
+#include <schematic.h>
+#include <string_utils.h>
 
 #include <nlohmann/json.hpp>
 
@@ -373,6 +381,166 @@ json finishPaste( int aCopy, const json& aBegun, double aX, double aY, double aD
     return r;
 }
 
+
+/// M10 g's steps pick symbols and pins by reference and pin number: {"refs": [references]} (symbols on
+/// the sheet that shows the first), {"sameLib": true} (the first sheet's first two symbols, by
+/// reference, that use the same library symbol), {"pinsOf": reference | "auto", "numbers"?: [pin
+/// numbers], "count"?: n (the first n pins by number), "withAlternates"?: bool}. The KIIDs and the sheet
+/// path, or null when the project has none.
+json findTargets( int aCopy, const json& aSel )
+{
+    SCHEMATIC* sch = KICADWEB::GetSchematic( aCopy );
+
+    if( !sch || !aSel.is_object() )
+        return json();
+
+    struct ENTRY
+    {
+        SCH_SYMBOL*    symbol;
+        SCH_SHEET_PATH path;
+        std::string    ref;
+        size_t         sheet;
+    };
+
+    std::vector<ENTRY> all;
+
+    size_t sheetIndex = 0;
+
+    for( const SCH_SHEET_PATH& path : sch->Hierarchy() )
+    {
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( item );
+            all.push_back( { sym, path, std::string( sym->GetRef( &path ).utf8_str() ), sheetIndex } );
+        }
+
+        sheetIndex++;
+    }
+
+    // Sheets in hierarchy order, symbols by reference within a sheet (no R-tree order)
+    std::sort( all.begin(), all.end(),
+               []( const ENTRY& a, const ENTRY& b )
+               {
+                   return std::tie( a.sheet, a.ref ) < std::tie( b.sheet, b.ref );
+               } );
+
+    auto kiidOf = []( const EDA_ITEM* aItem )
+    {
+        return std::string( aItem->m_Uuid.AsString().utf8_str() );
+    };
+
+    json kiids = json::array();
+    std::string sheetPath;
+
+    if( aSel.contains( "refs" ) )
+    {
+        for( const json& r : aSel["refs"] )
+        {
+            for( const ENTRY& e : all )
+            {
+                std::string p( e.path.Path().AsString().utf8_str() );
+
+                if( e.ref == r.get<std::string>() && ( sheetPath.empty() || p == sheetPath ) )
+                {
+                    sheetPath = p;
+                    kiids.push_back( kiidOf( e.symbol ) );
+                    break;
+                }
+            }
+        }
+    }
+    else if( aSel.value( "sameLib", false ) )
+    {
+        for( size_t i = 0; i < all.size() && kiids.empty(); ++i )
+        {
+            for( size_t j = i + 1; j < all.size(); ++j )
+            {
+                if( all[j].path == all[i].path && all[j].symbol->GetLibId() == all[i].symbol->GetLibId()
+                    && all[j].ref != all[i].ref && !all[i].symbol->IsPower() )
+                {
+                    sheetPath = all[i].path.Path().AsString().utf8_str();
+                    kiids = json::array( { kiidOf( all[i].symbol ), kiidOf( all[j].symbol ) } );
+                    break;
+                }
+            }
+        }
+    }
+    else if( aSel.contains( "pinsOf" ) )
+    {
+        std::string ref = aSel.value( "pinsOf", "auto" );
+        bool        withAlts = aSel.value( "withAlternates", false );
+
+        for( const ENTRY& e : all )
+        {
+            if( ( ref != "auto" && e.ref != ref ) || e.symbol->IsPower() )
+                continue;
+
+            std::vector<SCH_PIN*> pins = e.symbol->GetPins( &e.path );
+            std::sort( pins.begin(), pins.end(),
+                       []( SCH_PIN* a, SCH_PIN* b )
+                       {
+                           return StrNumCmp( a->GetNumber(), b->GetNumber() ) < 0;
+                       } );
+
+            json found = json::array();
+
+            for( SCH_PIN* pin : pins )
+            {
+                if( withAlts && pin->GetAlternates().empty() )
+                    continue;
+
+                if( aSel.contains( "numbers" ) )
+                {
+                    for( const json& n : aSel["numbers"] )
+                    {
+                        if( n.get<std::string>() == std::string( pin->GetNumber().utf8_str() ) )
+                            found.push_back( kiidOf( pin ) );
+                    }
+                }
+                else if( (int) found.size() < aSel.value( "count", 2 ) )
+                {
+                    found.push_back( kiidOf( pin ) );
+                }
+            }
+
+            if( found.size() >= ( aSel.contains( "numbers" ) ? aSel["numbers"].size() : (size_t) aSel.value( "count", 2 ) ) )
+            {
+                kiids = found;
+                sheetPath = e.path.Path().AsString().utf8_str();
+                break;
+            }
+        }
+    }
+
+    if( kiids.empty() )
+        return json();
+
+    return { { "kiids", kiids }, { "sheet", sheetPath } };
+}
+
+
+/// Show the targets' sheet, select them (in order: Swap cycles them in selection order) and return
+/// the point of the first ({"x", "y", "selection"}), or null.
+json selectTargets( int aCopy, int aViewer, const json& aTargets )
+{
+    KICADWEB::SchViewerShowSheet( aViewer, aTargets.value( "sheet", "" ) );
+    json sel = json::parse( KICADWEB::SchSelectionSet( aCopy, aTargets["kiids"].dump() ) );
+
+    if( !sel.value( "ok", false ) || sel["selection"].empty() )
+        return json();
+
+    json boxes = sel.value( "boxes", json::array() );
+    double x = 0, y = 0;
+
+    if( !boxes.empty() )
+    {
+        x = boxes[0][0].get<double>() + boxes[0][2].get<double>() / 2;
+        y = boxes[0][1].get<double>() + boxes[0][3].get<double>() / 2;
+    }
+
+    return { { "x", x }, { "y", y }, { "selection", sel["selection"] } };
+}
+
 } // namespace
 
 
@@ -609,6 +777,24 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
             // (sorted: eeschema lists them in the order it walks a sheet's R-tree, which differs between
             // builds; what they say does not)
             json messages = result.value( "messages", json::array() );
+
+            // (KiCad names sheet files by their full path: the copy's own directory, which differs per
+            // copy and run, is the project's)
+            if( SCHEMATIC* sch = GetSchematic( me ) )
+            {
+                std::string dir( sch->Project().GetProjectPath().utf8_str() );
+
+                for( json& m : messages )
+                {
+                    std::string text = m.value( "text", "" );
+
+                    for( size_t at = text.find( dir ); !dir.empty() && at != std::string::npos; at = text.find( dir ) )
+                        text.replace( at, dir.size(), "${KIPRJMOD}/" );
+
+                    m["text"] = text;
+                }
+            }
+
             std::sort( messages.begin(), messages.end(),
                        []( const json& a, const json& b ) { return a.dump() < b.dump(); } );
             out["messages"] = messages;
@@ -860,6 +1046,160 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
                 from.pop_back();
                 result = json::parse( SchCollabApply( me, inverse( me, group ).dump(), true ) );
             }
+        }
+        else if( what == "swap" || what == "attribute" || what == "pinAlt" )
+        {
+            // M10 g: a selection by reference or pin (findTargets()), then eeschema's Swap / Swap Pins /
+            // Swap Pin Labels / Swap Unit Labels, an Attributes toggle, or a pin's alternate function
+            stage = what;
+            json targets = findTargets( me, step.value( "select", json::object() ) );
+
+            if( targets.is_null() )
+            {
+                out["skipped"] = true;
+                out["ok"] = true;
+                out["converged"] = true;
+                steps.push_back( out );
+                return;
+            }
+
+            json at = selectTargets( me, viewers[by], targets );
+
+            if( at.is_null() )
+            {
+                out["ok"] = false;
+                out["error"] = "could not select " + targets.dump();
+                ok = false;
+                steps.push_back( out );
+                return;
+            }
+
+            out["selection"] = at["selection"];
+            out["actions"] = json::parse( SchSelectionActions( me ) );
+            double ax = at["x"].get<double>(), ay = at["y"].get<double>();
+
+            if( what == "swap" )
+            {
+                result = json::parse( SchEditSwap( me, step.value( "kind", "swap" ), ax, ay ) );
+            }
+            else if( what == "attribute" )
+            {
+                result = json::parse( SchEditToggleAttribute( me, step.value( "name", "dnp" ), ax, ay ) );
+            }
+            else
+            {
+                // The pin's functions as the Properties panel lists them; "next" is the first alternate
+                std::string pinKiid = targets["kiids"][0].get<std::string>();
+                json        props = json::parse( SchItemProperties( me, pinKiid ) );
+                std::string alt = step.value( "alt", "next" );
+                out["pin"] = props.value( "pin", json() );
+
+                if( alt == "next" )
+                {
+                    json fns = out["pin"].is_object() ? out["pin"].value( "functions", json::array() ) : json::array();
+                    alt = fns.size() > 1 ? fns[1].get<std::string>() : "";
+                }
+
+                result = json::parse( SchEditSetPinAlt( me, pinKiid, alt ) );
+                out["after"] = json::parse( SchItemProperties( me, pinKiid ) ).value( "pin", json() );
+            }
+
+            if( result.contains( "message" ) )
+                out["message"] = result["message"];
+
+            SchSelectionCancel( me );
+        }
+        else if( what == "changeSymbols" )
+        {
+            // Change Symbols / Update Symbols from Library: the dialog's state, the official libraries
+            // it needs written as the page fetches them, then the change (one group)
+            stage = "changeSymbols";
+            const char* root = std::getenv( "KICAD_WEB_SYMLIB_ROOT" );
+            json        request = step.value( "request", json::object() );
+            request["libRoot"] = root ? root : "/symlib";
+
+            if( step.contains( "select" ) )
+            {
+                json targets = findTargets( me, step["select"] );
+
+                if( targets.is_null() || selectTargets( me, viewers[by], targets ).is_null() )
+                {
+                    out["skipped"] = true;
+                    out["ok"] = true;
+                    out["converged"] = true;
+                    steps.push_back( out );
+                    return;
+                }
+
+                request["kiid"] = targets["kiids"][0];
+            }
+
+            json info = json::parse( SchChangeSymbolsInfo( me, request.dump() ) );
+
+            for( const json& lib : info.value( "libraries", json::array() ) )
+            {
+                if( !lib.value( "available", false ) && !lib.value( "project", false ) )
+                {
+                    std::string error;
+                    symlibPath( lib.value( "nickname", "" ), &error );
+                }
+            }
+
+            info = json::parse( SchChangeSymbolsInfo( me, request.dump() ) );
+            out["info"] = info;
+
+            if( step.contains( "fields" ) )
+                request["fields"] = step["fields"];
+
+            if( step.contains( "options" ) )
+                request["options"] = step["options"];
+
+            result = json::parse( SchChangeSymbols( me, request.dump() ) );
+            out["processed"] = result.value( "processed", 0 );
+            out["messages"] = result.value( "messages", json::array() );
+            SchSelectionCancel( me );
+        }
+        else if( what == "variant" )
+        {
+            stage = "variant";
+            json request = step.value( "request", json::object() );
+            result = json::parse( SchVariantEdit( me, request.dump() ) );
+
+            if( step.value( "expectFail", false ) )
+            {
+                out["ok"] = !result.value( "ok", false );
+                out["error"] = result.value( "error", "" );
+                out["converged"] = true;
+                ok &= out["ok"].get<bool>();
+                steps.push_back( out );
+                return;
+            }
+        }
+        else if( what == "setVariant" )
+        {
+            // The variant this person views and edits: this copy only, nothing for the server
+            stage = "setVariant";
+            json r = json::parse( SchSetCurrentVariant( me, step.value( "name", "" ) ) );
+            out["ok"] = r.value( "ok", false );
+            out["variants"] = r;
+            out["converged"] = true;
+            ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
+        }
+        else if( what == "variants" )
+        {
+            // Every copy lists the same variants (each its own current one)
+            stage = "variants";
+            json va = json::parse( SchVariants( aA ) ), vs = json::parse( SchVariants( aS ) ),
+                 vb = json::parse( SchVariants( aB ) );
+            out["variants"] = va["variants"];
+            out["current"] = { { "a", va["current"] }, { "b", vb["current"] } };
+            out["ok"] = va["variants"] == vs["variants"] && vs["variants"] == vb["variants"];
+            out["converged"] = out["ok"];
+            ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
         }
         else
         {

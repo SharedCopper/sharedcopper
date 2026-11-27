@@ -20,6 +20,12 @@
  * there; the first starts, the others click), "end": "double"|"finish"|"click" (lines: a double
  * click, End, or the last click ends them on a pin, wire or label), "props"? (a label's or text's,
  * as its dialog), "transform"?: [["rotate"|"mirror", bool], ...] (before the placing click)}.
+ * M10 g's steps (sch_symbol_edits.h, sch_selection.h): "swap" {"kind", "select"}, "attribute" {"name",
+ * "select"}, "pinAlt" {"select" (a pin), "alt"?: name | "next"}, "changeSymbols" {"request", "fields"?,
+ * "options"?, "select"?} (the official libraries it needs written from KICAD_WEB_SYMLIB), "variant"
+ * {"request", "expectFail"?}, "setVariant" {"name"} (that copy only), "variants" (every copy lists the
+ * same). "select": {"refs": [...]} | {"sameLib": true} | {"pinsOf": ref | "auto", "numbers"? | "count"?,
+ * "withAlternates"?}.
  * "pick" names an item by class and index in SchListItems' order (sorted by file and KIID), so a
  * script can be written without knowing the KIIDs. Output: per step the ops, the server's canonical
  * ops and each copy's sheet-file fingerprints; at the end whether the copies agree.

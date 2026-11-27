@@ -65,7 +65,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   0048, 0052, 0053, 0056 (schematic edit, wire, place, sheet tools), 0054 (annotate), 0055
   (clipboard), 0057, 0059, 0060 (Update PCB from Schematic), 0058 (back-annotation), 0037, 0064,
   0065 (CvPcb services and assignment), 0046 (schematic downgrade job), 0067 (BOM export jobs),
-  0068 (the Symbol Fields Table's reference helpers next to its model).
+  0068 (the Symbol Fields Table's reference helpers next to its model), 0070 (Change / Update Symbols'
+  logic out of the dialog: `CHANGE_SYMBOLS`), 0071 (Swap, Swap Pins, Swap Pin Labels, Swap Unit Labels and
+  the attribute toggles without a frame, on the caller's commit).
 
 ## 4. Applies only to SharedCopper
 

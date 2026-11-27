@@ -204,6 +204,36 @@ std::string KICADWEB::SchItemProperties( int aSch, const std::string& aKiid )
             j["properties"].push_back( p );
     }
 
+    // A symbol's pin: its function and the alternates its library pin offers (the pin's context menu,
+    // ALT_PIN_FUNCTION_MENU: the pin's own name first, then the alternates by name)
+    if( SCH_PIN* pin = dynamic_cast<SCH_PIN*>( found ); pin && dynamic_cast<SCH_SYMBOL*>( item ) )
+    {
+        SCH_PIN* libPin = pin->GetLibPin();
+        json     alts = json::array();
+
+        if( libPin )
+        {
+            alts.push_back( utf8( libPin->GetName() ) );
+
+            for( const auto& [name, definition] : libPin->GetAlternates() )
+            {
+                if( name != libPin->GetName() )
+                    alts.push_back( utf8( name ) );
+            }
+        }
+
+        wxString alt = pin->GetAlt();
+
+        if( libPin && alt == libPin->GetName() )
+            alt.clear();
+
+        j["pin"] = { { "kiid", utf8( pin->m_Uuid.AsString() ) },
+                     { "number", utf8( pin->GetNumber() ) },
+                     { "name", utf8( libPin ? libPin->GetName() : pin->GetName() ) },
+                     { "alt", utf8( alt ) },
+                     { "functions", alts } };
+    }
+
     std::vector<SCH_FIELD>* fields = nullptr;
 
     if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item ) )

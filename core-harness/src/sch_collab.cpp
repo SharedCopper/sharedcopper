@@ -23,6 +23,7 @@
 #include "sch_collab.h"
 #include "sch_erc.h"
 #include "sch_fields_table.h"
+#include "sch_symbol_edits.h"
 #include "sch_project_items.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
@@ -1520,7 +1521,8 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     // saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
 
-    // The project's BOM presets are the document's too (sch_fields_table.h): only they, not the whole
+    // The project's BOM presets are the document's too (sch_fields_table.h), and the variants and the
+    // reused-sheet numbering (sch_symbol_edits.h): only they, not the whole
     // schematic settings, whose local state (the Annotate panel's options) would make copies differ
     PROJECT_FILE& pro = aSch.Project().GetProjectFile();
     const SCHEMATIC_SETTINGS& s = aSch.Settings();
@@ -1530,6 +1532,15 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
 
     if( !s.m_BomFmtPresets.empty() || pro.Get<nlohmann::json>( "schematic.bom_fmt_presets" ) )
         pro.Set( "schematic.bom_fmt_presets", nlohmann::json( s.m_BomFmtPresets ) );
+
+    // The design variants (sch_symbol_edits.h) and the reused-sheet numbering, as KiCad writes them
+    nlohmann::json variants = nlohmann::json::parse( SchBase64Decode( SchVariantsState( aSch ) ) );
+
+    if( !variants.empty() || pro.Get<nlohmann::json>( "schematic.variants" ) )
+        pro.Set( "schematic.variants", variants );
+
+    if( s.m_AnnotateReusedSheetSuffixes || pro.Get<bool>( "schematic.annotation.reused_sheet_suffixes" ) )
+        pro.Set( "schematic.annotation.reused_sheet_suffixes", s.m_AnnotateReusedSheetSuffixes );
 
     return pro.FormatAsString();
 }
@@ -2111,6 +2122,8 @@ const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
     static const std::vector<SCH_PROJECT_ITEM> items = {
         { ERC_EXCLUSIONS_KIID, "ERC_EXCLUSIONS", &SchErcExclusionsState, &SchErcSetExclusionsState },
         { BOM_PRESETS_KIID, "BOM_PRESETS", &SchBomPresetsState, &SchBomSetPresetsState },
+        { VARIANTS_KIID, "VARIANTS", &SchVariantsState, &SchVariantsSetState },
+        { ANNOTATION_KIID, "ANNOTATION", &SchAnnotationState, &SchAnnotationSetState },
     };
     return items;
 }

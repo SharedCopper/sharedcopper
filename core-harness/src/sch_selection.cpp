@@ -39,6 +39,7 @@
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <units_provider.h>
 #include <view/view.h>
 
@@ -549,6 +550,12 @@ std::string KICADWEB::SchSelectionConfigure( int aSch, const std::string& aJson 
                 cfg->m_Input.drag_is_move = in["dragIsMove"].get<bool>();
         }
 
+        if( in.contains( "allowPinSwaps" ) && in["allowPinSwaps"].is_boolean() )
+        {
+            if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
+                cfg->m_Input.allow_unconstrained_pin_swaps = in["allowPinSwaps"].get<bool>();
+        }
+
         if( in.contains( "filter" ) && in["filter"].is_object() )
             filterFrom( s->sel->GetFilter(), in["filter"] );
     }
@@ -557,7 +564,10 @@ std::string KICADWEB::SchSelectionConfigure( int aSch, const std::string& aJson 
     j["dragAction"] = dragActionName( s->dragAction );
 
     if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
+    {
         j["dragIsMove"] = cfg->m_Input.drag_is_move;
+        j["allowPinSwaps"] = cfg->m_Input.allow_unconstrained_pin_swaps;
+    }
 
     j["filter"] = filterJson( s->sel->GetFilter() );
     return j.dump();
@@ -970,4 +980,201 @@ std::string KICADWEB::SchEditDeleteSelection( int aSch, double aX, double aY )
     return runEdit( aSch, *s, ACTIONS::doDelete, aX, aY,
                     [&]( TOOL_EVENT& aEvt ) { s->edit->DoDelete( aEvt ); }, wxS( "Delete" ) )
             .dump();
+}
+
+
+namespace
+{
+
+/// The attributes SCH_EDIT_TOOL::SetAttribute() toggles, by the page's names.
+const TOOL_ACTION* attributeAction( const std::string& aName )
+{
+    if( aName == "dnp" )
+        return &SCH_ACTIONS::setDNP;
+    else if( aName == "excludeFromSim" )
+        return &SCH_ACTIONS::setExcludeFromSim;
+    else if( aName == "excludeFromBOM" )
+        return &SCH_ACTIONS::setExcludeFromBOM;
+    else if( aName == "excludeFromBoard" )
+        return &SCH_ACTIONS::setExcludeFromBoard;
+    else if( aName == "excludeFromPosFiles" )
+        return &SCH_ACTIONS::setExcludeFromPosFiles;
+
+    return nullptr;
+}
+
+
+bool attributeOf( SCH_ITEM* aItem, const std::string& aName, const SCH_SHEET_PATH* aSheet, const wxString& aVariant )
+{
+    if( aName == "dnp" )
+        return aItem->GetDNP( aSheet, aVariant );
+    else if( aName == "excludeFromSim" )
+        return aItem->GetExcludedFromSim( aSheet, aVariant );
+    else if( aName == "excludeFromBOM" )
+        return aItem->GetExcludedFromBOM( aSheet, aVariant );
+    else if( aName == "excludeFromBoard" )
+        return aItem->GetExcludedFromBoard( aSheet, aVariant );
+    else
+        return aItem->GetExcludedFromPosFiles( aSheet, aVariant );
+}
+
+} // namespace
+
+
+std::string KICADWEB::SchEditSwap( int aSch, const std::string& aKind, double aX, double aY )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    const TOOL_ACTION* action = nullptr;
+    wxString           message;
+
+    if( aKind == "swap" )
+    {
+        action = &SCH_ACTIONS::swap;
+        message = wxS( "Swap" );
+    }
+    else if( aKind == "swapPins" )
+    {
+        action = &SCH_ACTIONS::swapPins;
+        message = wxS( "Swap Pins" );
+    }
+    else if( aKind == "swapPinLabels" )
+    {
+        action = &SCH_ACTIONS::swapPinLabels;
+        message = wxS( "Swap Pin Labels" );
+    }
+    else if( aKind == "swapUnitLabels" )
+    {
+        action = &SCH_ACTIONS::swapUnitLabels;
+        message = wxS( "Swap Unit Labels" );
+    }
+    else
+    {
+        return json{ { "ok", false }, { "error", "swap: swap, swapPins, swapPinLabels or swapUnitLabels" } }.dump();
+    }
+
+    auto run = [&]( TOOL_EVENT& aEvt )
+    {
+        if( aKind == "swap" )
+            s->edit->Swap( aEvt );
+        else if( aKind == "swapPins" )
+            s->edit->SwapPins( aEvt );
+        else if( aKind == "swapPinLabels" )
+            s->edit->SwapPinLabels( aEvt );
+        else
+            s->edit->SwapUnitLabels( aEvt );
+    };
+
+    // Alt+S during a move swaps the moving items on the move's commit, as eeschema's move loop
+    // passes the swap to the edit tool
+    if( aKind == "swap" && s->move->HostInProgress() )
+    {
+        TOOL_EVENT evt = action->MakeEvent();
+        evt.SetCommit( s->moveCommit.get() );
+        s->edit->Swap( evt );
+        s->move->HostAfterEdit( false );
+        json j = reply( *s );
+        j["moving"] = true;
+        j["ops"] = json::array();
+        return j.dump();
+    }
+
+    s->edit->HostTakeMessage();
+    json     j = runEdit( aSch, *s, *action, aX, aY, run, message );
+    wxString msg = s->edit->HostTakeMessage();
+
+    // What eeschema's info bar would say when the tool refuses
+    if( !msg.IsEmpty() )
+        j["message"] = utf8( msg );
+
+    return j.dump();
+}
+
+
+std::string KICADWEB::SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    const TOOL_ACTION* action = attributeAction( aName );
+
+    if( !action )
+    {
+        return json{ { "ok", false },
+                     { "error", "attribute: dnp, excludeFromSim, excludeFromBOM, excludeFromBoard or excludeFromPosFiles" } }
+                .dump();
+    }
+
+    return runEdit( aSch, *s, *action, aX, aY,
+                    [&]( TOOL_EVENT& aEvt )
+                    {
+                        s->edit->SetAttribute( aEvt );
+                    },
+                    wxS( "Toggle Attribute" ) )
+            .dump();
+}
+
+
+std::string KICADWEB::SchSelectionActions( int aSch )
+{
+    STATE*     s = stateOf( aSch );
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !s || !sch )
+        return noViewer();
+
+    // SCH_EDIT_TOOL::Init()'s and SCH_SELECTION_TOOL::Init()'s menu conditions on the selection
+    SCH_SELECTION&     sel = s->sel->GetSelection();
+    EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+    bool               multiplePins = sel.GetSize() > 1 && sel.OnlyContains( { SCH_PIN_T } );
+    json               j;
+
+    j["ok"] = true;
+    j["swap"] = sel.GetSize() > 1 && sel.OnlyContains( SCH_EDIT_TOOL::SwappableItems );
+    j["swapPinLabels"] = multiplePins;
+    j["swapUnitLabels"] = !GetSameSymbolMultiUnitSelection( sel ).empty();
+    j["swapPins"] = multiplePins && cfg && cfg->m_Input.allow_unconstrained_pin_swaps;
+
+    // The Attributes submenu: shown when the selection has a symbol, sheet or rule area; each item
+    // checked when every one of them has it (attribDNPCond() and friends)
+    SCH_SHEET_PATH sheet = sch->CurrentSheet();
+    wxString       variant = sch->GetCurrentVariant();
+    json           attributes = json::object();
+    bool           hasSymbol = sel.HasType( SCH_SYMBOL_T );
+
+    if( hasSymbol || sel.HasType( SCH_SHEET_T ) || sel.HasType( SCH_RULE_AREA_T ) )
+    {
+        for( std::string name : { "excludeFromSim", "excludeFromBOM", "excludeFromBoard", "excludeFromPosFiles", "dnp" } )
+        {
+            if( name == "excludeFromPosFiles" && !hasSymbol )
+                continue;
+
+            int checked = 0;
+            int unchecked = 0;
+
+            for( EDA_ITEM* item : sel )
+            {
+                if( !item->IsType( { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T } ) )
+                    continue;
+
+                if( attributeOf( static_cast<SCH_ITEM*>( item ), name, &sheet, variant ) )
+                    checked++;
+                else
+                    unchecked++;
+            }
+
+            attributes[name] = checked > 0 && unchecked == 0;
+        }
+    }
+
+    j["attributes"] = attributes;
+
+    // Change / Update Symbol(s): offered for a selection of symbols only
+    j["symbols"] = sel.OnlyContains( { SCH_SYMBOL_T } ) ? (int) sel.CountType( SCH_SYMBOL_T ) : 0;
+    return j.dump();
 }

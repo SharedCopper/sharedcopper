@@ -780,7 +780,8 @@ json bomDefaults()
              { "ref-range-delimiter", "-" },
              { "keep-tabs", false },
              { "keep-line-breaks", false },
-             { "include-byte-order-mark", false } };
+             { "include-byte-order-mark", false },
+             { "variant", "" } };
 }
 
 
@@ -979,6 +980,20 @@ std::string KICADWEB::SchFieldsTableExport( int aSch, const std::string& aFormat
 }
 
 
+void KICADWEB::SchFieldsTableVariantsChanged( int aSch )
+{
+    FIELDS_TABLE* table = tableOf( aSch );
+    SCHEMATIC*    sch = GetSchematic( aSch );
+
+    // DIALOG_SYMBOL_FIELDS_TABLE::showSelectedVariant(): the variant's values, pending edits kept
+    if( table && sch )
+    {
+        table->Model().SetCurrentVariant( sch->GetCurrentVariant() );
+        table->Model().RebuildRows();
+    }
+}
+
+
 void KICADWEB::SchFieldsTableClose( int aSch )
 {
     g_tables.erase( aSch );
@@ -1049,7 +1064,17 @@ std::string KICADWEB::SchBomJob( int aSch, const std::string& aOptionsJson )
 
     job.m_excludeDNP = o["exclude-dnp"].get<bool>();
 
-    return runJob( &job, ".csv", [&]( REPORTER& r ) { return RunSchBomJob( &job, sch, &r ); } );
+    // kicad-cli's --variant (one; the default variant without it). kicad-cli loads the schematic
+    // fresh, in the default variant, and the job sets the variant asked for on the schematic: the
+    // variant this copy's user views is put back after.
+    if( !o["variant"].get<std::string>().empty() )
+        job.m_variantNames = { str( "variant" ) };
+
+    wxString viewed = sch->GetCurrentVariant();
+    sch->SetCurrentVariant( wxEmptyString );
+    std::string out = runJob( &job, ".csv", [&]( REPORTER& r ) { return RunSchBomJob( &job, sch, &r ); } );
+    sch->SetCurrentVariant( viewed );
+    return out;
 }
 
 

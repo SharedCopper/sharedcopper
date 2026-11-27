@@ -13,6 +13,7 @@
 #include "sch_hierarchy.h"
 #include "sch_collab.h"
 #include "sch_selection.h"
+#include "sch_symbol_edits.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
@@ -118,6 +119,7 @@ json defaults( SCHEMATIC& aSch )
                                                               : "incremental";
     d["startNumber"] = s.m_AnnotateStartNum;
     d["reset"] = false;
+    d["reusedSheets"] = s.m_AnnotateReusedSheetSuffixes ? "suffix" : "separate";
     return d;
 }
 
@@ -293,7 +295,22 @@ std::string KICADWEB::SchAnnotate( int aSch, const std::string& aJson )
     bool             reset = d.value( "reset", false );
     bool             regroup = reset && d.value( "regroup", false );
 
-    // DIALOG_ANNOTATE::OnAnnotateClick()
+    // DIALOG_ANNOTATE::OnAnnotateClick(): annotation reads the reused-sheet mode from the project
+    // (storeReusedSheetMode(): a project setting, the "annotation" item's op in the same group)
+    std::string reused = d.value( "reusedSheets", "separate" );
+
+    if( reused != "separate" && reused != "suffix" )
+        return errorReply( "reusedSheets: separate or suffix" ).dump();
+
+    std::string annotationBefore = SchAnnotationState( *sch );
+    bool        suffixMode = reused == "suffix";
+
+    if( sch->Settings().m_AnnotateReusedSheetSuffixes != suffixMode )
+    {
+        sch->Settings().m_AnnotateReusedSheetSuffixes = suffixMode;
+        sch->RefreshRefSuffixes();
+    }
+
     std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
     JSON_REPORTER               reporter;
 
@@ -302,6 +319,7 @@ std::string KICADWEB::SchAnnotate( int aSch, const std::string& aJson )
                               true /* repair timestamps */, reporter );
 
     json ops = commit->Empty() ? json::array() : SchPushCaptured( aSch, *commit, wxS( "Annotate" ) );
+    SchAppendProjectItemOp( *sch, ANNOTATION_KIID, annotationBefore, ops );
     SchViewerRefresh( aSch );
 
     json j = json::parse( SchSelectionReply( aSch ) );

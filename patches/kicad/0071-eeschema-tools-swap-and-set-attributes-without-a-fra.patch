@@ -1,0 +1,428 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 05:05:35 -0800
+Subject: [PATCH] eeschema tools: swap and set attributes without a frame
+
+SCH_EDIT_TOOL's Swap(), SwapPins(), SwapPinLabels(), SwapUnitLabels()
+and SetAttribute() (DNP and the exclude-from flags) reach the edit frame
+for its screen, current sheet, schematic, settings and project, its item
+updates and its info bar, and the last four make their own commit.
+
+Use SCH_TOOL_BASE's frame-or-host helpers (as 0048 did for rotate, mirror
+and delete) and take the caller's commit when the event carries one, as
+Rotate() and Mirror() do.  Without a frame, the info bar's message is kept
+for the host (HostTakeMessage()), and dangling-end tests and OnModify()
+are the frame's.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_edit_tool.cpp | 123 ++++++++++++++++++-------------
+ eeschema/tools/sch_tool_base.cpp |  19 +++++
+ eeschema/tools/sch_tool_base.h   |  10 +++
+ 3 files changed, 100 insertions(+), 52 deletions(-)
+
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index 98456bc952ec8c993900cdaee7a8b3a5482ef728..8011f851b9ccfebf393205bd50c0e837db58fbd4 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -1767,7 +1767,7 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+     if( !commit )
+         commit = &localCommit;
+ 
+-    SCH_SCREEN*                               screen = m_frame->GetScreen();
++    SCH_SCREEN*                               screen = toolScreen();
+     std::map<SCH_SHEET_PIN*, SCH_NO_CONNECT*> noConnects;
+ 
+     if( !moving )
+@@ -1798,8 +1798,8 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+ 
+         if( !moving )
+         {
+-            commit->Modify( a, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
+-            commit->Modify( b, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++            commit->Modify( a, screen, RECURSE_MODE::RECURSE );
++            commit->Modify( b, screen, RECURSE_MODE::RECURSE );
+         }
+ 
+         VECTOR2I aPos = a->GetPosition(), bPos = b->GetPosition();
+@@ -1897,8 +1897,8 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+ 
+         connections |= a->IsConnectable();
+         connections |= b->IsConnectable();
+-        m_frame->UpdateItem( a, false, true );
+-        m_frame->UpdateItem( b, false, true );
++        toolUpdateItem( a, false, true );
++        toolUpdateItem( b, false, true );
+     }
+ 
+     if( moving )
+@@ -1920,9 +1920,13 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+         if( selection.IsHover() )
+             m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+-        if( connections )
+-            m_frame->TestDanglingEnds();
+-        m_frame->OnModify();
++        if( m_frame )
++        {
++            if( connections )
++                m_frame->TestDanglingEnds();
++
++            m_frame->OnModify();
++        }
+ 
+         if( !localCommit.Empty() )
+             localCommit.Push( _( "Swap" ) );
+@@ -1943,9 +1947,7 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+  */
+ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+ {
+-    wxCHECK( m_frame, 0 );
+-
+-    if( !m_frame->eeconfig()->m_Input.allow_unconstrained_pin_swaps )
++    if( !toolSettings()->m_Input.allow_unconstrained_pin_swaps )
+         return 0;
+ 
+     SCH_SELECTION&         selection = m_selectionTool->RequestSelection( { SCH_PIN_T } );
+@@ -1972,7 +1974,7 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+     std::set<wxString> sharedSheetPaths;
+     std::set<wxString> sharedProjectNames;
+ 
+-    if( SymbolHasSheetInstances( *parentSymbol, m_frame->Prj().GetProjectName(), &sharedSheetPaths,
++    if( SymbolHasSheetInstances( *parentSymbol, toolSchematic().Project().GetProjectName(), &sharedSheetPaths,
+                                  &sharedProjectNames ) )
+     {
+         // This will give us nice names for our project, but not when the sheet is shared across
+@@ -1980,7 +1982,7 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+         std::set<wxString> friendlySheets;
+ 
+         if( !sharedSheetPaths.empty() )
+-            friendlySheets = GetSheetNamesFromPaths( sharedSheetPaths, m_frame->Schematic() );
++            friendlySheets = GetSheetNamesFromPaths( sharedSheetPaths, toolSchematic() );
+ 
+         if( !sharedProjectNames.empty() )
+         {
+@@ -1988,12 +1990,12 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+ 
+             if( projects.IsEmpty() )
+             {
+-                m_frame->ShowInfoBarError( _( "Pin swaps are disabled for symbols shared across other projects. "
++                toolShowInfoBarError( _( "Pin swaps are disabled for symbols shared across other projects. "
+                                               "Duplicate the sheet to edit pins independently." ) );
+             }
+             else
+             {
+-                m_frame->ShowInfoBarError(
++                toolShowInfoBarError(
+                         wxString::Format( _( "Pin swaps are disabled for symbols shared across other projects (%s). "
+                                              "Duplicate the sheet to edit pins independently." ),
+                                           projects ) );
+@@ -2003,14 +2005,14 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+         {
+             wxString sheets = AccumulateDescriptions( friendlySheets );
+ 
+-            m_frame->ShowInfoBarError(
++            toolShowInfoBarError(
+                     wxString::Format( _( "Pin swaps are disabled for symbols used by multiple sheet instances (%s). "
+                                          "Duplicate the sheet to edit pins independently." ),
+                                       sheets ) );
+         }
+         else
+         {
+-            m_frame->ShowInfoBarError(
++            toolShowInfoBarError(
+                     _( "Pin swaps are disabled for shared symbols. Duplicate the sheet to edit pins independently." ) );
+         }
+ 
+@@ -2027,7 +2029,7 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+ 
+     // Stage the parent symbol so undo/redo captures the cache copy that UpdatePins() may rebuild
+     // after we touch any shared library pins.
+-    commit->Modify( parentSymbol, m_frame->GetScreen(), RECURSE_MODE::RECURSE ); // RECURSE is harmless here
++    commit->Modify( parentSymbol, toolScreen(), RECURSE_MODE::RECURSE ); // RECURSE is harmless here
+ 
+     bool swappedLibPins = false;
+ 
+@@ -2040,22 +2042,22 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+         // it had to operate on the shared library pins (meaning the schematic instance still
+         // referenced them), in which case UpdatePins() below promotes the symbol to an instance
+         // copy that reflects the new pin order.
+-        commit->Modify( aPin, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
+-        commit->Modify( bPin, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++        commit->Modify( aPin, toolScreen(), RECURSE_MODE::RECURSE );
++        commit->Modify( bPin, toolScreen(), RECURSE_MODE::RECURSE );
+ 
+         swappedLibPins |= SwapPinGeometry( aPin, bPin );
+ 
+         connections |= aPin->IsConnectable();
+         connections |= bPin->IsConnectable();
+-        m_frame->UpdateItem( aPin, false, true );
+-        m_frame->UpdateItem( bPin, false, true );
++        toolUpdateItem( aPin, false, true );
++        toolUpdateItem( bPin, false, true );
+     }
+ 
+     if( swappedLibPins )
+         parentSymbol->UpdatePins(); // clone the library data into the schematic cache with new geometry
+ 
+     // Refresh changed symbol in screen R-Tree / lib caches
+-    m_frame->UpdateItem( parentSymbol, false, true );
++    toolUpdateItem( parentSymbol, false, true );
+ 
+     SCH_SELECTION selectionCopy = selection;
+ 
+@@ -2068,12 +2070,15 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
+     lwbTool->TrimOverLappingWires( commit, &selectionCopy );
+     lwbTool->AddJunctionsIfNeeded( commit, &selectionCopy );
+ 
+-    m_frame->Schematic().CleanUp( commit );
++    toolSchematic().CleanUp( commit );
+ 
+-    if( connections )
+-        m_frame->TestDanglingEnds();
++    if( m_frame )
++    {
++        if( connections )
++            m_frame->TestDanglingEnds();
+ 
+-    m_frame->OnModify();
++        m_frame->OnModify();
++    }
+ 
+     if( !localCommit.Empty() )
+         localCommit.Push( _( "Swap Pins" ) );
+@@ -2164,18 +2169,18 @@ int SCH_EDIT_TOOL::SwapPinLabels( const TOOL_EVENT& aEvent )
+     if( orderedPins.size() < 2 )
+         return 0;
+ 
+-    const SCH_SHEET_PATH& sheetPath = m_frame->GetCurrentSheet();
++    const SCH_SHEET_PATH sheetPath = toolSheet();
+ 
+     std::vector<SCH_LABEL_BASE*> labels;
+ 
+     for( EDA_ITEM* item : orderedPins )
+     {
+         SCH_PIN*        pin = static_cast<SCH_PIN*>( item );
+-        SCH_LABEL_BASE* label = findSingleNetLabelForPin( pin, m_frame->Schematic(), sheetPath );
++        SCH_LABEL_BASE* label = findSingleNetLabelForPin( pin, toolSchematic(), sheetPath );
+ 
+         if( !label )
+         {
+-            m_frame->ShowInfoBarError(
++            toolShowInfoBarError(
+                     _( "Each selected pin must have exactly one attached net label and no other pin connections." ) );
+             return 0;
+         }
+@@ -2185,10 +2190,14 @@ int SCH_EDIT_TOOL::SwapPinLabels( const TOOL_EVENT& aEvent )
+ 
+     if( labels.size() >= 2 )
+     {
+-        SCH_COMMIT commit( m_frame );
++        SCH_COMMIT  localCommit( m_toolMgr );
++        SCH_COMMIT* commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
++
++        if( !commit )
++            commit = &localCommit;
+ 
+         for( SCH_LABEL_BASE* lb : labels )
+-            commit.Modify( lb, m_frame->GetScreen() );
++            commit->Modify( lb, toolScreen() );
+ 
+         for( size_t i = 0; i < labels.size() - 1; ++i )
+         {
+@@ -2200,7 +2209,8 @@ int SCH_EDIT_TOOL::SwapPinLabels( const TOOL_EVENT& aEvent )
+             b->SetText( aText );
+         }
+ 
+-        commit.Push( _( "Swap Pin Labels" ) );
++        if( !localCommit.Empty() )
++            localCommit.Push( _( "Swap Pin Labels" ) );
+     }
+ 
+     return 0;
+@@ -2215,7 +2225,7 @@ int SCH_EDIT_TOOL::SwapUnitLabels( const TOOL_EVENT& aEvent )
+     if( selectedUnits.size() < 2 )
+         return 0;
+ 
+-    const SCH_SHEET_PATH& sheetPath = m_frame->GetCurrentSheet();
++    const SCH_SHEET_PATH sheetPath = toolSheet();
+ 
+     // Build ordered label vectors (sorted by pin X/Y) for each selected unit
+     std::vector<std::vector<SCH_LABEL_BASE*>> symbolLabelVectors;
+@@ -2226,11 +2236,11 @@ int SCH_EDIT_TOOL::SwapUnitLabels( const TOOL_EVENT& aEvent )
+ 
+         for( SCH_PIN* pin : symbol->GetPins( &sheetPath ) )
+         {
+-            SCH_LABEL_BASE* label = findSingleNetLabelForPin( pin, m_frame->Schematic(), sheetPath );
++            SCH_LABEL_BASE* label = findSingleNetLabelForPin( pin, toolSchematic(), sheetPath );
+ 
+             if( !label )
+             {
+-                m_frame->ShowInfoBarError( _( "Each pin of selected units must have exactly one attached net label and "
++                toolShowInfoBarError( _( "Each pin of selected units must have exactly one attached net label and "
+                                               "no other pin connections." ) );
+                 return 0;
+             }
+@@ -2261,12 +2271,16 @@ int SCH_EDIT_TOOL::SwapUnitLabels( const TOOL_EVENT& aEvent )
+     const size_t pinCount = symbolLabelVectors.front().size();
+ 
+     // Perform cyclic swap of labels across all selected symbols, per pin index
+-    SCH_COMMIT commit( m_frame );
++    SCH_COMMIT  localCommit( m_toolMgr );
++    SCH_COMMIT* commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
++
++    if( !commit )
++        commit = &localCommit;
+ 
+     for( size_t pin = 0; pin < pinCount; pin++ )
+     {
+         for( auto& vec : symbolLabelVectors )
+-            commit.Modify( vec[pin], m_frame->GetScreen() );
++            commit->Modify( vec[pin], toolScreen() );
+ 
+         wxString carry = symbolLabelVectors.back()[pin]->GetText();
+ 
+@@ -2279,8 +2293,8 @@ int SCH_EDIT_TOOL::SwapUnitLabels( const TOOL_EVENT& aEvent )
+         }
+     }
+ 
+-    if( !commit.Empty() )
+-        commit.Push( _( "Swap Unit Labels" ) );
++    if( !localCommit.Empty() )
++        localCommit.Push( _( "Swap Unit Labels" ) );
+ 
+     return 0;
+ }
+@@ -4064,22 +4078,23 @@ int SCH_EDIT_TOOL::SetAttribute( const TOOL_EVENT& aEvent )
+                     ? m_selectionTool->RequestSelection( { SCH_SYMBOL_T } )
+                     : m_selectionTool->RequestSelection( { SCH_SYMBOL_T, SCH_SHEET_T, SCH_RULE_AREA_T } );
+     std::set<std::pair<SCH_ITEM*, SCH_SCREEN*>> collectedItems;
++    SCH_SHEET_PATH                              currentSheet = toolSheet();
+ 
+     for( EDA_ITEM* item : selection )
+     {
+         if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item) )
+         {
+-            collectedItems.insert( { symbol, m_frame->GetScreen() } );
++            collectedItems.insert( { symbol, toolScreen() } );
+ 
+             // The attributes should be kept in sync in multi-unit parts.
+             // Of course the symbol must be annotated to collect other units.
+-            if( symbol->IsAnnotated( &m_frame->GetCurrentSheet() ) )
++            if( symbol->IsAnnotated( &currentSheet ) )
+             {
+-                wxString ref = symbol->GetRef( &m_frame->GetCurrentSheet() );
++                wxString ref = symbol->GetRef( &currentSheet );
+                 int      unit = symbol->GetUnit();
+                 LIB_ID   libId = symbol->GetLibId();
+ 
+-                for( SCH_SHEET_PATH& sheet : m_frame->Schematic().Hierarchy() )
++                for( SCH_SHEET_PATH& sheet : toolSchematic().Hierarchy() )
+                 {
+                     SCH_SCREEN*              screen = sheet.LastScreen();
+                     std::vector<SCH_SYMBOL*> otherUnits;
+@@ -4093,17 +4108,21 @@ int SCH_EDIT_TOOL::SetAttribute( const TOOL_EVENT& aEvent )
+         }
+         else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
+         {
+-            collectedItems.insert( { sheet, m_frame->GetScreen() } );
++            collectedItems.insert( { sheet, toolScreen() } );
+         }
+         else if( SCH_RULE_AREA* ruleArea = dynamic_cast<SCH_RULE_AREA*>( item ) )
+         {
+-            collectedItems.insert( { ruleArea, m_frame->GetScreen() } );
++            collectedItems.insert( { ruleArea, toolScreen() } );
+         }
+     }
+ 
+-    SCH_COMMIT      commit( m_toolMgr );
+-    SCH_SHEET_PATH* sheet = &m_frame->GetCurrentSheet();
+-    wxString        variant = m_frame->Schematic().GetCurrentVariant();
++    SCH_COMMIT      localCommit( m_toolMgr );
++    SCH_COMMIT*     commit = dynamic_cast<SCH_COMMIT*>( aEvent.Commit() );
++    SCH_SHEET_PATH* sheet = &currentSheet;
++    wxString        variant = toolSchematic().GetCurrentVariant();
++
++    if( !commit )
++        commit = &localCommit;
+     bool            new_state = false;
+ 
+     for( const auto& [item, _] : collectedItems )
+@@ -4122,7 +4141,7 @@ int SCH_EDIT_TOOL::SetAttribute( const TOOL_EVENT& aEvent )
+ 
+     for( const auto& [item, screen] : collectedItems )
+     {
+-        commit.Modify( item, screen );
++        commit->Modify( item, screen );
+ 
+         if( aEvent.IsAction( &SCH_ACTIONS::setDNP ) )
+             item->SetDNP( new_state, sheet, variant );
+@@ -4140,8 +4159,8 @@ int SCH_EDIT_TOOL::SetAttribute( const TOOL_EVENT& aEvent )
+             item->SetExcludedFromPosFiles( new_state, sheet, variant );
+     }
+ 
+-    if( !commit.Empty() )
+-        commit.Push( _( "Toggle Attribute" ) );
++    if( !localCommit.Empty() )
++        localCommit.Push( _( "Toggle Attribute" ) );
+ 
+     if( selection.IsHover() )
+         m_toolMgr->RunAction( ACTIONS::selectionClear );
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index 24c32875aa1251091cbbdb7ecc6aa53062cafef2..c84916d7571bf662fe08b8a86023344ac7429456 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -354,6 +354,25 @@ void SCH_TOOL_BASE<T>::HostAttach()
+ }
+ 
+ 
++template <class T>
++void SCH_TOOL_BASE<T>::toolShowInfoBarError( const wxString& aMessage ) const
++{
++    if( m_frame )
++        m_frame->ShowInfoBarError( aMessage );
++    else
++        m_hostMessage = aMessage;
++}
++
++
++template <class T>
++wxString SCH_TOOL_BASE<T>::HostTakeMessage()
++{
++    wxString msg = m_hostMessage;
++    m_hostMessage.clear();
++    return msg;
++}
++
++
+ template <class T>
+ void SCH_TOOL_BASE<T>::toolClearSelection() const
+ {
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index f5d0d3c6bd820d874e56cf92ceba3dce8a013e95..be4023c76f53812b393e852829730b50b8eea71c 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -121,6 +121,15 @@ protected:
+     /// ACTIONS::selectionClear, or without a frame the selection tool's ClearSelection().
+     void               toolClearSelection() const;
+ 
++    /// The frame's info bar error, or without a frame kept for the host (HostTakeMessage()).
++    void               toolShowInfoBarError( const wxString& aMessage ) const;
++
++public:
++    /// The last message the tool would have shown in the frame's info bar, cleared.
++    wxString HostTakeMessage();
++
++protected:
++
+     /// Similar to m_frame->SaveCopyInUndoList(), but also handles connectivity.
+     void saveCopyInUndoList( EDA_ITEM* aItem, UNDO_REDO aType, bool aAppend = false, bool aDirtyConnectivity = true );
+ 
+@@ -130,6 +139,7 @@ protected:
+     SCH_SELECTION_TOOL* m_selectionTool;
+     bool                m_isSymbolEditor;
+     EDA_ITEM*           m_pickerItem;
++    mutable wxString    m_hostMessage;
+ };
+ 
+ extern template class SCH_TOOL_BASE<SCH_BASE_FRAME>;

@@ -1,0 +1,75 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: eeschema's symbol edits beyond the selection tools (M10 g):
+ *  - Change Symbols / Update Symbols from Library: DIALOG_CHANGE_SYMBOLS' logic, which KiCad patch 0070
+ *    moved into CHANGE_SYMBOLS, with the dialog's choices as JSON, library symbols from the project's
+ *    symbol library table first (as KiCad's project table hides a global library of the same name),
+ *    then the official libraries the page fetched (<libRoot>/<nickname>.kicad_symdir), one capturing
+ *    commit (one op group) and KiCad's report lines.
+ *  - a pin's alternate function (SCH_EDIT_FRAME::SetAltPinFunction(), the pin's context menu).
+ *  - design variants: the variant set and descriptions are the project's (the "variants" project
+ *    item, KiCad's schematic.variants in the .kicad_pro); a symbol's per-variant values are the
+ *    symbol's own (its state). Adding, removing, renaming, copying and describing a variant is
+ *    SCHEMATIC's own code (as the IPC API's handlers call it): one op group with the symbols it
+ *    changed and the project item. Which variant a person views and edits is theirs alone (eeschema
+ *    keeps it per frame): SchSetCurrentVariant() changes only this copy.
+ *  - the Annotate dialog's "Reused Sheets" choice (SCHEMATIC_SETTINGS' annotation.reused_sheet_suffixes,
+ *    a project setting every copy draws references with): the "annotation" project item.
+ */
+
+#ifndef KICADWEB_SCH_SYMBOL_EDITS_H
+#define KICADWEB_SCH_SYMBOL_EDITS_H
+
+#include <string>
+
+#include <nlohmann/json_fwd.hpp>
+
+class SCHEMATIC;
+
+namespace KICADWEB
+{
+inline constexpr const char* VARIANTS_KIID = "variants";
+inline constexpr const char* ANNOTATION_KIID = "annotation";
+
+/// The Change Symbols / Update Symbols dialog's state for these choices: {"mode": "update"|"change",
+/// "match": "all"|"selected"|"reference"|"value"|"libId", "reference"?, "value"?, "matchId"?, "newId"?
+/// (change), "kiid"? (the symbol the dialog was opened on), "libRoot"? (default "/symlib")}. Replies
+/// {"ok", "symbol"?: {"kiid", "reference", "value", "libId"} (the dialog's prefill), "options": the
+/// dialog's defaults for the mode, "fields": [{"name", "mandatory", "checked"}] (its field list),
+/// "matches": [{"kiid", "references", "libId"}], "libraries": [{"nickname", "project", "available"}]
+/// (what the matches and the new symbol need; an official one not available is for the page to fetch)}.
+std::string SchChangeSymbolsInfo( int aSch, const std::string& aJson );
+
+/// Change or update: the same choices plus "fields": [names to update] and "options": {"removeExtraFields",
+/// "resetEmptyFields", "resetFieldText", "resetFieldVisibilities", "resetFieldEffects",
+/// "resetFieldPositions", "resetAttributes", "resetPinTextVisibility", "resetAlternatePin",
+/// "resetPinMapOverrides", "resetCustomPower"} (any left out: the dialog's default). {"ok", "ops",
+/// "processed", "messages": [{"severity", "text"}]}.
+std::string SchChangeSymbols( int aSch, const std::string& aJson );
+
+/// Set a symbol pin's alternate function ("" or the pin's own name: the default). The ops.
+std::string SchEditSetPinAlt( int aSch, const std::string& aPinKiid, const std::string& aAlt );
+
+/// {"ok", "variants": [{"name", "description"}], "current"} ("" is KiCad's default variant).
+std::string SchVariants( int aSch );
+
+/// {"action": "add"|"delete"|"rename"|"copy"|"describe", "name", "newName"? (rename, copy),
+/// "description"?}: {"ok", "ops"} or {"ok": false, "error"} (the IPC API's messages).
+std::string SchVariantEdit( int aSch, const std::string& aJson );
+
+/// The variant this copy shows and edits ("" the default); the viewers and the open Symbol Fields
+/// Table follow. Not an op. Replies as SchVariants().
+std::string SchSetCurrentVariant( int aSch, const std::string& aName );
+
+/// The "variants" and "annotation" project items' states (sch_project_items.h).
+std::string SchVariantsState( SCHEMATIC& aSch );
+bool        SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError );
+std::string SchAnnotationState( SCHEMATIC& aSch );
+bool        SchAnnotationSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError );
+
+/// A modify op on a project item whose state was @a aBefore, if it changed.
+void SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const std::string& aBefore, nlohmann::json& aOps );
+} // namespace KICADWEB
+
+#endif

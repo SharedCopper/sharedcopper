@@ -122,6 +122,24 @@ std::string SchEditRotate( int aSch, bool aClockwise, double aX, double aY );
 std::string SchEditMirror( int aSch, bool aVertical, double aX, double aY );
 std::string SchEditDeleteSelection( int aSch, double aX, double aY );
 
+/// eeschema's Swap (Alt+S: the selected items trade places), Swap Pins (a symbol's pins trade places;
+/// eeschema's "allow unconstrained pin swaps" preference, SchSelectionConfigure()'s "allowPinSwaps"),
+/// Swap Pin Labels and Swap Unit Labels (the net labels on the selected pins or units trade texts): @a
+/// aKind "swap" | "swapPins" | "swapPinLabels" | "swapUnitLabels" (KiCad patch 0071 runs them without a
+/// frame). One commit; the ops, and "message" when the tool refuses with eeschema's info-bar message.
+/// During a move, Swap swaps the moving items and the move goes on.
+std::string SchEditSwap( int aSch, const std::string& aKind, double aX, double aY );
+
+/// The Attributes menu's toggles (SCH_EDIT_TOOL::SetAttribute()): @a aName "dnp" | "excludeFromSim" |
+/// "excludeFromBOM" | "excludeFromBoard" | "excludeFromPosFiles" on the selection's symbols (with their
+/// other units), sheets and rule areas, for the current variant. One commit; the ops.
+std::string SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY );
+
+/// What the selection's context menus offer: {"ok", "swap", "swapPins", "swapPinLabels",
+/// "swapUnitLabels": bool, "attributes": {"<name>": checked} (only when the Attributes menu shows),
+/// "symbols": n (a selection of symbols only: Change / Update Symbol(s))}.
+std::string SchSelectionActions( int aSch );
+
 /// After a commit on the schematic: items it replaced are selected again by KIID, items that went
 /// are dropped (sch_collab.cpp calls it).
 void SchSelectionAfterCommit( int aSch );

@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 05:32:26 -0800
+Subject: [PATCH] change_symbols: process symbols in reference order, not by
+ address
+
+Change Symbols and Update Symbols from Library walk the matching
+symbols in a std::map keyed by SCH_SYMBOL pointer, i.e. in memory
+address order.  The order shows in the report, and it decides which
+symbol gets which number when a symbol's reference prefix changes
+(the next free number goes to whichever is first): the same change on
+the same schematic numbers symbols differently from run to run and
+between platforms.
+
+Walk them in reference order, KIIDs breaking ties.
+
+Assisted-by: Claude Code
+---
+ eeschema/change_symbols.cpp | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/eeschema/change_symbols.cpp b/eeschema/change_symbols.cpp
+index 80f4afa8afbe90218c3f8f479442f68304874821..8a7480e0cb746486d876f6427d550ed3dd16ac50 100644
+--- a/eeschema/change_symbols.cpp
++++ b/eeschema/change_symbols.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include <change_symbols.h>
+ 
++#include <algorithm>
++
+ #include <core/kicad_algo.h>
+ #include <lib_symbol.h>
+ #include <refdes_utils.h>
+@@ -217,8 +219,24 @@ int CHANGE_SYMBOLS::ProcessSymbols( SCH_COMMIT* aCommit, const std::map<SCH_SYMB
+     int      matchesProcessed = 0;
+     wxString msg;
+ 
+-    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>           symbols = aSymbols;
+-    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>::iterator it = symbols.begin();
++    // In reference order (KIIDs for ties), not by the symbols' addresses: the report, and the numbers
++    // given when a reference's prefix changes, come out the same on every run and platform
++    std::vector<std::pair<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>> symbols( aSymbols.begin(), aSymbols.end() );
++
++    auto firstRef = []( const std::pair<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>& aEntry )
++    {
++        const std::vector<SCH_SHEET_PATH>& instances = aEntry.second.m_Instances;
++        return instances.empty() ? wxString() : aEntry.first->GetRef( &instances[0], false );
++    };
++
++    std::sort( symbols.begin(), symbols.end(),
++               [&]( const auto& a, const auto& b )
++               {
++                   int cmp = StrNumCmp( firstRef( a ), firstRef( b ) );
++                   return cmp != 0 ? cmp < 0 : a.first->m_Uuid < b.first->m_Uuid;
++               } );
++
++    auto it = symbols.begin();
+ 
+     // Remove all symbols that don't have a valid library symbol link or enough units to
+     // satisfy the library symbol update.

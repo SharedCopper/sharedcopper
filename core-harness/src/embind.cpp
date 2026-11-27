@@ -73,7 +73,12 @@
  *   schMoveBegin(sch, drag, x, y), schMoveChoose(sch, drag, x, y, choice, more) (after a "pending"),
  *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
- *   schEditDeleteSelection(sch, x, y) -> ops
+ *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
+ *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer
+ *
+ * Symbol edits (sch_symbol_edits.h): schChangeSymbolsInfo(sch, json), schChangeSymbols(sch, json) -> ops
+ *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
+ *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -164,6 +169,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
+#include "sch_symbol_edits.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -666,6 +672,15 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schEditRotate", &KICADWEB::SchEditRotate );
     emscripten::function( "schEditMirror", &KICADWEB::SchEditMirror );
     emscripten::function( "schEditDeleteSelection", &KICADWEB::SchEditDeleteSelection );
+    emscripten::function( "schEditSwap", &KICADWEB::SchEditSwap );
+    emscripten::function( "schEditToggleAttribute", &KICADWEB::SchEditToggleAttribute );
+    emscripten::function( "schSelectionActions", &KICADWEB::SchSelectionActions );
+    emscripten::function( "schChangeSymbolsInfo", &KICADWEB::SchChangeSymbolsInfo );
+    emscripten::function( "schChangeSymbols", &KICADWEB::SchChangeSymbols );
+    emscripten::function( "schEditSetPinAlt", &KICADWEB::SchEditSetPinAlt );
+    emscripten::function( "schVariants", &KICADWEB::SchVariants );
+    emscripten::function( "schVariantEdit", &KICADWEB::SchVariantEdit );
+    emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
     emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
     emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
     emscripten::function( "schDrawState", &KICADWEB::SchDrawState );

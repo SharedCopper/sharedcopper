@@ -1,0 +1,1481 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 05:04:27 -0800
+Subject: [PATCH] eeschema: change and update symbols without the dialog
+
+DIALOG_CHANGE_SYMBOLS' Change and Update buttons run its matching,
+field and library logic on the dialog's controls and the edit frame:
+isMatch(), the field names of updateFieldsList(), processMatchingSymbols(),
+processSymbols() and getSymbolReferences().
+
+Move them unchanged into CHANGE_SYMBOLS (eeschema/change_symbols.cpp),
+which takes the dialog's choices as settings, the schematic, a library
+symbol getter, a reporter and an optional view.  The dialog fills the
+settings from its controls and runs it with the frame's GetLibSymbol(),
+its report panel and its canvas's view.  A host without the dialog (a
+headless or web host) can then change and update symbols with KiCad's own
+code.  No behaviour change in the dialog.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt                    |   1 +
+ eeschema/change_symbols.cpp                | 601 ++++++++++++++++++++
+ eeschema/change_symbols.h                  | 125 +++++
+ eeschema/dialogs/dialog_change_symbols.cpp | 613 ++-------------------
+ eeschema/dialogs/dialog_change_symbols.h   |  17 +-
+ 5 files changed, 781 insertions(+), 576 deletions(-)
+ create mode 100644 eeschema/change_symbols.cpp
+ create mode 100644 eeschema/change_symbols.h
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index 30522a91bc34236d878d1b9b381cc4f0faab4daa..40b7f7c7b01ff15056329460c609cdeb9ebc92cf 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -513,6 +513,7 @@ set( EESCHEMA_SRCS
+     downgrade/sch_downgrade.cpp
+     downgrade/sch_downgrade_job.cpp
+     sch_export_jobs.cpp
++    change_symbols.cpp
+     sch_io/kicad_sexpr/writers/sch_writer_v9.cpp
+     sch_io/kicad_sexpr/writers/sch_writer_v10.cpp
+     sch_screen.cpp
+diff --git a/eeschema/change_symbols.cpp b/eeschema/change_symbols.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..80f4afa8afbe90218c3f8f479442f68304874821
+--- /dev/null
++++ b/eeschema/change_symbols.cpp
+@@ -0,0 +1,601 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2020-2021 CERN
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * @author Wayne Stambaugh <stambaughw@gmail.com>
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <change_symbols.h>
++
++#include <core/kicad_algo.h>
++#include <lib_symbol.h>
++#include <refdes_utils.h>
++#include <reporter.h>
++#include <sch_commit.h>
++#include <sch_pin.h>
++#include <sch_screen.h>
++#include <sch_symbol.h>
++#include <schematic.h>
++#include <string_utils.h>   // WildCompareString
++#include <template_fieldnames.h>
++#include <view/view.h>
++
++
++CHANGE_SYMBOLS::CHANGE_SYMBOLS( SCHEMATIC& aSchematic, LIB_SYMBOL_GETTER aGetLibSymbol, REPORTER& aReporter,
++                                KIGFX::VIEW* aView ) :
++        m_schematic( aSchematic ),
++        m_getLibSymbol( std::move( aGetLibSymbol ) ),
++        m_reporter( aReporter ),
++        m_view( aView )
++{
++}
++
++
++bool CHANGE_SYMBOLS::IsMatch( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH* aInstance ) const
++{
++    if( !aSymbol )
++        return false;
++
++    switch( m_settings.match )
++    {
++    case MATCH::ALL_SYMBOLS:
++        return true;
++
++    case MATCH::SELECTED_SYMBOLS:
++        return aSymbol == m_settings.symbol || aSymbol->IsSelected();
++
++    case MATCH::REFERENCE:
++        return WildCompareString( m_settings.reference, UnescapeString( aSymbol->GetRef( aInstance, false ) ), false );
++
++    case MATCH::VALUE:
++        return WildCompareString( m_settings.value, UnescapeString( aSymbol->GetField( FIELD_T::VALUE )->GetText() ),
++                                  false );
++
++    case MATCH::LIBRARY_ID:
++        return aSymbol->GetLibId() == m_settings.matchId;
++    }
++
++    return false;
++}
++
++
++std::set<wxString> CHANGE_SYMBOLS::FieldNames() const
++{
++    // Load non-mandatory fields from all matching symbols and their library symbols
++    std::set<wxString> fieldNames;
++
++    for( SCH_SHEET_PATH& instance : m_schematic.Hierarchy() )
++    {
++        SCH_SCREEN* screen = instance.LastScreen();
++
++        wxCHECK2( screen, continue );
++
++        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
++        {
++            SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item );
++
++            wxCHECK2( symbol, continue );
++
++            if( !IsMatch( symbol, &instance ) )
++                continue;
++
++            for( SCH_FIELD& field : symbol->GetFields() )
++            {
++                if( !field.IsMandatory() && !field.IsPrivate() )
++                    fieldNames.insert( field.GetName() );
++            }
++
++            if( m_settings.mode == MODE::UPDATE && symbol->GetLibId().IsValid() )
++            {
++                LIB_SYMBOL* libSymbol = m_getLibSymbol( symbol->GetLibId() );
++
++                if( libSymbol )
++                {
++                    std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
++                    std::vector<SCH_FIELD*>     orderedLibFields;
++
++                    flattenedSymbol->GetFields( orderedLibFields );
++
++                    for( SCH_FIELD* libField : orderedLibFields )
++                    {
++                        if( !libField->IsMandatory() && !libField->IsPrivate() )
++                            fieldNames.insert( libField->GetName() );
++                    }
++                }
++            }
++        }
++    }
++
++    // Load non-mandatory fields from the change-to library symbol
++    if( m_settings.mode == MODE::CHANGE && m_settings.newId.IsValid() )
++    {
++        LIB_SYMBOL* libSymbol = m_getLibSymbol( m_settings.newId );
++
++        if( libSymbol )
++        {
++            std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
++            std::vector<SCH_FIELD*>     orderedLibFields;
++
++            flattenedSymbol->GetFields( orderedLibFields );
++
++            for( SCH_FIELD* libField : orderedLibFields )
++            {
++                if( !libField->IsMandatory() && !libField->IsPrivate() )
++                    fieldNames.insert( libField->GetName() );
++            }
++        }
++    }
++
++    return fieldNames;
++}
++
++
++std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO> CHANGE_SYMBOLS::MatchingSymbols() const
++{
++    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO> symbols;
++    LIB_ID                                    newId = m_settings.newId;
++
++    for( SCH_SHEET_PATH& instance : m_schematic.Hierarchy() )
++    {
++        SCH_SCREEN* screen = instance.LastScreen();
++
++        wxCHECK2( screen, continue );
++
++        // Fetch all the symbols that meet the change criteria.
++        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
++        {
++            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
++
++            wxCHECK2( symbol, continue );
++
++            if( !IsMatch( symbol, &instance ) )
++                continue;
++
++            if( m_settings.mode == MODE::UPDATE )
++                newId = symbol->GetLibId();
++
++            auto it = symbols.find( symbol );
++
++            if( it == symbols.end() )
++            {
++                SYMBOL_CHANGE_INFO info;
++
++                info.m_Instances.emplace_back( instance );
++                info.m_LibId = newId;
++                symbols.insert( { symbol, info } );
++            }
++            else
++            {
++                it->second.m_Instances.emplace_back( instance );
++            }
++        }
++    }
++
++    return symbols;
++}
++
++
++int CHANGE_SYMBOLS::ProcessMatchingSymbols( SCH_COMMIT* aCommit )
++{
++    int matchesProcessed = 0;
++
++    if( m_settings.mode == MODE::CHANGE && !m_settings.newId.IsValid() )
++        return 0;
++
++    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO> symbols = MatchingSymbols();
++
++    if( symbols.size() > 0 )
++        matchesProcessed += ProcessSymbols( aCommit, symbols );
++    else
++        m_reporter.Report( _( "*** No symbols matching criteria found ***" ), RPT_SEVERITY_ERROR );
++
++    m_schematic.CurrentSheet().UpdateAllScreenReferences();
++
++    return matchesProcessed;
++}
++
++
++int CHANGE_SYMBOLS::ProcessSymbols( SCH_COMMIT* aCommit, const std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>& aSymbols )
++{
++    wxCHECK( !aSymbols.empty(), 0 );
++
++    int      matchesProcessed = 0;
++    wxString msg;
++
++    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>           symbols = aSymbols;
++    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>::iterator it = symbols.begin();
++
++    // Remove all symbols that don't have a valid library symbol link or enough units to
++    // satisfy the library symbol update.
++    while( it != symbols.end() )
++    {
++        SCH_SYMBOL* symbol = it->first;
++
++        wxCHECK2( symbol, ++it; continue );
++
++        if( !it->second.m_LibId.IsValid() )
++        {
++            msg = GetSymbolReferences( *symbol, it->second.m_LibId );
++            msg << wxT( ": " ) << _( "*** symbol lib id not valid ***" );
++            m_reporter.Report( msg, RPT_SEVERITY_ERROR );
++            it = symbols.erase( it );
++            continue;
++        }
++
++        LIB_SYMBOL* libSymbol = m_getLibSymbol( it->second.m_LibId );
++
++        if( !libSymbol )
++        {
++            msg = GetSymbolReferences( *symbol, it->second.m_LibId );
++            msg << wxT( ": " ) << _( "*** symbol not found ***" );
++            m_reporter.Report( msg, RPT_SEVERITY_ERROR );
++            it = symbols.erase( it );
++            continue;
++        }
++
++        std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
++
++        if( flattenedSymbol->GetUnitCount() < symbol->GetUnit() )
++        {
++            msg = GetSymbolReferences( *symbol, it->second.m_LibId );
++            msg << wxT( ": " ) << _( "*** new symbol has too few units ***" );
++            m_reporter.Report( msg, RPT_SEVERITY_ERROR );
++            it = symbols.erase( it );
++        }
++        else
++        {
++            ++it;
++        }
++    }
++
++    // Snapshot before symbols leave their screens so a prefix change cannot reuse a taken ref
++    std::set<wxString>           usedRefs;
++    std::map<wxString, wxString> renamedRefs;
++
++    for( const SCH_SHEET_PATH& path : m_schematic.Hierarchy() )
++    {
++        SCH_SCREEN* screen = path.LastScreen();
++
++        wxCHECK2( screen, continue );
++
++        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
++            usedRefs.insert( static_cast<SCH_SYMBOL*>( item )->GetBaseRef( &path ) );
++    }
++
++    // Removing the symbol needs to be done before the LIB_SYMBOL is changed to prevent stale
++    // library symbols in the schematic file.
++    for( const auto& [ symbol, symbol_change_info ] : symbols )
++    {
++        wxCHECK( symbol && !symbol_change_info.m_Instances.empty(), 0 );
++
++        SCH_SCREEN* screen = symbol_change_info.m_Instances[0].LastScreen();
++
++        wxCHECK( screen, 0 );
++
++        screen->Remove( symbol );
++        SCH_SYMBOL* symbol_copy = static_cast<SCH_SYMBOL*>( symbol->Clone() );
++        aCommit->Modified( symbol, symbol_copy, screen );
++    }
++
++    for( const auto& [ symbol, symbol_change_info ] : symbols )
++    {
++        // Remember initial link before changing for diags purpose
++        wxString initialLibLinkName = UnescapeString( symbol->GetLibId().Format() );
++
++        LIB_SYMBOL* libSymbol = m_getLibSymbol( symbol_change_info.m_LibId );
++
++        wxCHECK2( libSymbol, continue );
++
++        if( symbol_change_info.m_LibId != symbol->GetLibId() )
++            symbol->SetLibId( symbol_change_info.m_LibId );
++
++        std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
++        SCH_SCREEN*                 screen = symbol_change_info.m_Instances[0].LastScreen();
++
++        const bool keepPinMaps = !m_settings.resetPinMapOverrides;
++
++        PIN_MAP_SET                       savedPinMaps;
++        std::vector<ASSOCIATED_FOOTPRINT> savedAssociations;
++
++        if( keepPinMaps && symbol->GetLibSymbolRef() )
++        {
++            savedPinMaps = symbol->GetLibSymbolRef()->GetPinMaps();
++            savedAssociations = symbol->GetLibSymbolRef()->GetAssociatedFootprints();
++        }
++
++        symbol->SetLibSymbol( flattenedSymbol.release() );
++
++        if( screen )
++            screen->IncludeVariantSymbols( *symbol, true );
++
++        if( keepPinMaps && symbol->GetLibSymbolRef() )
++        {
++            symbol->GetLibSymbolRef()->SetPinMaps( savedPinMaps );
++            symbol->GetLibSymbolRef()->SetAssociatedFootprints( savedAssociations );
++        }
++
++        if( m_settings.resetAttributes )
++        {
++            // Fetch the attributes from the *flattened* library symbol.  They are not supported
++            // in derived symbols.
++            symbol->SetExcludedFromSim( symbol->GetLibSymbolRef()->GetExcludedFromSim() );
++            symbol->SetExcludedFromBOM( symbol->GetLibSymbolRef()->GetExcludedFromBOM() );
++            symbol->SetExcludedFromBoard( symbol->GetLibSymbolRef()->GetExcludedFromBoard() );
++            symbol->SetExcludedFromPosFiles( symbol->GetLibSymbolRef()->GetExcludedFromPosFiles() );
++        }
++
++        if( m_settings.resetPinTextVisibility )
++        {
++            symbol->SetShowPinNames( symbol->GetLibSymbolRef()->GetShowPinNames() );
++            symbol->SetShowPinNumbers( symbol->GetLibSymbolRef()->GetShowPinNumbers() );
++        }
++
++        bool removeExtras = m_settings.removeExtraFields;
++        bool resetVis = m_settings.resetFieldVisibilities;
++        bool resetEffects = m_settings.resetFieldEffects;
++        bool resetPositions = m_settings.resetFieldPositions;
++
++        for( int ii = (int) symbol->GetFields().size() - 1; ii >= 0; ii-- )
++        {
++            SCH_FIELD& field = symbol->GetFields()[ii];
++            SCH_FIELD* libField = nullptr;
++            bool       doUpdate = field.IsPrivate();
++
++            // Mandatory fields always exist in m_updateFields, but these names can be translated,
++            // so use GetUntranslatedName().
++            doUpdate |= alg::contains( m_settings.updateFields, field.GetUntranslatedName() );
++
++            if( !doUpdate )
++                continue;
++
++            if( field.IsMandatory() )
++                libField = symbol->GetLibSymbolRef()->GetField( field.GetId() );
++            else
++                libField = symbol->GetLibSymbolRef()->GetField( field.GetName() );
++
++            if( libField )
++            {
++                field.SetPrivate( libField->IsPrivate() );
++
++                bool resetText = libField->GetText().IsEmpty() ? m_settings.resetEmptyFields
++                                                               : m_settings.resetFieldText;
++
++                if( resetText )
++                {
++                    if( field.GetId() == FIELD_T::REFERENCE )
++                    {
++                        wxString prefix = UTIL::GetRefDesPrefix( libField->GetText() );
++
++                        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
++                        {
++                            wxString oldRef = symbol->GetBaseRef( &instance );
++                            int      number = UTIL::GetRefDesNumber( oldRef );
++                            wxString ref;
++                            auto     renamed = renamedRefs.find( oldRef );
++
++                            if( number < 0 )
++                            {
++                                ref = UTIL::GetRefDesUnannotated( prefix );
++                            }
++                            else if( renamed != renamedRefs.end()
++                                     && UTIL::GetRefDesPrefix( renamed->second ) == prefix )
++                            {
++                                // Keep the units of a multi-unit symbol together
++                                ref = renamed->second;
++                            }
++                            else
++                            {
++                                ref.Printf( wxS( "%s%d" ), prefix, number );
++
++                                if( ref != oldRef )
++                                {
++                                    while( usedRefs.count( ref ) )
++                                        ref.Printf( wxS( "%s%d" ), prefix, ++number );
++
++                                    usedRefs.insert( ref );
++                                    renamedRefs[oldRef] = ref;
++                                }
++                            }
++
++                            symbol->SetRef( &instance, ref );
++                        }
++                    }
++                    else if( field.GetId() == FIELD_T::VALUE )
++                    {
++                        if( !symbol->IsPower() || m_settings.resetCustomPower )
++                            symbol->SetValueFieldText( UnescapeString( libField->GetText() ) );
++                    }
++                    else
++                    {
++                        field.SetText( libField->GetText() );
++                    }
++                }
++
++                if( resetVis )
++                    field.SetVisible( libField->IsVisible() );
++
++                if( resetEffects )
++                {
++                    // Careful: the visible bit and position are also set by SetAttributes()
++                    bool     visible = field.IsVisible();
++                    VECTOR2I pos = field.GetPosition();
++
++                    field.SetAttributes( *libField );
++
++                    field.SetVisible( visible );
++                    field.SetPosition( pos );
++                    field.SetNameShown( libField->IsNameShown() );
++                    field.SetCanAutoplace( libField->CanAutoplace() );
++                }
++
++                if( resetPositions )
++                    field.SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
++            }
++            else if( !field.IsMandatory() && removeExtras )
++            {
++                symbol->RemoveField( field.GetName() );
++            }
++        }
++
++        std::vector<SCH_FIELD*> libFields;
++        symbol->GetLibSymbolRef()->GetFields( libFields );
++
++        for( SCH_FIELD* libField : libFields )
++        {
++            if( libField->IsMandatory() )
++                continue;
++
++            if( !alg::contains( m_settings.updateFields, libField->GetUntranslatedName() ) )
++                continue;
++
++            if( !symbol->GetField( libField->GetName() ) )
++            {
++                SCH_FIELD* schField = symbol->AddField( SCH_FIELD( symbol, FIELD_T::USER, libField->GetName() ) );
++
++                // SetAttributes() also covers text angle, size, italic and bold
++                schField->SetAttributes( *libField );
++                schField->SetVisible( libField->IsVisible() );
++                schField->SetText( libField->GetText() );
++                schField->SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
++                schField->SetPrivate( libField->IsPrivate() );
++            }
++
++            if( resetPositions && m_settings.autoplaceFields )
++            {
++                AUTOPLACE_ALGO fieldsAutoplaced = symbol->GetFieldsAutoplaced();
++
++                if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
++                    symbol->AutoplaceFields( screen, fieldsAutoplaced );
++            }
++        }
++
++        symbol->SetSchSymbolLibraryName( wxEmptyString );
++        screen->Append( symbol );
++
++        if( resetPositions )
++        {
++            AUTOPLACE_ALGO fieldsAutoplaced = symbol->GetFieldsAutoplaced();
++
++            if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
++                symbol->AutoplaceFields( screen, fieldsAutoplaced );
++        }
++
++        // Clear alternate pins as required.
++        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
++        {
++            for( SCH_PIN* pin : symbol->GetPins( &instance ) )
++            {
++                if( !pin->GetAlt().IsEmpty() )
++                {
++                    // There is a bug that allows the alternate pin name to be set to the default pin
++                    // name which causes library symbol comparison errors.  Clear the alternate pin
++                    // name in this case even if the reset option is not checked.  Also clear the
++                    // alternate pin name if it no longer exists in the alternate pin map.
++                    if( m_settings.resetAlternatePin
++                        || ( pin->GetAlt() == pin->GetBaseName() )
++                        || ( pin->GetAlternates().count( pin->GetAlt() ) == 0 ) )
++                    {
++                        pin->SetAlt( wxEmptyString );
++                    }
++                }
++            }
++        }
++
++        if( m_settings.resetPinMapOverrides )
++        {
++            for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
++                symbol->SetPinMapOverride( PIN_MAP_INSTANCE_OVERRIDE(), &instance );
++        }
++
++        if( m_view )
++            m_view->Update( symbol );
++
++        msg = GetSymbolReferences( *symbol, symbol_change_info.m_LibId, &initialLibLinkName );
++        msg += wxS( ": OK" );
++        m_reporter.Report( msg, RPT_SEVERITY_ACTION );
++        matchesProcessed +=1;
++    }
++
++    return matchesProcessed;
++}
++
++
++wxString CHANGE_SYMBOLS::GetSymbolReferences( SCH_SYMBOL& aSymbol, const LIB_ID& aNewId,
++                                              const wxString* aOldLibLinkName ) const
++{
++    wxString      msg;
++    wxString      references;
++    const LIB_ID& oldId = aSymbol.GetLibId();
++    wxString      oldLibLinkName;    // For report
++
++    if( aOldLibLinkName )
++        oldLibLinkName = *aOldLibLinkName;
++    else
++        oldLibLinkName = UnescapeString( oldId.Format() );
++
++    SCH_SHEET_LIST sheets = m_schematic.Hierarchy();
++
++    for( const SCH_SYMBOL_INSTANCE& instance : aSymbol.GetInstances() )
++    {
++        // Only include the symbol instances for the current project.
++        if( !sheets.HasPath( instance.m_Path ) )
++            continue;
++
++        if( references.IsEmpty() )
++            references = instance.m_Reference;
++        else
++            references += wxT( " " ) + instance.m_Reference;
++    }
++
++    if( m_settings.mode == MODE::UPDATE )
++    {
++        if( aSymbol.GetInstances().size() == 1 )
++        {
++            msg.Printf( _( "Update symbol %s from '%s' to '%s'" ),
++                        references,
++                        oldLibLinkName,
++                        UnescapeString( aNewId.Format() ) );
++        }
++        else
++        {
++            msg.Printf( _( "Update symbols %s from '%s' to '%s'" ),
++                        references,
++                        oldLibLinkName,
++                        UnescapeString( aNewId.Format() ) );
++        }
++    }
++    else    // mode is MODE::CHANGE
++    {
++        if( aSymbol.GetInstances().size() == 1 )
++        {
++            msg.Printf( _( "Change symbol %s from '%s' to '%s'" ),
++                        references,
++                        oldLibLinkName,
++                        UnescapeString( aNewId.Format() ) );
++        }
++        else
++        {
++            msg.Printf( _( "Change symbols %s from '%s' to '%s'" ),
++                        references,
++                        oldLibLinkName,
++                        UnescapeString( aNewId.Format() ) );
++        }
++    }
++
++    return msg;
++}
+diff --git a/eeschema/change_symbols.h b/eeschema/change_symbols.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..71bacf830f8ac8574d6f0b2af6a8346c9eb97048
+--- /dev/null
++++ b/eeschema/change_symbols.h
+@@ -0,0 +1,125 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <functional>
++#include <map>
++#include <set>
++#include <vector>
++
++#include <lib_id.h>
++#include <sch_sheet_path.h>
++
++class LIB_SYMBOL;
++class REPORTER;
++class SCHEMATIC;
++class SCH_COMMIT;
++class SCH_SYMBOL;
++
++namespace KIGFX
++{
++class VIEW;
++}
++
++
++struct SYMBOL_CHANGE_INFO
++{
++    std::vector<SCH_SHEET_PATH> m_Instances;
++    LIB_ID                      m_LibId;
++};
++
++
++/**
++ * Change Symbols and Update Symbols from Library without a frame: what DIALOG_CHANGE_SYMBOLS does
++ * when its Change or Update button is pressed, on a schematic, with the dialog's choices given as
++ * settings, library symbols from the caller and its messages to a reporter.  The dialog fills the
++ * settings from its controls and runs it; a host without the dialog does the same.
++ */
++class CHANGE_SYMBOLS
++{
++public:
++    enum class MODE { CHANGE = 0, UPDATE };
++    enum class MATCH { ALL_SYMBOLS = 0, SELECTED_SYMBOLS, REFERENCE, VALUE, LIBRARY_ID };
++
++    struct SETTINGS
++    {
++        MODE        mode = MODE::UPDATE;
++        MATCH       match = MATCH::ALL_SYMBOLS;
++        SCH_SYMBOL* symbol = nullptr;     ///< The dialog's symbol (selected matches take it too)
++        wxString    reference;            ///< Wildcards allowed
++        wxString    value;                ///< Wildcards allowed
++        LIB_ID      matchId;
++        LIB_ID      newId;                ///< CHANGE: the symbol to change to
++
++        /// Names of the fields whose values are updated (mandatory fields by untranslated name)
++        std::set<wxString> updateFields;
++
++        bool removeExtraFields = false;
++        bool resetEmptyFields = false;
++        bool resetFieldText = true;
++        bool resetFieldVisibilities = false;
++        bool resetFieldEffects = false;
++        bool resetFieldPositions = false;
++        bool resetAttributes = false;
++        bool resetPinTextVisibility = false;
++        bool resetAlternatePin = false;
++        bool resetPinMapOverrides = false;
++        bool resetCustomPower = false;
++
++        /// eeschema's "automatically place fields" setting
++        bool autoplaceFields = true;
++    };
++
++    /// A library symbol by id (not flattened), or nullptr: SCH_BASE_FRAME::GetLibSymbol() for the
++    /// dialog.
++    using LIB_SYMBOL_GETTER = std::function<LIB_SYMBOL*( const LIB_ID& )>;
++
++    /**
++     * @param aView the view to update the changed symbols in, or nullptr.
++     */
++    CHANGE_SYMBOLS( SCHEMATIC& aSchematic, LIB_SYMBOL_GETTER aGetLibSymbol, REPORTER& aReporter,
++                    KIGFX::VIEW* aView = nullptr );
++
++    SETTINGS& Settings() { return m_settings; }
++
++    bool IsMatch( SCH_SYMBOL* aSymbol, const SCH_SHEET_PATH* aInstance ) const;
++
++    /// The non-mandatory field names the dialog's field list shows: those of the matching symbols
++    /// and (Update) their library symbols, and (Change) the new library symbol's.
++    std::set<wxString> FieldNames() const;
++
++    /// The matching symbols and their instances, each with the library id it changes to.
++    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO> MatchingSymbols() const;
++
++    /// Change or update the matching symbols, staged in @a aCommit; the number processed.
++    int ProcessMatchingSymbols( SCH_COMMIT* aCommit );
++
++    int ProcessSymbols( SCH_COMMIT* aCommit, const std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>& aSymbols );
++
++    wxString GetSymbolReferences( SCH_SYMBOL& aSymbol, const LIB_ID& aNewId,
++                                  const wxString* aOldLibLinkName = nullptr ) const;
++
++private:
++    SCHEMATIC&        m_schematic;
++    LIB_SYMBOL_GETTER m_getLibSymbol;
++    REPORTER&         m_reporter;
++    KIGFX::VIEW*      m_view;
++    SETTINGS          m_settings;
++};
+diff --git a/eeschema/dialogs/dialog_change_symbols.cpp b/eeschema/dialogs/dialog_change_symbols.cpp
+index 35ee431f29b05fedeb6f701c84a588bb953684e0..bf745164a8293892675380158647075f28ed8ade 100644
+--- a/eeschema/dialogs/dialog_change_symbols.cpp
++++ b/eeschema/dialogs/dialog_change_symbols.cpp
+@@ -38,6 +38,8 @@
+ #include <widgets/wx_html_report_panel.h>
+ #include <widgets/std_bitmap_button.h>
+ #include <sch_commit.h>
++#include <reporter.h>
++#include <sch_draw_panel.h>
+ 
+ 
+ DIALOG_CHANGE_SYMBOLS::DIALOG_CHANGE_SYMBOLS( SCH_EDIT_FRAME* aParent, SCH_SYMBOL* aSymbol, MODE aMode ) :
+@@ -283,77 +285,16 @@ void DIALOG_CHANGE_SYMBOLS::updateFieldsList()
+ 
+     wxCHECK( frame, /* void */ );
+ 
+-    // Load non-mandatory fields from all matching symbols and their library symbols
+-    std::set<wxString> fieldNames;
++    CHANGE_SYMBOLS engine( frame->Schematic(),
++                           [frame]( const LIB_ID& aId )
++                           {
++                               return frame->GetLibSymbol( aId );
++                           },
++                           NULL_REPORTER::GetInstance() );
+ 
+-    for( SCH_SHEET_PATH& instance : frame->Schematic().Hierarchy() )
+-    {
+-        SCH_SCREEN* screen = instance.LastScreen();
+-
+-        wxCHECK2( screen, continue );
+-
+-        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+-        {
+-            SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item );
+-
+-            wxCHECK2( symbol, continue );
+-
+-            if( !isMatch( symbol, &instance ) )
+-                continue;
+-
+-            for( SCH_FIELD& field : symbol->GetFields() )
+-            {
+-                if( !field.IsMandatory() && !field.IsPrivate() )
+-                    fieldNames.insert( field.GetName() );
+-            }
+-
+-            if( m_mode == MODE::UPDATE && symbol->GetLibId().IsValid() )
+-            {
+-                LIB_SYMBOL* libSymbol = frame->GetLibSymbol( symbol->GetLibId() );
+-
+-                if( libSymbol )
+-                {
+-                    std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
+-                    std::vector<SCH_FIELD*>     orderedLibFields;
+-
+-                    flattenedSymbol->GetFields( orderedLibFields );
+-
+-                    for( SCH_FIELD* libField : orderedLibFields )
+-                    {
+-                        if( !libField->IsMandatory() && !libField->IsPrivate() )
+-                            fieldNames.insert( libField->GetName() );
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    // Load non-mandatory fields from the change-to library symbol
+-    if( m_mode == MODE::CHANGE )
+-    {
+-        LIB_ID newId;
+-
+-        newId.Parse( getLibIdValue( m_newId ) );
++    fillSettings( engine.Settings() );
+ 
+-        if( newId.IsValid() )
+-        {
+-            LIB_SYMBOL* libSymbol = frame->GetLibSymbol( newId );
+-
+-            if( libSymbol )
+-            {
+-                std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
+-                std::vector<SCH_FIELD*>     orderedLibFields;
+-
+-                flattenedSymbol->GetFields( orderedLibFields );
+-
+-                for( SCH_FIELD* libField : orderedLibFields )
+-                {
+-                    if( !libField->IsMandatory() && !libField->IsPrivate() )
+-                        fieldNames.insert( libField->GetName() );
+-                }
+-            }
+-        }
+-    }
++    std::set<wxString> fieldNames = engine.FieldNames();
+ 
+     // Update the listbox widget
+     wxArrayInt    checkedItems;
+@@ -456,514 +397,60 @@ void DIALOG_CHANGE_SYMBOLS::onOkButtonClicked( wxCommandEvent& aEvent )
+             m_updateFields.insert( GetDefaultFieldName( fieldId, UNTRANSLATED ) );
+     }
+ 
+-    if( processMatchingSymbols( &commit) )
++    CHANGE_SYMBOLS engine( parent->Schematic(),
++                           [parent]( const LIB_ID& aId )
++                           {
++                               return parent->GetLibSymbol( aId );
++                           },
++                           m_messagePanel->Reporter(), parent->GetCanvas()->GetView() );
++
++    fillSettings( engine.Settings() );
++
++    if( engine.ProcessMatchingSymbols( &commit ) )
+         commit.Push( m_mode == MODE::CHANGE ? _( "Change Symbols" ) : _( "Update Symbols" ) );
+ 
+     m_messagePanel->Flush( false );
+ }
+ 
+ 
+-bool DIALOG_CHANGE_SYMBOLS::isMatch( SCH_SYMBOL* aSymbol, SCH_SHEET_PATH* aInstance )
++void DIALOG_CHANGE_SYMBOLS::fillSettings( CHANGE_SYMBOLS::SETTINGS& aSettings )
+ {
+-    SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( GetParent() );
+-
+-    wxCHECK( frame, false );
++    using MATCH = CHANGE_SYMBOLS::MATCH;
+ 
+-    if( !aSymbol )
+-        return false;
++    aSettings.mode = m_mode;
++    aSettings.symbol = m_symbol;
+ 
+     if( m_matchAll->GetValue() )
+-    {
+-        return true;
+-    }
++        aSettings.match = MATCH::ALL_SYMBOLS;
+     else if( m_matchBySelection->GetValue() )
+-    {
+-        return aSymbol == m_symbol || aSymbol->IsSelected();
+-    }
++        aSettings.match = MATCH::SELECTED_SYMBOLS;
+     else if( m_matchByReference->GetValue() )
+-    {
+-        return WildCompareString( m_specifiedReference->GetValue(),
+-                                  UnescapeString( aSymbol->GetRef( aInstance, false ) ),
+-                                  false );
+-    }
++        aSettings.match = MATCH::REFERENCE;
+     else if( m_matchByValue->GetValue() )
+-    {
+-        return WildCompareString( m_specifiedValue->GetValue(),
+-                                  UnescapeString( aSymbol->GetField( FIELD_T::VALUE )->GetText() ),
+-                                  false );
+-    }
+-    else if( m_matchById )
+-    {
+-        LIB_ID id;
+-
+-        id.Parse( getLibIdValue( m_specifiedId ) );
+-        return aSymbol->GetLibId() == id;
+-    }
+-
+-    return false;
+-}
+-
+-
+-int DIALOG_CHANGE_SYMBOLS::processMatchingSymbols( SCH_COMMIT* aCommit )
+-{
+-    SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( GetParent() );
+-
+-    wxCHECK( frame, false );
+-
+-    LIB_ID      newId;
+-    int         matchesProcessed = 0;
+-    SCH_SYMBOL* symbol = nullptr;
+-
+-    if( m_mode == MODE::CHANGE )
+-    {
+-        newId.Parse( getLibIdValue( m_newId ) );
+-
+-        if( !newId.IsValid() )
+-            return false;
+-    }
+-
+-    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO> symbols;
+-
+-    for( SCH_SHEET_PATH& instance : frame->Schematic().Hierarchy() )
+-    {
+-        SCH_SCREEN* screen = instance.LastScreen();
+-
+-        wxCHECK2( screen, continue );
+-
+-        // Fetch all the symbols that meet the change criteria.
+-        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+-        {
+-            symbol = static_cast<SCH_SYMBOL*>( item );
+-
+-            wxCHECK2( symbol, continue );
+-
+-            if( !isMatch( symbol, &instance ) )
+-                continue;
+-
+-            if( m_mode == MODE::UPDATE )
+-                newId = symbol->GetLibId();
+-
+-            auto it = symbols.find( symbol );
+-
+-            if( it == symbols.end() )
+-            {
+-                SYMBOL_CHANGE_INFO info;
+-
+-                info.m_Instances.emplace_back( instance );
+-                info.m_LibId = newId;
+-                symbols.insert( { symbol, info } );
+-            }
+-            else
+-            {
+-                it->second.m_Instances.emplace_back( instance );
+-            }
+-        }
+-    }
+-
+-    if( symbols.size() > 0 )
+-        matchesProcessed += processSymbols( aCommit, symbols );
+-    else
+-        m_messagePanel->Report( _( "*** No symbols matching criteria found ***" ), RPT_SEVERITY_ERROR );
+-
+-    frame->GetCurrentSheet().UpdateAllScreenReferences();
+-
+-    return matchesProcessed;
+-}
+-
+-
+-int DIALOG_CHANGE_SYMBOLS::processSymbols( SCH_COMMIT* aCommit, const std::map<SCH_SYMBOL*,
+-                                           SYMBOL_CHANGE_INFO>& aSymbols )
+-{
+-    wxCHECK( !aSymbols.empty(), 0 );
+-
+-    int             matchesProcessed = 0;
+-    SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( GetParent() );
+-    wxString        msg;
+-
+-    wxCHECK( frame, 0 );
+-
+-    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>           symbols = aSymbols;
+-    std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>::iterator it = symbols.begin();
+-
+-    // Remove all symbols that don't have a valid library symbol link or enough units to
+-    // satisfy the library symbol update.
+-    while( it != symbols.end() )
+-    {
+-        SCH_SYMBOL* symbol = it->first;
+-
+-        wxCHECK2( symbol, ++it; continue );
+-
+-        if( !it->second.m_LibId.IsValid() )
+-        {
+-            msg = getSymbolReferences( *symbol, it->second.m_LibId );
+-            msg << wxT( ": " ) << _( "*** symbol lib id not valid ***" );
+-            m_messagePanel->Report( msg, RPT_SEVERITY_ERROR );
+-            it = symbols.erase( it );
+-            continue;
+-        }
+-
+-        LIB_SYMBOL* libSymbol = frame->GetLibSymbol( it->second.m_LibId );
+-
+-        if( !libSymbol )
+-        {
+-            msg = getSymbolReferences( *symbol, it->second.m_LibId );
+-            msg << wxT( ": " ) << _( "*** symbol not found ***" );
+-            m_messagePanel->Report( msg, RPT_SEVERITY_ERROR );
+-            it = symbols.erase( it );
+-            continue;
+-        }
+-
+-        std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
+-
+-        if( flattenedSymbol->GetUnitCount() < symbol->GetUnit() )
+-        {
+-            msg = getSymbolReferences( *symbol, it->second.m_LibId );
+-            msg << wxT( ": " ) << _( "*** new symbol has too few units ***" );
+-            m_messagePanel->Report( msg, RPT_SEVERITY_ERROR );
+-            it = symbols.erase( it );
+-        }
+-        else
+-        {
+-            ++it;
+-        }
+-    }
+-
+-    // Snapshot before symbols leave their screens so a prefix change cannot reuse a taken ref
+-    std::set<wxString>           usedRefs;
+-    std::map<wxString, wxString> renamedRefs;
+-
+-    for( const SCH_SHEET_PATH& path : frame->Schematic().Hierarchy() )
+-    {
+-        SCH_SCREEN* screen = path.LastScreen();
+-
+-        wxCHECK2( screen, continue );
+-
+-        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+-            usedRefs.insert( static_cast<SCH_SYMBOL*>( item )->GetBaseRef( &path ) );
+-    }
+-
+-    // Removing the symbol needs to be done before the LIB_SYMBOL is changed to prevent stale
+-    // library symbols in the schematic file.
+-    for( const auto& [ symbol, symbol_change_info ] : symbols )
+-    {
+-        wxCHECK( symbol && !symbol_change_info.m_Instances.empty(), 0 );
+-
+-        SCH_SCREEN* screen = symbol_change_info.m_Instances[0].LastScreen();
+-
+-        wxCHECK( screen, 0 );
+-
+-        screen->Remove( symbol );
+-        SCH_SYMBOL* symbol_copy = static_cast<SCH_SYMBOL*>( symbol->Clone() );
+-        aCommit->Modified( symbol, symbol_copy, screen );
+-    }
+-
+-    for( const auto& [ symbol, symbol_change_info ] : symbols )
+-    {
+-        // Remember initial link before changing for diags purpose
+-        wxString initialLibLinkName = UnescapeString( symbol->GetLibId().Format() );
+-
+-        LIB_SYMBOL* libSymbol = frame->GetLibSymbol( symbol_change_info.m_LibId );
+-
+-        wxCHECK2( libSymbol, continue );
+-
+-        if( symbol_change_info.m_LibId != symbol->GetLibId() )
+-            symbol->SetLibId( symbol_change_info.m_LibId );
+-
+-        std::unique_ptr<LIB_SYMBOL> flattenedSymbol = libSymbol->Flatten();
+-        SCH_SCREEN*                 screen = symbol_change_info.m_Instances[0].LastScreen();
+-
+-        const bool keepPinMaps = !m_resetPinMapOverrides->IsChecked();
+-
+-        PIN_MAP_SET                       savedPinMaps;
+-        std::vector<ASSOCIATED_FOOTPRINT> savedAssociations;
+-
+-        if( keepPinMaps && symbol->GetLibSymbolRef() )
+-        {
+-            savedPinMaps = symbol->GetLibSymbolRef()->GetPinMaps();
+-            savedAssociations = symbol->GetLibSymbolRef()->GetAssociatedFootprints();
+-        }
+-
+-        symbol->SetLibSymbol( flattenedSymbol.release() );
+-
+-        if( screen )
+-            screen->IncludeVariantSymbols( *symbol, true );
+-
+-        if( keepPinMaps && symbol->GetLibSymbolRef() )
+-        {
+-            symbol->GetLibSymbolRef()->SetPinMaps( savedPinMaps );
+-            symbol->GetLibSymbolRef()->SetAssociatedFootprints( savedAssociations );
+-        }
+-
+-        if( m_resetAttributes->GetValue() )
+-        {
+-            // Fetch the attributes from the *flattened* library symbol.  They are not supported
+-            // in derived symbols.
+-            symbol->SetExcludedFromSim( symbol->GetLibSymbolRef()->GetExcludedFromSim() );
+-            symbol->SetExcludedFromBOM( symbol->GetLibSymbolRef()->GetExcludedFromBOM() );
+-            symbol->SetExcludedFromBoard( symbol->GetLibSymbolRef()->GetExcludedFromBoard() );
+-            symbol->SetExcludedFromPosFiles( symbol->GetLibSymbolRef()->GetExcludedFromPosFiles() );
+-        }
+-
+-        if( m_resetPinTextVisibility->GetValue() )
+-        {
+-            symbol->SetShowPinNames( symbol->GetLibSymbolRef()->GetShowPinNames() );
+-            symbol->SetShowPinNumbers( symbol->GetLibSymbolRef()->GetShowPinNumbers() );
+-        }
+-
+-        bool removeExtras = m_removeExtraBox->GetValue();
+-        bool resetVis = m_resetFieldVisibilities->GetValue();
+-        bool resetEffects = m_resetFieldEffects->GetValue();
+-        bool resetPositions = m_resetFieldPositions->GetValue();
+-
+-        for( int ii = (int) symbol->GetFields().size() - 1; ii >= 0; ii-- )
+-        {
+-            SCH_FIELD& field = symbol->GetFields()[ii];
+-            SCH_FIELD* libField = nullptr;
+-            bool       doUpdate = field.IsPrivate();
+-
+-            // Mandatory fields always exist in m_updateFields, but these names can be translated,
+-            // so use GetUntranslatedName().
+-            doUpdate |= alg::contains( m_updateFields, field.GetUntranslatedName() );
+-
+-            if( !doUpdate )
+-                continue;
+-
+-            if( field.IsMandatory() )
+-                libField = symbol->GetLibSymbolRef()->GetField( field.GetId() );
+-            else
+-                libField = symbol->GetLibSymbolRef()->GetField( field.GetName() );
+-
+-            if( libField )
+-            {
+-                field.SetPrivate( libField->IsPrivate() );
+-
+-                bool resetText = libField->GetText().IsEmpty() ? m_resetEmptyFields->GetValue()
+-                                                               : m_resetFieldText->GetValue();
+-
+-                if( resetText )
+-                {
+-                    if( field.GetId() == FIELD_T::REFERENCE )
+-                    {
+-                        wxString prefix = UTIL::GetRefDesPrefix( libField->GetText() );
+-
+-                        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
+-                        {
+-                            wxString oldRef = symbol->GetBaseRef( &instance );
+-                            int      number = UTIL::GetRefDesNumber( oldRef );
+-                            wxString ref;
+-                            auto     renamed = renamedRefs.find( oldRef );
+-
+-                            if( number < 0 )
+-                            {
+-                                ref = UTIL::GetRefDesUnannotated( prefix );
+-                            }
+-                            else if( renamed != renamedRefs.end()
+-                                     && UTIL::GetRefDesPrefix( renamed->second ) == prefix )
+-                            {
+-                                // Keep the units of a multi-unit symbol together
+-                                ref = renamed->second;
+-                            }
+-                            else
+-                            {
+-                                ref.Printf( wxS( "%s%d" ), prefix, number );
+-
+-                                if( ref != oldRef )
+-                                {
+-                                    while( usedRefs.count( ref ) )
+-                                        ref.Printf( wxS( "%s%d" ), prefix, ++number );
+-
+-                                    usedRefs.insert( ref );
+-                                    renamedRefs[oldRef] = ref;
+-                                }
+-                            }
+-
+-                            symbol->SetRef( &instance, ref );
+-                        }
+-                    }
+-                    else if( field.GetId() == FIELD_T::VALUE )
+-                    {
+-                        if( !symbol->IsPower() || m_resetCustomPower->IsChecked() )
+-                            symbol->SetValueFieldText( UnescapeString( libField->GetText() ) );
+-                    }
+-                    else
+-                    {
+-                        field.SetText( libField->GetText() );
+-                    }
+-                }
+-
+-                if( resetVis )
+-                    field.SetVisible( libField->IsVisible() );
+-
+-                if( resetEffects )
+-                {
+-                    // Careful: the visible bit and position are also set by SetAttributes()
+-                    bool     visible = field.IsVisible();
+-                    VECTOR2I pos = field.GetPosition();
+-
+-                    field.SetAttributes( *libField );
+-
+-                    field.SetVisible( visible );
+-                    field.SetPosition( pos );
+-                    field.SetNameShown( libField->IsNameShown() );
+-                    field.SetCanAutoplace( libField->CanAutoplace() );
+-                }
+-
+-                if( resetPositions )
+-                    field.SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
+-            }
+-            else if( !field.IsMandatory() && removeExtras )
+-            {
+-                symbol->RemoveField( field.GetName() );
+-            }
+-        }
+-
+-        std::vector<SCH_FIELD*> libFields;
+-        symbol->GetLibSymbolRef()->GetFields( libFields );
+-
+-        for( SCH_FIELD* libField : libFields )
+-        {
+-            if( libField->IsMandatory() )
+-                continue;
+-
+-            if( !alg::contains( m_updateFields, libField->GetUntranslatedName() ) )
+-                continue;
+-
+-            if( !symbol->GetField( libField->GetName() ) )
+-            {
+-                SCH_FIELD* schField = symbol->AddField( SCH_FIELD( symbol, FIELD_T::USER, libField->GetName() ) );
+-
+-                // SetAttributes() also covers text angle, size, italic and bold
+-                schField->SetAttributes( *libField );
+-                schField->SetVisible( libField->IsVisible() );
+-                schField->SetText( libField->GetText() );
+-                schField->SetTextPos( symbol->GetPosition() + libField->GetTextPos() );
+-                schField->SetPrivate( libField->IsPrivate() );
+-            }
+-
+-            if( resetPositions && frame->eeconfig()->m_AutoplaceFields.enable )
+-            {
+-                AUTOPLACE_ALGO fieldsAutoplaced = symbol->GetFieldsAutoplaced();
+-
+-                if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
+-                    symbol->AutoplaceFields( screen, fieldsAutoplaced );
+-            }
+-        }
+-
+-        symbol->SetSchSymbolLibraryName( wxEmptyString );
+-        screen->Append( symbol );
+-
+-        if( resetPositions )
+-        {
+-            AUTOPLACE_ALGO fieldsAutoplaced = symbol->GetFieldsAutoplaced();
+-
+-            if( fieldsAutoplaced == AUTOPLACE_AUTO || fieldsAutoplaced == AUTOPLACE_MANUAL )
+-                symbol->AutoplaceFields( screen, fieldsAutoplaced );
+-        }
+-
+-        // Clear alternate pins as required.
+-        for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
+-        {
+-            for( SCH_PIN* pin : symbol->GetPins( &instance ) )
+-            {
+-                if( !pin->GetAlt().IsEmpty() )
+-                {
+-                    // There is a bug that allows the alternate pin name to be set to the default pin
+-                    // name which causes library symbol comparison errors.  Clear the alternate pin
+-                    // name in this case even if the reset option is not checked.  Also clear the
+-                    // alternate pin name if it no longer exists in the alternate pin map.
+-                    if( m_resetAlternatePin->IsChecked()
+-                        || ( pin->GetAlt() == pin->GetBaseName() )
+-                        || ( pin->GetAlternates().count( pin->GetAlt() ) == 0 ) )
+-                    {
+-                        pin->SetAlt( wxEmptyString );
+-                    }
+-                }
+-            }
+-        }
+-
+-        if( m_resetPinMapOverrides->IsChecked() )
+-        {
+-            for( const SCH_SHEET_PATH& instance : symbol_change_info.m_Instances )
+-                symbol->SetPinMapOverride( PIN_MAP_INSTANCE_OVERRIDE(), &instance );
+-        }
+-
+-        frame->GetCanvas()->GetView()->Update( symbol );
+-
+-        msg = getSymbolReferences( *symbol, symbol_change_info.m_LibId, &initialLibLinkName );
+-        msg += wxS( ": OK" );
+-        m_messagePanel->Report( msg, RPT_SEVERITY_ACTION );
+-        matchesProcessed +=1;
+-    }
+-
+-    return matchesProcessed;
+-}
+-
+-
+-wxString DIALOG_CHANGE_SYMBOLS::getSymbolReferences( SCH_SYMBOL& aSymbol, const LIB_ID& aNewId,
+-                                                     const wxString* aOldLibLinkName )
+-{
+-    wxString      msg;
+-    wxString      references;
+-    const LIB_ID& oldId = aSymbol.GetLibId();
+-    wxString      oldLibLinkName;    // For report
+-
+-    if( aOldLibLinkName )
+-        oldLibLinkName = *aOldLibLinkName;
++        aSettings.match = MATCH::VALUE;
+     else
+-        oldLibLinkName = UnescapeString( oldId.Format() );
+-
+-    SCH_EDIT_FRAME* parent = dynamic_cast< SCH_EDIT_FRAME* >( GetParent() );
+-
+-    wxCHECK( parent, msg );
+-
+-    SCH_SHEET_LIST sheets = parent->Schematic().Hierarchy();
+-
+-    for( const SCH_SYMBOL_INSTANCE& instance : aSymbol.GetInstances() )
+-    {
+-        // Only include the symbol instances for the current project.
+-        if( !sheets.HasPath( instance.m_Path ) )
+-            continue;
++        aSettings.match = MATCH::LIBRARY_ID;
+ 
+-        if( references.IsEmpty() )
+-            references = instance.m_Reference;
+-        else
+-            references += wxT( " " ) + instance.m_Reference;
+-    }
++    aSettings.reference = m_specifiedReference->GetValue();
++    aSettings.value = m_specifiedValue->GetValue();
++    aSettings.matchId.Parse( getLibIdValue( m_specifiedId ) );
+ 
+-    if( m_mode == MODE::UPDATE )
+-    {
+-        if( aSymbol.GetInstances().size() == 1 )
+-        {
+-            msg.Printf( _( "Update symbol %s from '%s' to '%s'" ),
+-                        references,
+-                        oldLibLinkName,
+-                        UnescapeString( aNewId.Format() ) );
+-        }
+-        else
+-        {
+-            msg.Printf( _( "Update symbols %s from '%s' to '%s'" ),
+-                        references,
+-                        oldLibLinkName,
+-                        UnescapeString( aNewId.Format() ) );
+-        }
+-    }
+-    else    // mode is MODE::CHANGE
+-    {
+-        if( aSymbol.GetInstances().size() == 1 )
+-        {
+-            msg.Printf( _( "Change symbol %s from '%s' to '%s'" ),
+-                        references,
+-                        oldLibLinkName,
+-                        UnescapeString( aNewId.Format() ) );
+-        }
+-        else
+-        {
+-            msg.Printf( _( "Change symbols %s from '%s' to '%s'" ),
+-                        references,
+-                        oldLibLinkName,
+-                        UnescapeString( aNewId.Format() ) );
+-        }
+-    }
+-
+-    return msg;
++    if( m_mode == MODE::CHANGE )
++        aSettings.newId.Parse( getLibIdValue( m_newId ) );
++
++    aSettings.updateFields = m_updateFields;
++    aSettings.removeExtraFields = m_removeExtraBox->GetValue();
++    aSettings.resetEmptyFields = m_resetEmptyFields->GetValue();
++    aSettings.resetFieldText = m_resetFieldText->GetValue();
++    aSettings.resetFieldVisibilities = m_resetFieldVisibilities->GetValue();
++    aSettings.resetFieldEffects = m_resetFieldEffects->GetValue();
++    aSettings.resetFieldPositions = m_resetFieldPositions->GetValue();
++    aSettings.resetAttributes = m_resetAttributes->GetValue();
++    aSettings.resetPinTextVisibility = m_resetPinTextVisibility->GetValue();
++    aSettings.resetAlternatePin = m_resetAlternatePin->IsChecked();
++    aSettings.resetPinMapOverrides = m_resetPinMapOverrides->IsChecked();
++    aSettings.resetCustomPower = m_resetCustomPower->IsChecked();
++
++    if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( GetParent() ) )
++        aSettings.autoplaceFields = frame->eeconfig()->m_AutoplaceFields.enable;
+ }
+diff --git a/eeschema/dialogs/dialog_change_symbols.h b/eeschema/dialogs/dialog_change_symbols.h
+index 14079f82ed81e2c74d180b2ba8f5f354241abae9..4c345168eb8401739b6e6ece79e37fdbd1aa29d8 100644
+--- a/eeschema/dialogs/dialog_change_symbols.h
++++ b/eeschema/dialogs/dialog_change_symbols.h
+@@ -24,6 +24,7 @@
+ 
+ #include <dialog_change_symbols_base.h>
+ 
++#include <change_symbols.h>
+ #include <lib_id.h>
+ #include <sch_sheet_path.h>
+ #include <template_fieldnames.h>
+@@ -35,20 +36,13 @@ class SCH_SCREEN;
+ class SCH_COMMIT;
+ 
+ 
+-struct SYMBOL_CHANGE_INFO
+-{
+-    std::vector<SCH_SHEET_PATH> m_Instances;
+-    LIB_ID                      m_LibId;
+-};
+-
+-
+ /**
+  * Dialog to update or change schematic library symbols.
+  */
+ class DIALOG_CHANGE_SYMBOLS : public DIALOG_CHANGE_SYMBOLS_BASE
+ {
+ public:
+-    enum class MODE { CHANGE = 0, UPDATE };
++    using MODE = CHANGE_SYMBOLS::MODE;
+ 
+     DIALOG_CHANGE_SYMBOLS( SCH_EDIT_FRAME* aParent, SCH_SYMBOL* aSymbol, MODE aMode = MODE::UPDATE );
+     ~DIALOG_CHANGE_SYMBOLS() override;
+@@ -94,11 +88,8 @@ protected:
+ 
+     void updateFieldsList();
+ 
+-    bool isMatch( SCH_SYMBOL* aSymbol, SCH_SHEET_PATH* aInstance );
+-    int processMatchingSymbols( SCH_COMMIT* aCommit );
+-    int processSymbols( SCH_COMMIT* aCommit, const std::map<SCH_SYMBOL*, SYMBOL_CHANGE_INFO>& aSymbols );
+-    wxString getSymbolReferences( SCH_SYMBOL& aSymbol, const LIB_ID& aNewId,
+-                                  const wxString* aOldLibLinkName = nullptr );
++    /// The dialog's choices as CHANGE_SYMBOLS' settings (its Change or Update button runs them)
++    void fillSettings( CHANGE_SYMBOLS::SETTINGS& aSettings );
+ 
+ private:
+     SCH_SYMBOL* m_symbol;
