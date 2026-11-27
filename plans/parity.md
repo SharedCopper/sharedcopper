@@ -1545,6 +1545,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       suite passed (the selection test on its fourth run): `6e365c6`, `72b6cfd`, `05bae94`, `e7f40e6`, merges
       `76dfe68`, `294431b`, `e73bcba`, `bfdcd95` (after master's B1c and B3b: fields-table, project and sch-collab
       tests green again); CI "Build image" run 45997221552 succeeded
+- [x] M10 increment d1 (Schematic Setup's General and Electrical Rules pages as project-settings ops; no KiCad
+      patch): merged into master after every suite passed (40/40 at once): `58bf875`, `4df29b1`, `70c5ada`, results
+      `f78a31d`, merge `c3a9db9` (after master's B3c: the Setup smoke and test and the project test green again); CI
+      "Build image" run 46053746005 succeeded
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
