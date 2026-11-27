@@ -301,3 +301,25 @@ runs (exit 0).
 The first browser run found the project's own library missing (every symbol "*** symbol not found ***"):
 KiCad expands `${KIPRJMOD}` from the process environment, which in a page names the board's directory; the
 core now gives the schematic's own project directory (ISSUES.md has the footprint side).
+
+### Size
+
+`kicad-web-core.wasm` 49.07 MiB raw (51,459,023 bytes) on the increment merged with master (48.87 MiB after c);
+the image serves it as 10,367,514 bytes brotli (10,339,423 after c).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 38 suites, with `sch-symbols-smoke` and `sch-symbols`) on the increment merged
+with master (`ad71581`, hosting phase 1 included), 2026-11-27 5:53–7:42 AM PST (13:53–15:42Z): 37 of 38 green
+at once, the image and its deploy test included. sch-collab failed (`strict mode violation: locator('#sch-props
+[role=switch]').filter({ hasText: 'Do not Populate' }) resolved to 2 elements`): with one symbol selected the
+Properties panel showed the Attributes switches beside the symbol's own properties; they now show for several
+items only, and sch-collab (61/61), sch-symbols (9/9) and its smoke passed on the fix, 7:43–7:47 AM PST
+(15:43–15:47Z). The board selection test's flake (ISSUES.md) did not show this time.
+
+Gemini 4 Neon review of the README sentence, the usage paragraph and the new UI text: took KiCad's own names
+("Change Symbols" for the panel's mode, the Reused Sheets choices word for word, the attribute names in full),
+the plural and Change-mode status lines, the variant panel's prompts and messages ("Edit Description…", "No
+design variants yet.", "Enter a variant name.", the delete warning naming field values and attribute
+overrides, "was removed or renamed"), and its fix of where Swap Unit Labels applies; kept the usage text as
+one block, as the rest of that list is written.

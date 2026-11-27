@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g → d → e → f not started (see "Where to resume" below)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d → e → f not started (see "Where to resume" below)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -844,8 +844,14 @@ Steps (increment g):
    Left out of g: "Edit Symbol Fields" beyond the Properties panel (the symbol dialog's field grid: order,
    show name, font) and Set / Clear Variant Symbol (a variant's own library symbol: needs the chooser's
    compatibility check, `ValidateVariantSymbolCompatibility()`); neither was in the task's list for g.
-4. [ ] Every suite (`m10-all.sh`, now 38) on the merge with master (`ad71581`), docs, Gemini 4 Neon review,
-       merge  <- current
+4. [x] Every suite (`m10-all.sh`, now 38) on the merge with master (`ad71581`, 2026-11-27 5:53–7:42 AM PST
+       (13:53–15:42Z)): 37 of 38 green at once, image and deploy test included; sch-collab found two "Do not
+       Populate" switches for one selected symbol (the Selection group's beside the property's): the Attributes
+       switches now show for several items only, then sch-collab 61/61, sch-symbols 9/9 and its smoke green.
+       Gemini 4 Neon review (the `tsl:public-facing-review` skill): took KiCad's names ("Change Symbols", the
+       Reused Sheets choices word for word, the attribute names), the variant panel's prompts and messages,
+       its Swap Unit Labels correction; kept the usage text as one block. Sentinel disk: 26G free before the
+       run, 23G after (nothing removed). Docs, merged.
 
 Where to resume (next: increment d, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after g):
