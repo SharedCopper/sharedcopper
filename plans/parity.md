@@ -851,7 +851,7 @@ Steps (increment g):
        Gemini 4 Neon review (the `tsl:public-facing-review` skill): took KiCad's names ("Change Symbols", the
        Reused Sheets choices word for word, the attribute names), the variant panel's prompts and messages,
        its Swap Unit Labels correction; kept the usage text as one block. Sentinel disk: 26G free before the
-       run, 23G after (nothing removed). Docs, merged.
+       run, 23G after (nothing removed). Docs, merged (`b1474b9`); CI "Build image" run 46028122646: success.
 
 Where to resume (next: increment d, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after g):
