@@ -1298,6 +1298,10 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       suite passed (sch-collab's T3 on its rerun; after merging master's B1, the touched suites and the
       history test green again): `a2b4d9d`, `ec3bbf5`, `c8db3d2`, merge `186f5b7`; CI "Build image" run
       45723984143 succeeded
+- [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
+      the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
+      as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
+      Not deployed (the user deploys); the ESP-XB2 thread imports into the live project after that
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
