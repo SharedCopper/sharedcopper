@@ -122,6 +122,8 @@ migration.
          its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
 2. [ ] Accounts + orgs (better-auth, Drizzle; SQLite locally), peers carry user ids, server-side view
        state replaces `BrowserViewStateStore`, project permissions.
+       Namespaced URLs (`/<org-or-user>/<project>`, `.git` for the remote; `/git/<id>` and `/p/<id>` kept as
+       permanent aliases; route prefixes reserved as slugs): https://github.com/cinderblock/SharedCopper/issues/2
 3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.
 4. [ ] Parts DB schema + LCSC/JLCPCB adapter + `.kicad_httplib` + chooser integration. Needs Q4.
 5. [ ] Quote: BOM/CPL/fab jobs (M10/M11) → JLCPCB quote → hand-off to the user's JLC account.
