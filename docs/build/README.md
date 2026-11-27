@@ -137,6 +137,25 @@ bash scripts/fields-table-test.sh cairo webgpu   # two browsers: the panel, cell
                                        # the Export tab and the server's export, phone width, KiCad 10.0.8 round trip
 ```
 
+eeschema's symbol edits (M10 g; KiCad patches 0070–0071; `core-harness/src/sch_symbol_edits.h`): Change
+Symbols / Update Symbols from Library are the dialog's logic, which 0070 moves into `CHANGE_SYMBOLS`, with
+library symbols from the project's `sym-lib-table` and then the official libraries the page fetched; Swap,
+Swap Pins, Swap Pin Labels, Swap Unit Labels and the Attributes toggles (DNP, exclude from BOM / board /
+simulation / position files) are `SCH_EDIT_TOOL`'s own, run without a frame on the caller's commit (0071);
+a pin's alternate function is `SetAltPinFunction()`'s edit; design variants are `SCHEMATIC`'s calls, the
+variant list a project item (`variants`) and the variant shown each browser's own; Annotate's Reused Sheets
+choice is the `annotation` project item:
+
+```bash
+bash scripts/sch-symbols/smoke.sh      # the project-sync smoke with scripts/sch-symbols/steps.json (variants,
+                                       # attributes in a variant, swaps, Update / Change Symbols, pin functions,
+                                       # Reused Sheets), native == wasm; then the pristine kicad-cli's `sch export
+                                       # bom` (--variant) on the final files -> build/sch-symbols/
+bash scripts/sch-symbols-test.sh cairo webgpu   # two browsers: the variants panel, the selection's actions,
+                                       # Swap and Alt+S, Change / Update Symbols, a pin function, Reused Sheets,
+                                       # phone width, KiCad 10.0.8 round trip
+```
+
 Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
 board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
 overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
@@ -387,6 +406,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (the board's side and the schematic's); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`); `project_libs.h`: the netlist and library lookup they share with Assign Footprints |
 | `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
 | `core-harness/src/sch_fields_table.cpp` | The Symbol Fields Table (the dialog's model, its actions, Apply), BOM export (the Export tab's, kicad-cli's jobs), the project's BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
+| `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, a pin's alternate function, design variants, the `variants` and `annotation` project items |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |

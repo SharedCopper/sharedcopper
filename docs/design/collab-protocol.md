@@ -269,7 +269,17 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   it as its state, modified as a whole. The second is the project's own BOM presets (`bom-presets`, type
   `BOM_PRESETS`: base64 of `{"bom_presets", "bom_fmt_presets"}` as `SCHEMATIC_SETTINGS` stores them):
   saving or deleting a preset in the Symbol Fields Table is one `modify`. The view a page shows (its last
-  preset and changes) is that browser's, not an op.
+  preset and changes) is that browser's, not an op. M10 g adds two: the design variants (`variants`, type
+  `VARIANTS`: base64 of `SCHEMATIC_SETTINGS`' `variants` array, `[{"name", "description"?}]`, every variant
+  of the schematic) and the annotation's reused-sheet numbering (`annotation`, type `ANNOTATION`:
+  `{"reused_sheet_suffixes"}`, a setting every copy draws references with). Adding, removing, renaming,
+  copying or describing a variant is one group: the `variants` modify plus the symbols KiCad's
+  `SCHEMATIC` calls changed (a symbol's per-variant values are in its own state). Annotate with a changed
+  Reused Sheets choice puts the `annotation` modify in the annotation's group.
+- **Design variants**: which variant a page shows and edits is that browser's own (eeschema keeps it per
+  window), never an op; edits made while a variant is shown carry that variant's values in the symbols'
+  states like any other edit. A copy whose shown variant is removed or renamed by someone else falls back
+  to the default.
 - **Symbol Fields Table** (M10 c, `core-harness/src/sch_fields_table.h`): edits stay in the page core's
   table (KiCad's model) until Apply, which is one group (`ApplyData()` into one capturing commit). While a
   table is open it follows every applied group (the model listens to the schematic, as KiCad's dialog

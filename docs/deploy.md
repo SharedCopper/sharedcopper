@@ -118,6 +118,23 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   capacitor's Decouples field as a single edit, and Update PCB from Schematic copies it to the
   board. If the field names no pin (for example, U1), the link ends at the pin matched on the board,
   or, before the footprint is on the board, at the symbol's nearest pin on the capacitor's supply net.
+  Update Symbols from Library (the same row) works like KiCad's dialog: choose which symbols (all, the
+  selected ones, or those matching a reference, value, or library identifier, with * and ? wildcards),
+  which fields to update, and KiCad's update options. Update applies the change as a single edit for
+  everyone and lists KiCad's report. Switch the panel to Change to Another Symbol to replace symbols
+  with a different library symbol: type library:symbol or use Choose…. The project's own libraries are
+  searched first, then KiCad's official libraries. When symbols are selected, the Properties panel also
+  offers Change Symbol… and Update Symbol…, Swap (or Alt+S) to swap the selected items' positions, and
+  the Attributes switches (Exclude from Simulation, Bill of Materials, Board, or Position Files; Do not
+  Populate); each applies as a single edit. For two or more units of one symbol it offers Swap Unit
+  Labels, and for selected pins Swap Pin Labels and Swap Pins (once you turn on KiCad's "Allow
+  unconstrained pin swaps", a setting saved only in your browser). A selected pin that has alternate functions lists them under Pin Function.
+  Design Variants (the same row) lists the project's variants: add, rename, copy, describe, or delete
+  one as a single edit for everyone. Showing picks the variant you view and edit; this choice is yours
+  alone and is remembered. DNP and exclude flags and field values set while a variant is shown apply
+  to that variant. The BOM export accepts a `variant` option, as `kicad-cli sch export bom --variant`
+  does. Annotate's Reused Sheets choice is a project setting: annotating with it changes it for
+  everyone.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

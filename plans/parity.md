@@ -786,6 +786,61 @@ Steps (increment c):
        and `.cache` (zoom-stutter fix) and `~/build/KiCadWeb-2b22dacf/build` and `.cache` (Change/Update
        Footprints): 28G free after. Merged.
 
+Increments g → d → e → f continue in worktree `.claude/worktrees/agent-a4d46b42f76103ae6` (branch
+`worktree-agent-a4d46b42f76103ae6`, off `c7b0268`), KiCad clone in its `upstream/kicad` (cloned from the main
+checkout's, `web` rebuilt from `patches/kicad/` with `git am`), the same sentinel checkout and `m10-run.sh`.
+Sentinel disk at the start: 1.8T, 32G free (99%), after the main thread removed (2026-11-27, merged M6 and M8)
+`~/build/KiCadWeb-1680d4fb/build`, `~/build/KiCadWeb-1680d4fb/.cache` and `~/build/KiCadWeb-05301382/.cache`.
+
+Decisions (increment g, Claude, 2026-11-27, from the source at the pinned commit):
+- **Annotation options**: the Annotate panel had all of the dialog's options but one, **Reused Sheets** ("Number
+  each sheet instance separately" / "Number each file once and add the sheet's reference suffix"): KiCad 10's
+  `SCHEMATIC_SETTINGS::m_AnnotateReusedSheetSuffixes`, a project setting (`.kicad_pro`
+  `schematic.annotation.reused_sheet_suffixes`) that every copy draws references and runs ERC with, so it is a
+  shared op: a project item `annotation` (sch_project_items.h). Annotate sets it first, as
+  `storeReusedSheetMode()` does, and its op joins the annotation's group. The panel's other options stay
+  per browser (c's decision).
+- **Change Symbols / Update Symbols from Library**: KiCad patch 0070 moves `DIALOG_CHANGE_SYMBOLS`' matching,
+  field list, `processMatchingSymbols()`, `processSymbols()` and report text unchanged into `CHANGE_SYMBOLS`
+  (`eeschema/change_symbols.cpp`; the dialog fills its settings and runs it). The core
+  (`core-harness/src/sch_symbol_edits.h`) gives it library symbols from the project's `sym-lib-table` first,
+  then the official libraries the page fetched (`/symlib/<nick>.kicad_symdir`, the chooser's); the page asks
+  which libraries a change needs first (`SchChangeSymbolsInfo`) and fetches the official ones. One capturing
+  commit, one op group, KiCad's report lines. The dialog's Reference/Value checkboxes stay per browser (KiCad
+  keeps them in eeschema's settings).
+- **Swaps and attributes**: patch 0071 lets `SCH_EDIT_TOOL::Swap()`, `SwapPins()`, `SwapPinLabels()`,
+  `SwapUnitLabels()` and `SetAttribute()` run without a frame and take the caller's commit (as 0048 did for
+  rotate); their info-bar refusals come back as the reply's `message`. "Allow unconstrained pin swaps" is
+  eeschema's preference, per browser (off, as KiCad's default). `SchSelectionActions` reports the context menus'
+  conditions (which swaps, the Attributes submenu and its check marks) for the page's selection actions.
+- **Alternate pin functions**: `SCH_EDIT_FRAME::SetAltPinFunction()` on a capturing commit; KiCad's property
+  system has no pin-function property, so the Properties panel shows a pin's functions (the pin's context
+  menu's list) when a pin is selected.
+- **DNP / exclude flags**: per symbol they are already properties (Exclude From Simulation / Bill of
+  Materials / Board / Position Files, Do not Populate: the Properties panel, M9); for a selection, the
+  Attributes menu's toggles (`SetAttribute()`, the other units of a symbol kept in step).
+- **Variants**: the variant set and descriptions are the project's: a project item `variants` whose state is
+  SCHEMATIC_SETTINGS' `variants` JSON (every variant, its description); a symbol's per-variant values are in
+  the symbol's own state. Add / delete / rename / copy / describe are SCHEMATIC's own calls with the IPC API's
+  checks and messages (`api_handler_sch.cpp`): one op group, the symbols they change plus the project item.
+  **Which variant a person views and edits is theirs**, not an op: eeschema keeps it per frame, and two people
+  must be able to work in different variants at once; the page remembers it per project (localStorage). Edits
+  made while a variant is current go into that variant (KiCad's property and attribute code reads the
+  current variant). The Symbol Fields Table follows the current variant; kicad-cli's `--variant` joins the
+  BOM export options (the job runs in the default variant, as kicad-cli loads it, and this copy's variant is
+  put back).
+
+Steps (increment g):
+1. [ ] Patches 0070 (Change/Update Symbols without the dialog), 0071 (swaps and attributes without a frame);
+       core `sch_symbol_edits`, swaps/attributes/actions in `sch_selection`, the pin's functions in
+       `sch_properties`, the `variants` and `annotation` project items, script steps, Embind
+2. [ ] Smoke (`scripts/sch-symbols/smoke.sh`) native == wasm, converged; kicad-cli's BOM (`--variant`) on the
+       final files
+3. [ ] App: protocol, worker, Change/Update Symbols panel, selection actions (swaps, attributes), pin
+       functions, the variant switcher and variant management, Annotate's Reused Sheets; e2e; KiCad 10.0.8
+       round trip
+4. [ ] Every suite, docs, Gemini 4 Neon review, merge
+
 Where to resume (next: increment g, then d → e → f). From the source at the pinned commit (Claude,
 2026-11-27; g not started):
 - **Annotation options** are done (M9 increment 5: the Annotate panel has the dialog's scope, order,
