@@ -920,23 +920,26 @@ Steps (increment d1):
        KiCad 10.0.8 round trip
 4. [ ] Every suite (`m10-all.sh`, now 40), docs, Gemini 4 Neon review, merge
 
-Where to resume (next: increment d, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
-after g):
-- **d, Schematic Setup** is `DIALOG_SCHEMATIC_SETUP` (`eeschema/dialogs/dialog_schematic_setup.cpp`:60–170),
-  pages: General / Formatting (`PANEL_SETUP_FORMATTING`), Annotation (`PANEL_EESCHEMA_ANNOTATION_OPTIONS`: sort
-  order, method, start number, reused sheets; g made reused sheets the `annotation` project item: extend it
-  there, and decide whether the other three become shared now that they are Setup's, c kept them per
-  browser), Field Name Templates (`PANEL_TEMPLATE_FIELDNAMES` on `project.m_TemplateFieldNames`), BOM Presets
-  (c's `bom-presets` item already); Electrical Rules / Violation Severity (`PANEL_SETUP_SEVERITIES` on
-  `ERC_ITEM::GetItemsWithSeverities()`), Compare Symbol with Library (`PANEL_SETUP_SYMBOL_PARITY`), Pin Conflicts
-  Map (`PANEL_SETUP_PINMAP`); Project / Net Classes (`PANEL_SETUP_NETCLASSES` on the project file's
-  `NetSettings()`, shared with the board), Bus Alias Definitions (`PANEL_SETUP_BUSES`), Net Chains, Text Variables
-  (`PANEL_TEXT_VARIABLES` on `Prj()`); Schematic Data / Embedded Files. Each page reads and writes settings
-  objects (no frame needed for the data): every piece a project item in `sch_project_items.h` (KIID, KiCad's
-  JSON as its state), or master's whole-file `project-file` item (B3a): pieces merge two people's edits of
-  different settings, the whole file does not. The save writes only the keys the document owns
-  (`SchProjectFileText()`, sch_collab.cpp: BOM presets, variants, reused-sheet numbering so far); net classes
-  are the board's too (its own project-file handling), so check what B3a does there first.
+Where to resume (next: increment d2, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
+after d1):
+- **d2, Setup's Project and Schematic Data pages** (`eeschema/dialogs/dialog_schematic_setup.cpp`:117–160): Net
+  Classes (`PANEL_SETUP_NETCLASSES` on `Prj().GetProjectFile().NetSettings()`, the `net_settings` nested settings),
+  Bus Alias Definitions (`PANEL_SETUP_BUSES`: `PROJECT_FILE::m_BusAliases`, `schematic.bus_aliases`; after a change
+  `SCHEMATIC::ReloadProjectBusAliases()` and a connectivity rebuild without clean-up, as
+  `RefreshProjectSettings( true )`), Net Chains (`PANEL_SETUP_NET_CHAINS`: `SCHEMATIC::NetChains()` plus
+  `NetSettings()->GetNetChainClasses()`; read what the chains store before deciding), Text Variables
+  (`PANEL_TEXT_VARIABLES`: `text_variables`, then `IncrementTextVarsTicker()` and the text var adapter's
+  `InvalidateProjectScoped()`), Embedded Files (`PANEL_EMBEDDED_FILES` on `SCHEMATIC::GetEmbeddedFiles()`: in the
+  root `.kicad_sch`, so it is an item edit, not a project item). The text variables and bus aliases fit d1's
+  generic pieces as they are: add a `PIECE` with `OWNER::PROJECT_FILE` and its hook in `setPiece()`
+  (`core-harness/src/sch_setup.cpp`), a page in `setup-panel.ts`, steps in `scripts/sch-setup/steps.json` (the
+  kicad-cli oracle there covers them: ERC's unresolved-variable and bus checks). **Net classes are the board's
+  too**: in KiCad both frames share one `PROJECT`; here the schematic and the board each hold a copy of the
+  `.kicad_pro` (B3a's `project-file` item on both documents). Recommended: a `net-settings` piece (state
+  `net_settings` as `NET_SETTINGS` stores it, `props` per class) on **both** documents, the page sending the
+  same change to the board session too when the project has one (as Update PCB sends the board its group),
+  the board side applying it the way B3a's project-file op does (`SynchronizeNetsAndNetClasses()`), so Board
+  Setup (M11 e) can reuse it.
 - **e, Find / Replace and the net navigator**: eeschema's `SCH_FIND_REPLACE_TOOL` (`tools/sch_find_replace_tool.cpp`)
   on `EDA_SEARCH_DATA`; Replace edits are commits. Net navigator: `SCH_EDIT_FRAME::RefreshNetNavigator()` data.
 - **f, plots and netlists as jobs**: as c's BOM jobs (`eeschema/sch_export_jobs.cpp`, the server's
@@ -944,8 +947,8 @@ after g):
   `JobExportNetlist()` (KiCad, OrCAD, Allegro, PADS, Cadstar, SPICE, XML); move them out of the jobs handler as
   0046/0067 did, compare with the pinned kicad-cli.
 Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
-`setsid -f`) and `scripts/compare/m10-all.sh` (38 suites). Sentinel disk: check `df -h ~` first (26G free
-before g's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
+`setsid -f`) and `scripts/compare/m10-all.sh` (40 suites). Sentinel disk: check `df -h ~` first (23G free
+before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)

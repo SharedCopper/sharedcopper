@@ -323,3 +323,52 @@ the plural and Change-mode status lines, the variant panel's prompts and message
 design variants yet.", "Enter a variant name.", the delete warning naming field values and attribute
 overrides, "was removed or renamed"), and its fix of where Swap Unit Labels applies; kept the usage text as
 one block, as the rest of that list is written.
+
+## Increment d1: Schematic Setup (General and Electrical Rules pages)
+
+No KiCad patch. `core-harness/src/sch_setup.h`: Formatting, Annotation (g's `annotation` item, now the whole
+page), Field Name Templates, Violation Severity, Compare Symbol with Library and Pin Conflicts Map, each a
+project item whose state is KiCad's JSON for the page's parameters, read and set through KiCad's own `PARAM`
+objects of `SCHEMATIC_SETTINGS`, `ERC_SETTINGS` and `PROJECT_FILE`. A page's Apply is one op listing the JSON
+pointers that changed (`props`, `complete`), so the server's per-property merge and per-user undo work on
+settings: two people changing different values of one page both keep theirs. Annotate's order, numbering and
+first number are now the project's (they join the annotation's group). d2 (Net Classes, Bus Alias Definitions,
+Net Chains, Text Variables, Embedded Files) is next.
+
+### Core (`scripts/sch-setup/smoke.sh`)
+
+The project-sync smoke with `scripts/sch-setup/steps.json` (23 schematic steps): Formatting changed by both
+clients (text size, label margin, junction size, connection grid, DNP markers; inter-sheet references shown
+with a prefix and suffix), KiCad's refusals (a 10-mil connection grid: "Connection grid must be at least 25
+mils."; a 2000-mil text size, out of its parameter's range), undo of one client's change (the other's values
+stay) and redo; two clients changing Violation Severity at once from the same state, the server taking the
+second as a per-value merge: both kept on every copy; an unknown severity refused; Pin Conflicts Map cells;
+Compare Symbol with Library switches; Field Name Templates (KiCad's "already exists as a mandatory field." and
+"already exists." refusals); the unit notation and pasted-sheet suffix; Annotate with Y order and sheet × 100
+numbering (the `annotation` op in its group); ERC; undo and redo of the Annotation change. On pic_programmer,
+video, complex_hierarchy and kit-dev-coldfire-xilinx_5213: 23/23 steps converged, native == wasm.
+
+KiCad reading the result (`scripts/sch-setup/oracle.py`): the server copy's final project file holds all 101
+values of the six pages as the last state, under KiCad's own keys, on all four projects; the pristine pinned
+kicad-cli's ERC (`sch erc --format json --units mm --severity-all`) on the final files equals our core's
+(`core-harness sch erc`), and differs from the original files' (the severities, the pin map and the coarser
+connection grid took effect): pic_programmer 64 → 275 violations, video 184 → 2491, complex_hierarchy 70 → 187,
+kit-dev-coldfire-xilinx_5213 59 → 975.
+
+### Two browsers (`scripts/sch-setup-test.sh`, Cairo and WebGPU)
+
+D1–D9 on complex_hierarchy, 10/10 on both renderers: Alice's Formatting changes (a chip and two entries) are
+one op on `sch-formatting` listing exactly the three changed values, Bob's copy and panel have them and so does
+the project file; a 10-mil connection grid is refused with KiCad's message and nothing is sent; Alice's
+unapplied severity change is kept under Bob's applied one (she is told), then both values are in the project
+file; undo of Alice's change puts back only her value; a field name template with white space asks KiCad's
+question and is trimmed, "Value" is refused with KiCad's message; a Pin Conflicts Map cell cycles to a warning
+and sets both halves; Compare Symbol with Library's switch; the unit notation ".1" is one op, and Annotate with
+Y order puts the `annotation` op in its group (Bob's Setup follows); after a reload Bob's Setup shows the
+server copy's settings; at phone width (390 px, touch) the panel and the pin map fit and a tap changes a page
+(nothing sent before Apply). The KiCad 10.0.8 round trip of the downloaded project (its `.kicad_pro` has the
+settings): the sheets re-save at 20260306 and ERC runs (exit 0, 46 violations).
+
+### Size
+
+`kicad-web-core.wasm` 49.13 MiB raw (51,517,587 bytes; +58,564 bytes over g).
