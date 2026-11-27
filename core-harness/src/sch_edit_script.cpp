@@ -12,6 +12,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
+#include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
@@ -1198,6 +1199,110 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
             out["ok"] = va["variants"] == vs["variants"] && vs["variants"] == vb["variants"];
             out["converged"] = out["ok"];
             ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
+        }
+        else if( what == "setup" )
+        {
+            // M10 d: a Schematic Setup page's changes (one op on the page's project item)
+            stage = "setup";
+            result = json::parse( SchSetupSet( me, json{ { "kiid", step.value( "kiid", "" ) },
+                                                         { "changes", step.value( "changes", json::object() ) } }
+                                                           .dump() ) );
+
+            if( step.value( "expectFail", false ) )
+            {
+                out["ok"] = !result.value( "ok", false );
+                out["error"] = result.value( "error", "" );
+                out["converged"] = true;
+                ok &= out["ok"].get<bool>();
+                steps.push_back( out );
+                return;
+            }
+
+            out["state"] = result.value( "state", json() );
+        }
+        else if( what == "setupState" )
+        {
+            // Every copy holds the same Schematic Setup (each page's state)
+            stage = "setupState";
+            json sa = json::parse( SchSetup( aA ) ), ss = json::parse( SchSetup( aS ) ), sb = json::parse( SchSetup( aB ) );
+            out["pages"] = ss["pages"];
+            out["ok"] = sa["pages"] == ss["pages"] && ss["pages"] == sb["pages"];
+            out["converged"] = out["ok"];
+            ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
+        }
+        else if( what == "setupConcurrent" )
+        {
+            // a and b change one page from the same state; the server takes a's group, then b's merged
+            // value by value (server/src/session.ts plan(): b's item was changed by another client after
+            // its base); both clients then take the server's canonical results in order
+            stage = "setupConcurrent";
+            json ra = json::parse( SchSetupSet( aA, step.value( "a", json::object() ).dump() ) );
+            json rb = json::parse( SchSetupSet( aB, step.value( "b", json::object() ).dump() ) );
+            out["a"] = ra;
+            out["b"] = rb;
+            out["ok"] = ra.value( "ok", false ) && rb.value( "ok", false );
+
+            if( !out["ok"] )
+            {
+                ok = false;
+                steps.push_back( out );
+                return;
+            }
+
+            json merged = json::array();
+
+            for( const json& op : rb["ops"] )
+            {
+                if( op.value( "complete", false ) && op.contains( "props" ) )
+                    merged.push_back( { { "kind", "props" }, { "kiid", op["kiid"] }, { "state", op["after"] }, { "props", op["props"] } } );
+                else
+                    merged.push_back( { { "kind", "modify" }, { "kiid", op["kiid"] }, { "state", op["after"] } } );
+            }
+
+            stage = "server";
+            json ca = json::parse( SchCollabApply( aS, planned( ra["ops"] ).dump(), true ) );
+            json cb = json::parse( SchCollabApply( aS, merged.dump(), true ) );
+            out["serverOk"] = ca.value( "ok", false ) && cb.value( "ok", false );
+
+            stage = "peers";
+            bool peers = true;
+
+            for( int copy : { aA, aB } )
+            {
+                for( const json* c : { &ca, &cb } )
+                    peers &= json::parse( SchCollabApply( copy, planned( ( *c )["ops"] ).dump(), false ) ).value( "ok", false );
+            }
+
+            out["peerOk"] = peers;
+            undo["a"].push_back( ra["ops"] );
+            undo["b"].push_back( rb["ops"] );
+            redo["a"].clear();
+            redo["b"].clear();
+
+            // Both changes are in every copy's page
+            json page = json::parse( SchSetup( aS ) )["pages"][step.at( "a" ).value( "kiid", "" )];
+            bool both = true;
+
+            for( const json* side : { &step.at( "a" ), &step.at( "b" ) } )
+            {
+                for( const auto& [pointer, value] : side->at( "changes" ).items() )
+                    both &= page.contains( json::json_pointer( pointer ) ) && page[json::json_pointer( pointer )] == value;
+            }
+
+            out["state"] = page;
+            out["bothKept"] = both;
+
+            json fa = json::parse( SchCollabFingerprints( aA ) );
+            json fs = json::parse( SchCollabFingerprints( aS ) );
+            json fb = json::parse( SchCollabFingerprints( aB ) );
+            out["fingerprints"] = { { "a", fa }, { "s", fs }, { "b", fb } };
+            out["converged"] = fa == fs && fs == fb;
+            out["ok"] = out["serverOk"].get<bool>() && peers && both;
+            ok &= out["ok"].get<bool>() && out["converged"].get<bool>();
             steps.push_back( out );
             return;
         }

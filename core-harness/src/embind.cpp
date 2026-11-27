@@ -81,6 +81,8 @@
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
  *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
+ * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops
+ *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
@@ -170,6 +172,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
+#include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
@@ -713,6 +716,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schVariants", &KICADWEB::SchVariants );
     emscripten::function( "schVariantEdit", &KICADWEB::SchVariantEdit );
     emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
+    emscripten::function( "schSetup", &KICADWEB::SchSetup );
+    emscripten::function( "schSetupSet", &KICADWEB::SchSetupSet );
     emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
     emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
     emscripten::function( "schDrawState", &KICADWEB::SchDrawState );

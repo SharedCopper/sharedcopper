@@ -74,6 +74,7 @@ add_library( core_harness_sch STATIC
     src/sch_netlist.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
+    src/sch_setup.cpp
     src/sch_symbol_edits.cpp
     src/sch_symbols.cpp
     src/sch_viewer.cpp

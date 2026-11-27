@@ -1,0 +1,32 @@
+{
+  "steps": [
+    { "do": "sch", "script": { "steps": [
+      { "by": "a", "do": "setupState" },
+      { "by": "a", "do": "setup", "kiid": "sch-formatting", "changes": { "/drawing/default_text_size": 60, "/drawing/label_size_ratio": 0.3, "/drawing/junction_size_choice": 4, "/connection_grid_size": 100, "/drawing/show_dnp_markers": false } },
+      { "by": "b", "do": "setup", "kiid": "sch-formatting", "changes": { "/drawing/intersheets_ref_show": true, "/drawing/intersheets_ref_short": true, "/drawing/intersheets_ref_prefix": "<", "/drawing/intersheets_ref_suffix": ">" } },
+      { "by": "b", "do": "setup", "kiid": "sch-formatting", "changes": { "/connection_grid_size": 10 }, "expectFail": true },
+      { "by": "a", "do": "setup", "kiid": "sch-formatting", "changes": { "/drawing/default_text_size": 2000 }, "expectFail": true },
+      { "by": "a", "do": "undo" },
+      { "by": "a", "do": "setupState" },
+      { "by": "a", "do": "redo" },
+      { "by": "a", "do": "setupConcurrent",
+        "a": { "kiid": "erc-severities", "changes": { "/rule_severities/pin_not_connected": "warning", "/rule_severities/endpoint_off_grid": "error" } },
+        "b": { "kiid": "erc-severities", "changes": { "/rule_severities/power_pin_not_driven": "ignore", "/rule_severities/pin_to_pin": "ignore" } } },
+      { "by": "b", "do": "setup", "kiid": "erc-severities", "changes": { "/rule_severities/pin_not_driven": "fatal" }, "expectFail": true },
+      { "by": "a", "do": "setup", "kiid": "erc-pin-map", "changes": { "/pin_map/1/1": 0, "/pin_map/0/1": 1, "/pin_map/1/0": 1 } },
+      { "by": "b", "do": "setup", "kiid": "symbol-parity", "changes": { "/compare_symbols/field_texts": false, "/compare_symbols/dnp_flags": false } },
+      { "by": "a", "do": "setup", "kiid": "field-templates", "changes": { "/schematic/drawing/field_names": [
+        { "name": "MPN", "visible": false, "url": false }, { "name": "Datasheet URL", "visible": false, "url": true } ] } },
+      { "by": "b", "do": "setup", "kiid": "field-templates", "changes": { "/schematic/drawing/field_names": [ { "name": "value", "visible": true, "url": false } ] }, "expectFail": true },
+      { "by": "b", "do": "setup", "kiid": "field-templates", "changes": { "/schematic/drawing/field_names": [ { "name": "MPN", "visible": true, "url": false }, { "name": "MPN", "visible": false, "url": false } ] }, "expectFail": true },
+      { "by": "b", "do": "setup", "kiid": "annotation", "changes": { "/subpart_id_separator": 46, "/subpart_first_id": 49, "/annotation/increment_pasted_suffix": false } },
+      { "by": "a", "do": "annotate", "options": { "scope": "all", "reset": false, "order": "y", "method": "sheet100", "startNumber": 0 } },
+      { "by": "a", "do": "setupState" },
+      { "by": "b", "do": "erc" },
+      { "by": "b", "do": "undo" },
+      { "by": "b", "do": "setupState" },
+      { "by": "b", "do": "redo" },
+      { "by": "b", "do": "setupState" }
+    ] } }
+  ]
+}

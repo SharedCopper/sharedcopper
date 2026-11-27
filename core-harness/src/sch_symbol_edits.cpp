@@ -15,6 +15,7 @@
 #include "sch_erc.h"
 #include "sch_fields_table.h"
 #include "sch_project_items.h"
+#include "sch_setup.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -712,31 +713,8 @@ bool KICADWEB::SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, 
 
 std::string KICADWEB::SchAnnotationState( SCHEMATIC& aSch )
 {
-    json j = { { "reused_sheet_suffixes", aSch.Settings().m_AnnotateReusedSheetSuffixes } };
-    return SchBase64Encode( j.dump() );
-}
-
-
-bool KICADWEB::SchAnnotationSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
-{
-    json j = json::parse( SchBase64Decode( aState ), nullptr, false );
-
-    if( !j.is_object() || !j.contains( "reused_sheet_suffixes" ) || !j["reused_sheet_suffixes"].is_boolean() )
-    {
-        *aError = "annotation: the state is not KiCad's annotation settings";
-        return false;
-    }
-
-    bool suffixes = j["reused_sheet_suffixes"].get<bool>();
-
-    if( aSch.Settings().m_AnnotateReusedSheetSuffixes != suffixes )
-    {
-        // DIALOG_ANNOTATE::storeReusedSheetMode()
-        aSch.Settings().m_AnnotateReusedSheetSuffixes = suffixes;
-        aSch.RefreshRefSuffixes();
-    }
-
-    return true;
+    // Schematic Setup's Annotation page (sch_setup.h)
+    return SchSetupPieceState( aSch, ANNOTATION_KIID );
 }
 
 
@@ -752,10 +730,31 @@ void KICADWEB::SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const
     if( after == aBefore )
         return;
 
-    aOps.push_back( { { "kind", "modify" },
-                      { "kiid", aKiid },
-                      { "type", item->type },
-                      { "parent", SchProjectFileRel( aSch ) },
-                      { "before", aBefore },
-                      { "after", after } } );
+    json op = { { "kind", "modify" },
+                { "kiid", aKiid },
+                { "type", item->type },
+                { "parent", SchProjectFileRel( aSch ) },
+                { "before", aBefore },
+                { "after", after } };
+
+    // Values that merge one by one (sch_setup.h): the pointers that changed, and setting them on
+    // `before` gives `after` (each is a whole value)
+    if( item->mergeable )
+    {
+        json b = json::parse( SchBase64Decode( aBefore ), nullptr, false );
+        json a = json::parse( SchBase64Decode( after ), nullptr, false );
+
+        if( b.is_object() && a.is_object() )
+        {
+            std::vector<std::string> props = SchSettingsDiff( b, a );
+
+            if( !props.empty() )
+            {
+                op["props"] = props;
+                op["complete"] = true;
+            }
+        }
+    }
+
+    aOps.push_back( op );
 }

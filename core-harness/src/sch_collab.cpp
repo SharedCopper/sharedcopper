@@ -26,6 +26,7 @@
 #include "sch_symbol_edits.h"
 #include "sch_project_items.h"
 #include "sch_selection.h"
+#include "sch_setup.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
@@ -1129,8 +1130,16 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
     std::vector<PREPARED>      prepared;
     std::set<std::string>      seenAdds;
     std::optional<std::string> projectFile;  ///< the project file's new text (project_file.h)
-    /// Project items' new states (sch_project_items.h: the ERC exclusions, the BOM presets), in op order
-    std::vector<std::pair<const SCH_PROJECT_ITEM*, std::string>> projectStates;
+    /// Project items' new states (sch_project_items.h: the ERC exclusions, the BOM presets, Setup's
+    /// pages), in op order, with a props op's values (JSON pointers; empty: the whole state)
+    struct PROJECT_STATE
+    {
+        const SCH_PROJECT_ITEM*  item;
+        std::string              state;
+        std::vector<std::string> props;
+    };
+
+    std::vector<PROJECT_STATE> projectStates;
 
     // The ids an item brings into its sheet file: its KIID and its pins'
     auto idsOf = []( SCH_ITEM* aItem )
@@ -1190,7 +1199,20 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( !parsed.is_structured() )
                 return errorJson( kiid + ": the state is not KiCad's settings JSON", i );
 
-            projectStates.emplace_back( item, state );
+            // A props op (the server's per-property merge, undo) of an item whose values merge: only
+            // the named values, the rest as the item is when it is applied
+            std::vector<std::string> props;
+
+            if( p.kind == "props" && item->mergeable )
+            {
+                for( const json& name : op.value( "props", json::array() ) )
+                {
+                    if( name.is_string() )
+                        props.push_back( name.get<std::string>() );
+                }
+            }
+
+            projectStates.push_back( { item, state, props } );
             continue;
         }
 
@@ -1390,6 +1412,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         for( SCH_SCREEN* screen : sheetFiles( *sch ) )
             all.insert( screen );
 
+        // (and the drawing settings, as SCH_EDIT_FRAME::ReloadProjectFileSettings() applies them)
+        SchViewerSettingsChanged( aSch );
         SchViewerAfterEdit( aSch, all );
         captured.push_back( { { "kind", "modify" },
                               { "kiid", PROJECT_FILE_KIID },
@@ -1399,14 +1423,27 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                               { "after", b64encode( SchProjectFileText( *sch ) ) } } );
     }
 
-    for( const auto& [item, state] : projectStates )
+    for( const PROJECT_STATE& ps : projectStates )
     {
-        std::string err;
-        std::string before = item->state( *sch );
+        const SCH_PROJECT_ITEM* item = ps.item;
+        std::string             err;
+        std::string             before = item->state( *sch );
+        std::string             state = ps.state;
+
+        if( !ps.props.empty() )
+        {
+            std::optional<std::string> merged = SchProjectItemMergeState( before, ps.state, ps.props );
+
+            if( !merged )
+                return errorJson( std::string( item->kiid ) + ": a props op needs JSON states and pointers" );
+
+            state = *merged;
+        }
 
         if( !item->setState( *sch, state, &err ) )
             return errorJson( err );
 
+        SchViewerSettingsChanged( aSch );
         SchViewerAfterEdit( aSch, {} );
         captured.push_back( { { "kind", "modify" },
                               { "kiid", item->kiid },
@@ -1521,9 +1558,9 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     // saving the project does (FormatAsString() stores only the file's own parameters)
     aSch.ErcSettings().SaveToFile();
 
-    // The project's BOM presets are the document's too (sch_fields_table.h), and the variants and the
-    // reused-sheet numbering (sch_symbol_edits.h): only they, not the whole
-    // schematic settings, whose local state (the Annotate panel's options) would make copies differ
+    // The project's BOM presets are the document's too (sch_fields_table.h), the variants
+    // (sch_symbol_edits.h) and Schematic Setup's pages (sch_setup.h): only they, not the whole schematic
+    // settings, which hold local state that is no op (the reference designator tracker's list)
     PROJECT_FILE& pro = aSch.Project().GetProjectFile();
     const SCHEMATIC_SETTINGS& s = aSch.Settings();
 
@@ -1533,15 +1570,15 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
     if( !s.m_BomFmtPresets.empty() || pro.Get<nlohmann::json>( "schematic.bom_fmt_presets" ) )
         pro.Set( "schematic.bom_fmt_presets", nlohmann::json( s.m_BomFmtPresets ) );
 
-    // The design variants (sch_symbol_edits.h) and the reused-sheet numbering, as KiCad writes them
+    // The design variants (sch_symbol_edits.h), as KiCad writes them
     nlohmann::json variants = nlohmann::json::parse( SchBase64Decode( SchVariantsState( aSch ) ) );
 
     if( !variants.empty() || pro.Get<nlohmann::json>( "schematic.variants" ) )
         pro.Set( "schematic.variants", variants );
 
-    if( s.m_AnnotateReusedSheetSuffixes || pro.Get<bool>( "schematic.annotation.reused_sheet_suffixes" ) )
-        pro.Set( "schematic.annotation.reused_sheet_suffixes", s.m_AnnotateReusedSheetSuffixes );
-
+    // Schematic Setup's pages kept in the schematic settings (sch_setup.h: formatting, annotation, symbol
+    // comparison; the ERC settings were saved above, the project file's own ones save with it)
+    SchSetupStoreToProjectFile( aSch );
     return pro.FormatAsString();
 }
 
@@ -2119,11 +2156,25 @@ bool KICADWEB::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aPar
 
 const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
 {
+    auto setup = []( const char* aKiid, const char* aType ) -> SCH_PROJECT_ITEM
+    {
+        return { aKiid, aType, [aKiid]( SCHEMATIC& aSch ) { return SchSetupPieceState( aSch, aKiid ); },
+                 [aKiid]( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
+                 { return SchSetupPieceSetState( aSch, aKiid, aState, aError ); },
+                 true };
+    };
+
     static const std::vector<SCH_PROJECT_ITEM> items = {
         { ERC_EXCLUSIONS_KIID, "ERC_EXCLUSIONS", &SchErcExclusionsState, &SchErcSetExclusionsState },
         { BOM_PRESETS_KIID, "BOM_PRESETS", &SchBomPresetsState, &SchBomSetPresetsState },
         { VARIANTS_KIID, "VARIANTS", &SchVariantsState, &SchVariantsSetState },
-        { ANNOTATION_KIID, "ANNOTATION", &SchAnnotationState, &SchAnnotationSetState },
+        // Schematic Setup's pages (sch_setup.h)
+        setup( ANNOTATION_KIID, "ANNOTATION" ),
+        setup( FORMATTING_KIID, "SCHEMATIC_FORMATTING" ),
+        setup( FIELD_TEMPLATES_KIID, "TEMPLATE_FIELDNAMES" ),
+        setup( ERC_SEVERITIES_KIID, "ERC_SEVERITIES" ),
+        setup( SYMBOL_PARITY_KIID, "SYMBOL_PARITY" ),
+        setup( PIN_MAP_KIID, "ERC_PIN_MAP" ),
     };
     return items;
 }

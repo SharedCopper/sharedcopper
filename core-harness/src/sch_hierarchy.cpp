@@ -311,6 +311,13 @@ std::string KICADWEB::SchAnnotate( int aSch, const std::string& aJson )
         sch->RefreshRefSuffixes();
     }
 
+    // ~DIALOG_ANNOTATE(): the order, the numbering and its first number are the project's too (Schematic
+    // Setup's Annotation page), stored as the dialog closes: the same op
+    SCHEMATIC_SETTINGS& projSettings = sch->Settings();
+    projSettings.m_AnnotateSortOrder = order;
+    projSettings.m_AnnotateMethod = algo;
+    projSettings.m_AnnotateStartNum = d.value( "startNumber", 0 );
+
     std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
     JSON_REPORTER               reporter;
 

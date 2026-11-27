@@ -786,6 +786,20 @@ void KICADWEB::SchViewerRefresh( int aSchHandle )
 }
 
 
+void KICADWEB::SchViewerSettingsChanged( int aSchHandle )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->schHandle != aSchHandle || !v->view || !v->painter )
+            continue;
+
+        applyRenderSettings( *v );
+        v->view->UpdateAllItems( KIGFX::LAYERS | KIGFX::GEOMETRY | KIGFX::REPAINT );
+        v->view->MarkDirty();
+    }
+}
+
+
 void KICADWEB::SchViewerDecouplingChanged( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )

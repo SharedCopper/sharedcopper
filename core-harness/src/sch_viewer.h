@@ -55,6 +55,11 @@ void SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched )
 /// Something in the view moved (an interactive tool's step): draw the next frame.
 void SchViewerRefresh( int aSchHandle );
 
+/// The project's drawing settings changed (Schematic Setup, sch_setup.h; a project file op): the viewers
+/// take them again (SCH_EDIT_FRAME::ApplyProjectFileSettings()) and redraw every item
+/// (RefreshProjectSettings()).
+void SchViewerSettingsChanged( int aSchHandle );
+
 /// The decoupling links changed without a schematic edit (the project's board changed, or another
 /// board was attached; sch_decoupling.h): the viewers draw them again.
 void SchViewerDecouplingChanged( int aSchHandle );

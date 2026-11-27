@@ -15,7 +15,8 @@
  *    changed and the project item. Which variant a person views and edits is theirs alone (eeschema
  *    keeps it per frame): SchSetCurrentVariant() changes only this copy.
  *  - the Annotate dialog's "Reused Sheets" choice (SCHEMATIC_SETTINGS' annotation.reused_sheet_suffixes,
- *    a project setting every copy draws references with): the "annotation" project item.
+ *    a project setting every copy draws references with): the "annotation" project item, since M10 d
+ *    Schematic Setup's Annotation page (sch_setup.h).
  */
 
 #ifndef KICADWEB_SCH_SYMBOL_EDITS_H
@@ -62,11 +63,11 @@ std::string SchVariantEdit( int aSch, const std::string& aJson );
 /// Table follow. Not an op. Replies as SchVariants().
 std::string SchSetCurrentVariant( int aSch, const std::string& aName );
 
-/// The "variants" and "annotation" project items' states (sch_project_items.h).
+/// The "variants" project item's state (sch_project_items.h), and the "annotation" item's (Schematic
+/// Setup's Annotation page, sch_setup.h).
 std::string SchVariantsState( SCHEMATIC& aSch );
 bool        SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError );
 std::string SchAnnotationState( SCHEMATIC& aSch );
-bool        SchAnnotationSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError );
 
 /// A modify op on a project item whose state was @a aBefore, if it changed.
 void SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const std::string& aBefore, nlohmann::json& aOps );
