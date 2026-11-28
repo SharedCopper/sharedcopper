@@ -159,6 +159,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   Files keeps files inside the schematic: Add File… embeds files immediately, Download saves a copy,
   and Remove and Embed fonts take effect when you select Apply. Colors are entered as `#rrggbb` or
   `rgb(r, g, b)`; leave a color empty to use the default.
+  Find and Replace (the same row, or Ctrl+F; F3 finds the next match) supports KiCad's search
+  options: case matching, whole words, regular expressions, pin names and numbers, hidden fields,
+  net names, and current-sheet or selection scope, plus replacing in reference designators. Find
+  jumps to each match on its sheet and selects it, starting from the current sheet and wrapping
+  around at the end. Replace updates the current match and moves to the next; Replace All updates
+  every match. Each applies as a single live edit that everyone sees and one undo reverts. The
+  search options are saved in your browser. The Net Navigator (the same row) lists every net; type
+  to filter, using `*` and `?` as wildcards. Select a net to highlight it and list its pins,
+  labels, and sheet pins by sheet; select an item to jump to it. Select a sheet symbol on the canvas to rename the sheet or change its
+  page number in the item card.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

@@ -1616,6 +1616,13 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   either orientation; the chain keeps the given order (`resolveTerminals()` takes the saved references).
 - M10 d2: `"/classes/HighSpeed: out of range"`: KiCad stores an opaque colour as `rgb(r, g, b)` (`COLOR4D::ToCSSString()`),
   so a state with `rgba(..., 1.000)` never reads back equal. The page converts entries to KiCad's form.
+- 2026-11-27 ~5:53 PM PST (01:53Z), during an e/f smoke: most of sentinel's `~/build` trees were removed by something
+  outside this thread (not rbuild's idle GC: `.gc-stamp` went too; free space 343G → 669G; most `KiCadWeb-*` trees of
+  `.locks` gone), and `~/build/KiCadWeb-563fe3c3` lost its tracked files, its `.cache` (ccache, emcache) and its git
+  worktree metadata, keeping `build/` (35G). Restored without deleting anything: the old directory moved to
+  `~/build/.restore-563fe3c3/old`, the worktree added again at the same path (`git -C KiCadWeb.git worktree add
+  --detach`), `build/` and `.cache` moved back into it. The leftover tracked copies in `.restore-563fe3c3/old` are the
+  user's to remove. The next build recompiled KiCad without ccache.
 - M10 d2 e2e: Setup's eleven page chips squeezed into one row (19 px each, `flex: 1 1 0; min-width: 0`), so a click on
   Formatting landed on Annotation; the pager's chips now take their own width and wrap.
 - M10 d1: `reuse_designators` is a `PARAM_LAMBDA` on `m_refDesTracker`, which a settings object with no file

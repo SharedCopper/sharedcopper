@@ -69,7 +69,9 @@ project, and each person chooses which variant to view and edit. Schematic Setup
 (Formatting, Annotation, Field Name Templates, Violation Severity, Compare Symbol with Library, Pin Conflicts
 Map, Net Classes, Bus Alias Definitions, Net Chains, Text Variables, and Embedded Files); applying a page makes a
 single edit, and changes two people make to different settings on the same page are merged. Net classes and text
-variables apply to the board too. Board history (B1,
+variables apply to the board too. Find and Replace works like KiCad's, with the same search options; Replace and
+Replace All each apply as one undo step. The Net Navigator lists every net with its pins, labels, and sheet pins by
+sheet. Sub-sheets can be renamed and renumbered from the schematic. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
 editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The

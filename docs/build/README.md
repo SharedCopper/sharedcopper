@@ -177,6 +177,19 @@ shares (`core-harness/src/project_pieces.h`: the same change goes to the board's
 Definitions, Net Chains and Embedded Files (pieces of the root sheet file). The smoke's oracle also reads the
 root sheet file and compares kicad-cli's XML netlist (each net's class, the chains) with ours.
 
+Find / Find and Replace, the net navigator and the hierarchy navigator's Rename and Edit Page Number (M10 e;
+`core-harness/src/sch_find.h`, KiCad patch 0073 for the navigator's item text):
+
+```bash
+bash scripts/sch-find/smoke.sh         # the project-sync smoke with scripts/sch-find/steps.json (Find with each of
+                                       # the dialog's options, the net navigator, Replace, Replace All on values and
+                                       # references, undo/redo, sheet rename and page number), native == wasm; then
+                                       # kicad-cli's XML netlist of the final files has our nets -> build/sch-find/
+bash scripts/sch-find-test.sh cairo webgpu    # two browsers: Ctrl+F, F3, the current sheet only, Replace, Replace
+                                       # All, references, the net navigator, sheet rename and page number, phone
+                                       # width, KiCad 10.0.8 round trip
+```
+
 Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
 board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
 overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
@@ -441,6 +454,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/sch_fields_table.cpp` | The Symbol Fields Table (the dialog's model, its actions, Apply), BOM export (the Export tab's, kicad-cli's jobs), the project's BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
 | `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, a pin's alternate function, design variants, the `variants` project item |
 | `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), their per-value merge, what the save writes; net chains and embedded files |
+| `core-harness/src/sch_find.cpp` | Find / Find and Replace (KiCad's matching), the net navigator's data, sheet rename and page number |
 | `core-harness/src/project_pieces.cpp` | the project file's pieces the schematic and the board share (net settings, text variables), KiCad's `PARAM` helpers |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, apply) |
