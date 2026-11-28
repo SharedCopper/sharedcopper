@@ -230,7 +230,7 @@ std::string checkSizes( const json& aState, std::string* aInvalid )
         if( bad( widths[i] ) )
         {
             *aInvalid = "/track_widths";
-            return "A track width must be between 0 mm and " + mm( LARGEST ) + ".";
+            return "Track width must be between 0 mm and " + mm( LARGEST ) + ".";
         }
     }
 
@@ -244,7 +244,7 @@ std::string checkSizes( const json& aState, std::string* aInvalid )
             || bad( v["drill"] ) )
         {
             *aInvalid = "/via_dimensions";
-            return "A via size and hole must be between 0 mm and " + mm( LARGEST ) + ".";
+            return "Via size and hole must be between 0 mm and " + mm( LARGEST ) + ".";
         }
 
         std::optional<int> diameter, drill;
@@ -272,7 +272,7 @@ std::string checkSizes( const json& aState, std::string* aInvalid )
             || bad( p["width"] ) || bad( p["gap"] ) || bad( p["via_gap"] ) )
         {
             *aInvalid = "/diff_pair_dimensions";
-            return "A differential pair's width and gaps must be between 0 mm and " + mm( LARGEST ) + ".";
+            return "Differential pair width and gaps must be between 0 mm and " + mm( LARGEST ) + ".";
         }
 
         if( p["width"].get<double>() > 0 && p["gap"].get<double>() <= 0 )
@@ -502,7 +502,7 @@ std::string checkSeverities( const json& aState, std::string* aInvalid )
         if( !v.is_string() || ( v != "error" && v != "warning" && v != "ignore" ) )
         {
             *aInvalid = ( ptr / key ).to_string();
-            return "A severity is error, warning or ignore.";
+            return "Severity must be error, warning, or ignore.";
         }
     }
 

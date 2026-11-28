@@ -288,15 +288,25 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   multiple times, and variables as `define-var=NAME=value` (for example,
   `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
   If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
-- **Board Setup** (from the board editor's ⋯ menu): the Net Classes page (each class's clearance,
-  track width, via and µvia sizes, diff pair width and gap, and PCB color, plus the patterns that
-  assign nets to a class) and the Text Variables page. **Apply** saves the page's edits for everyone
-  as one undo step. In a project, the schematic updates too, since KiCad keeps these settings in the
-  shared `.kicad_pro` file. The server's DRC uses the new values right away.
+- **Board Setup** (from the board editor's ⋯ menu) includes KiCad's Net Classes (clearance, track
+  width, via and µvia sizes, differential pair width and gap, PCB color, and net assignment
+  patterns), Text Variables, Defaults (line widths, text sizes, and dimension settings), Formatting
+  (board defaults for added footprints), Constraints (the board's minimum clearances, widths, and
+  holes), Pre-defined Sizes (track widths, via sizes, and differential pairs), Zones (defaults for
+  new zones), Teardrops, Length-tuning Patterns, and Violation Severity pages. **Apply** runs
+  KiCad's validation checks and saves the page's edits for everyone as a single undo step. Settings
+  are stored in `.kicad_pro` and take effect immediately in the server's DRC. In a project, Net
+  Classes and Text Variables also update the schematic, and downloading the project includes the
+  board's settings in its `.kicad_pro`.
+
+A board uploaded on its own with its `.kicad_pro` has **Download Project File** in the editor's ⋯
+menu: its project file, including the settings changed in Board Setup, in the format chosen beside
+**Export**. If KiCad 10 can't hold some of it, the page lists what would be lost and asks first.
 
 HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,
-`GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`;
+`GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`,
+`GET /api/boards/<id>/project-file?format=kicad10|native[&force=1][&seq=N]` (the `.kicad_pro`);
 `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of
 each file's path in the folder; `title`, `by`), `GET /api/projects/<id>`,
 `GET /api/projects/<id>/files/<path>` (as uploaded), `GET /api/projects/<id>/schematic[?seq=N]` (the

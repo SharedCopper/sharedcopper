@@ -159,7 +159,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "net-settings": () =>
         this.netClassesPage(
           BOARD_COLUMNS,
-          `Sizes are in mm; leave blank on other classes to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
+          `Sizes are in mm. Leave fields blank on non-Default classes to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
         ),
       "text-variables": () => this.textVariablesPage(sch ? " Changes here also update the schematic's text variables." : ""),
       "board-defaults": () => this.defaultsPage(),
@@ -213,16 +213,25 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const at = (key: string) => `/defaults/${key}`;
     const out: HTMLElement[] = [];
     for (const c of LAYER_CLASSES) {
-      const rows: HTMLElement[] = [this.mm(at(`${c.prefix}_line_width`), `${c.label}: line thickness`)];
+      // KiCad's column names under the row's name; a refusal names both
+      const cell = (key: string, column: string) => {
+        const el = this.mm(at(`${c.prefix}_${key}`), column);
+        el.dataset.label = `${c.label}: ${column.toLowerCase()}`;
+        return el;
+      };
+      const rows: HTMLElement[] = [cell("line_width", "Line Thickness")];
       if (c.text)
         rows.push(
-          this.mm(at(`${c.prefix}_text_size_h`), `${c.label}: text width`),
-          this.mm(at(`${c.prefix}_text_size_v`), `${c.label}: text height`),
-          this.mm(at(`${c.prefix}_text_thickness`), `${c.label}: text thickness`),
-          this.flag(at(`${c.prefix}_text_italic`), `${c.label}: italic`, (v) => v === true, (on) => on),
-          this.flag(at(`${c.prefix}_text_upright`), `${c.label}: keep upright`, (v) => v === true, (on) => on),
+          cell("text_size_h", "Text Width"),
+          cell("text_size_v", "Text Height"),
+          cell("text_thickness", "Text Thickness"),
+          this.flag(at(`${c.prefix}_text_italic`), "Italic", (v) => v === true, (on) => on),
+          this.flag(at(`${c.prefix}_text_upright`), "Keep Upright", (v) => v === true, (on) => on),
         );
-      out.push(group(c.label, ...rows));
+      const box = group(c.label, ...rows);
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", c.label);
+      out.push(box);
     }
     const precision = this.get(at("dimension_precision"));
     // (stored in nm, shown in mm)
@@ -244,7 +253,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         this.number(nm("dimensions/arrow_length", "Arrow length")),
         this.number(nm("dimensions/extension_offset", "Extension line offset")),
       ),
-      note("New text, graphics, and dimensions take these."),
+      note("New text, graphics, and dimensions use these settings."),
     );
     return out;
   }
@@ -322,7 +331,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       box.dataset.label = list.title;
       return box;
     });
-    out.push(note("Sizes are in mm. The router offers them besides the net class's own. Apply sorts them and drops rows without a first value."));
+    out.push(note("Sizes are in mm. The router offers these in addition to net class sizes. Apply sorts each list and drops rows missing a width or via size."));
     return out;
   }
 
@@ -332,7 +341,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       const s = text.trim().replace(",", ".");
       if (s === "") return { value: 0 };
       const n = Number(s);
-      return Number.isFinite(n) && n >= 0 ? { value: n } : { problem: `${row}: ${label.toLowerCase()} must be a number.` };
+      const what = label === "Width" && row.startsWith("Track") ? row : `${row}: ${label.toLowerCase()}`;
+      return Number.isFinite(n) && n >= 0 ? { value: n } : { problem: `${what} must be a number.` };
     }, (v) => write(v as number));
     t.input.inputMode = "decimal";
     t.input.setAttribute("aria-label", `${row} ${label.toLowerCase()} (mm)`);
