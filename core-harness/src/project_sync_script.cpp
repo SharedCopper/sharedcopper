@@ -819,8 +819,17 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             out["report"] = report;
             out["projectFile"] = projectFile;
             // M11 e2: the one .kicad_pro a project download writes (the schematic's copy with the board's
-            // sections from the board's)
-            json saved = json::parse( SchCollabSave( aSchs[me] ) );
+            // sections from the board's). Every copy saves, so they stay alike (a save writes into the
+            // project's settings)
+            json saved;
+
+            for( int i = 0; i < 3; i++ )
+            {
+                json copy = json::parse( SchCollabSave( aSchs[i] ) );
+
+                if( i == me )
+                    saved = copy;
+            }
 
             for( const auto& [path, text2] : saved.items() )
             {
