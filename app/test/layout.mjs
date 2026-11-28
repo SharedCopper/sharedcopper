@@ -10,6 +10,9 @@
 //   - a route with a via (V) that changes layer, finished with a double click
 //   - a route in shove mode; a route abandoned with Escape (no change)
 //   - Bob moves a footprint while Alice routes (his op waits until her route is committed)
+//   - Alice changes the project file (a net class, track width and via presets): Bob's open page
+//     offers the new presets and routes that net at the class's width with no reload; Alice's undo
+//     takes his toolbar back (issue #1)
 //   - Alice drags a track with the router (drag 45°) in the select tool; on her screen the track
 //     stays drawn: selected, then where the router has it during the drag, and after the drop
 //   - Alice undoes the drag and a route (per-user undo)
@@ -168,6 +171,7 @@ async function routeWithMouse(c, e, { via = false, finishWithDoubleClick = false
     }
     if (i === steps - 2) {
       await c.page.waitForTimeout(120);
+      result[`${name}-width`] = await c.page.evaluate(() => window.kicadweb.collab.route.state?.width);
       await shot(c, `${name}-routing`);
       const other = c === A ? B : A;
       await other.page.waitForTimeout(80);
@@ -302,6 +306,74 @@ try {
       heldAtAlice, final, start: other.x, ...c });
   }
 
+  // ---- RP: Alice changes the project file (issue #1): a net class for one net, track width and via
+  // presets. Bob's page, open all along, offers the new presets in its toolbar and routes that net at
+  // the class's width at once, with no reload; his chosen preset stays where the new list has it.
+  {
+    const e = edges.find((x) => !used.has(x.aTop) && !used.has(x.bTop) && x.aLayer === x.bLayer && x.netName && !/[*?[\]]/.test(x.netName));
+    if (!e) throw new Error("RP: no unrouted connection left on a net a pattern can name");
+    used.add(e.aTop);
+    used.add(e.bTop);
+    const mm = (v) => Math.round(v * 1e6);
+    const options = (c, id) => ev(c, (id) => [...document.getElementById(id).options].map((o) => o.textContent), id);
+    const widthsBefore = await options(B, "route-width");
+    const { state } = await ev(A, () => window.kicadweb.collab.client.request("kicadweb.collab.v1.StateOf", { kiid: "project-file" }));
+    const pro = JSON.parse(Buffer.from(state, "base64").toString("utf8"));
+    const base = pro.net_settings.classes.find((c) => c.name === "Default");
+    const cls = { ...base, name: "Power_R6", priority: 0, track_width: 0.25, clearance: 0.12, via_diameter: 0.9, via_drill: 0.45 };
+    pro.net_settings.classes.push(cls);
+    pro.net_settings.netclass_patterns = [...(pro.net_settings.netclass_patterns ?? []), { netclass: cls.name, pattern: e.netName }];
+    pro.board.design_settings.track_widths = [0.0, 0.35, 0.6];
+    pro.board.design_settings.via_dimensions = [{ diameter: 0.0, drill: 0.0 }, { diameter: 1.0, drill: 0.5 }];
+    const op = { kind: "modify", kiid: "project-file", state: Buffer.from(JSON.stringify(pro, null, 2)).toString("base64") };
+    const sent = await ev(A, (op) => {
+      const api = window.kicadweb.collab;
+      return api.session.edit(() => api.client.request("kicadweb.collab.v1.Apply", { ops: [op], capture: true }));
+    }, op);
+    const toolbarMs = await waitIn(B, () => document.getElementById("route-width").options.length === 3, null, 15000).catch(() => -1);
+    const widthsAfter = await options(B, "route-width");
+    const viasAfter = await options(B, "route-via");
+
+    // Bob routes the net with the mouse, the net class's width chosen
+    for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+    await B.page.keyboard.press("x");
+    await B.page.selectOption("#route-width", "0");
+    const before = new Set((await ev(B, () => window.kicadweb.collab.list("PCB_TRACK"))).map((t) => t.kiid));
+    const r = await routeWithMouse(B, e, { name: "rp" });
+    const added = (await ev(B, () => window.kicadweb.collab.list("PCB_TRACK"))).filter((t) => !before.has(t.kiid));
+    const widths = [...new Set(await Promise.all(added.map((t) => ev(B, (k) => window.kicadweb.collab.info(k).then((i) => i.width), t.kiid))))];
+
+    // A preset of the new list chosen, then the same project file again with that preset moved:
+    // the choice follows the width
+    await B.page.selectOption("#route-width", "2");
+    await waitIn(B, () => window.kicadweb.collab.route.info?.trackWidthIndex === 2, null, 5000).catch(() => {});
+    pro.board.design_settings.track_widths = [0.0, 0.6, 0.8];
+    const op2 = { kind: "modify", kiid: "project-file", state: Buffer.from(JSON.stringify(pro, null, 2)).toString("base64") };
+    await ev(A, (op) => {
+      const api = window.kicadweb.collab;
+      return api.session.edit(() => api.client.request("kicadweb.collab.v1.Apply", { ops: [op], capture: true }));
+    }, op2);
+    const kept = await waitIn(B, () => document.getElementById("route-width").options[2]?.textContent?.startsWith("0.8"), null, 15000)
+      .then(() => ev(B, () => ({ value: document.getElementById("route-width").value, index: window.kicadweb.collab.route.info?.trackWidthIndex })))
+      .catch(() => null);
+    await shot(B, "rp-done");
+    step({ name: "RP Alice changes the project file; Bob's open page gets the new presets and routes the net at the new class's width",
+      ok: sent.ok && toolbarMs >= 0 && result["rp-width"] === mm(cls.track_width) && widthsAfter.length === 3 && viasAfter.length === 2 && r.started && added.length > 0
+        && widths.length === 1 && widths[0] === mm(cls.track_width) && kept?.value === "1" && kept?.index === 1,
+      net: e.netName, started: r.started, routeWidth: result["rp-width"], added: added.length, widthsBefore, widthsAfter, viasAfter, toolbarMs, trackWidths: widths, kept, ...(await converged("RP")) });
+
+    // Alice undoes both: Bob's toolbar is back to the board's own presets, his choice falls back to
+    // the net class's
+    for (let i = 0; i < 2; i++) await ev(A, () => window.kicadweb.collab.session.undo());
+    const restored = await waitIn(B, (n) => document.getElementById("route-width").options.length === n, widthsBefore.length, 15000)
+      .then(() => true).catch(() => false);
+    const undone = { widths: await options(B, "route-width"), value: await ev(B, () => document.getElementById("route-width").value) };
+    step({ name: "RPu Alice undoes the project file changes; Bob's toolbar follows, back to the net class's width",
+      ok: restored && JSON.stringify(undone.widths) === JSON.stringify(widthsBefore) && undone.value === "0", undone, widthsBefore,
+      ...(await converged("RPu")) });
+    await B.page.keyboard.press("Escape");
+  }
+
   // ---- R5s: Bob opens the board again (the tracks are now part of what loads) and clicks one: the
   // selection hides it in the board and draws it on top, so it must stay drawn
   {
@@ -419,7 +491,9 @@ try {
 
   // ---- R7: Alice undoes the drag, then her last route (Ctrl+Z twice)
   {
-    const beforeR6 = result.steps.find((s) => s.name.startsWith("R5"))?.hash;
+    // The board just before the drag: the last step before it that checked convergence
+    const dragAt = result.steps.findIndex((s) => s.name.startsWith("R6 Alice drags"));
+    const beforeR6 = result.steps.slice(0, dragAt < 0 ? undefined : dragAt).findLast((s) => s.hash)?.hash;
     await A.page.keyboard.press("Control+z");
     const c1 = await converged("R7 undo drag");
     await A.page.keyboard.press("Control+z");

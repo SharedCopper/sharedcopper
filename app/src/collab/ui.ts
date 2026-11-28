@@ -6,7 +6,7 @@
 // overlay, DRC, the History panel, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterState, ZoneSettings } from "../protocol";
+import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterConfig, RouterState, ZoneSettings } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { BoardContextMenu } from "./context-menu";
@@ -323,6 +323,32 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   modeSelect.addEventListener("change", () => void route.configure({ mode: modeSelect.value as RouterState["mode"] }));
   await fillRouterChoices();
   await updateUnrouted();
+
+  // A new project file (a peer's, an undo or redo, a restore) brings new net classes and presets: the
+  // same width and via stay chosen where the new lists have them, else the net class's (index 0).
+  let routerChoicesQueue = Promise.resolve();
+  const refreshRouterChoices = async () => {
+    const before = route.info?.ok ? route.info : null;
+    const info = await route.refreshInfo();
+    if (before && info.ok) {
+      const width = before.trackWidthIndex > 0 ? before.trackWidths[before.trackWidthIndex] : undefined;
+      const wantWidth = width === undefined ? 0 : Math.max(0, info.trackWidths.findIndex((w, i) => i > 0 && w === width));
+      const via = before.viaSizeIndex > 0 ? before.viaSizes[before.viaSizeIndex] : undefined;
+      const wantVia =
+        via === undefined
+          ? 0
+          : Math.max(0, info.viaSizes.findIndex((v, i) => i > 0 && v.diameter === via.diameter && v.drill === via.drill));
+      const cfg: RouterConfig = {
+        ...(wantWidth !== info.trackWidthIndex ? { trackWidthIndex: wantWidth } : {}),
+        ...(wantVia !== info.viaSizeIndex ? { viaSizeIndex: wantVia } : {}),
+      };
+      if (Object.keys(cfg).length) await route.configure(cfg);
+    }
+    await fillRouterChoices();
+  };
+  session.onProjectFile(() => {
+    routerChoicesQueue = routerChoicesQueue.then(refreshRouterChoices, refreshRouterChoices);
+  });
 
   // ---- Zones
   const zoneFormWrap = $<HTMLDetailsElement>("zone-form-wrap");

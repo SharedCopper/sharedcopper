@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Core-level router test (core-harness/test/router-smoke.mjs): routes, a via, shove, cancel and a
-# router drag on a real board, each shared through a server copy; all copies must converge.
+# router drag on a real board, each shared through a server copy; all copies must converge. Then a
+# project-file op (a new net class, presets) received live and its net routed at once (issue #1).
 #   scripts/router/smoke.sh [board.kicad_pcb]   (default: the ESP-XB2 head test copy)
 # Output: build/router/smoke/ (report.json, log, final board)
 set -euo pipefail

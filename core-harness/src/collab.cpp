@@ -44,6 +44,7 @@
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
 #include <diff_merge/property_diff.h>
+#include <drc/drc_engine.h>
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_dimension.h>
@@ -261,6 +262,44 @@ std::string projectFileText( BOARD* aBoard )
         pf.NetSettings()->SaveToFile();
 
     return pf.FormatAsString();
+}
+
+
+/// After the board's project file was loaded live (a "project-file" op): what pcbnew does once a
+/// project's settings are loaded (PCB_EDIT_FRAME::onBoardLoaded, DIALOG_BOARD_SETUP). The DRC engine
+/// compiles each net class into an implicit rule when it starts, and the router takes its widths,
+/// via sizes and clearances from those rules (PNS_KICAD_IFACE_BASE::ImportSizes): without a restart
+/// it keeps the old net classes. Net settings changing marks the router's world stale (its
+/// BOARD_WATCH), so its next call syncs a new rule resolver.
+void projectFileLoaded( BOARD* aBoard )
+{
+    BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
+
+    aBoard->SynchronizeNetsAndNetClasses( false );
+
+    // The preset lists were replaced: keep the chosen presets where they still exist
+    if( bds.GetTrackWidthIndex() >= (int) bds.m_TrackWidthList.size() )
+        bds.SetTrackWidthIndex( 0 );
+
+    if( bds.GetViaSizeIndex() >= (int) bds.m_ViasDimensionsList.size() )
+        bds.SetViaSizeIndex( 0 );
+
+    if( bds.GetDiffPairIndex() >= (int) bds.m_DiffPairDimensionsList.size() )
+        bds.SetDiffPairIndex( 0 );
+
+    if( bds.m_DRCEngine )
+    {
+        try
+        {
+            bds.m_DRCEngine->InitEngine( aBoard->GetDesignRulesPath() );
+        }
+        catch( const PARSE_ERROR& )
+        {
+            // As pcbnew: a bad rules file is reported when DRC runs
+        }
+    }
+
+    aBoard->InitializeClearanceCache();
 }
 
 
@@ -1176,7 +1215,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         if( !KICADWEB::ReloadProjectFile( *board->GetProject(), *projectFile, &err ) )
             return errorJson( err );
 
-        board->SynchronizeNetsAndNetClasses( false );
+        projectFileLoaded( board );
     }
 
     // Then the pieces, as the schematic's Setup set them (and pcbnew after a change to the project's
