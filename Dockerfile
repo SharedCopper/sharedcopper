@@ -14,8 +14,14 @@
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
+#   freerouting the autorouter: the stock Freerouting release jar (freerouting.lock), sha256-checked
+#   jre         Eclipse Temurin 25 (LTS), the JRE Freerouting runs on, by digest (freerouting.lock)
 #   runtime     Node (slim) running server/src/main.ts as a non-root user
 # Configuration and volume: see README.md "Run it" and server/src/main.ts.
+
+# The autorouter's versions, as freerouting.lock has them (CI checks they match)
+ARG FREEROUTING_VERSION=2.6.0
+ARG TEMURIN_IMAGE=eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
 
 # ---- toolchain (keep the FROM and RUN identical to docker/emsdk.Dockerfile)
 FROM emscripten/emsdk:6.0.13@sha256:fb7864e398acfda863dfcea78b8bc8adad359fa60c6a0bbeb845931de64aa68a AS toolchain
@@ -130,8 +136,26 @@ WORKDIR /src/server
 COPY server/package.json server/bun.lock ./
 RUN bun install --frozen-lockfile --production
 
+# ---- freerouting: the autorouter (plans/autoroute.md), unmodified, run by the server as a separate
+# process; GPL-3.0-or-later. Fetched by the same script and lock as the tests use.
+FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS freerouting
+ARG APT_SNAPSHOT=20261115T000000Z
+RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+ENV ROOT=/src
+WORKDIR /src
+COPY scripts/lib scripts/lib
+COPY freerouting.lock freerouting.lock
+COPY scripts/autoroute/fetch-freerouting.sh scripts/autoroute/fetch-freerouting.sh
+RUN mkdir -p /out/freerouting && cp "$(bash scripts/autoroute/fetch-freerouting.sh | tail -1)" /out/freerouting/
+
+# ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
+FROM ${TEMURIN_IMAGE} AS jre
+
 # ---- runtime
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
+ARG FREEROUTING_VERSION
 # git: the projects' git remote (B3b) is git's own http-backend over a bare repository per project
 ARG APT_SNAPSHOT=20261115T000000Z
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
@@ -143,6 +167,8 @@ COPY --from=fonts /out/fonts fonts
 COPY --from=fplib /out-fplib fplib
 COPY --from=symlib /out-symlib symlib
 COPY --from=web /src/app/dist web
+COPY --from=jre /opt/java/openjdk /opt/java/openjdk
+COPY --from=freerouting /out/freerouting freerouting
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
 COPY server/src server/src
@@ -167,12 +193,15 @@ ENV NODE_ENV=production \
     CORE_DIR=/app/core \
     FONTS_DIR=/app/fonts \
     APP_DIR=/app/web \
-    FPLIB_DIR=/app/fplib     SYMLIB_DIR=/app/symlib \
+    FPLIB_DIR=/app/fplib \
+    SYMLIB_DIR=/app/symlib \
+    JAVA=/opt/java/openjdk/bin/java \
+    FREEROUTING_JAR=/app/freerouting/freerouting-${FREEROUTING_VERSION}.jar \
     SHAREDCOPPER_REVISION=${GIT_SHA} \
     SHAREDCOPPER_SOURCE=${SOURCE_URL}
 LABEL org.opencontainers.image.title="SharedCopper" \
       org.opencontainers.image.description="Browser-based, real-time collaborative PCB and schematic editor running KiCad's C++ engines in WebAssembly" \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later AND GPL-3.0-or-later" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later AND GPL-3.0-or-later AND GPL-2.0-only WITH Classpath-exception-2.0" \
       org.opencontainers.image.source="https://github.com/cinderblock/SharedCopper"
 
 USER node

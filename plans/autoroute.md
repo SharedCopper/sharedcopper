@@ -75,8 +75,8 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
    `POST /api/autoroute`; client `CollabSession.autoroute()`; UI `app/src/collab/autoroute.ts`
    (toolbar button beside DRC + Inspector health row). Done, e2e-tested.
 4. Done: CLI `scripts/autoroute/route.ts` (`--server` or `--local`).
-5. **[current]** Dockerfile: Temurin 25 JRE + pinned jar (`freerouting.lock`); env FREEROUTING_JAR, JAVA.
-6. Tests: server job + browser e2e (two clients, progress, apply, undo, cancel), CLI on esp-xb2-head;
+5. Done: Dockerfile: Temurin 25 JRE + pinned jar (`freerouting.lock`); env FREEROUTING_JAR, JAVA.
+6. Done (2026-11-27): image built on sentinel; scripts/autoroute/image-check.sh routes esp-xb2-head through the container (492 added, 76 unconnected at 2 passes); deploy-test.sh passed. Tests: server job + browser e2e (two clients, progress, apply, undo, cancel), CLI on esp-xb2-head;
    docs (README, deploy.md), ESP-XB2 hand-off notes.
 
 ## Findings / gotchas
@@ -125,8 +125,10 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] Session job + client apply + undo (scripts/autoroute-test.sh: 20/20, 2026-11-27)
 - [x] CLI (--server and --local route esp-xb2-head)
 - [x] UI (toolbar button + menu, Inspector row; tested through Playwright)
-- [ ] Docker image
-- [ ] Tests, docs
+- [x] Docker image (built, image-check + deploy-test pass)
+- [x] Tests, docs
+- [ ] Push to master (asked: paid CI) and deploy
+- [ ] Route esp-xb2-prog once it is placed
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
