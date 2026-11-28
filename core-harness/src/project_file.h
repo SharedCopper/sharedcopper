@@ -81,6 +81,11 @@ inline bool ReloadProjectFile( PROJECT& aProject, const std::string& aText, std:
     aProject.GetProjectFile().LoadFromFile( fn.GetPath() );
     return true;
 }
+
+/// A .kicad_pro alone for an older KiCad (a board downloaded without a project: KiCad's
+/// DowngradeProjectFileJson(), as `kicad-cli project downgrade`): {"ok", "text", "targetName", "lossy",
+/// "blocked", "entries": [{"bucket","feature","detail","count"}], "error"?}. Defined in harness.cpp.
+std::string ProjectFileDowngrade( const std::string& aText, const std::string& aTarget );
 } // namespace KICADWEB
 
 #endif

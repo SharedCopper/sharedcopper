@@ -144,14 +144,44 @@ async function download(doc: string, format: string, status: (text: string) => v
     status(`Download failed: ${body.error ?? res.status}`);
     return;
   }
+  const fileName = await saveResponse(res, "board.kicad_pcb");
+  status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"})`);
+}
+
+/** Save a download's response as the file it names. */
+async function saveResponse(res: Response, fallback: string) {
   const disposition = res.headers.get("Content-Disposition") ?? "";
-  const fileName = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? "board.kicad_pcb");
+  const fileName = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? fallback);
   const url = URL.createObjectURL(await res.blob());
   const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return fileName;
+}
+
+/** A board's .kicad_pro (a board alone: its Board Setup settings are there), for the chosen format; what an
+ *  older KiCad's would lose is asked about under @a anchor. */
+async function downloadProjectFile(doc: string, format: string, status: (text: string) => void, anchor: HTMLElement) {
+  const url = `/api/boards/${encodeURIComponent(doc)}/project-file?format=${format}`;
+  let res = await fetch(url);
+  if (res.status === 409) {
+    const body = (await res.json()) as { error?: string; report?: ExportReport };
+    const report = body.report;
+    if (!report) return status(`Download failed: ${body.error ?? res.status}`);
+    if (report.blocked) {
+      await askExport(anchor, `The project file cannot be saved for ${report.targetName}:`, report);
+      return;
+    }
+    if (!(await askExport(anchor, `Saving the project file for ${report.targetName} changes these settings:`, report))) return;
+    res = await fetch(`${url}&force=1`);
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return status(`Download failed: ${body.error ?? res.status}`);
+  }
+  const fileName = await saveResponse(res, "board.kicad_pro");
   status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"})`);
 }
 
@@ -1103,6 +1133,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     exchangeDialog,
     fabOutputs,
     boardSetup,
+    downloadProjectFile: (anchor: HTMLElement) =>
+      downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),

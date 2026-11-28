@@ -20,6 +20,8 @@
 //   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
 //   B12 the project downloaded for KiCad 10.0 has the board's settings
 //   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
+//   B14 a board alone: the ⋯ menu's Download Project File gives <board>.kicad_pro with its Board Setup values, for
+//       KiCad 10.0 and in the nightly's format
 //   B13 a board alone, downloading for KiCad 10.0: a lossy export is listed in the page (no alert or confirm): Cancel
 //       downloads nothing, Download Anyway downloads with force; a blocked one says why and offers only Close
 //   B8  phone width (390 px): the panel fits (the long pages too), a tap changes the page
@@ -542,6 +544,34 @@ try {
       ...checked({ value: dave["net-settings"].classes.Default.clearance === 0.3, noSchematic: !/schematic/i.test(note) }),
       note,
     });
+    // B14 the board's project file (it has the Default's clearance set in B7)
+    {
+      const pick = async (value) => {
+        await solo.page.selectOption("#download-format", value);
+        await solo.page.locator("#doc-menu-btn").click();
+        const [dl] = await Promise.all([
+          solo.page.waitForEvent("download", { timeout: 60000 }),
+          solo.page.locator(".popup-menu [role=menuitem]", { hasText: "Download Project File" }).click(),
+        ]);
+        const path = join(out, `${value}.kicad_pro`);
+        await dl.saveAs(path);
+        return { name: dl.suggestedFilename(), pro: JSON.parse(await readFile(path, "utf8")) };
+      };
+      const native = await pick("native");
+      const old = await pick("kicad10");
+      await solo.page.selectOption("#download-format", "kicad10");
+      const cls = (pro) => pro.net_settings?.classes?.find((c) => c.name === "Default")?.clearance;
+      step({
+        name: "B14 a board alone: Download Project File gives <board>.kicad_pro with its settings, in the nightly's format and for KiCad 10.0",
+        ...checked({
+          names: native.name === `${BOARD}.kicad_pro` && old.name === `${BOARD}.kicad_pro`,
+          native: cls(native.pro) === 0.3,
+          kicad10: cls(old.pro) === 0.3,
+        }),
+        native: native.name,
+      });
+    }
+
     // B13 the export report in the page (the server's compat report replaced by one that is lossy, then blocked)
     {
       const report = (over) => ({ ok: true, targetName: "KiCad 10.0", lossy: true, blocked: false, entries: [{ bucket: "drop", feature: "Test feature", detail: "for this test", count: 2 }], ...over });

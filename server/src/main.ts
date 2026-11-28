@@ -529,7 +529,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
 async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, doc: DocSession, parts: string[], query: URLSearchParams) {
   const what = parts[3] ?? "";
 
-  if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info() });
+  if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info(), projectFile: doc.pro !== null });
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
 
@@ -553,6 +553,11 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     return boardExport(res, doc, parts[4], query);
   }
 
+  if (what === "project-file") {
+    // The board's .kicad_pro (Board Setup's settings; a board alone has no project download)
+    return boardProjectFile(res, doc, query);
+  }
+
   if (what === "download" || what === "save") {
     const at = query.get("seq");
     const format = what === "save" ? "native" : (query.get("format") ?? "kicad10");
@@ -561,6 +566,31 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     return attachment(res, `${doc.name}.kicad_pcb`, r.data, r.headers);
   }
   return json(res, 404, { error: "unknown endpoint" });
+}
+
+/** GET /api/boards/<id>/project-file?format=kicad10|kicad9|native[&force=1][&seq=N]: `<board>.kicad_pro`. */
+function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearchParams) {
+  const at = query.get("seq");
+  if (at !== null && !(Number.isInteger(Number(at)) && Number(at) >= 0 && Number(at) <= doc.seq))
+    return json(res, 400, { error: `no seq ${at} (the board is at ${doc.seq})` });
+  const pro = at === null ? doc.pro : doc.projectFileAt(Number(at));
+  if (!pro) return json(res, 404, { error: "this board was uploaded without a project file" });
+  const headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8", "X-SharedCopper-Seq": String(at ?? doc.seq) };
+  const format = query.get("format") ?? "kicad10";
+  if (format === "native") return attachment(res, `${doc.name}.kicad_pro`, pro, headers);
+  if (format !== "kicad10" && format !== "kicad9") return json(res, 400, { error: `unknown format ${format}` });
+  const target = format === "kicad10" ? "10.0" : "9.0";
+  const r = JSON.parse(core.projectFileDowngrade(Buffer.from(pro).toString("utf8"), target)) as {
+    ok: boolean;
+    text: string;
+    targetName: string;
+    lossy: boolean;
+    blocked: boolean;
+    error?: string;
+  };
+  if (!r.ok || (r.lossy && query.get("force") !== "1"))
+    return json(res, 409, { error: r.error ?? "export would lose data; force it to export anyway", report: r });
+  return attachment(res, `${doc.name}.kicad_pro`, new TextEncoder().encode(r.text), { ...headers, "X-SharedCopper-Format": `KiCad ${target}` });
 }
 
 /** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */

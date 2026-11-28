@@ -59,6 +59,8 @@ export interface KiCadCore {
   /** One .kicad_pro of the schematic's and the board's copies (core-harness/src/project_file.h); "" if
    *  either is not a JSON object. */
   projectFileWithBoard(schematicProject: string, boardProject: string): string;
+  /** A .kicad_pro for an older KiCad (a board downloaded without a project): JSON report + {text}. */
+  projectFileDowngrade(projectFile: string, target: string): string;
   /** eeschema's ERC on the schematic now (core-harness/src/sch_erc.h): the report JSON. */
   schErcRun(sch: number): string;
   /** kicad-cli's `sch export bom` (its options) and `sch export python-bom` (core-harness/src/sch_fields_table.h). */

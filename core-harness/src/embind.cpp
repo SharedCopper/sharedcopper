@@ -68,6 +68,7 @@
  *   schExportOlder(sch, target, dryRun, force, boardProject) -> JSON (report + the sheet files for that
  *       KiCad; boardProject, the board's .kicad_pro or "", gives the board's sections)
  *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
+ *   projectFileDowngrade(projectFile, target) -> JSON (report + the .kicad_pro for that KiCad)
  *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
  *   schEditSetProps(sch, kiid, json) -> ops
  *
@@ -711,6 +712,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schListItems", &KICADWEB::SchListItems );
     emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
     emscripten::function( "projectFileWithBoard", &KICADWEB::ProjectFileWithBoard );
+    emscripten::function( "projectFileDowngrade", &KICADWEB::ProjectFileDowngrade );
     emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
     emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
 

@@ -519,8 +519,9 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   if (!info) {
     // /b/<id>: a board alone deletes on its own; a project's board only with its project
     const doc = params.get("doc")!;
-    const meta = await fetchJson<{ project?: string; name?: string; title?: string }>(`/api/boards/${encodeURIComponent(doc)}`);
+    const meta = await fetchJson<{ project?: string; name?: string; title?: string; projectFile?: boolean }>(`/api/boards/${encodeURIComponent(doc)}`);
     info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
+    if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
   }
   if (!info) return;
@@ -559,6 +560,8 @@ let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
+/** A board alone that has a project file: download it (its project's download has it otherwise). */
+let projectFileDownload: (() => void) | null = null;
 
 const projectTarget = (info: ProjectInfo): DeleteTarget => ({ kind: "project", id: info.id, name: info.title || info.name, hasBoard: !!info.board });
 
@@ -582,6 +585,7 @@ function openDocMenu() {
     items: [
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
+      ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
       ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
     ],
@@ -589,6 +593,7 @@ function openDocMenu() {
       done();
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "project-file") projectFileDownload?.();
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();
     },

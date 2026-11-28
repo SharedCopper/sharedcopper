@@ -213,11 +213,3 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the same server.
 - **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
   the server restarts.
-
-## A board alone has no way to download its project file
-
-- **Status:** in progress — `worktree-agent-a64c97fc7cfee07f8` (M11 e2's thread).
-- **What:** `GET /api/boards/<id>/download` gives the `.kicad_pcb` only. Settings kept in the `.kicad_pro` (net
-  classes and text variables set in Board Setup, imported design rules) stay on the server.
-- **Repro:** upload a board with its `.kicad_pro`, change a net class in Board Setup, download the board.
-- **Why it matters:** opening the download in KiCad loses those settings.

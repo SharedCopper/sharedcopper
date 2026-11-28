@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "project_file.h"
 #include "router.h"
 #include "schematic.h"
 #include "selection.h"
@@ -24,6 +25,7 @@
 #include <drc/drc_report.h>
 #include <drc/drc_test_provider.h>
 #include <downgrade/board_downgrade.h>
+#include <project/project_file_downgrade.h>
 #include <footprint.h>
 #include <footprint_library_adapter.h>
 #include <generators_mgr.h>
@@ -255,6 +257,48 @@ bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aEr
     return true;
 }
 
+
+std::string KICADWEB::ProjectFileDowngrade( const std::string& aText, const std::string& aTarget )
+{
+    auto fail = []( const std::string& aError )
+    { return nlohmann::json{ { "ok", false }, { "error", aError } }.dump(); };
+
+    const DOWNGRADE_TARGET* target = aTarget.empty() ? &GetDowngradeTargets().front()
+                                                     : FindDowngradeTarget( wxString::FromUTF8( aTarget ) );
+
+    if( !target )
+        return fail( "unknown target '" + aTarget + "'; valid: " + std::string( DowngradeTargetNames().utf8_str() ) );
+
+    nlohmann::json doc = nlohmann::json::parse( aText, nullptr, false, true );
+
+    if( !doc.is_object() )
+        return fail( "the project file is not a KiCad project file (a JSON object)" );
+
+    COMPATIBILITY_REPORT report;
+    DowngradeProjectFileJson( doc, *target, report );
+
+    nlohmann::json entries = nlohmann::json::array();
+
+    for( const COMPAT_ENTRY& e : report.Entries() )
+    {
+        const char* bucket = e.m_bucket == DOWNGRADE_BUCKET::KEEP    ? "keep"
+                             : e.m_bucket == DOWNGRADE_BUCKET::LOWER ? "lower"
+                             : e.m_bucket == DOWNGRADE_BUCKET::DROP  ? "drop"
+                                                                     : "block";
+        entries.push_back( { { "bucket", bucket },
+                             { "feature", std::string( e.m_feature.utf8_str() ) },
+                             { "detail", std::string( e.m_detail.utf8_str() ) },
+                             { "count", e.m_count } } );
+    }
+
+    return nlohmann::json{ { "ok", !report.IsBlocked() },
+                           { "text", doc.dump( 2 ) + "\n" },
+                           { "targetName", std::string( target->m_name.utf8_str() ) },
+                           { "lossy", report.IsLossy() },
+                           { "blocked", report.IsBlocked() },
+                           { "entries", entries } }
+            .dump();
+}
 
 std::string KICADWEB::ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, bool aForce,
                                    const wxString& aSrcPath, const wxString& aOutPath )
