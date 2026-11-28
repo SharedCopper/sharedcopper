@@ -434,3 +434,20 @@ core is renamed by Bob with a chain class and a colour (one group of two ops: th
 reaches the board, an invalid name is refused; at phone width the Net Classes and Net Chains pages fit. The first
 run found the eleven page chips squeezed into one row (each 19 px wide: a click on Formatting landed on Annotation):
 they now wrap at their own width. KiCad 10.0.8 round trip: the sheets re-save at 20260306, ERC exit 0.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (40 suites; d2 extends `sch-setup-smoke` and `sch-setup`) on `52f024c1`, 2026-11-27
+2:48–4:56 PM PST (22:48Z–00:56Z): 39 of 40 green at once, the image and its deploy test included; the project-sync
+browser test failed U4 and U5 on WebGPU (the duplicated symbol's footprint not added), green on the rerun (ISSUES.md's
+WebGPU flake). A first run on the commit before had found the sch-collab smoke's native and wasm project files
+differ after Clear Annotation: the schematic's save had started writing the whole net settings, whose label
+assignments the connectivity derives with net names that differ between the cores while the schematic is not
+annotated. The save now writes only Net Classes' own parameters; that run's sch-collab smoke is green.
+
+Gemini 4 Neon review of the README sentence, the usage paragraph and the five pages' text: took the colour error
+("Color must be #rrggbb or rgb(r, g, b)."), "Saved to the schematic, but updating the board failed: …", the notes'
+rewrites ("leave blank to inherit from Default", "Use ${NAME} in text or fields to insert its value.", "Removals and
+Embed fonts take effect when you select Apply."), the usage rewrite (color, aliases, "immediately"), "schematic and
+project settings" in the README, the net chains' empty state ("No net chains. Create net chains in desktop KiCad.")
+and plurals, "in the chain", the quoted file name; kept KiCad's "Member net/alias name cannot be empty.".

@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 merged (branch `worktree-agent-a53e50e3b432b4d53`, 2026-11-27); d2 → e → f not started (see "Where to resume" below)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 merged (branch `worktree-agent-a53e50e3b432b4d53`, 2026-11-27); d2 merged (branch `worktree-agent-a2a94634ac6fecd08`, 2026-11-27); e → f in progress (same branch)
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -984,10 +984,56 @@ Steps (increment d2):
 2. [x] Smoke (`scripts/sch-setup/smoke.sh`, steps.json extended) and its oracle (the root sheet's chains and files,
        kicad-cli's XML netlist: every net's class equals ours): all green on the third run (Findings)
 3. [x] App: protocol, worker, the five pages; e2e D10–D16 (17/17 on Cairo and WebGPU), KiCad 10.0.8 round trip
-4. [ ] Every suite (`m10-all.sh` on `6ccacd0d`, started 2026-11-27 2:03 PM PST (22:03Z)), docs, Gemini 4 Neon
-       review (done: took the colour error, "Saved to the schematic, but updating the board failed: …", the notes'
-       rewrites, the usage rewrite, "schematic and project settings" in the README, the net chains' empty state and
-       plurals, quoted file names; kept KiCad's "Member net/alias name cannot be empty."), merge
+4. [x] Every suite (`m10-all.sh` on `52f024c1`, 2026-11-27 2:48–4:56 PM PST (22:48Z–00:56Z)): 39 of 40 green at
+       once, project-sync's WebGPU U4/U5 green on the rerun (ISSUES.md's flake). The run before, on `6ccacd0d`
+       (stopped after `schview`), had found the sch-collab smoke's native/wasm project files differ (Findings): fixed in
+       `e6fdb8c`. Gemini 4 Neon review (the `tsl:public-facing-review` skill): took the colour error, "Saved to the
+       schematic, but updating the board failed: …", the notes' rewrites, the usage rewrite, "schematic and project
+       settings" in the README, the net chains' empty state and plurals, quoted file names; kept KiCad's "Member
+       net/alias name cannot be empty.". Sentinel disk: 350G free before, 343G after (someone pruned in between; nothing
+       removed by this thread). Merged
+
+Decisions (increment e, Claude, 2026-11-27, from the source at the pinned commit):
+- **Find / Find and Replace** (`core-harness/src/sch_find.h`): SCH_FIND_REPLACE_TOOL's model without the frame. The
+  candidates of a sheet are nextMatch()'s (each item; a symbol's fields and pins, a sheet's fields and pins, a
+  label's fields; by position, then KIID), the sheets in page order (FindNext()'s client sheet paths,
+  `SortByPageNumbers()`), each tested with KiCad's own `Matches()` on SCH_SEARCH_DATA set as
+  DIALOG_SCH_FIND::updateFlags() sets it (whole words over regex; selected only implies current sheet). The core
+  returns **every match at once** (sheet, top-level item KIID, which field or pin, KiCad's description, box); the
+  page steps through them as FindNext() does (from the sheet shown, wrapping with KiCad's "Reached end of
+  schematic." / "Reached end of sheet.", "No matches found."), showing each on its sheet, centred and selected.
+  A match is named by its top item's KIID plus a field index or a pin's KIID, so it survives others' edits.
+  Replace is ReplaceAndFindNext() (the match's item modified, KiCad's `Replace()`, references updated), Replace All
+  is ReplaceAll() (the first instance of each screen, references per instance, shared references once), each one
+  capturing commit: one op group. `searchAndReplace` stays false, as KiCad's dialog leaves it. Backward is not
+  offered (KiCad's dialog has the radio but does not use it). The options are per browser (eeschema's settings).
+- **Net navigator**: `RefreshNetNavigator()`'s data: the net names (NAVIGATION_QUERY, shown unescaped, sorted), a
+  wildcard filter as KiCad's (`*x*`, case aside); a net's items by sheet (`NetItems()`, lines, junctions and bus
+  entries left out) with the tree's own text: KiCad patch 0073 makes `GetNetNavigatorItemText()` a function of its
+  own. Selecting a net highlights it (the pane's net highlight), selecting an item shows its sheet, centres and
+  selects it (`onNetNavigatorSelection()`).
+- **The hierarchy navigator's Rename and Edit Page Number** (HIERARCHY_PANE): on a sub-sheet, the sheet symbol in
+  its parent's file modified (`SetName()`, `SCH_SHEET_PATH::SetPageNumber()`), one op group each; the page number
+  letters and digits only (`wxFILTER_ALPHANUMERIC`). The root has no sheet symbol to change (KiCad's Rename is not on
+  the root either). In the page they are actions of the item card when a sheet symbol is picked, inline (no
+  dialog). New / Delete Top-Level Sheet are left out (KiCad 10's virtual root is not an item of the document).
+
+Decisions (increment f, Claude, 2026-11-27, from the source at the pinned commit):
+- **Plots and netlists are kicad-cli's jobs on the server**, as c's BOM: KiCad patch 0074 moves `JobExportPlot()`,
+  `JobExportNetlist()` and `InitRenderSettings()` unchanged into `eeschema/sch_export_jobs.cpp` (`RunSchPlotJob()`,
+  `RunSchNetlistJob()`, `InitSchJobRenderSettings()`; the handler calls them once it has the schematic). The core
+  (`core-harness/src/sch_exports.h`) fills the jobs as `SCH_EXPORT_PLOT_COMMAND::doPerform()` and
+  `SCH_EXPORT_NETLIST_COMMAND::doPerform()` do, kicad-cli's option names and defaults, into scratch files that come
+  back as data. `GET /api/projects/<id>/export/plot?format=pdf|svg|dxf|ps|png&<options>` (one file as itself, a
+  file per sheet as a zip, as kicad-cli writes a folder) and `/export/netlist?format=<kicad-cli's>` run on a snapshot
+  at the current seq (`X-SharedCopper-Seq`), answering only the caller; HPGL is refused as kicad-cli refuses it.
+- **The panels** (`app/src/schematic/export-panel.ts`): Plot (DIALOG_PLOT_SCHEMATIC's format, drawing sheet, output
+  mode, background, PDF and PNG options; Plot All Pages / Plot Current Page) and Export Netlist (the eight
+  formats), each waiting for this page's edits to reach the server before it asks. Options per browser.
+- Left out of f: page settings and the drawing sheet choice (Page Settings edits the root sheet's title block and
+  paper, which are not document items yet: a new piece, as d2's root-sheet items), the color theme choice (the
+  server has KiCad's default theme only), the minimum line width (kicad-cli has no option for it), plotting to a
+  folder on the server.
 
 Where to resume (next: increment d2, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
 after d1):
@@ -1560,8 +1606,11 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   different (each shows its own sheet; the server's is the root). The Setup change runs it on every sheet.
 - M10 d2: the schematic's saved project file lacked every Net Classes change (oracle: `net-settings
   net_settings.classes.Default.wire_width: file 6, state 9`): `SchProjectFileText()` stored the ERC settings into the
-  file but not `NET_SETTINGS`, a nested settings object that `FormatAsString()` leaves out; it saves it now, as the
-  board's `projectFileText()` already did.
+  file but not `NET_SETTINGS`, a nested settings object that `FormatAsString()` leaves out. Saving it whole then made
+  the sch-collab smoke's native and wasm project files differ after Clear Annotation (`pic_programmer.kicad_pro`
+  `20af2d0a…` vs `7686f4fe…`): its label assignments (`netclass_assignments`) are derived by the connectivity, with
+  net names that differ between cores while references are `R?`. The save now writes only Net Classes' own
+  parameters (`ProjectPiecesStoreToProjectFile()`), as d1 writes only Setup's schematic-settings keys.
 - M10 d2: native vs wasm, the first potential net chain differed (`"from": ["Q1", "1"]` vs `["P1", "2"]`): which end
   an inferred chain starts from depends on the walk. Potentials list the smaller terminal first; committing matches
   either orientation; the chain keeps the given order (`resolveTerminals()` takes the saved references).
@@ -1621,6 +1670,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       patch): merged into master after every suite passed (40/40 at once): `58bf875`, `4df29b1`, `70c5ada`, results
       `f78a31d`, merge `c3a9db9` (after master's B3c: the Setup smoke and test and the project test green again); CI
       "Build image" run 46053746005 succeeded
+- [x] M10 increment d2 (Schematic Setup's Project and Schematic Data pages; the net settings and text variables
+      shared with the board; no KiCad patch): merged into master after every suite passed (39/40 at once, the 40th on
+      its rerun): `174c4a5`, `3c6c9d2`, `ddf5f58`, `a048e31`, `e6fdb8c`, results `b96bbc2`
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
