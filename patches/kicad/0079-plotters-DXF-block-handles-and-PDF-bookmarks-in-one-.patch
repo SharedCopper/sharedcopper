@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 18:43:27 -0800
+Subject: [PATCH] plotters: DXF block handles and PDF bookmarks in one order on
+ every build
+
+DXF_PLOTTER took a block's and its end's handles in one call, in the order the
+compiler evaluates arguments (GCC and Clang differ); they are taken first, in
+GCC's order. PDF_PLOTTER sorted a page's bookmarks by title with std::sort,
+leaving bookmarks of one title to the standard library; stable_sort keeps
+them in plot order.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ common/plotters/DXF_plotter.cpp |  9 +++++++--
+ common/plotters/PDF_plotter.cpp | 11 ++++++-----
+ 2 files changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/common/plotters/DXF_plotter.cpp b/common/plotters/DXF_plotter.cpp
+index bbffdfdfc4b779a92bca76437159edc268c9bdb9..916146cca814c01684b46b1e8e0a55657b8d0d58 100644
+--- a/common/plotters/DXF_plotter.cpp
++++ b/common/plotters/DXF_plotter.cpp
+@@ -1141,6 +1141,11 @@ bool DXF_PLOTTER::StartPlot( const wxString& aPageNumber )
+ 
+     for( const DXF_LAYOUT& l : m_dxfLayouts )
+     {
++        // Two handles in one call were taken in the order the compiler evaluates arguments in (GCC: the
++        // block end's first); taken in that order here, so every build writes the same file
++        std::string blockEndHandle = nextHandle();
++        std::string blockHandle = nextHandle();
++
+         fmt::print( m_outputFile,
+                     "  0\n"
+                     "BLOCK\n"
+@@ -1163,12 +1168,12 @@ bool DXF_PLOTTER::StartPlot( const wxString& aPageNumber )
+                     "{}"
+                     "  8\n0\n"
+                     "100\nAcDbBlockEnd\n",
+-                    nextHandle(),
++                    blockHandle,
+                     l.blockRecordHandle,
+                     l.isPaperSpace ? " 67\n1\n" : "",
+                     l.blockName,
+                     l.blockName,
+-                    nextHandle(),
++                    blockEndHandle,
+                     l.blockRecordHandle,
+                     l.isPaperSpace ? " 67\n1\n" : "" );
+     }
+diff --git a/common/plotters/PDF_plotter.cpp b/common/plotters/PDF_plotter.cpp
+index 666e58bc7ab18d52673ae3a9ed7fe89f7f3cad60..ae1bca989fad5c1bbae3e04cdb16469e669a8f05 100644
+--- a/common/plotters/PDF_plotter.cpp
++++ b/common/plotters/PDF_plotter.cpp
+@@ -1195,11 +1195,12 @@ void PDF_PLOTTER::ClosePage()
+             addOutlineNode( groupOutlineNode, actionHandle, ref );
+         }
+ 
+-        std::sort( groupOutlineNode->children.begin(), groupOutlineNode->children.end(),
+-                   []( const OUTLINE_NODE* a, const OUTLINE_NODE* b ) -> bool
+-                   {
+-                       return a->title < b->title;
+-                   } );
++        // (bookmarks of one title stay in plot order: std::sort left them to the standard library)
++        std::stable_sort( groupOutlineNode->children.begin(), groupOutlineNode->children.end(),
++                          []( const OUTLINE_NODE* a, const OUTLINE_NODE* b ) -> bool
++                          {
++                              return a->title < b->title;
++                          } );
+     }
+ 
+     // Clean up

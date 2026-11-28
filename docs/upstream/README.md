@@ -59,7 +59,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **WebGPU renderer:** 0025 (render loop one step at a time), 0026 (shaders to WGSL), 0027 (WebGPU
   RHI device). Upstream's new RHI is the natural home if KiCad ever wants a web target.
 - **Deterministic results across peers:** 0050 (drag item sets in KIID order), 0063 (write teardrop
-  zones' UUIDs so every load names them alike).
+  zones' UUIDs so every load names them alike), 0078 (a schematic plot's items of one type and layer in
+  KIID order, not R-tree order), 0079 (DXF block handles in one evaluation order, PDF bookmarks with a
+  stable sort), 0080 (a SPICE model port's name from its first hierarchical label in KIID order).
 - **Frameless tools and headless hosts:** 0021, 0045 (layer order outside the canvas), 0028
   (router), 0029, 0030, 0047, 0049 (selection), 0031 (exchange), 0034 (align), 0035 (placement),
   0048, 0052, 0053, 0056 (schematic edit, wire, place, sheet tools), 0054 (annotate), 0055
@@ -68,7 +70,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   0068 (the Symbol Fields Table's reference helpers next to its model), 0070 (Change / Update Symbols'
   logic out of the dialog: `CHANGE_SYMBOLS`), 0071 (Swap, Swap Pins, Swap Pin Labels, Swap Unit Labels and
   the attribute toggles without a frame, on the caller's commit), 0076 (the net navigator's item text as
-  a function of its own, for a headless navigator).
+  a function of its own, for a headless navigator), 0077 (the schematic plot and netlist jobs out of the
+  jobs handler, so a host runs them without `kicad-cli`).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

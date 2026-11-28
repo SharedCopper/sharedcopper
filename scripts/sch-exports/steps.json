@@ -1,0 +1,8 @@
+{
+  "steps": [
+    { "do": "sch", "script": { "steps": [
+      { "by": "a", "do": "setup", "kiid": "sch-formatting", "changes": { "/drawing/default_text_size": 60, "/drawing/junction_size_choice": 4 } },
+      { "by": "b", "do": "setup", "kiid": "text-variables", "changes": { "/text_variables/REVISION": "C" } }
+    ] } }
+  ]
+}

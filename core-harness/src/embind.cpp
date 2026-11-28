@@ -90,6 +90,9 @@
  *   schReplaceAll(sch, json) -> ops, schNetNavigatorNets(sch), schNetNavigatorNet(sch, net),
  *   schSheetRename(sch, json), schSheetSetPage(sch, json) -> ops (the hierarchy navigator's)
  *
+ * kicad-cli's plots and netlists (sch_exports.h, the server's export jobs): schPlotJob(sch, optionsJson),
+ *   schNetlistJob(sch, optionsJson) -> {"ok", "exitCode", "report", "files": [{"name", "data"}]}
+ *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
@@ -184,6 +187,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
+#include "sch_exports.h"
 #include "sch_find.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
@@ -736,6 +740,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schReplaceAll", &KICADWEB::SchReplaceAll );
     emscripten::function( "schNetNavigatorNets", &KICADWEB::SchNetNavigatorNets );
     emscripten::function( "schNetNavigatorNet", &KICADWEB::SchNetNavigatorNet );
+    emscripten::function( "schPlotJob", &KICADWEB::SchPlotJob );
+    emscripten::function( "schNetlistJob", &KICADWEB::SchNetlistJob );
     emscripten::function( "schSheetRename", &KICADWEB::SchSheetRename );
     emscripten::function( "schSheetSetPage", &KICADWEB::SchSheetSetPage );
     emscripten::function( "schEmbeddedFileAdd", &KICADWEB::SchEmbeddedFileAdd );

@@ -1,0 +1,17 @@
+[
+  { "kind": "netlist", "options": { "format": "kicadsexpr" } },
+  { "kind": "netlist", "options": { "format": "kicadxml" } },
+  { "kind": "netlist", "options": { "format": "orcadpcb2" } },
+  { "kind": "netlist", "options": { "format": "cadstar" } },
+  { "kind": "netlist", "options": { "format": "spice" } },
+  { "kind": "netlist", "options": { "format": "spicemodel" } },
+  { "kind": "netlist", "options": { "format": "pads" } },
+  { "kind": "netlist", "options": { "format": "allegro" } },
+  { "kind": "plot", "options": { "format": "svg" } },
+  { "kind": "plot", "options": { "format": "svg", "black-and-white": true, "exclude-drawing-sheet": true, "no-background-color": true } },
+  { "kind": "plot", "options": { "format": "dxf" } },
+  { "kind": "plot", "options": { "format": "ps" } },
+  { "kind": "plot", "options": { "format": "pdf" } },
+  { "kind": "plot", "options": { "format": "pdf", "pages": "1", "exclude-pdf-property-popups": true } },
+  { "kind": "plot", "options": { "format": "png", "dpi": 150 } }
+]

@@ -1,0 +1,733 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 14:15:50 -0800
+Subject: [PATCH] eeschema: move the plot and netlist export jobs out of the
+ jobs handler
+
+JobExportPlot(), JobExportNetlist() and InitRenderSettings() unchanged from the
+point where they have the schematic, as RunSchPlotJob(), RunSchNetlistJob()
+and InitSchJobRenderSettings() in sch_export_jobs.cpp (as the BOM jobs moved):
+a headless caller with a schematic of its own runs kicad-cli's exports.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ eeschema/eeschema_jobs_handler.cpp | 299 +-------------------------
+ eeschema/sch_export_jobs.cpp       | 332 +++++++++++++++++++++++++++++
+ eeschema/sch_export_jobs.h         |  29 +++
+ 3 files changed, 364 insertions(+), 296 deletions(-)
+
+diff --git a/eeschema/eeschema_jobs_handler.cpp b/eeschema/eeschema_jobs_handler.cpp
+index 9ec61755509d2ea834201927b91673430df08056..3f6325beed8c2e21236503e387ce2c4f0e01f50f 100644
+--- a/eeschema/eeschema_jobs_handler.cpp
++++ b/eeschema/eeschema_jobs_handler.cpp
+@@ -286,52 +286,7 @@ SCHEMATIC* EESCHEMA_JOBS_HANDLER::getSchematic( const wxString& aPath, bool aReq
+ void EESCHEMA_JOBS_HANDLER::InitRenderSettings( SCH_RENDER_SETTINGS* aRenderSettings, const wxString& aTheme,
+                                                 SCHEMATIC* aSch, const wxString& aDrawingSheetOverride )
+ {
+-    COLOR_SETTINGS* cs = ::GetColorSettings( aTheme );
+-    aRenderSettings->LoadColors( cs );
+-    aRenderSettings->m_ShowHiddenPins = false;
+-    aRenderSettings->m_ShowHiddenFields = false;
+-    aRenderSettings->m_ShowPinAltIcons = false;
+-
+-    aRenderSettings->SetDefaultPenWidth( aSch->Settings().m_DefaultLineWidth );
+-    aRenderSettings->m_LabelSizeRatio = aSch->Settings().m_LabelSizeRatio;
+-    aRenderSettings->m_TextOffsetRatio = aSch->Settings().m_TextOffsetRatio;
+-    aRenderSettings->m_PinSymbolSize = aSch->Settings().m_PinSymbolSize;
+-    aRenderSettings->m_ShowDNPMarkers = aSch->Settings().m_ShowDNPMarkers;
+-
+-    aRenderSettings->SetDashLengthRatio( aSch->Settings().m_DashedLineDashRatio );
+-    aRenderSettings->SetGapLengthRatio( aSch->Settings().m_DashedLineGapRatio );
+-
+-    // Load the drawing sheet from the filename stored in BASE_SCREEN::m_DrawingSheetFileName.
+-    // If empty, or not existing, the default drawing sheet is loaded.
+-
+-    auto loadSheet = [&]( const wxString& path ) -> bool
+-    {
+-        wxString msg;
+-
+-        if( !DS_DATA_MODEL::GetTheInstance().LoadFromName( path, wxGetCwd(), &aSch->Project(),
+-                                                           { aSch->GetEmbeddedFiles() }, &msg ) )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Error loading drawing sheet '%s'." ), path ) + wxS( "\n" ) + msg
+-                                        + wxS( "\n" ),
+-                                RPT_SEVERITY_ERROR );
+-            return false;
+-        }
+-
+-        return true;
+-    };
+-
+-    // try to load the override first
+-    if( !aDrawingSheetOverride.IsEmpty() && loadSheet( aDrawingSheetOverride ) )
+-        return;
+-
+-    if( aSch->Settings().m_SchDrawingSheetFileName == wxS( "empty.kicad_wks" ) )
+-    {
+-        DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
+-        return;
+-    }
+-
+-    // no override or failed override continues here
+-    loadSheet( aSch->Settings().m_SchDrawingSheetFileName );
++    InitSchJobRenderSettings( aRenderSettings, aTheme, aSch, aDrawingSheetOverride, m_reporter );
+ }
+ 
+ 
+@@ -352,142 +307,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportPlot( JOB* aJob )
+     if( !sch )
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
+-    // while the CLI path populates m_variantNames directly.  Prefer the scalar so a
+-    // dialog-edited selection always wins over a stale list left over from CLI input.
+-    wxString variantName;
+-
+-    if( !aPlotJob->m_variant.IsEmpty() )
+-        variantName = aPlotJob->m_variant;
+-    else if( !aPlotJob->m_variantNames.empty() )
+-        variantName = aPlotJob->m_variantNames.front();
+-
+-    if( !variantName.IsEmpty() && variantName != wxS( "all" ) )
+-        sch->SetCurrentVariant( variantName );
+-
+-    std::unique_ptr<SCH_RENDER_SETTINGS> renderSettings = std::make_unique<SCH_RENDER_SETTINGS>();
+-    InitRenderSettings( renderSettings.get(), aPlotJob->m_theme, sch, aPlotJob->m_drawingSheet );
+-
+-    wxString font = aPlotJob->m_defaultFont;
+-
+-    if( font.IsEmpty() )
+-    {
+-        EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+-        font = cfg ? cfg->m_Appearance.default_font : wxString( KICAD_FONT_NAME );
+-    }
+-
+-    renderSettings->SetDefaultFont( font );
+-    renderSettings->SetMinPenWidth( aPlotJob->m_minPenWidth );
+-
+-    // Clear cached bounding boxes for all text items so they're recomputed with the correct
+-    // default font. This is necessary because text bounding boxes may have been cached during
+-    // schematic loading before the render settings (and thus default font) were configured.
+-    SCH_SCREENS screens( sch->Root() );
+-
+-    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+-    {
+-        for( SCH_ITEM* item : screen->Items() )
+-            item->ClearCaches();
+-
+-        for( const auto& [libItemName, libSymbol] : screen->GetLibSymbols() )
+-            libSymbol->ClearCaches();
+-    }
+-
+-    std::unique_ptr<SCH_PLOTTER> schPlotter = std::make_unique<SCH_PLOTTER>( sch );
+-
+-    PLOT_FORMAT format = PLOT_FORMAT::PDF;
+-
+-    switch( aPlotJob->m_plotFormat )
+-    {
+-    case SCH_PLOT_FORMAT::DXF: format = PLOT_FORMAT::DXF; break;
+-    case SCH_PLOT_FORMAT::PDF: format = PLOT_FORMAT::PDF; break;
+-    case SCH_PLOT_FORMAT::SVG: format = PLOT_FORMAT::SVG; break;
+-    case SCH_PLOT_FORMAT::POST: format = PLOT_FORMAT::POST; break;
+-    case SCH_PLOT_FORMAT::PNG: format = PLOT_FORMAT::PNG; break;
+-    case SCH_PLOT_FORMAT::HPGL: /* no longer supported */ break;
+-    }
+-
+-    int pageSizeSelect = PageFormatReq::PAGE_SIZE_AUTO;
+-
+-    switch( aPlotJob->m_pageSizeSelect )
+-    {
+-    case JOB_PAGE_SIZE::PAGE_SIZE_A: pageSizeSelect = PageFormatReq::PAGE_SIZE_A; break;
+-    case JOB_PAGE_SIZE::PAGE_SIZE_A4: pageSizeSelect = PageFormatReq::PAGE_SIZE_A4; break;
+-    case JOB_PAGE_SIZE::PAGE_SIZE_AUTO: pageSizeSelect = PageFormatReq::PAGE_SIZE_AUTO; break;
+-    }
+-
+-    wxFileName defaultFn = sch->GetFileName();
+-    defaultFn.SetExt( GetDefaultPlotExtension( format ) );
+-
+-    if( !aPlotJob->GetOutputPathIsDirectory() && aPlotJob->GetConfiguredOutputPath().IsEmpty() )
+-        aPlotJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
+-
+-    wxString outPath = aPlotJob->GetFullOutputPath( &sch->Project() );
+-
+-    // A folder in file mode gets the default name inside it
+-    if( !aPlotJob->GetOutputPathIsDirectory() )
+-        outPath = JOB::AppendDefaultFileName( outPath, defaultFn.GetFullName() );
+-
+-    if( !PATHS::EnsurePathExists( outPath, !aPlotJob->GetOutputPathIsDirectory() ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    SCH_PLOT_OPTS plotOpts;
+-    plotOpts.m_blackAndWhite = aPlotJob->m_blackAndWhite;
+-    plotOpts.m_PDFPropertyPopups = aPlotJob->m_PDFPropertyPopups;
+-    plotOpts.m_PDFHierarchicalLinks = aPlotJob->m_PDFHierarchicalLinks;
+-    plotOpts.m_PDFMetadata = aPlotJob->m_PDFMetadata;
+-
+-    if( aPlotJob->GetOutputPathIsDirectory() )
+-    {
+-        plotOpts.m_outputDirectory = outPath;
+-        plotOpts.m_outputFile = wxEmptyString;
+-    }
+-    else
+-    {
+-        plotOpts.m_outputDirectory = wxEmptyString;
+-        plotOpts.m_outputFile = outPath;
+-    }
+-
+-    plotOpts.m_pageSizeSelect = pageSizeSelect;
+-    plotOpts.m_plotAll = aPlotJob->m_plotAll;
+-    plotOpts.m_plotDrawingSheet = aPlotJob->m_plotDrawingSheet;
+-    plotOpts.m_plotPages = aPlotJob->m_plotPages;
+-
+-    if( !aPlotJob->m_sheetPath.IsEmpty() )
+-        plotOpts.m_sheetPath = sch->Hierarchy().GetSheetPathByKIIDPath( KIID_PATH( aPlotJob->m_sheetPath ) );
+-
+-    plotOpts.m_theme = aPlotJob->m_theme;
+-    plotOpts.m_useBackgroundColor = aPlotJob->m_useBackgroundColor;
+-    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over;
+-
+-    if( !variantName.IsEmpty() )
+-        plotOpts.m_variant = variantName;
+-
+-    // Always export dxf in mm by kicad-cli (similar to Pcbnew)
+-    plotOpts.m_DXF_File_Unit = DXF_UNITS::MM;
+-
+-    if( aPlotJob->m_plotFormat == SCH_PLOT_FORMAT::PNG )
+-    {
+-        JOB_EXPORT_SCH_PLOT_PNG* pngJob = static_cast<JOB_EXPORT_SCH_PLOT_PNG*>( aPlotJob );
+-        plotOpts.m_pngDPI = pngJob->m_dpi;
+-        plotOpts.m_pngAntialias = pngJob->m_antialias;
+-    }
+-
+-    schPlotter->Plot( format, plotOpts, renderSettings.get(), m_reporter );
+-
+-    if( m_reporter->HasMessageOfSeverity( RPT_SEVERITY_ERROR ) )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    for( const wxString& outputPath : schPlotter->GetOutputFilePaths() )
+-        aJob->AddOutput( outputPath );
+-
+-    return CLI::EXIT_CODES::OK;
++    return RunSchPlotJob( aPlotJob, sch, m_reporter );
+ }
+ 
+ 
+@@ -502,120 +322,7 @@ int EESCHEMA_JOBS_HANDLER::JobExportNetlist( JOB* aJob )
+     if( !sch )
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    aJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
+-    sch->Project().ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    // Apply variant if specified
+-    if( !aNetJob->m_variantNames.empty() )
+-    {
+-        // For netlist export, we use the first variant name from the set
+-        wxString variantName = *aNetJob->m_variantNames.begin();
+-
+-        if( variantName != wxS( "all" ) )
+-            sch->SetCurrentVariant( variantName );
+-    }
+-
+-    // Annotation warning check
+-    SCH_REFERENCE_LIST referenceList;
+-    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER );
+-
+-    if( referenceList.GetCount() > 0 )
+-    {
+-        if( referenceList.CheckAnnotation(
+-                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
+-                    {
+-                        // We're only interested in the end result -- either errors or not
+-                    } )
+-            > 0 )
+-        {
+-            m_reporter->Report( _( "Warning: schematic has annotation errors, please use the "
+-                                   "schematic editor to fix them\n" ),
+-                                RPT_SEVERITY_WARNING );
+-        }
+-    }
+-
+-    // Test duplicate sheet names:
+-    ERC_TESTER erc( sch );
+-
+-    if( erc.TestDuplicateSheetNames( false ) > 0 )
+-        m_reporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
+-
+-    std::unique_ptr<NETLIST_EXPORTER_BASE> helper;
+-    unsigned                               netlistOption = 0;
+-
+-    wxString fileExt;
+-
+-    switch( aNetJob->format )
+-    {
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::KICADSEXPR:
+-        fileExt = FILEEXT::NetlistFileExtension;
+-        helper = std::make_unique<NETLIST_EXPORTER_KICAD>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::ORCADPCB2:
+-        fileExt = FILEEXT::OrCadPcb2NetlistFileExtension;
+-        helper = std::make_unique<NETLIST_EXPORTER_ORCADPCB2>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::CADSTAR:
+-        fileExt = FILEEXT::CadstarNetlistFileExtension;
+-        helper = std::make_unique<NETLIST_EXPORTER_CADSTAR>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::SPICE:
+-        fileExt = FILEEXT::SpiceFileExtension;
+-        netlistOption = NETLIST_EXPORTER_SPICE::OPTION_SIM_COMMAND;
+-        helper = std::make_unique<NETLIST_EXPORTER_SPICE>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::SPICEMODEL:
+-        fileExt = FILEEXT::SpiceFileExtension;
+-        helper = std::make_unique<NETLIST_EXPORTER_SPICE_MODEL>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::KICADXML:
+-        fileExt = wxS( "xml" );
+-        helper = std::make_unique<NETLIST_EXPORTER_XML>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::PADS:
+-        fileExt = wxS( "asc" );
+-        helper = std::make_unique<NETLIST_EXPORTER_PADS>( sch, m_kiway );
+-        break;
+-
+-    case JOB_EXPORT_SCH_NETLIST::FORMAT::ALLEGRO:
+-        fileExt = wxS( "txt" );
+-        helper = std::make_unique<NETLIST_EXPORTER_ALLEGRO>( sch, m_kiway );
+-        break;
+-
+-    default:
+-        m_reporter->Report( _( "Unknown netlist format.\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    wxFileName defaultFn = sch->GetFileName();
+-    defaultFn.SetExt( fileExt );
+-
+-    if( aNetJob->GetConfiguredOutputPath().IsEmpty() )
+-        aNetJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
+-
+-    wxString outPath = JOB::AppendDefaultFileName( aNetJob->GetFullOutputPath( &sch->Project() ),
+-                                                   defaultFn.GetFullName() );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    bool res = helper->WriteNetlist( outPath, netlistOption, *m_reporter );
+-
+-    if( !res )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    aJob->AddOutput( outPath );
+-
+-    return CLI::EXIT_CODES::OK;
++    return RunSchNetlistJob( aNetJob, sch, m_kiway, m_reporter );
+ }
+ 
+ 
+diff --git a/eeschema/sch_export_jobs.cpp b/eeschema/sch_export_jobs.cpp
+index 3a21e9c4cc20bf6e391640d2303a94ac8f822ecd..a62fb098e1e9d840057439acb9b82cabbc765521 100644
+--- a/eeschema/sch_export_jobs.cpp
++++ b/eeschema/sch_export_jobs.cpp
+@@ -24,6 +24,24 @@
+  */
+ 
+ #include <sch_export_jobs.h>
++#include <drawing_sheet/ds_data_model.h>
++#include <eeschema_settings.h>
++#include <font/kicad_font_name.h>
++#include <jobs/job_export_sch_netlist.h>
++#include <jobs/job_export_sch_plot.h>
++#include <netlist_exporter_allegro.h>
++#include <netlist_exporter_cadstar.h>
++#include <netlist_exporter_kicad.h>
++#include <netlist_exporter_orcadpcb2.h>
++#include <netlist_exporter_pads.h>
++#include <netlist_exporter_spice.h>
++#include <netlist_exporter_spice_model.h>
++#include <pgm_base.h>
++#include <plotters/plotter.h>
++#include <sch_painter.h>
++#include <sch_plotter.h>
++#include <settings/color_settings.h>
++#include <settings/settings_manager.h>
+ 
+ #include <cli/exit_codes.h>
+ #include <common.h>
+@@ -490,3 +508,317 @@ int RunSchPythonBomJob( JOB_EXPORT_SCH_PYTHONBOM* aNetJob, SCHEMATIC* sch, KIWAY
+ 
+     return CLI::EXIT_CODES::OK;
+ }
++
++
++void InitSchJobRenderSettings( SCH_RENDER_SETTINGS* aRenderSettings, const wxString& aTheme, SCHEMATIC* aSch,
++                                const wxString& aDrawingSheetOverride, REPORTER* aReporter )
++{
++    COLOR_SETTINGS* cs = ::GetColorSettings( aTheme );
++    aRenderSettings->LoadColors( cs );
++    aRenderSettings->m_ShowHiddenPins = false;
++    aRenderSettings->m_ShowHiddenFields = false;
++    aRenderSettings->m_ShowPinAltIcons = false;
++
++    aRenderSettings->SetDefaultPenWidth( aSch->Settings().m_DefaultLineWidth );
++    aRenderSettings->m_LabelSizeRatio = aSch->Settings().m_LabelSizeRatio;
++    aRenderSettings->m_TextOffsetRatio = aSch->Settings().m_TextOffsetRatio;
++    aRenderSettings->m_PinSymbolSize = aSch->Settings().m_PinSymbolSize;
++    aRenderSettings->m_ShowDNPMarkers = aSch->Settings().m_ShowDNPMarkers;
++
++    aRenderSettings->SetDashLengthRatio( aSch->Settings().m_DashedLineDashRatio );
++    aRenderSettings->SetGapLengthRatio( aSch->Settings().m_DashedLineGapRatio );
++
++    // Load the drawing sheet from the filename stored in BASE_SCREEN::m_DrawingSheetFileName.
++    // If empty, or not existing, the default drawing sheet is loaded.
++
++    auto loadSheet = [&]( const wxString& path ) -> bool
++    {
++        wxString msg;
++
++        if( !DS_DATA_MODEL::GetTheInstance().LoadFromName( path, wxGetCwd(), &aSch->Project(),
++                                                           { aSch->GetEmbeddedFiles() }, &msg ) )
++        {
++            aReporter->Report( wxString::Format( _( "Error loading drawing sheet '%s'." ), path ) + wxS( "\n" ) + msg
++                                        + wxS( "\n" ),
++                                RPT_SEVERITY_ERROR );
++            return false;
++        }
++
++        return true;
++    };
++
++    // try to load the override first
++    if( !aDrawingSheetOverride.IsEmpty() && loadSheet( aDrawingSheetOverride ) )
++        return;
++
++    if( aSch->Settings().m_SchDrawingSheetFileName == wxS( "empty.kicad_wks" ) )
++    {
++        DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
++        return;
++    }
++
++    // no override or failed override continues here
++    loadSheet( aSch->Settings().m_SchDrawingSheetFileName );
++}
++
++
++int RunSchPlotJob( JOB_EXPORT_SCH_PLOT* aPlotJob, SCHEMATIC* sch, REPORTER* aReporter )
++{
++
++    aPlotJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
++    sch->Project().ApplyTextVars( aPlotJob->GetVarOverrides() );
++
++    // Determine the variant to use.  The dialog edit path writes m_variant (the scalar),
++    // while the CLI path populates m_variantNames directly.  Prefer the scalar so a
++    // dialog-edited selection always wins over a stale list left over from CLI input.
++    wxString variantName;
++
++    if( !aPlotJob->m_variant.IsEmpty() )
++        variantName = aPlotJob->m_variant;
++    else if( !aPlotJob->m_variantNames.empty() )
++        variantName = aPlotJob->m_variantNames.front();
++
++    if( !variantName.IsEmpty() && variantName != wxS( "all" ) )
++        sch->SetCurrentVariant( variantName );
++
++    std::unique_ptr<SCH_RENDER_SETTINGS> renderSettings = std::make_unique<SCH_RENDER_SETTINGS>();
++    InitSchJobRenderSettings( renderSettings.get(), aPlotJob->m_theme, sch, aPlotJob->m_drawingSheet, aReporter );
++
++    wxString font = aPlotJob->m_defaultFont;
++
++    if( font.IsEmpty() )
++    {
++        EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
++        font = cfg ? cfg->m_Appearance.default_font : wxString( KICAD_FONT_NAME );
++    }
++
++    renderSettings->SetDefaultFont( font );
++    renderSettings->SetMinPenWidth( aPlotJob->m_minPenWidth );
++
++    // Clear cached bounding boxes for all text items so they're recomputed with the correct
++    // default font. This is necessary because text bounding boxes may have been cached during
++    // schematic loading before the render settings (and thus default font) were configured.
++    SCH_SCREENS screens( sch->Root() );
++
++    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
++    {
++        for( SCH_ITEM* item : screen->Items() )
++            item->ClearCaches();
++
++        for( const auto& [libItemName, libSymbol] : screen->GetLibSymbols() )
++            libSymbol->ClearCaches();
++    }
++
++    std::unique_ptr<SCH_PLOTTER> schPlotter = std::make_unique<SCH_PLOTTER>( sch );
++
++    PLOT_FORMAT format = PLOT_FORMAT::PDF;
++
++    switch( aPlotJob->m_plotFormat )
++    {
++    case SCH_PLOT_FORMAT::DXF: format = PLOT_FORMAT::DXF; break;
++    case SCH_PLOT_FORMAT::PDF: format = PLOT_FORMAT::PDF; break;
++    case SCH_PLOT_FORMAT::SVG: format = PLOT_FORMAT::SVG; break;
++    case SCH_PLOT_FORMAT::POST: format = PLOT_FORMAT::POST; break;
++    case SCH_PLOT_FORMAT::PNG: format = PLOT_FORMAT::PNG; break;
++    case SCH_PLOT_FORMAT::HPGL: /* no longer supported */ break;
++    }
++
++    int pageSizeSelect = PageFormatReq::PAGE_SIZE_AUTO;
++
++    switch( aPlotJob->m_pageSizeSelect )
++    {
++    case JOB_PAGE_SIZE::PAGE_SIZE_A: pageSizeSelect = PageFormatReq::PAGE_SIZE_A; break;
++    case JOB_PAGE_SIZE::PAGE_SIZE_A4: pageSizeSelect = PageFormatReq::PAGE_SIZE_A4; break;
++    case JOB_PAGE_SIZE::PAGE_SIZE_AUTO: pageSizeSelect = PageFormatReq::PAGE_SIZE_AUTO; break;
++    }
++
++    wxFileName defaultFn = sch->GetFileName();
++    defaultFn.SetExt( GetDefaultPlotExtension( format ) );
++
++    if( !aPlotJob->GetOutputPathIsDirectory() && aPlotJob->GetConfiguredOutputPath().IsEmpty() )
++        aPlotJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
++
++    wxString outPath = aPlotJob->GetFullOutputPath( &sch->Project() );
++
++    // A folder in file mode gets the default name inside it
++    if( !aPlotJob->GetOutputPathIsDirectory() )
++        outPath = JOB::AppendDefaultFileName( outPath, defaultFn.GetFullName() );
++
++    if( !PATHS::EnsurePathExists( outPath, !aPlotJob->GetOutputPathIsDirectory() ) )
++    {
++        aReporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    SCH_PLOT_OPTS plotOpts;
++    plotOpts.m_blackAndWhite = aPlotJob->m_blackAndWhite;
++    plotOpts.m_PDFPropertyPopups = aPlotJob->m_PDFPropertyPopups;
++    plotOpts.m_PDFHierarchicalLinks = aPlotJob->m_PDFHierarchicalLinks;
++    plotOpts.m_PDFMetadata = aPlotJob->m_PDFMetadata;
++
++    if( aPlotJob->GetOutputPathIsDirectory() )
++    {
++        plotOpts.m_outputDirectory = outPath;
++        plotOpts.m_outputFile = wxEmptyString;
++    }
++    else
++    {
++        plotOpts.m_outputDirectory = wxEmptyString;
++        plotOpts.m_outputFile = outPath;
++    }
++
++    plotOpts.m_pageSizeSelect = pageSizeSelect;
++    plotOpts.m_plotAll = aPlotJob->m_plotAll;
++    plotOpts.m_plotDrawingSheet = aPlotJob->m_plotDrawingSheet;
++    plotOpts.m_plotPages = aPlotJob->m_plotPages;
++
++    if( !aPlotJob->m_sheetPath.IsEmpty() )
++        plotOpts.m_sheetPath = sch->Hierarchy().GetSheetPathByKIIDPath( KIID_PATH( aPlotJob->m_sheetPath ) );
++
++    plotOpts.m_theme = aPlotJob->m_theme;
++    plotOpts.m_useBackgroundColor = aPlotJob->m_useBackgroundColor;
++    plotOpts.m_plotHopOver = aPlotJob->m_show_hop_over;
++
++    if( !variantName.IsEmpty() )
++        plotOpts.m_variant = variantName;
++
++    // Always export dxf in mm by kicad-cli (similar to Pcbnew)
++    plotOpts.m_DXF_File_Unit = DXF_UNITS::MM;
++
++    if( aPlotJob->m_plotFormat == SCH_PLOT_FORMAT::PNG )
++    {
++        JOB_EXPORT_SCH_PLOT_PNG* pngJob = static_cast<JOB_EXPORT_SCH_PLOT_PNG*>( aPlotJob );
++        plotOpts.m_pngDPI = pngJob->m_dpi;
++        plotOpts.m_pngAntialias = pngJob->m_antialias;
++    }
++
++    schPlotter->Plot( format, plotOpts, renderSettings.get(), aReporter );
++
++    if( aReporter->HasMessageOfSeverity( RPT_SEVERITY_ERROR ) )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    for( const wxString& outputPath : schPlotter->GetOutputFilePaths() )
++        aPlotJob->AddOutput( outputPath );
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int RunSchNetlistJob( JOB_EXPORT_SCH_NETLIST* aNetJob, SCHEMATIC* sch, KIWAY* aKiway, REPORTER* aReporter )
++{
++
++    aNetJob->SetTitleBlock( sch->RootScreen()->GetTitleBlock() );
++    sch->Project().ApplyTextVars( aNetJob->GetVarOverrides() );
++
++    // Apply variant if specified
++    if( !aNetJob->m_variantNames.empty() )
++    {
++        // For netlist export, we use the first variant name from the set
++        wxString variantName = *aNetJob->m_variantNames.begin();
++
++        if( variantName != wxS( "all" ) )
++            sch->SetCurrentVariant( variantName );
++    }
++
++    // Annotation warning check
++    SCH_REFERENCE_LIST referenceList;
++    sch->Hierarchy().GetSymbols( referenceList, SYMBOL_FILTER_NON_POWER );
++
++    if( referenceList.GetCount() > 0 )
++    {
++        if( referenceList.CheckAnnotation(
++                    []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
++                    {
++                        // We're only interested in the end result -- either errors or not
++                    } )
++            > 0 )
++        {
++            aReporter->Report( _( "Warning: schematic has annotation errors, please use the "
++                                   "schematic editor to fix them\n" ),
++                                RPT_SEVERITY_WARNING );
++        }
++    }
++
++    // Test duplicate sheet names:
++    ERC_TESTER erc( sch );
++
++    if( erc.TestDuplicateSheetNames( false ) > 0 )
++        aReporter->Report( _( "Warning: duplicate sheet names.\n" ), RPT_SEVERITY_WARNING );
++
++    std::unique_ptr<NETLIST_EXPORTER_BASE> helper;
++    unsigned                               netlistOption = 0;
++
++    wxString fileExt;
++
++    switch( aNetJob->format )
++    {
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::KICADSEXPR:
++        fileExt = FILEEXT::NetlistFileExtension;
++        helper = std::make_unique<NETLIST_EXPORTER_KICAD>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::ORCADPCB2:
++        fileExt = FILEEXT::OrCadPcb2NetlistFileExtension;
++        helper = std::make_unique<NETLIST_EXPORTER_ORCADPCB2>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::CADSTAR:
++        fileExt = FILEEXT::CadstarNetlistFileExtension;
++        helper = std::make_unique<NETLIST_EXPORTER_CADSTAR>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::SPICE:
++        fileExt = FILEEXT::SpiceFileExtension;
++        netlistOption = NETLIST_EXPORTER_SPICE::OPTION_SIM_COMMAND;
++        helper = std::make_unique<NETLIST_EXPORTER_SPICE>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::SPICEMODEL:
++        fileExt = FILEEXT::SpiceFileExtension;
++        helper = std::make_unique<NETLIST_EXPORTER_SPICE_MODEL>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::KICADXML:
++        fileExt = wxS( "xml" );
++        helper = std::make_unique<NETLIST_EXPORTER_XML>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::PADS:
++        fileExt = wxS( "asc" );
++        helper = std::make_unique<NETLIST_EXPORTER_PADS>( sch, aKiway );
++        break;
++
++    case JOB_EXPORT_SCH_NETLIST::FORMAT::ALLEGRO:
++        fileExt = wxS( "txt" );
++        helper = std::make_unique<NETLIST_EXPORTER_ALLEGRO>( sch, aKiway );
++        break;
++
++    default:
++        aReporter->Report( _( "Unknown netlist format.\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    wxFileName defaultFn = sch->GetFileName();
++    defaultFn.SetExt( fileExt );
++
++    if( aNetJob->GetConfiguredOutputPath().IsEmpty() )
++        aNetJob->SetConfiguredOutputPath( defaultFn.GetFullName() );
++
++    wxString outPath = JOB::AppendDefaultFileName( aNetJob->GetFullOutputPath( &sch->Project() ),
++                                                   defaultFn.GetFullName() );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        aReporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    bool res = helper->WriteNetlist( outPath, netlistOption, *aReporter );
++
++    if( !res )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    aNetJob->AddOutput( outPath );
++
++    return CLI::EXIT_CODES::OK;
++}
+diff --git a/eeschema/sch_export_jobs.h b/eeschema/sch_export_jobs.h
+index ff90e8fd064a0dd3551f60bd0ca0667c3e82682b..2bbedbfb527ada3f48c07cc149d455b0c0237883 100644
+--- a/eeschema/sch_export_jobs.h
++++ b/eeschema/sch_export_jobs.h
+@@ -22,6 +22,10 @@
+ 
+ class JOB_EXPORT_BOM;
+ class JOB_EXPORT_SCH_PYTHONBOM;
++class JOB_EXPORT_SCH_NETLIST;
++class JOB_EXPORT_SCH_PLOT;
++class SCH_RENDER_SETTINGS;
++class wxString;
+ class KIWAY;
+ class REPORTER;
+ class SCHEMATIC;
+@@ -43,3 +47,28 @@ int RunSchBomJob( JOB_EXPORT_BOM* aJob, SCHEMATIC* aSch, REPORTER* aReporter );
+  * @return a CLI::EXIT_CODES value; messages go to @a aReporter.
+  */
+ int RunSchPythonBomJob( JOB_EXPORT_SCH_PYTHONBOM* aJob, SCHEMATIC* aSch, KIWAY* aKiway, REPORTER* aReporter );
++
++
++/**
++ * The render settings a plot job draws with (what EESCHEMA_JOBS_HANDLER::InitRenderSettings does): the theme's
++ * colors, the schematic's drawing settings and its drawing sheet (or @a aDrawingSheetOverride).
++ */
++void InitSchJobRenderSettings( SCH_RENDER_SETTINGS* aRenderSettings, const wxString& aTheme, SCHEMATIC* aSch,
++                               const wxString& aDrawingSheetOverride, REPORTER* aReporter );
++
++
++/**
++ * Run a schematic plot job (what EESCHEMA_JOBS_HANDLER::JobExportPlot does once it has the schematic): PDF,
++ * SVG, DXF, PostScript or PNG of the pages the job names, written to its output path; the files are the
++ * job's outputs.
++ * @return a CLI::EXIT_CODES value; messages go to @a aReporter.
++ */
++int RunSchPlotJob( JOB_EXPORT_SCH_PLOT* aJob, SCHEMATIC* aSch, REPORTER* aReporter );
++
++
++/**
++ * Run a netlist export job (what EESCHEMA_JOBS_HANDLER::JobExportNetlist does once it has the schematic):
++ * the netlist in the job's format, written to its output path.
++ * @return a CLI::EXIT_CODES value; messages go to @a aReporter.
++ */
++int RunSchNetlistJob( JOB_EXPORT_SCH_NETLIST* aJob, SCHEMATIC* aSch, KIWAY* aKiway, REPORTER* aReporter );

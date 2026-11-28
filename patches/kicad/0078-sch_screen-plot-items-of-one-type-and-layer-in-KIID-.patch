@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 18:19:54 -0800
+Subject: [PATCH] sch_screen: plot items of one type and layer in KIID order,
+ not R-tree order
+
+SCH_SCREEN::Plot() sorted the items by type and layer only: ties came in the
+R-tree's order (its history) and std::sort left them to the standard library,
+so plots of one schematic differed between builds and between a fresh load and
+an edited copy. Ties, junctions, bitmaps and overlapping symbols go by KIID.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ eeschema/sch_screen.cpp | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/sch_screen.cpp b/eeschema/sch_screen.cpp
+index 287001321b6547aff4fb77b292db913aa91c6d5a..79e065ce2db7c94dfd7b01105bc0cb0ecd00fd1e 100644
+--- a/eeschema/sch_screen.cpp
++++ b/eeschema/sch_screen.cpp
+@@ -1068,16 +1068,32 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const
+         }
+     }
+ 
+-    /// Sort to ensure plot-order consistency with screen drawing
++    /// Sort to ensure plot-order consistency with screen drawing. Ties (items of one type on one layer, and
++    /// the junctions, bitmaps and overlapping symbols) go by KIID: the items come in the R-tree's order, which
++    /// depends on the tree's history, and std::sort leaves ties to the standard library.
+     std::sort( other.begin(), other.end(),
+                []( const SCH_ITEM* a, const SCH_ITEM* b )
+                {
+                     if( a->Type() == b->Type() )
++                    {
++                        if( a->GetLayer() == b->GetLayer() )
++                            return a->m_Uuid < b->m_Uuid;
++
+                         return a->GetLayer() > b->GetLayer();
++                    }
+ 
+                     return a->Type() > b->Type();
+                 } );
+ 
++    auto byUuid = []( const SCH_ITEM* a, const SCH_ITEM* b )
++    {
++        return a->m_Uuid < b->m_Uuid;
++    };
++
++    std::sort( junctions.begin(), junctions.end(), byUuid );
++    std::sort( bitmaps.begin(), bitmaps.end(), byUuid );
++    std::sort( symbols.begin(), symbols.end(), byUuid );
++
+     auto* renderSettings = static_cast<SCH_RENDER_SETTINGS*>( aPlotter->RenderSettings() );
+     constexpr bool background = true;
+ 

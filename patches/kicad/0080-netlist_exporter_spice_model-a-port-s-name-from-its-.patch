@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 19:05:21 -0800
+Subject: [PATCH] netlist_exporter_spice_model: a port's name from its first
+ label in KIID order
+
+readPorts() took the hierarchical labels in the R-tree's order and kept the
+first label of each net, so a net with two labels got either name depending
+on the tree's history and the standard library.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../netlist_exporter_spice_model.cpp              | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/eeschema/netlist_exporters/netlist_exporter_spice_model.cpp b/eeschema/netlist_exporters/netlist_exporter_spice_model.cpp
+index ab04a0fd5cafcd8e28bb4156e6a992c6f61789c8..12b866312e0714a40dfd5e152f87c4b56f31e538 100644
+--- a/eeschema/netlist_exporters/netlist_exporter_spice_model.cpp
++++ b/eeschema/netlist_exporters/netlist_exporter_spice_model.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include "netlist_exporter_spice_model.h"
+ 
++#include <algorithm>
++
+ #include <sch_screen.h>
+ #include <string_utils.h>
+ #include <project.h>
+@@ -88,7 +90,20 @@ void NETLIST_EXPORTER_SPICE_MODEL::readPorts( unsigned aNetlistOptions )
+ {
+     for( const SCH_SHEET_PATH& sheet : BuildSheetList( aNetlistOptions ) )
+     {
++        // A net's first label names its port: in KIID order, not the R-tree's (its history, the standard
++        // library), so every build names a port of two labels alike
++        std::vector<SCH_ITEM*> labels;
++
+         for( SCH_ITEM* item : sheet.LastScreen()->Items().OfType( SCH_HIER_LABEL_T ) )
++            labels.push_back( item );
++
++        std::sort( labels.begin(), labels.end(),
++                   []( const SCH_ITEM* a, const SCH_ITEM* b )
++                   {
++                       return a->m_Uuid < b->m_Uuid;
++                   } );
++
++        for( SCH_ITEM* item : labels )
+         {
+             SCH_LABEL_BASE* label = static_cast<SCH_LABEL_BASE*>( item );
+ 
