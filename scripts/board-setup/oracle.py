@@ -61,8 +61,20 @@ def drc(directory, name):
 
 
 def canonical(report):
-    return {k: sorted(json.dumps(v, sort_keys=True) for v in report.get(k, []))
-            for k in ("violations", "unconnected_items", "schematic_parity")}
+    """The report without its order; a type at DRC_ENGINE's limit (ERROR_LIMIT 199, EXTENDED_ERROR_LIMIT 499: the
+    first ones its threads find) as its count, as the drc step keeps it."""
+    out = {"at_limit": dict(report.get("at_limit", {}))}
+    for k in ("violations", "unconnected_items", "schematic_parity"):
+        items = report.get(k, [])
+        counts = Counter(v.get("type") for v in items)
+        kept = []
+        for v in items:
+            if counts[v.get("type")] in (199, 499):
+                out["at_limit"][v.get("type")] = counts[v.get("type")]
+            else:
+                kept.append(json.dumps(v, sort_keys=True))
+        out[k] = sorted(kept)
+    return out
 
 
 def tally(report):
@@ -105,14 +117,17 @@ for pcb in boards:
         failed = True
         continue
     ours = drc_step["report"]
-    eq = canonical(ours) == canonical(theirs)
+    a, b = canonical(ours), canonical(theirs)
+    eq = a == b
     t, t0 = tally(theirs), tally(before)
-    print(f"  DRC after the steps: {sum(t.values())} violations, {len(theirs.get('unconnected_items', []))} unconnected; "
+    limit = f" (at KiCad's limit, compared by count: {json.dumps(b['at_limit'], sort_keys=True)})" if b["at_limit"] else ""
+    print(f"  DRC after the steps: {sum(t.values())} violations, {len(theirs.get('unconnected_items', []))} unconnected{limit}; "
           f"ours {'==' if eq else '!='} kicad-cli")
     if not eq:
         failed = True
-        a, b = canonical(ours), canonical(theirs)
-        for k in a:
+        if a["at_limit"] != b["at_limit"]:
+            print(f"     at the limit: ours {a['at_limit']}, kicad-cli {b['at_limit']}")
+        for k in ("violations", "unconnected_items", "schematic_parity"):
             only_ours, only_theirs = set(a[k]) - set(b[k]), set(b[k]) - set(a[k])
             if only_ours or only_theirs:
                 print(f"     {k}: {len(only_ours)} only ours, {len(only_theirs)} only kicad-cli")

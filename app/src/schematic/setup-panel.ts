@@ -137,7 +137,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     const shared = requests.filter((q) => (SHARED as SchSetupPage[]).includes(q.kiid));
     for (const req of board ? shared : []) {
       const b = await board!.edit(() => this.deps.core.request("kicadweb.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
-      if (!b.ok) return { ok: false, ops: [], error: `Saved to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
+      if (!b.ok) return { ok: false, ops: [], error: `Applied to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
     }
     return r;
   }

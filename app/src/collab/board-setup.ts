@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// pcbnew's Board Setup as a dock panel (DIALOG_BOARD_SETUP's pages, KiCad's labels): so far its Project pages, Net
+// pcbnew's Board Setup as a panel beside the board (DIALOG_BOARD_SETUP's pages, KiCad's labels): so far its Project pages, Net
 // Classes (pcbnew's columns: clearance, track width, via and µvia sizes, diff pair width and gap, PCB colour) and
 // Text Variables. Both are pieces of the project file the schematic shares (core-harness/src/project_pieces.h):
 // Apply is one edit of the board's collaboration session (setup/panel.ts), then the same change to the
@@ -74,7 +74,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const sch = this.schematic;
     if (sch) {
       const s = await sch.edit(() => this.deps.core.request("kicadweb.schsetup.v1.Set", { kiid: page, changes }));
-      if (!s.ok) return { ok: false, ops: [], error: `Saved to the board, but updating the schematic failed: ${s.error ?? "unknown error"}`, applied: true };
+      if (!s.ok) return { ok: false, ops: [], error: `Applied to the board, but updating the schematic failed: ${s.error ?? "unknown error"}`, applied: true };
     }
     return r;
   }
@@ -84,8 +84,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     if (page === "net-settings")
       return this.netClassesPage(
         BOARD_COLUMNS,
-        `Sizes are in mm; leave blank to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
+        `Sizes are in mm; leave blank on other classes to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
       );
-    return this.textVariablesPage(sch ? " The schematic uses the same variables." : "");
+    return this.textVariablesPage(sch ? " Changes here also update the schematic's text variables." : "");
   }
 }

@@ -288,6 +288,11 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   multiple times, and variables as `define-var=NAME=value` (for example,
   `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
   If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
+- **Board Setup** (from the board editor's ⋯ menu): the Net Classes page (each class's clearance,
+  track width, via and µvia sizes, diff pair width and gap, and PCB color, plus the patterns that
+  assign nets to a class) and the Text Variables page. **Apply** saves the page's edits for everyone
+  as one undo step. In a project, the schematic updates too, since KiCad keeps these settings in the
+  shared `.kicad_pro` file. The server's DRC uses the new values right away.
 
 HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,

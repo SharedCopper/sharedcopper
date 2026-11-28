@@ -5,9 +5,9 @@
 //   B1  the ⋯ menu's Board Setup… opens the panel on Net Classes with pcbnew's columns (mm) and the Default's values
 //   B2  a class added from the page with a clearance, a track width and a PCB colour and an assignment: one op group
 //       on the board and one on the schematic; Bob's Board Setup and Schematic Setup panels, both pages' copies of
-//       each document have it; the net the pattern names takes the class on the board
-//   B3  the server's DRC (a job on the server's copy of the board and its project file) uses it: a clearance
-//       violation names the new class
+//       each document have it; the nets the pattern names (the sheets' "/*") take the class
+//   B3  the server's DRC (a job on the server's copy of the board and its project file) uses it (1 mm, over the
+//       zones' own 0.508 mm): a clearance violation names the new class
 //   B4  KiCad's checks: the Default's clearance left empty, a name in use, a clearance over 500 mm (the core's
 //       refusal); nothing is sent
 //   B5  two people: Bob's applied change to the Default arrives under Alice's unapplied one (she is told), and
@@ -88,6 +88,8 @@ const step = (s) => {
 const checked = (checks) => ({ ok: Object.values(checks).every((v) => v === true), failedChecks: Object.keys(checks).filter((k) => checks[k] !== true) });
 const logs = [];
 let projectId = "";
+/** The pages open now (screenshots when a step throws). */
+const live = new Set();
 
 /** A page on @a path, its board session connected (and the project's schematic, on a project page). */
 async function open(name, path, viewport = { width: 1400, height: 900 }, touch = false) {
@@ -99,6 +101,8 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
   await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup, null, { timeout: 180000 });
   if (path.startsWith("/p/")) await page.waitForFunction(() => window.kicadweb?.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
+  live.add(page);
+  page.on("close", () => live.delete(page));
   return { ctx, page, name };
 }
 
@@ -175,8 +179,11 @@ try {
   const alice = await open("Alice", `/p/${projectId}`);
   const bob = await open("Bob", `/p/${projectId}`);
   for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("board"));
-  const nets = await ev(alice, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.map((n) => n.name)));
-  const gnd = nets.find((n) => /GND/.test(n));
+  // The hierarchical sheets' nets ("/…"), in the Default class only (the demo's power nets have a class of their own, which
+  // comes first)
+  const nets = await ev(alice, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets));
+  const PATTERN = "/*";
+  const sig = nets.find((n) => n.name.startsWith("/") && n.netclass === "Default")?.name;
 
   // B1 the ⋯ menu's Board Setup… on Net Classes: pcbnew's columns, the Default's values (mm)
   {
@@ -196,7 +203,7 @@ try {
       }),
       labels,
       clearance,
-      gnd,
+      sig,
     });
   }
 
@@ -208,11 +215,11 @@ try {
     await alice.page.locator("#board-setup button", { hasText: "Add Net Class" }).click();
     await entry(li(alice, "data-netclass", "Untitled Net Class"), "Name").fill("HighCurrent");
     const row = li(alice, "data-netclass", "HighCurrent");
-    await entry(row, "Clearance (mm)").fill("0.5");
+    await entry(row, "Clearance (mm)").fill("1.0");
     await entry(row, "Track Width (mm)").fill("0.6");
     await entry(row, "PCB Color").fill("#c81e1e");
     await alice.page.locator("#board-setup button", { hasText: "Add Assignment" }).click();
-    await entry(li(alice, "data-pattern", "0"), "Pattern").fill(gnd);
+    await entry(li(alice, "data-pattern", "0"), "Pattern").fill(PATTERN);
     await ev(alice, () => {
       const s = window.kicadweb.collab.boardSetup;
       s.set("/netclass_patterns", s.get("/netclass_patterns").map((p, i) => (i === 0 ? { ...p, netclass: "HighCurrent" } : p)));
@@ -227,7 +234,7 @@ try {
       await window.kicadweb.project.setup.refresh();
       return window.kicadweb.project.setup.base["net-settings"]?.classes?.HighCurrent ?? null;
     });
-    const netClass = await ev(alice, (n) => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.find((x) => x.name === n)?.netclass), gnd);
+    const netClass = await ev(alice, (n) => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.find((x) => x.name === n)?.netclass), sig);
     const pro = JSON.parse((await schServer()).files[`${PROJECT}.kicad_pro`] ?? "{}");
     const hc = ba["net-settings"].classes.HighCurrent;
     step({
@@ -236,12 +243,12 @@ try {
         oneBoardGroup: (await boardSeq(alice)) === b0 + 1,
         oneSchGroup: (await schServer()).seq === s0 + 1,
         oneOp: ops.length === 1 && ops[0].kiid === "net-settings",
-        values: hc?.clearance === 0.5 && hc?.track_width === 0.6 && hc?.pcb_color === "rgb(200, 30, 30)",
+        values: hc?.clearance === 1 && hc?.track_width === 0.6 && hc?.pcb_color === "rgb(200, 30, 30)",
         boards: JSON.stringify(ba) === JSON.stringify(bb),
-        schematics: JSON.stringify(sa["net-settings"]) === JSON.stringify(sb["net-settings"]) && sa["net-settings"].classes.HighCurrent?.clearance === 0.5,
+        schematics: JSON.stringify(sa["net-settings"]) === JSON.stringify(sb["net-settings"]) && sa["net-settings"].classes.HighCurrent?.clearance === 1,
         bobPanel: panel.base["net-settings"].classes.HighCurrent?.track_width === 0.6,
-        bobSchematicSetup: bobSch?.clearance === 0.5,
-        projectFile: pro.net_settings?.classes?.some((c) => c.name === "HighCurrent" && c.clearance === 0.5) && pro.net_settings?.netclass_patterns?.some((p) => p.pattern === gnd && p.netclass === "HighCurrent"),
+        bobSchematicSetup: bobSch?.clearance === 1,
+        projectFile: pro.net_settings?.classes?.some((c) => c.name === "HighCurrent" && c.clearance === 1) && pro.net_settings?.netclass_patterns?.some((p) => p.pattern === PATTERN && p.netclass === "HighCurrent"),
         netTakesClass: typeof netClass === "string" && netClass.split(",").includes("HighCurrent"),
       }),
       ops,
@@ -340,7 +347,7 @@ try {
       ...checked({
         board: ba["text-variables"].text_variables?.BOARD_REV === "C",
         download: res.ok && pro.text_variables?.BOARD_REV === "C",
-        note: /The schematic uses the same variables\./.test(note),
+        note: /Changes here also update the schematic's text variables\./.test(note),
       }),
       files: Object.keys(z),
       note,
@@ -387,6 +394,8 @@ try {
   }
 } catch (e) {
   step({ name: "exception", ok: false, error: String(e?.stack || e) });
+  let i = 0;
+  for (const p of live) await p.screenshot({ path: join(out, `exception-${i++}.png`) }).catch(() => {});
 }
 
 result.logs = logs.slice(0, 200);

@@ -759,11 +759,44 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             fs::remove_all( dir );
             json report = json::parse( text.str(), nullptr, false );
 
-            // (what differs between runs and sides: the time, the file's path, the timings)
+            // (what differs between runs and sides: the time, the file's path, the timings, the order the DRC's
+            // threads found things in, and which ones of a type it kept once it reached the type's limit:
+            // DRC_ENGINE reports at most ERROR_LIMIT (199) or EXTENDED_ERROR_LIMIT (499) of one type, the
+            // first ones found. A type at its limit is kept as its count.)
             if( report.is_object() )
             {
                 report.erase( "date" );
                 report.erase( "source" );
+                json capped = json::object();
+
+                for( const char* key : { "violations", "unconnected_items", "schematic_parity" } )
+                {
+                    if( !report.contains( key ) || !report[key].is_array() )
+                        continue;
+
+                    std::map<std::string, int> counts;
+
+                    for( const json& v : report[key] )
+                        counts[v.value( "type", "" )]++;
+
+                    json kept = json::array();
+
+                    for( const json& v : report[key] )
+                    {
+                        int n = counts[v.value( "type", "" )];
+
+                        if( n == 199 || n == 499 )
+                            capped[v.value( "type", "" )] = n;
+                        else
+                            kept.push_back( v );
+                    }
+
+                    std::sort( kept.begin(), kept.end(),
+                               []( const json& a, const json& b ) { return a.dump() < b.dump(); } );
+                    report[key] = kept;
+                }
+
+                report["at_limit"] = capped;
             }
 
             if( summary.is_object() )

@@ -896,11 +896,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
   const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
-  // pcbnew's Board Setup: a panel in the right dock (the ⋯ menu opens it), one op group per page's Apply
+  // pcbnew's Board Setup: a card at the top of the left panel, which scrolls (the ⋯ menu opens it), one op group
+  // per page's Apply
   const setupHost = document.createElement("section");
   setupHost.id = "board-setup";
-  setupHost.className = "dock-section sch-props sch-panel board-setup";
-  $("history-panel").after(setupHost);
+  setupHost.className = "panel-card sch-panel board-setup";
+  $("collab-panel").prepend(setupHost);
   const boardSetup = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status }, setupHost, document.body);
 
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the

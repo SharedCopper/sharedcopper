@@ -3115,16 +3115,10 @@ dialog::backdrop {
   gap: 6px;
 }
 
-/* pcbnew's Board Setup in the right dock: it scrolls on its own, below the dock's other sections */
+/* pcbnew's Board Setup: a card in the left panel (which scrolls), never wider than it */
 .board-setup {
-  flex: 1 1 0;
-  min-height: 14em;
-  overflow-y: auto;
-  padding: 10px 10px 8px;
-}
-
-body.project:not(.showing-board) #board-setup {
-  display: none;
+  min-width: 0;
+  flex: none;
 }
 
 /* Schematic Setup and Board Setup */

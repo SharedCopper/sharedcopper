@@ -25,7 +25,7 @@ runs KiCad's own exchange code in the core (request API and a Node CLI that appl
 changes to a live board as a collaborator, `scripts/exchange/`; the page has a Change Footprint
 dialog). Autoroute runs the stock Freerouting on the server through KiCad's own Specctra export and
 session import: everyone sees the progress, the routes land as one undoable change, and a Node CLI
-routes a board file without a browser ([docs/deploy.md](docs/deploy.md#autoroute)). Fabrication outputs (M11, [results](docs/build/m11-results.md)): Gerbers, drill files, component placement, BOM, IPC-2581, ODB++, IPC-D-356, plots, GenCAD, HyperLynx, board statistics, and stackup are generated on the server from the live board using KiCad's own exporters and `kicad-cli` options. Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
+routes a board file without a browser ([docs/deploy.md](docs/deploy.md#autoroute)). Fabrication outputs (M11, [results](docs/build/m11-results.md)): Gerbers, drill files, component placement, BOM, IPC-2581, ODB++, IPC-D-356, plots, GenCAD, HyperLynx, board statistics, and stackup are generated on the server from the live board using KiCad's own exporters and `kicad-cli` options. Board Setup (M11): the Net Classes and Text Variables pages, kept in sync with Schematic Setup as in KiCad. Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
 Exactly, Position Relative To and Create Array run KiCad's own code, with polar entry, the local
 origin and polar coordinates in the status bar; each user's view of a board (layers, display options,
 active layer, selection filter, viewport, panels) is remembered for them alone. Decoupling links
