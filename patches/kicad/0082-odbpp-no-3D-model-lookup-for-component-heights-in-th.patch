@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 02:35:34 -0800
+Subject: [PATCH] odbpp: no 3D model lookup for component heights in the web
+ core
+
+The headless web core has no 3D model cache (PROJECT_PCB::Get3DCacheManager()
+answers nullptr there), so the ODB++ exporter's component height lookup
+dereferenced it. A component's height is what it is where no model is found.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/pcb_io/odbpp/odb_component.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/pcbnew/pcb_io/odbpp/odb_component.cpp b/pcbnew/pcb_io/odbpp/odb_component.cpp
+index 80cebb139fda66a40b2b81adb59c88330cd049a2..10d4a4627f86c5efbe430b42036d400a85696a9d 100644
+--- a/pcbnew/pcb_io/odbpp/odb_component.cpp
++++ b/pcbnew/pcb_io/odbpp/odb_component.cpp
+@@ -95,6 +95,11 @@ double componentModelHeight( const FOOTPRINT* aFp )
+     if( !board || !board->GetProject() )
+         return 0.0;
+ 
++#ifdef KICAD_WEB_CORE
++    // The headless web core has no 3D model cache: a height as where no model is found
++    return 0.0;
++#endif
++
+     static std::mutex cacheMutex;
+     std::lock_guard<std::mutex> lock( cacheMutex );
+     PROJECT* project = board->GetProject();

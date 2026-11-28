@@ -18,6 +18,8 @@
  *   core-harness dsn <in.kicad_pcb> <out.dsn> [<options.json>] [<result.json>]
  *       the board as a Specctra DSN design (autoroute.h AutorouteExportDsn; with no options, what
  *       kicad-cli pcb export specctra writes, named <out.dsn> as given)
+ *   core-harness export <in.kicad_pcb> <command> <options.json text> <out dir>
+ *       = kicad-cli pcb export <command> (pcb_exports.h: its options as JSON), the files written into <out dir>
  *   core-harness ses <in.kicad_pcb> <in.ses> <out.kicad_pcb> [<options.json>] [<result.json>]
  *       a router's session applied as one commit (AutorouteImportSes), the board saved as
  *       `pcb drc --save-board` saves it
@@ -44,6 +46,7 @@
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "pcb_exports.h"
 #include "project_sync_script.h"
 #include "sch_collab.h"
 #include "sch_edit_script.h"
@@ -72,7 +75,7 @@ static int usage()
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
                      "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
                      "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
-                     "dsn IN OUT.dsn [OPTIONS.json [RESULT.json]] | "
+                     "dsn IN OUT.dsn [OPTIONS.json [RESULT.json]] | export IN COMMAND OPTIONS OUT_DIR | "
                      "ses IN IN.ses OUT [OPTIONS.json [RESULT.json]] | "
                      "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
                      "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
@@ -563,6 +566,29 @@ int main( int argc, char** argv )
             fprintf( stderr, "%s failed: %s\n", cmd.c_str(), r.value( "error", std::string() ).c_str() );
 
         r.erase( "routable" );
+        result = r.dump();
+    }
+    else if( cmd == "export" && argc == 6 )
+    {
+        // M11 g: `export <in.kicad_pcb> <command> <options JSON> <out dir>`, kicad-cli's `pcb export <command>`
+        // (pcb_exports.h) on the board as loaded, its files written into the folder
+        namespace fs = std::filesystem;
+        int h = load( argv[2] );
+
+        if( !h )
+            return 1;
+
+        nlohmann::json r = nlohmann::json::parse( KICADWEB::PcbExportJob( h, argv[3], argv[4] ) );
+
+        for( nlohmann::json& f : r["files"] )
+        {
+            fs::path path = fs::path( argv[5] ) / f.value( "name", "" );
+            fs::create_directories( path.parent_path() );
+            std::ofstream( path, std::ios::binary ) << KICADWEB::SchBase64Decode( f.value( "data", "" ) );
+            f.erase( "data" );
+        }
+
+        rc = r.value( "ok", false ) ? 0 : 1;
         result = r.dump();
     }
     else if( cmd == "stats" && argc == 3 )

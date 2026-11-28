@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 02:47:09 -0800
+Subject: [PATCH] gencad: the same pad shapes, via numbers and device parts on
+ every build
+
+Pads that PAD::Compare() finds equal share the first one's shape, vias are
+numbered in their sorted tracks' order, and a device takes the first
+footprint of its shape. PADSTACK::Compare() answered a bool where two layer
+sets differ (the second of the two compared "equal" to the first, so it
+was no ordering), std::sort left the order of equal pads and tracks to the
+standard library (libc++ and libstdc++ wrote different pad shapes and via
+numbers for the same board), and the devices were walked in footprint
+address order. PADSTACK::Compare() answers a sign, the pads and tracks sort
+stably from board order, and devices come from the footprints in board
+order.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/exporters/export_gencad_writer.cpp | 28 ++++++++++++-----------
+ pcbnew/padstack.cpp                       |  3 ++-
+ 2 files changed, 17 insertions(+), 14 deletions(-)
+
+diff --git a/pcbnew/exporters/export_gencad_writer.cpp b/pcbnew/exporters/export_gencad_writer.cpp
+index c4ce46a97ee69902f2d7654223efcb6ec91ad172..0c15bb5cff30954a77fd76f81562288994413ddc 100644
+--- a/pcbnew/exporters/export_gencad_writer.cpp
++++ b/pcbnew/exporters/export_gencad_writer.cpp
+@@ -557,9 +557,10 @@ void GENCAD_EXPORTER::createPadsShapesSection()
+ 
+     fmt::print( m_file, "$PADS\n" );
+ 
+-    // Enumerate and sort the pads
++    // Enumerate and sort the pads.  Pads that compare equal share one shape, the first's: a stable sort keeps
++    // them in board order, so the same one is chosen on every build (std::sort left it to the standard library)
+     std::vector<PAD*> pads = m_board->GetPads();
+-    std::sort( pads.begin(), pads.end(), []( const PAD* a, const PAD* b )
++    std::stable_sort( pads.begin(), pads.end(), []( const PAD* a, const PAD* b )
+                                          {
+                                              return PAD::Compare( a, b ) < 0;
+                                          } );
+@@ -571,7 +572,7 @@ void GENCAD_EXPORTER::createPadsShapesSection()
+             vias.push_back( via );
+     }
+ 
+-    std::sort( vias.begin(), vias.end(), viaSort );
++    std::stable_sort( vias.begin(), vias.end(), viaSort );
+     vias.erase( std::unique( vias.begin(), vias.end(), []( const PCB_VIA* a, const PCB_VIA* b )
+                                                        {
+                                                            return viaSort( a, b ) == false;
+@@ -1005,7 +1006,8 @@ void GENCAD_EXPORTER::createRoutesSection()
+     int     cu_count = m_board->GetCopperLayerCount();
+     TRACKS  tracks( m_board->Tracks() );
+ 
+-    std::sort( tracks.begin(), tracks.end(),
++    // (stable: tracks of one net, width and layer stay in board order, as their vias' numbers follow it)
++    std::stable_sort( tracks.begin(), tracks.end(),
+                []( const PCB_TRACK* a, const PCB_TRACK* b )
+                {
+                    int widthA = 0;
+@@ -1129,24 +1131,24 @@ void GENCAD_EXPORTER::createDevicesSection()
+ 
+     fmt::print( m_file, "$DEVICES\n" );
+ 
+-    // componentShapes (as a std::map<>) does not give the same order for items between 2 runs.
+-    // This is annoying when one want to compare 2 similar files.
+-    // Therefore we store the strings in a wxArrayString, and after created, strings will be sorted.
+-    // This is not perfect, because the selected footprint used to create the DEVICE section is
+-    // not always the same between runs, but this is much better than no sort
++    // A device is described by the first footprint of its shape in board order (componentShapes is keyed by
++    // address, which differs between runs); the descriptions are then sorted
+     wxArrayString data;
+ 
+-    for( const auto& componentShape : componentShapes )
++    for( FOOTPRINT* footprint : m_board->Footprints() )
+     {
+-        const wxString& shapeName = shapeNames[componentShape.second];
++        auto componentShape = componentShapes.find( footprint );
++
++        if( componentShape == componentShapes.end() )
++            continue;
++
++        const wxString& shapeName = shapeNames[componentShape->second];
+         bool newDevice;
+         std::tie( std::ignore, newDevice ) = emitted.insert( shapeName );
+ 
+         if( !newDevice )        // do not repeat device definitions
+             continue;
+ 
+-        const FOOTPRINT* footprint = componentShape.first;
+-
+         wxString txt;
+         txt.Printf( "\nDEVICE \"DEV_%s\"\n", escapeString( shapeName ) );
+         txt += wxString::Format( "PART \"%s\"\n", escapeString( footprint->GetValue() ) );
+diff --git a/pcbnew/padstack.cpp b/pcbnew/padstack.cpp
+index c4cd5c3a24f9b0456e224aefdfd828e6179565e5..ac193265ea69317c8797339aebffa603223ca6f0 100644
+--- a/pcbnew/padstack.cpp
++++ b/pcbnew/padstack.cpp
+@@ -1535,8 +1535,9 @@ int PADSTACK::Compare( const PADSTACK* aLeft, const PADSTACK* aRight )
+ 
+     TEST( (int) aLeft->m_mode, (int) aRight->m_mode );
+ 
++    // (a sign, as every other test here: a bool made the second of two layer sets "equal" to the first)
+     if( aLeft->m_layerSet != aRight->m_layerSet )
+-        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq();
++        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq() ? -1 : 1;
+ 
+     if( ( diff = wxString( aLeft->CustomName() ).Cmp( aRight->CustomName() ) ) != 0 )
+         return diff;

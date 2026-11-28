@@ -71,7 +71,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   logic out of the dialog: `CHANGE_SYMBOLS`), 0071 (Swap, Swap Pins, Swap Pin Labels, Swap Unit Labels and
   the attribute toggles without a frame, on the caller's commit), 0076 (the net navigator's item text as
   a function of its own, for a headless navigator), 0077 (the schematic plot and netlist jobs out of the
-  jobs handler, so a host runs them without `kicad-cli`).
+  jobs handler, so a host runs them without `kicad-cli`), 0081 (the board export jobs, BOM to ODB++, out of
+  the jobs handler as `PCB_EXPORT_JOBS`, on whatever board the host names, so a host runs `kicad-cli`'s own
+  `pcb export` commands against a board it has).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

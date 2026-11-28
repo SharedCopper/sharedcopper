@@ -5,12 +5,14 @@
  *
  * Mirrors what kicad-cli does before running a PCB job (kicad/kicad_cli.cpp PGM_KICAD::OnPgmInit
  * and pcbnew/pcbnew.cpp IFACE::OnKifaceStart), minus the parts that belong to the desktop
- * application: the job handler, API handlers, git merge drivers and the 3D viewer settings.
+ * application: the job handler (the board export jobs run through pcb_exports.h instead), API handlers,
+ * git merge drivers and the 3D viewer settings.
  * The program/kiface shape follows KiCad's qa/qa_utils/test_app_main.cpp.
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
 #include "headless_app.h"
+#include "pcb_exports.h"
 #include "schematic.h"
 
 #include <clocale>
@@ -26,6 +28,7 @@
 #include <settings/settings_manager.h>
 
 #include <wx/app.h>
+#include <wx/gdicmn.h>
 #include <wx/init.h>
 #include <wx/log.h>
 
@@ -60,6 +63,12 @@ struct HEADLESS_KIFACE : public KIFACE_BASE
     }
 
     void* IfaceOrAddress( int aDataId ) override { return nullptr; }
+
+    // kicad-cli's board export commands send their jobs here (pcb_exports.h)
+    int HandleJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter ) override
+    {
+        return KICADWEB::RunPcbJob( aJob, aReporter, aProgressReporter );
+    }
 };
 
 
@@ -144,6 +153,12 @@ bool KICADWEB::StartHeadless( int aArgc, char** aArgv, wxString* aError )
     // cannot convert a non-ASCII character, and wxString::Format() of "Updated 100µF from C1 to C6."
     // came out empty in wasm while native glibc wrote it); numbers keep the "C" locale's format.
     std::setlocale( LC_CTYPE, "C.UTF-8" );
+
+    // Named colours (a stackup layer's "White") resolve through wx's colour database, which the GUI ports' stock
+    // objects module creates at start-up and the wasm port's console start does not (a stackup exported from wasm
+    // had every named colour black)
+    if( !wxTheColourDatabase )
+        wxTheColourDatabase = new wxColourDatabase;
 
     // Log to stderr, never to a dialog.
     wxLog::SetActiveTarget( new wxLogStderr );

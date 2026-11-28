@@ -1,0 +1,4177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 02:04:55 -0800
+Subject: [PATCH] pcbnew: move the board export jobs out of the jobs handler
+
+The BOM, plot, Gerber, drill, position, IPC-2581, ODB++, IPC-D-356, GenCAD,
+HyperLynx, statistics and stackup jobs, unchanged, with the helpers they
+share (the layer list, the output path, the drawing sheet, the zone refill),
+as PCB_EXPORT_JOBS in pcb_export_jobs.cpp: it runs a job on whatever board
+its caller names for the job's file, so a headless caller with a board of its
+own runs kicad-cli's exports. The jobs handler hands it the boards it loads.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt          |    1 +
+ pcbnew/pcb_export_jobs.cpp     | 1979 ++++++++++++++++++++++++++++++++
+ pcbnew/pcb_export_jobs.h       |   88 ++
+ pcbnew/pcbnew_jobs_handler.cpp | 1906 ++----------------------------
+ pcbnew/pcbnew_jobs_handler.h   |   11 +-
+ 5 files changed, 2150 insertions(+), 1835 deletions(-)
+ create mode 100644 pcbnew/pcb_export_jobs.cpp
+ create mode 100644 pcbnew/pcb_export_jobs.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 4d2bb96c37a7ea9c71438850dfe43e607eac21d6..e1e48fe925ba475067d5287c210a71dfb7da41b2 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -481,6 +481,7 @@ set( PCBNEW_CLASS_SRCS
+     pcb_design_block_utils.cpp
+     pcb_layer_box_selector.cpp
+     pcb_edit_frame.cpp
++    pcb_export_jobs.cpp
+     pcb_plotter.cpp
+     pcbnew_config.cpp
+     pcbnew_jobs_handler.cpp
+diff --git a/pcbnew/pcb_export_jobs.cpp b/pcbnew/pcb_export_jobs.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b88cff45c249fca3e83e959cefcd8c5925c6d5a
+--- /dev/null
++++ b/pcbnew/pcb_export_jobs.cpp
+@@ -0,0 +1,1979 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2022 Mark Roszko <mark.roszko@gmail.com>
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "pcb_export_jobs.h"
++
++#include <wx/file.h>
++#include <wx/filename.h>
++#include <wx/tokenzr.h>
++
++#include <fstream>
++
++#include <board.h>
++#include <board_design_settings.h>
++#include <common.h>
++#include <board_statistics_report.h>
++#include <board_tables/generated_table_refresh.h>
++#include <board_stackup_manager/board_stackup.h>
++#include <board_stackup_manager/board_stackup_reporter.h>
++#include <api/api_pcb_utils.h>
++#include <api/board/board.pb.h>
++#include <google/protobuf/util/json_util.h>
++#include <cli/exit_codes.h>
++#include <drawing_sheet/ds_data_model.h>
++#include <exporters/place_file_exporter.h>
++#include <footprint.h>
++#include <footprint_fields_data_model.h>
++#include <exporters/export_gencad_writer.h>
++#include <exporters/export_hyperlynx.h>
++#include <exporters/export_d356.h>
++#include <filename_resolver.h>
++#include <gerber_jobfile_writer.h>
++#include "gerber_placefile_writer.h"
++#include <gendrill_excellon_writer.h>
++#include <gendrill_gerber_writer.h>
++#include <jobs/job_export_bom.h>
++#include <jobs/job_export_pcb_drill.h>
++#include <jobs/job_export_pcb_dxf.h>
++#include <jobs/job_export_pcb_gencad.h>
++#include <jobs/job_export_pcb_gerber.h>
++#include <jobs/job_export_pcb_gerbers.h>
++#include <jobs/job_export_pcb_hyperlynx.h>
++#include <jobs/job_export_pcb_ipc2581.h>
++#include <jobs/job_export_pcb_ipcd356.h>
++#include <jobs/job_export_pcb_odb.h>
++#include <jobs/job_export_pcb_pdf.h>
++#include <jobs/job_export_pcb_png.h>
++#include <jobs/job_export_pcb_pos.h>
++#include <jobs/job_export_pcb_ps.h>
++#include <jobs/job_export_pcb_stackup.h>
++#include <jobs/job_export_pcb_stats.h>
++#include <jobs/job_export_pcb_svg.h>
++#include <lset.h>
++#include <macros.h>
++#include <paths.h>
++#include <pcb_io/ipc2581/ipc2581_export_job.h>
++#include <pcb_io/odbpp/odb_export_job.h>
++#include <pcb_plotter.h>
++#include <pcbplot.h>
++#include <pgm_base.h>
++#include <plotters/plotter_gerber.h>
++#include <progress_reporter.h>
++#include <project.h>
++#include <project/project_file.h>
++#include <reporter.h>
++#include <streamwrapper.h>
++#include <string_utils.h>
++#include <tool/tool_manager.h>
++#include <tools/zone_filler_tool.h>
++#include <units_provider.h>
++#include <wildcards_and_files_ext.h>
++
++
++PCB_EXPORT_JOBS::PCB_EXPORT_JOBS( REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter,
++                                  std::function<BOARD*( const wxString& aPath )> aGetBoard,
++                                  std::function<TOOL_MANAGER*( BOARD* aBoard )> aGetToolManager ) :
++        m_reporter( aReporter ),
++        m_progressReporter( aProgressReporter ),
++        m_getBoard( std::move( aGetBoard ) ),
++        m_getToolManager( std::move( aGetToolManager ) )
++{
++}
++
++
++int PCB_EXPORT_JOBS::JobExportBom( JOB* aJob )
++{
++    JOB_EXPORT_BOM* aBomJob = dynamic_cast<JOB_EXPORT_BOM*>( aJob );
++
++    wxCHECK( aBomJob, CLI::EXIT_CODES::ERR_UNKNOWN );
++
++    BOARD* board = getBoard( aBomJob->m_filename );
++
++    if( !board )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    aJob->SetTitleBlock( board->GetTitleBlock() );
++    board->GetProject()->ApplyTextVars( aJob->GetVarOverrides() );
++
++    wxString currentVariant = aBomJob->GetSelectedVariant();
++
++    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
++        board->SetCurrentVariant( currentVariant );
++
++    FOOTPRINT_REFERENCE_LIST referenceList;
++
++    // Annotation warning check (and gather footprints for data model)
++    bool hasWarned = false;
++    for( FOOTPRINT* fp : board->Footprints() )
++    {
++        referenceList.push_back( FOOTPRINT_REF( *fp ) );
++
++        if( !fp->IsAnnotated() && !hasWarned )
++        {
++            m_reporter->Report( _( "Warning: board has unannotated footprints, please use the PCB "
++                                   "editor to annotate them\n" ),
++                                RPT_SEVERITY_WARNING );
++            hasWarned = true;
++        }
++    }
++
++    // Build our data model
++    FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL dataModel( referenceList );
++    dataModel.SetCurrentVariant( currentVariant );
++
++    // Mandatory fields first
++    for( FIELD_T fieldId : MANDATORY_FIELDS )
++        dataModel.AddColumn( GetDefaultFieldName( fieldId, UNTRANSLATED ),
++                             GetDefaultFieldName( fieldId, TRANSLATED ), false );
++
++    // Generated/virtual fields (e.g. ${QUANTITY}, ${ITEM_NUMBER}) present only in the fields table
++    dataModel.AddColumn( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE,
++                         GetGeneratedFieldDisplayName( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE ),
++                         false );
++    dataModel.AddColumn( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE,
++                         GetGeneratedFieldDisplayName( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE ),
++                         false );
++
++    // Attribute fields (boolean flags on footprints)
++    dataModel.AddColumn( wxS( "${DNP}" ), GetGeneratedFieldDisplayName( wxS( "${DNP}" ) ), false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOM}" ) ),
++                         false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOARD}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOARD}" ) ),
++                         false );
++    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_SIM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_SIM}" ) ),
++                         false );
++
++    // User field names in footprints second
++    std::set<wxString> userFieldNames;
++
++    for( size_t i = 0; i < referenceList.size(); ++i )
++    {
++        FOOTPRINT& footprint = referenceList[i].GetFootprint();
++
++        for( PCB_FIELD* field : footprint.GetFields() )
++        {
++            if( !field->IsMandatory() && !field->IsPrivate() )
++                userFieldNames.insert( field->GetName() );
++        }
++    }
++
++    for( const wxString& fieldName : userFieldNames )
++        dataModel.AddColumn( fieldName, GetGeneratedFieldDisplayName( fieldName ), true );
++
++    // Add any templateFieldNames which aren't already present in the userFieldNames
++    // TODO: template field names not implemented in board editor
++
++    BOM_PRESET preset;
++
++    // Load a preset if one is specified
++    if( !aBomJob->m_bomPresetName.IsEmpty() )
++    {
++        // Find the preset
++        std::optional<BOM_PRESET> boardPreset;
++
++        for( const BOM_PRESET& p : BOM_PRESET::BuiltInPresets() )
++        {
++            if( p.name == aBomJob->m_bomPresetName )
++            {
++                boardPreset = p;
++                break;
++            }
++        }
++
++        for( const BOM_PRESET& p : board->GetDesignSettings().m_BomPresets )
++        {
++            if( p.name == aBomJob->m_bomPresetName )
++            {
++                boardPreset = p;
++                break;
++            }
++        }
++
++        if( !boardPreset )
++        {
++            m_reporter->Report(
++                    wxString::Format( _( "BOM preset '%s' not found" ) + wxS( "\n" ), aBomJob->m_bomPresetName ),
++                    RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        preset = *boardPreset;
++    }
++    else
++    {
++        // Normalize field names so that bare generated-field tokens (e.g. "QUANTITY") are
++        // accepted alongside the canonical "${QUANTITY}" form. Shell expansion of ${VAR}
++        // inside double quotes silently produces an empty string, so this also guards against
++        // that common CLI pitfall.
++        auto normalizeFieldName = [&dataModel]( const wxString& aName ) -> wxString
++        {
++            if( aName.IsEmpty() )
++                return wxEmptyString;
++
++            if( IsGeneratedField( aName ) )
++                return aName;
++
++            wxString wrapped = wxS( "${" ) + aName + wxS( "}" );
++
++            if( IsGeneratedField( wrapped ) && dataModel.GetFieldNameCol( wrapped ) != -1 )
++                return wrapped;
++
++            return aName;
++        };
++
++        size_t i = 0;
++
++        for( const wxString& rawFieldName : aBomJob->m_fieldsOrdered )
++        {
++            wxString fieldName = normalizeFieldName( rawFieldName );
++
++            if( fieldName.IsEmpty() )
++            {
++                i++;
++                continue;
++            }
++
++            // Handle wildcard. We allow the wildcard anywhere in the list, but it needs to respect
++            // fields that come before and after the wildcard.
++            if( fieldName == wxS( "*" ) )
++            {
++                for( const BOM_FIELD& modelField : dataModel.GetFieldsOrdered() )
++                {
++                    struct BOM_FIELD field;
++
++                    field.name = modelField.name;
++                    field.show = true;
++                    field.groupBy = false;
++                    field.label = field.name;
++
++                    bool fieldAlreadyPresent = false;
++
++                    for( BOM_FIELD& presetField : preset.fieldsOrdered )
++                    {
++                        if( presetField.name == field.name )
++                        {
++                            fieldAlreadyPresent = true;
++                            break;
++                        }
++                    }
++
++                    bool fieldLaterInList = false;
++
++                    for( const wxString& fieldInList : aBomJob->m_fieldsOrdered )
++                    {
++                        if( normalizeFieldName( fieldInList ) == field.name )
++                        {
++                            fieldLaterInList = true;
++                            break;
++                        }
++                    }
++
++                    if( !fieldAlreadyPresent && !fieldLaterInList )
++                        preset.fieldsOrdered.emplace_back( field );
++                }
++
++                continue;
++            }
++
++            struct BOM_FIELD field;
++
++            field.name = fieldName;
++            field.show = !fieldName.StartsWith( wxT( "__" ), &field.name );
++            field.name = normalizeFieldName( field.name );
++
++            if( ( aBomJob->m_fieldsLabels.size() > i ) && !aBomJob->m_fieldsLabels[i].IsEmpty() )
++                field.label = aBomJob->m_fieldsLabels[i];
++            else if( IsGeneratedField( field.name ) )
++                field.label = GetGeneratedFieldDisplayName( field.name );
++            else
++                field.label = field.name;
++
++            preset.fieldsOrdered.emplace_back( field );
++            i++;
++        }
++
++        for( const wxString& rawFieldName : aBomJob->m_fieldsGroupBy )
++        {
++            wxString fieldName = rawFieldName;
++            fieldName.StartsWith( wxT( "__" ), &fieldName );
++            fieldName = normalizeFieldName( fieldName );
++
++            if( fieldName.IsEmpty() )
++                continue;
++
++            bool fieldAlreadyPresent = false;
++
++            for( BOM_FIELD& field : preset.fieldsOrdered )
++            {
++                if( field.name == fieldName )
++                {
++                    field.groupBy = true;
++                    fieldAlreadyPresent = true;
++                    break;
++                }
++            }
++
++            if( !fieldAlreadyPresent )
++                preset.fieldsOrdered.push_back( { fieldName, GetGeneratedFieldDisplayName( fieldName ), false, true } );
++        }
++
++        preset.sortAsc = aBomJob->m_sortAsc;
++        preset.sortField = normalizeFieldName( aBomJob->m_sortField );
++        preset.filterString = aBomJob->m_filterString;
++        preset.filterScope = aBomJob->m_filterScope;
++        preset.groupSymbols = aBomJob->m_groupSymbols;
++        preset.excludeDNP = aBomJob->m_excludeDNP;
++    }
++
++    BOM_FMT_PRESET fmt;
++
++    // Load a format preset if one is specified
++    if( !aBomJob->m_bomFmtPresetName.IsEmpty() )
++    {
++        std::optional<BOM_FMT_PRESET> boardFmtPreset;
++
++        for( const BOM_FMT_PRESET& p : BOM_FMT_PRESET::BuiltInPresets() )
++        {
++            if( p.name == aBomJob->m_bomFmtPresetName )
++            {
++                boardFmtPreset = p;
++                break;
++            }
++        }
++
++        for( const BOM_FMT_PRESET& p : board->GetDesignSettings().m_BomFmtPresets )
++        {
++            if( p.name == aBomJob->m_bomFmtPresetName )
++            {
++                boardFmtPreset = p;
++                break;
++            }
++        }
++
++        if( !boardFmtPreset )
++        {
++            m_reporter->Report( wxString::Format( _( "BOM format preset '%s' not found" ) + wxS( "\n" ),
++                                                  aBomJob->m_bomFmtPresetName ),
++                                RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        fmt = *boardFmtPreset;
++    }
++    else
++    {
++        fmt.fieldDelimiter = aBomJob->m_fieldDelimiter;
++        fmt.stringDelimiter = aBomJob->m_stringDelimiter;
++        fmt.refDelimiter = aBomJob->m_refDelimiter;
++        fmt.refRangeDelimiter = aBomJob->m_refRangeDelimiter;
++        fmt.keepTabs = aBomJob->m_keepTabs;
++        fmt.keepLineBreaks = aBomJob->m_keepLineBreaks;
++        fmt.includeByteOrderMark = aBomJob->m_includeByteOrderMark;
++    }
++
++    if( aBomJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = board->GetFileName();
++        fn.SetName( fn.GetName() );
++        fn.SetExt( FILEEXT::CsvFileExtension );
++
++        aBomJob->SetConfiguredOutputPath( fn.GetFullName() );
++    }
++
++    wxString configuredPath = aBomJob->GetConfiguredOutputPath();
++    bool     hasVariantPlaceholder = configuredPath.Contains( wxS( "${VARIANT}" ) );
++
++    // Determine which variants to process
++    std::vector<wxString> variantsToProcess;
++
++    if( aBomJob->m_variantNames.size() > 1 && hasVariantPlaceholder )
++    {
++        variantsToProcess = aBomJob->m_variantNames;
++    }
++    else
++    {
++        variantsToProcess.push_back( currentVariant );
++    }
++
++    for( const wxString& variantName : variantsToProcess )
++    {
++        std::vector<wxString> singleVariant = { variantName };
++        dataModel.SetVariantNames( singleVariant );
++        dataModel.SetCurrentVariant( variantName );
++        dataModel.UpdateReferences( dataModel.GetReferenceList() );
++        dataModel.ApplyBomPreset( preset );
++
++        wxString outPath;
++
++        if( hasVariantPlaceholder )
++        {
++            wxString variantPath = ExpandVariantOutputPath( configuredPath, variantName );
++            aBomJob->SetConfiguredOutputPath( variantPath );
++            outPath = aBomJob->GetFullOutputPath( board->GetProject() );
++            aBomJob->SetConfiguredOutputPath( configuredPath );
++        }
++        else
++        {
++            outPath = aBomJob->GetFullOutputPath( board->GetProject() );
++        }
++
++        if( !PATHS::EnsurePathExists( outPath, true ) )
++        {
++            m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++
++        wxFile f;
++
++        if( !f.Open( outPath, wxFile::write ) )
++        {
++            m_reporter->Report( wxString::Format( _( "Unable to open destination '%s'" ), outPath ),
++                                RPT_SEVERITY_ERROR );
++
++            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++        }
++
++        bool res = f.Write( dataModel.Export( fmt ) );
++
++        if( !res )
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++        aJob->AddOutput( outPath );
++
++        m_reporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
++    }
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++LSEQ PCB_EXPORT_JOBS::convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const
++{
++    std::map<wxString, LSET> layerUserMasks;
++    std::map<wxString, LSET> layerMasks;
++    std::map<wxString, LSET> layerGuiMasks;
++
++    // Build list of layer names and their layer mask:
++    for( PCB_LAYER_ID layer : LSET::AllLayersMask() )
++    {
++        // Add user layer name
++        if( aBoard )
++            layerUserMasks[aBoard->GetLayerName( layer )] = LSET( { layer } );
++
++        // Add layer name used in pcb files
++        layerMasks[LSET::Name( layer )] = LSET( { layer } );
++        // Add layer name using GUI canonical layer name
++        layerGuiMasks[LayerName( layer )] = LSET( { layer } );
++    }
++
++    // Add list of grouped layer names used in pcb files
++    layerMasks[wxT( "*" )] = LSET::AllLayersMask();
++    layerMasks[wxT( "*.Cu" )] = LSET::AllCuMask();
++    layerMasks[wxT( "*In.Cu" )] = LSET::InternalCuMask();
++    layerMasks[wxT( "F&B.Cu" )] = LSET( { F_Cu, B_Cu } );
++    layerMasks[wxT( "*.Adhes" )] = LSET( { B_Adhes, F_Adhes } );
++    layerMasks[wxT( "*.Paste" )] = LSET( { B_Paste, F_Paste } );
++    layerMasks[wxT( "*.Mask" )] = LSET( { B_Mask, F_Mask } );
++    layerMasks[wxT( "*.SilkS" )] = LSET( { B_SilkS, F_SilkS } );
++    layerMasks[wxT( "*.Fab" )] = LSET( { B_Fab, F_Fab } );
++    layerMasks[wxT( "*.CrtYd" )] = LSET( { B_CrtYd, F_CrtYd } );
++
++    // Add list of grouped layer names using GUI canonical layer names
++    layerGuiMasks[wxT( "*.Adhesive" )] = LSET( { B_Adhes, F_Adhes } );
++    layerGuiMasks[wxT( "*.Silkscreen" )] = LSET( { B_SilkS, F_SilkS } );
++    layerGuiMasks[wxT( "*.Courtyard" )] = LSET( { B_CrtYd, F_CrtYd } );
++
++    LSEQ layerMask;
++
++    auto pushLayers = [&]( const LSET& layerSet )
++    {
++        for( PCB_LAYER_ID layer : layerSet.Seq() )
++            layerMask.push_back( layer );
++    };
++
++    if( !aLayerString.IsEmpty() )
++    {
++        wxStringTokenizer layerTokens( aLayerString, "," );
++
++        while( layerTokens.HasMoreTokens() )
++        {
++            std::string token = TO_UTF8( layerTokens.GetNextToken().Trim( true ).Trim( false ) );
++
++            if( layerUserMasks.contains( token ) )
++                pushLayers( layerUserMasks.at( token ) );
++            else if( layerMasks.count( token ) )
++                pushLayers( layerMasks.at( token ) );
++            else if( layerGuiMasks.count( token ) )
++                pushLayers( layerGuiMasks.at( token ) );
++            else
++                m_reporter->Report( wxString::Format( _( "Invalid layer name '%s'\n" ), token ) );
++        }
++    }
++
++    return layerMask;
++}
++
++
++bool PCB_EXPORT_JOBS::preparePlotLayers( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
++                                             TOOL_MANAGER* aToolManager, LSEQ& aLayersToPlot )
++{
++    if( aJob->m_checkZonesBeforePlot )
++    {
++        if( !aToolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
++            aToolManager->RegisterTool( new ZONE_FILLER_TOOL );
++
++        aToolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
++    }
++
++    if( aJob->m_argLayers )
++        aJob->m_plotLayerSequence = convertLayerArg( aJob->m_argLayers.value(), aBoard );
++
++    if( aJob->m_argCommonLayers )
++        aJob->m_plotOnAllLayersSequence = convertLayerArg( aJob->m_argCommonLayers.value(), aBoard );
++
++    aLayersToPlot = aJob->ResolvePlotLayers( aBoard->GetEnabledLayers() );
++
++    if( aLayersToPlot.empty() )
++    {
++        m_reporter->Report( _( "At least one layer must be specified\n" ), RPT_SEVERITY_ERROR );
++        return false;
++    }
++
++    return true;
++}
++
++
++wxString PCB_EXPORT_JOBS::resolvePlotOutputPath( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
++                                                     PLOT_FORMAT aFormat, bool aSingleOutput )
++{
++    if( aSingleOutput && aJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = aBoard->GetFileName();
++        fn.SetExt( GetDefaultPlotExtension( aFormat ) );
++        aJob->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    return resolveJobOutputPath( aJob, aBoard, &aJob->m_drawingSheet );
++}
++
++
++// PDF single-document output need not use overrides; PNG never uses them.
++static int plotJob( JOB_EXPORT_PCB_PLOT* aJob, PCB_PLOTTER& aPlotter, const LSEQ& aLayersToPlot,
++                    const wxString& aOutPath, bool aSingleOutput, bool aUseVarOverrides,
++                    bool aForceAllLayersToOnePage = false )
++{
++    std::optional<wxString> layerName;
++    std::optional<wxString> sheetName;
++    std::optional<wxString> sheetPath;
++
++    if( aUseVarOverrides )
++    {
++        if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
++            layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
++
++        if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
++            sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
++
++        if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
++            sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
++    }
++
++    bool                  useGerberFileExtensions = false;
++    std::vector<wxString> outputPaths;
++
++    if( !aPlotter.Plot( aOutPath, aLayersToPlot, aJob->m_plotOnAllLayersSequence, useGerberFileExtensions,
++                        aSingleOutput, aForceAllLayersToOnePage, layerName, sheetName, sheetPath, &outputPaths ) )
++    {
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    for( const wxString& outputPath : outputPaths )
++        aJob->AddOutput( outputPath );
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportSvg( JOB* aJob )
++{
++    JOB_EXPORT_PCB_SVG* aSvgJob = dynamic_cast<JOB_EXPORT_PCB_SVG*>( aJob );
++
++    if( aSvgJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD*        brd = getBoard( aSvgJob->m_filename );
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !aSvgJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( aSvgJob->m_variant );
++
++    const bool isSingle = aSvgJob->m_genMode == JOB_EXPORT_PCB_SVG::GEN_MODE::SINGLE;
++    const bool useVarOverrides = isSingle;
++
++    wxString outPath = resolvePlotOutputPath( aSvgJob, brd, PLOT_FORMAT::SVG, isSingle );
++
++    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    LSEQ layersToPlot;
++
++    if( !preparePlotLayers( aSvgJob, brd, toolManager, layersToPlot ) )
++        return CLI::EXIT_CODES::ERR_ARGS;
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aSvgJob, *m_reporter );
++
++    PCB_PLOTTER plotter( brd, m_reporter, plotOpts );
++
++    return plotJob( aSvgJob, plotter, layersToPlot, outPath, isSingle, useVarOverrides );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportDxf( JOB* aJob )
++{
++    JOB_EXPORT_PCB_DXF* aDxfJob = dynamic_cast<JOB_EXPORT_PCB_DXF*>( aJob );
++
++    if( aDxfJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aDxfJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !aDxfJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( aDxfJob->m_variant );
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    LSEQ layersToPlot;
++
++    if( !preparePlotLayers( aDxfJob, brd, toolManager, layersToPlot ) )
++        return CLI::EXIT_CODES::ERR_ARGS;
++
++    const bool isSingle = aDxfJob->m_genMode == JOB_EXPORT_PCB_DXF::GEN_MODE::SINGLE;
++    const bool useVarOverrides = isSingle;
++
++    wxString outPath = resolvePlotOutputPath( aDxfJob, brd, PLOT_FORMAT::DXF, isSingle );
++
++    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aDxfJob, *m_reporter );
++
++    PCB_PLOTTER plotter( brd, m_reporter, plotOpts );
++
++    return plotJob( aDxfJob, plotter, layersToPlot, outPath, isSingle, useVarOverrides );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportPdf( JOB* aJob )
++{
++    JOB_EXPORT_PCB_PDF* pdfJob = dynamic_cast<JOB_EXPORT_PCB_PDF*>( aJob );
++
++    if( pdfJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( pdfJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !pdfJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( pdfJob->m_variant );
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    LSEQ layersToPlot;
++
++    if( !preparePlotLayers( pdfJob, brd, toolManager, layersToPlot ) )
++        return CLI::EXIT_CODES::ERR_ARGS;
++
++    bool outputIsSingle = pdfJob->m_pdfSingle;
++    bool useVarOverrides = outputIsSingle;
++    bool forceAllLayersToOnePage = false;
++
++    // This mode is deprecated, but for now it exports all layers to a single page (instead of
++    // all layers to a single file, with one page per layer).
++    if( pdfJob->m_pdfGenMode == JOB_EXPORT_PCB_PDF::GEN_MODE::ALL_LAYERS_ONE_FILE )
++    {
++        outputIsSingle = true;
++        useVarOverrides = true;
++        forceAllLayersToOnePage = true;
++    }
++
++    wxString outPath = resolvePlotOutputPath( pdfJob, brd, PLOT_FORMAT::PDF, outputIsSingle );
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, pdfJob, *m_reporter );
++
++    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
++
++    if( !PATHS::EnsurePathExists( outPath, outputIsSingle ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    return plotJob( pdfJob, pcbPlotter, layersToPlot, outPath, outputIsSingle, useVarOverrides,
++                    forceAllLayersToOnePage );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportPng( JOB* aJob )
++{
++    JOB_EXPORT_PCB_PNG* pngJob = dynamic_cast<JOB_EXPORT_PCB_PNG*>( aJob );
++
++    if( pngJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( pngJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !pngJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( pngJob->m_variant );
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    LSEQ layersToPlot;
++
++    if( !preparePlotLayers( pngJob, brd, toolManager, layersToPlot ) )
++        return CLI::EXIT_CODES::ERR_ARGS;
++
++    bool isSingle = pngJob->m_genMode == JOB_EXPORT_PCB_PNG::GEN_MODE::SINGLE;
++    bool useVarOverrides = isSingle;
++
++    wxString outPath = resolvePlotOutputPath( pngJob, brd, PLOT_FORMAT::PNG, isSingle );
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, pngJob, *m_reporter );
++
++    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
++
++    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    return plotJob( pngJob, pcbPlotter, layersToPlot, outPath, isSingle, useVarOverrides );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportPs( JOB* aJob )
++{
++    JOB_EXPORT_PCB_PS* psJob = dynamic_cast<JOB_EXPORT_PCB_PS*>( aJob );
++
++    if( psJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( psJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !psJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( psJob->m_variant );
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    LSEQ layersToPlot;
++
++    if( !preparePlotLayers( psJob, brd, toolManager, layersToPlot ) )
++        return CLI::EXIT_CODES::ERR_ARGS;
++
++    bool isSingle = psJob->m_genMode == JOB_EXPORT_PCB_PS::GEN_MODE::SINGLE;
++    bool useVarOverrides = isSingle;
++
++    wxString outPath = resolvePlotOutputPath( psJob, brd, PLOT_FORMAT::POST, isSingle );
++
++    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, psJob, *m_reporter );
++
++    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
++
++    return plotJob( psJob, pcbPlotter, layersToPlot, outPath, isSingle, useVarOverrides );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportGerbers( JOB* aJob )
++{
++    int                     exitCode = CLI::EXIT_CODES::OK;
++    JOB_EXPORT_PCB_GERBERS* aGerberJob = dynamic_cast<JOB_EXPORT_PCB_GERBERS*>( aJob );
++
++    if( aGerberJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aGerberJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !aGerberJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( aGerberJob->m_variant );
++
++    wxString outPath = resolveJobOutputPath( aJob, brd, &aGerberJob->m_drawingSheet );
++
++    if( !PATHS::EnsurePathExists( outPath, false ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    if( aGerberJob->m_checkZonesBeforePlot )
++    {
++        if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
++            toolManager->RegisterTool( new ZONE_FILLER_TOOL );
++
++        toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
++    }
++
++    bool hasLayerListSpecified = false; // will be true if the user layer list is not empty
++
++    if( aGerberJob->m_argLayers )
++    {
++        if( !aGerberJob->m_argLayers.value().empty() )
++        {
++            aGerberJob->m_plotLayerSequence = convertLayerArg( aGerberJob->m_argLayers.value(), brd );
++            hasLayerListSpecified = true;
++        }
++        else
++        {
++            aGerberJob->m_plotLayerSequence = LSET::AllLayersMask().SeqStackupForPlotting();
++        }
++    }
++
++    if( aGerberJob->m_argCommonLayers )
++        aGerberJob->m_plotOnAllLayersSequence = convertLayerArg( aGerberJob->m_argCommonLayers.value(), brd );
++
++    PCB_PLOT_PARAMS       boardPlotOptions = brd->GetPlotOptions();
++    GERBER_JOBFILE_WRITER jobfile_writer( brd );
++
++    wxString fileExt;
++
++    if( aGerberJob->m_useBoardPlotParams )
++    {
++        // The board plot options are saved with all copper layers enabled, even those that don't
++        // exist in the current stackup. This is done so the layers are automatically enabled in the plot
++        // dialog when the user enables them. We need to filter out these not-enabled layers here so
++        // we don't plot 32 layers when we only have 4, etc.
++        LSET plotLayers = ( boardPlotOptions.GetLayerSelection() & LSET::AllNonCuMask() )
++                          | ( brd->GetEnabledLayers() & LSET::AllCuMask() );
++        aGerberJob->m_plotLayerSequence = plotLayers.SeqStackupForPlotting();
++        aGerberJob->m_plotOnAllLayersSequence = boardPlotOptions.GetPlotOnAllLayersSequence();
++    }
++    else
++    {
++        // default to the board enabled layers, but only if the user has not specifed a layer list
++        // ( m_plotLayerSequence can be empty with a broken user layer list)
++        if( aGerberJob->m_plotLayerSequence.empty() && !hasLayerListSpecified
++            && !aGerberJob->m_plotAllCopperLayers )
++        {
++            aGerberJob->m_plotLayerSequence = brd->GetEnabledLayers().SeqStackupForPlotting();
++        }
++    }
++
++    // Ensure layers to plot are restricted to enabled layers of the board to plot
++    LSET layersToPlot = LSET( aGerberJob->ResolvePlotLayers( brd->GetEnabledLayers() ) ) & brd->GetEnabledLayers();
++
++    // Once for the run, not per file, so an update rebuilds each chart once
++    RefreshGeneratedTables( *brd );
++
++    for( PCB_LAYER_ID layer : layersToPlot.UIOrder() )
++    {
++        LSEQ plotSequence;
++
++        // Base layer always gets plotted first.
++        plotSequence.push_back( layer );
++
++        // Now all the "include on all" layers
++        for( PCB_LAYER_ID layer_all : aGerberJob->m_plotOnAllLayersSequence )
++        {
++            // Don't plot the same layer more than once;
++            if( find( plotSequence.begin(), plotSequence.end(), layer_all ) != plotSequence.end() )
++                continue;
++
++            plotSequence.push_back( layer_all );
++        }
++
++        // Pick the basename from the board file
++        wxFileName      fn( brd->GetFileName() );
++        wxString        layerName = brd->GetLayerName( layer );
++        wxString        sheetName;
++        wxString        sheetPath;
++        PCB_PLOT_PARAMS plotOpts;
++
++        if( aGerberJob->m_useBoardPlotParams )
++            plotOpts = boardPlotOptions;
++        else
++            PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aGerberJob, *m_reporter );
++
++        if( plotOpts.GetUseGerberProtelExtensions() )
++            fileExt = GetGerberProtelExtension( layer );
++        else
++            fileExt = FILEEXT::GerberFileExtension;
++
++        PCB_PLOTTER::BuildPlotFileName( &fn, outPath, layerName, fileExt );
++        wxString fullname = fn.GetFullName();
++
++        if( m_progressReporter )
++        {
++            m_progressReporter->AdvancePhase( wxString::Format( _( "Exporting %s" ), fullname ) );
++            m_progressReporter->KeepRefreshing();
++        }
++
++        jobfile_writer.AddGbrFile( layer, fullname );
++
++        if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
++            layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
++
++        if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
++            sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
++
++        if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
++            sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
++
++        // We are feeding it one layer at the start here to silence a logic check
++        GERBER_PLOTTER* plotter;
++        plotter = (GERBER_PLOTTER*) StartPlotBoard( brd, &plotOpts, layer, layerName, fn.GetFullPath(), sheetName,
++                                                    sheetPath );
++
++        if( plotter )
++        {
++            m_reporter->Report( wxString::Format( _( "Plotted to '%s'.\n" ), fn.GetFullPath() ), RPT_SEVERITY_ACTION );
++
++            PlotBoardLayers( brd, plotter, plotSequence, plotOpts );
++            plotter->EndPlot();
++            aJob->AddOutput( fn.GetFullPath() );
++        }
++        else
++        {
++            m_reporter->Report( wxString::Format( _( "Failed to plot to '%s'.\n" ), fn.GetFullPath() ),
++                                RPT_SEVERITY_ERROR );
++            exitCode = CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++
++        delete plotter;
++    }
++
++    if( aGerberJob->m_createJobsFile )
++    {
++        wxFileName fn( brd->GetFileName() );
++
++        // Build gerber job file from basename
++        PCB_PLOTTER::BuildPlotFileName( &fn, outPath, wxT( "job" ), FILEEXT::GerberJobFileExtension );
++        jobfile_writer.CreateJobFile( fn.GetFullPath() );
++        aJob->AddOutput( fn.GetFullPath() );
++    }
++
++    return exitCode;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportGencad( JOB* aJob )
++{
++    JOB_EXPORT_PCB_GENCAD* aGencadJob = dynamic_cast<JOB_EXPORT_PCB_GENCAD*>( aJob );
++
++    if( aGencadJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aGencadJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    GENCAD_EXPORTER exporter( brd );
++
++    VECTOR2I GencadOffset;
++    VECTOR2I auxOrigin = brd->GetDesignSettings().GetAuxOrigin();
++    GencadOffset.x = aGencadJob->m_useDrillOrigin ? auxOrigin.x : 0;
++    GencadOffset.y = aGencadJob->m_useDrillOrigin ? auxOrigin.y : 0;
++
++    exporter.FlipBottomPads( aGencadJob->m_flipBottomPads );
++    exporter.UsePinNamesUnique( aGencadJob->m_useUniquePins );
++    exporter.UseIndividualShapes( aGencadJob->m_useIndividualShapes );
++    exporter.SetPlotOffet( GencadOffset );
++    exporter.StoreOriginCoordsInFile( aGencadJob->m_storeOriginCoords );
++
++    if( aGencadJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetName( fn.GetName() );
++        fn.SetExt( FILEEXT::GencadFileExtension );
++
++        aGencadJob->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    if( !exporter.WriteFile( outPath ) )
++    {
++        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    aJob->AddOutput( outPath );
++    m_reporter->Report( _( "Successfully created genCAD file\n" ), RPT_SEVERITY_INFO );
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportStats( JOB* aJob )
++{
++    JOB_EXPORT_PCB_STATS* statsJob = dynamic_cast<JOB_EXPORT_PCB_STATS*>( aJob );
++
++    if( statsJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( statsJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    BOARD_STATISTICS_DATA data;
++    InitializeBoardStatisticsData( data );
++
++    BOARD_STATISTICS_OPTIONS options;
++    options.excludeFootprintsWithoutPads = statsJob->m_excludeFootprintsWithoutPads;
++    options.subtractHolesFromBoardArea = statsJob->m_subtractHolesFromBoardArea;
++    options.subtractHolesFromCopperAreas = statsJob->m_subtractHolesFromCopperAreas;
++
++    ComputeBoardStatistics( brd, options, data );
++
++    wxString projectName;
++
++    if( brd->GetProject() )
++        projectName = brd->GetProject()->GetProjectName();
++
++    wxFileName boardFile = brd->GetFileName();
++
++    if( boardFile.GetName().IsEmpty() )
++        boardFile = wxFileName( statsJob->m_filename );
++
++    EDA_UNITS unitsForReport = statsJob->m_units == JOB_EXPORT_PCB_STATS::UNITS::MM ? EDA_UNITS::MM : EDA_UNITS::INCH;
++    UNITS_PROVIDER unitsProvider( pcbIUScale, unitsForReport );
++
++    wxString report;
++
++    if( statsJob->m_format == JOB_EXPORT_PCB_STATS::OUTPUT_FORMAT::JSON )
++        report = FormatBoardStatisticsJson( data, brd, unitsProvider, projectName, boardFile.GetName() );
++    else
++        report = FormatBoardStatisticsReport( data, brd, unitsProvider, projectName, boardFile.GetName() );
++
++    if( statsJob->GetConfiguredOutputPath().IsEmpty() && statsJob->GetWorkingOutputPath().IsEmpty() )
++        statsJob->SetDefaultOutputPath( boardFile.GetFullPath() );
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    FILE* outFile = wxFopen( outPath, wxS( "wt" ) );
++
++    if( !outFile )
++    {
++        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    if( fprintf( outFile, "%s", TO_UTF8( report ) ) < 0 )
++    {
++        fclose( outFile );
++        m_reporter->Report( wxString::Format( _( "Error writing file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    fclose( outFile );
++
++    m_reporter->Report( wxString::Format( _( "Wrote board statistics to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
++
++    statsJob->AddOutput( outPath );
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportStackup( JOB* aJob )
++{
++    JOB_EXPORT_PCB_STACKUP* stackupJob = dynamic_cast<JOB_EXPORT_PCB_STACKUP*>( aJob );
++
++    if( stackupJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( stackupJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    wxFileName boardFile = brd->GetFileName();
++
++    if( boardFile.GetName().IsEmpty() )
++        boardFile = wxFileName( stackupJob->m_filename );
++
++    wxString output;
++
++    switch( stackupJob->m_format )
++    {
++    case JOB_EXPORT_PCB_STACKUP::OUTPUT_FORMAT::JSON:
++    {
++        kiapi::board::BoardStackup stackupMsg;
++        kiapi::board::PackBoardStackup( *brd, stackupMsg );
++
++        google::protobuf::util::JsonPrintOptions jsonOptions;
++        jsonOptions.add_whitespace = true;
++
++        std::string json;
++
++        if( !google::protobuf::util::MessageToJsonString( stackupMsg, &json, jsonOptions ).ok() )
++        {
++            m_reporter->Report( _( "Failed to serialize board stackup\n" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        output = wxString::FromUTF8( json );
++        break;
++    }
++
++    case JOB_EXPORT_PCB_STACKUP::OUTPUT_FORMAT::CSV:
++    {
++        BOARD_DESIGN_SETTINGS& bds = brd->GetDesignSettings();
++        BOARD_STACKUP          stackup = bds.GetStackupDescriptor();
++        stackup.SynchronizeWithBoard( &bds );
++
++        for( BOARD_STACKUP_ITEM* item : stackup.GetList() )
++        {
++            if( item->GetBrdLayerId() != UNDEFINED_LAYER )
++                item->SetLayerName( brd->GetLayerName( item->GetBrdLayerId() ) );
++        }
++
++        EDA_UNITS unitsForReport = stackupJob->m_units == JOB_EXPORT_PCB_STACKUP::UNITS::MM ? EDA_UNITS::MM
++                                                                                            : EDA_UNITS::INCH;
++
++        STACKUP_CSV_OPTIONS options;
++        options.includeColor = stackupJob->m_includeColor;
++        options.includeMaterial = stackupJob->m_includeMaterial;
++        options.includeThickness = stackupJob->m_includeThickness;
++        options.includeEpsilonR = stackupJob->m_includeEpsilonR;
++        options.includeLossTangent = stackupJob->m_includeLossTangent;
++        options.includeFinish = stackupJob->m_includeFinish;
++        options.includeBoardOptions = stackupJob->m_includeBoardOptions;
++
++        output = BuildStackupCsv( stackup, unitsForReport, options );
++        break;
++    }
++    }
++
++    if( stackupJob->GetConfiguredOutputPath().IsEmpty() && stackupJob->GetWorkingOutputPath().IsEmpty() )
++        stackupJob->SetDefaultOutputPath( boardFile.GetFullPath() );
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    OPEN_OSTREAM( outFile, TO_UTF8( outPath ) );
++
++    if( !outFile )
++    {
++        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    outFile << TO_UTF8( output );
++
++    const bool writeOk = static_cast<bool>( outFile );
++    CLOSE_STREAM( outFile );
++
++    if( !writeOk )
++    {
++        m_reporter->Report( wxString::Format( _( "Error writing file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    m_reporter->Report( wxString::Format( _( "Wrote board stackup to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
++
++    stackupJob->AddOutput( outPath );
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportGerber( JOB* aJob )
++{
++    int                    exitCode = CLI::EXIT_CODES::OK;
++    JOB_EXPORT_PCB_GERBER* aGerberJob = dynamic_cast<JOB_EXPORT_PCB_GERBER*>( aJob );
++
++    if( aGerberJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aGerberJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !aGerberJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( aGerberJob->m_variant );
++
++    TOOL_MANAGER* toolManager = getToolManager( brd );
++
++    bool hasLayerListSpecified = false; // will be true if the user layer list is not empty
++
++    if( aGerberJob->m_argLayers )
++    {
++        if( !aGerberJob->m_argLayers.value().empty() )
++        {
++            aGerberJob->m_plotLayerSequence = convertLayerArg( aGerberJob->m_argLayers.value(), brd );
++            hasLayerListSpecified = true;
++        }
++        else
++        {
++            aGerberJob->m_plotLayerSequence = LSET::AllLayersMask().SeqStackupForPlotting();
++        }
++    }
++
++    if( aGerberJob->m_argCommonLayers )
++        aGerberJob->m_plotOnAllLayersSequence = convertLayerArg( aGerberJob->m_argCommonLayers.value(), brd );
++
++    if( aGerberJob->m_plotLayerSequence.empty() && !hasLayerListSpecified && aGerberJob->m_plotAllCopperLayers )
++        aGerberJob->m_plotLayerSequence = brd->GetEnabledLayers().SeqStackupForPlotting();
++
++    if( aGerberJob->m_plotLayerSequence.size() < 1 )
++    {
++        m_reporter->Report( _( "At least one layer must be specified\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_ARGS;
++    }
++
++    if( aGerberJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetName( fn.GetName() );
++        fn.SetExt( GetDefaultPlotExtension( PLOT_FORMAT::GERBER ) );
++
++        aGerberJob->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd, &aGerberJob->m_drawingSheet );
++
++    if( aGerberJob->m_checkZonesBeforePlot )
++    {
++        if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
++            toolManager->RegisterTool( new ZONE_FILLER_TOOL );
++
++        toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
++    }
++
++    PCB_PLOT_PARAMS plotOpts;
++    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aGerberJob, *m_reporter );
++    plotOpts.SetLayerSelection( aGerberJob->m_plotLayerSequence );
++    plotOpts.SetPlotOnAllLayersSequence( aGerberJob->m_plotOnAllLayersSequence );
++
++    PCB_LAYER_ID layer = UNDEFINED_LAYER;
++    wxString     layerName;
++    wxString     sheetName;
++    wxString     sheetPath;
++
++    // The first layer will be treated as the layer name for the gerber header,
++    // the other layers will be treated equivalent to the "Plot on All Layers" option
++    // in the GUI
++    if( aGerberJob->m_plotLayerSequence.size() >= 1 )
++    {
++        layer = aGerberJob->m_plotLayerSequence.front();
++        layerName = brd->GetLayerName( layer );
++    }
++
++    if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
++        layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
++
++    if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
++        sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
++
++    if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
++        sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
++
++    // We are feeding it one layer at the start here to silence a logic check
++
++    // It drives StartPlotBoard directly rather than PCB_PLOTTER::Plot, so it refreshes on its own
++    RefreshGeneratedTables( *brd );
++
++    PLOTTER* plotter = StartPlotBoard( brd, &plotOpts, layer, layerName, outPath, sheetName, sheetPath );
++    bool     success = false;
++
++    if( plotter )
++    {
++        PlotBoardLayers( brd, plotter, aGerberJob->m_plotLayerSequence, plotOpts );
++        success = plotter->EndPlot();
++    }
++
++    if( !success )
++    {
++        m_reporter->Report( wxString::Format( _( "Failed to plot to '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
++        exitCode = CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    delete plotter;
++
++    return exitCode;
++}
++
++static DRILL_PRECISION precisionListForInches( 2, 4 );
++static DRILL_PRECISION precisionListForMetric( 3, 3 );
++
++
++int PCB_EXPORT_JOBS::JobExportDrill( JOB* aJob )
++{
++    JOB_EXPORT_PCB_DRILL* aDrillJob = dynamic_cast<JOB_EXPORT_PCB_DRILL*>( aJob );
++
++    if( aDrillJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aDrillJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    std::unique_ptr<GENDRILL_WRITER_BASE> drillWriter;
++
++    if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::EXCELLON )
++        drillWriter = std::make_unique<EXCELLON_WRITER>( brd );
++    else
++        drillWriter = std::make_unique<GERBER_WRITER>( brd );
++
++    VECTOR2I offset;
++
++    if( aDrillJob->m_drillOrigin == JOB_EXPORT_PCB_DRILL::DRILL_ORIGIN::ABS )
++        offset = VECTOR2I( 0, 0 );
++    else
++        offset = brd->GetDesignSettings().GetAuxOrigin();
++
++    PLOT_FORMAT mapFormat = PLOT_FORMAT::PDF;
++
++    switch( aDrillJob->m_mapFormat )
++    {
++    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::POSTSCRIPT: mapFormat = PLOT_FORMAT::POST; break;
++    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::GERBER_X2: mapFormat = PLOT_FORMAT::GERBER; break;
++    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::DXF: mapFormat = PLOT_FORMAT::DXF; break;
++    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::SVG: mapFormat = PLOT_FORMAT::SVG; break;
++    default:
++    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::PDF: mapFormat = PLOT_FORMAT::PDF; break;
++    }
++
++
++    wxString reportPathSetting = aDrillJob->m_reportPath;
++
++    // Keep the generated default out of the job so it is not saved into the jobset
++    if( aDrillJob->m_generateReport && reportPathSetting.IsEmpty() )
++    {
++        wxFileName fn = wxFileName::DirName( outPath );
++        fn.SetFullName( brd->GetFileName() );
++        fn.SetName( fn.GetName() + "-drill" );
++        fn.SetExt( FILEEXT::ReportFileExtension );
++
++        reportPathSetting = fn.GetFullPath();
++    }
++
++    if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::EXCELLON )
++    {
++        EXCELLON_WRITER::ZEROS_FMT zeroFmt;
++
++        switch( aDrillJob->m_zeroFormat )
++        {
++        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::KEEP_ZEROS: zeroFmt = EXCELLON_WRITER::KEEP_ZEROS; break;
++
++        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::SUPPRESS_LEADING: zeroFmt = EXCELLON_WRITER::SUPPRESS_LEADING; break;
++
++        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::SUPPRESS_TRAILING: zeroFmt = EXCELLON_WRITER::SUPPRESS_TRAILING; break;
++
++        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::DECIMAL:
++        default: zeroFmt = EXCELLON_WRITER::DECIMAL_FORMAT; break;
++        }
++
++        DRILL_PRECISION precision;
++
++        if( aDrillJob->m_drillUnits == JOB_EXPORT_PCB_DRILL::DRILL_UNITS::INCH )
++            precision = precisionListForInches;
++        else
++            precision = precisionListForMetric;
++
++        EXCELLON_WRITER* excellonWriter = dynamic_cast<EXCELLON_WRITER*>( drillWriter.get() );
++
++        if( excellonWriter == nullptr )
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++        excellonWriter->SetFormat( aDrillJob->m_drillUnits == JOB_EXPORT_PCB_DRILL::DRILL_UNITS::MM, zeroFmt,
++                                   precision.m_Lhs, precision.m_Rhs );
++        excellonWriter->SetOptions( aDrillJob->m_excellonMirrorY, aDrillJob->m_excellonMinimalHeader, offset,
++                                    aDrillJob->m_excellonCombinePTHNPTH );
++        excellonWriter->SetRouteModeForOvalHoles( aDrillJob->m_excellonOvalDrillRoute );
++        excellonWriter->SetMapFileFormat( mapFormat );
++
++        if( !excellonWriter->CreateDrillandMapFilesSet( outPath, true, aDrillJob->m_generateMap, m_reporter ) )
++        {
++            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++
++        for( const wxString& outputFile : drillWriter->GetCreatedFiles() )
++            aDrillJob->AddOutput( outputFile );
++
++        if( aDrillJob->m_generateReport )
++        {
++            wxString reportPath = aDrillJob->ResolveOutputPath( reportPathSetting, false, brd->GetProject() );
++
++            if( !excellonWriter->GenDrillReportFile( reportPath ) )
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++
++            aDrillJob->AddOutput( reportPath );
++        }
++    }
++    else if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::GERBER )
++    {
++        GERBER_WRITER* gerberWriter = dynamic_cast<GERBER_WRITER*>( drillWriter.get() );
++
++        if( gerberWriter == nullptr )
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++        // Set gerber precision: only 5 or 6 digits for mantissa are allowed
++        // (SetFormat() accept 5 or 6, and any other value set the precision to 5)
++        // the integer part precision is always 4, and units always mm
++        gerberWriter->SetFormat( aDrillJob->m_gerberPrecision );
++        gerberWriter->SetOptions( offset );
++        gerberWriter->SetMapFileFormat( mapFormat );
++
++        if( !gerberWriter->CreateDrillandMapFilesSet( outPath, true, aDrillJob->m_generateMap,
++                                                      aDrillJob->m_generateTenting, m_reporter ) )
++        {
++            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++
++        for( const wxString& outputFile : drillWriter->GetCreatedFiles() )
++            aDrillJob->AddOutput( outputFile );
++
++        if( aDrillJob->m_generateReport )
++        {
++            wxString reportPath = aDrillJob->ResolveOutputPath( reportPathSetting, false, brd->GetProject() );
++
++            if( !gerberWriter->GenDrillReportFile( reportPath ) )
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++
++            aDrillJob->AddOutput( reportPath );
++        }
++    }
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportPos( JOB* aJob )
++{
++    JOB_EXPORT_PCB_POS* aPosJob = dynamic_cast<JOB_EXPORT_PCB_POS*>( aJob );
++
++    if( aPosJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aPosJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( aPosJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetName( fn.GetName() );
++
++        if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::ASCII )
++            fn.SetExt( FILEEXT::FootprintPlaceFileExtension );
++        else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
++            fn.SetExt( FILEEXT::CsvFileExtension );
++        else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::GERBER )
++            fn.SetExt( FILEEXT::GerberFileExtension );
++
++        aPosJob->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::ASCII || aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
++    {
++        wxFileName fn( outPath );
++        wxString   baseName = fn.GetName();
++
++        auto exportPlaceFile = [&]( bool frontSide, bool backSide, const wxString& curr_outPath ) -> bool
++        {
++            FILE* file = wxFopen( curr_outPath, wxS( "wt" ) );
++            wxCHECK( file, false );
++
++            PLACE_FILE_EXPORTER exporter( brd, aPosJob->m_units == JOB_EXPORT_PCB_POS::UNITS::MM, aPosJob->m_smdOnly,
++                                          aPosJob->m_excludeFootprintsWithTh, aPosJob->m_excludeDNP,
++                                          aPosJob->m_excludeBOM, frontSide, backSide,
++                                          aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV,
++                                          aPosJob->m_useDrillPlaceFileOrigin, aPosJob->m_negateBottomX );
++
++            // Set variant for variant-aware DNP/BOM/position file filtering
++            exporter.SetVariant( aPosJob->m_variant );
++
++            std::string data = exporter.GenPositionData();
++            fputs( data.c_str(), file );
++            fclose( file );
++
++            return true;
++        };
++
++        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH && !aPosJob->m_singleFile )
++        {
++            fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, true, false ) );
++
++            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
++                fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
++
++            if( exportPlaceFile( true, false, fn.GetFullPath() ) )
++            {
++                m_reporter->Report( wxString::Format( _( "Wrote front position data to '%s'.\n" ), fn.GetFullPath() ),
++                                    RPT_SEVERITY_ACTION );
++
++                aPosJob->AddOutput( fn.GetFullPath() );
++            }
++            else
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++
++            fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, false, true ) );
++
++            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
++                fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
++
++            if( exportPlaceFile( false, true, fn.GetFullPath() ) )
++            {
++                m_reporter->Report( wxString::Format( _( "Wrote back position data to '%s'.\n" ), fn.GetFullPath() ),
++                                    RPT_SEVERITY_ACTION );
++
++                aPosJob->AddOutput( fn.GetFullPath() );
++            }
++            else
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++        }
++        else
++        {
++            bool front = aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::FRONT
++                         || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH;
++
++            bool back = aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BACK
++                        || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH;
++
++            if( !aPosJob->m_nakedFilename )
++            {
++                fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( fn.GetName(), front, back ) );
++
++                if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
++                    fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
++            }
++
++            if( exportPlaceFile( front, back, fn.GetFullPath() ) )
++            {
++                m_reporter->Report( wxString::Format( _( "Wrote position data to '%s'.\n" ), fn.GetFullPath() ),
++                                    RPT_SEVERITY_ACTION );
++
++                aPosJob->AddOutput( fn.GetFullPath() );
++            }
++            else
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++        }
++    }
++    else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::GERBER )
++    {
++        PLACEFILE_GERBER_WRITER exporter( brd );
++
++        // Set variant for variant-aware DNP/BOM/position file filtering
++        exporter.SetVariant( aPosJob->m_variant );
++
++        PCB_LAYER_ID gbrLayer = F_Cu;
++        wxString     outPath_base = outPath;
++
++        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::FRONT || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH )
++        {
++            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
++                outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
++
++            if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
++                                          aPosJob->m_excludeBOM )
++                >= 0 )
++            {
++                m_reporter->Report( wxString::Format( _( "Wrote front position data to '%s'.\n" ), outPath ),
++                                    RPT_SEVERITY_ACTION );
++
++                aPosJob->AddOutput( outPath );
++            }
++            else
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++        }
++
++        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BACK || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH )
++        {
++            gbrLayer = B_Cu;
++
++            outPath = outPath_base;
++
++            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
++                outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
++
++            if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
++                                          aPosJob->m_excludeBOM )
++                >= 0 )
++            {
++                m_reporter->Report( wxString::Format( _( "Wrote back position data to '%s'.\n" ), outPath ),
++                                    RPT_SEVERITY_ACTION );
++
++                aPosJob->AddOutput( outPath );
++            }
++            else
++            {
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++            }
++        }
++    }
++
++    return CLI::EXIT_CODES::OK;
++}
++
++
++void PCB_EXPORT_JOBS::refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard )
++{
++    if( !aJob.m_checkZonesBeforeExport )
++    {
++        return;
++    }
++
++    TOOL_MANAGER* toolManager = getToolManager( aBoard );
++
++    if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
++    {
++        toolManager->RegisterTool( new ZONE_FILLER_TOOL );
++    }
++
++    toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
++}
++
++
++int PCB_EXPORT_JOBS::JobExportIpc2581( JOB* aJob )
++{
++    JOB_EXPORT_PCB_IPC2581* job = dynamic_cast<JOB_EXPORT_PCB_IPC2581*>( aJob );
++
++    if( job == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( job->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    struct VARIANT_RESTORE
++    {
++        BOARD*   m_board;
++        wxString m_variant;
++
++        ~VARIANT_RESTORE() { m_board->SetCurrentVariant( m_variant ); }
++    } restore{ brd, brd->GetCurrentVariant() };
++
++    if( !job->m_variantNames.empty() )
++        brd->SetCurrentVariant( job->m_variantNames.front() );
++
++    if( job->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetExt( job->m_compress ? std::string( "zip" ) : FILEEXT::Ipc2581FileExtension );
++
++        job->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    refillFabZones( *job, brd );
++
++    if( !GenerateIpc2581File( *job, brd, m_progressReporter, m_reporter ) )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    return CLI::EXIT_CODES::SUCCESS;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportHyperlynx( JOB* aJob )
++{
++    JOB_EXPORT_PCB_HYPERLYNX* job = dynamic_cast<JOB_EXPORT_PCB_HYPERLYNX*>( aJob );
++
++    if( job == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( job->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( job->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetExt( FILEEXT::HyperlynxFileExtension );
++
++        job->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    if( !ExportBoardToHyperlynxFile( brd, outPath ) )
++    {
++        m_reporter->Report( wxString::Format( _( "Failed to write Hyperlynx file '%s'.\n" ), outPath ),
++                            RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    job->AddOutput( outPath );
++    m_reporter->Report( wxString::Format( _( "Wrote Hyperlynx file to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
++
++    return CLI::EXIT_CODES::SUCCESS;
++}
++
++
++int PCB_EXPORT_JOBS::JobExportIpcD356( JOB* aJob )
++{
++    JOB_EXPORT_PCB_IPCD356* job = dynamic_cast<JOB_EXPORT_PCB_IPCD356*>( aJob );
++
++    if( job == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( job->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( job->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetName( fn.GetName() );
++        fn.SetExt( FILEEXT::IpcD356FileExtension );
++
++        job->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    IPC356D_WRITER exporter( brd );
++
++    bool success = exporter.Write( outPath );
++
++    if( success )
++    {
++        aJob->AddOutput( outPath );
++        m_reporter->Report( _( "Successfully created IPC-D-356 file\n" ), RPT_SEVERITY_INFO );
++        return CLI::EXIT_CODES::SUCCESS;
++    }
++    else
++    {
++        m_reporter->Report( _( "Failed to create IPC-D-356 file\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++}
++
++
++int PCB_EXPORT_JOBS::JobExportOdb( JOB* aJob )
++{
++    JOB_EXPORT_PCB_ODB* job = dynamic_cast<JOB_EXPORT_PCB_ODB*>( aJob );
++
++    if( job == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( job->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( job->GetConfiguredOutputPath().IsEmpty() )
++    {
++        if( job->m_compressionMode == JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::NONE )
++        {
++            // just basic folder name
++            job->SetWorkingOutputPath( "odb" );
++        }
++        else
++        {
++            wxFileName fn( brd->GetFileName() );
++            fn.SetName( fn.GetName() + wxS( "-odb" ) );
++
++            switch( job->m_compressionMode )
++            {
++            case JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::ZIP: fn.SetExt( FILEEXT::ArchiveFileExtension ); break;
++
++            case JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::TGZ: fn.SetExt( "tgz" ); break;
++
++            default: break;
++            };
++
++            job->SetWorkingOutputPath( fn.GetFullName() );
++        }
++    }
++
++    resolveJobOutputPath( job, brd );
++
++    // The helper handles output path creation, so hand it a job that already has fully-resolved
++    // token context (title block and project overrides applied above).
++    refillFabZones( *job, brd );
++
++    ODB_EXPORT_RESULT result = ::GenerateODBPPFiles( *job, brd, nullptr, m_progressReporter, m_reporter );
++
++    if( result.m_ok )
++    {
++        for( const wxString& path : result.m_outputs )
++            aJob->AddOutput( path );
++    }
++
++    if( !result.m_ok || m_reporter->HasMessageOfSeverity( RPT_SEVERITY_ERROR ) )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    return CLI::EXIT_CODES::SUCCESS;
++}
++
++
++wxString PCB_EXPORT_JOBS::resolveJobOutputPath( JOB* aJob, BOARD* aBoard, const wxString* aDrawingSheet )
++{
++    aJob->SetTitleBlock( aBoard->GetTitleBlock() );
++
++    if( aDrawingSheet && !aDrawingSheet->IsEmpty() )
++        loadOverrideDrawingSheet( aBoard, *aDrawingSheet );
++
++    PROJECT* project = aBoard->GetProject();
++
++    if( project )
++        project->ApplyTextVars( aJob->GetVarOverrides() );
++
++    aBoard->SynchronizeProperties();
++
++    return aJob->GetFullOutputPath( project );
++}
++
++
++void PCB_EXPORT_JOBS::loadOverrideDrawingSheet( BOARD* aBrd, const wxString& aSheetPath )
++{
++    // dont bother attempting to load a empty path, if there was one
++    if( aSheetPath.IsEmpty() )
++        return;
++
++    auto loadSheet = [&]( const wxString& path ) -> bool
++    {
++        BASE_SCREEN::m_DrawingSheetFileName = path;
++        FILENAME_RESOLVER resolver;
++        resolver.SetProject( aBrd->GetProject() );
++        resolver.SetProgramBase( &Pgm() );
++
++        wxString filename = resolver.ResolvePath( BASE_SCREEN::m_DrawingSheetFileName,
++                                                  aBrd->GetProject()->GetProjectPath(), { aBrd->GetEmbeddedFiles() } );
++        wxString msg;
++
++        if( !DS_DATA_MODEL::GetTheInstance().LoadDrawingSheet( filename, &msg ) )
++        {
++            m_reporter->Report( wxString::Format( _( "Error loading drawing sheet '%s'." ), path ) + wxS( "\n" ) + msg
++                                        + wxS( "\n" ),
++                                RPT_SEVERITY_ERROR );
++            return false;
++        }
++
++        return true;
++    };
++
++    if( loadSheet( aSheetPath ) )
++        return;
++
++    // failed loading custom path, revert back to default
++    loadSheet( aBrd->GetProject()->GetProjectFile().m_BoardDrawingSheetFile );
++}
+diff --git a/pcbnew/pcb_export_jobs.h b/pcbnew/pcb_export_jobs.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4445adca93ef870675024783b2f042352d55c626
+--- /dev/null
++++ b/pcbnew/pcb_export_jobs.h
+@@ -0,0 +1,88 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef PCB_EXPORT_JOBS_H
++#define PCB_EXPORT_JOBS_H
++
++#include <functional>
++
++#include <lseq.h>
++#include <plotters/plotter.h>
++#include <wx/string.h>
++
++class BOARD;
++class JOB;
++class JOB_EXPORT_PCB_FAB;
++class JOB_EXPORT_PCB_PLOT;
++class PROGRESS_REPORTER;
++class REPORTER;
++class TOOL_MANAGER;
++
++/**
++ * The board export jobs of kicad-cli's `pcb export` (the BOM, plots, Gerbers, drill and position files, IPC-2581,
++ * ODB++, IPC-D-356, GenCAD, HyperLynx, statistics and stackup reports), as PCBNEW_JOBS_HANDLER runs them,
++ * for any caller that can name the board a job's file is (the jobs handler loads it; a headless caller
++ * gives one it has) and the tool manager the zone filler runs in for it.
++ */
++class PCB_EXPORT_JOBS
++{
++public:
++    PCB_EXPORT_JOBS( REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter,
++                     std::function<BOARD*( const wxString& aPath )> aGetBoard,
++                     std::function<TOOL_MANAGER*( BOARD* aBoard )> aGetToolManager );
++
++    int JobExportBom( JOB* aJob );
++    int JobExportSvg( JOB* aJob );
++    int JobExportDxf( JOB* aJob );
++    int JobExportPdf( JOB* aJob );
++    int JobExportPng( JOB* aJob );
++    int JobExportPs( JOB* aJob );
++    int JobExportGerber( JOB* aJob );
++    int JobExportGerbers( JOB* aJob );
++    int JobExportGencad( JOB* aJob );
++    int JobExportDrill( JOB* aJob );
++    int JobExportPos( JOB* aJob );
++    int JobExportIpc2581( JOB* aJob );
++    int JobExportOdb( JOB* aJob );
++    int JobExportIpcD356( JOB* aJob );
++    int JobExportStats( JOB* aJob );
++    int JobExportStackup( JOB* aJob );
++    int JobExportHyperlynx( JOB* aJob );
++
++    LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const;
++    wxString resolveJobOutputPath( JOB* aJob, BOARD* aBoard, const wxString* aDrawingSheet = nullptr );
++
++private:
++    BOARD* getBoard( const wxString& aPath = wxEmptyString ) { return m_getBoard( aPath ); }
++    TOOL_MANAGER* getToolManager( BOARD* aBrd ) { return m_getToolManager( aBrd ); }
++
++    void refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard );
++    bool preparePlotLayers( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard, TOOL_MANAGER* aToolManager,
++                            LSEQ& aLayersToPlot );
++    wxString resolvePlotOutputPath( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
++                                   PLOT_FORMAT aFormat, bool aSingleOutput );
++    void loadOverrideDrawingSheet( BOARD* brd, const wxString& aSheetPath );
++
++    REPORTER*                                       m_reporter;         // non-owning
++    PROGRESS_REPORTER*                              m_progressReporter; // non-owning
++    std::function<BOARD*( const wxString& )>        m_getBoard;
++    std::function<TOOL_MANAGER*( BOARD* )>          m_getToolManager;
++};
++
++#endif
+diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
+index 5c595e51b0ea639c41dafce5dcd0a04ae5083600..ccd27d296f766870802335978e5035aa5fc45083 100644
+--- a/pcbnew/pcbnew_jobs_handler.cpp
++++ b/pcbnew/pcbnew_jobs_handler.cpp
+@@ -705,438 +705,30 @@ BOARD* PCBNEW_JOBS_HANDLER::getBoard( const wxString& aPath )
+ }
+ 
+ 
+-LSEQ PCBNEW_JOBS_HANDLER::convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const
++PCB_EXPORT_JOBS PCBNEW_JOBS_HANDLER::exportJobs()
+ {
+-    std::map<wxString, LSET> layerUserMasks;
+-    std::map<wxString, LSET> layerMasks;
+-    std::map<wxString, LSET> layerGuiMasks;
+-
+-    // Build list of layer names and their layer mask:
+-    for( PCB_LAYER_ID layer : LSET::AllLayersMask() )
+-    {
+-        // Add user layer name
+-        if( aBoard )
+-            layerUserMasks[aBoard->GetLayerName( layer )] = LSET( { layer } );
+-
+-        // Add layer name used in pcb files
+-        layerMasks[LSET::Name( layer )] = LSET( { layer } );
+-        // Add layer name using GUI canonical layer name
+-        layerGuiMasks[LayerName( layer )] = LSET( { layer } );
+-    }
+-
+-    // Add list of grouped layer names used in pcb files
+-    layerMasks[wxT( "*" )] = LSET::AllLayersMask();
+-    layerMasks[wxT( "*.Cu" )] = LSET::AllCuMask();
+-    layerMasks[wxT( "*In.Cu" )] = LSET::InternalCuMask();
+-    layerMasks[wxT( "F&B.Cu" )] = LSET( { F_Cu, B_Cu } );
+-    layerMasks[wxT( "*.Adhes" )] = LSET( { B_Adhes, F_Adhes } );
+-    layerMasks[wxT( "*.Paste" )] = LSET( { B_Paste, F_Paste } );
+-    layerMasks[wxT( "*.Mask" )] = LSET( { B_Mask, F_Mask } );
+-    layerMasks[wxT( "*.SilkS" )] = LSET( { B_SilkS, F_SilkS } );
+-    layerMasks[wxT( "*.Fab" )] = LSET( { B_Fab, F_Fab } );
+-    layerMasks[wxT( "*.CrtYd" )] = LSET( { B_CrtYd, F_CrtYd } );
+-
+-    // Add list of grouped layer names using GUI canonical layer names
+-    layerGuiMasks[wxT( "*.Adhesive" )] = LSET( { B_Adhes, F_Adhes } );
+-    layerGuiMasks[wxT( "*.Silkscreen" )] = LSET( { B_SilkS, F_SilkS } );
+-    layerGuiMasks[wxT( "*.Courtyard" )] = LSET( { B_CrtYd, F_CrtYd } );
+-
+-    LSEQ layerMask;
+-
+-    auto pushLayers = [&]( const LSET& layerSet )
+-    {
+-        for( PCB_LAYER_ID layer : layerSet.Seq() )
+-            layerMask.push_back( layer );
+-    };
+-
+-    if( !aLayerString.IsEmpty() )
+-    {
+-        wxStringTokenizer layerTokens( aLayerString, "," );
++    return PCB_EXPORT_JOBS(
++            m_reporter, m_progressReporter,
++            [this]( const wxString& aPath )
++            {
++                return getBoard( aPath );
++            },
++            [this]( BOARD* aBoard )
++            {
++                return getToolManager( aBoard );
++            } );
++}
+ 
+-        while( layerTokens.HasMoreTokens() )
+-        {
+-            std::string token = TO_UTF8( layerTokens.GetNextToken().Trim( true ).Trim( false ) );
+-
+-            if( layerUserMasks.contains( token ) )
+-                pushLayers( layerUserMasks.at( token ) );
+-            else if( layerMasks.count( token ) )
+-                pushLayers( layerMasks.at( token ) );
+-            else if( layerGuiMasks.count( token ) )
+-                pushLayers( layerGuiMasks.at( token ) );
+-            else
+-                m_reporter->Report( wxString::Format( _( "Invalid layer name '%s'\n" ), token ) );
+-        }
+-    }
+ 
+-    return layerMask;
++LSEQ PCBNEW_JOBS_HANDLER::convertLayerArg( wxString& aLayerString, BOARD* aBoard )
++{
++    return exportJobs().convertLayerArg( aLayerString, aBoard );
+ }
+ 
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportBom( JOB* aJob )
+ {
+-    JOB_EXPORT_BOM* aBomJob = dynamic_cast<JOB_EXPORT_BOM*>( aJob );
+-
+-    wxCHECK( aBomJob, CLI::EXIT_CODES::ERR_UNKNOWN );
+-
+-    BOARD* board = getBoard( aBomJob->m_filename );
+-
+-    if( !board )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    aJob->SetTitleBlock( board->GetTitleBlock() );
+-    board->GetProject()->ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    wxString currentVariant = aBomJob->GetSelectedVariant();
+-
+-    if( !currentVariant.IsEmpty() && currentVariant != wxS( "all" ) )
+-        board->SetCurrentVariant( currentVariant );
+-
+-    FOOTPRINT_REFERENCE_LIST referenceList;
+-
+-    // Annotation warning check (and gather footprints for data model)
+-    bool hasWarned = false;
+-    for( FOOTPRINT* fp : board->Footprints() )
+-    {
+-        referenceList.push_back( FOOTPRINT_REF( *fp ) );
+-
+-        if( !fp->IsAnnotated() && !hasWarned )
+-        {
+-            m_reporter->Report( _( "Warning: board has unannotated footprints, please use the PCB "
+-                                   "editor to annotate them\n" ),
+-                                RPT_SEVERITY_WARNING );
+-            hasWarned = true;
+-        }
+-    }
+-
+-    // Build our data model
+-    FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL dataModel( referenceList );
+-    dataModel.SetCurrentVariant( currentVariant );
+-
+-    // Mandatory fields first
+-    for( FIELD_T fieldId : MANDATORY_FIELDS )
+-        dataModel.AddColumn( GetDefaultFieldName( fieldId, UNTRANSLATED ),
+-                             GetDefaultFieldName( fieldId, TRANSLATED ), false );
+-
+-    // Generated/virtual fields (e.g. ${QUANTITY}, ${ITEM_NUMBER}) present only in the fields table
+-    dataModel.AddColumn( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE,
+-                         GetGeneratedFieldDisplayName( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::QUANTITY_VARIABLE ),
+-                         false );
+-    dataModel.AddColumn( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE,
+-                         GetGeneratedFieldDisplayName( FOOTPRINT_FIELDS_EDITOR_GRID_DATA_MODEL::ITEM_NUMBER_VARIABLE ),
+-                         false );
+-
+-    // Attribute fields (boolean flags on footprints)
+-    dataModel.AddColumn( wxS( "${DNP}" ), GetGeneratedFieldDisplayName( wxS( "${DNP}" ) ), false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOM}" ) ),
+-                         false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_BOARD}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_BOARD}" ) ),
+-                         false );
+-    dataModel.AddColumn( wxS( "${EXCLUDE_FROM_SIM}" ), GetGeneratedFieldDisplayName( wxS( "${EXCLUDE_FROM_SIM}" ) ),
+-                         false );
+-
+-    // User field names in footprints second
+-    std::set<wxString> userFieldNames;
+-
+-    for( size_t i = 0; i < referenceList.size(); ++i )
+-    {
+-        FOOTPRINT& footprint = referenceList[i].GetFootprint();
+-
+-        for( PCB_FIELD* field : footprint.GetFields() )
+-        {
+-            if( !field->IsMandatory() && !field->IsPrivate() )
+-                userFieldNames.insert( field->GetName() );
+-        }
+-    }
+-
+-    for( const wxString& fieldName : userFieldNames )
+-        dataModel.AddColumn( fieldName, GetGeneratedFieldDisplayName( fieldName ), true );
+-
+-    // Add any templateFieldNames which aren't already present in the userFieldNames
+-    // TODO: template field names not implemented in board editor
+-
+-    BOM_PRESET preset;
+-
+-    // Load a preset if one is specified
+-    if( !aBomJob->m_bomPresetName.IsEmpty() )
+-    {
+-        // Find the preset
+-        std::optional<BOM_PRESET> boardPreset;
+-
+-        for( const BOM_PRESET& p : BOM_PRESET::BuiltInPresets() )
+-        {
+-            if( p.name == aBomJob->m_bomPresetName )
+-            {
+-                boardPreset = p;
+-                break;
+-            }
+-        }
+-
+-        for( const BOM_PRESET& p : board->GetDesignSettings().m_BomPresets )
+-        {
+-            if( p.name == aBomJob->m_bomPresetName )
+-            {
+-                boardPreset = p;
+-                break;
+-            }
+-        }
+-
+-        if( !boardPreset )
+-        {
+-            m_reporter->Report(
+-                    wxString::Format( _( "BOM preset '%s' not found" ) + wxS( "\n" ), aBomJob->m_bomPresetName ),
+-                    RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        preset = *boardPreset;
+-    }
+-    else
+-    {
+-        // Normalize field names so that bare generated-field tokens (e.g. "QUANTITY") are
+-        // accepted alongside the canonical "${QUANTITY}" form. Shell expansion of ${VAR}
+-        // inside double quotes silently produces an empty string, so this also guards against
+-        // that common CLI pitfall.
+-        auto normalizeFieldName = [&dataModel]( const wxString& aName ) -> wxString
+-        {
+-            if( aName.IsEmpty() )
+-                return wxEmptyString;
+-
+-            if( IsGeneratedField( aName ) )
+-                return aName;
+-
+-            wxString wrapped = wxS( "${" ) + aName + wxS( "}" );
+-
+-            if( IsGeneratedField( wrapped ) && dataModel.GetFieldNameCol( wrapped ) != -1 )
+-                return wrapped;
+-
+-            return aName;
+-        };
+-
+-        size_t i = 0;
+-
+-        for( const wxString& rawFieldName : aBomJob->m_fieldsOrdered )
+-        {
+-            wxString fieldName = normalizeFieldName( rawFieldName );
+-
+-            if( fieldName.IsEmpty() )
+-            {
+-                i++;
+-                continue;
+-            }
+-
+-            // Handle wildcard. We allow the wildcard anywhere in the list, but it needs to respect
+-            // fields that come before and after the wildcard.
+-            if( fieldName == wxS( "*" ) )
+-            {
+-                for( const BOM_FIELD& modelField : dataModel.GetFieldsOrdered() )
+-                {
+-                    struct BOM_FIELD field;
+-
+-                    field.name = modelField.name;
+-                    field.show = true;
+-                    field.groupBy = false;
+-                    field.label = field.name;
+-
+-                    bool fieldAlreadyPresent = false;
+-
+-                    for( BOM_FIELD& presetField : preset.fieldsOrdered )
+-                    {
+-                        if( presetField.name == field.name )
+-                        {
+-                            fieldAlreadyPresent = true;
+-                            break;
+-                        }
+-                    }
+-
+-                    bool fieldLaterInList = false;
+-
+-                    for( const wxString& fieldInList : aBomJob->m_fieldsOrdered )
+-                    {
+-                        if( normalizeFieldName( fieldInList ) == field.name )
+-                        {
+-                            fieldLaterInList = true;
+-                            break;
+-                        }
+-                    }
+-
+-                    if( !fieldAlreadyPresent && !fieldLaterInList )
+-                        preset.fieldsOrdered.emplace_back( field );
+-                }
+-
+-                continue;
+-            }
+-
+-            struct BOM_FIELD field;
+-
+-            field.name = fieldName;
+-            field.show = !fieldName.StartsWith( wxT( "__" ), &field.name );
+-            field.name = normalizeFieldName( field.name );
+-
+-            if( ( aBomJob->m_fieldsLabels.size() > i ) && !aBomJob->m_fieldsLabels[i].IsEmpty() )
+-                field.label = aBomJob->m_fieldsLabels[i];
+-            else if( IsGeneratedField( field.name ) )
+-                field.label = GetGeneratedFieldDisplayName( field.name );
+-            else
+-                field.label = field.name;
+-
+-            preset.fieldsOrdered.emplace_back( field );
+-            i++;
+-        }
+-
+-        for( const wxString& rawFieldName : aBomJob->m_fieldsGroupBy )
+-        {
+-            wxString fieldName = rawFieldName;
+-            fieldName.StartsWith( wxT( "__" ), &fieldName );
+-            fieldName = normalizeFieldName( fieldName );
+-
+-            if( fieldName.IsEmpty() )
+-                continue;
+-
+-            bool fieldAlreadyPresent = false;
+-
+-            for( BOM_FIELD& field : preset.fieldsOrdered )
+-            {
+-                if( field.name == fieldName )
+-                {
+-                    field.groupBy = true;
+-                    fieldAlreadyPresent = true;
+-                    break;
+-                }
+-            }
+-
+-            if( !fieldAlreadyPresent )
+-                preset.fieldsOrdered.push_back( { fieldName, GetGeneratedFieldDisplayName( fieldName ), false, true } );
+-        }
+-
+-        preset.sortAsc = aBomJob->m_sortAsc;
+-        preset.sortField = normalizeFieldName( aBomJob->m_sortField );
+-        preset.filterString = aBomJob->m_filterString;
+-        preset.filterScope = aBomJob->m_filterScope;
+-        preset.groupSymbols = aBomJob->m_groupSymbols;
+-        preset.excludeDNP = aBomJob->m_excludeDNP;
+-    }
+-
+-    BOM_FMT_PRESET fmt;
+-
+-    // Load a format preset if one is specified
+-    if( !aBomJob->m_bomFmtPresetName.IsEmpty() )
+-    {
+-        std::optional<BOM_FMT_PRESET> boardFmtPreset;
+-
+-        for( const BOM_FMT_PRESET& p : BOM_FMT_PRESET::BuiltInPresets() )
+-        {
+-            if( p.name == aBomJob->m_bomFmtPresetName )
+-            {
+-                boardFmtPreset = p;
+-                break;
+-            }
+-        }
+-
+-        for( const BOM_FMT_PRESET& p : board->GetDesignSettings().m_BomFmtPresets )
+-        {
+-            if( p.name == aBomJob->m_bomFmtPresetName )
+-            {
+-                boardFmtPreset = p;
+-                break;
+-            }
+-        }
+-
+-        if( !boardFmtPreset )
+-        {
+-            m_reporter->Report( wxString::Format( _( "BOM format preset '%s' not found" ) + wxS( "\n" ),
+-                                                  aBomJob->m_bomFmtPresetName ),
+-                                RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        fmt = *boardFmtPreset;
+-    }
+-    else
+-    {
+-        fmt.fieldDelimiter = aBomJob->m_fieldDelimiter;
+-        fmt.stringDelimiter = aBomJob->m_stringDelimiter;
+-        fmt.refDelimiter = aBomJob->m_refDelimiter;
+-        fmt.refRangeDelimiter = aBomJob->m_refRangeDelimiter;
+-        fmt.keepTabs = aBomJob->m_keepTabs;
+-        fmt.keepLineBreaks = aBomJob->m_keepLineBreaks;
+-        fmt.includeByteOrderMark = aBomJob->m_includeByteOrderMark;
+-    }
+-
+-    if( aBomJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = board->GetFileName();
+-        fn.SetName( fn.GetName() );
+-        fn.SetExt( FILEEXT::CsvFileExtension );
+-
+-        aBomJob->SetConfiguredOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString configuredPath = aBomJob->GetConfiguredOutputPath();
+-    bool     hasVariantPlaceholder = configuredPath.Contains( wxS( "${VARIANT}" ) );
+-
+-    // Determine which variants to process
+-    std::vector<wxString> variantsToProcess;
+-
+-    if( aBomJob->m_variantNames.size() > 1 && hasVariantPlaceholder )
+-    {
+-        variantsToProcess = aBomJob->m_variantNames;
+-    }
+-    else
+-    {
+-        variantsToProcess.push_back( currentVariant );
+-    }
+-
+-    for( const wxString& variantName : variantsToProcess )
+-    {
+-        std::vector<wxString> singleVariant = { variantName };
+-        dataModel.SetVariantNames( singleVariant );
+-        dataModel.SetCurrentVariant( variantName );
+-        dataModel.UpdateReferences( dataModel.GetReferenceList() );
+-        dataModel.ApplyBomPreset( preset );
+-
+-        wxString outPath;
+-
+-        if( hasVariantPlaceholder )
+-        {
+-            wxString variantPath = ExpandVariantOutputPath( configuredPath, variantName );
+-            aBomJob->SetConfiguredOutputPath( variantPath );
+-            outPath = aBomJob->GetFullOutputPath( board->GetProject() );
+-            aBomJob->SetConfiguredOutputPath( configuredPath );
+-        }
+-        else
+-        {
+-            outPath = aBomJob->GetFullOutputPath( board->GetProject() );
+-        }
+-
+-        if( !PATHS::EnsurePathExists( outPath, true ) )
+-        {
+-            m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-
+-        wxFile f;
+-
+-        if( !f.Open( outPath, wxFile::write ) )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Unable to open destination '%s'" ), outPath ),
+-                                RPT_SEVERITY_ERROR );
+-
+-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-        }
+-
+-        bool res = f.Write( dataModel.Export( fmt ) );
+-
+-        if( !res )
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-        aJob->AddOutput( outPath );
+-
+-        m_reporter->Report( wxString::Format( _( "Wrote bill of materials to '%s'." ), outPath ), RPT_SEVERITY_ACTION );
+-    }
+-
+-    return CLI::EXIT_CODES::OK;
++    return exportJobs().JobExportBom( aJob );
+ }
+ 
+ 
+@@ -1537,1071 +1129,66 @@ int PCBNEW_JOBS_HANDLER::JobExportRender( JOB* aJob )
+ }
+ 
+ 
+-bool PCBNEW_JOBS_HANDLER::preparePlotLayers( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
+-                                             TOOL_MANAGER* aToolManager, LSEQ& aLayersToPlot )
++int PCBNEW_JOBS_HANDLER::JobExportSvg( JOB* aJob )
+ {
+-    if( aJob->m_checkZonesBeforePlot )
+-    {
+-        if( !aToolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+-            aToolManager->RegisterTool( new ZONE_FILLER_TOOL );
+-
+-        aToolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+-    }
+-
+-    if( aJob->m_argLayers )
+-        aJob->m_plotLayerSequence = convertLayerArg( aJob->m_argLayers.value(), aBoard );
+-
+-    if( aJob->m_argCommonLayers )
+-        aJob->m_plotOnAllLayersSequence = convertLayerArg( aJob->m_argCommonLayers.value(), aBoard );
+-
+-    aLayersToPlot = aJob->ResolvePlotLayers( aBoard->GetEnabledLayers() );
+-
+-    if( aLayersToPlot.empty() )
+-    {
+-        m_reporter->Report( _( "At least one layer must be specified\n" ), RPT_SEVERITY_ERROR );
+-        return false;
+-    }
+-
+-    return true;
++    return exportJobs().JobExportSvg( aJob );
+ }
+ 
+ 
+-wxString PCBNEW_JOBS_HANDLER::resolvePlotOutputPath( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
+-                                                     PLOT_FORMAT aFormat, bool aSingleOutput )
++int PCBNEW_JOBS_HANDLER::JobExportDxf( JOB* aJob )
+ {
+-    if( aSingleOutput && aJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = aBoard->GetFileName();
+-        fn.SetExt( GetDefaultPlotExtension( aFormat ) );
+-        aJob->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    return resolveJobOutputPath( aJob, aBoard, &aJob->m_drawingSheet );
++    return exportJobs().JobExportDxf( aJob );
+ }
+ 
+ 
+-// PDF single-document output need not use overrides; PNG never uses them.
+-static int plotJob( JOB_EXPORT_PCB_PLOT* aJob, PCB_PLOTTER& aPlotter, const LSEQ& aLayersToPlot,
+-                    const wxString& aOutPath, bool aSingleOutput, bool aUseVarOverrides,
+-                    bool aForceAllLayersToOnePage = false )
++int PCBNEW_JOBS_HANDLER::JobExportPdf( JOB* aJob )
+ {
+-    std::optional<wxString> layerName;
+-    std::optional<wxString> sheetName;
+-    std::optional<wxString> sheetPath;
+-
+-    if( aUseVarOverrides )
+-    {
+-        if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
+-            layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
+-
+-        if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
+-            sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
+-
+-        if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
+-            sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
+-    }
+-
+-    bool                  useGerberFileExtensions = false;
+-    std::vector<wxString> outputPaths;
+-
+-    if( !aPlotter.Plot( aOutPath, aLayersToPlot, aJob->m_plotOnAllLayersSequence, useGerberFileExtensions,
+-                        aSingleOutput, aForceAllLayersToOnePage, layerName, sheetName, sheetPath, &outputPaths ) )
+-    {
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    for( const wxString& outputPath : outputPaths )
+-        aJob->AddOutput( outputPath );
+-
+-    return CLI::EXIT_CODES::OK;
++    return exportJobs().JobExportPdf( aJob );
+ }
+ 
+ 
+-int PCBNEW_JOBS_HANDLER::JobExportSvg( JOB* aJob )
++int PCBNEW_JOBS_HANDLER::JobExportPng( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_SVG* aSvgJob = dynamic_cast<JOB_EXPORT_PCB_SVG*>( aJob );
+-
+-    if( aSvgJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD*        brd = getBoard( aSvgJob->m_filename );
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !aSvgJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( aSvgJob->m_variant );
+-
+-    const bool isSingle = aSvgJob->m_genMode == JOB_EXPORT_PCB_SVG::GEN_MODE::SINGLE;
+-    const bool useVarOverrides = isSingle;
+-
+-    wxString outPath = resolvePlotOutputPath( aSvgJob, brd, PLOT_FORMAT::SVG, isSingle );
+-
+-    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    LSEQ layersToPlot;
+-
+-    if( !preparePlotLayers( aSvgJob, brd, toolManager, layersToPlot ) )
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aSvgJob, *m_reporter );
+-
+-    PCB_PLOTTER plotter( brd, m_reporter, plotOpts );
+-
+-    return plotJob( aSvgJob, plotter, layersToPlot, outPath, isSingle, useVarOverrides );
++    return exportJobs().JobExportPng( aJob );
+ }
+ 
+ 
+-int PCBNEW_JOBS_HANDLER::JobExportDxf( JOB* aJob )
++int PCBNEW_JOBS_HANDLER::JobExportPs( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_DXF* aDxfJob = dynamic_cast<JOB_EXPORT_PCB_DXF*>( aJob );
++    return exportJobs().JobExportPs( aJob );
++}
+ 
+-    if( aDxfJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+ 
+-    BOARD* brd = getBoard( aDxfJob->m_filename );
++int PCBNEW_JOBS_HANDLER::JobExportGerbers( JOB* aJob )
++{
++    return exportJobs().JobExportGerbers( aJob );
++}
+ 
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    if( !aDxfJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( aDxfJob->m_variant );
++int PCBNEW_JOBS_HANDLER::JobExportGencad( JOB* aJob )
++{
++    return exportJobs().JobExportGencad( aJob );
++}
+ 
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+ 
+-    LSEQ layersToPlot;
+-
+-    if( !preparePlotLayers( aDxfJob, brd, toolManager, layersToPlot ) )
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-
+-    const bool isSingle = aDxfJob->m_genMode == JOB_EXPORT_PCB_DXF::GEN_MODE::SINGLE;
+-    const bool useVarOverrides = isSingle;
+-
+-    wxString outPath = resolvePlotOutputPath( aDxfJob, brd, PLOT_FORMAT::DXF, isSingle );
+-
+-    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aDxfJob, *m_reporter );
+-
+-    PCB_PLOTTER plotter( brd, m_reporter, plotOpts );
+-
+-    return plotJob( aDxfJob, plotter, layersToPlot, outPath, isSingle, useVarOverrides );
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportPdf( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_PDF* pdfJob = dynamic_cast<JOB_EXPORT_PCB_PDF*>( aJob );
+-
+-    if( pdfJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( pdfJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !pdfJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( pdfJob->m_variant );
+-
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    LSEQ layersToPlot;
+-
+-    if( !preparePlotLayers( pdfJob, brd, toolManager, layersToPlot ) )
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-
+-    bool outputIsSingle = pdfJob->m_pdfSingle;
+-    bool useVarOverrides = outputIsSingle;
+-    bool forceAllLayersToOnePage = false;
+-
+-    // This mode is deprecated, but for now it exports all layers to a single page (instead of
+-    // all layers to a single file, with one page per layer).
+-    if( pdfJob->m_pdfGenMode == JOB_EXPORT_PCB_PDF::GEN_MODE::ALL_LAYERS_ONE_FILE )
+-    {
+-        outputIsSingle = true;
+-        useVarOverrides = true;
+-        forceAllLayersToOnePage = true;
+-    }
+-
+-    wxString outPath = resolvePlotOutputPath( pdfJob, brd, PLOT_FORMAT::PDF, outputIsSingle );
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, pdfJob, *m_reporter );
+-
+-    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
+-
+-    if( !PATHS::EnsurePathExists( outPath, outputIsSingle ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    return plotJob( pdfJob, pcbPlotter, layersToPlot, outPath, outputIsSingle, useVarOverrides,
+-                    forceAllLayersToOnePage );
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportPng( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_PNG* pngJob = dynamic_cast<JOB_EXPORT_PCB_PNG*>( aJob );
+-
+-    if( pngJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( pngJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !pngJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( pngJob->m_variant );
+-
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    LSEQ layersToPlot;
+-
+-    if( !preparePlotLayers( pngJob, brd, toolManager, layersToPlot ) )
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-
+-    bool isSingle = pngJob->m_genMode == JOB_EXPORT_PCB_PNG::GEN_MODE::SINGLE;
+-    bool useVarOverrides = isSingle;
+-
+-    wxString outPath = resolvePlotOutputPath( pngJob, brd, PLOT_FORMAT::PNG, isSingle );
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, pngJob, *m_reporter );
+-
+-    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
+-
+-    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    return plotJob( pngJob, pcbPlotter, layersToPlot, outPath, isSingle, useVarOverrides );
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportPs( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_PS* psJob = dynamic_cast<JOB_EXPORT_PCB_PS*>( aJob );
+-
+-    if( psJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( psJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !psJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( psJob->m_variant );
+-
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    LSEQ layersToPlot;
+-
+-    if( !preparePlotLayers( psJob, brd, toolManager, layersToPlot ) )
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-
+-    bool isSingle = psJob->m_genMode == JOB_EXPORT_PCB_PS::GEN_MODE::SINGLE;
+-    bool useVarOverrides = isSingle;
+-
+-    wxString outPath = resolvePlotOutputPath( psJob, brd, PLOT_FORMAT::POST, isSingle );
+-
+-    if( !PATHS::EnsurePathExists( outPath, isSingle ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, psJob, *m_reporter );
+-
+-    PCB_PLOTTER pcbPlotter( brd, m_reporter, plotOpts );
+-
+-    return plotJob( psJob, pcbPlotter, layersToPlot, outPath, isSingle, useVarOverrides );
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportGerbers( JOB* aJob )
+-{
+-    int                     exitCode = CLI::EXIT_CODES::OK;
+-    JOB_EXPORT_PCB_GERBERS* aGerberJob = dynamic_cast<JOB_EXPORT_PCB_GERBERS*>( aJob );
+-
+-    if( aGerberJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aGerberJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !aGerberJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( aGerberJob->m_variant );
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd, &aGerberJob->m_drawingSheet );
+-
+-    if( !PATHS::EnsurePathExists( outPath, false ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    if( aGerberJob->m_checkZonesBeforePlot )
+-    {
+-        if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+-            toolManager->RegisterTool( new ZONE_FILLER_TOOL );
+-
+-        toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+-    }
+-
+-    bool hasLayerListSpecified = false; // will be true if the user layer list is not empty
+-
+-    if( aGerberJob->m_argLayers )
+-    {
+-        if( !aGerberJob->m_argLayers.value().empty() )
+-        {
+-            aGerberJob->m_plotLayerSequence = convertLayerArg( aGerberJob->m_argLayers.value(), brd );
+-            hasLayerListSpecified = true;
+-        }
+-        else
+-        {
+-            aGerberJob->m_plotLayerSequence = LSET::AllLayersMask().SeqStackupForPlotting();
+-        }
+-    }
+-
+-    if( aGerberJob->m_argCommonLayers )
+-        aGerberJob->m_plotOnAllLayersSequence = convertLayerArg( aGerberJob->m_argCommonLayers.value(), brd );
+-
+-    PCB_PLOT_PARAMS       boardPlotOptions = brd->GetPlotOptions();
+-    GERBER_JOBFILE_WRITER jobfile_writer( brd );
+-
+-    wxString fileExt;
+-
+-    if( aGerberJob->m_useBoardPlotParams )
+-    {
+-        // The board plot options are saved with all copper layers enabled, even those that don't
+-        // exist in the current stackup. This is done so the layers are automatically enabled in the plot
+-        // dialog when the user enables them. We need to filter out these not-enabled layers here so
+-        // we don't plot 32 layers when we only have 4, etc.
+-        LSET plotLayers = ( boardPlotOptions.GetLayerSelection() & LSET::AllNonCuMask() )
+-                          | ( brd->GetEnabledLayers() & LSET::AllCuMask() );
+-        aGerberJob->m_plotLayerSequence = plotLayers.SeqStackupForPlotting();
+-        aGerberJob->m_plotOnAllLayersSequence = boardPlotOptions.GetPlotOnAllLayersSequence();
+-    }
+-    else
+-    {
+-        // default to the board enabled layers, but only if the user has not specifed a layer list
+-        // ( m_plotLayerSequence can be empty with a broken user layer list)
+-        if( aGerberJob->m_plotLayerSequence.empty() && !hasLayerListSpecified
+-            && !aGerberJob->m_plotAllCopperLayers )
+-        {
+-            aGerberJob->m_plotLayerSequence = brd->GetEnabledLayers().SeqStackupForPlotting();
+-        }
+-    }
+-
+-    // Ensure layers to plot are restricted to enabled layers of the board to plot
+-    LSET layersToPlot = LSET( aGerberJob->ResolvePlotLayers( brd->GetEnabledLayers() ) ) & brd->GetEnabledLayers();
+-
+-    // Once for the run, not per file, so an update rebuilds each chart once
+-    RefreshGeneratedTables( *brd );
+-
+-    for( PCB_LAYER_ID layer : layersToPlot.UIOrder() )
+-    {
+-        LSEQ plotSequence;
+-
+-        // Base layer always gets plotted first.
+-        plotSequence.push_back( layer );
+-
+-        // Now all the "include on all" layers
+-        for( PCB_LAYER_ID layer_all : aGerberJob->m_plotOnAllLayersSequence )
+-        {
+-            // Don't plot the same layer more than once;
+-            if( find( plotSequence.begin(), plotSequence.end(), layer_all ) != plotSequence.end() )
+-                continue;
+-
+-            plotSequence.push_back( layer_all );
+-        }
+-
+-        // Pick the basename from the board file
+-        wxFileName      fn( brd->GetFileName() );
+-        wxString        layerName = brd->GetLayerName( layer );
+-        wxString        sheetName;
+-        wxString        sheetPath;
+-        PCB_PLOT_PARAMS plotOpts;
+-
+-        if( aGerberJob->m_useBoardPlotParams )
+-            plotOpts = boardPlotOptions;
+-        else
+-            PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aGerberJob, *m_reporter );
+-
+-        if( plotOpts.GetUseGerberProtelExtensions() )
+-            fileExt = GetGerberProtelExtension( layer );
+-        else
+-            fileExt = FILEEXT::GerberFileExtension;
+-
+-        PCB_PLOTTER::BuildPlotFileName( &fn, outPath, layerName, fileExt );
+-        wxString fullname = fn.GetFullName();
+-
+-        if( m_progressReporter )
+-        {
+-            m_progressReporter->AdvancePhase( wxString::Format( _( "Exporting %s" ), fullname ) );
+-            m_progressReporter->KeepRefreshing();
+-        }
+-
+-        jobfile_writer.AddGbrFile( layer, fullname );
+-
+-        if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
+-            layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
+-
+-        if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
+-            sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
+-
+-        if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
+-            sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
+-
+-        // We are feeding it one layer at the start here to silence a logic check
+-        GERBER_PLOTTER* plotter;
+-        plotter = (GERBER_PLOTTER*) StartPlotBoard( brd, &plotOpts, layer, layerName, fn.GetFullPath(), sheetName,
+-                                                    sheetPath );
+-
+-        if( plotter )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Plotted to '%s'.\n" ), fn.GetFullPath() ), RPT_SEVERITY_ACTION );
+-
+-            PlotBoardLayers( brd, plotter, plotSequence, plotOpts );
+-            plotter->EndPlot();
+-            aJob->AddOutput( fn.GetFullPath() );
+-        }
+-        else
+-        {
+-            m_reporter->Report( wxString::Format( _( "Failed to plot to '%s'.\n" ), fn.GetFullPath() ),
+-                                RPT_SEVERITY_ERROR );
+-            exitCode = CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-
+-        delete plotter;
+-    }
+-
+-    if( aGerberJob->m_createJobsFile )
+-    {
+-        wxFileName fn( brd->GetFileName() );
+-
+-        // Build gerber job file from basename
+-        PCB_PLOTTER::BuildPlotFileName( &fn, outPath, wxT( "job" ), FILEEXT::GerberJobFileExtension );
+-        jobfile_writer.CreateJobFile( fn.GetFullPath() );
+-        aJob->AddOutput( fn.GetFullPath() );
+-    }
+-
+-    return exitCode;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportGencad( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_GENCAD* aGencadJob = dynamic_cast<JOB_EXPORT_PCB_GENCAD*>( aJob );
+-
+-    if( aGencadJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aGencadJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    GENCAD_EXPORTER exporter( brd );
+-
+-    VECTOR2I GencadOffset;
+-    VECTOR2I auxOrigin = brd->GetDesignSettings().GetAuxOrigin();
+-    GencadOffset.x = aGencadJob->m_useDrillOrigin ? auxOrigin.x : 0;
+-    GencadOffset.y = aGencadJob->m_useDrillOrigin ? auxOrigin.y : 0;
+-
+-    exporter.FlipBottomPads( aGencadJob->m_flipBottomPads );
+-    exporter.UsePinNamesUnique( aGencadJob->m_useUniquePins );
+-    exporter.UseIndividualShapes( aGencadJob->m_useIndividualShapes );
+-    exporter.SetPlotOffet( GencadOffset );
+-    exporter.StoreOriginCoordsInFile( aGencadJob->m_storeOriginCoords );
+-
+-    if( aGencadJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetName( fn.GetName() );
+-        fn.SetExt( FILEEXT::GencadFileExtension );
+-
+-        aGencadJob->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    if( !exporter.WriteFile( outPath ) )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    aJob->AddOutput( outPath );
+-    m_reporter->Report( _( "Successfully created genCAD file\n" ), RPT_SEVERITY_INFO );
+-
+-    return CLI::EXIT_CODES::OK;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportSpecctraDsn( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_SPECCTRA_DSN* specctraJob = dynamic_cast<JOB_EXPORT_PCB_SPECCTRA_DSN*>( aJob );
++int PCBNEW_JOBS_HANDLER::JobExportSpecctraDsn( JOB* aJob )
++{
++    JOB_EXPORT_PCB_SPECCTRA_DSN* specctraJob = dynamic_cast<JOB_EXPORT_PCB_SPECCTRA_DSN*>( aJob );
+ 
+     if( !specctraJob )
+         return CLI::EXIT_CODES::ERR_UNKNOWN;
+ 
+-    BOARD* brd = getBoard( specctraJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( specctraJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetExt( FILEEXT::SpecctraDsnFileExtension );
+-
+-        specctraJob->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    try
+-    {
+-        DSN::ExportBoardToSpecctraFile( brd, outPath, m_reporter );
+-    }
+-    catch( const IO_ERROR& ioe )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Export failed: %s\n" ), ioe.What() ),
+-                            RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    aJob->AddOutput( outPath );
+-    m_reporter->Report( _( "Successfully created Specctra DSN file\n" ), RPT_SEVERITY_INFO );
+-
+-    return CLI::EXIT_CODES::OK;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportStats( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_STATS* statsJob = dynamic_cast<JOB_EXPORT_PCB_STATS*>( aJob );
+-
+-    if( statsJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( statsJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    BOARD_STATISTICS_DATA data;
+-    InitializeBoardStatisticsData( data );
+-
+-    BOARD_STATISTICS_OPTIONS options;
+-    options.excludeFootprintsWithoutPads = statsJob->m_excludeFootprintsWithoutPads;
+-    options.subtractHolesFromBoardArea = statsJob->m_subtractHolesFromBoardArea;
+-    options.subtractHolesFromCopperAreas = statsJob->m_subtractHolesFromCopperAreas;
+-
+-    ComputeBoardStatistics( brd, options, data );
+-
+-    wxString projectName;
+-
+-    if( brd->GetProject() )
+-        projectName = brd->GetProject()->GetProjectName();
+-
+-    wxFileName boardFile = brd->GetFileName();
+-
+-    if( boardFile.GetName().IsEmpty() )
+-        boardFile = wxFileName( statsJob->m_filename );
+-
+-    EDA_UNITS unitsForReport = statsJob->m_units == JOB_EXPORT_PCB_STATS::UNITS::MM ? EDA_UNITS::MM : EDA_UNITS::INCH;
+-    UNITS_PROVIDER unitsProvider( pcbIUScale, unitsForReport );
+-
+-    wxString report;
+-
+-    if( statsJob->m_format == JOB_EXPORT_PCB_STATS::OUTPUT_FORMAT::JSON )
+-        report = FormatBoardStatisticsJson( data, brd, unitsProvider, projectName, boardFile.GetName() );
+-    else
+-        report = FormatBoardStatisticsReport( data, brd, unitsProvider, projectName, boardFile.GetName() );
+-
+-    if( statsJob->GetConfiguredOutputPath().IsEmpty() && statsJob->GetWorkingOutputPath().IsEmpty() )
+-        statsJob->SetDefaultOutputPath( boardFile.GetFullPath() );
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    FILE* outFile = wxFopen( outPath, wxS( "wt" ) );
+-
+-    if( !outFile )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    if( fprintf( outFile, "%s", TO_UTF8( report ) ) < 0 )
+-    {
+-        fclose( outFile );
+-        m_reporter->Report( wxString::Format( _( "Error writing file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    fclose( outFile );
+-
+-    m_reporter->Report( wxString::Format( _( "Wrote board statistics to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
+-
+-    statsJob->AddOutput( outPath );
+-
+-    return CLI::EXIT_CODES::OK;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportStackup( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_STACKUP* stackupJob = dynamic_cast<JOB_EXPORT_PCB_STACKUP*>( aJob );
+-
+-    if( stackupJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( stackupJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    wxFileName boardFile = brd->GetFileName();
+-
+-    if( boardFile.GetName().IsEmpty() )
+-        boardFile = wxFileName( stackupJob->m_filename );
+-
+-    wxString output;
+-
+-    switch( stackupJob->m_format )
+-    {
+-    case JOB_EXPORT_PCB_STACKUP::OUTPUT_FORMAT::JSON:
+-    {
+-        kiapi::board::BoardStackup stackupMsg;
+-        kiapi::board::PackBoardStackup( *brd, stackupMsg );
+-
+-        google::protobuf::util::JsonPrintOptions jsonOptions;
+-        jsonOptions.add_whitespace = true;
+-
+-        std::string json;
+-
+-        if( !google::protobuf::util::MessageToJsonString( stackupMsg, &json, jsonOptions ).ok() )
+-        {
+-            m_reporter->Report( _( "Failed to serialize board stackup\n" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        output = wxString::FromUTF8( json );
+-        break;
+-    }
+-
+-    case JOB_EXPORT_PCB_STACKUP::OUTPUT_FORMAT::CSV:
+-    {
+-        BOARD_DESIGN_SETTINGS& bds = brd->GetDesignSettings();
+-        BOARD_STACKUP          stackup = bds.GetStackupDescriptor();
+-        stackup.SynchronizeWithBoard( &bds );
+-
+-        for( BOARD_STACKUP_ITEM* item : stackup.GetList() )
+-        {
+-            if( item->GetBrdLayerId() != UNDEFINED_LAYER )
+-                item->SetLayerName( brd->GetLayerName( item->GetBrdLayerId() ) );
+-        }
+-
+-        EDA_UNITS unitsForReport = stackupJob->m_units == JOB_EXPORT_PCB_STACKUP::UNITS::MM ? EDA_UNITS::MM
+-                                                                                            : EDA_UNITS::INCH;
+-
+-        STACKUP_CSV_OPTIONS options;
+-        options.includeColor = stackupJob->m_includeColor;
+-        options.includeMaterial = stackupJob->m_includeMaterial;
+-        options.includeThickness = stackupJob->m_includeThickness;
+-        options.includeEpsilonR = stackupJob->m_includeEpsilonR;
+-        options.includeLossTangent = stackupJob->m_includeLossTangent;
+-        options.includeFinish = stackupJob->m_includeFinish;
+-        options.includeBoardOptions = stackupJob->m_includeBoardOptions;
+-
+-        output = BuildStackupCsv( stackup, unitsForReport, options );
+-        break;
+-    }
+-    }
+-
+-    if( stackupJob->GetConfiguredOutputPath().IsEmpty() && stackupJob->GetWorkingOutputPath().IsEmpty() )
+-        stackupJob->SetDefaultOutputPath( boardFile.GetFullPath() );
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    OPEN_OSTREAM( outFile, TO_UTF8( outPath ) );
+-
+-    if( !outFile )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Failed to create file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    outFile << TO_UTF8( output );
+-
+-    const bool writeOk = static_cast<bool>( outFile );
+-    CLOSE_STREAM( outFile );
+-
+-    if( !writeOk )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Error writing file '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    m_reporter->Report( wxString::Format( _( "Wrote board stackup to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
+-
+-    stackupJob->AddOutput( outPath );
+-
+-    return CLI::EXIT_CODES::OK;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportGerber( JOB* aJob )
+-{
+-    int                    exitCode = CLI::EXIT_CODES::OK;
+-    JOB_EXPORT_PCB_GERBER* aGerberJob = dynamic_cast<JOB_EXPORT_PCB_GERBER*>( aJob );
+-
+-    if( aGerberJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aGerberJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !aGerberJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( aGerberJob->m_variant );
+-
+-    TOOL_MANAGER* toolManager = getToolManager( brd );
+-
+-    bool hasLayerListSpecified = false; // will be true if the user layer list is not empty
+-
+-    if( aGerberJob->m_argLayers )
+-    {
+-        if( !aGerberJob->m_argLayers.value().empty() )
+-        {
+-            aGerberJob->m_plotLayerSequence = convertLayerArg( aGerberJob->m_argLayers.value(), brd );
+-            hasLayerListSpecified = true;
+-        }
+-        else
+-        {
+-            aGerberJob->m_plotLayerSequence = LSET::AllLayersMask().SeqStackupForPlotting();
+-        }
+-    }
+-
+-    if( aGerberJob->m_argCommonLayers )
+-        aGerberJob->m_plotOnAllLayersSequence = convertLayerArg( aGerberJob->m_argCommonLayers.value(), brd );
+-
+-    if( aGerberJob->m_plotLayerSequence.empty() && !hasLayerListSpecified && aGerberJob->m_plotAllCopperLayers )
+-        aGerberJob->m_plotLayerSequence = brd->GetEnabledLayers().SeqStackupForPlotting();
+-
+-    if( aGerberJob->m_plotLayerSequence.size() < 1 )
+-    {
+-        m_reporter->Report( _( "At least one layer must be specified\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_ARGS;
+-    }
+-
+-    if( aGerberJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetName( fn.GetName() );
+-        fn.SetExt( GetDefaultPlotExtension( PLOT_FORMAT::GERBER ) );
+-
+-        aGerberJob->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd, &aGerberJob->m_drawingSheet );
+-
+-    if( aGerberJob->m_checkZonesBeforePlot )
+-    {
+-        if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+-            toolManager->RegisterTool( new ZONE_FILLER_TOOL );
+-
+-        toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+-    }
+-
+-    PCB_PLOT_PARAMS plotOpts;
+-    PCB_PLOTTER::PlotJobToPlotOpts( plotOpts, aGerberJob, *m_reporter );
+-    plotOpts.SetLayerSelection( aGerberJob->m_plotLayerSequence );
+-    plotOpts.SetPlotOnAllLayersSequence( aGerberJob->m_plotOnAllLayersSequence );
+-
+-    PCB_LAYER_ID layer = UNDEFINED_LAYER;
+-    wxString     layerName;
+-    wxString     sheetName;
+-    wxString     sheetPath;
+-
+-    // The first layer will be treated as the layer name for the gerber header,
+-    // the other layers will be treated equivalent to the "Plot on All Layers" option
+-    // in the GUI
+-    if( aGerberJob->m_plotLayerSequence.size() >= 1 )
+-    {
+-        layer = aGerberJob->m_plotLayerSequence.front();
+-        layerName = brd->GetLayerName( layer );
+-    }
+-
+-    if( aJob->GetVarOverrides().contains( wxT( "LAYER" ) ) )
+-        layerName = aJob->GetVarOverrides().at( wxT( "LAYER" ) );
+-
+-    if( aJob->GetVarOverrides().contains( wxT( "SHEETNAME" ) ) )
+-        sheetName = aJob->GetVarOverrides().at( wxT( "SHEETNAME" ) );
+-
+-    if( aJob->GetVarOverrides().contains( wxT( "SHEETPATH" ) ) )
+-        sheetPath = aJob->GetVarOverrides().at( wxT( "SHEETPATH" ) );
+-
+-    // We are feeding it one layer at the start here to silence a logic check
+-
+-    // It drives StartPlotBoard directly rather than PCB_PLOTTER::Plot, so it refreshes on its own
+-    RefreshGeneratedTables( *brd );
+-
+-    PLOTTER* plotter = StartPlotBoard( brd, &plotOpts, layer, layerName, outPath, sheetName, sheetPath );
+-    bool     success = false;
+-
+-    if( plotter )
+-    {
+-        PlotBoardLayers( brd, plotter, aGerberJob->m_plotLayerSequence, plotOpts );
+-        success = plotter->EndPlot();
+-    }
+-
+-    if( !success )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Failed to plot to '%s'.\n" ), outPath ), RPT_SEVERITY_ERROR );
+-        exitCode = CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    delete plotter;
+-
+-    return exitCode;
+-}
+-
+-static DRILL_PRECISION precisionListForInches( 2, 4 );
+-static DRILL_PRECISION precisionListForMetric( 3, 3 );
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportDrill( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_DRILL* aDrillJob = dynamic_cast<JOB_EXPORT_PCB_DRILL*>( aJob );
+-
+-    if( aDrillJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aDrillJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    std::unique_ptr<GENDRILL_WRITER_BASE> drillWriter;
+-
+-    if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::EXCELLON )
+-        drillWriter = std::make_unique<EXCELLON_WRITER>( brd );
+-    else
+-        drillWriter = std::make_unique<GERBER_WRITER>( brd );
+-
+-    VECTOR2I offset;
+-
+-    if( aDrillJob->m_drillOrigin == JOB_EXPORT_PCB_DRILL::DRILL_ORIGIN::ABS )
+-        offset = VECTOR2I( 0, 0 );
+-    else
+-        offset = brd->GetDesignSettings().GetAuxOrigin();
+-
+-    PLOT_FORMAT mapFormat = PLOT_FORMAT::PDF;
+-
+-    switch( aDrillJob->m_mapFormat )
+-    {
+-    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::POSTSCRIPT: mapFormat = PLOT_FORMAT::POST; break;
+-    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::GERBER_X2: mapFormat = PLOT_FORMAT::GERBER; break;
+-    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::DXF: mapFormat = PLOT_FORMAT::DXF; break;
+-    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::SVG: mapFormat = PLOT_FORMAT::SVG; break;
+-    default:
+-    case JOB_EXPORT_PCB_DRILL::MAP_FORMAT::PDF: mapFormat = PLOT_FORMAT::PDF; break;
+-    }
+-
+-
+-    wxString reportPathSetting = aDrillJob->m_reportPath;
+-
+-    // Keep the generated default out of the job so it is not saved into the jobset
+-    if( aDrillJob->m_generateReport && reportPathSetting.IsEmpty() )
+-    {
+-        wxFileName fn = wxFileName::DirName( outPath );
+-        fn.SetFullName( brd->GetFileName() );
+-        fn.SetName( fn.GetName() + "-drill" );
+-        fn.SetExt( FILEEXT::ReportFileExtension );
+-
+-        reportPathSetting = fn.GetFullPath();
+-    }
+-
+-    if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::EXCELLON )
+-    {
+-        EXCELLON_WRITER::ZEROS_FMT zeroFmt;
+-
+-        switch( aDrillJob->m_zeroFormat )
+-        {
+-        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::KEEP_ZEROS: zeroFmt = EXCELLON_WRITER::KEEP_ZEROS; break;
+-
+-        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::SUPPRESS_LEADING: zeroFmt = EXCELLON_WRITER::SUPPRESS_LEADING; break;
+-
+-        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::SUPPRESS_TRAILING: zeroFmt = EXCELLON_WRITER::SUPPRESS_TRAILING; break;
+-
+-        case JOB_EXPORT_PCB_DRILL::ZEROS_FORMAT::DECIMAL:
+-        default: zeroFmt = EXCELLON_WRITER::DECIMAL_FORMAT; break;
+-        }
+-
+-        DRILL_PRECISION precision;
+-
+-        if( aDrillJob->m_drillUnits == JOB_EXPORT_PCB_DRILL::DRILL_UNITS::INCH )
+-            precision = precisionListForInches;
+-        else
+-            precision = precisionListForMetric;
+-
+-        EXCELLON_WRITER* excellonWriter = dynamic_cast<EXCELLON_WRITER*>( drillWriter.get() );
+-
+-        if( excellonWriter == nullptr )
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-        excellonWriter->SetFormat( aDrillJob->m_drillUnits == JOB_EXPORT_PCB_DRILL::DRILL_UNITS::MM, zeroFmt,
+-                                   precision.m_Lhs, precision.m_Rhs );
+-        excellonWriter->SetOptions( aDrillJob->m_excellonMirrorY, aDrillJob->m_excellonMinimalHeader, offset,
+-                                    aDrillJob->m_excellonCombinePTHNPTH );
+-        excellonWriter->SetRouteModeForOvalHoles( aDrillJob->m_excellonOvalDrillRoute );
+-        excellonWriter->SetMapFileFormat( mapFormat );
+-
+-        if( !excellonWriter->CreateDrillandMapFilesSet( outPath, true, aDrillJob->m_generateMap, m_reporter ) )
+-        {
+-            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-
+-        for( const wxString& outputFile : drillWriter->GetCreatedFiles() )
+-            aDrillJob->AddOutput( outputFile );
+-
+-        if( aDrillJob->m_generateReport )
+-        {
+-            wxString reportPath = aDrillJob->ResolveOutputPath( reportPathSetting, false, brd->GetProject() );
+-
+-            if( !excellonWriter->GenDrillReportFile( reportPath ) )
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-
+-            aDrillJob->AddOutput( reportPath );
+-        }
+-    }
+-    else if( aDrillJob->m_format == JOB_EXPORT_PCB_DRILL::DRILL_FORMAT::GERBER )
+-    {
+-        GERBER_WRITER* gerberWriter = dynamic_cast<GERBER_WRITER*>( drillWriter.get() );
+-
+-        if( gerberWriter == nullptr )
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-        // Set gerber precision: only 5 or 6 digits for mantissa are allowed
+-        // (SetFormat() accept 5 or 6, and any other value set the precision to 5)
+-        // the integer part precision is always 4, and units always mm
+-        gerberWriter->SetFormat( aDrillJob->m_gerberPrecision );
+-        gerberWriter->SetOptions( offset );
+-        gerberWriter->SetMapFileFormat( mapFormat );
+-
+-        if( !gerberWriter->CreateDrillandMapFilesSet( outPath, true, aDrillJob->m_generateMap,
+-                                                      aDrillJob->m_generateTenting, m_reporter ) )
+-        {
+-            return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-
+-        for( const wxString& outputFile : drillWriter->GetCreatedFiles() )
+-            aDrillJob->AddOutput( outputFile );
+-
+-        if( aDrillJob->m_generateReport )
+-        {
+-            wxString reportPath = aDrillJob->ResolveOutputPath( reportPathSetting, false, brd->GetProject() );
+-
+-            if( !gerberWriter->GenDrillReportFile( reportPath ) )
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-
+-            aDrillJob->AddOutput( reportPath );
+-        }
+-    }
+-
+-    return CLI::EXIT_CODES::OK;
+-}
+-
+-
+-int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
+-{
+-    JOB_EXPORT_PCB_POS* aPosJob = dynamic_cast<JOB_EXPORT_PCB_POS*>( aJob );
+-
+-    if( aPosJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aPosJob->m_filename );
++    BOARD* brd = getBoard( specctraJob->m_filename );
+ 
+     if( !brd )
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+ 
+-    if( aPosJob->GetConfiguredOutputPath().IsEmpty() )
++    if( specctraJob->GetConfiguredOutputPath().IsEmpty() )
+     {
+         wxFileName fn = brd->GetFileName();
+-        fn.SetName( fn.GetName() );
+-
+-        if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::ASCII )
+-            fn.SetExt( FILEEXT::FootprintPlaceFileExtension );
+-        else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
+-            fn.SetExt( FILEEXT::CsvFileExtension );
+-        else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::GERBER )
+-            fn.SetExt( FILEEXT::GerberFileExtension );
++        fn.SetExt( FILEEXT::SpecctraDsnFileExtension );
+ 
+-        aPosJob->SetWorkingOutputPath( fn.GetFullName() );
++        specctraJob->SetWorkingOutputPath( fn.GetFullName() );
+     }
+ 
+     wxString outPath = resolveJobOutputPath( aJob, brd );
+@@ -2612,153 +1199,51 @@ int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
+         return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+     }
+ 
+-    if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::ASCII || aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
++    try
+     {
+-        wxFileName fn( outPath );
+-        wxString   baseName = fn.GetName();
+-
+-        auto exportPlaceFile = [&]( bool frontSide, bool backSide, const wxString& curr_outPath ) -> bool
+-        {
+-            FILE* file = wxFopen( curr_outPath, wxS( "wt" ) );
+-            wxCHECK( file, false );
+-
+-            PLACE_FILE_EXPORTER exporter( brd, aPosJob->m_units == JOB_EXPORT_PCB_POS::UNITS::MM, aPosJob->m_smdOnly,
+-                                          aPosJob->m_excludeFootprintsWithTh, aPosJob->m_excludeDNP,
+-                                          aPosJob->m_excludeBOM, frontSide, backSide,
+-                                          aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV,
+-                                          aPosJob->m_useDrillPlaceFileOrigin, aPosJob->m_negateBottomX );
+-
+-            // Set variant for variant-aware DNP/BOM/position file filtering
+-            exporter.SetVariant( aPosJob->m_variant );
+-
+-            std::string data = exporter.GenPositionData();
+-            fputs( data.c_str(), file );
+-            fclose( file );
+-
+-            return true;
+-        };
+-
+-        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH && !aPosJob->m_singleFile )
+-        {
+-            fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, true, false ) );
+-
+-            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
+-                fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
+-
+-            if( exportPlaceFile( true, false, fn.GetFullPath() ) )
+-            {
+-                m_reporter->Report( wxString::Format( _( "Wrote front position data to '%s'.\n" ), fn.GetFullPath() ),
+-                                    RPT_SEVERITY_ACTION );
+-
+-                aPosJob->AddOutput( fn.GetFullPath() );
+-            }
+-            else
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-
+-            fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( baseName, false, true ) );
+-
+-            if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV && !aPosJob->m_nakedFilename )
+-                fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
+-
+-            if( exportPlaceFile( false, true, fn.GetFullPath() ) )
+-            {
+-                m_reporter->Report( wxString::Format( _( "Wrote back position data to '%s'.\n" ), fn.GetFullPath() ),
+-                                    RPT_SEVERITY_ACTION );
+-
+-                aPosJob->AddOutput( fn.GetFullPath() );
+-            }
+-            else
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-        }
+-        else
+-        {
+-            bool front = aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::FRONT
+-                         || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH;
+-
+-            bool back = aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BACK
+-                        || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH;
+-
+-            if( !aPosJob->m_nakedFilename )
+-            {
+-                fn.SetName( PLACE_FILE_EXPORTER::DecorateFilename( fn.GetName(), front, back ) );
+-
+-                if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::CSV )
+-                    fn.SetName( fn.GetName() + wxT( "-" ) + FILEEXT::FootprintPlaceFileExtension );
+-            }
+-
+-            if( exportPlaceFile( front, back, fn.GetFullPath() ) )
+-            {
+-                m_reporter->Report( wxString::Format( _( "Wrote position data to '%s'.\n" ), fn.GetFullPath() ),
+-                                    RPT_SEVERITY_ACTION );
+-
+-                aPosJob->AddOutput( fn.GetFullPath() );
+-            }
+-            else
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-        }
++        DSN::ExportBoardToSpecctraFile( brd, outPath, m_reporter );
+     }
+-    else if( aPosJob->m_format == JOB_EXPORT_PCB_POS::FORMAT::GERBER )
++    catch( const IO_ERROR& ioe )
+     {
+-        PLACEFILE_GERBER_WRITER exporter( brd );
++        m_reporter->Report( wxString::Format( _( "Export failed: %s\n" ), ioe.What() ),
++                            RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
+ 
+-        // Set variant for variant-aware DNP/BOM/position file filtering
+-        exporter.SetVariant( aPosJob->m_variant );
++    aJob->AddOutput( outPath );
++    m_reporter->Report( _( "Successfully created Specctra DSN file\n" ), RPT_SEVERITY_INFO );
+ 
+-        PCB_LAYER_ID gbrLayer = F_Cu;
+-        wxString     outPath_base = outPath;
++    return CLI::EXIT_CODES::OK;
++}
+ 
+-        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::FRONT || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH )
+-        {
+-            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
+-                outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
+ 
+-            if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
+-                                          aPosJob->m_excludeBOM )
+-                >= 0 )
+-            {
+-                m_reporter->Report( wxString::Format( _( "Wrote front position data to '%s'.\n" ), outPath ),
+-                                    RPT_SEVERITY_ACTION );
++int PCBNEW_JOBS_HANDLER::JobExportStats( JOB* aJob )
++{
++    return exportJobs().JobExportStats( aJob );
++}
+ 
+-                aPosJob->AddOutput( outPath );
+-            }
+-            else
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-        }
+ 
+-        if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BACK || aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH )
+-        {
+-            gbrLayer = B_Cu;
++int PCBNEW_JOBS_HANDLER::JobExportStackup( JOB* aJob )
++{
++    return exportJobs().JobExportStackup( aJob );
++}
+ 
+-            outPath = outPath_base;
+ 
+-            if( aPosJob->m_side == JOB_EXPORT_PCB_POS::SIDE::BOTH || !aPosJob->m_nakedFilename )
+-                outPath = exporter.GetPlaceFileName( outPath, gbrLayer );
++int PCBNEW_JOBS_HANDLER::JobExportGerber( JOB* aJob )
++{
++    return exportJobs().JobExportGerber( aJob );
++}
++
+ 
+-            if( exporter.CreatePlaceFile( outPath, gbrLayer, aPosJob->m_gerberBoardEdge, aPosJob->m_excludeDNP,
+-                                          aPosJob->m_excludeBOM )
+-                >= 0 )
+-            {
+-                m_reporter->Report( wxString::Format( _( "Wrote back position data to '%s'.\n" ), outPath ),
+-                                    RPT_SEVERITY_ACTION );
++int PCBNEW_JOBS_HANDLER::JobExportDrill( JOB* aJob )
++{
++    return exportJobs().JobExportDrill( aJob );
++}
+ 
+-                aPosJob->AddOutput( outPath );
+-            }
+-            else
+-            {
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-            }
+-        }
+-    }
+ 
+-    return CLI::EXIT_CODES::OK;
++int PCBNEW_JOBS_HANDLER::JobExportPos( JOB* aJob )
++{
++    return exportJobs().JobExportPos( aJob );
+ }
+ 
+ 
+@@ -3213,158 +1698,21 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+ }
+ 
+ 
+-void PCBNEW_JOBS_HANDLER::refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard )
+-{
+-    if( !aJob.m_checkZonesBeforeExport )
+-    {
+-        return;
+-    }
+-
+-    TOOL_MANAGER* toolManager = getToolManager( aBoard );
+-
+-    if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+-    {
+-        toolManager->RegisterTool( new ZONE_FILLER_TOOL );
+-    }
+-
+-    toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter, true );
+-}
+-
+-
+ int PCBNEW_JOBS_HANDLER::JobExportIpc2581( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_IPC2581* job = dynamic_cast<JOB_EXPORT_PCB_IPC2581*>( aJob );
+-
+-    if( job == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( job->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    struct VARIANT_RESTORE
+-    {
+-        BOARD*   m_board;
+-        wxString m_variant;
+-
+-        ~VARIANT_RESTORE() { m_board->SetCurrentVariant( m_variant ); }
+-    } restore{ brd, brd->GetCurrentVariant() };
+-
+-    if( !job->m_variantNames.empty() )
+-        brd->SetCurrentVariant( job->m_variantNames.front() );
+-
+-    if( job->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetExt( job->m_compress ? std::string( "zip" ) : FILEEXT::Ipc2581FileExtension );
+-
+-        job->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    refillFabZones( *job, brd );
+-
+-    if( !GenerateIpc2581File( *job, brd, m_progressReporter, m_reporter ) )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    return CLI::EXIT_CODES::SUCCESS;
++    return exportJobs().JobExportIpc2581( aJob );
+ }
+ 
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportHyperlynx( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_HYPERLYNX* job = dynamic_cast<JOB_EXPORT_PCB_HYPERLYNX*>( aJob );
+-
+-    if( job == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( job->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( job->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetExt( FILEEXT::HyperlynxFileExtension );
+-
+-        job->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    if( !ExportBoardToHyperlynxFile( brd, outPath ) )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Failed to write Hyperlynx file '%s'.\n" ), outPath ),
+-                            RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    job->AddOutput( outPath );
+-    m_reporter->Report( wxString::Format( _( "Wrote Hyperlynx file to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
+-
+-    return CLI::EXIT_CODES::SUCCESS;
++    return exportJobs().JobExportHyperlynx( aJob );
+ }
+ 
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportIpcD356( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_IPCD356* job = dynamic_cast<JOB_EXPORT_PCB_IPCD356*>( aJob );
+-
+-    if( job == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( job->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( job->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetName( fn.GetName() );
+-        fn.SetExt( FILEEXT::IpcD356FileExtension );
+-
+-        job->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    IPC356D_WRITER exporter( brd );
+-
+-    bool success = exporter.Write( outPath );
+-
+-    if( success )
+-    {
+-        aJob->AddOutput( outPath );
+-        m_reporter->Report( _( "Successfully created IPC-D-356 file\n" ), RPT_SEVERITY_INFO );
+-        return CLI::EXIT_CODES::SUCCESS;
+-    }
+-    else
+-    {
+-        m_reporter->Report( _( "Failed to create IPC-D-356 file\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
++    return exportJobs().JobExportIpcD356( aJob );
+ }
+ 
+ 
+@@ -3417,59 +1765,7 @@ int PCBNEW_JOBS_HANDLER::JobExportIdf( JOB* aJob )
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportOdb( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_ODB* job = dynamic_cast<JOB_EXPORT_PCB_ODB*>( aJob );
+-
+-    if( job == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( job->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( job->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        if( job->m_compressionMode == JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::NONE )
+-        {
+-            // just basic folder name
+-            job->SetWorkingOutputPath( "odb" );
+-        }
+-        else
+-        {
+-            wxFileName fn( brd->GetFileName() );
+-            fn.SetName( fn.GetName() + wxS( "-odb" ) );
+-
+-            switch( job->m_compressionMode )
+-            {
+-            case JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::ZIP: fn.SetExt( FILEEXT::ArchiveFileExtension ); break;
+-
+-            case JOB_EXPORT_PCB_ODB::ODB_COMPRESSION::TGZ: fn.SetExt( "tgz" ); break;
+-
+-            default: break;
+-            };
+-
+-            job->SetWorkingOutputPath( fn.GetFullName() );
+-        }
+-    }
+-
+-    resolveJobOutputPath( job, brd );
+-
+-    // The helper handles output path creation, so hand it a job that already has fully-resolved
+-    // token context (title block and project overrides applied above).
+-    refillFabZones( *job, brd );
+-
+-    ODB_EXPORT_RESULT result = ::GenerateODBPPFiles( *job, brd, nullptr, m_progressReporter, m_reporter );
+-
+-    if( result.m_ok )
+-    {
+-        for( const wxString& path : result.m_outputs )
+-            aJob->AddOutput( path );
+-    }
+-
+-    if( !result.m_ok || m_reporter->HasMessageOfSeverity( RPT_SEVERITY_ERROR ) )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    return CLI::EXIT_CODES::SUCCESS;
++    return exportJobs().JobExportOdb( aJob );
+ }
+ 
+ int PCBNEW_JOBS_HANDLER::JobUpgrade( JOB* aJob )
+@@ -3951,19 +2247,7 @@ int PCBNEW_JOBS_HANDLER::JobFpDowngrade( JOB* aJob )
+ // output paths with variables in them like ${REVISION}.
+ wxString PCBNEW_JOBS_HANDLER::resolveJobOutputPath( JOB* aJob, BOARD* aBoard, const wxString* aDrawingSheet )
+ {
+-    aJob->SetTitleBlock( aBoard->GetTitleBlock() );
+-
+-    if( aDrawingSheet && !aDrawingSheet->IsEmpty() )
+-        loadOverrideDrawingSheet( aBoard, *aDrawingSheet );
+-
+-    PROJECT* project = aBoard->GetProject();
+-
+-    if( project )
+-        project->ApplyTextVars( aJob->GetVarOverrides() );
+-
+-    aBoard->SynchronizeProperties();
+-
+-    return aJob->GetFullOutputPath( project );
++    return exportJobs().resolveJobOutputPath( aJob, aBoard, aDrawingSheet );
+ }
+ 
+ 
+@@ -3987,40 +2271,6 @@ DS_PROXY_VIEW_ITEM* PCBNEW_JOBS_HANDLER::getDrawingSheetProxyView( BOARD* aBrd )
+ }
+ 
+ 
+-void PCBNEW_JOBS_HANDLER::loadOverrideDrawingSheet( BOARD* aBrd, const wxString& aSheetPath )
+-{
+-    // dont bother attempting to load a empty path, if there was one
+-    if( aSheetPath.IsEmpty() )
+-        return;
+-
+-    auto loadSheet = [&]( const wxString& path ) -> bool
+-    {
+-        BASE_SCREEN::m_DrawingSheetFileName = path;
+-        FILENAME_RESOLVER resolver;
+-        resolver.SetProject( aBrd->GetProject() );
+-        resolver.SetProgramBase( &Pgm() );
+-
+-        wxString filename = resolver.ResolvePath( BASE_SCREEN::m_DrawingSheetFileName,
+-                                                  aBrd->GetProject()->GetProjectPath(), { aBrd->GetEmbeddedFiles() } );
+-        wxString msg;
+-
+-        if( !DS_DATA_MODEL::GetTheInstance().LoadDrawingSheet( filename, &msg ) )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Error loading drawing sheet '%s'." ), path ) + wxS( "\n" ) + msg
+-                                        + wxS( "\n" ),
+-                                RPT_SEVERITY_ERROR );
+-            return false;
+-        }
+-
+-        return true;
+-    };
+-
+-    if( loadSheet( aSheetPath ) )
+-        return;
+-
+-    // failed loading custom path, revert back to default
+-    loadSheet( aBrd->GetProject()->GetProjectFile().m_BoardDrawingSheetFile );
+-}
+ 
+ 
+ // Resolve a KiCad layer name (canonical board-file name such as "F.Cu", or the GUI display name)
+diff --git a/pcbnew/pcbnew_jobs_handler.h b/pcbnew/pcbnew_jobs_handler.h
+index ea5a666b0e51ff8e4848da124f58faea10637b4d..652eca58ca9a420e7fa069832d1df2f9cc7e137e 100644
+--- a/pcbnew/pcbnew_jobs_handler.h
++++ b/pcbnew/pcbnew_jobs_handler.h
+@@ -34,6 +34,7 @@ class JOB_EXPORT_PCB_GERBERS;
+ class JOB_EXPORT_PCB_PLOT;
+ class JOB_EXPORT_PCB_FAB;
+ class JOB_FP_EXPORT_SVG;
++class PCB_EXPORT_JOBS;
+ class TOOL_MANAGER;
+ class REPORTER;
+ class wxWindow;
+@@ -115,20 +116,16 @@ public:
+ 
+ private:
+     BOARD* getBoard( const wxString& aPath = wxEmptyString );
+-    void refillFabZones( const JOB_EXPORT_PCB_FAB& aJob, BOARD* aBoard );
+-    LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const;
+ 
+-    bool preparePlotLayers( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard, TOOL_MANAGER* aToolManager,
+-                            LSEQ& aLayersToPlot );
+-    wxString resolvePlotOutputPath( JOB_EXPORT_PCB_PLOT* aJob, BOARD* aBoard,
+-                                   PLOT_FORMAT aFormat, bool aSingleOutput );
++    /// The export jobs (pcb_export_jobs.h) on the boards this handler loads
++    PCB_EXPORT_JOBS exportJobs();
++    LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard );
+ 
+     void populateGerberPlotOptionsFromJob( PCB_PLOT_PARAMS&  aPlotOpts,
+                                            JOB_EXPORT_PCB_GERBER* aJob );
+     void populateGerberPlotOptionsFromJob( PCB_PLOT_PARAMS& aPlotOpts,
+                                            JOB_EXPORT_PCB_GERBERS* aJob );
+     int  doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPRINT* aFootprint );
+-    void loadOverrideDrawingSheet( BOARD* brd, const wxString& aSheetPath );
+     wxString resolveJobOutputPath( JOB* aJob, BOARD* aBoard, const wxString* aDrawingSheet = nullptr );
+ 
+     DS_PROXY_VIEW_ITEM* getDrawingSheetProxyView( BOARD* aBrd );

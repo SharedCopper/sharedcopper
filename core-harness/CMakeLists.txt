@@ -57,6 +57,10 @@ if( NOT EMSCRIPTEN )
     target_sources( core_harness_view PRIVATE ${CMAKE_SOURCE_DIR}/common/gal/cairo/cairo_compositor.cpp )
 endif()
 
+# kicad-cli's own command objects for the board exports (pcb_exports.cpp): they read the options as kicad-cli
+# does and send the job through the headless KIWAY.
+set( KICADWEB_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
+
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
 # harness code is compiled against eeschema's headers only: pcbnew and eeschema have headers of the
 # same names (dialogs/..., widgets/...), so one include path cannot serve both.
@@ -82,6 +86,8 @@ add_library( core_harness_sch STATIC
     src/sch_symbols.cpp
     src/sch_viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
+    # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
+    ${KICADWEB_CLI_DIR}/command_export_bom.cpp
     )
 
 target_include_directories( core_harness_sch PRIVATE
@@ -93,6 +99,7 @@ target_include_directories( core_harness_sch PRIVATE
     ${CMAKE_SOURCE_DIR}/cvpcb
     $<TARGET_PROPERTY:eeschema_kiface_objects,INTERFACE_INCLUDE_DIRECTORIES>
     ${CMAKE_BINARY_DIR}
+    ${CMAKE_SOURCE_DIR}/kicad
     )
 
 target_link_libraries( core_harness_sch PUBLIC
@@ -104,6 +111,7 @@ target_link_libraries( core_harness_sch PUBLIC
     core
     kimath
     nlohmann_json
+    argparse::argparse
     ${wxWidgets_LIBRARIES}
     Boost::headers
     )
@@ -119,6 +127,7 @@ add_library( core_harness_common STATIC
     src/footprints.cpp
     src/harness.cpp
     src/headless_app.cpp
+    src/pcb_exports.cpp
     src/placement.cpp
     src/project_sync.cpp
     src/project_sync_script.cpp
@@ -131,6 +140,26 @@ add_library( core_harness_common STATIC
     # cvpcb's footprint services, which ERC asks the cvpcb face for (schematic.cpp's kiface);
     # pcbnew code, so built with pcbnew's headers.
     ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_services.cpp
+    # kicad-cli's board export commands (pcb_exports.cpp)
+    ${KICADWEB_CLI_DIR}/command.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_base.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_drill.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_dxf.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_gencad.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_gerber.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_gerbers.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_hpgl.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_hyperlynx.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_ipc2581.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_ipcd356.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_odb.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_pdf.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_png.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_pos.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_ps.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_stackup.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_stats.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_export_svg.cpp
     )
 
 target_include_directories( core_harness_common PRIVATE
@@ -142,9 +171,11 @@ target_include_directories( core_harness_common PRIVATE
     ${CMAKE_BINARY_DIR}
     # the Specctra lexer pcbnew generates (specctra_import_export/specctra_lexer.h)
     ${CMAKE_BINARY_DIR}/pcbnew
+    # kicad-cli's command headers (<cli/command_pcb_export_*.h>)
+    ${CMAKE_SOURCE_DIR}/kicad
     )
 
-target_link_libraries( core_harness_common PUBLIC core_harness_sch ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_common PUBLIC core_harness_sch argparse::argparse ${KICADWEB_HARNESS_LIBS} )
 
 if( EMSCRIPTEN )
     # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in

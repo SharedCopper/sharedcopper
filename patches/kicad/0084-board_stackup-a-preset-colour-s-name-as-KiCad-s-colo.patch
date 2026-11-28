@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 03:25:11 -0800
+Subject: [PATCH] board_stackup: a preset colour's name as KiCad's colour in
+ the API's stackup
+
+BOARD_STACKUP::Serialize() (the API's stackup, kicad-cli pcb export stackup
+--format json) turned a layer's colour name into a colour through the GUI
+toolkit's named colours: GTK reads "Green" as CSS's (0, 128, 0), wx's own
+table as (0, 255, 0) and KiCad's soldermask preset is (60, 150, 80), so the
+same board exported other colours on each platform. A preset's name is now
+KiCad's colour for that preset, as the 3D viewer reads it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/board_stackup_manager/board_stackup.cpp | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/pcbnew/board_stackup_manager/board_stackup.cpp b/pcbnew/board_stackup_manager/board_stackup.cpp
+index 96df23b46125d9964d8fd49cb139cde39b271120..c150a79c6473cbd2a1c230970cb2c69556770311 100644
+--- a/pcbnew/board_stackup_manager/board_stackup.cpp
++++ b/pcbnew/board_stackup_manager/board_stackup.cpp
+@@ -487,7 +487,19 @@ void BOARD_STACKUP::Serialize( kiapi::board::BoardStackup& stackup ) const
+ 
+             if( IsPrmSpecified( colorStr ) )
+             {
++                // A preset's name is KiCad's colour for it (as the 3D viewer reads it), not what the
++                // platform's toolkit calls that name (GTK's CSS "Green" is not wx's, nor KiCad's)
+                 KIGFX::COLOR4D color( colorStr );
++
++                for( const FAB_LAYER_COLOR& preset : GetStandardColors( item->GetType() ) )
++                {
++                    if( !colorStr.StartsWith( wxT( "#" ) ) && preset.GetName() == colorStr )
++                    {
++                        color = preset.GetColor( item->GetType() );
++                        break;
++                    }
++                }
++
+                 kiapi::common::PackColor( *layer->mutable_color(), color );
+             }
+         }

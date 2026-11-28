@@ -16,6 +16,9 @@
  *                                 for Older KiCad Version" (`kicad-cli pcb downgrade`); opts
  *                                 {"target": "10.0", "dryRun": bool, "force": bool}; data is the
  *                                 file in the target's format (null for a dry run or a refusal)
+ *   pcbExportJob(h, command, optsJson) -> JSON {"ok", "exitCode", "report", "error"?, "files": [{"name",
+ *                                 "data" (base64)}]}: `kicad-cli pcb export <command>` with its options
+ *                                 (pcb_exports.h; the job may change the board: run it on a copy)
  *   stats(h), selfCheck(), version()
  *   freeBoard(h)                  also frees the board's viewers, and removes its files from the
  *                                 virtual filesystem (the upload and saves under /work/<n>)
@@ -188,6 +191,7 @@
 #include "sch_properties.h"
 #include "sch_symbols.h"
 #include "sch_exports.h"
+#include "pcb_exports.h"
 #include "sch_find.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
@@ -678,6 +682,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "exportOlder", &exportOlder );
+    emscripten::function( "pcbExportJob", &KICADWEB::PcbExportJob );
     emscripten::function( "stats", &stats );
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );

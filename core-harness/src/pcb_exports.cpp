@@ -1,0 +1,409 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: kicad-cli's board exports on a loaded board (pcb_exports.h). kicad-cli's command objects
+ * (kicad/cli/command_pcb_export_*.cpp, command_export_bom.cpp) parse the options as kicad-cli's argument
+ * parser does and send their job through the headless KIWAY; RunPcbJob() runs it with KiCad's PCB_EXPORT_JOBS
+ * (KiCad patch 0081) on this call's board. Compiled against pcbnew's headers.
+ */
+
+#include "pcb_exports.h"
+#include "harness.h"
+#include "headless_app.h"
+#include "report_collector.h"
+
+#include <cli/command_export_bom.h>
+#include <cli/command_pcb_export_drill.h>
+#include <cli/command_pcb_export_dxf.h>
+#include <cli/command_pcb_export_gencad.h>
+#include <cli/command_pcb_export_gerbers.h>
+#include <cli/command_pcb_export_hpgl.h>
+#include <cli/command_pcb_export_hyperlynx.h>
+#include <cli/command_pcb_export_ipc2581.h>
+#include <cli/command_pcb_export_ipcd356.h>
+#include <cli/command_pcb_export_odb.h>
+#include <cli/command_pcb_export_pdf.h>
+#include <cli/command_pcb_export_png.h>
+#include <cli/command_pcb_export_pos.h>
+#include <cli/command_pcb_export_ps.h>
+#include <cli/command_pcb_export_stackup.h>
+#include <cli/command_pcb_export_stats.h>
+#include <cli/command_pcb_export_svg.h>
+#include <cli/exit_codes.h>
+
+#include <board.h>
+#include <jobs/job.h>
+#include <locale_io.h>
+#include <pcb_export_jobs.h>
+
+#include <nlohmann/json.hpp>
+#include <wx/base64.h>
+#include <wx/dir.h>
+#include <wx/filename.h>
+
+#include <atomic>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <sstream>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+/// The PcbExportJob() call in progress: the board its job runs on, where its files go, what KiCad reports
+struct EXPORT_CALL
+{
+    int                        handle = 0;
+    BOARD*                     board = nullptr;
+    wxString                   dir;
+    KICADWEB::REPORT_COLLECTOR reporter;
+    std::vector<wxString>      outputs;
+    bool                       ran = false;
+};
+
+EXPORT_CALL*     g_call = nullptr;
+std::atomic<int> g_serial{ 0 };
+
+
+json errorReply( const std::string& aError )
+{
+    return json{ { "ok", false }, { "exitCode", CLI::EXIT_CODES::ERR_ARGS }, { "error", aError },
+                 { "report", json::array() }, { "files", json::array() } };
+}
+
+
+std::string readFile( const wxString& aPath )
+{
+    std::ifstream      in( aPath.ToStdString( wxConvUTF8 ), std::ios::binary );
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+
+std::string base64( const std::string& aBytes )
+{
+    return wxBase64Encode( aBytes.data(), aBytes.size() ).ToStdString();
+}
+
+
+/// What kicad-cli writes to stderr while it runs: a command's refusal of its options before any job (HPGL, a
+/// board file that is not there) is only printed there
+class STDERR_CAPTURE
+{
+public:
+    explicit STDERR_CAPTURE( const wxString& aPath ) : m_path( aPath.ToStdString( wxConvUTF8 ) )
+    {
+        fflush( stderr );
+        m_saved = dup( 2 );
+        int fd = open( m_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644 );
+
+        if( m_saved >= 0 && fd >= 0 && dup2( fd, 2 ) >= 0 )
+            m_active = true;
+
+        if( fd >= 0 )
+            close( fd );
+    }
+
+    /// Restore stderr; what was written
+    std::string Finish()
+    {
+        if( !m_active )
+            return {};
+
+        fflush( stderr );
+        dup2( m_saved, 2 );
+        close( m_saved );
+        m_active = false;
+
+        std::string text = readFile( wxString::FromUTF8( m_path ) );
+        remove( m_path.c_str() );
+        return text;
+    }
+
+    ~STDERR_CAPTURE() { Finish(); }
+
+private:
+    std::string m_path;
+    int         m_saved = -1;
+    bool        m_active = false;
+};
+
+
+/// kicad-cli's `pcb export` commands this core runs, as kicad_cli.cpp makes them
+std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
+{
+    static const std::map<std::string, std::function<std::unique_ptr<CLI::COMMAND>()>> commands = {
+        { "bom", [] { return std::make_unique<CLI::EXPORT_BOM_COMMAND>( KIWAY::FACE_PCB ); } },
+        { "drill", [] { return std::make_unique<CLI::PCB_EXPORT_DRILL_COMMAND>(); } },
+        { "dxf", [] { return std::make_unique<CLI::PCB_EXPORT_DXF_COMMAND>(); } },
+        { "gencad", [] { return std::make_unique<CLI::PCB_EXPORT_GENCAD_COMMAND>(); } },
+        { "gerbers", [] { return std::make_unique<CLI::PCB_EXPORT_GERBERS_COMMAND>(); } },
+        { "hpgl", [] { return std::make_unique<CLI::PCB_EXPORT_HPGL_COMMAND>(); } },
+        { "hyperlynx", [] { return std::make_unique<CLI::PCB_EXPORT_HYPERLYNX_COMMAND>(); } },
+        { "ipc2581", [] { return std::make_unique<CLI::PCB_EXPORT_IPC2581_COMMAND>(); } },
+        { "ipcd356", [] { return std::make_unique<CLI::PCB_EXPORT_IPCD356_COMMAND>(); } },
+        { "odb", [] { return std::make_unique<CLI::PCB_EXPORT_ODB_COMMAND>(); } },
+        { "pdf", [] { return std::make_unique<CLI::PCB_EXPORT_PDF_COMMAND>(); } },
+        { "png", [] { return std::make_unique<CLI::PCB_EXPORT_PNG_COMMAND>(); } },
+        { "pos", [] { return std::make_unique<CLI::PCB_EXPORT_POS_COMMAND>(); } },
+        { "ps", [] { return std::make_unique<CLI::PCB_EXPORT_PS_COMMAND>(); } },
+        { "stackup", [] { return std::make_unique<CLI::PCB_EXPORT_STACKUP_COMMAND>(); } },
+        { "stats", [] { return std::make_unique<CLI::PCB_EXPORT_STATS_COMMAND>(); } },
+        { "svg", [] { return std::make_unique<CLI::PCB_EXPORT_SVG_COMMAND>(); } },
+    };
+
+    auto it = commands.find( aName );
+    return it == commands.end() ? nullptr : it->second();
+}
+
+
+/// The options as kicad-cli's arguments: a switch as --name, a value as --name value, an array as the option
+/// repeated, define-var's object as --define-var NAME=value each
+bool arguments( const std::string& aCommand, const std::string& aJson, const std::string& aInput,
+                std::vector<std::string>* aArgs, std::string* aError )
+{
+    json in = json::parse( aJson.empty() ? "{}" : aJson, nullptr, false );
+
+    if( !in.is_object() )
+    {
+        *aError = "expected a JSON object";
+        return false;
+    }
+
+    aArgs->push_back( aCommand );
+
+    for( const auto& [key, value] : in.items() )
+    {
+        if( key.empty() || key[0] == '-' || key == "input" || key == "output" || key == "help" )
+        {
+            *aError = "option '" + key + "' cannot be given";
+            return false;
+        }
+
+        std::string flag = "--" + key;
+
+        if( value.is_boolean() )
+        {
+            if( value.get<bool>() )
+                aArgs->push_back( flag );
+        }
+        else if( value.is_string() )
+        {
+            aArgs->insert( aArgs->end(), { flag, value.get<std::string>() } );
+        }
+        else if( value.is_number_integer() )
+        {
+            aArgs->insert( aArgs->end(), { flag, std::to_string( value.get<long long>() ) } );
+        }
+        else if( value.is_number() )
+        {
+            aArgs->insert( aArgs->end(), { flag, value.dump() } );
+        }
+        else if( value.is_array() )
+        {
+            for( const json& v : value )
+            {
+                if( !v.is_string() )
+                {
+                    *aError = "option '" + key + "' takes strings";
+                    return false;
+                }
+
+                aArgs->insert( aArgs->end(), { flag, v.get<std::string>() } );
+            }
+        }
+        else if( value.is_object() && key == "define-var" )
+        {
+            for( const auto& [name, v] : value.items() )
+            {
+                if( !v.is_string() )
+                {
+                    *aError = "define-var's values are strings";
+                    return false;
+                }
+
+                aArgs->insert( aArgs->end(), { flag, name + "=" + v.get<std::string>() } );
+            }
+        }
+        else
+        {
+            *aError = "option '" + key + "' has the wrong type";
+            return false;
+        }
+    }
+
+    aArgs->push_back( aInput );
+    return true;
+}
+
+} // namespace
+
+
+int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter )
+{
+    if( !g_call )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    EXPORT_CALL& call = *g_call;
+    call.ran = true;
+
+    // The job's outputs go into the call's folder, as a jobset's do into its output folder
+    aJob->SetTempOutputDirectory( call.dir );
+    aJob->ClearExistingOutputs();
+
+    int handle = call.handle;
+    PCB_EXPORT_JOBS jobs(
+            &call.reporter, aProgressReporter,
+            [&call]( const wxString& )
+            {
+                return call.board;
+            },
+            [handle]( BOARD* )
+            {
+                return KICADWEB::GetToolManager( handle );
+            } );
+
+    // PCBNEW_JOBS_HANDLER's registrations for these jobs
+    static const std::map<std::string, int ( PCB_EXPORT_JOBS::* )( JOB* )> run = {
+        { "bom", &PCB_EXPORT_JOBS::JobExportBom },
+        { "svg", &PCB_EXPORT_JOBS::JobExportSvg },
+        { "gencad", &PCB_EXPORT_JOBS::JobExportGencad },
+        { "dxf", &PCB_EXPORT_JOBS::JobExportDxf },
+        { "pdf", &PCB_EXPORT_JOBS::JobExportPdf },
+        { "png", &PCB_EXPORT_JOBS::JobExportPng },
+        { "ps", &PCB_EXPORT_JOBS::JobExportPs },
+        { "stats", &PCB_EXPORT_JOBS::JobExportStats },
+        { "stackup", &PCB_EXPORT_JOBS::JobExportStackup },
+        { "hyperlynx", &PCB_EXPORT_JOBS::JobExportHyperlynx },
+        { "gerber", &PCB_EXPORT_JOBS::JobExportGerber },
+        { "gerbers", &PCB_EXPORT_JOBS::JobExportGerbers },
+        { "drill", &PCB_EXPORT_JOBS::JobExportDrill },
+        { "pos", &PCB_EXPORT_JOBS::JobExportPos },
+        { "ipc2581", &PCB_EXPORT_JOBS::JobExportIpc2581 },
+        { "ipcd356", &PCB_EXPORT_JOBS::JobExportIpcD356 },
+        { "odb", &PCB_EXPORT_JOBS::JobExportOdb },
+    };
+
+    auto it = run.find( aJob->GetType() );
+
+    if( it == run.end() )
+    {
+        call.reporter.Report( wxString::Format( wxS( "The '%s' job does not run here\n" ), aJob->GetType() ),
+                              RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    int code = ( jobs.*it->second )( aJob );
+
+    for( const JOB_OUTPUT& output : aJob->GetOutputs() )
+        call.outputs.push_back( output.m_outputPath );
+
+    return code;
+}
+
+
+std::string KICADWEB::PcbExportJob( int aBoard, const std::string& aCommand, const std::string& aOptionsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorReply( "bad board handle" ).dump();
+
+    std::unique_ptr<CLI::COMMAND> command = makeCommand( aCommand );
+
+    if( !command )
+        return errorReply( "unknown export '" + aCommand + "'" ).dump();
+
+    std::vector<std::string> args;
+    std::string              err;
+
+    if( !arguments( aCommand, aOptionsJson, std::string( board->GetFileName().utf8_str() ), &args, &err ) )
+        return errorReply( err ).dump();
+
+    try
+    {
+        // (kicad-cli parses its arguments in the C locale)
+        LOCALE_IO dummy;
+        command->GetArgParser().parse_args( args );
+    }
+    catch( const std::exception& e )
+    {
+        return errorReply( e.what() ).dump();
+    }
+
+    EXPORT_CALL call;
+    call.handle = aBoard;
+    call.board = board;
+    call.dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/kicadweb-pcb-export-%d" ), ++g_serial );
+    wxFileName::Mkdir( call.dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+    int            code;
+    STDERR_CAPTURE stderrText( call.dir + wxS( ".stderr" ) );
+    g_call = &call;
+
+    try
+    {
+        code = command->Perform( *HeadlessKiway() );
+    }
+    catch( const std::exception& e )
+    {
+        g_call = nullptr;
+        stderrText.Finish();
+        wxFileName::Rmdir( call.dir, wxPATH_RMDIR_RECURSIVE );
+        return errorReply( e.what() ).dump();
+    }
+
+    g_call = nullptr;
+    std::string printed = stderrText.Finish();
+
+    // Every file the job wrote, by its path in the folder (ODB++ uncompressed is a folder tree), and any it
+    // listed as an output outside the folder (an absolute path in the options), by name
+    json          files = json::array();
+    wxArrayString found;
+    wxDir::GetAllFiles( call.dir, &found, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
+    found.Sort();
+
+    for( const wxString& path : found )
+    {
+        wxFileName fn( path );
+        fn.MakeRelativeTo( call.dir );
+        files.push_back( { { "name", std::string( fn.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
+                           { "data", base64( readFile( path ) ) } } );
+    }
+
+    for( const wxString& path : call.outputs )
+    {
+        wxFileName fn( path );
+
+        if( !fn.IsAbsolute() || fn.GetFullPath().StartsWith( call.dir + wxS( "/" ) ) || !fn.FileExists() )
+            continue;
+
+        files.push_back( { { "name", std::string( fn.GetFullName().utf8_str() ) },
+                           { "data", base64( readFile( path ) ) } } );
+        wxRemoveFile( path );
+    }
+
+    wxFileName::Rmdir( call.dir, wxPATH_RMDIR_RECURSIVE );
+
+    json reply = { { "ok", code == CLI::EXIT_CODES::OK }, { "exitCode", code }, { "report", call.reporter.Json() },
+                   { "files", files } };
+
+    // kicad-cli's refusals before the job come only as what it prints
+    while( !printed.empty() && ( printed.back() == '\n' || printed.back() == '\r' ) )
+        printed.pop_back();
+
+    if( !call.ran && code != CLI::EXIT_CODES::OK )
+        reply["error"] = printed.empty() ? "kicad-cli refused the options (exit code " + std::to_string( code ) + ")"
+                                         : printed;
+    else if( !printed.empty() )
+        reply["stderr"] = printed;
+
+    return reply.dump();
+}
