@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 18:20:45 -0800
+Subject: [PATCH] pcbnew: build Specctra export and import into the web core
+
+The headless source set (KICAD_WEB_CORE) left out
+specctra_import_export/ with the other UI-bound directories. With the
+frame's wrappers in files.cpp, the converter has no UI: build it in, so
+the core can export a board to a Specctra DSN file and import a
+session from an external autorouter.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index e6283ce750d127cf936549d3a4c20c51da258344..4d2bb96c37a7ea9c71438850dfe43e607eac21d6 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -787,6 +787,12 @@ if( KICAD_WEB_CORE )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
+     # Update PCB from Schematic spreads the new footprints with the autorouter's spreader (no UI)
+     list( APPEND PCBNEW_SRCS autorouter/spread_footprints.cpp )
++    # Specctra DSN export and session import (no UI: the frame's wrappers are in files.cpp), for
++    # routing a board with an external autorouter
++    list( APPEND PCBNEW_SRCS
++          specctra_import_export/specctra.cpp
++          specctra_import_export/specctra_export.cpp
++          specctra_import_export/specctra_import.cpp )
+     # Assign Footprints (CvPcb's model) filters the footprint list as CvPcb's list box does
+     list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_filter.cpp )
+ 

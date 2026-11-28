@@ -15,6 +15,12 @@
  *   core-harness exchange <in.kicad_pcb> <libroot> <request.json> <out.kicad_pcb> <result.json>
  *       pcbnew's Change/Update Footprints (footprints.h EditExchangeFootprints, libraries at
  *       <libroot>/<nickname>.pretty), saved as every collaborating copy saves (tracks in reload order)
+ *   core-harness dsn <in.kicad_pcb> <out.dsn> [<options.json>] [<result.json>]
+ *       the board as a Specctra DSN design (autoroute.h AutorouteExportDsn; with no options, what
+ *       kicad-cli pcb export specctra writes, named <out.dsn> as given)
+ *   core-harness ses <in.kicad_pcb> <in.ses> <out.kicad_pcb> [<options.json>] [<result.json>]
+ *       a router's session applied as one commit (AutorouteImportSes), the board saved as
+ *       `pcb drc --save-board` saves it
  *
  * Schematics (schematic.h; IN is the root .kicad_sch of a hierarchy, symbols from its lib_symbols):
  *   core-harness sch load <in.kicad_sch>                  sheets, symbols, nets, load time
@@ -33,6 +39,7 @@
  * The last stdout line is a JSON result with timings ("RESULT {...}").
  */
 
+#include "autoroute.h"
 #include "cvpcb.h"
 #include "footprints.h"
 #include "harness.h"
@@ -64,12 +71,43 @@ static int usage()
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
                      "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
                      "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
+                     "dsn IN OUT.dsn [OPTIONS.json [RESULT.json]] | "
+                     "ses IN IN.ses OUT [OPTIONS.json [RESULT.json]] | "
                      "sch load IN.kicad_sch | sch save IN OUT | sch erc IN REPORT.json | "
                      "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
                      "sch edit SCRIPT OUT A S B | "
                      "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb | "
                      "fplib info LIBROOT OUT.json VERSION\n" );
     return 2;
+}
+
+
+static std::string readText( const char* aPath )
+{
+    std::ifstream      in( aPath, std::ios::binary );
+    std::ostringstream ss;
+
+    if( !in )
+    {
+        fprintf( stderr, "cannot read %s\n", aPath );
+        exit( 1 );
+    }
+
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+
+static void writeText( const char* aPath, const std::string& aText )
+{
+    std::ofstream out( aPath, std::ios::binary );
+    out << aText;
+
+    if( !out )
+    {
+        fprintf( stderr, "cannot write %s\n", aPath );
+        exit( 1 );
+    }
 }
 
 
@@ -449,6 +487,61 @@ int main( int argc, char** argv )
         {
             return usage();
         }
+    }
+    else if( ( cmd == "dsn" && argc >= 4 && argc <= 6 ) || ( cmd == "ses" && argc >= 5 && argc <= 7 ) )
+    {
+        const bool  isDsn = cmd == "dsn";
+        const int   optArg = isDsn ? 4 : 5;
+        std::string options = argc > optArg ? readText( argv[optArg] ) : std::string( "{}" );
+        int         h = load( argv[2] );
+
+        if( !h )
+            return 1;
+
+        nlohmann::json r;
+
+        if( isDsn )
+        {
+            nlohmann::json opts = nlohmann::json::parse( options );
+
+            if( !opts.contains( "name" ) )
+                opts["name"] = argv[3];
+
+            r = nlohmann::json::parse( KICADWEB::AutorouteExportDsn( h, opts.dump() ) );
+
+            if( r.value( "ok", false ) )
+            {
+                writeText( argv[3], r["dsn"].get<std::string>() );
+                r.erase( "dsn" );
+            }
+        }
+        else
+        {
+            r = nlohmann::json::parse( KICADWEB::AutorouteImportSes( h, readText( argv[3] ), options ) );
+
+            if( r.value( "ok", false ) && !KICADWEB::SaveBoard( h, wxString::FromUTF8( argv[4] ), &err ) )
+            {
+                fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+
+            if( r.contains( "ops" ) )
+            {
+                r["opCount"] = r["ops"].size();
+                r.erase( "ops" );
+            }
+        }
+
+        if( argc > optArg + 1 )
+            writeText( argv[optArg + 1], r.dump( 1 ) );
+
+        rc = r.value( "ok", false ) ? 0 : 1;
+
+        if( !rc )
+            fprintf( stderr, "%s failed: %s\n", cmd.c_str(), r.value( "error", std::string() ).c_str() );
+
+        r.erase( "routable" );
+        result = r.dump();
     }
     else if( cmd == "stats" && argc == 3 )
     {

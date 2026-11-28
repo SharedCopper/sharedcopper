@@ -1,0 +1,11 @@
+# The autorouter SharedCopper runs (server/src/router/freerouting.ts; plans/autoroute.md): the stock
+# Freerouting release jar, unmodified, as a separate process. GPL-3.0-or-later
+# (https://github.com/freerouting/freerouting). scripts/autoroute/fetch-freerouting.sh and the
+# Dockerfile read this file. Shell syntax: KEY=value.
+FREEROUTING_VERSION=2.6.0
+FREEROUTING_URL=https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0.jar
+# The release (2026-11-25) lists checksums for its CLI bundles only; this is the jar as downloaded
+# from the release on 2026-11-27. Built by Temurin 25.0.5 (its manifest): runs on the Java 25 LTS.
+FREEROUTING_SHA256=a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729
+# The JRE it runs on, in tests and in the image: Eclipse Temurin 25 (LTS), pinned by digest
+TEMURIN_IMAGE=eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa

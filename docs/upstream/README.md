@@ -68,10 +68,16 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   0068 (the Symbol Fields Table's reference helpers next to its model), 0070 (Change / Update Symbols'
   logic out of the dialog: `CHANGE_SYMBOLS`), 0071 (Swap, Swap Pins, Swap Pin Labels, Swap Unit Labels and
   the attribute toggles without a frame, on the caller's commit).
+- **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
+  wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
+  `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in
+  memory: `FormatPCB()`, `LoadSESSION( LINE_READER& )`, no temporary files or file-path design
+  names; and `SetImportPlacement( false )`, routes only: a router's rounded placement no longer
+  nudges every footprint).
 
 ## 4. Applies only to SharedCopper
 
-- **Our build target:** 0003, 0014, 0015, 0017, 0018, 0036 (`KICAD_WEB_CORE` source sets and
+- **Our build target:** 0003, 0014, 0015, 0017, 0018, 0036, 0075 (`KICAD_WEB_CORE` source sets and
   archives), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
   EMF/WMF and database libraries from our core).
 - **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
