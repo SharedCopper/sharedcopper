@@ -2,11 +2,12 @@
 //
 // Job worker thread (jobs.ts): its own copy of the core; runs one job at a time on a snapshot of a
 // document (the board as KiCad saved it at the job's seq) and replies with the result tagged with
-// that seq.
+// that seq. A job that aborts the core is answered as fatal, and the runner moves on to a new worker.
 
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
+import { jobFailure } from "./jobs.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 
 interface DrcReport {
@@ -158,6 +159,6 @@ parentPort!.on("message", async (msg: JobMessage) => {
     }
     throw new Error(`unknown job kind ${msg.kind}`);
   } catch (e) {
-    parentPort!.postMessage({ id: msg.id, ok: false, error: String((e as Error)?.stack ?? e) });
+    parentPort!.postMessage(jobFailure(msg.id, e));
   }
 });

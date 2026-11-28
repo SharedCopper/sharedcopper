@@ -92,23 +92,48 @@ export interface ExportResult {
   data: Uint8Array | null;
 }
 
-type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
+/** A job's answer; "fatal": the worker's core can't run another job (a wasm abort or trap: job-worker.ts). */
+type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string; fatal?: boolean };
+
+/** The global the core runs on (the server's lib has no WebAssembly types). */
+declare const WebAssembly: { RuntimeError: new (message?: string) => Error };
+
+/** A worker's answer to job @a id that threw @a e. An Emscripten abort (KiCad's "not available" stubs, a failed
+ *  assert) and a wasm trap throw a RuntimeError and leave the core unusable, so they are fatal: the runner replaces
+ *  the worker. KiCad's own exceptions are not. */
+export function jobFailure(id: number, e: unknown): Reply {
+  return { id, ok: false, error: String((e as Error)?.stack ?? e), fatal: e instanceof WebAssembly.RuntimeError };
+}
+
+interface Pending {
+  message: object;
+  worker: Worker;
+  done: (r: Reply) => void;
+}
 
 export class JobRunner {
   private worker: Worker | null = null;
   private nextId = 1;
-  private readonly pending = new Map<number, (r: Reply) => void>();
+  private readonly pending = new Map<number, Pending>();
   private readonly coreOptions: CoreOptions;
+  private readonly workerUrl: URL;
   /** The autorouter (router/), if this server has one; runs share `routeSlots` at a time. */
   readonly router: Router | null;
   private readonly routeSlots: number;
   private routesRunning = 0;
   private readonly routeQueue: (() => void)[] = [];
 
-  constructor(coreOptions: CoreOptions, router: Router | null = null, routeSlots = 1) {
+  /** @a workerUrl: the job worker's script (tests give a stand-in). */
+  constructor(
+    coreOptions: CoreOptions,
+    router: Router | null = null,
+    routeSlots = 1,
+    workerUrl = new URL("./job-worker.ts", import.meta.url),
+  ) {
     this.coreOptions = coreOptions;
     this.router = router;
     this.routeSlots = routeSlots;
+    this.workerUrl = workerUrl;
   }
 
   /** Run @a f once one of the server's autoroute slots is free (a run takes all the cores it is
@@ -139,18 +164,40 @@ export class JobRunner {
 
   private ensure(): Worker {
     if (this.worker) return this.worker;
-    const w = new Worker(new URL("./job-worker.ts", import.meta.url), { workerData: this.coreOptions });
+    const w = new Worker(this.workerUrl, { workerData: this.coreOptions });
     w.on("message", (r: Reply) => {
-      this.pending.get(r.id)?.(r);
+      const p = this.pending.get(r.id);
+      // A replaced worker may still answer the jobs it had queued (on its broken core): their new worker answers
+      if (!p || p.worker !== w) return;
       this.pending.delete(r.id);
+      if (!r.ok && r.fatal) this.replace(w);
+      p.done(r);
     });
-    w.on("error", (e) => {
-      for (const p of this.pending.values()) p({ id: 0, ok: false, error: String(e) });
-      this.pending.clear();
-      this.worker = null;
-    });
+    // The thread itself died (an uncaught error, out of memory): which job did it is unknown, so all of its jobs fail
+    const died = (error: string) => {
+      if (this.worker === w) this.worker = null;
+      for (const [id, p] of this.pending)
+        if (p.worker === w) {
+          this.pending.delete(id);
+          p.done({ id, ok: false, error });
+        }
+    };
+    w.on("error", (e) => died(String((e as Error)?.stack ?? e)));
+    w.on("exit", (code) => died(`job worker exited (${code})`));
     this.worker = w;
     return w;
+  }
+
+  /** @a w's core answered a job with an abort: end it, and send the jobs waiting on it to a new worker and core. */
+  private replace(w: Worker) {
+    if (this.worker === w) this.worker = null;
+    console.error("job worker: the core aborted; starting a new one");
+    for (const p of this.pending.values())
+      if (p.worker === w) {
+        p.worker = this.ensure();
+        p.worker.postMessage(p.message);
+      }
+    void w.terminate();
   }
 
   /** Start the worker (and its core) ahead of the first job. */
@@ -196,8 +243,10 @@ export class JobRunner {
   private run<T>(kind: string, job: object): Promise<T> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, (r) => (r.ok ? resolve(r.result as T) : reject(new Error(r.error))));
-      this.ensure().postMessage({ id, kind, ...job });
+      const message = { id, kind, ...job };
+      const worker = this.ensure();
+      this.pending.set(id, { message, worker, done: (r) => (r.ok ? resolve(r.result as T) : reject(new Error(r.error))) });
+      worker.postMessage(message);
     });
   }
 

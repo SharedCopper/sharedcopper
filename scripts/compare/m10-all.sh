@@ -25,6 +25,8 @@ step() { # name command...
 }
 
 S=$ROOT/scripts
+# the server's job runner (no core)
+step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
 # M11
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
 step pcb-exports bash "$S/pcb-exports-test.sh" cairo webgpu
