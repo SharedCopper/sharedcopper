@@ -1087,7 +1087,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28)
 
 Where to resume (M11 not started; Claude, 2026-11-28, after M10 f, from the source at the pinned commit):
 - **Start with g (fab outputs)**: it is f's pattern again. `PCBNEW_JOBS_HANDLER` (`pcbnew/pcbnew_jobs_handler.cpp`)
