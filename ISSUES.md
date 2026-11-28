@@ -204,7 +204,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `POST /api/projects/<id>/files` with a `.kicad_sch` holding `(kicad_sch (version 20250114) (this is not`.
 - **Why it matters:** the user gets no line number or reason for a file KiCad desktop would explain.
 
-## A job worker's core stays dead after a wasm abort
+## A job worker's core stays dead after a wasm abort (in progress — worktree-agent-aca59240318f872fb)
 
 - **What:** M11 g's first browser run: an ODB++ export aborted the job worker's wasm core (`S3D_CACHE::GetModel is
   editor-only and not available`, fixed by KiCad patch 0082); `server/src/job-worker.ts` answers the job with the error
