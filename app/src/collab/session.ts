@@ -112,6 +112,11 @@ const parentOf = (op: { parent?: string; files?: Record<string, string> }) => ({
 /** The project file's pseudo item (core-harness/src/project_file.h): the board's design rules and net classes. */
 export const PROJECT_FILE_KIID = "project-file";
 
+/** Ops that change the board's project settings: the whole file, or a piece Schematic Setup shares with the
+ *  board (core-harness/src/project_pieces.h: its net classes, its text variables). */
+const touchesProject = (ops: { kiid: string }[]) =>
+  ops.some((o) => o.kiid === PROJECT_FILE_KIID || o.kiid === "net-settings" || o.kiid === "text-variables");
+
 /** The core requests of a document kind. */
 const API = {
   board: { apply: "kicadweb.collab.v1.Apply", stateOf: "kicadweb.collab.v1.StateOf" },
@@ -407,7 +412,8 @@ export class CollabSession {
 
   /**
    * The project file changed in this page's core: a peer's op, this client's undo or redo, a restore
-   * or a rebase set it (design rules, net classes, the track width and via presets).
+   * or a rebase set it (design rules, net classes, the track width and via presets), or this page's own
+   * Schematic Setup change of the pieces the board shares.
    */
   onProjectFile(l: Listener) {
     this.projectFileListeners.add(l);
@@ -443,7 +449,7 @@ export class CollabSession {
   /** Apply @a ops in the core; tells the project file's listeners when they set it. */
   private async applyCore(ops: ApplyOp[], capture: boolean) {
     const r = await this.core.request(this.api.apply, { ops, capture });
-    if (r.ok && ops.some((o) => o.kiid === PROJECT_FILE_KIID)) for (const l of this.projectFileListeners) l();
+    if (r.ok && touchesProject(ops)) for (const l of this.projectFileListeners) l();
     return r;
   }
 
@@ -506,6 +512,8 @@ export class CollabSession {
       const r = await fn();
       if (r.ok) this.commitLocal(r.ops, "edit", r.source);
       else this.note(`edit refused: ${r.error}`);
+      // (this page's own change of the project settings: Schematic Setup's net classes on the board)
+      if (r.ok && touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       return r;
     });
   }

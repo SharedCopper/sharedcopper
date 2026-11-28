@@ -1248,7 +1248,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     if( !pieceStates.empty() )
     {
-        board->SynchronizeNetsAndNetClasses( false );
+        projectFileLoaded( board );
         KICADWEB::ViewerProjectSettingsChanged( aBoard );
     }
 
@@ -1411,7 +1411,7 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
         return fail( problem, invalid );
 
     ProjectPieceSet( project, kiid, want );
-    board->SynchronizeNetsAndNetClasses( false );
+    projectFileLoaded( board );
     ViewerProjectSettingsChanged( aBoard );
 
     json after = ProjectPieceJson( project, kiid );
