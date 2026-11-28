@@ -744,7 +744,18 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             std::string stem = fs::path( live->GetFileName().ToStdString() ).stem().string();
             fs::path    dir = fs::temp_directory_path()
                            / ( "kicadweb-sync-drc-" + std::to_string( steps.size() ) + "-" + std::to_string( me ) );
-            std::string projectFile = BoardProjectFileText( aBoards[me] );
+            // (the harness' board and schematic share one PROJECT: the board writes its settings into it on every
+            // copy, as each copy's schematic fingerprint holds them)
+            std::string projectFile;
+
+            for( int i = 0; i < 3; i++ )
+            {
+                std::string text = BoardProjectFileText( aBoards[i] );
+
+                if( i == me )
+                    projectFile = text;
+            }
+
             wxString    err;
             fs::remove_all( dir );
             fs::create_directories( dir );
