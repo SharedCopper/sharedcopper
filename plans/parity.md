@@ -1829,7 +1829,11 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       suites (bench 26/26, ops 39/39, Cairo and WebGPU 40/40), `collab-test.sh` on both renderers and
       `project-test.sh` (20/20 on both) passed. Not deployed (the user deploys)
 - [x] M11 increment g (fabrication outputs as server jobs; patches 0081–0084): merged into master after every suite
-      passed (43/46 at once, the rest on reruns): `1c826ac`, `a2ef49e`, `f3d71ea`, docs and results commit
+      passed (43/46 at once, the rest on reruns): `1c826ac`, `a2ef49e`, `f3d71ea`, docs and results `1281cb1`. CI
+      "Build image" run 46157265378 failed twice in the deps stage (`ZLIB sha256 mismatch`: zlib.net served GitHub's
+      runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
+      layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
+      the ops repo's Renovate bump
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
