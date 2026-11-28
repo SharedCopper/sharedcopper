@@ -86,6 +86,10 @@
  *   schNetChainCreate(sch, json) -> ops; the board's share of the project file (project_pieces.h, collab.h):
  *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
  *
+ * Find / Replace and the net navigator (sch_find.h): schFind(sch, json) -> matches, schReplace(sch, json),
+ *   schReplaceAll(sch, json) -> ops, schNetNavigatorNets(sch), schNetNavigatorNet(sch, net),
+ *   schSheetRename(sch, json), schSheetSetPage(sch, json) -> ops (the hierarchy navigator's)
+ *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
@@ -175,6 +179,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_symbols.h"
+#include "sch_find.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_selection.h"
@@ -721,6 +726,13 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
     emscripten::function( "schSetup", &KICADWEB::SchSetup );
     emscripten::function( "schSetupSet", &KICADWEB::SchSetupSet );
+    emscripten::function( "schFind", &KICADWEB::SchFind );
+    emscripten::function( "schReplace", &KICADWEB::SchReplace );
+    emscripten::function( "schReplaceAll", &KICADWEB::SchReplaceAll );
+    emscripten::function( "schNetNavigatorNets", &KICADWEB::SchNetNavigatorNets );
+    emscripten::function( "schNetNavigatorNet", &KICADWEB::SchNetNavigatorNet );
+    emscripten::function( "schSheetRename", &KICADWEB::SchSheetRename );
+    emscripten::function( "schSheetSetPage", &KICADWEB::SchSheetSetPage );
     emscripten::function( "schEmbeddedFileAdd", &KICADWEB::SchEmbeddedFileAdd );
     emscripten::function( "schEmbeddedFileData", &KICADWEB::SchEmbeddedFileData );
     emscripten::function( "schNetChainPotentials", &KICADWEB::SchNetChainPotentials );

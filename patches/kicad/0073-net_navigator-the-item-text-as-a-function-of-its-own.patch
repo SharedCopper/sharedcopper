@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 13:53:48 -0800
+Subject: [PATCH] net_navigator: the item text as a function of its own
+
+A headless caller (a web page's net navigator) lists a net's items with the
+same text as the frame's tree.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ eeschema/net_navigator.cpp |  6 +++---
+ eeschema/net_navigator.h   | 36 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 39 insertions(+), 3 deletions(-)
+ create mode 100644 eeschema/net_navigator.h
+
+diff --git a/eeschema/net_navigator.cpp b/eeschema/net_navigator.cpp
+index fda623ed0d2e6ab824fed029d1ff51e52b90192f..b158c9decb9edb1ab7998e78dea6c16e63a87b9b 100644
+--- a/eeschema/net_navigator.cpp
++++ b/eeschema/net_navigator.cpp
+@@ -46,11 +46,11 @@
+ #include <wx/clntdata.h>
+ #include <regex>
+ #include <eeschema_settings.h>
++#include <net_navigator.h>
+ 
+ 
+-static wxString GetNetNavigatorItemText( const SCH_ITEM* aItem,
+-                                         const SCH_SHEET_PATH& aSheetPath,
+-                                         UNITS_PROVIDER* aUnitsProvider )
++wxString GetNetNavigatorItemText( const SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheetPath,
++                                  UNITS_PROVIDER* aUnitsProvider )
+ {
+     wxString retv;
+ 
+diff --git a/eeschema/net_navigator.h b/eeschema/net_navigator.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ef3bd5256930666389aede0359e9c3ead41b5da
+--- /dev/null
++++ b/eeschema/net_navigator.h
+@@ -0,0 +1,36 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef NET_NAVIGATOR_H
++#define NET_NAVIGATOR_H
++
++#include <wx/string.h>
++
++class SCH_ITEM;
++class SCH_SHEET_PATH;
++class UNITS_PROVIDER;
++
++/**
++ * The net navigator's text for an item of a net (a symbol's pin, a label, a sheet pin, ...), as its
++ * tree shows it.
++ */
++wxString GetNetNavigatorItemText( const SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheetPath,
++                                  UNITS_PROVIDER* aUnitsProvider );
++
++#endif // NET_NAVIGATOR_H

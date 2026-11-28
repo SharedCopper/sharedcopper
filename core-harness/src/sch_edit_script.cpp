@@ -12,6 +12,7 @@
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
+#include "sch_find.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_symbols.h"
@@ -1243,6 +1244,108 @@ std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::strin
             }
 
             out["state"] = result.value( "state", json() );
+        }
+        else if( what == "find" || what == "netNav" )
+        {
+            // M10 e: Find's matches (or the net navigator's nets and a net's items) are the same on every copy
+            stage = what;
+            json req = { { "find", step.value( "find", "" ) }, { "options", step.value( "options", json::object() ) } };
+
+            if( step.contains( "sheetIndex" ) )
+            {
+                SCH_SHEET_LIST sheets = GetSchematic( me )->BuildSheetListSortedByPageNumbers();
+                size_t         i = step["sheetIndex"].get<size_t>();
+                req["sheet"] = i < sheets.size() ? std::string( sheets[i].Path().AsString().utf8_str() ) : "";
+            }
+
+            json r[3];
+            int  copies[3] = { aA, aS, aB };
+
+            for( int i = 0; i < 3; i++ )
+            {
+                if( what == "find" )
+                    r[i] = json::parse( SchFind( copies[i], req.dump() ) );
+                else if( step.contains( "net" ) )
+                    r[i] = json::parse( SchNetNavigatorNet( copies[i], step.value( "net", "" ) ) );
+                else
+                    r[i] = json::parse( SchNetNavigatorNets( copies[i] ) );
+            }
+
+            out["result"] = r[1];
+            out["same"] = r[0] == r[1] && r[1] == r[2];
+
+            if( !out["same"].get<bool>() )
+            {
+                out["a"] = r[0];
+                out["b"] = r[2];
+            }
+
+            out["count"] = what == "find" ? r[1].value( "matches", json::array() ).size()
+                           : step.contains( "net" ) ? r[1].value( "sheets", json::array() ).size()
+                                                    : r[1].value( "nets", json::array() ).size();
+            out["ok"] = r[1].value( "ok", false ) && out["same"].get<bool>()
+                        && ( !step.contains( "expect" ) || out["count"] == step["expect"] )
+                        && ( !step.contains( "atLeast" ) || out["count"].get<size_t>() >= step["atLeast"].get<size_t>() );
+            out["converged"] = true;
+            ok &= out["ok"].get<bool>();
+            steps.push_back( out );
+            return;
+        }
+        else if( what == "sheetRename" || what == "sheetPage" )
+        {
+            // M10 e: the hierarchy navigator's Rename / Edit Page Number on the n-th sheet in page order
+            stage = what;
+            SCH_SHEET_LIST sheets = GetSchematic( me )->BuildSheetListSortedByPageNumbers();
+            size_t         i = step.value( "sheetIndex", 1 );
+            json           req = { { "path", i < sheets.size() ? std::string( sheets[i].Path().AsString().utf8_str() ) : "" } };
+
+            if( what == "sheetRename" )
+            {
+                req["name"] = step.value( "name", "" );
+                result = json::parse( SchSheetRename( me, req.dump() ) );
+            }
+            else
+            {
+                req["page"] = step.value( "page", "" );
+                result = json::parse( SchSheetSetPage( me, req.dump() ) );
+            }
+
+            if( step.value( "expectFail", false ) )
+            {
+                out["ok"] = !result.value( "ok", false );
+                out["error"] = result.value( "error", "" );
+                out["converged"] = true;
+                ok &= out["ok"].get<bool>();
+                steps.push_back( out );
+                return;
+            }
+        }
+        else if( what == "replace" || what == "replaceAll" )
+        {
+            // M10 e: Replace on the n-th match of this copy's Find, or Replace All: one op group
+            stage = what;
+            json req = { { "find", step.value( "find", "" ) },
+                         { "replace", step.value( "replace", "" ) },
+                         { "options", step.value( "options", json::object() ) } };
+
+            if( what == "replace" )
+            {
+                json   found = json::parse( SchFind( me, req.dump() ) )["matches"];
+                size_t n = step.value( "index", 0 );
+                req["match"] = n < found.size() ? found[n] : json();
+                result = json::parse( SchReplace( me, req.dump() ) );
+            }
+            else
+            {
+                result = json::parse( SchReplaceAll( me, req.dump() ) );
+                out["count"] = result.value( "count", 0 );
+
+                if( step.contains( "expect" ) && out["count"] != step["expect"] )
+                    result = { { "ok", false }, { "error", "replaced " + out["count"].dump() + ", expected " + step["expect"].dump() } };
+            }
+
+            if( result.value( "ok", false ) && what == "replace" && !result.value( "replaced", false ) && !step.value( "expectNoChange", false ) )
+                result = { { "ok", false }, { "error", "nothing replaced" } };
         }
         else if( what == "embedFile" )
         {

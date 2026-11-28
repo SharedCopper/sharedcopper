@@ -1,0 +1,35 @@
+{
+  "steps": [
+    { "do": "sch", "script": { "steps": [
+      { "by": "a", "do": "find", "find": "GND", "options": { "hiddenFields": true }, "atLeast": 2 },
+      { "by": "a", "do": "find", "find": "gnd", "options": { "matchCase": true }, "expect": 0 },
+      { "by": "a", "do": "find", "find": "GND", "options": { "wholeWords": true, "hiddenFields": true }, "atLeast": 2 },
+      { "by": "b", "do": "find", "find": "^[RC][0-9]+$", "options": { "regex": true }, "atLeast": 2 },
+      { "by": "b", "do": "find", "find": "GND", "options": { "pins": true, "netNames": true, "hiddenFields": true }, "atLeast": 2 },
+      { "by": "a", "do": "find", "find": "GND", "options": { "currentSheetOnly": true, "hiddenFields": true }, "sheetIndex": 0, "atLeast": 1 },
+      { "by": "a", "do": "netNav", "atLeast": 5 },
+      { "by": "b", "do": "netNav", "net": "GND", "atLeast": 1 },
+      { "by": "a", "do": "replace", "find": "GND", "replace": "GNDD", "options": { "wholeWords": true, "matchCase": true, "hiddenFields": true }, "index": 0 },
+      { "by": "a", "do": "undo" },
+      { "by": "b", "do": "replaceAll", "find": "GND", "replace": "GND_A", "options": { "wholeWords": true, "matchCase": true, "hiddenFields": true } },
+      { "by": "b", "do": "find", "find": "GND_A", "options": { "wholeWords": true, "hiddenFields": true }, "atLeast": 2 },
+      { "by": "b", "do": "netNav", "net": "GND_A", "atLeast": 1 },
+      { "by": "b", "do": "undo" },
+      { "by": "a", "do": "find", "find": "GND_A", "options": { "wholeWords": true, "hiddenFields": true }, "expect": 0 },
+      { "by": "b", "do": "redo" },
+      { "by": "a", "do": "replaceAll", "find": "^R([0-9]+)$", "replace": "RX\\1", "options": { "regex": true }, "expect": 0 },
+      { "by": "a", "do": "replaceAll", "find": "^R([0-9]+)$", "replace": "RX\\1", "options": { "regex": true, "replaceReferences": true } },
+      { "by": "b", "do": "find", "find": "^RX[0-9]+$", "options": { "regex": true }, "atLeast": 1 },
+      { "by": "a", "do": "undo" },
+      { "by": "b", "do": "sheetRename", "sheetIndex": 1, "name": "Renamed sheet" },
+      { "by": "a", "do": "sheetPage", "sheetIndex": 1, "page": "7" },
+      { "by": "a", "do": "sheetPage", "sheetIndex": 1, "page": "7 b" , "expectFail": true },
+      { "by": "a", "do": "sheetRename", "sheetIndex": 0, "name": "Root" , "expectFail": true },
+      { "by": "b", "do": "undo" },
+      { "by": "b", "do": "redo" },
+      { "by": "a", "do": "find", "find": "Renamed sheet", "atLeast": 1 },
+      { "by": "b", "do": "erc" }
+    ] } },
+    { "by": "a", "do": "bomXml" }
+  ]
+}
