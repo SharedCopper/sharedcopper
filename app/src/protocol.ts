@@ -1150,6 +1150,14 @@ export type SchSetupPage =
   | "embedded-files";
 /** The pieces of the project file the board shares (core-harness/src/project_pieces.h). */
 export type SharedSetupPage = "net-settings" | "text-variables";
+/** Board Setup's pages (M11 e; dialog_board_setup.cpp): so far the pieces the schematic shares. */
+export type BoardSetupPage = SharedSetupPage;
+export interface BoardSetup {
+  ok: boolean;
+  error?: string;
+  pages: Record<BoardSetupPage, Record<string, unknown>>;
+  defaults: Partial<Record<BoardSetupPage, Record<string, unknown>>>;
+}
 export interface SchSetup {
   ok: boolean;
   error?: string;
@@ -1525,9 +1533,10 @@ export interface Requests {
   /** The potential net chains (Create Net Chain's list) and committing one under a name (a net-chains op). */
   "kicadweb.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
   "kicadweb.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];
-  /** The board's copy of the shared pieces, and the same change to it (one op group on the board). */
-  "kicadweb.schsetup.v1.BoardPieces": [Record<string, never>, { ok: boolean; error?: string; pieces?: Record<SharedSetupPage, Record<string, unknown>> }];
-  "kicadweb.schsetup.v1.BoardSet": [{ kiid: SharedSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string }];
+  /** Board Setup: every page of the board's (the pieces it shares with the schematic, KiCad's defaults), and a
+   *  page's changes (one op group on the board; `invalid`: the pointer refused). */
+  "kicadweb.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
+  "kicadweb.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
   "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];

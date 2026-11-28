@@ -28,6 +28,8 @@ S=$ROOT/scripts
 # the server's job runner (no core)
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
 # M11
+step board-setup-smoke bash "$S/board-setup/smoke.sh"
+step board-setup bash "$S/board-setup-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
 step pcb-exports bash "$S/pcb-exports-test.sh" cairo webgpu
 # M10

@@ -3115,7 +3115,19 @@ dialog::backdrop {
   gap: 6px;
 }
 
-/* Schematic Setup */
+/* pcbnew's Board Setup in the right dock: it scrolls on its own, below the dock's other sections */
+.board-setup {
+  flex: 1 1 0;
+  min-height: 14em;
+  overflow-y: auto;
+  padding: 10px 10px 8px;
+}
+
+body.project:not(.showing-board) #board-setup {
+  display: none;
+}
+
+/* Schematic Setup and Board Setup */
 .setup-body {
   display: grid;
   gap: 6px;

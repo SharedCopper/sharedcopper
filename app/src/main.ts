@@ -13,6 +13,7 @@ import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
+import type { BoardSetupPanel } from "./collab/board-setup";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
@@ -477,6 +478,8 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },
   });
+  // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
+  if (board) boardSetup?.setSchematic(project.session);
 }
 
 const params = new URLSearchParams(location.search);
@@ -511,6 +514,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   fabOutputs = api.fabOutputs;
+  boardSetup = api.boardSetup;
   let info = projectInfo;
   if (!info) {
     // /b/<id>: a board alone deletes on its own; a project's board only with its project
@@ -547,13 +551,14 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Fabrication Outputs… (a live board), Update Files… (a
-// project), Delete board… or Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Board Setup… and Fabrication Outputs… (a live board), Update
+// Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
+let boardSetup: BoardSetupPanel | null = null;
 
 const projectTarget = (info: ProjectInfo): DeleteTarget => ({ kind: "project", id: info.id, name: info.title || info.name, hasBoard: !!info.board });
 
@@ -575,13 +580,15 @@ function openDocMenu() {
     label: "More actions",
     returnFocus: docMenuBtn,
     items: [
+      ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
       ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
     ],
     onChoose: (id) => {
       done();
-      if (id === "fab-outputs") fabOutputs?.open();
+      if (id === "board-setup") void boardSetup?.show();
+      else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();
     },

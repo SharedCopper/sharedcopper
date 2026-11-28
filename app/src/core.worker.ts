@@ -48,6 +48,7 @@ import type {
   CvpcbFootprintList,
   CvpcbSymbols,
   BomPresets,
+  BoardSetup,
   FieldsTable,
   UpdatePcbOptions,
   UpdatePcbResult,
@@ -817,10 +818,14 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "kicadweb.schsetup.v1.NetChainCreate"(request) {
     return schEdit((c, s) => c.schNetChainCreate(s, JSON.stringify(request)));
   },
-  "kicadweb.schsetup.v1.BoardPieces"() {
-    return board ? JSON.parse(need().boardProjectPieces(board)) : { ok: false, error: "no board open" };
+  "kicadweb.boardsetup.v1.Get"() {
+    // (the core's board pieces: core-harness/src/collab.h BoardProjectPieces)
+    const none = {} as BoardSetup["pages"];
+    if (!board) return { ok: false, error: "no board open", pages: none, defaults: {} };
+    const r = JSON.parse(need().boardProjectPieces(board)) as { ok: boolean; error?: string; pieces?: BoardSetup["pages"]; defaults?: BoardSetup["defaults"] };
+    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {} };
   },
-  "kicadweb.schsetup.v1.BoardSet"(request) {
+  "kicadweb.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
   },
   "kicadweb.schdraw.v1.Tool"({ tool }) {

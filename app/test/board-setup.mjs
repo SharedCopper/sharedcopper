@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// M11 e1 end to end: pcbnew's Board Setup, its Net Classes and Text Variables pages (app/src/collab/board-setup.ts,
+// core-harness/src/project_pieces.h), with the document server (data dir) and headless Chromium pages (Alice, Bob)
+// on one project (KiCad's complex_hierarchy demo) and on a board alone (pic_programmer).
+//   B1  the ⋯ menu's Board Setup… opens the panel on Net Classes with pcbnew's columns (mm) and the Default's values
+//   B2  a class added from the page with a clearance, a track width and a PCB colour and an assignment: one op group
+//       on the board and one on the schematic; Bob's Board Setup and Schematic Setup panels, both pages' copies of
+//       each document have it; the net the pattern names takes the class on the board
+//   B3  the server's DRC (a job on the server's copy of the board and its project file) uses it: a clearance
+//       violation names the new class
+//   B4  KiCad's checks: the Default's clearance left empty, a name in use, a clearance over 500 mm (the core's
+//       refusal); nothing is sent
+//   B5  two people: Bob's applied change to the Default arrives under Alice's unapplied one (she is told), and
+//       both are kept
+//   B6  Text Variables: Bob's variable reaches the schematic's project file (the project download)
+//   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
+//   B8  phone width (390 px): the panel fits, a tap changes the page
+//
+//   node board-setup.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
+//                        --app <dist> --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
+import { spawn } from "node:child_process";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { createRequire } from "node:module";
+import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const demos = opt("demos");
+const renderer = opt("renderer", "cairo");
+const port = Number(opt("port", "8781"));
+const serverPath = opt("server");
+const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
+const PROJECT = "complex_hierarchy";
+const BOARD = "pic_programmer";
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+const dataDir = join(out, "data");
+
+async function walk(dir) {
+  const files = {};
+  async function go(d) {
+    for (const name of await readdir(d)) {
+      const p = join(d, name);
+      if ((await stat(p)).isDirectory()) await go(p);
+      else files[relative(dir, p).split("\\").join("/")] = await readFile(p);
+    }
+  }
+  await go(dir);
+  return files;
+}
+
+const server = spawn(
+  process.execPath,
+  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const t = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(t);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { renderer, steps: [] };
+const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
+result.browser = `chromium ${browser.version()}`;
+const step = (s) => {
+  const ok = s.ok === true; // a check that came out undefined or null fails
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 2000)}`);
+};
+const checked = (checks) => ({ ok: Object.values(checks).every((v) => v === true), failedChecks: Object.keys(checks).filter((k) => checks[k] !== true) });
+const logs = [];
+let projectId = "";
+
+/** A page on @a path, its board session connected (and the project's schematic, on a project page). */
+async function open(name, path, viewport = { width: 1400, height: 900 }, touch = false) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
+  page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
+  await page.goto(`${base}${path}${path.includes("?") ? "&" : "?"}name=${name}&renderer=${renderer}`);
+  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup, null, { timeout: 180000 });
+  if (path.startsWith("/p/")) await page.waitForFunction(() => window.kicadweb?.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  await page.waitForTimeout(300);
+  return { ctx, page, name };
+}
+
+const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
+const exact = (t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+const boardSeq = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+const schSeq = (p) => ev(p, () => window.kicadweb.project.session.serverSeq);
+const schServer = async () => (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json());
+
+/** Every page applied the server's latest groups of the board (and the schematic, on a project page). */
+async function settled(pages) {
+  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project?.session?.settled(20000))));
+  const t = Date.now();
+  while (Date.now() - t < 20000) {
+    const seqs = await Promise.all(pages.map(boardSeq));
+    if (seqs.every((s) => s === seqs[0])) return seqs[0];
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return -1;
+}
+
+/** Board Setup's state in the page's core and the panel's (base, drafts). */
+const boardPieces = (p) => ev(p, () => window.kicadweb.collab.client.request("kicadweb.boardsetup.v1.Get", {}).then((r) => r.pages));
+const schPieces = (p) => ev(p, () => window.kicadweb.collab.client.request("kicadweb.schsetup.v1.Get", {}).then((r) => r.pages));
+const panelOf = (p) => ev(p, () => {
+  const s = window.kicadweb.collab.boardSetup;
+  return { page: s.page, base: s.base, draft: s.draft, shown: s.shown };
+});
+
+/** Open Board Setup from the ⋯ menu and its page @a label (taps on a phone). */
+async function openSetup(p, label, tap = false) {
+  const opening = !(await ev(p, () => window.kicadweb.collab.boardSetup.shown));
+  if (opening) {
+    const menu = p.page.locator("#doc-menu-btn");
+    await (tap ? menu.tap() : menu.click());
+    const item = p.page.locator(".popup-menu [role=menuitem]", { hasText: "Board Setup…" });
+    await (tap ? item.tap() : item.click());
+    await p.page.waitForFunction(() => window.kicadweb.collab.boardSetup.shown && Object.keys(window.kicadweb.collab.boardSetup.base).length > 0, null, { timeout: 30000 });
+    await p.page.waitForTimeout(400);
+  }
+  const tab = p.page.locator("#board-setup .segmented [role=radio]", { hasText: label });
+  await (tap ? tab.first().tap() : tab.first().click());
+  await p.page.waitForFunction((l) => document.querySelector("#board-setup .segmented [role=radio][aria-checked=true]")?.textContent === l, label, { timeout: 10000 });
+}
+const apply = (p) => p.page.locator("#board-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
+const applyAndWait = async (p) => {
+  const seq0 = await boardSeq(p);
+  await apply(p);
+  await p.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, seq0, { timeout: 30000 });
+};
+const statusOf = (p) => ev(p, () => document.querySelector("#board-setup [role=status]")?.textContent ?? "");
+const li = (p, attr, value) => p.page.locator(`#board-setup li[${attr}="${value}"]`);
+const entry = (loc, label) => loc.locator(".entry", { has: loc.page().locator("label", { hasText: exact(label) }) }).locator("input");
+const fit = (p, id) => ev(p, (panel) => {
+  const d = document.documentElement;
+  const r = document.getElementById(panel).getBoundingClientRect();
+  return { client: d.clientWidth, scroll: d.scrollWidth, left: r.left, right: r.right };
+}, id);
+const fits = (f) => f.scroll <= f.client && f.left >= 0 && f.right <= f.client + 1;
+
+try {
+  // The project (board + schematic) as a zip
+  const files = await walk(join(demos, PROJECT));
+  const zip = zipSync(Object.fromEntries(Object.entries(files).map(([p, d]) => [`${PROJECT}/${p}`, d])));
+  const form = new FormData();
+  form.append("zip", new Blob([zip]), `${PROJECT}.zip`);
+  form.append("by", "Alice");
+  const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
+  const meta = await up.json();
+  if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
+  projectId = meta.id;
+
+  const alice = await open("Alice", `/p/${projectId}`);
+  const bob = await open("Bob", `/p/${projectId}`);
+  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("board"));
+  const nets = await ev(alice, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.map((n) => n.name)));
+  const gnd = nets.find((n) => /GND/.test(n));
+
+  // B1 the ⋯ menu's Board Setup… on Net Classes: pcbnew's columns, the Default's values (mm)
+  {
+    await openSetup(alice, "Net Classes");
+    const def = li(alice, "data-netclass", "Default");
+    const labels = await def.locator(".entry label").allTextContents();
+    const clearance = await entry(def, "Clearance (mm)").inputValue();
+    const now = (await boardPieces(alice))["net-settings"].classes.Default;
+    const colorRO = await entry(def, "PCB Color").isDisabled();
+    step({
+      name: "B1 the ⋯ menu's Board Setup… opens on Net Classes with pcbnew's columns in mm and the Default's values; its PCB colour is read only",
+      ...checked({
+        columns: ["Name", "Clearance (mm)", "Track Width (mm)", "Via Size (mm)", "Via Hole (mm)", "uVia Size (mm)", "uVia Hole (mm)", "DP Width (mm)", "DP Gap (mm)", "PCB Color"].every((l) => labels.includes(l)),
+        noSchColumns: !labels.some((l) => /Wire|Bus/.test(l)),
+        value: Number(clearance) === now.clearance,
+        colorRO,
+      }),
+      labels,
+      clearance,
+      gnd,
+    });
+  }
+
+  // B2 a class added with pcbnew's values and an assignment: one group on the board, one on the schematic; Bob's
+  // panels and every copy have it; the net takes the class on the board
+  {
+    const b0 = await boardSeq(alice);
+    const s0 = (await schServer()).seq;
+    await alice.page.locator("#board-setup button", { hasText: "Add Net Class" }).click();
+    await entry(li(alice, "data-netclass", "Untitled Net Class"), "Name").fill("HighCurrent");
+    const row = li(alice, "data-netclass", "HighCurrent");
+    await entry(row, "Clearance (mm)").fill("0.5");
+    await entry(row, "Track Width (mm)").fill("0.6");
+    await entry(row, "PCB Color").fill("#c81e1e");
+    await alice.page.locator("#board-setup button", { hasText: "Add Assignment" }).click();
+    await entry(li(alice, "data-pattern", "0"), "Pattern").fill(gnd);
+    await ev(alice, () => {
+      const s = window.kicadweb.collab.boardSetup;
+      s.set("/netclass_patterns", s.get("/netclass_patterns").map((p, i) => (i === 0 ? { ...p, netclass: "HighCurrent" } : p)));
+    });
+    await applyAndWait(alice);
+    await settled([alice, bob]);
+    const ops = await ev(alice, () => window.kicadweb.collab.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
+    const [ba, bb, sa, sb] = [await boardPieces(alice), await boardPieces(bob), await schPieces(alice), await schPieces(bob)];
+    await openSetup(bob, "Net Classes");
+    const panel = await panelOf(bob);
+    const bobSch = await ev(bob, async () => {
+      await window.kicadweb.project.setup.refresh();
+      return window.kicadweb.project.setup.base["net-settings"]?.classes?.HighCurrent ?? null;
+    });
+    const netClass = await ev(alice, (n) => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.find((x) => x.name === n)?.netclass), gnd);
+    const pro = JSON.parse((await schServer()).files[`${PROJECT}.kicad_pro`] ?? "{}");
+    const hc = ba["net-settings"].classes.HighCurrent;
+    step({
+      name: "B2 a class added with a clearance, a track width, a PCB colour and an assignment is one group on the board and one on the schematic; Bob's panels and every copy have it; the net takes the class",
+      ...checked({
+        oneBoardGroup: (await boardSeq(alice)) === b0 + 1,
+        oneSchGroup: (await schServer()).seq === s0 + 1,
+        oneOp: ops.length === 1 && ops[0].kiid === "net-settings",
+        values: hc?.clearance === 0.5 && hc?.track_width === 0.6 && hc?.pcb_color === "rgb(200, 30, 30)",
+        boards: JSON.stringify(ba) === JSON.stringify(bb),
+        schematics: JSON.stringify(sa["net-settings"]) === JSON.stringify(sb["net-settings"]) && sa["net-settings"].classes.HighCurrent?.clearance === 0.5,
+        bobPanel: panel.base["net-settings"].classes.HighCurrent?.track_width === 0.6,
+        bobSchematicSetup: bobSch?.clearance === 0.5,
+        projectFile: pro.net_settings?.classes?.some((c) => c.name === "HighCurrent" && c.clearance === 0.5) && pro.net_settings?.netclass_patterns?.some((p) => p.pattern === gnd && p.netclass === "HighCurrent"),
+        netTakesClass: typeof netClass === "string" && netClass.split(",").includes("HighCurrent"),
+      }),
+      ops,
+      netClass,
+    });
+  }
+
+  // B3 the server's DRC job runs with the server's project file: a clearance violation names the new class
+  {
+    const seq = await boardSeq(alice);
+    await alice.page.click("#drc");
+    await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+    const drc = await ev(alice, () => {
+      const d = window.kicadweb.collab.session.drc;
+      return { violations: d.violations, named: d.markers.filter((m) => /netclass 'HighCurrent'/.test(m.description)).map((m) => m.description).slice(0, 3) };
+    });
+    step({ name: "B3 the server's DRC uses the new class: a clearance violation names it", ...checked({ named: drc.named.length > 0 }), drc });
+  }
+
+  // B4 KiCad's checks, nothing sent: the Default's clearance empty, a name in use, a clearance over 500 mm
+  {
+    const b0 = await boardSeq(alice);
+    const def = li(alice, "data-netclass", "Default");
+    await entry(def, "Clearance (mm)").fill("");
+    await apply(alice);
+    await alice.page.waitForTimeout(300);
+    const required = await statusOf(alice);
+    await alice.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    await alice.page.locator("#board-setup button", { hasText: "Add Net Class" }).click();
+    await entry(li(alice, "data-netclass", "Untitled Net Class"), "Name").fill("highcurrent");
+    await apply(alice);
+    await alice.page.waitForTimeout(300);
+    const inUse = await statusOf(alice);
+    await alice.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    await entry(li(alice, "data-netclass", "HighCurrent"), "Clearance (mm)").fill("600");
+    await apply(alice);
+    await alice.page.waitForTimeout(800);
+    const tooLarge = await statusOf(alice);
+    await alice.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "B4 KiCad's checks: the Default's clearance left empty, a name in use, a clearance over 500 mm are refused with KiCad's messages; nothing is sent",
+      ...checked({
+        required: required === "Clearance is required for the Default net class.",
+        inUse: inUse === "Netclass name already in use.",
+        tooLarge: tooLarge === "Clearance was too large.",
+        nothingSent: (await boardSeq(alice)) === b0,
+      }),
+      required,
+      inUse,
+      tooLarge,
+    });
+  }
+
+  // B5 two people: Bob applies a change to the Default while Alice has one unapplied to HighCurrent: she is told, both kept
+  {
+    const b0 = await boardSeq(alice);
+    await entry(li(alice, "data-netclass", "HighCurrent"), "Via Size (mm)").fill("1.2");
+    await entry(li(bob, "data-netclass", "Default"), "Track Width (mm)").fill("0.35");
+    await applyAndWait(bob);
+    await alice.page.waitForFunction(() => window.kicadweb.collab.boardSetup.base["net-settings"].classes.Default.track_width === 0.35, null, { timeout: 30000 });
+    const told = await statusOf(alice);
+    const kept = await ev(alice, () => window.kicadweb.collab.boardSetup.draft["net-settings"].classes.HighCurrent.via_diameter);
+    await applyAndWait(alice);
+    await settled([alice, bob]);
+    const [ba, sb] = [await boardPieces(bob), await schPieces(bob)];
+    step({
+      name: "B5 two people: Bob's applied change arrives under Alice's unapplied one (she is told); both are kept, on the board and the schematic",
+      ...checked({
+        told: told === "Someone else updated these settings. Your unapplied changes were kept.",
+        kept: kept === 1.2,
+        twoGroups: (await boardSeq(alice)) === b0 + 2,
+        board: ba["net-settings"].classes.Default.track_width === 0.35 && ba["net-settings"].classes.HighCurrent.via_diameter === 1.2,
+        schematic: sb["net-settings"].classes.Default.track_width === 0.35 && sb["net-settings"].classes.HighCurrent.via_diameter === 1.2,
+      }),
+      told,
+    });
+  }
+
+  // B6 Text Variables: Bob's variable reaches the board and the schematic's project file (the project download)
+  {
+    await openSetup(bob, "Text Variables");
+    await bob.page.locator("#board-setup button", { hasText: "Add Variable" }).click();
+    const row = li(bob, "data-variable", "VARIABLE");
+    await entry(row, "Text Substitution").fill("C");
+    await entry(row, "Variable Name").fill("BOARD_REV");
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=native`);
+    const z = res.ok ? unzipSync(new Uint8Array(await res.arrayBuffer())) : {};
+    const proText = Object.entries(z).filter(([n]) => n.endsWith(".kicad_pro")).map(([, d]) => new TextDecoder().decode(d)).join("");
+    const pro = proText ? JSON.parse(proText) : {};
+    const ba = await boardPieces(alice);
+    const note = await ev(bob, () => document.querySelector("#board-setup .setup-body .dlg-note:last-child")?.textContent ?? "");
+    step({
+      name: "B6 Text Variables: Bob's variable is on the board and in the project download's project file",
+      ...checked({
+        board: ba["text-variables"].text_variables?.BOARD_REV === "C",
+        download: res.ok && pro.text_variables?.BOARD_REV === "C",
+        note: /The schematic uses the same variables\./.test(note),
+      }),
+      files: Object.keys(z),
+      note,
+    });
+  }
+  await alice.ctx.close();
+  await bob.ctx.close();
+
+  // B7 a board alone: its own project file, no schematic
+  {
+    const f = new FormData();
+    f.append("pcb", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pcb`))]), `${BOARD}.kicad_pcb`);
+    f.append("pro", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pro`))]), `${BOARD}.kicad_pro`);
+    f.append("title", "Board Setup");
+    f.append("by", "Alice");
+    const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
+    const board = await r.json();
+    if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
+    const solo = await open("Carol", `/b/${board.id}`);
+    await openSetup(solo, "Net Classes");
+    const note = await ev(solo, () => [...document.querySelectorAll("#board-setup .dlg-note")].map((n) => n.textContent).join(" "));
+    await entry(li(solo, "data-netclass", "Default"), "Clearance (mm)").fill("0.3");
+    await applyAndWait(solo);
+    await settled([solo]);
+    const other = await open("Dave", `/b/${board.id}`);
+    const dave = await boardPieces(other);
+    step({
+      name: "B7 a board alone: Board Setup changes its project file (a second page opened later has it); no word of a schematic",
+      ...checked({ value: dave["net-settings"].classes.Default.clearance === 0.3, noSchematic: !/schematic/i.test(note) }),
+      note,
+    });
+    await solo.ctx.close();
+
+    // B8 phone width
+    await other.ctx.close();
+    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    await openSetup(phone, "Net Classes", true);
+    const f1 = await fit(phone, "board-setup");
+    await openSetup(phone, "Text Variables", true);
+    const f2 = await fit(phone, "board-setup");
+    const pageNow = await ev(phone, () => window.kicadweb.collab.boardSetup.page);
+    step({ name: "B8 phone width (390 px): the Board Setup panel fits; a tap changes the page", ...checked({ netClasses: fits(f1), textVariables: fits(f2), tapped: pageNow === "text-variables" }), f1, f2 });
+    await phone.ctx.close();
+  }
+} catch (e) {
+  step({ name: "exception", ok: false, error: String(e?.stack || e) });
+}
+
+result.logs = logs.slice(0, 200);
+result.serverLog = serverLog.join("").split("\n").slice(-80);
+await writeFile(join(out, `results-${renderer}.json`), JSON.stringify(result, null, 2));
+await browser.close();
+server.kill("SIGTERM");
+const failed = result.steps.filter((s) => !s.ok);
+console.error(`${result.steps.length - failed.length}/${result.steps.length} steps passed (${renderer})`);
+process.exit(failed.length ? 1 : 0);

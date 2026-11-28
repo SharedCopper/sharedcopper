@@ -732,7 +732,7 @@ export async function openProject(opts: {
     plotPanel,
     netlistPanel,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
-    boardPieces: () => client.request("kicadweb.schsetup.v1.BoardPieces", {}),
+    boardPieces: () => client.request("kicadweb.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,
     setMode,
     mode: () => mode,

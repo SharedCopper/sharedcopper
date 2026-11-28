@@ -10,6 +10,7 @@ import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
+import { BoardSetupPanel } from "./board-setup";
 import { FabOutputsDialog } from "./fab-outputs";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
@@ -895,6 +896,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
   const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
+  // pcbnew's Board Setup: a panel in the right dock (the ⋯ menu opens it), one op group per page's Apply
+  const setupHost = document.createElement("section");
+  setupHost.id = "board-setup";
+  setupHost.className = "dock-section sch-props sch-panel board-setup";
+  $("history-panel").after(setupHost);
+  const boardSetup = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status }, setupHost, document.body);
 
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
   // inspector and the editing keys are off until the page is back on the live board
@@ -1104,6 +1111,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     inspector,
     exchangeDialog,
     fabOutputs,
+    boardSetup,
     autoroute: autorouteControl,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),
