@@ -39,6 +39,12 @@ jobs:
           stage() { sed -n '/^FROM emscripten/,/rm -rf \/var\/lib\/apt\/lists/p' "$1" | sed 's/ AS toolchain$//'; }
           diff <(stage docker/emsdk.Dockerfile) <(stage Dockerfile)
 
+      - name: The Dockerfile's autorouter versions match freerouting.lock
+        run: |
+          . ./freerouting.lock
+          grep -qx "ARG FREEROUTING_VERSION=$FREEROUTING_VERSION" Dockerfile
+          grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" Dockerfile
+
       - name: Free disk space (the KiCad build tree and its layers need ~15 GB)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
@@ -91,6 +97,9 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
+          # The autorouter: Freerouting on the image's JRE
+          curl -fsS http://127.0.0.1:8080/healthz | grep -q '"autoroute":"Freerouting '
+          docker exec sc /opt/java/openjdk/bin/java -version
           curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/
           # The source offer every page links to: this exact commit
           test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8080/source)" = "${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}"

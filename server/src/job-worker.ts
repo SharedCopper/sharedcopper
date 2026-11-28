@@ -7,6 +7,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
+import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 
 interface DrcReport {
   summary: { violations: number; unconnected: number; timings_ms?: Record<string, number>; error?: string };
@@ -118,6 +119,8 @@ type JobMessage = {
   root: string;
   exportKind: string;
   options: Record<string, unknown>;
+  ses: string;
+  routeOptions: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean; routable: string[]; save?: boolean };
 };
 
 parentPort!.on("message", async (msg: JobMessage) => {
@@ -127,6 +130,11 @@ parentPort!.on("message", async (msg: JobMessage) => {
     if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
     if (msg.kind === "fill") return parentPort!.postMessage({ id: msg.id, ok: true, result: fill(c, msg) });
     if (msg.kind === "erc") return parentPort!.postMessage({ id: msg.id, ok: true, result: erc(c, msg) });
+    if (msg.kind === "autorouteExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: exportDsnOn(c, msg, msg.routeOptions) });
+    if (msg.kind === "autorouteImport") {
+      const result = importSesOn(c, msg, msg.ses, msg.routeOptions);
+      return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.pcb ? [result.pcb.buffer as ArrayBuffer] : []);
+    }
     if (msg.kind === "schExport")
       return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
     if (msg.kind === "export") {

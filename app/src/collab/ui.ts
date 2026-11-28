@@ -9,6 +9,7 @@ import type { CoreClient } from "../client";
 import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterConfig, RouterState, ZoneSettings } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
+import { AutorouteControl } from "./autoroute";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -705,6 +706,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const positionRelative = new PositionRelativeDialog(dialogDeps);
   const createArray = new CreateArrayDialog(dialogDeps);
   placement.dialogs = { moveExact, positionRelative, createArray };
+  const autorouteControl = new AutorouteControl({
+    client: page.client,
+    session,
+    selection: () => tool.selection,
+    status: page.status,
+    nameOf: (id) => session.peers.get(id)?.name ?? "someone",
+  });
   const arrangeBtn = $<HTMLButtonElement>("arrange-btn");
   const arrangeMenu = new PopupMenu(document.body);
   const openArrangeMenu = () => {
@@ -794,6 +802,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   session.reloadWhenNeeded(page.status, page.deleted);
   const render = () => {
     if (session.serverSeq !== seenSeq) void updateUnrouted();
+    autorouteControl.render();
     const pending = session.pendingCount;
     $("collab-status").textContent =
       `${session.connected ? "Connected" : session.deleted ? "Deleted" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
@@ -1091,6 +1100,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     coords: page.coords,
     inspector,
     exchangeDialog,
+    autoroute: autorouteControl,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),
     decouplingDialog,

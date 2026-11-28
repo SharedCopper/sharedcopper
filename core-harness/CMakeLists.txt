@@ -110,6 +110,7 @@ target_link_libraries( core_harness_sch PUBLIC
 add_dependencies( core_harness_sch eeschema_kiface_objects )
 
 add_library( core_harness_common STATIC
+    src/autoroute.cpp
     src/basics.cpp
     src/collab.cpp
     src/cvpcb.cpp
@@ -138,6 +139,8 @@ target_include_directories( core_harness_common PRIVATE
     ${CMAKE_SOURCE_DIR}/3d-viewer
     ${CMAKE_SOURCE_DIR}/cvpcb
     ${CMAKE_BINARY_DIR}
+    # the Specctra lexer pcbnew generates (specctra_import_export/specctra_lexer.h)
+    ${CMAKE_BINARY_DIR}/pcbnew
     )
 
 target_link_libraries( core_harness_common PUBLIC core_harness_sch ${KICADWEB_HARNESS_LIBS} )

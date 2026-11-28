@@ -459,7 +459,7 @@ nextMatch()'s (each item; a symbol's fields and pins, a sheet's fields and pins,
 sheets in page order, each tested with KiCad's own `Matches()` on the dialog's SCH_SEARCH_DATA; the core returns
 every match and the page steps through them as FindNext() does. Replace and Replace All are KiCad's `Replace()` in
 one capturing commit each. The net navigator is RefreshNetNavigator()'s data with the tree's own item text (KiCad
-patch 0073 makes `GetNetNavigatorItemText()` a function). Rename and Edit Page Number are the hierarchy pane's, on
+patch 0076 makes `GetNetNavigatorItemText()` a function). Rename and Edit Page Number are the hierarchy pane's, on
 the sheet symbol in its parent's file.
 
 ### Core (`scripts/sch-find/smoke.sh`)

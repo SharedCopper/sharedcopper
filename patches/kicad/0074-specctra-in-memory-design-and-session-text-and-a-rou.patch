@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 18:25:02 -0800
+Subject: [PATCH] specctra: in-memory design and session text, and a
+ routes-only import
+
+SPECCTRA_DB wrote designs and read sessions only through files, so a
+caller that has the text in memory (an autorouter run as a service, the
+API handler) had to round-trip it through temporary files, and the
+design's name became the temporary file's path.
+
+Add LoadSESSION( LINE_READER& ), which LoadSESSION( filename ) now
+uses, and FormatPCB( name ), which returns the design text ExportPCB()
+writes, named as given.
+
+A session's placement section moves every footprint it lists. When a
+router returns the placement it was given, its coordinates come back
+rounded to the session's resolution, so an import moves footprints by
+that rounding. Add SetImportPlacement( false ) to take only the routes
+from a session and leave the footprints where they are. The default
+keeps today's behaviour.
+
+Assisted-by: Claude Code
+---
+ pcbnew/specctra_import_export/specctra.cpp    | 24 +++++++++++++++-
+ pcbnew/specctra_import_export/specctra.h      | 28 ++++++++++++++++++-
+ .../specctra_import.cpp                       |  2 +-
+ 3 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/specctra_import_export/specctra.cpp b/pcbnew/specctra_import_export/specctra.cpp
+index e325bcb5bfbe7a5a50b9e6006d3087ce8a4869c8..597897f5fe58506a750619d9aba09af4528aabee 100644
+--- a/pcbnew/specctra_import_export/specctra.cpp
++++ b/pcbnew/specctra_import_export/specctra.cpp
+@@ -266,7 +266,13 @@ void SPECCTRA_DB::LoadSESSION( const wxString& aFilename )
+ {
+     FILE_LINE_READER curr_reader( aFilename );
+ 
+-    PushReader( &curr_reader );
++    LoadSESSION( curr_reader );
++}
++
++
++void SPECCTRA_DB::LoadSESSION( LINE_READER& aReader )
++{
++    PushReader( &aReader );
+ 
+     if( NextTok() != T_LEFT )
+         Expecting( T_LEFT );
+@@ -3737,6 +3743,22 @@ void SPECCTRA_DB::ExportPCB( const wxString& aFilename, bool aNameChange )
+ }
+ 
+ 
++std::string SPECCTRA_DB::FormatPCB( const wxString& aName )
++{
++    STRING_FORMATTER formatter( 500, m_quote_char[0] );
++
++    if( m_pcb )
++    {
++        if( !aName.IsEmpty() )
++            m_pcb->m_pcbname = TO_UTF8( aName );
++
++        m_pcb->Format( &formatter, 0 );
++    }
++
++    return formatter.GetString();
++}
++
++
+ void SPECCTRA_DB::ExportSESSION( const wxString& aFilename )
+ {
+     if( m_session )
+diff --git a/pcbnew/specctra_import_export/specctra.h b/pcbnew/specctra_import_export/specctra.h
+index 44745ebeff763a96fe0dc7dd856ad8b1e79ea019..a6fbe03fab22adffc3e772417b3bb0a72eaa4c18 100644
+--- a/pcbnew/specctra_import_export/specctra.h
++++ b/pcbnew/specctra_import_export/specctra.h
+@@ -3642,6 +3642,7 @@ public:
+         m_bot_via_layer = 0;
+         m_reporter = nullptr;
+         m_skippedCount = 0;
++        m_importPlacement = true;
+     }
+ 
+     void SetReporter( REPORTER* aReporter ) { m_reporter = aReporter; }
+@@ -3705,6 +3706,14 @@ public:
+      */
+     void LoadSESSION( const wxString& aFilename );
+ 
++    /**
++     * Parse a SPECCTRA DSN "session" from a reader, as LoadSESSION( aFilename ) does from a file.
++     *
++     * @param aReader The session's text, such as a STRING_LINE_READER.
++     * @throw IO_ERROR if there is a lexer or parser error.
++     */
++    void LoadSESSION( LINE_READER& aReader );
++
+     /**
+      * Write the internal PCB instance out as a SPECTRA DSN format file.
+      *
+@@ -3715,6 +3724,14 @@ public:
+      */
+     void ExportPCB( const wxString& aFilename,  bool aNameChange=false );
+ 
++    /**
++     * Format the internal PCB instance in SPECCTRA DSN format, as ExportPCB() writes it to a file.
++     *
++     * @param aName If not empty, the pcb's new name, as ExportPCB() takes the file name.
++     * @return the DSN text.
++     */
++    std::string FormatPCB( const wxString& aName = wxEmptyString );
++
+     /**
+      * Add the entire BOARD to the PCB but does not write it out.
+      *
+@@ -3733,11 +3750,17 @@ public:
+      */
+     int GetSkippedCount() const { return m_skippedCount; }
+ 
++    /**
++     * Whether FromSESSION() moves footprints to the session's placement (the default), or takes
++     * only its routes and leaves every footprint where it is.
++     */
++    void SetImportPlacement( bool aImportPlacement ) { m_importPlacement = aImportPlacement; }
++
+     /**
+      * Add the entire #SESSION info to a #BOARD but does not write it out.
+      *
+      * The #BOARD given to this function will have all its tracks and via's replaced, and all
+-     * its components are subject to being moved.
++     * its components are subject to being moved (unless SetImportPlacement( false )).
+      *
+      * @param aBoard The #BOARD to merge the #SESSION information into.
+      * @param aCommit Commit used to stage removals, footprint moves, and new tracks for
+@@ -3989,6 +4012,9 @@ private:
+     /// count of session items skipped during the last FromSESSION() call.
+     int                      m_skippedCount;
+ 
++    /// FromSESSION() moves footprints to the session's placement.
++    bool                     m_importPlacement;
++
+     /// a copy to avoid passing as an argument, memory for it is not owned here.
+     BOARD*                   m_sessionBoard;
+ 
+diff --git a/pcbnew/specctra_import_export/specctra_import.cpp b/pcbnew/specctra_import_export/specctra_import.cpp
+index ae7f79c6f578896461cc292e89b3f9345581ddc0..7b88c92f7b7ebc91a679639fa2cc2e0d07b4ed56 100644
+--- a/pcbnew/specctra_import_export/specctra_import.cpp
++++ b/pcbnew/specctra_import_export/specctra_import.cpp
+@@ -331,7 +331,7 @@ void SPECCTRA_DB::FromSESSION( BOARD* aBoard, COMMIT& aCommit )
+     // reported once at the end.
+     m_skippedCount = 0;
+ 
+-    if( m_session->placement )
++    if( m_session->placement && m_importPlacement )
+     {
+         // Walk the PLACEMENT object's COMPONENTs list, and for each PLACE within
+         // each COMPONENT, reposition and re-orient each component and put on

@@ -178,7 +178,7 @@ Definitions, Net Chains and Embedded Files (pieces of the root sheet file). The 
 root sheet file and compares kicad-cli's XML netlist (each net's class, the chains) with ours.
 
 Find / Find and Replace, the net navigator and the hierarchy navigator's Rename and Edit Page Number (M10 e;
-`core-harness/src/sch_find.h`, KiCad patch 0073 for the navigator's item text):
+`core-harness/src/sch_find.h`, KiCad patch 0076 for the navigator's item text):
 
 ```bash
 bash scripts/sch-find/smoke.sh         # the project-sync smoke with scripts/sch-find/steps.json (Find with each of

@@ -12,7 +12,7 @@
  *
  * The net navigator is SCH_EDIT_FRAME::RefreshNetNavigator()'s data: the net names (NAVIGATION_QUERY), and
  * for a net its items per sheet (NetItems()) with the tree's text (GetNetNavigatorItemText(), KiCad patch
- * 0073), lines, junctions and bus entries left out, as MakeNetNavigatorNode() does.
+ * 0076), lines, junctions and bus entries left out, as MakeNetNavigatorNode() does.
  *
  * Options (JSON): {"matchCase", "wholeWords", "regex", "pins" (Search pin names and numbers), "hiddenFields"
  * (Include hidden fields), "currentSheetOnly" (with "sheet": the KIID path of the sheet shown),

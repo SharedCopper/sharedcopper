@@ -116,6 +116,10 @@
  *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
  *   zoneFill(h, kiidsJson, unfill) -> ops
  *
+ * Autorouting, the board side (autoroute.h; the router runs outside the core):
+ *   autorouteExportDsn(h, optsJson) -> {dsn, ignoreClasses, routable}, autorouteImportSes(h, ses,
+ *   optsJson) -> ops (one commit: the routes only)
+ *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
@@ -161,6 +165,7 @@
  *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
  */
 
+#include "autoroute.h"
 #include "basics.h"
 #include "placement.h"
 #include "collab.h"
@@ -849,6 +854,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "zoneSetSettings", &KICADWEB::ZoneSetSettings );
     emscripten::function( "zoneSetOutline", &KICADWEB::ZoneSetOutline );
     emscripten::function( "zoneFill", &KICADWEB::ZoneFill );
+
+    emscripten::function( "autorouteExportDsn", &KICADWEB::AutorouteExportDsn );
+    emscripten::function( "autorouteImportSes", &KICADWEB::AutorouteImportSes );
 
     emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
     emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );

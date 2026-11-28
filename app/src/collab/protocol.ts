@@ -289,6 +289,49 @@ export interface OpSource {
   seqs?: number[];
 }
 
+/** Autorouting options (plans/autoroute.md; server/src/router/). Every key optional. */
+export interface AutorouteOptions {
+  /** Upper limit on the router's passes (Freerouting's autorouter max_passes; default 100). */
+  passes?: number;
+  /** Wall-clock budget of the run, seconds (default 15 minutes, at most 2 hours). */
+  timeLimit?: number;
+  /** Route only these nets (names); default: every net. */
+  nets?: string[];
+  /** Keep the existing tracks and vias as they are and route only what is left. */
+  keepExisting?: boolean;
+  /** Run the router's optimizer after routing (default true). */
+  optimize?: boolean;
+}
+
+/** Where an autoroute run is. */
+export interface AutorouteProgress {
+  stage: "queued" | "export" | "starting" | "fanout" | "route" | "optimize" | "import";
+  message: string;
+  pass?: number;
+  unrouted?: number;
+  violations?: number;
+  score?: number;
+}
+
+/** A finished autoroute run: the routes as ops against seq `at`, for the client that asked to apply
+ *  as one group of its own (one undo step), and what the run did. */
+export interface AutorouteResult {
+  at: number;
+  ops: ApplyOp[];
+  /** The seq the board was exported at. */
+  from: number;
+  router: string;
+  added: number;
+  removed: number;
+  kept: number;
+  /** Session items KiCad could not resolve. */
+  skipped: number;
+  /** Unconnected items after the routes (KiCad's ratsnest count). */
+  unconnected: number;
+  last: AutorouteProgress | null;
+  ms: number;
+}
+
 export type ClientMessage =
   | { t: "hello"; doc: string; clientId: string; name: string; color: string; resume?: ResumeFrom }
   /** One local commit. baseSeq: the last server seq this client had applied when it made it.
@@ -296,6 +339,11 @@ export type ClientMessage =
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number; source?: OpSource }
   | ({ t: "presence" } & PresenceState)
   | { t: "job"; jid: string; kind: "drc" | "fill" | "erc" }
+  /** Autoroute the board on the server (one run per board at a time). */
+  | { t: "autoroute"; jid: string; options: AutorouteOptions }
+  | { t: "autorouteCancel"; jid: string }
+  /** The run's routes again, against the board now (the result arrived while the board moved on). */
+  | { t: "autoroutePlan"; jid: string }
   /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
   | { t: "save"; rid: string; seq?: number }
   | { t: "ping"; rid: string; sentAt: number };
@@ -370,6 +418,16 @@ export type ServerMessage =
       erc?: ErcResult;
       /** A fill job: the seq it filled, zones filled, how many changed, fill time on the worker. */
       fill?: { seq: number; zones: number; changed: number; ms: number };
+      error?: string;
+    }
+  /** An autoroute run, to every client of the board; `result` (status done) is for `by` to apply. */
+  | {
+      t: "autoroute";
+      jid: string;
+      by: string;
+      status: "running" | "done" | "error" | "cancelled";
+      progress?: AutorouteProgress;
+      result?: AutorouteResult;
       error?: string;
     }
   | { t: "saved"; rid: string; seq: number; data: string }

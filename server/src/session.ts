@@ -30,6 +30,9 @@ import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import type {
   ApplyOp,
+  AutorouteOptions,
+  AutorouteProgress,
+  AutorouteResult,
   Box,
   CanonicalOp,
   CapturedOp,
@@ -48,8 +51,9 @@ import type {
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
-import { FILL_AUTHOR, HISTORY_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
+import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner, SchExportResult } from "./jobs.ts";
+import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
@@ -178,6 +182,10 @@ export class DocSession {
    *  since the epoch; 0: none yet): the host keeps a document open while it has jobs (doc-host.ts). */
   jobsRunning = 0;
   lastJobEnd = 0;
+  /** The board's autoroute run (one at a time), and the last finished one's session (kept so its
+   *  routes can be planned again against a newer seq, `autoroutePlan`). */
+  private autorouteRun: { jid: string; by: string; abort: AbortController; progress: AutorouteProgress | null } | null = null;
+  private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; from: number; router: string; last: AutorouteProgress | null; ms: number; at: number } | null = null;
   /** Recent plans' result boards (B1b), by plan id, oldest first. */
   private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
 
@@ -488,6 +496,7 @@ export class DocSession {
   private end(code: number, reason: string) {
     if (this.closed) return;
     this.closed = true;
+    this.autorouteRun?.abort.abort();
     for (const c of this.clients) c.ws.close(code, reason);
     this.clients.clear();
     this.dropSpare();
@@ -555,6 +564,8 @@ export class DocSession {
     });
     this.clients.add(c);
     this.broadcast({ t: "peer", event: "join", peer }, c);
+    const run = this.autorouteRun;
+    if (run) this.send(c, { t: "autoroute", jid: run.jid, by: run.by, status: "running", progress: run.progress ?? undefined });
     return c;
   }
 
@@ -605,6 +616,13 @@ export class DocSession {
         if (this.model.kind !== "board" || msg.kind === "erc")
           return this.send(c, { t: "error", error: `no ${msg.kind} job for a ${this.model.kind}` });
         return void (msg.kind === "fill" ? this.runFillJob(c, msg.jid) : this.runJob(c, msg.jid));
+      case "autoroute":
+      case "autorouteCancel":
+      case "autoroutePlan":
+        if (this.model.kind !== "board") return this.send(c, { t: "error", error: `no autoroute for a ${this.model.kind}` });
+        if (msg.t === "autoroute") return void this.runAutoroute(c, msg.jid, msg.options ?? {});
+        if (msg.t === "autorouteCancel") return this.cancelAutoroute(c, msg.jid);
+        return void this.planAutoroute(c, msg.jid);
       case "save": {
         const { seq, data } = this.save(msg.seq ?? this.seq);
         return this.send(c, { t: "saved", rid: msg.rid, seq, data: b64(data) });
@@ -654,7 +672,7 @@ export class DocSession {
       const own = msg.source.doc === this.id;
       const now = own ? this.seq : this.seqOf(msg.source.doc);
       const seqs = [msg.source.seq, ...(msg.source.seqs ?? [])];
-      if (own && !HISTORY_WHATS.includes(msg.source.what)) return reject(`unknown history operation ${JSON.stringify(msg.source.what)}`);
+      if (own && !OWN_SOURCE_WHATS.includes(msg.source.what)) return reject(`unknown history operation ${JSON.stringify(msg.source.what)}`);
       for (const s of seqs) {
         if (!Number.isInteger(s) || s < 0) return reject(`bad source seq ${s}`);
         if (now !== undefined && s > now) return reject(`${msg.source.doc} has no seq ${s} yet`);
@@ -818,6 +836,101 @@ export class DocSession {
       }
     }
     this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
+  }
+
+  // ---- Autoroute (plans/autoroute.md; router/router.ts)
+
+  /** The board as a job sees it now. */
+  private snapshot() {
+    return { pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq: this.seq };
+  }
+
+  /**
+   * Autoroute as a job: the router runs on a snapshot (minutes, outside the core) while everyone keeps
+   * editing; its routes are then imported onto the board as it is by then, as ops against that seq.
+   * Everyone sees the progress; the client that asked gets the result and applies it as one group of
+   * its own (so everyone gets it, and one undo takes it back). Removes are limited to the tracks the
+   * router was given, so a track someone drew meanwhile stays.
+   */
+  private runAutoroute(c: Client, jid: string, options: AutorouteOptions) {
+    const by = c.peer.clientId;
+    const router = this.jobs.router;
+    if (!router) return this.send(c, { t: "autoroute", jid, by, status: "error", error: "autorouting is not set up on this server" });
+    if (this.autorouteRun)
+      return this.send(c, { t: "autoroute", jid, by, status: "error", error: `an autoroute (by ${this.peerName(this.autorouteRun.by)}) is already running on this board` });
+    const run = { jid, by, abort: new AbortController(), progress: null as AutorouteProgress | null };
+    this.autorouteRun = run;
+    const progress = (p: AutorouteProgress) => {
+      run.progress = p;
+      if (!this.closed) this.broadcast({ t: "autoroute", jid, by, status: "running", progress: p });
+    };
+    return this.job(async () => {
+      try {
+        progress({ stage: "queued", message: "Waiting for the router" });
+        const result = await this.jobs.routeSlot(run.abort.signal, () =>
+          autoroute(this.jobs.boardSide, router, () => this.snapshot(), options, progress, run.abort.signal),
+        );
+        if (this.closed) return;
+        this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, from: result.from, router: router.name, last: result.route.last, ms: result.route.ms, at: Date.now() };
+        const done = this.autorouteResult(result.imported);
+        // The routes go to the client that asked (it applies them as its own group); the others get the summary
+        for (const o of this.clients)
+          this.send(o, { t: "autoroute", jid, by, status: "done", result: o.peer.clientId === by ? done : { ...done, ops: [] } });
+      } catch (e) {
+        if (this.closed) return;
+        if (e instanceof AutorouteCancelled || run.abort.signal.aborted) this.broadcast({ t: "autoroute", jid, by, status: "cancelled" });
+        else this.broadcast({ t: "autoroute", jid, by, status: "error", error: (e as Error)?.message ?? String(e) });
+      } finally {
+        if (this.autorouteRun === run) this.autorouteRun = null;
+      }
+    });
+  }
+
+  private cancelAutoroute(c: Client, jid: string) {
+    if (this.autorouteRun?.jid === jid) this.autorouteRun.abort.abort();
+    else this.send(c, { t: "autoroute", jid, by: c.peer.clientId, status: "error", error: "no such autoroute running" });
+  }
+
+  /** The finished run's routes again, imported onto the board now. */
+  private planAutoroute(c: Client, jid: string) {
+    const run = this.autorouteRun;
+    if (run?.jid === jid) return this.send(c, { t: "autoroute", jid, by: run.by, status: "running", progress: run.progress ?? undefined });
+    const done = this.autorouteDone;
+    if (!done || done.jid !== jid) return this.send(c, { t: "autoroute", jid, by: c.peer.clientId, status: "error", error: "that autoroute's result is gone; run it again" });
+    return this.job(async () => {
+      try {
+        const imported = await this.jobs.boardSide.importSes(this.snapshot(), done.ses, { routable: done.routable });
+        if (this.closed) return;
+        this.send(c, { t: "autoroute", jid, by: done.by, status: "done", result: this.autorouteResult(imported) });
+      } catch (e) {
+        if (!this.closed) this.send(c, { t: "autoroute", jid, by: done.by, status: "error", error: (e as Error)?.message ?? String(e) });
+      }
+    });
+  }
+
+  private autorouteResult(imported: SesImport): AutorouteResult {
+    const done = this.autorouteDone!;
+    const ops: ApplyOp[] = imported.ops.flatMap((o): ApplyOp[] =>
+      o.kind === "remove" ? [{ kind: "remove", kiid: o.kiid }] : o.after ? [{ kind: o.kind, kiid: o.kiid, state: o.after }] : [],
+    );
+    return {
+      at: imported.seq,
+      ops,
+      from: done.from,
+      router: done.router,
+      added: imported.added,
+      removed: imported.removed,
+      kept: imported.kept,
+      skipped: imported.skipped,
+      unconnected: imported.unconnected,
+      last: done.last,
+      ms: done.ms,
+    };
+  }
+
+  private peerName(clientId: string) {
+    for (const c of this.clients) if (c.peer.clientId === clientId) return c.peer.name;
+    return "someone";
   }
 
   /** Apply ops the server itself makes (job results, imported files) as one sequenced, journaled,

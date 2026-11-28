@@ -1,0 +1,49 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb autorouting, the board side (plans/autoroute.md): KiCad's own Specctra conversion
+ * (pcbnew/specctra_import_export, KiCad patches 0073-0075). A board goes out as a DSN design for an
+ * external router (KiCad's Export Specctra DSN, = `kicad-cli pcb export specctra`) and the router's
+ * session comes back in as one capturing commit: one op group, one undo step. The router itself runs
+ * outside the core (server/src/router/), so any router that speaks Specctra plugs in.
+ *
+ * Export options JSON (every key optional):
+ *   {"name": "<the design's name in the DSN>" (default: "<board stem>.dsn"),
+ *    "keepExisting": true   existing tracks and vias go out fixed: the router keeps them and routes
+ *                           only what is left,
+ *    "nets": ["GND", ...]   route only these nets: the others go out in net classes the router is
+ *                           told to ignore ("ignoreClasses"), their tracks fixed,
+ *    "boardMinimums": true  the board's minimum clearance and track width (Board Setup >
+ *                           Constraints) as floors of every net class in the design. KiCad's DRC
+ *                           holds tracks to them; its DSN export writes only the classes' values,
+ *                           so a router given a class clearance below the board's routes too close}
+ * With no options the DSN is what kicad-cli pcb export specctra writes.
+ * The board is as it was after the export (locks and net classes are changed for the export only).
+ *
+ * Import options JSON:
+ *   {"routable": ["<kiid>", ...]}   the tracks and vias the router was free to replace (the export's
+ *                                   "routable"); missing: every unlocked track and via.
+ */
+
+#ifndef KICADWEB_AUTOROUTE_H
+#define KICADWEB_AUTOROUTE_H
+
+#include <string>
+
+namespace KICADWEB
+{
+/// The board as a Specctra DSN design. {"ok", "dsn", "ignoreClasses": [names], "routable": [kiids],
+/// "nets": n (nets to route), "report": [{"severity", "text"}], "ms"}, or {"ok": false, "error"}.
+std::string AutorouteExportDsn( int aBoard, const std::string& aOptionsJson );
+
+/// Apply a router's session (@a aSes, the .ses text) to the board as one commit. Routes only: the
+/// footprints stay where they are (the session's placement comes back rounded to its resolution).
+/// A track or via that the router returned unchanged (same kind, net, layers and size, ends within
+/// 1 um) keeps the existing item, so an untouched route is not deleted and re-added. Only tracks and
+/// vias in "routable" are removed; one made after the export stays.
+/// {"ok", "ops", "added", "removed", "kept", "skipped" (session items KiCad could not resolve),
+///  "unconnected" (after), "report", "ms"}, or {"ok": false, "error"} (nothing changed).
+std::string AutorouteImportSes( int aBoard, const std::string& aSes, const std::string& aOptionsJson );
+} // namespace KICADWEB
+
+#endif

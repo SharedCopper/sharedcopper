@@ -31,6 +31,12 @@ export interface KiCadCore {
   itemInfo(board: number, kiid: string): string;
   /** Fill (or unfill) zones (KIIDs JSON, "[]": all) in a capturing commit: {ok, ops, ms, zones}. */
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
+  /** The board as a Specctra DSN design (core-harness/src/autoroute.h): {ok, dsn, ignoreClasses,
+   *  routable, nets, report, ms} JSON. */
+  autorouteExportDsn(board: number, optsJson: string): string;
+  /** A router's session applied in one capturing commit: {ok, ops, added, removed, kept, skipped,
+   *  unconnected, report, ms} JSON. */
+  autorouteImportSes(board: number, ses: string, optsJson: string): string;
   /** KiCad's "Export for Older KiCad Version": {report (ExportReport JSON), data (file or null)}. */
   exportOlder(board: number, optsJson: string): { report: string; data: Uint8Array | null };
   /** Load a schematic hierarchy from its files (relative path -> bytes); throws KiCad's error. */

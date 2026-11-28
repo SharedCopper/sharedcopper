@@ -1009,7 +1009,7 @@ Decisions (increment e, Claude, 2026-11-27, from the source at the pinned commit
   offered (KiCad's dialog has the radio but does not use it). The options are per browser (eeschema's settings).
 - **Net navigator**: `RefreshNetNavigator()`'s data: the net names (NAVIGATION_QUERY, shown unescaped, sorted), a
   wildcard filter as KiCad's (`*x*`, case aside); a net's items by sheet (`NetItems()`, lines, junctions and bus
-  entries left out) with the tree's own text: KiCad patch 0073 makes `GetNetNavigatorItemText()` a function of its
+  entries left out) with the tree's own text: KiCad patch 0076 makes `GetNetNavigatorItemText()` a function of its
   own. Selecting a net highlights it (the pane's net highlight), selecting an item shows its sheet, centres and
   selects it (`onNetNavigatorSelection()`).
 - **The hierarchy navigator's Rename and Edit Page Number** (HIERARCHY_PANE): on a sub-sheet, the sheet symbol in
@@ -1019,7 +1019,7 @@ Decisions (increment e, Claude, 2026-11-27, from the source at the pinned commit
   dialog). New / Delete Top-Level Sheet are left out (KiCad 10's virtual root is not an item of the document).
 
 Steps (increment e):
-1. [x] Patch 0073 (the net navigator's item text as a function); core `sch_find` (Find, Replace, Replace All, the
+1. [x] Patch 0076 (the net navigator's item text as a function); core `sch_find` (Find, Replace, Replace All, the
        navigator's nets and a net's items, sheet rename and page number), Embind, script steps (`find`, `netNav`,
        `replace`, `replaceAll`, `sheetRename`, `sheetPage`); wasm and native link on the first try
 2. [x] Smoke (`scripts/sch-find/smoke.sh`: 28 steps on 4 projects, all converged, native == wasm; kicad-cli's XML

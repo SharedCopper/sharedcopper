@@ -33,6 +33,9 @@ import type {
   CapturedOp,
   ClientMessage,
   DeletedDoc,
+  AutorouteOptions,
+  AutorouteProgress,
+  AutorouteResult,
   DrcResult,
   ErcResult,
   Peer,
@@ -180,6 +183,19 @@ export class CollabSession {
   /** A schematic: the last ERC job's report (the server's), and the job in progress. */
   erc: ErcResult | null = null;
   ercJob: JobState | null = null;
+  /** The board's autoroute run (anyone's) as the server reports it. A run of this client's applies
+   *  its routes as one group of its own when it finishes (`applied`: how many ops). */
+  autorouteJob: {
+    jid: string;
+    by: string;
+    status: "running" | "done" | "error" | "cancelled";
+    progress?: AutorouteProgress;
+    result?: AutorouteResult;
+    error?: string;
+    applied?: number;
+  } | null = null;
+  /** Times this client asked for its run's routes again (the board moved on before they applied). */
+  private autorouteReplans = 0;
   /** Everything measured, for the status bar and the tests. */
   readonly latencies: LatencySample[] = [];
   readonly log: string[] = [];
@@ -596,6 +612,49 @@ export class CollabSession {
     return this.startJob("fill");
   }
 
+  /**
+   * Autoroute the board on the server (plans/autoroute.md): everyone sees the progress; the routes
+   * come back to this client, which applies them as one group of its own (one undo step). False
+   * (nothing sent) while not connected or while a run is going.
+   */
+  autoroute(options: AutorouteOptions) {
+    if (!this.connected) {
+      this.note("autoroute not started: not connected");
+      return false;
+    }
+    if (this.autorouteJob?.status === "running") return false;
+    const jid = uid();
+    this.autorouteReplans = 0;
+    this.autorouteJob = { jid, by: this.clientId, status: "running", progress: { stage: "queued", message: "Starting" } };
+    this.sendNow({ t: "autoroute", jid, options });
+    this.changed();
+    return true;
+  }
+
+  /** Stop the board's autoroute run (anyone's). */
+  cancelAutoroute() {
+    const job = this.autorouteJob;
+    if (job?.status === "running" && this.connected) this.sendNow({ t: "autorouteCancel", jid: job.jid });
+  }
+
+  /** A finished run of this client's: its routes in one commit, or (the board moved on) ask again. */
+  private async applyAutoroute(jid: string, result: AutorouteResult) {
+    const r = await this.applyHistory({ doc: this.doc, seq: result.from, what: "Autoroute" }, result.at, result.ops);
+    const job = this.autorouteJob;
+    if (job?.jid !== jid) return;
+    if (r.ok) job.applied = r.ops;
+    else if (r.stale && this.autorouteReplans++ < 5) {
+      job.status = "running";
+      job.progress = { stage: "import", message: "The board changed meanwhile: applying the routes again" };
+      await this.settled();
+      if (this.connected) this.sendNow({ t: "autoroutePlan", jid });
+    } else {
+      job.status = "error";
+      job.error = r.error;
+    }
+    this.changed();
+  }
+
   /** A schematic's ERC as a job on the server, on the document at its current seq. */
   runErcOnServer() {
     return this.startJob("erc");
@@ -726,6 +785,13 @@ export class CollabSession {
         if (msg.status === "done" && msg.result) this.drc = msg.result;
         this.changed();
         return;
+      case "autoroute": {
+        const { t: _t, ...job } = msg;
+        this.autorouteJob = job;
+        if (msg.status === "done" && msg.by === this.clientId && msg.result) void this.applyAutoroute(msg.jid, msg.result);
+        this.changed();
+        return;
+      }
       case "saved":
       case "pong":
         this.waiters.get(msg.rid)?.(msg);
@@ -836,8 +902,12 @@ export class CollabSession {
     if (this.job?.status === "running") this.job = null;
     if (this.ercJob?.status === "running") this.ercJob = null;
     if (this.fillJob?.status === "running") this.fillJob = null;
+    // An autoroute run reports to this connection too; one of ours that finished meanwhile: ask for its routes
+    const run = this.autorouteJob;
+    if (run?.status === "running") this.autorouteJob = run.by === this.clientId ? run : null;
     this.setPeers(msg);
     this.live();
+    if (run?.status === "running" && run.by === this.clientId) this.sendNow({ t: "autoroutePlan", jid: run.jid });
     for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source });
     if (Object.keys(this.myPresence).length) this.sendNow({ t: "presence", ...this.myPresence });
   }

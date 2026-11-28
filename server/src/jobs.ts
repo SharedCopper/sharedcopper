@@ -7,6 +7,7 @@
 import { Worker } from "node:worker_threads";
 import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
+import { AutorouteCancelled, type BoardSide, type BoardSnapshot, type DsnExport, type Router, type SesImport } from "./router/router.ts";
 
 export interface DrcJob {
   pcb: Uint8Array;
@@ -70,9 +71,42 @@ export class JobRunner {
   private nextId = 1;
   private readonly pending = new Map<number, (r: Reply) => void>();
   private readonly coreOptions: CoreOptions;
+  /** The autorouter (router/), if this server has one; runs share `routeSlots` at a time. */
+  readonly router: Router | null;
+  private readonly routeSlots: number;
+  private routesRunning = 0;
+  private readonly routeQueue: (() => void)[] = [];
 
-  constructor(coreOptions: CoreOptions) {
+  constructor(coreOptions: CoreOptions, router: Router | null = null, routeSlots = 1) {
     this.coreOptions = coreOptions;
+    this.router = router;
+    this.routeSlots = routeSlots;
+  }
+
+  /** Run @a f once one of the server's autoroute slots is free (a run takes all the cores it is
+   *  given for minutes). Rejects with AutorouteCancelled if @a signal aborts while waiting. */
+  async routeSlot<T>(signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+    if (this.routesRunning >= this.routeSlots) {
+      await new Promise<void>((resolve, reject) => {
+        const go = () => {
+          signal.removeEventListener("abort", stop);
+          resolve();
+        };
+        const stop = () => {
+          this.routeQueue.splice(this.routeQueue.indexOf(go), 1);
+          reject(new AutorouteCancelled());
+        };
+        this.routeQueue.push(go);
+        signal.addEventListener("abort", stop, { once: true });
+      });
+    }
+    this.routesRunning++;
+    try {
+      return await f();
+    } finally {
+      this.routesRunning--;
+      this.routeQueue.shift()?.();
+    }
   }
 
   private ensure(): Worker {
@@ -114,6 +148,12 @@ export class JobRunner {
   fill(job: DrcJob): Promise<FillResult> {
     return this.run<FillResult>("fill", job);
   }
+
+  /** Autorouting's board side (router/router.ts) on the job worker's core. */
+  readonly boardSide: BoardSide = {
+    exportDsn: (board: BoardSnapshot, options) => this.run<DsnExport>("autorouteExport", { ...board, routeOptions: options }),
+    importSes: (board: BoardSnapshot, ses: string, options) => this.run<SesImport>("autorouteImport", { ...board, ses, routeOptions: options }),
+  };
 
   /** KiCad's export for an older version, on a snapshot of the document. */
   exportOlder(job: ExportJob): Promise<ExportResult> {

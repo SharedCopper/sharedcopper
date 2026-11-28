@@ -1,0 +1,234 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 27 Nov 2026 18:20:42 -0800
+Subject: [PATCH] specctra: keep the frame's wrappers with the frame
+
+PCB_EDIT_FRAME::ExportSpecctraFile() and ImportSpecctraSession() lived
+in specctra_export.cpp and specctra_import.cpp, next to the converter
+they call (DSN::ExportBoardToSpecctraFile() and
+DSN::ImportSpecctraSession()). That tied the converter to the editor
+frame: a build without the frame (kicad-cli's job, the API handler, a
+headless core) could not take the Specctra files without the frame's
+headers and symbols.
+
+Move the two wrappers, unchanged, into files.cpp with the frame's other
+import and export code. The converter files now include no frame, dialog
+or tool headers.
+
+Assisted-by: Claude Code
+---
+ pcbnew/files.cpp                              | 67 +++++++++++++++++++
+ .../specctra_export.cpp                       | 35 ----------
+ .../specctra_import.cpp                       | 38 +----------
+ 3 files changed, 68 insertions(+), 72 deletions(-)
+
+diff --git a/pcbnew/files.cpp b/pcbnew/files.cpp
+index 174d8914f63870fb85d08e7726817940086b51fd..093a68480b0c4edfa55d1285bf3ed3b5eed87be6 100644
+--- a/pcbnew/files.cpp
++++ b/pcbnew/files.cpp
+@@ -81,6 +81,8 @@
+ #include <tools/zone_filler_tool.h>
+ #include <board_commit.h>
+ #include <reporter.h>
++#include <specctra_import_export/specctra.h>
++#include <tool/actions.h>
+ #include <zone_filler.h>
+ #include <widgets/filedlg_import_non_kicad.h>
+ #include <widgets/kistatusbar.h>
+@@ -1317,6 +1319,71 @@ void PCB_EDIT_FRAME::reconcileImportedFootprintLibraries(
+ }
+ 
+ 
++bool PCB_EDIT_FRAME::ExportSpecctraFile( const wxString& aFullFilename )
++{
++    BASE_SCREEN* screen = GetScreen();
++    bool         wasModified = screen->IsContentModified();
++    wxString     errorText;
++    bool         ok = true;
++
++    try
++    {
++        DSN::ExportBoardToSpecctraFile( GetBoard(), aFullFilename );
++    }
++    catch( const IO_ERROR& ioe )
++    {
++        ok = false;
++
++        // copy the error string to safe place, ioe is in this scope only.
++        errorText = ioe.What();
++    }
++
++    // The two calls to FOOTPRINT::Flip() in ExportBoardToSpecctraFile both set the modified flag,
++    // yet their actions cancel each other out, so it should be ok to clear the flag.
++    if( !wasModified )
++        screen->SetContentModified( false );
++
++    if( ok )
++        SetStatusText( wxString( _( "BOARD exported OK." ) ) );
++    else
++        DisplayErrorMessage( this, _( "Unable to export, please fix and try again" ), errorText );
++
++    return ok;
++}
++
++
++bool PCB_EDIT_FRAME::ImportSpecctraSession( const wxString& fullFileName )
++{
++    BOARD_COMMIT commit( this );
++
++    // Avoid dangling selection pointers when tracks/vias are removed by the import.
++    if( TOOL_MANAGER* tools = GetToolManager() )
++        tools->RunAction( ACTIONS::selectionClear );
++
++    try
++    {
++        DSN::ImportSpecctraSession( GetBoard(), fullFileName, commit );
++    }
++    catch( const IO_ERROR& ioe )
++    {
++        commit.Revert();
++
++        wxString msg = _( "Board may be corrupted, do not save it.\n Fix problem and try again" );
++
++        wxString extra = ioe.What();
++
++        DisplayErrorMessage( this, msg, extra );
++        return false;
++    }
++
++    commit.Push( _( "Import Specctra Session" ) );
++
++    SetStatusText( wxString( _( "Session file imported and merged OK." ) ) );
++
++    return true;
++}
++
++
+ int BOARD_EDITOR_CONTROL::GenIPC2581File( const TOOL_EVENT& aEvent )
+ {
+     DIALOG_EXPORT_2581 dlg( m_frame );
+diff --git a/pcbnew/specctra_import_export/specctra_export.cpp b/pcbnew/specctra_import_export/specctra_export.cpp
+index ace93e72b333d916e1d509392e1134c3ae362463..5b43217670c7cf86455e62ce9a47ac67920403f3 100644
+--- a/pcbnew/specctra_import_export/specctra_export.cpp
++++ b/pcbnew/specctra_import_export/specctra_export.cpp
+@@ -35,9 +35,6 @@
+ 
+ #include <wx/log.h>
+ 
+-#include <pcb_edit_frame.h>
+-#include <confirm.h>            // DisplayErrorMessage()
+-#include <gestfich.h>           // EDA_FileSelector()
+ #include <locale_io.h>
+ #include <macros.h>
+ #include <math/util.h>          // for KiROUND
+@@ -73,38 +70,6 @@ using namespace DSN;
+ #define EXPORT_CUSTOM_PADS_CONVEX_HULL
+ 
+ 
+-bool PCB_EDIT_FRAME::ExportSpecctraFile( const wxString& aFullFilename )
+-{
+-    BASE_SCREEN* screen = GetScreen();
+-    bool         wasModified = screen->IsContentModified();
+-    wxString     errorText;
+-    bool         ok = true;
+-
+-    try
+-    {
+-        DSN::ExportBoardToSpecctraFile( GetBoard(), aFullFilename );
+-    }
+-    catch( const IO_ERROR& ioe )
+-    {
+-        ok = false;
+-
+-        // copy the error string to safe place, ioe is in this scope only.
+-        errorText = ioe.What();
+-    }
+-
+-    // The two calls to FOOTPRINT::Flip() in ExportBoardToSpecctraFile both set the modified flag,
+-    // yet their actions cancel each other out, so it should be ok to clear the flag.
+-    if( !wasModified )
+-        screen->SetContentModified( false );
+-
+-    if( ok )
+-        SetStatusText( wxString( _( "BOARD exported OK." ) ) );
+-    else
+-        DisplayErrorMessage( this, _( "Unable to export, please fix and try again" ), errorText );
+-
+-    return ok;
+-}
+-
+ namespace DSN
+ {
+ 
+diff --git a/pcbnew/specctra_import_export/specctra_import.cpp b/pcbnew/specctra_import_export/specctra_import.cpp
+index 176c197032a5bde5a0a41e5d29e642656e3782ca..ae7f79c6f578896461cc292e89b3f9345581ddc0 100644
+--- a/pcbnew/specctra_import_export/specctra_import.cpp
++++ b/pcbnew/specctra_import_export/specctra_import.cpp
+@@ -29,14 +29,11 @@
+ 
+ #include "specctra.h"
+ 
+-#include <confirm.h>            // DisplayErrorMessage()
+ #include <fast_float/fast_float.h>
+-#include <pcb_edit_frame.h>
+ #include <project/net_settings.h>
+ #include <locale_io.h>
+ #include <macros.h>
+ #include <board.h>
+-#include <board_commit.h>
+ #include <board_design_settings.h>
+ #include <commit.h>
+ #include <footprint.h>
+@@ -44,43 +41,10 @@
+ #include <math/util.h>      // for KiROUND
+ #include <pcbnew_settings.h>
+ #include <string_utils.h>
+-#include <tool/actions.h>
+-#include <tool/tool_manager.h>
+ #include <wx/log.h>
+ 
+ using namespace DSN;
+ 
+-bool PCB_EDIT_FRAME::ImportSpecctraSession( const wxString& fullFileName )
+-{
+-    BOARD_COMMIT commit( this );
+-
+-    // Avoid dangling selection pointers when tracks/vias are removed by the import.
+-    if( TOOL_MANAGER* tools = GetToolManager() )
+-        tools->RunAction( ACTIONS::selectionClear );
+-
+-    try
+-    {
+-        DSN::ImportSpecctraSession( GetBoard(), fullFileName, commit );
+-    }
+-    catch( const IO_ERROR& ioe )
+-    {
+-        commit.Revert();
+-
+-        wxString msg = _( "Board may be corrupted, do not save it.\n Fix problem and try again" );
+-
+-        wxString extra = ioe.What();
+-
+-        DisplayErrorMessage( this, msg, extra );
+-        return false;
+-    }
+-
+-    commit.Push( _( "Import Specctra Session" ) );
+-
+-    SetStatusText( wxString( _( "Session file imported and merged OK." ) ) );
+-
+-    return true;
+-}
+-
+ 
+ namespace DSN {
+ 
+@@ -335,7 +299,7 @@ PCB_VIA* SPECCTRA_DB::makeVIA( WIRE_VIA* aVia, PADSTACK* aPadstack, const POINT&
+ 
+ 
+ // no UI code in this function, throw exception to report problems to the
+-// UI handler: void PCB_EDIT_FRAME::ImportSpecctraSession( wxCommandEvent& event )
++// UI handler: PCB_EDIT_FRAME::ImportSpecctraSession() (files.cpp)
+ 
+ void SPECCTRA_DB::FromSESSION( BOARD* aBoard, COMMIT& aCommit )
+ {
