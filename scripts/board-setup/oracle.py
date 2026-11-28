@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Board Setup's pages as KiCad reads them (scripts/board-setup/smoke.sh). For each project:
   1. the board's project file at the end (the drc step's) holds every page's state as the last piecesState, the
-     schematic's copy holds the shared ones (net classes, assignments, text variables), and the one project file a
-     download writes (the drc step's downloadProjectFile) is the schematic's copy with the board's board section;
+     schematic's copy holds the shared ones (net classes, assignments, text variables); the one project file a
+     download writes (the drc step's downloadProjectFile; and mergedWithOpened, the merge into a copy without the
+     board's changes, as the server's schematic document is) has the board's sections from the board's copy and the
+     rest from the other;
   2. DRC: our core's after the steps, as the server's DRC job runs it (the drc step: the board as the session saves
      it, loaded with the board's project file) equals the pristine kicad-cli's (`pcb drc --format json --units mm
      --severity-all`) on those two files, and differs from kicad-cli's on the original files (the changes took
@@ -136,13 +138,20 @@ for pcb in boards:
     print(f"  board project file: {', '.join(pages)} {'as the last state' if pages and not bad else 'DIFFER: ' + ', '.join(bad)}")
     failed |= bool(bad) or not pages
 
-    download = json.loads(drc_step["downloadProjectFile"])
-    wrong = [k for k in sorted(set(sch_pro) | set(download))
-             if download.get(k) != (board_pro.get(k, sch_pro.get(k)) if k in BOARD_KEYS else sch_pro.get(k))]
-    apart = sch_pro.get("board") != board_pro.get("board")
-    print(f"  the download's project file: {'the schematic copy with the board sections of the board copy' if not wrong else 'DIFFERS in ' + ', '.join(wrong)}"
-          f" (the two copies' board sections differ: {apart})")
-    failed |= bool(wrong) or bool(board_pages(download, last)) or not apart
+    def merged(text, other):
+        doc = json.loads(text)
+        return [k for k in sorted(set(other) | set(doc))
+                if doc.get(k) != (board_pro.get(k, other.get(k)) if k in BOARD_KEYS else other.get(k))], doc
+
+    opened = json.load(open(os.path.join(os.path.dirname(pcb), name + ".kicad_pro"), encoding="utf-8"))
+    for label, text, other in (("download", drc_step["downloadProjectFile"], sch_pro),
+                               ("merge into the opened file", drc_step["mergedWithOpened"], opened)):
+        wrong, doc = merged(text, other)
+        apart = other.get("board") != board_pro.get("board")
+        print(f"  the {label}'s project file: {'the board sections of the board copy, the rest as it was' if not wrong else 'DIFFERS in ' + ', '.join(wrong)}"
+              f" (board sections apart before: {apart})")
+        failed |= bool(wrong) or bool(board_pages(doc, last))
+    failed |= opened.get("board") == board_pro.get("board")
 
     # 2. DRC: ours as the server runs it == kicad-cli's on the same files; != kicad-cli's on the original files
     original_dir = os.path.join(work, name, "original")

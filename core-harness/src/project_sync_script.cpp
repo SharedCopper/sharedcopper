@@ -836,6 +836,14 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                 if( path.size() > 10 && path.compare( path.size() - 10, 10, ".kicad_pro" ) == 0 )
                     out["downloadProjectFile"] = ProjectFileWithBoard( text2.get<std::string>(), projectFile );
             }
+
+            // The harness' board and schematic share one PROJECT; the server's two documents don't. So the
+            // merge on a copy without the board's changes too: the project's file as it was opened
+            std::ifstream      opened( fs::path( live->GetFileName().ToStdString() ).replace_extension( ".kicad_pro" ),
+                                       std::ios::binary );
+            std::ostringstream original;
+            original << opened.rdbuf();
+            out["mergedWithOpened"] = ProjectFileWithBoard( original.str(), projectFile );
             out["ok"] = out["report"].is_object() && summary.is_object() && !summary.contains( "error" );
             stepOk = out["ok"];
         }
