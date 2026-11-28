@@ -3216,3 +3216,29 @@ dialog::backdrop {
   font-size: 12px;
   columns: 2 9em;
 }
+
+/* Fabrication Outputs (collab/fab-outputs.ts): a label beside each control, wrapping under it when narrow */
+.fab-dialog {
+  width: min(560px, 94vw);
+}
+
+.fab-row {
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  align-items: center;
+}
+
+.fab-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.fab-layers {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 480px) {
+  .fab-row {
+    grid-template-columns: 1fr;
+  }
+}

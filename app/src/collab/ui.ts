@@ -10,6 +10,7 @@ import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
+import { FabOutputsDialog } from "./fab-outputs";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -892,6 +893,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("download").addEventListener("click", () =>
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
+  // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
+  const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
 
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
   // inspector and the editing keys are off until the page is back on the live board
@@ -1100,6 +1103,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     coords: page.coords,
     inspector,
     exchangeDialog,
+    fabOutputs,
     autoroute: autorouteControl,
     ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),

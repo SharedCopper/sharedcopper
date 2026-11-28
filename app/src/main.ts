@@ -13,6 +13,7 @@ import { installTestHooks } from "./testing";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
+import type { FabOutputsDialog } from "./collab/fab-outputs";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
@@ -509,6 +510,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
+  fabOutputs = api.fabOutputs;
   let info = projectInfo;
   if (!info) {
     // /b/<id>: a board alone deletes on its own; a project's board only with its project
@@ -545,12 +547,13 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Update Files… (a project), Delete board… or
-// Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Fabrication Outputs… (a live board), Update Files… (a
+// project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
+let fabOutputs: FabOutputsDialog | null = null;
 
 const projectTarget = (info: ProjectInfo): DeleteTarget => ({ kind: "project", id: info.id, name: info.title || info.name, hasBoard: !!info.board });
 
@@ -563,7 +566,7 @@ function offerDelete(target: DeleteTarget) {
 
 function openDocMenu() {
   const dialog = deleteDialog;
-  if (!dialog) return;
+  if (!dialog && !fabOutputs) return;
   const r = docMenuBtn.getBoundingClientRect();
   docMenuBtn.setAttribute("aria-expanded", "true");
   const done = () => docMenuBtn.setAttribute("aria-expanded", "false");
@@ -572,13 +575,15 @@ function openDocMenu() {
     label: "More actions",
     returnFocus: docMenuBtn,
     items: [
+      ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
-      { id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del },
+      ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
     ],
     onChoose: (id) => {
       done();
-      if (id === "update-files") updateFilesDialog?.open();
-      else dialog.open();
+      if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "update-files") updateFilesDialog?.open();
+      else dialog?.open();
     },
     onCancel: done,
   });

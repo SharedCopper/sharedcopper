@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# M10 verification in one go on the build host, after the wasm core and the native harness are built
+# M10 and M11 verification in one go on the build host, after the wasm core and the native harness are built
 # (scripts/build-kicad-wasm.sh build core-harness kicad-web-core; scripts/build-native.sh harness):
-# the M10 tests, then every existing suite, then the service image and its end-to-end test. Steps run
+# the M11 and M10 tests, then every existing suite, then the service image and its end-to-end test. Steps run
 # one after another (the browser tests use fixed ports).
 #   scripts/compare/m10-all.sh [step ...]     (default: all; names below)
 # Logs: build/logs/m10-all-<step>.log; exit codes in build/logs/m10-all.status ("done" at the end).
@@ -25,6 +25,9 @@ step() { # name command...
 }
 
 S=$ROOT/scripts
+# M11
+step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
+step pcb-exports bash "$S/pcb-exports-test.sh" cairo webgpu
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"

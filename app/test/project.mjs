@@ -795,13 +795,13 @@ try {
     const b = await livePage(`/b/${id}?name=Bob&renderer=${renderer}`, connected);
     await a.page.click("#doc-menu-btn");
     const boardMenu = await menuLabels(a.page);
-    await a.page.click(".popup-menu [role=menuitem]");
+    await a.page.click('.popup-menu [role=menuitem][data-label="Delete board…"]');
     const asked = await dialogState(a.page);
     await shot(a.page, "editor-delete-dialog");
     await a.page.keyboard.press("Escape");
     const escaped = { dialog: await dialogState(a.page), still: (await api("GET", `/api/boards/${id}`)).status };
     await a.page.click("#doc-menu-btn");
-    await a.page.click(".popup-menu [role=menuitem]");
+    await a.page.click('.popup-menu [role=menuitem][data-label="Delete board…"]');
     const [res] = await Promise.all([
       a.page.waitForResponse((r) => r.request().method() === "DELETE", { timeout: 60000 }),
       a.page.click("#delete-doc-dialog button.danger-btn"),
@@ -827,8 +827,8 @@ try {
     await a.ctx.close();
     await b.ctx.close();
     step({
-      name: "P20 editor menu: Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === "Update Files…,Delete project…" && projectMenuClosed && boardMenu.join() === "Delete board…" &&
+      name: "P20 editor menu (Fabrication Outputs… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
+      ok: projectMenu.join() === "Fabrication Outputs…,Update Files…,Delete project…" && projectMenuClosed && boardMenu.join() === "Fabrication Outputs…,Delete board…" &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
