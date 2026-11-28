@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// M11 e1 end to end: pcbnew's Board Setup, its Net Classes and Text Variables pages (app/src/collab/board-setup.ts,
-// core-harness/src/project_pieces.h), with the document server (data dir) and headless Chromium pages (Alice, Bob)
+// M11 e1 and e2a end to end: pcbnew's Board Setup (app/src/collab/board-setup.ts; core-harness/src/board_setup.h,
+// project_pieces.h), with the document server (data dir) and headless Chromium pages (Alice, Bob)
 // on one project (KiCad's complex_hierarchy demo) and on a board alone (pic_programmer).
 //   B1  the ⋯ menu's Board Setup… opens the panel on Net Classes with pcbnew's columns (mm) and the Default's values
 //   B2  a class added from the page with a clearance, a track width and a PCB colour and an assignment: one op group
@@ -13,8 +13,14 @@
 //   B5  two people: Bob's applied change to the Default arrives under Alice's unapplied one (she is told), and
 //       both are kept
 //   B6  Text Variables: Bob's variable reaches the schematic's project file (the project download)
+//   B9  Pre-defined Sizes: Bob's track width and via size are one board group (none on the schematic), sorted; Alice
+//       has them; the project download's .kicad_pro has them; Bob's undo takes them out again, a redo puts them back
+//   B10 Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting: a value of each from the page reaches
+//       Alice and the download; KiCad's checks refuse a via hole larger than the via and a text too thick
+//   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
+//   B12 the project downloaded for KiCad 10.0 has the board's settings
 //   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
-//   B8  phone width (390 px): the panel fits, a tap changes the page
+//   B8  phone width (390 px): the panel fits (the long pages too), a tap changes the page
 //
 //   node board-setup.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
 //                        --app <dist> --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -353,6 +359,161 @@ try {
       note,
     });
   }
+  // The project download's .kicad_pro
+  const downloadPro = async (format) => {
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=${format}&force=1`);
+    if (!res.ok) return { error: `${res.status} ${await res.text()}` };
+    const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    const text = Object.entries(z).filter(([n]) => n.endsWith(".kicad_pro")).map(([, d]) => new TextDecoder().decode(d)).join("");
+    return JSON.parse(text);
+  };
+  const at = (p, ptr) => p.page.locator(`#board-setup [data-ptr="${ptr}"]`);
+  const field = (p, ptr) => at(p, ptr).locator("input");
+  const radio = (p, ptr, label) => at(p, ptr).locator("[role=radio]", { hasText: exact(label) });
+
+  // B9 Pre-defined Sizes: one board group, none on the schematic, sorted; undo and redo
+  {
+    await openSetup(bob, "Pre-defined Sizes");
+    const b0 = await boardSeq(bob);
+    const s0 = (await schServer()).seq;
+    const before = (await boardPieces(bob))["board-sizes"].track_widths;
+    await bob.page.locator("#board-setup button", { hasText: "Add Track Width" }).click();
+    const rows = await bob.page.locator('#board-setup li[data-size^="track_widths-"]').count();
+    await entry(li(bob, "data-size", `track_widths-${rows}`), "Width (mm)").fill("0.123");
+    await bob.page.locator("#board-setup button", { hasText: "Add Via Size" }).click();
+    const vias = await bob.page.locator('#board-setup li[data-size^="via_dimensions-"]').count();
+    await entry(li(bob, "data-size", `via_dimensions-${vias}`), "Diameter (mm)").fill("0.7");
+    await entry(li(bob, "data-size", `via_dimensions-${vias}`), "Hole (mm)").fill("0.35");
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const sizes = (await boardPieces(alice))["board-sizes"];
+    const firstRow = await entry(li(bob, "data-size", "track_widths-1"), "Width (mm)").inputValue();
+    const pro = await downloadPro("native");
+    const ds = pro.board?.design_settings ?? {};
+    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    const noSchGroup = (await schServer()).seq === s0;
+    await ev(bob, () => window.kicadweb.collab.session.undo());
+    await settled([alice, bob]);
+    const undone = (await boardPieces(alice))["board-sizes"].track_widths;
+    await ev(bob, () => window.kicadweb.collab.session.redo());
+    await settled([alice, bob]);
+    const redone = (await boardPieces(alice))["board-sizes"].track_widths;
+    step({
+      name: "B9 Pre-defined Sizes: Bob's track width and via size are one board group, sorted, on Alice's page and in the project download; undo takes them out, redo puts them back",
+      ...checked({
+        oneGroup,
+        noSchGroup,
+        sorted: sizes.track_widths[0] === 0 && sizes.track_widths[1] === 0.123 && firstRow === "0.123",
+        via: sizes.via_dimensions.some((v) => v.diameter === 0.7 && v.drill === 0.35),
+        download: ds.track_widths?.includes(0.123) && ds.via_dimensions?.some((v) => v.diameter === 0.7),
+        undone: JSON.stringify(undone) === JSON.stringify(before),
+        redone: redone.includes(0.123),
+      }),
+      before,
+      sizes,
+      firstRow,
+    });
+  }
+
+  // B10 a value of each page from the page; KiCad's refusals
+  {
+    const b0 = await boardSeq(bob);
+    await openSetup(bob, "Zones");
+    await field(bob, "/defaults/zones/min_clearance").fill("0.45");
+    await radio(bob, "/defaults/zones/pad_connection", "Solid").click();
+    await applyAndWait(bob);
+    await openSetup(bob, "Teardrops");
+    await field(bob, "/teardrop_parameters/td_round_shape/td_length_ratio").fill("65");
+    await at(bob, "/teardrop_parameters/td_round_shape/td_curve_segcount").click();
+    await applyAndWait(bob);
+    await openSetup(bob, "Length-tuning Patterns");
+    await field(bob, "/tuning_pattern_settings/single_track_defaults/max_amplitude").fill("2.5");
+    await applyAndWait(bob);
+    await openSetup(bob, "Defaults");
+    await field(bob, "/defaults/silk_line_width").fill("0.18");
+    await field(bob, "/defaults/dimensions/arrow_length").fill("1.5");
+    await applyAndWait(bob);
+    await openSetup(bob, "Formatting");
+    const fp = at(bob, "/defaults/apply_defaults_to_fp_fields");
+    const fpWas = await fp.getAttribute("aria-checked");
+    await fp.click();
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const groups = (await boardSeq(alice)) - b0;
+    const ba = await boardPieces(alice);
+    const pro = await downloadPro("native");
+    const ds = pro.board?.design_settings ?? {};
+    const round = ds.teardrop_parameters?.find((t) => t.td_target_name === "td_round_shape");
+    // KiCad's refusals: nothing sent
+    const r0 = await boardSeq(bob);
+    await openSetup(bob, "Pre-defined Sizes");
+    await entry(li(bob, "data-size", "via_dimensions-1"), "Hole (mm)").fill("5");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const viaRefusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    await openSetup(bob, "Defaults");
+    await field(bob, "/defaults/silk_text_thickness").fill("0.9");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const textRefusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "B10 Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting from the page reach Alice and the download; a via hole larger than its via and a text too thick are refused",
+      ...checked({
+        fiveGroups: groups === 5,
+        zones: ba["board-zones"].defaults.zones.min_clearance === 0.45 && ds.defaults?.zones?.min_clearance === 0.45 && ba["board-zones"].defaults.zones.pad_connection === 2,
+        teardrops: ba["board-teardrops"].teardrop_parameters.td_round_shape.td_length_ratio === 0.65 && round?.td_length_ratio === 0.65 && round?.td_curve_segcount === 1,
+        tuning: ds.tuning_pattern_settings?.single_track_defaults?.max_amplitude === 2.5,
+        defaults: ds.defaults?.silk_line_width === 0.18 && ds.defaults?.dimensions?.arrow_length === 1500000,
+        formatting: String(ds.defaults?.apply_defaults_to_fp_fields) !== fpWas,
+        viaRefusal: /via/i.test(viaRefusal),
+        textRefusal: /Silk Layers: text thickness must be between/.test(textRefusal),
+        nothingSent: (await boardSeq(bob)) === r0,
+      }),
+      groups,
+      viaRefusal,
+      textRefusal,
+    });
+  }
+
+  // B11 Violation Severity: Clearance to Ignore, and the server's DRC reports none
+  {
+    const drcNow = async () => {
+      const seq = await boardSeq(alice);
+      await alice.page.click("#drc");
+      await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+      return ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /^Clearance violation/.test(m.description)).length);
+    };
+    const before = await drcNow();
+    await openSetup(bob, "Violation Severity");
+    await radio(bob, "/rule_severities/clearance", "Ignore").click();
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const after = await drcNow();
+    step({
+      name: "B11 Violation Severity: Clearance set to Ignore, and the server's DRC reports no clearance violation",
+      ...checked({ before: before > 0, after: after === 0, alice: (await boardPieces(alice))["board-severities"].rule_severities.clearance === "ignore" }),
+      before,
+      after,
+    });
+  }
+
+  // B12 KiCad 10.0's download has the board's settings
+  {
+    const pro = await downloadPro("kicad10");
+    const ds = pro.board?.design_settings ?? {};
+    step({
+      name: "B12 the project downloaded for KiCad 10.0 has the board's settings (sizes, zones, severities), and the schematic's text variables",
+      ...checked({
+        sizes: ds.track_widths?.includes(0.123),
+        zones: ds.defaults?.zones?.min_clearance === 0.45,
+        severities: ds.rule_severities?.clearance === "ignore",
+        variables: pro.text_variables?.BOARD_REV === "C",
+      }),
+      error: pro.error,
+    });
+  }
   await alice.ctx.close();
   await bob.ctx.close();
 
@@ -389,7 +550,13 @@ try {
     await openSetup(phone, "Text Variables", true);
     const f2 = await fit(phone, "board-setup");
     const pageNow = await ev(phone, () => window.kicadweb.collab.boardSetup.page);
-    step({ name: "B8 phone width (390 px): the Board Setup panel fits; a tap changes the page", ...checked({ netClasses: fits(f1), textVariables: fits(f2), tapped: pageNow === "text-variables" }), f1, f2 });
+    const long = {};
+    for (const label of ["Defaults", "Pre-defined Sizes", "Zones", "Teardrops", "Violation Severity"]) {
+      await openSetup(phone, label, true);
+      long[label] = fits(await fit(phone, "board-setup"));
+    }
+    await phone.page.screenshot({ path: join(out, "phone.png") });
+    step({ name: "B8 phone width (390 px): the Board Setup panel fits; a tap changes the page", ...checked({ netClasses: fits(f1), textVariables: fits(f2), tapped: pageNow === "text-variables", ...long }), f1, f2 });
     await phone.ctx.close();
   }
 } catch (e) {

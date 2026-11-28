@@ -41,6 +41,10 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
   `— in progress, <thread link>` to its line and committing that before starting (as ISSUES.md);
   each milestone gets its own worktree and sentinel checkout (as M7–M9). Unclaimed items whose
   dependencies are merged can run in parallel.
+- **A project's one `.kicad_pro`** (2026-11-28, M11 e2; the user's thread gave the decision): a project download
+  (and git commit) takes the schematic document's project file with the `board` section, and the other board-owned
+  sections (`pcbnew`, `tuning_profiles`, `component_class_settings`), from the board document's copy. Board-only
+  settings are not sent to the schematic's copy.
 - **Recommended order** (Claude, 2026-11-24): finish M9 → M10 → M11 (its increments in parallel)
   with P1/P2 alongside → M12 → M13 → M14 → the rest. B1 (history) is the cheapest big
   differentiator: the op log already holds it.
@@ -1157,6 +1161,25 @@ the checkout's `.cache/testboards` (lost once on sentinel, Findings).
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
+
+Increment e2 — in progress, worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
+`worktree-agent-a64c97fc7cfee07f8`, off `5c3dab4`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
+`patches/kicad/`, 84 patches), built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`.
+Sentinel disk at the start: 636G free.
+
+Decisions (increment e2a, Claude, 2026-11-28):
+- **The board-only pages are pieces of the board document** (`core-harness/src/board_setup.h`): `board-defaults`,
+  `board-formatting`, `board-sizes`, `board-zones`, `board-teardrops`, `board-tuning`, `board-severities`, read and
+  set through `BOARD_DESIGN_SETTINGS`' own PARAMs, ops as d1's (`props`, `complete`), with KiCad's panels' checks
+  and the parameters' own ranges. Pre-defined Sizes' lists are normalized as the panel saves them (sorted, empty
+  rows dropped, "use netclass" first). The teardrop shapes are keyed by target in the state (two people changing
+  different shapes keep both).
+- **Formatting** has the footprint defaults only; its dashed line ratios are board-file plot settings (e3).
+- **Teardrops**: the pinned KiCad's parameter load only ever turns curved edges on (`td_curve_segcount` 0 leaves
+  them), so a set turns them off first.
+- **The download's project file** is made in the core (`project_file.h` `ProjectFileWithBoard()`, KiCad's own
+  formatting), and for KiCad 10/9 before the downgrade, so the board's settings are downgraded and reported with the
+  rest (`SchExportOlder`'s `aBoardProject`).
 
 Increment e1 runs in worktree `.claude/worktrees/agent-aca59240318f872fb` (branch `worktree-agent-aca59240318f872fb`,
 off `773b170`), KiCad clone in its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 84 patches; e1 adds none),
