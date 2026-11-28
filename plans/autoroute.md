@@ -128,7 +128,9 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] Docker image (built, image-check + deploy-test pass)
 - [x] Tests, docs
 - [x] Pushed to master 4ca7a56 (Cameron OK'd, 2026-11-27); CI run 46106450394 success 2026-11-27 9:12 PM PST (05:12Z), image ghcr.io/cinderblock/sharedcopper:4ca7a56…
-- [ ] Deploy: ops pin bump (Renovate or Cameron); prod /healthz still at 1b9991d
+- [x] Deploy: Renovate moved the ops pin (ops afb7986, 2026-11-28 2:12 PM PST); prod at ededbdf,
+  `/healthz` names Freerouting 2.6.0; esp-xb2-head through `POST /api/autoroute` (2 passes) 492
+  added, 76 unconnected, as image-check
 - [ ] Route esp-xb2-prog once it is placed
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
