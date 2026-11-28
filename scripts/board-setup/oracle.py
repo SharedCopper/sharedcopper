@@ -56,6 +56,16 @@ def pieces_of(pro):
 BOARD_KEYS = ("board", "pcbnew", "tuning_profiles", "component_class_settings")
 
 
+def overlay(into, source):
+    """@a source's values over @a into's, objects key by key (project_file.h OverlayJson())."""
+    if not isinstance(into, dict) or not isinstance(source, dict):
+        return source
+    out = dict(into)
+    for k, v in source.items():
+        out[k] = overlay(into.get(k), v)
+    return out
+
+
 def holds(file, state):
     """Every value of @a state is in @a file (the file may hold more)."""
     if isinstance(state, dict):
@@ -141,7 +151,7 @@ for pcb in boards:
     def merged(text, other):
         doc = json.loads(text)
         return [k for k in sorted(set(other) | set(doc))
-                if doc.get(k) != (board_pro.get(k, other.get(k)) if k in BOARD_KEYS else other.get(k))], doc
+                if doc.get(k) != (overlay(other.get(k), board_pro[k]) if k in BOARD_KEYS and k in board_pro else other.get(k))], doc
 
     opened = json.load(open(os.path.join(os.path.dirname(pcb), name + ".kicad_pro"), encoding="utf-8"))
     for label, text, other in (("download", drc_step["downloadProjectFile"], sch_pro),
