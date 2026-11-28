@@ -100,6 +100,7 @@ import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync, zipSync } from "fflate";
 import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
+import { splitRules } from "./rules.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
 import type { TrashEntry } from "./trash.ts";
 
@@ -202,7 +203,7 @@ const { host, db, boards: store, projects } = await openData({
 let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}`);
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes });
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes });
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
@@ -573,11 +574,18 @@ function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearch
   const at = query.get("seq");
   if (at !== null && !(Number.isInteger(Number(at)) && Number(at) >= 0 && Number(at) <= doc.seq))
     return json(res, 400, { error: `no seq ${at} (the board is at ${doc.seq})` });
-  const pro = at === null ? doc.pro : doc.projectFileAt(Number(at));
-  if (!pro) return json(res, 404, { error: "this board was uploaded without a project file" });
-  const headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8", "X-SharedCopper-Seq": String(at ?? doc.seq) };
+  const held = at === null ? doc.pro : doc.projectFileAt(Number(at));
+  if (!held) return json(res, 404, { error: "this board was uploaded without a project file" });
+  // Custom rules come as KiCad keeps them: <board>.kicad_dru next to the .kicad_pro, both in a zip
+  const { pro, rules } = splitRules(core, held);
+  const headers: Record<string, string> = { "X-SharedCopper-Seq": String(at ?? doc.seq) };
+  const send = (data: Uint8Array, extra: Record<string, string> = {}) => {
+    if (!rules) return attachment(res, `${doc.name}.kicad_pro`, data, { ...headers, "Content-Type": "application/json; charset=utf-8", ...extra });
+    const zip = zipSync({ [`${doc.name}.kicad_pro`]: data, [`${doc.name}.kicad_dru`]: new TextEncoder().encode(rules) });
+    return attachment(res, `${doc.name}-project.zip`, zip, { ...headers, "Content-Type": "application/zip", ...extra });
+  };
   const format = query.get("format") ?? "kicad10";
-  if (format === "native") return attachment(res, `${doc.name}.kicad_pro`, pro, headers);
+  if (format === "native") return send(pro);
   if (format !== "kicad10" && format !== "kicad9") return json(res, 400, { error: `unknown format ${format}` });
   const target = format === "kicad10" ? "10.0" : "9.0";
   const r = JSON.parse(core.projectFileDowngrade(Buffer.from(pro).toString("utf8"), target)) as {
@@ -590,7 +598,7 @@ function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearch
   };
   if (!r.ok || (r.lossy && query.get("force") !== "1"))
     return json(res, 409, { error: r.error ?? "export would lose data; force it to export anyway", report: r });
-  return attachment(res, `${doc.name}.kicad_pro`, new TextEncoder().encode(r.text), { ...headers, "X-SharedCopper-Format": `KiCad ${target}` });
+  return send(new TextEncoder().encode(r.text), { "X-SharedCopper-Format": `KiCad ${target}` });
 }
 
 /** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */
@@ -941,7 +949,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const sch = projects!.schematicFiles(doc, query.get("format") ?? "kicad10", query.get("force") === "1", boardPro);
       if (!sch.ok) return json(res, sch.status, sch.body);
       if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
-      return attachment(res, `${meta.name}.zip`, await projects!.zip(id, board, sch.files), headers);
+      const rules = boardPro ? splitRules(core, boardPro).rules : null;
+      return attachment(res, `${meta.name}.zip`, await projects!.zip(id, board, sch.files, rules), headers);
     });
   }
 

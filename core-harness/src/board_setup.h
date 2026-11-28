@@ -15,6 +15,7 @@
  *                       keep theirs)
  *   "board-tuning"      Length-tuning Patterns
  *   "board-severities"  Violation Severity
+ *   "design-rules"      Custom Rules (the board's .kicad_dru, in the project file: design_rules.h)
  * The schematic has none of these: a project's download takes the "board" section of the project file
  * from the board's copy (project_file.h ProjectFileWithBoard()).
  */

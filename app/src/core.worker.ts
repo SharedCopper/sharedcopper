@@ -48,6 +48,7 @@ import type {
   CvpcbFootprintList,
   CvpcbSymbols,
   BomPresets,
+  RuleCheck,
   BoardSetup,
   FieldsTable,
   UpdatePcbOptions,
@@ -69,6 +70,7 @@ interface KiCadCore {
   version(): string;
   setEnv(name: string, value: string): void;
   loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
+  checkDesignRules(board: number, rules: string): string;
   freeBoard(board: number): void;
   stats(board: number): string;
   viewerCreate(board: number, width: number, height: number): number;
@@ -827,6 +829,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
+  },
+  "kicadweb.boardsetup.v1.CheckRules"({ rules }) {
+    if (!board) return { ok: false, messages: [{ severity: "error", text: "no board open" }] };
+    return JSON.parse(need().checkDesignRules(board, rules)) as RuleCheck;
   },
   "kicadweb.schdraw.v1.Tool"({ tool }) {
     return schEdit((c, s) => c.schDrawTool(s, tool));

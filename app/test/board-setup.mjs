@@ -17,6 +17,9 @@
 //       has them; the project download's .kicad_pro has them; Bob's undo takes them out again, a redo puts them back
 //   B10 Constraints, Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting: a value of each from the page reaches
 //       Alice and the download; KiCad's checks refuse a via hole larger than the via and a text too thick
+//   B15 Custom Rules: KiCad's syntax check names the line of an error; Bob's rule applied reaches Alice, the server's
+//       DRC reports violations of it, and the project downloads <name>.kicad_dru (its .kicad_pro without our key)
+//   B16 Update Files with a new .kicad_dru: the board takes it
 //   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
 //   B12 the project downloaded for KiCad 10.0 has the board's settings
 //   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
@@ -489,6 +492,70 @@ try {
       constraintRefusal,
       viaRefusal,
       textRefusal,
+    });
+  }
+
+  // The project download's files by name (top folder removed)
+  const downloadFiles = async (format) => {
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=${format}&force=1`);
+    if (!res.ok) return {};
+    const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    return Object.fromEntries(Object.entries(z).map(([n, d]) => [n.split("/").slice(1).join("/"), new TextDecoder().decode(d)]));
+  };
+  const RULE = '(version 1)\n(rule big_via_hole\n  (constraint hole_size (min 2mm))\n  (condition "A.Type == \'Via\'"))\n';
+
+  // B15 Custom Rules
+  {
+    await openSetup(bob, "Custom Rules");
+    const editor = bob.page.locator("#board-setup textarea.rules-editor");
+    const checkButton = bob.page.locator("#board-setup button", { hasText: "Check Rule Syntax" });
+    const messages = bob.page.locator("#board-setup .rules-messages li");
+    await editor.fill('(version 1)\n(rule broken\n  (constraint no_such_constraint (min 1mm)))\n');
+    await checkButton.click();
+    await messages.first().waitFor({ timeout: 30000 });
+    const errors = await messages.allTextContents();
+    await editor.fill(RULE);
+    await checkButton.click();
+    await bob.page.waitForFunction(() => document.querySelector("#board-setup .rules-messages")?.textContent.includes("No errors found."), null, { timeout: 30000 });
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const alicesRules = (await boardPieces(alice))["design-rules"].sharedcopper.design_rules;
+    const seq = await boardSeq(alice);
+    await alice.page.click("#drc");
+    await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+    const named = await ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /big_via_hole/.test(m.description)).length);
+    const native = await downloadFiles("native");
+    const old = await downloadFiles("kicad10");
+    step({
+      name: "B15 Custom Rules: an error is reported with its line; the applied rule reaches Alice, the server's DRC reports it, and the download has the .kicad_dru (no SharedCopper key in the .kicad_pro)",
+      ...checked({
+        errorLine: errors.some((t) => /ERROR/.test(t) && /line 3/.test(t)),
+        alice: alicesRules === RULE,
+        drc: named > 0,
+        dru: native[`${PROJECT}.kicad_dru`] === RULE && old[`${PROJECT}.kicad_dru`] === RULE,
+        stripped: !("sharedcopper" in JSON.parse(native[`${PROJECT}.kicad_pro`] ?? "{}")) && !("sharedcopper" in JSON.parse(old[`${PROJECT}.kicad_pro`] ?? "{}")),
+      }),
+      errors,
+      named,
+    });
+  }
+
+  // B16 an imported .kicad_dru is the board's
+  {
+    const imported = '(version 1)\n(rule imported_rule\n  (constraint track_width (min 0.1mm)))\n';
+    const f = new FormData();
+    f.append("files", new Blob([imported]), `${PROJECT}.kicad_dru`);
+    f.append("paths", JSON.stringify([`${PROJECT}.kicad_dru`]));
+    f.append("by", "Carol");
+    const res = await fetch(`${base}/api/projects/${projectId}/files`, { method: "POST", body: f });
+    const body = await res.json();
+    await settled([alice, bob]);
+    const ba = (await boardPieces(alice))["design-rules"].sharedcopper.design_rules;
+    const native = await downloadFiles("native");
+    step({
+      name: "B16 Update Files with a new .kicad_dru: the board takes it (a board version), and the download writes it",
+      ...checked({ ok: res.ok, board: ba === imported, version: typeof body.versions?.board === "number", download: native[`${PROJECT}.kicad_dru`] === imported }),
+      body: JSON.stringify(body).slice(0, 600),
     });
   }
 

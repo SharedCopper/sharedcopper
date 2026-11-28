@@ -2,7 +2,7 @@
 //
 // pcbnew's Board Setup as a panel beside the board (DIALOG_BOARD_SETUP's pages, KiCad's labels): Net Classes
 // (pcbnew's columns), Text Variables, Defaults and Formatting (Text & Graphics), and Constraints, Pre-defined Sizes,
-// Zones, Teardrops, Length-tuning Patterns and Violation Severity (Design Rules). Each page is a piece of the board's
+// Zones, Teardrops, Length-tuning Patterns, Custom Rules and Violation Severity (Design Rules). Each page is a piece of the board's
 // project file (core-harness/src/board_setup.h; lengths in mm, as the file holds them): Apply is one edit of the
 // board's collaboration session (setup/panel.ts). Net Classes and Text Variables are the schematic's too
 // (project_pieces.h): in a project the same change then goes to the schematic's session, as KiCad's two editors
@@ -31,6 +31,7 @@ const PAGES: [BoardSetupPage, string][] = [
   ["board-zones", "Zones"],
   ["board-teardrops", "Teardrops"],
   ["board-tuning", "Length-tuning Patterns"],
+  ["design-rules", "Custom Rules"],
   ["board-severities", "Violation Severity"],
 ];
 
@@ -169,6 +170,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "board-zones": () => this.zonesPage(),
       "board-teardrops": () => this.teardropsPage(),
       "board-tuning": () => this.tuningPage(),
+      "design-rules": () => this.rulesPage(),
       "board-severities": () => this.severityPage(this.severities),
     };
     return fill[page]();
@@ -204,6 +206,51 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   private disabled<E extends HTMLElement>(el: E, off: boolean): E {
     if (off) for (const c of el.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) c.disabled = true;
     return el;
+  }
+
+  /** PANEL_SETUP_RULES: the board's .kicad_dru as text, with KiCad's syntax check. Apply saves it as typed
+   *  (as KiCad does: DRC reports a rules file it can't read). */
+  private rulesPage() {
+    const ptr = "/sharedcopper/design_rules";
+    const editor = Object.assign(document.createElement("textarea"), {
+      className: "rules-editor",
+      rows: 16,
+      wrap: "off",
+      spellcheck: false,
+      value: String(this.get(ptr) ?? ""),
+      placeholder: "(version 1)",
+    });
+    editor.dataset.ptr = ptr;
+    editor.dataset.label = "Custom Rules";
+    editor.setAttribute("aria-label", "Custom design rules");
+    editor.addEventListener("keydown", (e) => e.stopPropagation());
+    editor.addEventListener("input", () => this.set(ptr, editor.value));
+    const results = document.createElement("ul");
+    results.className = "rules-messages";
+    results.setAttribute("aria-label", "Rule check results");
+    results.setAttribute("aria-live", "polite");
+    const check = button("Check Rule Syntax", () => {
+      void this.deps.core.request("kicadweb.boardsetup.v1.CheckRules", { rules: editor.value }).then((r) => {
+        const items = r.messages.map((m) => {
+          const li = document.createElement("li");
+          li.className = m.severity;
+          const where = m.line ? ` (line ${m.line}, column ${m.column})` : "";
+          // A message with a line takes the cursor there, as KiCad's links do
+          if (m.line) li.append(button(`${m.text}${where}`, () => goTo(m.line!, m.column ?? 1), "link-btn"));
+          else li.textContent = m.text;
+          return li;
+        });
+        if (!items.length) items.push(Object.assign(document.createElement("li"), { className: "info", textContent: "No errors found." }));
+        results.replaceChildren(...items);
+      });
+    });
+    const goTo = (line: number, column: number) => {
+      const lines = editor.value.split("\n");
+      const at = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + column - 1;
+      editor.focus();
+      editor.setSelectionRange(at, at);
+    };
+    return [group("Design Rules", editor, this.actions(check), results), note("KiCad's custom rule syntax, kept with the board and written to its .kicad_dru in downloads.")];
   }
 
   // ---- Text & Graphics

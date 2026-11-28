@@ -33,6 +33,7 @@
 #include "basics.h"
 #include "board_setup.h"
 #include "capture.h"
+#include "design_rules.h"
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
@@ -1244,8 +1245,19 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         std::string err;
         projectBefore = projectFileText( board );
 
+        // A project file KiCad wrote (an import) has no custom rules of ours: the board keeps its own
+        // (an import of the .kicad_dru sets them with the "design-rules" piece)
+        if( !KICADWEB::ProjectFileRules( *projectFile ) )
+        {
+            if( std::optional<std::string> rules = KICADWEB::ProjectFileRules( projectBefore ) )
+                projectFile = KICADWEB::ProjectFileWithRules( *projectFile, *rules );
+        }
+
         if( !KICADWEB::ReloadProjectFile( *board->GetProject(), *projectFile, &err ) )
             return errorJson( err );
+
+        if( std::optional<std::string> rules = KICADWEB::ProjectFileRules( *projectFile ) )
+            KICADWEB::SetBoardRules( *board, *rules );
 
         projectFileLoaded( board );
     }

@@ -81,6 +81,18 @@ def board_pages(pro, last):
     return bad
 
 
+def write_project(directory, name, text):
+    """The project file KiCad gets, as a download writes it: SharedCopper's key taken out, its custom rules as
+    <name>.kicad_dru."""
+    doc = json.loads(text)
+    rules = doc.pop("sharedcopper", {}).get("design_rules")
+    with open(os.path.join(directory, name + ".kicad_pro"), "w", encoding="utf-8", newline="") as f:
+        f.write(json.dumps(doc, indent=2) + "\n")
+    if rules:
+        with open(os.path.join(directory, name + ".kicad_dru"), "w", encoding="utf-8", newline="") as f:
+            f.write(rules)
+
+
 def drc(directory, name):
     out = os.path.join(directory, "drc-kicad-cli.json")
     env = dict(os.environ, KICAD_CONFIG_HOME=cfg, LD_LIBRARY_PATH=cli_lib)
@@ -133,6 +145,11 @@ for pcb in boards:
                 print(f"     {k}: file {json.dumps(held[k])[:300]}")
                 print(f"     {' ' * len(k)}  state {json.dumps(last[k])[:300]}")
 
+    rules = last["design-rules"]["sharedcopper"]["design_rules"]
+    held_rules = board_pro.get("sharedcopper", {}).get("design_rules")
+    print(f"  the board's custom rules: {'in its project file' if held_rules == rules and rules else 'MISSING'}")
+    failed |= held_rules != rules or not rules
+
     bad = board_pages(board_pro, last)
     pages = sorted(k for k in last if k.startswith("board-"))
     print(f"  board project file: {', '.join(pages)} {'as the last state' if pages and not bad else 'DIFFER: ' + ', '.join(bad)}")
@@ -159,15 +176,13 @@ for pcb in boards:
     shutil.copytree(os.path.dirname(pcb), original_dir)
     shutil.copytree(os.path.dirname(pcb), final_dir)
     shutil.copyfile(os.path.join(sync, f"sync-native-{name}.json.copy0.kicad_pcb"), os.path.join(final_dir, name + ".kicad_pcb"))
-    with open(os.path.join(final_dir, name + ".kicad_pro"), "w", encoding="utf-8", newline="") as f:
-        f.write(drc_step["projectFile"])
+    write_project(final_dir, name, drc_step["projectFile"])
     theirs, err = drc(final_dir, name)
     before, err0 = drc(original_dir, name)
     # (and on the project file the download writes)
     download_dir = os.path.join(work, name, "download")
     shutil.copytree(final_dir, download_dir, ignore=shutil.ignore_patterns("drc-kicad-cli.json"))
-    with open(os.path.join(download_dir, name + ".kicad_pro"), "w", encoding="utf-8", newline="") as f:
-        f.write(drc_step["downloadProjectFile"])
+    write_project(download_dir, name, drc_step["downloadProjectFile"])
     downloaded, err1 = drc(download_dir, name)
     err = err or err1
     if err or err0:
@@ -193,6 +208,8 @@ for pcb in boards:
                     print(f"       ours: {x[:400]}")
                 for x in sorted(only_theirs)[:2]:
                     print(f"       kicad-cli: {x[:400]}")
+    named = sum(1 for v in theirs.get("violations", []) if "big_via_hole" in v.get("description", ""))
+    print(f"  violations of the custom rule in kicad-cli's report: {named}")
     same_download = canonical(downloaded) == canonical(theirs)
     failed |= not same_download
     print(f"  DRC with the download's project file: {'as with the board copy' if same_download else 'DIFFERS'}")

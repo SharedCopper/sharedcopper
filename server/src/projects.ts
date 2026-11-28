@@ -62,7 +62,8 @@ import {
 } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
-import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, SchematicModel } from "./model.ts";
+import { splitRules, withRules } from "./rules.ts";
+import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
@@ -304,6 +305,12 @@ export class ProjectStore {
     return f ? this.need(id, f.sha256, path) : null;
   }
 
+  /** The project's .kicad_dru now, or null. */
+  async rules(id: string): Promise<string | null> {
+    const data = await this.file(id, `${this.meta(id).name}.kicad_dru`);
+    return data ? new TextDecoder().decode(data) : null;
+  }
+
   /** The project's files (as uploaded or last imported) whose kind @a want takes, by path. */
   private async readFiles(id: string, want: (kind: FileKind) => boolean) {
     const files = new Map<string, Uint8Array>();
@@ -333,11 +340,15 @@ export class ProjectStore {
     }
 
     const id = randomBytes(8).toString("hex").slice(0, 10);
+    // The board's project file holds the custom rules (rules.ts)
+    let boardPro = p.files.get(`${p.name}.kicad_pro`) ?? null;
+    const dru = p.files.get(`${p.name}.kicad_dru`);
+    if (boardPro && dru) boardPro = withRules(this.core, boardPro, new TextDecoder().decode(dru));
     const board = p.board
       ? (
           await this.boards.create({
             pcb: p.board,
-            pro: p.files.get(`${p.name}.kicad_pro`) ?? null,
+            pro: boardPro,
             fileName: `${p.name}.kicad_pcb`,
             title: upload.title,
             uploadedBy: upload.uploadedBy,
@@ -398,22 +409,26 @@ export class ProjectStore {
   /**
    * The project as a zip: `<name>/` with every file as uploaded, the board replaced by @a board (the
    * live document's save) when given, and the schematic files (schematicFiles()) in place of the
-   * uploaded ones.
+   * uploaded ones. @a rules, the board's custom rules (rules.ts), replace `<name>.kicad_dru` ("" leaves
+   * it out; null keeps the project's).
    */
-  async zip(id: string, board: Uint8Array | null, sch: Record<string, string>): Promise<Uint8Array> {
+  async zip(id: string, board: Uint8Array | null, sch: Record<string, string>, rules: string | null): Promise<Uint8Array> {
     const meta = this.meta(id);
+    const druPath = `${meta.name}.kicad_dru`;
+    const files = rules === null ? sch : { ...sch, ...(rules ? { [druPath]: rules } : {}) };
     const shas = new Map(this.db.projectFiles(id).map((f) => [f.path, f.sha256]));
     const entries: Zippable = {};
     const enc = new TextEncoder();
     for (const f of meta.files) {
-      if (f.kind === "schematic" && !(f.path in sch)) continue; // a sheet file no sheet shows any more
+      if (f.kind === "schematic" && !(f.path in files)) continue; // a sheet file no sheet shows any more
+      if (f.path === druPath && rules === "") continue;
       const data =
         f.kind === "board" && board ? board
-        : f.path in sch ? enc.encode(sch[f.path])
+        : f.path in files ? enc.encode(files[f.path])
         : await this.need(id, shas.get(f.path)!, f.path);
       entries[`${meta.name}/${f.path}`] = [data, { mtime: new Date() }];
     }
-    for (const [path, text] of Object.entries(sch))
+    for (const [path, text] of Object.entries(files))
       if (!meta.files.some((f) => f.path === path)) entries[`${meta.name}/${path}`] = [enc.encode(text), { mtime: new Date() }];
     return zipSync(entries, { level: 6 });
   }
@@ -680,9 +695,15 @@ export class ProjectStore {
     }
 
     // ---- The board: the imported board file (with the .kicad_pro, imported or current), or only
-    // the .kicad_pro's design rules and net classes
-    if (board && (pcb || pro)) {
-      const proText = pro ?? board.pro;
+    // the .kicad_pro's design rules and net classes, and the custom rules (an imported or removed
+    // .kicad_dru; else the board's own)
+    const druPath = `${meta.name}.kicad_dru`;
+    const dru = others.get(druPath);
+    const druChanged = (dru !== undefined && fileChanges.some((f) => f.path === druPath && f.action !== "unchanged")) || removals.has(druPath);
+    if (board && (pcb || pro || druChanged)) {
+      let proText = pro ?? board.pro;
+      const rules = dru ? new TextDecoder().decode(dru.data) : removals.has(druPath) ? "" : board.pro ? splitRules(this.core, board.pro).rules : null;
+      if (proText && rules !== null) proText = withRules(this.core, proText, rules);
       let target: number;
       if (pcb) {
         let canonical: Uint8Array;
@@ -694,8 +715,12 @@ export class ProjectStore {
         target = board.model.load(canonical, `${board.name}-import`, proText);
       } else {
         target = board.copyNow(`${board.name}-import`);
+        if (!proText) {
+          board.model.free(target);
+          throw new ImportError(422, `the board has no project file to hold ${druPath}`);
+        }
         const r = JSON.parse(
-          board.model.apply(target, JSON.stringify([{ kind: "modify", kiid: PROJECT_FILE_KIID, state: Buffer.from(pro!).toString("base64") }]), false),
+          board.model.apply(target, JSON.stringify([{ kind: "modify", kiid: PROJECT_FILE_KIID, state: Buffer.from(proText).toString("base64") }]), false),
         ) as { ok: boolean; error?: string };
         if (!r.ok) {
           board.model.free(target);
@@ -713,7 +738,8 @@ export class ProjectStore {
       const b = base.board;
       if (b !== undefined && board.seq !== b) {
         const since = board.changesSince(b);
-        if (pcb || since.kiids.has(PROJECT_FILE_KIID)) conflicts.board = { base: b, seq: board.seq, versions: since.versions };
+        if (pcb || [PROJECT_FILE_KIID, ...PROJECT_PIECE_KIIDS].some((k) => since.kiids.has(k)))
+          conflicts.board = { base: b, seq: board.seq, versions: since.versions };
       }
     }
 
