@@ -1018,6 +1018,18 @@ Decisions (increment e, Claude, 2026-11-27, from the source at the pinned commit
   the root either). In the page they are actions of the item card when a sheet symbol is picked, inline (no
   dialog). New / Delete Top-Level Sheet are left out (KiCad 10's virtual root is not an item of the document).
 
+Steps (increment e):
+1. [x] Patch 0073 (the net navigator's item text as a function); core `sch_find` (Find, Replace, Replace All, the
+       navigator's nets and a net's items, sheet rename and page number), Embind, script steps (`find`, `netNav`,
+       `replace`, `replaceAll`, `sheetRename`, `sheetPage`); wasm and native link on the first try
+2. [x] Smoke (`scripts/sch-find/smoke.sh`: 28 steps on 4 projects, all converged, native == wasm; kicad-cli's XML
+       netlist of the final files has our nets) after two fixes (Findings: field ties, references of reused sheets)
+3. [x] App: `find-panel.ts` (Find and Replace, Net Navigator), the item card's Rename / Edit Page Number, Ctrl+F, F3;
+       e2e E1–E8 (`scripts/sch-find-test.sh`, 9/9 on Cairo and WebGPU), KiCad 10.0.8 round trip
+4. [x] Every suite (`m10-all.sh`, now 42, on `01ba6682`; the board suites rerun green once the test boards were
+       back), Gemini 4 Neon review (done), merge with master's autoroute (its KiCad patches take 0073–0075, ours
+       move to 0076)
+
 Decisions (increment f, Claude, 2026-11-27, from the source at the pinned commit):
 - **Plots and netlists are kicad-cli's jobs on the server**, as c's BOM: KiCad patch 0074 moves `JobExportPlot()`,
   `JobExportNetlist()` and `InitRenderSettings()` unchanged into `eeschema/sch_export_jobs.cpp` (`RunSchPlotJob()`,

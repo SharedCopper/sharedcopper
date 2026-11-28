@@ -451,3 +451,49 @@ rewrites ("leave blank to inherit from Default", "Use ${NAME} in text or fields 
 Embed fonts take effect when you select Apply."), the usage rewrite (color, aliases, "immediately"), "schematic and
 project settings" in the README, the net chains' empty state ("No net chains. Create net chains in desktop KiCad.")
 and plurals, "in the chain", the quoted file name; kept KiCad's "Member net/alias name cannot be empty.".
+
+## Increment e: Find / Find and Replace, the net navigator, sheet rename and page number
+
+`core-harness/src/sch_find.h`: SCH_FIND_REPLACE_TOOL's model without the frame. A sheet's candidates are
+nextMatch()'s (each item; a symbol's fields and pins, a sheet's fields and pins, a label's fields; by position), the
+sheets in page order, each tested with KiCad's own `Matches()` on the dialog's SCH_SEARCH_DATA; the core returns
+every match and the page steps through them as FindNext() does. Replace and Replace All are KiCad's `Replace()` in
+one capturing commit each. The net navigator is RefreshNetNavigator()'s data with the tree's own item text (KiCad
+patch 0073 makes `GetNetNavigatorItemText()` a function). Rename and Edit Page Number are the hierarchy pane's, on
+the sheet symbol in its parent's file.
+
+### Core (`scripts/sch-find/smoke.sh`)
+
+28 schematic steps on pic_programmer, video, complex_hierarchy and kit-dev-coldfire-xilinx_5213, every step converged
+and every copy listing the same matches, native == wasm: Find with each option (match case, whole words, regex, pins,
+hidden fields, net names, the current sheet only); the net navigator's nets and GND's items; Replace of one match and
+its undo; Replace All of the power symbols' GND values (and labels) with GND_A, undo, redo; Replace All of references
+by regex, nothing without "Replace matches in reference designators" and every one with it, undone; a sub-sheet
+renamed and renumbered (a page number with a space and a root rename refused), undo, redo; ERC. kicad-cli's XML
+netlist of the final files has our nets and components on all four, with GND_A.
+
+Found on the way: KiCad breaks position ties by the items' KIIDs, and a field's KIID is made at each load, so copies
+listed fields at one place in different orders: ties go by the top item's KIID and the field's index or pin's KIID.
+A reused sheet's reference fields keep the text of the instance last shown, so the copy that replaced references
+described them with the old text: Find brings each sheet's references up to date first, as the frame does when it
+shows a sheet (the save writes the ordinal instance's reference either way). The power symbols' values are hidden
+fields in these demos: the steps search hidden fields.
+
+### Two browsers (`scripts/sch-find-test.sh`, Cairo and WebGPU)
+
+E1–E8 and the download, 9/9 on both renderers: Ctrl+F opens Find with the text focused, Find shows the first match on
+its sheet selected, F3 the next ("Match 2 of 26."); the current sheet only, "Reached end of sheet."; Replace changes
+the match shown (one group) and shows the next, undo; Replace All (one group, "Replaced N matches."), Bob finds the
+new text, undo; references only with "Replace matches in reference designators"; the net navigator's wildcard filter,
+GND's items by sheet, an item shown and selected, GND highlighted; a sub-sheet renamed and renumbered from the item
+card (a group each), Alice's sheets follow, "7 b" refused; phone width. The first runs found Find's boxes in the
+core's units (100 nm) where the page works in nm: the core now answers in nm, as the viewer does. KiCad 10.0.8 round
+trip: the sheets re-save at 20260306, ERC exit 0.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (42 suites; e adds `sch-find-smoke` and `sch-find`) on `01ba6682`, 2026-11-27
+8:00–9:38 PM PST (04:00Z–05:38Z): every schematic, project, app, collab, image and deploy suite green; the board
+suites that need the test boards failed for want of the checkout's `.cache/testboards` (lost on sentinel during the
+run, Findings), and project-sync failed U4/U5 on WebGPU (ISSUES.md's flake). With the test boards back, those 13
+suites reran green, 9:38–10:04 PM PST (05:38Z–06:04Z).
