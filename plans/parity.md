@@ -1893,6 +1893,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - [x] M11 increment e1 (Board Setup's Net Classes and Text Variables) and the dead job worker fix: merged into
       master after every suite passed (47/49 at once, the two known flakes on a rerun): `a5b9eb3`, `952e243`,
       `0bf9e20`, `71dccae`, `e0b3977`. Sentinel: 636G free; nothing removed.
+      CI "Build image" run 46187396576 succeeded (2026-11-28 1:04 PM PST, 21:04Z); production's `/healthz` then showed
+      `86be142` (g): e1 reaches it through the ops repo's Renovate bump.
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
