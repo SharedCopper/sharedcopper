@@ -160,6 +160,10 @@ const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 /** What the history operations (B1, B1b) name as a group's source. */
 export const HISTORY_WHATS = ["Restore", "Restore area", "Restore selection", "Revert", "Replay"];
 
+/** What else a group may say it was computed from on its own document: an autoroute run's routes
+ *  (source.seq: the seq the board was exported at). Summarized as "Autoroute: added 3 tracks". */
+export const OWN_SOURCE_WHATS = [...HISTORY_WHATS, "Autoroute"];
+
 const versionText = (seq: number, nameOf: (seq: number) => string | undefined) => {
   const name = nameOf(seq);
   return `version ${seq}${name ? ` (${name})` : ""}`;

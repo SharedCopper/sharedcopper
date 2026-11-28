@@ -85,6 +85,9 @@ import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
 import { JobRunner } from "./jobs.ts";
+import { freeroutingFromEnv } from "./router/freerouting.ts";
+import { autoroute } from "./router/router.ts";
+import { availableParallelism } from "node:os";
 import { checkGit, DbGitCommitStore, FileGitBridge } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
@@ -170,7 +173,13 @@ if (appDir && !sourceUrl) console.warn(`warning: ${sourceMissing}; /source answe
 const started = Date.now();
 const t0 = performance.now();
 const core = await loadCore(coreOptions);
-const jobs = new JobRunner(coreOptions);
+// Autorouting (plans/autoroute.md): the router process, if configured; runs share AUTOROUTE_SLOTS
+const router = freeroutingFromEnv(env, availableParallelism(), existsSync);
+const routeSlots = Number(env.AUTOROUTE_SLOTS ?? 1);
+if (!Number.isInteger(routeSlots) || routeSlots < 1)
+  throw new Error(`AUTOROUTE_SLOTS must be a whole number, at least 1 (got ${JSON.stringify(env.AUTOROUTE_SLOTS)})`);
+console.log(router ? `autorouting: ${router.name}, ${routeSlots} at a time` : "autorouting: off (FREEROUTING_JAR is not set)");
+const jobs = new JobRunner(coreOptions, router, routeSlots);
 jobs.warm();
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
@@ -328,7 +337,10 @@ async function readForm(req: IncomingMessage) {
 }
 
 async function readUpload(req: IncomingMessage) {
-  const form = await readForm(req);
+  return uploadFrom(await readForm(req));
+}
+
+async function uploadFrom(form: FormData) {
   const pcb = form.get("pcb");
   if (!(pcb instanceof File)) throw Object.assign(new Error("missing the pcb file field"), { status: 400 });
   if (pcb.size > cfg.maxUploadBytes) throw Object.assign(new Error("upload too large"), { status: 413 });
@@ -426,6 +438,48 @@ async function historyApi(
     return void res.end(data);
   }
   return json(res, 404, { error: "unknown endpoint" });
+}
+
+/**
+ * POST /api/autoroute (multipart: pcb, pro?, options? (JSON AutorouteOptions)): route a board file once,
+ * outside any document (the headless path: scripts/autoroute/route.ts). Answers NDJSON as it goes: a
+ * {"progress": {...}} line per step, then {"done": {added, removed, kept, skipped, unconnected, router,
+ * ms, last}, "pcb": "<base64 of the routed .kicad_pcb>"} or {"error": "..."}. Closing the request
+ * cancels the run.
+ */
+async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+  if (!router) return json(res, 503, { error: "autorouting is not set up on this server" });
+  let upload: Awaited<ReturnType<typeof readUpload>>;
+  let options: Record<string, unknown> = {};
+  try {
+    const form = await readForm(req);
+    upload = await uploadFrom(form);
+    const o = form.get("options");
+    if (typeof o === "string" && o.trim()) options = JSON.parse(o) as Record<string, unknown>;
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw bad(400, "options: expected a JSON object");
+  } catch (e) {
+    return json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
+  }
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) abort.abort();
+  });
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+  const line = (o: unknown) => res.write(`${JSON.stringify(o)}\n`);
+  const stem = upload.fileName.replace(/\.kicad_pcb$/i, "") || "board";
+  const board = { pcb: upload.pcb, pro: upload.pro, stem, seq: 0 };
+  try {
+    line({ progress: { stage: "queued", message: "Waiting for the router" } });
+    const r = await jobs.routeSlot(abort.signal, () =>
+      autoroute(jobs.boardSide, router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true }),
+    );
+    const { added, removed, kept, skipped, unconnected } = r.imported;
+    line({ done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
+  } catch (e) {
+    if (!abort.signal.aborted) line({ error: String((e as Error)?.message ?? e) });
+  }
+  res.end();
 }
 
 async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
@@ -804,6 +858,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       boards: store ? store.count() : fileDocs.size,
       projects: projects ? projects.count() : 0,
       open: host.openIds().length,
+      autoroute: router?.name ?? null,
     });
   }
   if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
@@ -817,6 +872,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
 
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
+  if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
 
   // A project as a git repository (B3b): /git/<id>[.git]/info/refs, git-upload-pack, git-receive-pack
   if (parts[0] === "git" && parts.length >= 2) {

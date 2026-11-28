@@ -23,7 +23,9 @@ browser's core: what a click, a box or a drag takes, the modifiers, the clarific
 selection filter behave as in pcbnew (M5, [results](docs/build/m5-results.md)). Change Footprints
 runs KiCad's own exchange code in the core (request API and a Node CLI that applies a list of
 changes to a live board as a collaborator, `scripts/exchange/`; the page has a Change Footprint
-dialog). Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
+dialog). Autoroute runs the stock Freerouting on the server through KiCad's own Specctra export and
+session import: everyone sees the progress, the routes land as one undoable change, and a Node CLI
+routes a board file without a browser ([docs/deploy.md](docs/deploy.md#autoroute)). Placement (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move
 Exactly, Position Relative To and Create Array run KiCad's own code, with polar entry, the local
 origin and polar coordinates in the status bar; each user's view of a board (layers, display options,
 active layer, selection filter, viewport, panels) is remembered for them alone. Decoupling links
@@ -131,7 +133,9 @@ source (and our patches to KiCad files) stays under KiCad's GPL-3.0-or-later; se
 licenses permits combining them, and the combined application is governed by AGPL-3.0-or-later.
 KiCad's footprint libraries are CC-BY-SA 4.0 with the KiCad libraries exception: the container image
 serves an unmodified release (`fplib.lock`) with its `LICENSE.md` (at `/fplib/LICENSE.md`), and
-the footprint chooser credits and links both.
+the footprint chooser credits and links both. The autorouter is the stock Freerouting release
+(GPL-3.0-or-later, `freerouting.lock`), run unmodified as a separate program on Eclipse Temurin
+(GPL-2.0 with the Classpath Exception); both ship in the container image as published.
 
 Every page links to `/source`, which redirects to the exact commit the server was built from
 (`SHAREDCOPPER_SOURCE` and `SHAREDCOPPER_REVISION`, from the image's `SOURCE_URL` and `GIT_SHA`

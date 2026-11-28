@@ -32,6 +32,8 @@ Environment (all optional; the image sets the paths):
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
+| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/healthz` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
+| `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), Freerouting's thread ceiling per run, and its Java heap (`-Xmx`) |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: kicad-symbols 10.0.8), served at `/symlib/` |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both it answers `503` and the server logs a warning at startup |
@@ -263,6 +265,41 @@ each file's path in the folder; `title`, `by`), `GET /api/projects/<id>`,
 schematic document's sheet files now, or rebuilt at an earlier seq: `{seq, files}`),
 `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`. A project's schematic is the
 collaborative document `sch:<id>` on `/collab`.
+
+### Autoroute
+
+The board editor's **Autoroute** button (beside DRC) routes the board on the server: *Route All
+Nets*, or *Route Selected Nets* (the nets of the selected tracks, vias, pads and footprints).
+Existing tracks stay as they are. Everyone on the board sees the progress in the Inspector; the
+routes arrive as one change by whoever started the run, so one undo takes the whole run back, and
+the history lists it as "Autoroute: …". Anyone can cancel a run from the same button. Refill the
+zones after routing (the router leaves the fills as they were).
+
+How it works ([plans/autoroute.md](../plans/autoroute.md)): KiCad's own Specctra export writes the
+board as a DSN design (what `kicad-cli pcb export specctra` writes, plus the board's minimum
+clearance and track width, which KiCad's DRC applies but its DSN leaves out); the stock
+[Freerouting](https://github.com/freerouting/freerouting) release (`freerouting.lock`, GPL-3.0, run
+unmodified as a separate process on the image's Temurin 25 JRE, analytics off, no network
+listener) routes it with the board's `.kicad_pro` and `.kicad_pcb` for its rules; KiCad's own session
+import brings the routes back onto the board as it is by then (tracks only, no footprint moves; a
+track someone drew meanwhile stays). The router seam is `server/src/router/`: another router plugs in
+behind the same interface.
+
+Without a browser (the ESP-XB2 board generator's path):
+
+```bash
+# Through a server: nothing to install but Node 22.18+
+node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --server https://sharedcopper.example.com
+# On this machine: the core (a kicad-web-core.mjs/.wasm build), the jar and a Java 25 runtime
+node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
+  --core build/wasm/kicad/extra/core-harness --jar freerouting-2.6.0.jar --java java
+```
+
+Options: `--passes N` (default 100), `--time-limit <seconds>` (default 900), `--nets A,B`,
+`--reroute` (the existing tracks may be replaced), `--no-optimize`, `--result <json>`,
+`--require-complete` (exit 3 if connections are left). The `.kicad_pro` next to the board is sent
+along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`, `pro`, `options` JSON),
+answering NDJSON progress lines and then the routed board.
 
 ### Importing files into a project (B3a)
 

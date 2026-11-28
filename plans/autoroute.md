@@ -70,12 +70,12 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 1. Done: Specctra back into the headless core (patches 0073–0075), harness `AutorouteExportDsn` /
    `AutorouteImportSes` (`core-harness/src/autoroute.h`), CLI `core-harness dsn|ses`, embind
    `autorouteExportDsn|autorouteImportSes`. `scripts/autoroute/smoke.sh` passes natively.
-2. **[current]** wasm build of the core; smoke's wasm = native DSN check.
+2. Done: wasm build; smoke's wasm = native DSN check passes.
 3. Server seam `server/src/router/` (router.ts, freerouting.ts, board-side.ts), session job, protocol,
    `POST /api/autoroute`; client `CollabSession.autoroute()`; UI `app/src/collab/autoroute.ts`
-   (toolbar button beside DRC + Inspector health row). Written, typechecked, not yet run.
-4. CLI `scripts/autoroute/route.ts` (`--server` or `--local`). Written, not yet run.
-5. Dockerfile: Temurin 25 JRE + pinned jar (`freerouting.lock`); env FREEROUTING_JAR, JAVA.
+   (toolbar button beside DRC + Inspector health row). Done, e2e-tested.
+4. Done: CLI `scripts/autoroute/route.ts` (`--server` or `--local`).
+5. **[current]** Dockerfile: Temurin 25 JRE + pinned jar (`freerouting.lock`); env FREEROUTING_JAR, JAVA.
 6. Tests: server job + browser e2e (two clients, progress, apply, undo, cancel), CLI on esp-xb2-head;
    docs (README, deploy.md), ESP-XB2 hand-off notes.
 
@@ -118,18 +118,29 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 
 - [x] Freerouting v2.6.0 jar runs headless on Temurin 25 on an oracle DSN of esp-xb2-head
 - [x] Specctra in core (native)
-- [ ] Specctra in core (wasm)
+- [x] Specctra in core (wasm): DSN wasm = native on all 5 boards
 - [x] DSN equal to oracle
 - [x] SES round-trip
-- [ ] Server seam + backend
-- [ ] Session job + client apply + undo
-- [ ] CLI
-- [ ] UI
+- [x] Server seam + backend
+- [x] Session job + client apply + undo (scripts/autoroute-test.sh: 20/20, 2026-11-27)
+- [x] CLI (--server and --local route esp-xb2-head)
+- [x] UI (toolbar button + menu, Inspector row; tested through Playwright)
 - [ ] Docker image
 - [ ] Tests, docs
 
+## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
+
+Its flags map onto `scripts/autoroute/route.ts`: `board -o out` → same; `--passes` → `--passes`;
+`--threads` → `--threads` (local) / server's `AUTOROUTE_THREADS`; `--timeout` → `--time-limit`;
+`--jar/--java` → `--local --jar --java` (+ `--core`). Not carried over: `--improvement-threshold`,
+`--ignore-net-classes` (use `--nets`), `--rules`, `--fr-arg`. The generator should call
+`node scripts/autoroute/route.ts <board> -o <out> --server <SharedCopper URL>` (no Java or KiCad
+needed there). Telling that thread is Cameron's call.
+
 ## Open questions
 
+2. `POST /api/autoroute` is unauthenticated like the rest of the server's API (uploads are too);
+   one slot + a queue bounds CPU. Recommendation: fine for the LAN deploy; revisit with accounts.
 1. Push to master: repo CLAUDE.md says push and deploy without asking, but pushes start paid CI
    (private repo, ubuntu-latest). Recommendation: ask once the branch is ready.
 
