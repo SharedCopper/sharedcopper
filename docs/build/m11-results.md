@@ -67,3 +67,66 @@ failed G6 on WebGPU (ISSUES.md's flake; green on its second run) and the board s
 selections, flaky before: M9 increment 5, M10 c, M10 f), which failed four runs in a row and passed on the fifth
 (2026-11-28 6:51–6:55 AM PST, 14:51Z–14:55Z), on the final app (the ⋯ button these pages showed before g, its screenshots
 the same in failing and passing runs).
+
+## Increment e1: Board Setup's Net Classes and Text Variables
+
+No KiCad patch. pcbnew's Board Setup (`app/src/collab/board-setup.ts`), a card at the top of the board editor's left
+panel opened from the ⋯ menu's Board Setup…, with its first two pages: Net Classes (pcbnew's columns: clearance,
+track width, via and µvia sizes and holes, diff pair width and gap, PCB colour; the pattern assignments) and Text
+Variables. Both are the pieces of the project file the schematic shares (M10 d2, `core-harness/src/project_pieces.h`):
+Apply is one group on the board's session and, in a project, the same change to the schematic's (the reverse of
+d2), as KiCad's two editors read one `.kicad_pro`. Schematic Setup and Board Setup now share one panel
+(`app/src/setup/panel.ts`: pages, drafts, Apply of the changed pointers, Revert, Reset to Defaults, someone else's
+change taken in under unapplied ones, the two shared pages with each editor's columns). The core refuses a Default
+class without its sizes (KiCad's grid won't leave them empty) and returns KiCad's defaults for Reset to Defaults;
+the Default's colours are read only in both editors, as KiCad's grid.
+
+Also in this increment: a job worker whose wasm core aborts is replaced (`server/src/jobs.ts`; ISSUES.md's entry
+from g): the aborting job fails, the jobs queued behind it run on a new worker, and a worker thread that dies fails
+its own jobs. `server/test/jobs-test.ts` (a stand-in worker, J1–J7) is `m10-all.sh`'s `jobs` step.
+
+### Core (`scripts/board-setup/smoke.sh`)
+
+`scripts/project-sync/smoke.sh` with `scripts/board-setup/steps.json` on three copies of pic_programmer, video,
+complex_hierarchy and kit-dev-coldfire-xilinx_5213, native and wasm: the Default's clearance, track width and via
+size changed, a class added with pcbnew's columns and two pattern assignments, a text variable, a change and its
+undo, each on the board and then the same change on the schematic; KiCad's refusals the same on both (a class
+name in use, case aside; the Default's clearance removed; a clearance over 500 mm). 13/13 steps converged on every
+project, every copy's board holds what its schematic holds, native == wasm (DRC included). KiCad reading the result
+(`scripts/board-setup/oracle.py`): both copies of the project file hold the last state, and the pristine kicad-cli's
+DRC on the saved board with the board's project file equals our core's DRC run as the server's job runs it (the
+same two files loaded fresh), and differs from kicad-cli's on the original files (pic_programmer 503 violations,
++445 clearance; video, complex_hierarchy and kit-dev-coldfire at KiCad's limit of 499 clearance violations, which
+are compared by count since DRC_ENGINE keeps the first ones its threads find).
+
+Found on the way: DRC on a live board of the project-sync script reports nothing (0 violations where `core-harness
+drc` on the same file reports 58). The product never runs DRC on a live board (the server's job loads a snapshot),
+so the step runs it as the job does; M11 f (DRC panel, clearance resolution) looks at it first. The demos already
+have classes (pic_programmer `POWER`, video `pwr`, complex_hierarchy's `power` on its supplies, which comes first in
+a net's effective class), so the tests use `HighCurrent` and a pattern over the sheets' nets.
+
+### Two browsers (`scripts/board-setup-test.sh`, Cairo and WebGPU)
+
+B1–B8, 8/8 on both renderers, on complex_hierarchy as a project and pic_programmer alone: the ⋯ menu's Board Setup…
+opens on Net Classes with pcbnew's columns in mm, the Default's values and its colour read only; a class added from
+the page (clearance, track width, PCB colour, an assignment) is one group on the board and one on the schematic,
+Bob's Board Setup and Schematic Setup panels, both pages' copies and the project file have it, and the nets take the
+class; the server's DRC job names the class in a clearance violation; the Default's clearance left empty, a name in
+use and a clearance over 500 mm are refused with KiCad's messages and nothing is sent; Bob's applied change arrives
+under Alice's unapplied one (she is told) and both are kept; Bob's text variable reaches the project download; on a
+board alone the change is the board's own project file and the page says nothing of a schematic; at phone width the
+panel fits. The first run had the panel in the right dock, which is clipped: its long Net Classes page overlapped
+there (clicks landed on its own heading), so it moved to the left panel, which scrolls.
+
+### Size
+
+`kicad-web-core.wasm` 51.59 MiB raw (54,099,664 bytes, +2,655).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (49 suites; e1 adds `jobs`, `board-setup-smoke` and `board-setup`) on the e1 tree,
+2026-11-28 9:47 AM–12:22 PM PST (17:47Z–20:22Z): 47 of 49 green at once, the image and its deploy test included.
+The two failures were the known flakes: sch-symbols G6 on WebGPU (ISSUES.md) and the board selection test S3 on
+vme-wren (the box selections, M11 g and before). After the last app change (a hidden Board Setup reads again only
+when opened), board-setup, sch-symbols, project and selection all passed on one run (12:28–12:36 PM PST,
+20:28Z–20:36Z).
