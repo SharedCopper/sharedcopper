@@ -190,6 +190,19 @@ bash scripts/sch-find-test.sh cairo webgpu    # two browsers: Ctrl+F, F3, the cu
                                        # width, KiCad 10.0.8 round trip
 ```
 
+Plots and netlists as the server's export jobs (M10 f; `core-harness/src/sch_exports.h`, KiCad patch 0077 moves
+`JobExportPlot()` / `JobExportNetlist()` out of the jobs handler, 0078–0080 put plots, DXF handles, PDF bookmarks and
+SPICE model ports in one order on every build):
+
+```bash
+bash scripts/sch-exports/smoke.sh      # two collaborative edits, then every export of scripts/sch-exports/exports.json
+                                       # (eight netlist formats; SVG, DXF, PS, PDF, PNG) on the final files by kicad-cli,
+                                       # the native and the wasm harness (`core-harness sch export`): native == wasm,
+                                       # both == kicad-cli but for drawing order -> build/sch-exports/
+bash scripts/sch-exports-test.sh cairo webgpu # two browsers: Plot All / Current Page, SVG zip, netlists, the
+                                       # endpoints' refusals, phone width
+```
+
 Decoupling links on the schematic (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): the
 board's capacitor → pin links drawn over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's
 overlay), from the capacitor symbols' `Decouples` fields, else the footprints'; a claim without a pin ends
@@ -454,6 +467,7 @@ Logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`) and wall tim
 | `core-harness/src/sch_fields_table.cpp` | The Symbol Fields Table (the dialog's model, its actions, Apply), BOM export (the Export tab's, kicad-cli's jobs), the project's BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
 | `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, a pin's alternate function, design variants, the `variants` project item |
 | `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), their per-value merge, what the save writes; net chains and embedded files |
+| `core-harness/src/sch_exports.cpp` | kicad-cli's plot and netlist jobs on a loaded schematic (the server's exports) |
 | `core-harness/src/sch_find.cpp` | Find / Find and Replace (KiCad's matching), the net navigator's data, sheet rename and page number |
 | `core-harness/src/project_pieces.cpp` | the project file's pieces the schematic and the board share (net settings, text variables), KiCad's `PARAM` helpers |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (the overlay item, the links list); what the board's links (`decoupling.cpp`) and the schematic's share: the claim parser, ground names, capacitance, the dashes |

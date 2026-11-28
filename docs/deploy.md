@@ -169,8 +169,18 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   every match. Each applies as a single live edit that everyone sees and one undo reverts. The
   search options are saved in your browser. The Net Navigator (the same row) lists every net; type
   to filter, using `*` and `?` as wildcards. Select a net to highlight it and list its pins,
-  labels, and sheet pins by sheet; select an item to jump to it. Select a sheet symbol on the canvas to rename the sheet or change its
-  page number in the item card.
+  labels, and sheet pins by sheet; select an item to jump to it. Select a sheet symbol on the canvas
+  to rename the sheet or change its page number in the item card.
+  Plot (the same row) exports the schematic as PDF, SVG, DXF, Postscript, or PNG with KiCad's plot
+  options (drawing sheet, color or black and white, background color, hop-overs, and the PDF and
+  PNG options), for Plot All Pages or Plot Current Page. Export Netlist generates a netlist in any
+  of KiCad's formats (KiCad, KiCad XML, OrcadPCB2, Allegro, PADS, CadStar, SPICE, SPICE Model). Both
+  run KiCad's own exporters on the server against the live schematic (including your latest edits)
+  and download the result; multi-file plots (one file per sheet) download as a zip. The same exports
+  are available over the HTTP API: `GET /api/projects/<id>/export/plot?format=pdf` (`svg`, `dxf`,
+  `ps`, or `png`) accepts `kicad-cli sch export <format>` options as query parameters (for example,
+  `&pages=1&black-and-white`), and `GET /api/projects/<id>/export/netlist?format=kicadsexpr` accepts
+  `kicad-cli sch export netlist` format names.
   Everyone's pointer, selection and moves in progress show on the sheet they are on.
   Browsing: the Sheets panel (click a sheet, or arrow keys and Enter), the breadcrumbs and ↑ (Leave
   Sheet, Alt+Backspace), a double click on a sheet symbol enters it, Page Up / Page Down go to the

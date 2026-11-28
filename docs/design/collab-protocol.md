@@ -451,7 +451,9 @@ seq; the report lists each violation with its marker's protobuf, which clients t
 eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`).
 Exports a caller downloads run the same way but answer only that request: `GET
 /api/projects/<id>/export/bom` (kicad-cli's `sch export bom`, its options as query parameters) and
-`/export/bom-xml` (`sch export python-bom`) on the schematic at the current seq (`X-SharedCopper-Seq`). A
+`/export/bom-xml` (`sch export python-bom`), `/export/plot?format=pdf|svg|dxf|ps|png` (`sch export <format>`: one
+file, or a zip of one per sheet) and `/export/netlist?format=…` (`sch export netlist`; Allegro's comes as a zip with
+its device files) on the schematic at the current seq (`X-SharedCopper-Seq`). A
 native compute worker can take the same job messages later.
 
 ## History (B1)

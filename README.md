@@ -54,7 +54,7 @@ existing sheet file and sync sheet pins with hierarchical labels; run KiCad's ER
 the server, with markers on the sheets and exclusions shared with everyone (saved in the project, as in
 KiCad); undo and redo your own edits; and see everyone else's cursors, selections, and moves as
 they happen. Downloads include the live schematic files, in KiCad 10.0 format by default
-([parity plan](plans/parity.md)). Schematic and board in sync (M10, in progress,
+([parity plan](plans/parity.md)). Schematic and board in sync (M10,
 [results](docs/build/m10-results.md)): Update PCB from Schematic (F8) and Update Schematic from PCB
 run KiCad's own update code with KiCad's dialog options, preview changes in KiCad's report, and apply
 each update as a single edit that everyone sees and can undo in one step. Board history records which
@@ -73,7 +73,8 @@ Map, Net Classes, Bus Alias Definitions, Net Chains, Text Variables, and Embedde
 single edit, and changes two people make to different settings on the same page are merged. Net classes and text
 variables apply to the board too. Find and Replace works like KiCad's, with the same search options; Replace and
 Replace All each apply as one undo step. The Net Navigator lists every net with its pins, labels, and sheet pins by
-sheet. Sub-sheets can be renamed and renumbered from the schematic. Board history (B1,
+sheet. The server exports schematic plots (PDF, SVG, DXF, Postscript, and PNG) and netlists in all KiCad formats
+using KiCad's own exporters and `kicad-cli`'s options. Sub-sheets can be renamed and renumbered from the schematic. Board history (B1,
 [results](docs/build/b1-results.md)): the History panel lists every version of a board, newest first,
 with who changed what and when. Open any version read-only (only you see it) while everyone keeps
 editing, name it, or restore it for everyone as a new version that can be undone with Ctrl+Z. The

@@ -3,7 +3,8 @@
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M10). Collaboration design:
 [collab-protocol.md](../design/collab-protocol.md). Everything below ran on `sentinel` (24 threads,
 Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3` (M9's, reused), KiCad at the pinned commit
-`4cf93977` with the patch series through 0063 (0069 from increment c on, 0072 from g on).
+`4cf93977` with the patch series through 0063 (0069 from increment c on, 0072 from g on, 0076 from e on, 0080 from f
+on; master's autoroute added 0073–0075 before e merged).
 
 ## Increment a: Update PCB from Schematic, Update Schematic from PCB
 
@@ -496,4 +497,44 @@ trip: the sheets re-save at 20260306, ERC exit 0.
 8:00–9:38 PM PST (04:00Z–05:38Z): every schematic, project, app, collab, image and deploy suite green; the board
 suites that need the test boards failed for want of the checkout's `.cache/testboards` (lost on sentinel during the
 run, Findings), and project-sync failed U4/U5 on WebGPU (ISSUES.md's flake). With the test boards back, those 13
-suites reran green, 9:38–10:04 PM PST (05:38Z–06:04Z).
+suites reran green, 9:38–10:04 PM PST (05:38Z–06:04Z). After merging master's autoroute (its KiCad patches took
+0073–0075, the net navigator's became 0076) on `7a6d00b5`: sch-find-smoke, sch-find, sch-setup-smoke and the
+autoroute smoke green.
+
+## Increment f: plots and netlists as server jobs
+
+`core-harness/src/sch_exports.h`: kicad-cli's `sch export pdf|svg|dxf|ps|png` and `sch export netlist`, as its
+`doPerform()`s fill the jobs (its option names and defaults), run by KiCad's own `JobExportPlot()` /
+`JobExportNetlist()`, which KiCad patch 0077 moves out of the jobs handler unchanged. The jobs write to scratch
+folders whose files come back as data. The server runs them on a snapshot at the current seq:
+`GET /api/projects/<id>/export/plot?format=…&<kicad-cli's options>` (one file as itself, one per sheet as a zip) and
+`/export/netlist?format=…`; kicad-cli's refusals (HPGL, unknown options, a DPI out of range) are 422s with its
+reason. The page has Plot and Export Netlist panels.
+
+### Core (`scripts/sch-exports/smoke.sh`)
+
+Two collaborative edits (Setup's formatting, a text variable) on pic_programmer, video, complex_hierarchy and
+kit-dev-coldfire-xilinx_5213, then on the final files, loaded fresh as the server's job loads them, 15 exports each
+(the eight netlist formats; SVG in color and black and white without the drawing sheet or background, DXF, PS, PDF
+all pages and page 1 without property popups, PNG at 150 DPI): 60 exports, native == wasm byte for byte (but for
+dates, the tool's version and the input path, and DXF numbers past nine digits) and both == the pristine kicad-cli's
+in what they draw. Found on the way (KiCad patches 0078–0080): plots drew items of one type and layer in R-tree
+order with `std::sort` ties, DXF block handles followed GCC's and Clang's argument evaluation orders, PDF bookmarks
+were sorted with ties, and a SPICE model's port took whichever hierarchical label the walk met first; now KIID
+order on every build. kicad-cli under `LC_ALL=C` writes "µ" as "?": the smoke runs it under `C.UTF-8`, as the core
+runs.
+
+### Two browsers (`scripts/sch-exports-test.sh`, Cairo and WebGPU)
+
+X1–X6, 6/6 on both renderers: Plot All Pages as PDF (the server's schematic, a page per sheet, the project's name);
+after Bob's edit, Plot All Pages as SVG (a zip of one SVG per sheet at the server's seq); Plot Current Page as PDF
+without the drawing sheet (one page); Export Netlist in KiCad, KiCad XML, SPICE and OrcadPCB2 (named by format); the
+endpoints' refusals as kicad-cli's (422 with the reason) and one PNG page as a PNG; both panels at phone width.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (44 suites; f adds `sch-exports-smoke` and `sch-exports`) on `faad0f2e`, 2026-11-27
+10:50 PM PST – 2026-11-28 12:53 AM PST (06:50Z–08:53Z): 42 of 44 green at once, the image and its deploy test
+included; sch-symbols failed G6 on WebGPU (ISSUES.md's flake) and the board selection test S3 (the box's Shift
+adds, flaky before: M9 increment 5, M10 c). Rerun on the same snapshot: selection green, sch-symbols G6 again, then
+green on its third run (12:53–12:59 AM PST, 08:53Z–08:59Z).

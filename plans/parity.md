@@ -526,7 +526,7 @@ TypeScript, every edit a collaboration op, native == wasm, and a suite per incre
 increments inside a milestone can be claimed separately. Already done and not repeated here: per-user
 undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted container, decoupling links.
 
-### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 merged (branch `worktree-agent-a53e50e3b432b4d53`, 2026-11-27); d2 merged (branch `worktree-agent-a2a94634ac6fecd08`, 2026-11-27); e → f in progress (same branch)
+### M10: schematic ↔ PCB and the rest of eeschema  [PCBJam: has]  (needs M9) — in progress: a merged (branch `worktree-agent-a8110184424c9cb60`); b merged (branch `worktree-agent-a3cd405b88e9fe785`); h merged (branch `worktree-agent-a8733a52f5d736a33`, 2026-11-25); c merged (branch `worktree-agent-ac2e3f20f5cfe7c5f`, 2026-11-27); g merged (branch `worktree-agent-a4d46b42f76103ae6`, 2026-11-27); d1 merged (branch `worktree-agent-a53e50e3b432b4d53`, 2026-11-27); d2 merged (branch `worktree-agent-a2a94634ac6fecd08`, 2026-11-27); e merged (same branch, 2026-11-27); f merged (branch `m10f`, same worktree, 2026-11-28). **M10 done 2026-11-28**; results: [docs/build/m10-results.md](../docs/build/m10-results.md); left out of M10 (Page Settings and the drawing sheet choice, the plot color theme, HPGL) is under f's decisions
 - a. Update PCB from Schematic (`BOARD_NETLIST_UPDATER`) as one op group on the board's journal,
   pinned to the schematic's seq; its report as KiCad's dialog shows it; Update Schematic from PCB
   (back-annotation of references, values, footprints, nets).
@@ -1031,7 +1031,7 @@ Steps (increment e):
        move to 0076)
 
 Decisions (increment f, Claude, 2026-11-27, from the source at the pinned commit):
-- **Plots and netlists are kicad-cli's jobs on the server**, as c's BOM: KiCad patch 0074 moves `JobExportPlot()`,
+- **Plots and netlists are kicad-cli's jobs on the server**, as c's BOM: KiCad patch 0077 moves `JobExportPlot()`,
   `JobExportNetlist()` and `InitRenderSettings()` unchanged into `eeschema/sch_export_jobs.cpp` (`RunSchPlotJob()`,
   `RunSchNetlistJob()`, `InitSchJobRenderSettings()`; the handler calls them once it has the schematic). The core
   (`core-harness/src/sch_exports.h`) fills the jobs as `SCH_EXPORT_PLOT_COMMAND::doPerform()` and
@@ -1047,8 +1047,17 @@ Decisions (increment f, Claude, 2026-11-27, from the source at the pinned commit
   server has KiCad's default theme only), the minimum line width (kicad-cli has no option for it), plotting to a
   folder on the server.
 
-Where to resume (next: increment d2, then e → f). From the source at the pinned commit (Claude, 2026-11-27,
-after d1):
+Steps (increment f):
+1. [x] Patch 0077 (the plot and netlist jobs out of the jobs handler); core `sch_exports` (kicad-cli's
+       `doPerform()`s), `core-harness sch export`, Embind; wasm and native link
+2. [x] Smoke (`scripts/sch-exports/smoke.sh`: 60 exports on 4 projects, native == wasm == kicad-cli) after patches
+       0078–0080 and the oracle's canonical forms (Findings)
+3. [x] Server routes (`/export/plot`, `/export/netlist`), app panels, e2e X1–X6 (`scripts/sch-exports-test.sh`, 6/6 on
+       Cairo and WebGPU), Gemini 4 Neon review (the panels' copy, README, deploy.md)
+4. [x] Every suite (`m10-all.sh`, now 44, on `faad0f2e`), merge
+
+Where M10 started from (kept for the decisions it records; d2, e and f are done). From the source at the pinned
+commit (Claude, 2026-11-27, after d1):
 - **d2, Setup's Project and Schematic Data pages** (`eeschema/dialogs/dialog_schematic_setup.cpp`:117–160): Net
   Classes (`PANEL_SETUP_NETCLASSES` on `Prj().GetProjectFile().NetSettings()`, the `net_settings` nested settings),
   Bus Alias Definitions (`PANEL_SETUP_BUSES`: `PROJECT_FILE::m_BusAliases`, `schematic.bus_aliases`; after a change
@@ -1079,6 +1088,29 @@ before d1's suite run; the other KiCadWeb checkouts with outputs belong to other
 hosting, the GPU and collab-reconnect work).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here)
+
+Where to resume (M11 not started; Claude, 2026-11-28, after M10 f, from the source at the pinned commit):
+- **Start with g (fab outputs)**: it is f's pattern again. `PCBNEW_JOBS_HANDLER` (`pcbnew/pcbnew_jobs_handler.cpp`)
+  has a `JobExport*()` per kicad-cli `pcb export` command (Gerbers, Drill, Pos, IPC-2581, ODB++, IPC-D-356, STEP,
+  SVG/DXF/PDF/PS plots, BOM, Stats, Stackup, GenCAD, HyperLynx, IDF). Move the ones that work on a loaded board out
+  of the handler unchanged as patch 0077 did for eeschema, fill them as kicad-cli's `doPerform()`s do, run them on a
+  board snapshot at the current seq through the server's job worker (`server/src/job-worker.ts`'s `schExport` is
+  the model), and compare with the pinned kicad-cli; expect R-tree and `std::sort` order differences in plots,
+  Gerbers and drill files (as 0078–0080). `.kicad_jobset` runs can come after. STEP/VRML/GLB need OCCT (M13).
+- **e (Board Setup)** reuses d2: the `net-settings` and `text-variables` pieces are already on the board document
+  (`core-harness/src/project_pieces.h`, `collab.cpp`'s `BoardProjectPieceSet`), so Net Classes and Text Variables
+  are pages over existing state. The rest are `BOARD_DESIGN_SETTINGS` (`.kicad_pro` `board.design_settings`) and
+  the board file's stackup and layers (`dialog_board_setup.cpp`: Layers, Physical Stackup, Board Finish, Drill
+  Chart, Defaults, Formatting, Constraints and its rule families, Tracks and Vias, Via Stacks, Zones, Teardrops,
+  Tuning Patterns, Custom Rules, Severities, Embedded Files). The stackup and layer count are board items, not
+  project settings: decide their op shape first.
+- **a (routing)**: the generators (`pcbnew/generators/`: tuning patterns, via stacks, via stitching) are board items
+  with their own commits; the router already runs in the core (M4). Autoroute (`plans/autoroute.md`, merged
+  2026-11-27) owns the Specctra path and its patches 0073–0075.
+- Order suggestion: g → e → d → c → f → a → b → h (outputs and settings first: they are what a collaborator needs
+  from a board KiCad already edited).
+Keep `~/build/m10-run.sh <sha> [command]` (or an M11 copy) and `scripts/compare/m10-all.sh` (44 suites) as the
+gate; the board suites need the checkout's `.cache/testboards` (lost once on sentinel, Findings).
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
   footprint drag with the router, track width / via size from net class and the presets, via
@@ -1637,6 +1669,21 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   user's to remove. The next build recompiled KiCad without ccache.
 - M10 d2 e2e: Setup's eleven page chips squeezed into one row (19 px each, `flex: 1 1 0; min-width: 0`), so a click on
   Formatting landed on Annotation; the pager's chips now take their own width and wrap.
+- M10 f: plots differed between the cores, and between runs on one core, in the order they draw items of one type
+  and layer: `SCH_SCREEN::Plot()` takes them from the R-tree and leaves ties to `std::sort` (libc++ vs libstdc++).
+  Patch 0078 breaks ties by KIID and sorts junctions, bitmaps and symbols too. DXF block handles came out in another
+  order on GCC and Clang (arguments evaluated in a different order); PDF bookmarks were `std::sort`ed with ties:
+  patch 0079. A SPICE model's port took the name of whichever hierarchical label of its net the walk met first: patch
+  0080 takes the labels in KIID order. The ordering patches leave what is drawn unchanged, so kicad-cli is compared as
+  the drawn content in any order (`scripts/sch-exports/oracle.py`).
+- M10 f: "µ" in values came out as "?" in the smoke's kicad-cli plots: the smoke ran under `LC_ALL=C`; it uses
+  `C.UTF-8`, as the core does. Netlists carry dates, the tool's version and the input path (OrcadPCB2's header,
+  CadStar's `.TIM`, Allegro's `! Source:`), and Allegro writes a `devices/` folder beside the netlist: the job returns
+  every file it writes, and the compare leaves those lines out. DXF numbers differ in the last digits between the
+  cores' libm (compared to nine digits).
+- M10 e merge: master's autoroute took KiCad patches 0073–0075 while e had its own 0073: the series was rebuilt on
+  `web` (autoroute's three with `git am`, then e's and f's cherry-picked) and re-exported, e's becoming 0076 and f's
+  0077–0080; the whole re-export matched master's files.
 - M10 d1: `reuse_designators` is a `PARAM_LAMBDA` on `m_refDesTracker`, which a settings object with no file
   never creates (its getter says false while the default is true): defaults are read after
   `ResetToDefaults()`, or every save would have added the key to files that lack it.
@@ -1691,7 +1738,15 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       "Build image" run 46053746005 succeeded
 - [x] M10 increment d2 (Schematic Setup's Project and Schematic Data pages; the net settings and text variables
       shared with the board; no KiCad patch): merged into master after every suite passed (39/40 at once, the 40th on
-      its rerun): `174c4a5`, `3c6c9d2`, `ddf5f58`, `a048e31`, `e6fdb8c`, results `b96bbc2`
+      its rerun): `174c4a5`, `3c6c9d2`, `ddf5f58`, `a048e31`, `e6fdb8c`, results `b96bbc2`; CI "Build image" run
+      46092578396 succeeded, `1b9991d` deployed
+- [x] M10 increment e (Find / Find and Replace, the Net Navigator, sheet rename and page number; patch 0076): merged
+      into master after every suite passed (13 board suites on their rerun once the test boards were back): `c54dfbc`,
+      `f98f1b4`, `90187f9`, `8a6352d`, results `3ca1575`, merge `9ac9949` (after master's autoroute: sch-find,
+      sch-setup and the autoroute smoke green again); CI "Build image" run 46116841478 succeeded
+- [x] M10 increment f (plots and netlists as server jobs; patches 0077–0080): merged into master after every suite
+      passed (42/44 at once; selection on its rerun, sch-symbols G6 on its third): `e5379e4`, `10faf8b`, `cc6a486`, docs
+      and results in the commit after
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
