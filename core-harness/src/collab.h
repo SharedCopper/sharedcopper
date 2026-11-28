@@ -31,9 +31,13 @@ std::string CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 /// "project-file" (project_file.h) is the board's .kicad_pro, type PROJECT_FILE.
 std::string CollabStateOf( int aBoard, const std::string& aKiid );
 
+/// The board's .kicad_pro as KiCad saves it now (its "project-file" item's text); "" without a project.
+std::string BoardProjectFileText( int aBoard );
+
 /// The board's share of the project file the schematic sets too (project_pieces.h): {"ok", "pieces":
-/// {"net-settings", "text-variables"}}; and a change to one, {"kiid", "changes": {"<JSON pointer>": value}}
-/// (null inside a parameter removes that key), with the schematic's checks: {"ok", "ops", "state"}.
+/// {"net-settings", "text-variables"}, "defaults": KiCad's (Board Setup's Reset to Defaults)}; and a change to
+/// one, {"kiid", "changes": {"<JSON pointer>": value}} (null inside a parameter removes that key), with the
+/// schematic's checks: {"ok", "ops", "state"}.
 std::string BoardProjectPieces( int aBoard );
 std::string BoardProjectPieceSet( int aBoard, const std::string& aJson );
 

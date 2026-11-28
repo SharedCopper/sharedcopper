@@ -1320,6 +1320,13 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 } // namespace
 
 
+std::string KICADWEB::BoardProjectFileText( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+    return board && board->GetProject() ? projectFileText( board ) : std::string();
+}
+
+
 std::string KICADWEB::BoardProjectPieces( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
@@ -1328,11 +1335,15 @@ std::string KICADWEB::BoardProjectPieces( int aBoard )
         return R"({"ok":false,"error":"the board has no project"})";
 
     json pieces = json::object();
+    json defaults = json::object();
 
     for( const char* kiid : { NET_SETTINGS_KIID, TEXT_VARIABLES_KIID } )
+    {
         pieces[kiid] = ProjectPieceJson( *board->GetProject(), kiid );
+        defaults[kiid] = ProjectPieceDefault( kiid );
+    }
 
-    return json{ { "ok", true }, { "pieces", pieces } }.dump();
+    return json{ { "ok", true }, { "pieces", pieces }, { "defaults", defaults } }.dump();
 }
 
 

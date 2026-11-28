@@ -1,0 +1,56 @@
+{
+  "steps": [
+    { "by": "a", "do": "piecesState" },
+    {
+      "by": "a",
+      "do": "boardSetup",
+      "kiid": "net-settings",
+      "changes": {
+        "/classes/Default/clearance": 0.3,
+        "/classes/Default/track_width": 0.3,
+        "/classes/Default/via_diameter": 0.9,
+        "/classes/Default/via_drill": 0.45
+      }
+    },
+    {
+      "by": "b",
+      "do": "boardSetup",
+      "kiid": "net-settings",
+      "changes": {
+        "/classes/HighCurrent": {
+          "name": "HighCurrent",
+          "priority": 0,
+          "schematic_color": "rgba(0, 0, 0, 0.000)",
+          "pcb_color": "rgb(200, 30, 30)",
+          "tuning_profile": "",
+          "clearance": 0.6,
+          "track_width": 0.6,
+          "via_diameter": 1.2,
+          "via_drill": 0.6,
+          "diff_pair_width": 0.25,
+          "diff_pair_gap": 0.2
+        },
+        "/netclass_patterns": [
+          { "netclass": "HighCurrent", "pattern": "*GND*" },
+          { "netclass": "HighCurrent", "pattern": "*VCC*" }
+        ]
+      }
+    },
+    { "by": "a", "do": "piecesState" },
+    {
+      "by": "a",
+      "do": "boardSetup",
+      "kiid": "net-settings",
+      "changes": { "/classes/highcurrent": { "name": "highcurrent", "priority": 1, "schematic_color": "rgba(0, 0, 0, 0.000)", "pcb_color": "rgba(0, 0, 0, 0.000)", "tuning_profile": "" } },
+      "expectFail": true
+    },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/classes/Default/clearance": null }, "expectFail": true },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/classes/HighCurrent/clearance": 600 }, "expectFail": true },
+    { "by": "a", "do": "boardSetup", "kiid": "text-variables", "changes": { "/text_variables/BOARD_REV": "C" } },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/classes/HighCurrent/track_width": 0.8 } },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "boardSetup", "kiid": "net-settings", "changes": { "/classes/Default/diff_pair_gap": 0.18 } },
+    { "by": "a", "do": "piecesState" },
+    { "by": "a", "do": "drc" }
+  ]
+}

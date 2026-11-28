@@ -332,6 +332,28 @@ std::string KICADWEB::ProjectPieceCheck( const std::string& aKiid, const json& a
 
             seen.push_back( name );
 
+            // The Default's sizes can't be left unset (its grid cells aren't nullable: setNetclassRowNullableEditors()),
+            // and NET_SETTINGS would load a Default without them
+            if( key == NETCLASS::Default )
+            {
+                static const std::pair<const char*, const char*> required[] = {
+                    { "clearance", "Clearance" },        { "track_width", "Track Width" },
+                    { "via_diameter", "Via Size" },      { "via_drill", "Via Hole" },
+                    { "microvia_diameter", "uVia Size" }, { "microvia_drill", "uVia Hole" },
+                    { "diff_pair_width", "DP Width" },   { "diff_pair_gap", "DP Gap" },
+                    { "wire_width", "Wire Thickness" },  { "bus_width", "Bus Thickness" },
+                };
+
+                for( const auto& [param, label] : required )
+                {
+                    if( !nc.contains( param ) || !nc[param].is_number() || nc[param].get<double>() < 0 )
+                    {
+                        *aInvalid = ( ptr / key / param ).to_string();
+                        return std::string( label ) + " is required for the Default net class.";
+                    }
+                }
+            }
+
             // validateNetclassClearance(): KiCad clips a clearance over 500 mm (overflows otherwise)
             if( nc.contains( "clearance" ) && nc["clearance"].is_number() && nc["clearance"].get<double>() > 500.0 )
             {

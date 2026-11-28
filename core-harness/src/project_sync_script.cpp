@@ -25,6 +25,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <algorithm>
 #include <map>
@@ -690,6 +691,89 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                 if( stepOk && !rb["ops"].empty() )
                     made.push_back( { false, rb["ops"] } );
             }
+        }
+        else if( what == "boardSetup" )
+        {
+            // M11 e1: a Board Setup change of a shared piece: the board's group, then the same change to the
+            // schematic, as Board Setup sends both (the reverse of projectSetup)
+            json req = { { "kiid", step.value( "kiid", "" ) }, { "changes", step.value( "changes", json::object() ) } };
+            json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
+            json rs = json::parse( SchSetupSet( aSchs[me], req.dump() ) );
+            out["board"] = rb;
+            out["sch"] = rs;
+
+            if( step.value( "expectFail", false ) )
+            {
+                // (and the board's refusal is the schematic's: KiCad's one check)
+                out["ok"] = !rb.value( "ok", false ) && !rs.value( "ok", false )
+                            && rb.value( "error", "" ) == rs.value( "error", "" );
+                stepOk = out["ok"];
+            }
+            else
+            {
+                out["ok"] = rb.value( "ok", false ) && rs.value( "ok", false );
+                stepOk = out["ok"];
+
+                if( stepOk && !rb["ops"].empty() )
+                    made.push_back( { false, rb["ops"] } );
+
+                if( stepOk && !rs["ops"].empty() )
+                    made.push_back( { true, rs["ops"] } );
+            }
+        }
+        else if( what == "drc" )
+        {
+            // M11 e1: DRC as the server's job runs it (job-worker.ts): the board as the copy saves it, loaded
+            // fresh with the board's project file next to it (its net classes as the steps left them); the
+            // oracle runs kicad-cli's DRC on the same two files
+            namespace fs = std::filesystem;
+            BOARD*      live = GetBoard( aBoards[me] );
+            std::string stem = fs::path( live->GetFileName().ToStdString() ).stem().string();
+            fs::path    dir = fs::temp_directory_path()
+                           / ( "kicadweb-sync-drc-" + std::to_string( steps.size() ) + "-" + std::to_string( me ) );
+            std::string projectFile = BoardProjectFileText( aBoards[me] );
+            wxString    err;
+            fs::remove_all( dir );
+            fs::create_directories( dir );
+            std::ofstream( dir / ( stem + ".kicad_pro" ), std::ios::binary ) << projectFile;
+            json summary;
+
+            if( !UpgradeSave( aBoards[me], wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err, true ) )
+            {
+                summary = { { "error", "save: " + err.ToStdString() } };
+            }
+            else if( int h = LoadBoard( wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err ) )
+            {
+                summary = json::parse( RunDrc( h, false, wxString::FromUTF8( ( dir / "drc.json" ).string() ) ), nullptr, false );
+                FreeBoard( h );
+            }
+            else
+            {
+                summary = { { "error", "load: " + err.ToStdString() } };
+            }
+
+            std::ifstream      in( dir / "drc.json", std::ios::binary );
+            std::ostringstream text;
+            text << in.rdbuf();
+            in.close();
+            fs::remove_all( dir );
+            json report = json::parse( text.str(), nullptr, false );
+
+            // (what differs between runs and sides: the time, the file's path, the timings)
+            if( report.is_object() )
+            {
+                report.erase( "date" );
+                report.erase( "source" );
+            }
+
+            if( summary.is_object() )
+                summary.erase( "timings_ms" );
+
+            out["summary"] = summary;
+            out["report"] = report;
+            out["projectFile"] = projectFile;
+            out["ok"] = out["report"].is_object() && summary.is_object() && !summary.contains( "error" );
+            stepOk = out["ok"];
         }
         else if( what == "piecesState" )
         {
