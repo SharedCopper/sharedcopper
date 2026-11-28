@@ -1746,7 +1746,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       sch-setup and the autoroute smoke green again); CI "Build image" run 46116841478 succeeded
 - [x] M10 increment f (plots and netlists as server jobs; patches 0077–0080): merged into master after every suite
       passed (42/44 at once; selection on its rerun, sch-symbols G6 on its third): `e5379e4`, `10faf8b`, `cc6a486`, docs
-      and results in the commit after
+      and results `44183ae`; CI "Build image" run 46128373532 succeeded. Production's `/healthz` still showed
+      `1b9991d` (2026-11-28 1:52 AM PST): e, f and autoroute reach it through the ops repo's Renovate bump
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
       the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
