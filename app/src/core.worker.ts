@@ -244,6 +244,13 @@ interface KiCadCore {
   schEmbeddedFileAdd(sch: number, json: string): string;
   schEmbeddedFileData(sch: number, name: string): string;
   schNetChainPotentials(sch: number): string;
+  schFind(sch: number, json: string): string;
+  schReplace(sch: number, json: string): string;
+  schReplaceAll(sch: number, json: string): string;
+  schNetNavigatorNets(sch: number): string;
+  schNetNavigatorNet(sch: number, net: string): string;
+  schSheetRename(sch: number, json: string): string;
+  schSheetSetPage(sch: number, json: string): string;
   schNetChainCreate(sch: number, json: string): string;
   boardProjectPieces(board: number): string;
   boardProjectPieceSet(board: number, json: string): string;
@@ -782,6 +789,27 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.schsetup.v1.EmbeddedFile"({ name }) {
     return JSON.parse(need().schEmbeddedFileData(needSch(), name));
+  },
+  "kicadweb.schfind.v1.Find"(request) {
+    return JSON.parse(need().schFind(needSch(), JSON.stringify(request)));
+  },
+  "kicadweb.schfind.v1.Replace"(request) {
+    return schEdit((c, s) => c.schReplace(s, JSON.stringify(request)));
+  },
+  "kicadweb.schfind.v1.ReplaceAll"(request) {
+    return schEdit((c, s) => c.schReplaceAll(s, JSON.stringify(request)));
+  },
+  "kicadweb.schfind.v1.SheetRename"(request) {
+    return schEdit((c, s) => c.schSheetRename(s, JSON.stringify(request)));
+  },
+  "kicadweb.schfind.v1.SheetPage"(request) {
+    return schEdit((c, s) => c.schSheetSetPage(s, JSON.stringify(request)));
+  },
+  "kicadweb.schfind.v1.Nets"() {
+    return JSON.parse(need().schNetNavigatorNets(needSch()));
+  },
+  "kicadweb.schfind.v1.Net"({ net }) {
+    return JSON.parse(need().schNetNavigatorNet(needSch(), net));
   },
   "kicadweb.schsetup.v1.NetChainPotentials"() {
     return JSON.parse(need().schNetChainPotentials(needSch()));

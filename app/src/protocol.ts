@@ -1169,6 +1169,47 @@ export interface SchSetupSetRequest {
   changes: Record<string, unknown>;
 }
 
+/** DIALOG_SCH_FIND's options (core-harness/src/sch_find.h). */
+export interface SchFindOptions {
+  matchCase?: boolean;
+  wholeWords?: boolean;
+  regex?: boolean;
+  pins?: boolean;
+  hiddenFields?: boolean;
+  currentSheetOnly?: boolean;
+  selectedOnly?: boolean;
+  netNames?: boolean;
+  replaceReferences?: boolean;
+}
+
+export interface SchFindRequest {
+  find: string;
+  replace?: string;
+  options: SchFindOptions;
+  /** The sheet shown (KIID path), for "Search the current sheet only". */
+  sheet?: string;
+}
+
+/** A match: its sheet, the top-level item (a field's or pin's parent) and which part of it, KiCad's description. */
+export interface SchFindMatch {
+  sheet: string;
+  page: string;
+  kiid: string;
+  sub: string;
+  type: string;
+  text: string;
+  x: number;
+  y: number;
+  bbox: [number, number, number, number];
+}
+
+export interface SchNetNavigatorNet {
+  ok: boolean;
+  error?: string;
+  net: string;
+  sheets: { path: string; name: string; items: { kiid: string; text: string; x: number; y: number; bbox: [number, number, number, number] }[] }[];
+}
+
 export interface SchVariantEditRequest {
   action: "add" | "delete" | "rename" | "copy" | "describe";
   name: string;
@@ -1472,6 +1513,15 @@ export interface Requests {
   /** Embedded Files' Add (the file's bytes as base64; a file of that name is replaced) and a file's bytes. */
   "kicadweb.schsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { state?: Record<string, unknown> }];
   "kicadweb.schsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
+  /** Find and Replace (every match; one match replaced; Replace All) and the net navigator (nets, a net's items). */
+  "kicadweb.schfind.v1.Find": [SchFindRequest, { ok: boolean; error?: string; matches: SchFindMatch[]; message?: string }];
+  "kicadweb.schfind.v1.Replace": [SchFindRequest & { match: SchFindMatch }, EditResult & { replaced?: boolean }];
+  "kicadweb.schfind.v1.ReplaceAll": [SchFindRequest, EditResult & { count?: number }];
+  "kicadweb.schfind.v1.Nets": [Record<string, never>, { ok: boolean; error?: string; nets: string[] }];
+  "kicadweb.schfind.v1.Net": [{ net: string }, SchNetNavigatorNet];
+  /** The hierarchy navigator's Rename and Edit Page Number on a sub-sheet (one edit each). */
+  "kicadweb.schfind.v1.SheetRename": [{ path: string; name: string }, EditResult];
+  "kicadweb.schfind.v1.SheetPage": [{ path: string; page: string }, EditResult];
   /** The potential net chains (Create Net Chain's list) and committing one under a name (a net-chains op). */
   "kicadweb.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
   "kicadweb.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];

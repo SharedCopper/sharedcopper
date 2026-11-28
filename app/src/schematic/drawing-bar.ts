@@ -118,6 +118,10 @@ const EDIT_ICONS: Record<string, string> = {
   variants: `<rect x="1.5" y="2.5" width="8" height="6" rx="0.5"/><rect x="6.5" y="7.5" width="8" height="6" rx="0.5"/>`,
   // Schematic Setup: a sheet and a gear (eeschema's options icon)
   setup: `<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/>`,
+  // Find and Replace: a magnifier
+  find: `<circle cx="6.5" cy="6.5" r="4"/><path d="M9.5 9.5l5 5"/>`,
+  // Net Navigator: a net branching to three pins
+  netNav: `<path d="M2 8h5M7 3v10M7 3h4M7 8h4M7 13h4"/><circle cx="12.5" cy="3" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/><circle cx="12.5" cy="13" r="1.2"/>`,
 };
 
 export interface EditActions {
@@ -136,6 +140,8 @@ export interface EditActions {
   changeSymbols(): void;
   variants(): void;
   setup(): void;
+  find(): void;
+  netNav(): void;
 }
 
 /**
@@ -167,6 +173,8 @@ export class EditBar {
       ["changeSymbols", "Update Symbols from Library", ""],
       ["variants", "Design Variants", ""],
       ["setup", "Schematic Setup", ""],
+      ["find", "Find and Replace", "Ctrl+F"],
+      ["netNav", "Net Navigator", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

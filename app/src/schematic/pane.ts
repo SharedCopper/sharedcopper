@@ -44,6 +44,8 @@ export interface SchematicPaneEvents {
   status?(text: string): void;
   /** What is under the pointer, for the status bar ("" when nothing). */
   describe?(text: string): void;
+  /** The hierarchy navigator's Rename and Edit Page Number on a sub-sheet (one edit each). */
+  onSheetEdit?(path: string, change: { name?: string; page?: string }): Promise<{ ok: boolean; error?: string }>;
 }
 
 /** One line about a hit, for the status bar. */
@@ -465,6 +467,37 @@ export class SchematicPane {
     this.upButton.disabled = !this.current?.parent;
   }
 
+  /** Rename or Edit Page Number, inline in the item card (KiCad asks in a small dialog). */
+  private editSheet(path: string, key: "name" | "page", label: string, value: string) {
+    const box = Object.assign(document.createElement("div"), { className: "sch-info-edit" });
+    const id = `sheet-edit-${key}`;
+    const l = Object.assign(document.createElement("label"), { htmlFor: id, textContent: label });
+    const input = Object.assign(document.createElement("input"), { id, type: "text", autocomplete: "off", spellcheck: false, value });
+    const note = Object.assign(document.createElement("div"), { className: "dlg-note" });
+    note.setAttribute("role", "status");
+    const done = () => this.renderInfo();
+    const apply = async () => {
+      const r = await this.events.onSheetEdit!(path, { [key]: input.value });
+      if (r.ok) done();
+      else note.textContent = r.error ?? "Could not update sheet.";
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") void apply();
+      if (e.key === "Escape") done();
+    });
+    const ok = Object.assign(document.createElement("button"), { type: "button", className: "sch-info-action primary-btn", textContent: "Apply" });
+    ok.addEventListener("click", () => void apply());
+    const cancel = Object.assign(document.createElement("button"), { type: "button", className: "sch-info-action", textContent: "Cancel" });
+    cancel.addEventListener("click", done);
+    const acts = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
+    acts.append(cancel, ok);
+    box.append(l, input, acts, note);
+    this.info.querySelector(".sch-info-actions")?.replaceWith(box);
+    input.focus();
+    input.select();
+  }
+
   /** The item card under the Sheets panel: what was picked or probed, with its actions. */
   renderInfo(probed?: SymbolPlace[]) {
     const card: HTMLElement[] = [];
@@ -502,6 +535,14 @@ export class SchematicPane {
     if (this.net) row("Net", this.net, true);
     const actions = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
     if (hit?.sheet && this.sheet(hit.sheet.path)) actions.append(action("Enter Sheet", () => void this.showSheet(hit.sheet!.path)));
+    if (hit?.sheet && this.sheet(hit.sheet.path) && this.events.onSheetEdit) {
+      const path = hit.sheet.path;
+      const s = this.sheet(path)!;
+      actions.append(
+        action("Rename…", () => this.editSheet(path, "name", "Sheet name", s.name)),
+        action("Edit Page Number…", () => this.editSheet(path, "page", "Page number", s.page ?? "")),
+      );
+    }
     if (this.hasBoard && hit?.symbol && !hit.symbol.power)
       actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
     if (this.net) actions.append(action("Clear Highlight", () => void this.highlightNet("")));

@@ -2622,6 +2622,52 @@ dialog::backdrop {
   flex-wrap: wrap;
 }
 
+/* Find and Replace's options; the net navigator's nets and a net's items */
+.find-options {
+  display: grid;
+  gap: 4px;
+}
+
+.netnav-list,
+.netnav-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.netnav-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.netnav-net,
+.netnav-item {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.netnav-net[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.netnav-detail {
+  display: grid;
+  gap: 6px;
+}
+
+.sch-info-edit {
+  display: grid;
+  gap: 4px;
+}
+
 /* Schematic Setup's eleven pages: each chip its own width, wrapping onto more rows */
 .segmented.setup-pager button {
   flex: 1 1 auto;

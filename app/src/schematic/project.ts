@@ -20,6 +20,7 @@ import { BrowserViewStateStore, ViewStateController, type SchematicView } from "
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
+import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { SchematicSetupPanel } from "./setup-panel";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
@@ -211,6 +212,13 @@ export async function openProject(opts: {
       onRenderer: opts.onRenderer,
       status: opts.status,
       describe: opts.describe,
+      // The hierarchy navigator's Rename / Edit Page Number: one edit each
+      onSheetEdit: (path, change) =>
+        session.edit(() =>
+          change.name !== undefined
+            ? client.request("kicadweb.schfind.v1.SheetRename", { path, name: change.name })
+            : client.request("kicadweb.schfind.v1.SheetPage", { path, page: change.page ?? "" }),
+        ),
     },
     !!board,
   );
@@ -373,6 +381,10 @@ export async function openProject(opts: {
     panelHost("sch-setup"),
     document.body,
   );
+  // eeschema's Find and Replace and the net navigator
+  const findDeps = { core: client, schematic: session, pane, tools, onMessage: opts.status };
+  const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));
+  const netNav = new NetNavigatorPanel(findDeps, panelHost("sch-netnav"));
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -389,6 +401,8 @@ export async function openProject(opts: {
     changeSymbols: () => void changeSymbols?.toggle(),
     variants: () => void variants.toggle(),
     setup: () => void setup.toggle(),
+    find: () => void findPanel.toggle(),
+    netNav: () => void netNav.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -417,6 +431,8 @@ export async function openProject(opts: {
     void variants.refresh();
     // (someone's Schematic Setup change: the open page follows, unapplied changes kept on top)
     void setup.refresh();
+    // (anyone's edit may add, rename or remove a net: the navigator follows)
+    void netNav.refresh();
   });
 
   // eeschema's selection filter (a click whose items it took flashes their boxes)
@@ -480,6 +496,20 @@ export async function openProject(opts: {
       // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
         e.stopImmediatePropagation();
+        return;
+      }
+      // Ctrl+F: Find and Replace; F3 / Shift+F3: find the next match (eeschema's keys)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        findPanel.show();
+        return;
+      }
+      if (e.key === "F3" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (findPanel.find) void findPanel.next();
+        else findPanel.show();
         return;
       }
       // F8: Update PCB from Schematic (eeschema's and pcbnew's key)
@@ -688,6 +718,9 @@ export async function openProject(opts: {
       if (!p) return { ok: false, ops: [], error: "no potential net chain" };
       return session.edit(() => client.request("kicadweb.schsetup.v1.NetChainCreate", { name, from: p.from, to: p.to }));
     },
+    /** eeschema's Find and Replace and net navigator. */
+    findPanel,
+    netNav,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("kicadweb.schsetup.v1.BoardPieces", {}),
     viewState,
