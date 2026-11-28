@@ -275,6 +275,19 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   Version" (the editor first shows anything the export would approximate or drop and asks), or
   the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad
   10 cannot open).
+- **Fabrication Outputs** (from the editor's ⋯ menu): Gerbers, drill files (Excellon or Gerber X2,
+  with an optional drill map and report), component placement (ASCII, CSV, or Gerber), BOM,
+  IPC-2581, ODB++, IPC-D-356, plots (PDF, SVG, DXF, PostScript, or PNG of the layers you list),
+  GenCAD, HyperLynx, board statistics, and stackup, with KiCad's main dialog options. **Generate**
+  runs KiCad's own exporters on the server against the live board (including your latest edits),
+  exactly as `kicad-cli pcb export` would, and downloads the result; multi-file outputs (such as
+  per-layer Gerbers or plots) download as a ZIP. Over HTTP, call `GET /api/boards/<id>/export/<command>`
+  (`gerbers`, `drill`, `pos`, `bom`, `ipc2581`, `odb`, `ipcd356`, `gencad`, `hyperlynx`, `svg`,
+  `dxf`, `pdf`, `ps`, `png`, `stats`, `stackup`) with `kicad-cli pcb export <command>` options as
+  query parameters: pass switches as `name=true`, values as `name=value`, repeatable options
+  multiple times, and variables as `define-var=NAME=value` (for example,
+  `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
+  If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
 
 HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,

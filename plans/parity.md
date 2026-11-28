@@ -1087,29 +1087,39 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (M11 not started; Claude, 2026-11-28, after M10 f, from the source at the pinned commit):
-- **Start with g (fab outputs)**: it is f's pattern again. `PCBNEW_JOBS_HANDLER` (`pcbnew/pcbnew_jobs_handler.cpp`)
-  has a `JobExport*()` per kicad-cli `pcb export` command (Gerbers, Drill, Pos, IPC-2581, ODB++, IPC-D-356, STEP,
-  SVG/DXF/PDF/PS plots, BOM, Stats, Stackup, GenCAD, HyperLynx, IDF). Move the ones that work on a loaded board out
-  of the handler unchanged as patch 0077 did for eeschema, fill them as kicad-cli's `doPerform()`s do, run them on a
-  board snapshot at the current seq through the server's job worker (`server/src/job-worker.ts`'s `schExport` is
-  the model), and compare with the pinned kicad-cli; expect R-tree and `std::sort` order differences in plots,
-  Gerbers and drill files (as 0078–0080). `.kicad_jobset` runs can come after. STEP/VRML/GLB need OCCT (M13).
-- **e (Board Setup)** reuses d2: the `net-settings` and `text-variables` pieces are already on the board document
-  (`core-harness/src/project_pieces.h`, `collab.cpp`'s `BoardProjectPieceSet`), so Net Classes and Text Variables
-  are pages over existing state. The rest are `BOARD_DESIGN_SETTINGS` (`.kicad_pro` `board.design_settings`) and
-  the board file's stackup and layers (`dialog_board_setup.cpp`: Layers, Physical Stackup, Board Finish, Drill
-  Chart, Defaults, Formatting, Constraints and its rule families, Tracks and Vias, Via Stacks, Zones, Teardrops,
-  Tuning Patterns, Custom Rules, Severities, Embedded Files). The stackup and layer count are board items, not
-  project settings: decide their op shape first.
+Where to resume (Claude, 2026-11-28, after M11 g; g's decisions and steps are below the increment list):
+- **g is merged**: kicad-cli's `pcb export` commands run in the core (`core-harness/src/pcb_exports.h`, KiCad patches
+  0081–0084), `GET /api/boards/<id>/export/<command>`, Fabrication Outputs… in the ⋯ menu. Left of g: `.kicad_jobset`
+  runs (KiCad's `JOBSET` + `JOBS_RUNNER` over the same headless kiface: the jobs reach `RunPcbJob()` through
+  `KIWAY::ProcessJob` as kicad-cli's commands' do, and the schematic jobs would need the eeschema kiface's
+  `HandleJob()` the same way), IDF and the 3D formats (M13: the 3D model cache; then ODB++'s `.comp_height` too, see
+  Findings), Specctra (autoroute's).
+- **Next: e (Board Setup)**, in slices that merge alone:
+  - e1, Net Classes and Text Variables pages for the board: the pieces exist on the board document
+    (`core-harness/src/project_pieces.h`, `collab.cpp` `BoardProjectPieceSet`, `server/src/model.ts`
+    `PROJECT_PIECE_KIIDS`); the schematic's Setup panel (`app/src/schematic/setup-panel.ts`) already sends its changes
+    to the board session (`kicadweb.schsetup.v1.BoardSet`). A Board Setup panel needs the board's columns
+    (clearance, track width, via size and drill, µvia size and drill, diff pair width and gap, colour; PANEL_SETUP_NETCLASSES
+    with the board's columns) and, in a project, the same change sent to the schematic session (the reverse of d2).
+  - e2, the `.kicad_pro` `board.design_settings` pages (Constraints, Pre-defined Sizes, Teardrops, Tuning Patterns,
+    Zones, Severities, Defaults, Formatting): d1's generic `PIECE`s with `OWNER::PROJECT_FILE`
+    (`core-harness/src/sch_setup.cpp`) over `BOARD_DESIGN_SETTINGS`' PARAMs, applied as `PANEL_SETUP_*`'s
+    `TransferDataFromWindow()` do, then `BOARD::SynchronizeNetsAndNetClasses()`; Custom Rules is the project's
+    `.kicad_dru` (B3a's project-file items) with KiCad's `DRC_RULES_PARSER` syntax check.
+  - e3, Board Stackup, Layers, Board Finish: board-file state (`(setup (stackup ...))`, `(layers ...)`), so a pseudo
+    item of the board document (decide its op shape: the stackup as one state, layer count changes as a commit that
+    removes items on dropped layers, as `PANEL_SETUP_LAYERS::TransferDataFromWindow()` does).
+- e's pages (`dialog_board_setup.cpp`): Layers, Physical Stackup, Board Finish, Drill Chart, Defaults, Formatting,
+  Constraints and its rule families, Tracks and Vias, Via Stacks, Zones, Teardrops, Tuning Patterns, Custom Rules,
+  Severities, Embedded Files.
 - **a (routing)**: the generators (`pcbnew/generators/`: tuning patterns, via stacks, via stitching) are board items
   with their own commits; the router already runs in the core (M4). Autoroute (`plans/autoroute.md`, merged
   2026-11-27) owns the Specctra path and its patches 0073–0075.
-- Order suggestion: g → e → d → c → f → a → b → h (outputs and settings first: they are what a collaborator needs
-  from a board KiCad already edited).
-Keep `~/build/m10-run.sh <sha> [command]` (or an M11 copy) and `scripts/compare/m10-all.sh` (44 suites) as the
+- Order suggestion: e → d → c → f → a → b → h (g done).
+Keep `~/build/m10-run.sh <sha> [command]` and `scripts/compare/m10-all.sh` (46 suites: g added `pcb-exports-smoke`
+and `pcb-exports`; `~/build/m11-pcbx.sh smoke e2e` runs just g's) as the
 gate; the board suites need the checkout's `.cache/testboards` (lost once on sentinel, Findings).
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
@@ -1136,6 +1146,47 @@ gate; the board suites need the checkout's `.cache/testboards` (lost once on sen
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
+
+Increment g runs in worktree `.claude/worktrees/agent-acd19ca375da85ce0` (branch `worktree-agent-acd19ca375da85ce0`, off
+`9604e0f`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`),
+built and tested in the same sentinel checkout through `~/build/m10-run.sh <sha> [command]`. Sentinel disk at the
+start: 1.8T, 647G free.
+
+Decisions (increment g, Claude, 2026-11-28, from the source at the pinned commit):
+- **kicad-cli's own commands read the options.** Unlike M10 f (which filled two jobs as `doPerform()` does), the core
+  compiles kicad-cli's command objects (`kicad/cli/command_pcb_export_*.cpp`, `command_export_bom.cpp`,
+  `command.cpp`): a JSON of options becomes kicad-cli's argument list (`--name`, `--name value`, a repeated option,
+  `--define-var NAME=value`), kicad-cli's argparse parses it (its names, defaults, choices and refusals) and
+  `Perform()` fills the job and sends it through the headless KIWAY. Sixteen commands' worth of option handling is
+  KiCad's, not a copy (`core-harness/src/pcb_exports.h`).
+- **The job runs on the loaded board**: the headless pcbnew kiface's `HandleJob()` hands it to `PCB_EXPORT_JOBS`
+  (KiCad patch 0081: the BOM, plot, Gerber, drill, position, IPC-2581, ODB++, IPC-D-356, GenCAD, HyperLynx,
+  statistics and stackup jobs moved unchanged out of `PCBNEW_JOBS_HANDLER`, which keeps them through it), with
+  `getBoard()` answering the call's board and the job's temp output directory (a jobset's mechanism) set to a scratch
+  folder: no `-o`, so every file has kicad-cli's own name. kicad-cli's refusals before a job (HPGL) are only printed:
+  stderr is captured for the reason.
+- **The server**: `GET /api/boards/<id>/export/<command>?<options>` on a snapshot at the current seq (a switch as
+  `name=true`, a repeated option repeated); one file as itself, several as a zip (`<board>-<command>.zip`); 422 with
+  kicad-cli's reason. A project's board is the same board document.
+- **The page**: Fabrication Outputs… in the ⋯ menu (`app/src/collab/fab-outputs.ts`): Gerbers, Drill Files,
+  Component Placement, BOM, IPC-2581, ODB++, IPC-D-356, Plot (PDF, SVG, DXF, PostScript, PNG), GenCAD, HyperLynx,
+  Board Statistics, Stackup, with the main options of pcbnew's dialogs as kicad-cli names them; options per browser.
+- Left out of g: IDF, STEP/VRML/GLB/STL/BREP/XAO/PLY/U3D and 3D PDF, Render (they need the 3D model cache and OCCT:
+  M13); Specctra DSN (autoroute owns it); `.kicad_jobset` runs (next, on the same jobs: `JOBSET` + the job
+  registrations); the plot color theme (the server has KiCad's default theme only).
+
+Steps (increment g):
+1. [x] Patch 0081; core `pcb_exports` (kicad-cli's commands + the kiface's `HandleJob`), `core-harness export`, Embind;
+       wasm links (zero undefined)
+2. [x] Smoke (`scripts/pcb-exports/smoke.sh`: 203 exports, 29 on each of 7 demo boards, native == wasm == kicad-cli)
+       after patches 0082–0084 and the oracle's canonical forms (Findings); `scripts/lib/export_compare.py` shared with
+       the schematic oracle
+3. [x] Server route, the page's dialog, e2e F1–F7 (`scripts/pcb-exports-test.sh`, 7/7 on Cairo and WebGPU), Gemini 4
+       Neon review (took its deploy.md bullet and README sentence, "One file per layer", "One file, one page per
+       layer", "Uses KiCad's default options.", "Use board plot settings", the plot group as Options; kept KiCad's own
+       "Drill File Format" and position-file switch texts, and Cancel, since the dialog closes after a download)
+4. [x] Every suite (`m10-all.sh`, now 46, on `89c0f35a`: 43 at once; project after its menu fix, sch-symbols and
+       selection on reruns), merge
 
 ### M12: libraries and library editors  [PCBJam: has]  (needs M9 inc. 4)
 - a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
@@ -1688,6 +1739,28 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
   never creates (its getter says false while the default is true): defaults are read after
   `ResetToDefaults()`, or every save would have added the key to files that lack it.
 
+### M11 (2026-11-28, sentinel)
+
+- M11 g: the first wasm build failed on `pcb_export_jobs.cpp:1225: implicit instantiation of undefined template
+  'std::basic_ofstream<char>'` (the handler had `<fstream>` among its includes); then both cores linked, wasm with zero
+  undefined symbols, kicad-cli's command objects and all.
+- M11 g, first smoke: 156 of 203 exports equal at once (Gerbers, drill files and maps, positions, plots, IPC-D-356,
+  HyperLynx, statistics, the BOM on 7 boards). ODB++ aborted both cores: `project_pcb.cpp(62): assert failed in
+  Get3DCacheManager(): 3D model cache is not available in the web core` then `S3D_CACHE::GetModel is editor-only`:
+  its component heights come from the 3D models (patch 0082: none in the web core; kicad-cli finds the demos'
+  `.3dshapes` and writes `.comp_height`, compared without it until M13). The abort's reason only showed with stderr
+  captured into the build tree (`TMPDIR`): pcb_exports.cpp captures kicad-cli's stderr for refusals.
+- M11 g: the stackup JSON from wasm had every named colour black (`"color": {"a": 1}`): wx's colour database is made
+  by the GUI ports' start-up, not the wasm port's console start (the harness makes it). Native and kicad-cli then
+  had soldermask "Green" as (0, 0.502, 0) and wasm (0, 1, 0): wxGTK reads names as CSS first (`gdk_rgba_parse`), wx's
+  table differently, KiCad's preset is (60, 150, 80): patch 0084 takes a preset's name as KiCad's colour.
+- M11 g: GenCAD differed between the cores (`PAD P30 RECTANGULAR` vs `POLYGON`, `PIN "1" PAD58` vs `PAD38`, `via5` vs
+  `via6`, a device's `PART`): `PADSTACK::Compare()` answered a bool where layer sets differ (no ordering), and
+  `std::sort` ties and address-ordered devices chose the shared shapes, via numbers and parts. Patch 0083.
+- M11 g: `pos --format gerber` with the default side: kicad-cli's `"both" not supported for Gerber format`; the page
+  offers Front or Back for Gerber.
+- M11 g: IPC-2581 carries `<HistoryRecord origination="...">` times, ODB++'s `eda/data` a `# <ISO time>` line.
+
 ## Progress
 
 - [x] M7 step 1–2: eeschema in the core, harness + Embind (`f146365`); `fetch-kicad.sh` fix (`fef3d24`)
@@ -1755,6 +1828,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
 - [x] B1c (cost-based checkpoints): `9381fa5` and its results commit, merged into master after the history
       suites (bench 26/26, ops 39/39, Cairo and WebGPU 40/40), `collab-test.sh` on both renderers and
       `project-test.sh` (20/20 on both) passed. Not deployed (the user deploys)
+- [x] M11 increment g (fabrication outputs as server jobs; patches 0081–0084): merged into master after every suite
+      passed (43/46 at once, the rest on reruns): `1c826ac`, `a2ef49e`, `f3d71ea`, docs and results commit
 - Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 

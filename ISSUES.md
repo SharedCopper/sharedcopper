@@ -203,3 +203,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the server now says "(it isn't a file KiCad can load)" instead (`projects.ts` `loadError`).
 - **Repro:** `POST /api/projects/<id>/files` with a `.kicad_sch` holding `(kicad_sch (version 20250114) (this is not`.
 - **Why it matters:** the user gets no line number or reason for a file KiCad desktop would explain.
+
+## A job worker's core stays dead after a wasm abort
+
+- **What:** M11 g's first browser run: an ODB++ export aborted the job worker's wasm core (`S3D_CACHE::GetModel is
+  editor-only and not available`, fixed by KiCad patch 0082); `server/src/job-worker.ts` answers the job with the error
+  and keeps the same core instance, which an Emscripten abort leaves unusable, for the jobs after it.
+- **Repro:** make a core call abort inside a job (an export the web core cannot run), then run DRC or another export on
+  the same server.
+- **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
+  the server restarts.
