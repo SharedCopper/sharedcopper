@@ -15,7 +15,7 @@
 //   B6  Text Variables: Bob's variable reaches the schematic's project file (the project download)
 //   B9  Pre-defined Sizes: Bob's track width and via size are one board group (none on the schematic), sorted; Alice
 //       has them; the project download's .kicad_pro has them; Bob's undo takes them out again, a redo puts them back
-//   B10 Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting: a value of each from the page reaches
+//   B10 Constraints, Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting: a value of each from the page reaches
 //       Alice and the download; KiCad's checks refuse a via hole larger than the via and a text too thick
 //   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
 //   B12 the project downloaded for KiCad 10.0 has the board's settings
@@ -422,6 +422,14 @@ try {
   // B10 a value of each page from the page; KiCad's refusals
   {
     const b0 = await boardSeq(bob);
+    await openSetup(bob, "Constraints");
+    await field(bob, "/rules/min_track_width").fill("0.22");
+    await applyAndWait(bob);
+    await field(bob, "/rules/min_clearance").fill("30");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const constraintRefusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
     await openSetup(bob, "Zones");
     await field(bob, "/defaults/zones/min_clearance").fill("0.45");
     await radio(bob, "/defaults/zones/pad_connection", "Solid").click();
@@ -463,9 +471,11 @@ try {
     const textRefusal = await statusOf(bob);
     await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
     step({
-      name: "B10 Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting from the page reach Alice and the download; a via hole larger than its via and a text too thick are refused",
+      name: "B10 Constraints, Zones, Teardrops, Length-tuning Patterns, Defaults and Formatting from the page reach Alice and the download; a clearance of 30 mm, a via hole larger than its via and a text too thick are refused",
       ...checked({
-        fiveGroups: groups === 5,
+        sixGroups: groups === 6,
+        constraints: ds.rules?.min_track_width === 0.22,
+        constraintRefusal: constraintRefusal === "Minimum clearance is out of range.",
         zones: ba["board-zones"].defaults.zones.min_clearance === 0.45 && ds.defaults?.zones?.min_clearance === 0.45 && ba["board-zones"].defaults.zones.pad_connection === 2,
         teardrops: ba["board-teardrops"].teardrop_parameters.td_round_shape.td_length_ratio === 0.65 && round?.td_length_ratio === 0.65 && round?.td_curve_segcount === 1,
         tuning: ds.tuning_pattern_settings?.single_track_defaults?.max_amplitude === 2.5,
@@ -476,6 +486,7 @@ try {
         nothingSent: (await boardSeq(bob)) === r0,
       }),
       groups,
+      constraintRefusal,
       viaRefusal,
       textRefusal,
     });

@@ -83,6 +83,14 @@ const std::vector<PIECE>& pieces()
           { "defaults.apply_defaults_to_fp_fields", "defaults.apply_defaults_to_fp_text",
             "defaults.apply_defaults_to_fp_shapes", "defaults.apply_defaults_to_fp_dimensions",
             "defaults.apply_defaults_to_fp_barcodes" } },
+        // PANEL_SETUP_CONSTRAINTS' fields; their ranges are the parameters' (ValidateDesignRules()'s)
+        { "board-constraints", "CONSTRAINTS",
+          { "rules.min_clearance", "rules.min_track_width", "rules.min_connection", "rules.min_via_annular_width",
+            "rules.min_via_diameter", "rules.min_hole_clearance", "rules.min_copper_edge_clearance",
+            "rules.min_groove_width", "rules.min_through_hole_diameter", "rules.min_hole_to_hole",
+            "rules.min_microvia_diameter", "rules.min_microvia_drill", "rules.min_silk_clearance",
+            "rules.min_text_height", "rules.min_silk_line_width", "rules.max_error", "rules.min_resolved_spokes",
+            "rules.use_height_for_length_calcs", "zones_allow_external_fillets" } },
         { "board-sizes", "TRACK_VIA_SIZES", { "track_widths", "via_dimensions", "diff_pair_dimensions" } },
         { "board-zones", "ZONE_DEFAULTS",
           { "defaults.zones.min_clearance", "defaults.zones.min_thickness", "defaults.zones.fill_mode",
@@ -708,6 +716,13 @@ std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aSt
 {
     if( !pieceOf( aKiid ) )
         return ProjectPieceCheck( aKiid, aState, aInvalid );
+
+    if( aKiid == "board-constraints" )
+    {
+        // (the rest of PANEL_SETUP_CONSTRAINTS' ranges are the parameters' own, checked after the set)
+        return inRange( aState, "/rules/max_error", "Maximum allowed deviation", MINIMUM_ERROR_SIZE_MM,
+                        MAXIMUM_ERROR_SIZE_MM, aInvalid );
+    }
 
     if( aKiid == "board-sizes" )
         return checkSizes( aState, aInvalid );

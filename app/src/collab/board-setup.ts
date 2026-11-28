@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // pcbnew's Board Setup as a panel beside the board (DIALOG_BOARD_SETUP's pages, KiCad's labels): Net Classes
-// (pcbnew's columns), Text Variables, Defaults and Formatting (Text & Graphics), and Pre-defined Sizes, Zones,
-// Teardrops, Length-tuning Patterns and Violation Severity (Design Rules). Each page is a piece of the board's
+// (pcbnew's columns), Text Variables, Defaults and Formatting (Text & Graphics), and Constraints, Pre-defined Sizes,
+// Zones, Teardrops, Length-tuning Patterns and Violation Severity (Design Rules). Each page is a piece of the board's
 // project file (core-harness/src/board_setup.h; lengths in mm, as the file holds them): Apply is one edit of the
 // board's collaboration session (setup/panel.ts). Net Classes and Text Variables are the schematic's too
 // (project_pieces.h): in a project the same change then goes to the schematic's session, as KiCad's two editors
@@ -26,6 +26,7 @@ const PAGES: [BoardSetupPage, string][] = [
   ["text-variables", "Text Variables"],
   ["board-defaults", "Defaults"],
   ["board-formatting", "Formatting"],
+  ["board-constraints", "Constraints"],
   ["board-sizes", "Pre-defined Sizes"],
   ["board-zones", "Zones"],
   ["board-teardrops", "Teardrops"],
@@ -63,6 +64,33 @@ const LAYER_CLASSES = [
   { prefix: "courtyard", label: "Courtyards", text: false },
   { prefix: "fab", label: "Fab Layers", text: true },
   { prefix: "other", label: "Other Layers", text: true },
+];
+
+/** PANEL_SETUP_CONSTRAINTS' lengths: group, then ("rules.<key>", label). */
+const CONSTRAINTS: [string, [string, string][]][] = [
+  ["Copper", [
+    ["min_clearance", "Minimum clearance"],
+    ["min_track_width", "Minimum track width"],
+    ["min_connection", "Minimum connection width"],
+    ["min_via_annular_width", "Minimum annular width"],
+    ["min_via_diameter", "Minimum via diameter"],
+    ["min_hole_clearance", "Copper to hole clearance"],
+    ["min_copper_edge_clearance", "Copper to edge clearance"],
+    ["min_groove_width", "Minimum groove for creepage"],
+  ]],
+  ["Holes", [
+    ["min_through_hole_diameter", "Minimum drill size"],
+    ["min_hole_to_hole", "Hole to hole clearance"],
+  ]],
+  ["uVias", [
+    ["min_microvia_diameter", "Minimum uVia diameter"],
+    ["min_microvia_drill", "Minimum uVia hole"],
+  ]],
+  ["Silk", [
+    ["min_silk_clearance", "Minimum item clearance"],
+    ["min_text_height", "Minimum text height"],
+    ["min_silk_line_width", "Minimum line width"],
+  ]],
 ];
 
 const TEARDROP_SHAPES = [
@@ -136,6 +164,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "text-variables": () => this.textVariablesPage(sch ? " Changes here also update the schematic's text variables." : ""),
       "board-defaults": () => this.defaultsPage(),
       "board-formatting": () => this.formattingPage(),
+      "board-constraints": () => this.constraintsPage(),
       "board-sizes": () => this.sizesPage(),
       "board-zones": () => this.zonesPage(),
       "board-teardrops": () => this.teardropsPage(),
@@ -236,6 +265,23 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   }
 
   // ---- Design Rules
+
+  /** PANEL_SETUP_CONSTRAINTS: KiCad's groups and labels. */
+  private constraintsPage() {
+    const groups = CONSTRAINTS.map(([title, rows]) => group(title, ...rows.map(([key, label]) => this.mm(`/rules/${key}`, label))));
+    const flag = (ptr: string, label: string) => this.flag(ptr, label, (v) => v === true, (on) => on);
+    return [
+      ...groups,
+      group("Arc/Circle Approximations", this.mm("/rules/max_error", "Maximum allowed deviation")),
+      group(
+        "Zone Fill Strategy",
+        flag("/zones_allow_external_fillets", "Allow fillets/chamfers outside zone outline"),
+        this.number({ ptr: "/rules/min_resolved_spokes", label: "Minimum thermal relief spoke count", unit: "", integer: true, min: 0, max: 99 }),
+      ),
+      group("Length Tuning", flag("/rules/use_height_for_length_calcs", "Include stackup height in track length calculations")),
+      note("Custom rules can only reduce these minimums."),
+    ];
+  }
 
   private sizesPage() {
     const out: HTMLElement[] = SIZE_LISTS.map((list) => {

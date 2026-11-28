@@ -8,6 +8,7 @@
  * JSON pointers that changed) and `complete`. The board-only pieces:
  *   "board-defaults"    Text & Graphics: Defaults (line widths, text sizes, dimension defaults)
  *   "board-formatting"  Text & Graphics: Formatting (board defaults for added footprints)
+ *   "board-constraints" Design Rules: Constraints (the board's minimums and fill and length options)
  *   "board-sizes"       Pre-defined Sizes (track widths, via sizes, differential pairs)
  *   "board-zones"       Zones (the defaults of a new zone)
  *   "board-teardrops"   Teardrops (keyed by target here, so two people changing different shapes both

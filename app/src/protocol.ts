@@ -1156,6 +1156,7 @@ export type BoardSetupPage =
   | SharedSetupPage
   | "board-defaults"
   | "board-formatting"
+  | "board-constraints"
   | "board-sizes"
   | "board-zones"
   | "board-teardrops"

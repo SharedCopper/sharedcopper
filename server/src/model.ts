@@ -85,6 +85,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "text-variables",
   "board-defaults",
   "board-formatting",
+  "board-constraints",
   "board-sizes",
   "board-zones",
   "board-teardrops",

@@ -91,6 +91,9 @@
     { "by": "b", "do": "boardOnly", "kiid": "board-formatting", "changes": { "/defaults/apply_defaults_to_fp_fields": true } },
     { "by": "b", "do": "boardOnly", "kiid": "board-formatting", "changes": { "/defaults/apply_defaults_to_fp_text": true } },
     { "by": "b", "do": "undo" },
+    { "by": "a", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/min_track_width": 0.25, "/rules/min_through_hole_diameter": 0.5, "/rules/min_resolved_spokes": 1, "/rules/use_height_for_length_calcs": false } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/min_clearance": 30 }, "expectFail": true },
+    { "by": "b", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/max_error": 0.00001 }, "expectFail": true },
     { "by": "a", "do": "piecesState" },
     { "by": "a", "do": "drc" }
   ]
