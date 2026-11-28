@@ -33,19 +33,25 @@ export interface ErcJob {
   seq: number;
 }
 
-/** A schematic export on a snapshot: kicad-cli's BOM ("bom", its options) or legacy BOM XML ("bomXml"). */
+/** kicad-cli's BOM ("bom"), legacy BOM XML ("bomXml"), plots ("plot": PDF, SVG, DXF, PS, PNG) and netlists ("netlist"). */
+export type SchExportKind = "bom" | "bomXml" | "plot" | "netlist";
+
+/** A schematic export on a snapshot, with the command's options. */
 export interface SchExportJob {
   files: Record<string, Uint8Array>;
   root: string;
-  exportKind: "bom" | "bomXml";
-  options: Record<string, string | boolean>;
+  exportKind: SchExportKind;
+  options: Record<string, string | boolean | number>;
 }
 
-/** The exported file and kicad-cli's report (core-harness/src/sch_fields_table.h SchBomJob). */
+/** The exported file (a text: "text", "name" for a netlist; a plot's files: "files") and kicad-cli's report
+ *  (core-harness/src/sch_fields_table.h SchBomJob, sch_exports.h SchPlotJob / SchNetlistJob). */
 export interface SchExportResult {
   ok: boolean;
   exitCode: number;
   text: string;
+  name?: string;
+  files?: { name: string; data: string }[];
   report: { severity: string; text: string }[];
   error?: string;
 }

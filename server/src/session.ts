@@ -52,7 +52,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { JobRunner, SchExportResult } from "./jobs.ts";
+import type { JobRunner, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
@@ -779,9 +779,10 @@ export class DocSession {
 
   /**
    * A schematic export as a job pinned to the current seq, on a job worker (the caller downloads it):
-   * kicad-cli's `sch export bom` with its options ("bom") or `sch export python-bom` ("bomXml").
+   * kicad-cli's `sch export bom` with its options ("bom"), `sch export python-bom` ("bomXml"), `sch export
+   * pdf|svg|dxf|ps|png` ("plot") or `sch export netlist` ("netlist").
    */
-  async schExport(kind: "bom" | "bomXml", options: Record<string, string | boolean>): Promise<SchExportResult & { seq: number }> {
+  async schExport(kind: SchExportKind, options: Record<string, string | boolean | number>): Promise<SchExportResult & { seq: number }> {
     if (!(this.model instanceof SchematicModel)) throw Object.assign(new Error("not a schematic"), { status: 400 });
     const seq = this.seq;
     const files = this.model.jobFiles(this.h);

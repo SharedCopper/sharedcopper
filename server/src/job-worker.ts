@@ -90,6 +90,9 @@ function schExport(c: KiCadCore, job: { files: Record<string, Uint8Array>; root:
   try {
     if (job.kind === "bom") return JSON.parse(c.schBomJob(h, JSON.stringify(job.options ?? {}))) as unknown;
     if (job.kind === "bomXml") return JSON.parse(c.schBomXml(h)) as unknown;
+    // plots and netlists (core-harness/src/sch_exports.h)
+    if (job.kind === "plot") return JSON.parse(c.schPlotJob(h, JSON.stringify(job.options ?? {}))) as unknown;
+    if (job.kind === "netlist") return JSON.parse(c.schNetlistJob(h, JSON.stringify(job.options ?? {}))) as unknown;
     throw new Error(`unknown export ${job.kind}`);
   } finally {
     c.schFree(h);

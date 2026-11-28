@@ -84,7 +84,7 @@ import type { PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
-import { JobRunner } from "./jobs.ts";
+import { JobRunner, type SchExportKind } from "./jobs.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { autoroute } from "./router/router.ts";
 import { availableParallelism } from "node:os";
@@ -93,7 +93,7 @@ import { ProjectGitSource } from "./git-source.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
@@ -680,6 +680,27 @@ async function readImport(req: IncomingMessage, query: URLSearchParams): Promise
 /** kicad-cli's `sch export bom` options that are switches (the rest are text). */
 const BOM_FLAGS = new Set(["sort-asc", "exclude-dnp", "keep-tabs", "keep-line-breaks", "include-byte-order-mark"]);
 
+/** kicad-cli's `sch export <plot format>` options that are switches (dpi is a number, the rest are text). */
+const PLOT_FLAGS = new Set([
+  "black-and-white",
+  "exclude-drawing-sheet",
+  "draw-hop-over",
+  "exclude-pdf-property-popups",
+  "exclude-pdf-hierarchical-links",
+  "exclude-pdf-metadata",
+  "no-background-color",
+  "no-antialias",
+]);
+
+/** A single plotted file's type. */
+const PLOT_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  svg: "image/svg+xml",
+  dxf: "image/vnd.dxf",
+  ps: "application/postscript",
+  png: "image/png",
+};
+
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
@@ -824,16 +845,39 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   if (what === "export") {
     // kicad-cli's schematic exports as jobs on the schematic at the current seq: export/bom (`sch export
-    // bom`, its options as query parameters) and export/bom-xml (`sch export python-bom`)
-    const kind = parts[4] === "bom" && parts.length === 5 ? "bom" : parts[4] === "bom-xml" && parts.length === 5 ? "bomXml" : null;
-    if (!kind) return json(res, 404, { error: "unknown export (bom, bom-xml)" });
+    // bom`, its options as query parameters), export/bom-xml (`sch export python-bom`), export/plot (`sch export
+    // pdf|svg|dxf|ps|png`: format=, and the command's options) and export/netlist (`sch export netlist`: format=)
+    const kinds: Record<string, SchExportKind> = { bom: "bom", "bom-xml": "bomXml", plot: "plot", netlist: "netlist" };
+    const kind = parts.length === 5 ? kinds[parts[4]] : undefined;
+    if (!kind) return json(res, 404, { error: "unknown export (bom, bom-xml, plot, netlist)" });
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
-    const options: Record<string, string | boolean> = {};
-    if (kind === "bom")
-      for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? v === "" || v === "1" || v === "true" : v;
+    const options: Record<string, string | boolean | number> = {};
+    const flag = (v: string) => v === "" || v === "1" || v === "true";
+    if (kind === "bom") for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? flag(v) : v;
+    if (kind === "plot") for (const [k, v] of query) options[k] = PLOT_FLAGS.has(k) ? flag(v) : k === "dpi" ? Number(v) : v;
+    if (kind === "netlist") for (const [k, v] of query) options[k] = v;
     return onSchematic(async (doc) => {
       const r = await doc.schExport(kind, options);
       if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });
+      const seqHeader = { "X-SharedCopper-Seq": String(r.seq) };
+      if (kind === "plot") {
+        // One file (a PDF, or one sheet) as itself; a file per sheet as a zip, as kicad-cli writes a folder
+        const files = r.files ?? [];
+        if (!files.length) return json(res, 422, { error: "the plot wrote no file", exitCode: r.exitCode, report: r.report, seq: r.seq });
+        const bytes = (f: { data: string }) => new Uint8Array(Buffer.from(f.data, "base64"));
+        if (files.length === 1) return attachment(res, files[0].name, bytes(files[0]), { "Content-Type": PLOT_TYPES[String(options.format ?? "pdf")] ?? "application/octet-stream", ...seqHeader });
+        const zip = zipSync(Object.fromEntries(files.map((f) => [f.name, bytes(f)])));
+        return attachment(res, `${meta.name}-${String(options.format ?? "pdf")}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
+      }
+      if (kind === "netlist") {
+        // (Allegro's netlist comes with a folder of device files: then a zip of them all)
+        const files = r.files ?? [];
+        if (files.length > 1) {
+          const zip = zipSync(Object.fromEntries(files.map((f) => [f.name, new Uint8Array(Buffer.from(f.data, "base64"))])));
+          return attachment(res, `${meta.name}-${String(options.format ?? "kicadsexpr")}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
+        }
+        return attachment(res, r.name || `${meta.name}.net`, new TextEncoder().encode(r.text), { "Content-Type": "text/plain; charset=utf-8", ...seqHeader });
+      }
       return attachment(res, kind === "bom" ? `${meta.name}.csv` : `${meta.name}-bom.xml`, new TextEncoder().encode(r.text), {
         "Content-Type": kind === "bom" ? "text/csv; charset=utf-8" : "application/xml; charset=utf-8",
         "X-SharedCopper-Seq": String(r.seq),
