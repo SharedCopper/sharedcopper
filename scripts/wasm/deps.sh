@@ -40,12 +40,18 @@ fetch() {
   if [ ! -f "$DL/$file" ]; then
     for url in $urls; do
       echo "  downloading $url" >&2
-      if curl -fsSL --retry 3 --connect-timeout 20 -o "$DL/$file.part" "$url"; then
-        mv "$DL/$file.part" "$DL/$file"
-        break
+      curl -fsSL --retry 3 --connect-timeout 20 -o "$DL/$file.part" "$url" || continue
+      # (a mirror that serves something else is skipped: CI once got another file from zlib.net)
+      got=$(sha256sum "$DL/$file.part" | cut -d' ' -f1)
+      if [ -n "$sha" ] && [ "$got" != "$sha" ]; then
+        echo "  $url: sha256 mismatch (got $got, want $sha); trying the next mirror" >&2
+        rm -f "$DL/$file.part"
+        continue
       fi
+      mv "$DL/$file.part" "$DL/$file"
+      break
     done
-    [ -f "$DL/$file" ] || die "could not download $var"
+    [ -f "$DL/$file" ] || die "could not download $var (no mirror gave sha256 ${sha:-anything})"
   fi
   got=$(sha256sum "$DL/$file" | cut -d' ' -f1)
   if [ -z "$sha" ]; then
