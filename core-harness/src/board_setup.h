@@ -1,0 +1,67 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: Board Setup's pages as project-settings pieces of the board document (M11 e). A piece is a
+ * pseudo item with its own KIID whose state is base64 of KiCad's JSON for its parameters, as the pieces
+ * the schematic shares (project_pieces.h, which these include): read and set through KiCad's own PARAM
+ * objects of BOARD_DESIGN_SETTINGS ("board.design_settings" in the project file). Ops carry `props` (the
+ * JSON pointers that changed) and `complete`. The board-only pieces:
+ *   "board-defaults"    Text & Graphics: Defaults (line widths, text sizes, dimension defaults)
+ *   "board-formatting"  Text & Graphics: Formatting (board defaults for added footprints)
+ *   "board-sizes"       Pre-defined Sizes (track widths, via sizes, differential pairs)
+ *   "board-zones"       Zones (the defaults of a new zone)
+ *   "board-teardrops"   Teardrops (keyed by target here, so two people changing different shapes both
+ *                       keep theirs)
+ *   "board-tuning"      Length-tuning Patterns
+ *   "board-severities"  Violation Severity
+ * The schematic has none of these: a project's download takes the "board" section of the project file
+ * from the board's copy (project_file.h ProjectFileWithBoard()).
+ */
+
+#ifndef KICADWEB_BOARD_SETUP_H
+#define KICADWEB_BOARD_SETUP_H
+
+#include <set>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+class BOARD;
+
+namespace KICADWEB
+{
+/// Every piece the board has: the board-only ones, then the ones the schematic shares.
+const std::vector<std::string>& BoardPieceKiids();
+
+/// Whether @a aKiid is one of them.
+bool BoardPieceIs( const std::string& aKiid );
+
+/// The piece's type name ("TRACK_VIA_SIZES", ...).
+const char* BoardPieceType( const std::string& aKiid );
+
+/// The piece's state as KiCad stores its parameters.
+nlohmann::json BoardPieceJson( BOARD& aBoard, const std::string& aKiid );
+
+/// KiCad's defaults (a new board's, as the dialog's Reset to Defaults).
+nlohmann::json BoardPieceDefault( const std::string& aKiid );
+
+/// Set the parameters @a aState has, as loading them does. The JSON paths that changed.
+std::set<std::string> BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aState );
+
+/// The JSON pointers a change of the piece may name are under these.
+std::vector<std::string> BoardPiecePointers( const std::string& aKiid );
+
+/// A new state as the piece's panel keeps it (Pre-defined Sizes' lists sorted, empty rows dropped,
+/// "use netclass" first).
+void BoardPieceNormalize( const std::string& aKiid, nlohmann::json& aState );
+
+/// The panel's checks: KiCad's message, @a aInvalid the pointer refused; empty when the state is fine.
+std::string BoardPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid );
+
+/// Violation Severity's rows (PANEL_SETUP_SEVERITIES over DRC_ITEM's items with severities):
+/// [{"key", "title", "heading"?}].
+nlohmann::json BoardSeverityRows();
+} // namespace KICADWEB
+
+#endif

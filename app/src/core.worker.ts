@@ -822,8 +822,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     // (the core's board pieces: core-harness/src/collab.h BoardProjectPieces)
     const none = {} as BoardSetup["pages"];
     if (!board) return { ok: false, error: "no board open", pages: none, defaults: {} };
-    const r = JSON.parse(need().boardProjectPieces(board)) as { ok: boolean; error?: string; pieces?: BoardSetup["pages"]; defaults?: BoardSetup["defaults"] };
-    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {} };
+    const r = JSON.parse(need().boardProjectPieces(board)) as Omit<BoardSetup, "pages"> & { pieces?: BoardSetup["pages"] };
+    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {}, severities: r.severities };
   },
   "kicadweb.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));

@@ -121,6 +121,7 @@ add_dependencies( core_harness_sch eeschema_kiface_objects )
 add_library( core_harness_common STATIC
     src/autoroute.cpp
     src/basics.cpp
+    src/board_setup.cpp
     src/collab.cpp
     src/cvpcb.cpp
     src/decoupling.cpp

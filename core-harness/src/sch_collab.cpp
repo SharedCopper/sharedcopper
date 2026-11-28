@@ -1783,7 +1783,8 @@ int g_exportRun = 0;
 } // namespace
 
 
-std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce )
+std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce,
+                                      const std::string& aBoardProject )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1818,6 +1819,18 @@ std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool
 
     for( const auto& [path, text] : sheets.items() )
         writeFile( src + wxS( "/" ) + wxString::FromUTF8( path ), text.get<std::string>() );
+
+    // The project has a board: its settings are the board's (project_file.h), downgraded with the rest
+    if( !aBoardProject.empty() )
+    {
+        std::string rel = SchProjectFileRel( *sch );
+        std::string merged = ProjectFileWithBoard( sheets.value( rel, "" ), aBoardProject );
+
+        if( merged.empty() )
+            return errorJson( "the board's project file is not a KiCad project file (a JSON object)" );
+
+        writeFile( src + wxS( "/" ) + wxString::FromUTF8( rel ), merged );
+    }
 
     wxFileName root( sch->RootScreen()->GetFileName() );
     root.MakeRelativeTo( dir );

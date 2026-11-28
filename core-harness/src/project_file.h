@@ -27,6 +27,32 @@ namespace KICADWEB
 {
 inline constexpr const char* PROJECT_FILE_KIID = "project-file";
 
+/// The project file's sections pcbnew's settings live in: the board document's copy has them as the board
+/// is now (Board Setup's pages, board_setup.h); the schematic's copy never changes them.
+inline constexpr const char* BOARD_PROJECT_KEYS[] = { "board", "pcbnew", "tuning_profiles",
+                                                      "component_class_settings" };
+
+/// The one .kicad_pro a project's download (or git commit) writes: the schematic's copy (@a aSchematic),
+/// with the board's sections from the board's copy (@a aBoard), as KiCad's single file holds what both
+/// editors set. Written as KiCad writes it. Empty when either text is not a JSON object.
+inline std::string ProjectFileWithBoard( const std::string& aSchematic, const std::string& aBoard )
+{
+    nlohmann::json doc = nlohmann::json::parse( aSchematic, nullptr, false, true );
+    nlohmann::json board = nlohmann::json::parse( aBoard, nullptr, false, true );
+
+    if( !doc.is_object() || !board.is_object() )
+        return std::string();
+
+    for( const char* key : BOARD_PROJECT_KEYS )
+    {
+        if( board.contains( key ) )
+            doc[key] = board[key];
+    }
+
+    // (JSON_SETTINGS::FormatAsString(): two spaces and a newline)
+    return doc.dump( 2 ) + "\n";
+}
+
 /// Make @a aText (a .kicad_pro) the project's file and load it as KiCad opens a project. False, with
 /// @a aError, when the text is not a JSON object or the file cannot be written (nothing changed).
 inline bool ReloadProjectFile( PROJECT& aProject, const std::string& aText, std::string* aError )

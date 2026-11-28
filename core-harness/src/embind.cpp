@@ -65,7 +65,9 @@
  *   schCollabApply(sch, opsJson, capture) -> {"ok","ops"|"error"}; schCollabStateOf(sch, kiid) -> JSON|"null"
  *   schCollabSave(sch) -> {"<sheet file>": text}; schCollabFingerprints(sch) -> {"<sheet file>": hash}
  *   schFidelity(sch, maxExamples) -> JSON; schListItems(sch, file, limit) -> JSON
- *   schExportOlder(sch, target, dryRun, force) -> JSON (report + the sheet files for that KiCad)
+ *   schExportOlder(sch, target, dryRun, force, boardProject) -> JSON (report + the sheet files for that
+ *       KiCad; boardProject, the board's .kicad_pro or "", gives the board's sections)
+ *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
  *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
  *   schEditSetProps(sch, kiid, json) -> ops
  *
@@ -180,6 +182,7 @@
 #include "decoupling.h"
 #include "footprints.h"
 #include "project_sync.h"
+#include "project_file.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "router.h"
@@ -707,6 +710,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schFidelity", &KICADWEB::SchFidelityReport );
     emscripten::function( "schListItems", &KICADWEB::SchListItems );
     emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
+    emscripten::function( "projectFileWithBoard", &KICADWEB::ProjectFileWithBoard );
     emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
     emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
 

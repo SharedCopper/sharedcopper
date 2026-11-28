@@ -9,6 +9,7 @@
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "harness.h"
+#include "project_file.h"
 #include "project_pieces.h"
 #include "project_sync.h"
 #include "sch_collab.h"
@@ -692,6 +693,18 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                     made.push_back( { false, rb["ops"] } );
             }
         }
+        else if( what == "boardOnly" )
+        {
+            // M11 e2: a Board Setup page the schematic has no part in (board_setup.h): the board's group alone
+            json req = { { "kiid", step.value( "kiid", "" ) }, { "changes", step.value( "changes", json::object() ) } };
+            json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
+            out["board"] = rb;
+            out["ok"] = rb.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !rb["ops"].empty() )
+                made.push_back( { false, rb["ops"] } );
+        }
         else if( what == "boardSetup" )
         {
             // M11 e1: a Board Setup change of a shared piece: the board's group, then the same change to the
@@ -805,12 +818,22 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             out["summary"] = summary;
             out["report"] = report;
             out["projectFile"] = projectFile;
+            // M11 e2: the one .kicad_pro a project download writes (the schematic's copy with the board's
+            // sections from the board's)
+            json saved = json::parse( SchCollabSave( aSchs[me] ) );
+
+            for( const auto& [path, text2] : saved.items() )
+            {
+                if( path.size() > 10 && path.compare( path.size() - 10, 10, ".kicad_pro" ) == 0 )
+                    out["downloadProjectFile"] = ProjectFileWithBoard( text2.get<std::string>(), projectFile );
+            }
             out["ok"] = out["report"].is_object() && summary.is_object() && !summary.contains( "error" );
             stepOk = out["ok"];
         }
         else if( what == "piecesState" )
         {
-            // Every copy's board holds the shared pieces as every copy's schematic does
+            // Every copy's board holds the shared pieces as every copy's schematic does, and the same
+            // board-only pages (M11 e2)
             json first;
             bool same = true;
 
@@ -819,7 +842,9 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                 json pages = json::parse( SchSetup( aSchs[i] ) )["pages"];
                 json pieces = json::parse( BoardProjectPieces( aBoards[i] ) )["pieces"];
                 json sch = { { NET_SETTINGS_KIID, pages[NET_SETTINGS_KIID] }, { TEXT_VARIABLES_KIID, pages[TEXT_VARIABLES_KIID] } };
-                same &= sch == pieces && ( i == 0 || pieces == first );
+                json shared = { { NET_SETTINGS_KIID, pieces[NET_SETTINGS_KIID] },
+                                { TEXT_VARIABLES_KIID, pieces[TEXT_VARIABLES_KIID] } };
+                same &= sch == shared && ( i == 0 || pieces == first );
 
                 if( i == 0 )
                     first = pieces;

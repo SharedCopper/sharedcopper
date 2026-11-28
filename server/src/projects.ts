@@ -373,13 +373,24 @@ export class ProjectStore {
   /**
    * The project's schematic files for a download: the sheet files and the .kicad_pro as the schematic
    * document @a doc holds them now ("native"), or exported for KiCad 10 / 9 (the .kicad_pro downgraded).
+   * @a boardPro, the board's .kicad_pro, gives the .kicad_pro its board sections (Board Setup's settings),
+   * as KiCad's one project file holds what both editors set.
    */
-  schematicFiles(doc: DocSession, format: string, force: boolean):
+  schematicFiles(doc: DocSession, format: string, force: boolean, boardPro: Uint8Array | null):
     | { ok: true; files: Record<string, string>; format?: string }
     | { ok: false; status: number; body: object } {
-    if (format === "native") return { ok: true, files: decodeSheets(doc.save().data) };
+    if (format === "native") {
+      const files = decodeSheets(doc.save().data);
+      const pro = Object.keys(files).find((p) => p.endsWith(".kicad_pro"));
+      if (boardPro && pro) {
+        const merged = this.core.projectFileWithBoard(files[pro], Buffer.from(boardPro).toString("utf8"));
+        if (!merged) throw new Error(`${doc.id}: the schematic's or the board's project file is not a JSON object`);
+        files[pro] = merged;
+      }
+      return { ok: true, files };
+    }
     if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
-    const r = doc.exportSchematic(format === "kicad10" ? "10.0" : "9.0", false, force);
+    const r = doc.exportSchematic(format === "kicad10" ? "10.0" : "9.0", false, force, boardPro);
     if (!r.ok) return { ok: false, status: 409, body: { error: r.error ?? "export refused", report: r } };
     return { ok: true, files: r.files, format: `${r.targetName} (${r.schVersion})` };
   }

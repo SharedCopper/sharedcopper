@@ -16,7 +16,6 @@ import type { EditResult, SchSetup, SchSetupPage, SharedSetupPage } from "../pro
 import {
   button,
   clone,
-  escape,
   labelled,
   note,
   SetupPanel,
@@ -148,7 +147,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
       "sch-formatting": () => this.formatting(),
       annotation: () => this.annotation(),
       "field-templates": () => this.fieldTemplates(),
-      "erc-severities": () => this.severities(),
+      "erc-severities": () => this.severityPage(this.setup!.severities),
       "symbol-parity": () => this.symbolParity(),
       "erc-pin-map": () => this.pinMap(),
       "net-settings": () =>
@@ -511,35 +510,6 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     actions.className = "props-actions";
     actions.append(add);
     return [group("Project Field Name Templates", list, actions)];
-  }
-
-  private severities() {
-    const rows: HTMLElement[] = [];
-    let current: HTMLElement[] = [];
-    let heading = "";
-    const flush = () => {
-      if (current.length) rows.push(group(heading || "Violations", ...current));
-      current = [];
-    };
-    for (const s of this.setup!.severities) {
-      if (s.heading) {
-        flush();
-        heading = s.title;
-        continue;
-      }
-      const ptr = `/rule_severities/${escape(s.key)}`;
-      // The pin conflicts map's row: "From Pin Conflicts Map" or "Ignore" (PANEL_SETUP_SEVERITIES)
-      const options: [string, string][] = s.pinMap ? [["error", "From Pin Conflicts Map"], ["ignore", "Ignore"]] : [["error", "Error"], ["warning", "Warning"], ["ignore", "Ignore"]];
-      const now = String(this.get(ptr) ?? "error");
-      const seg = this.choice(ptr, s.title, options, (t) => t, () => (s.pinMap && now === "warning" ? "error" : now));
-      if (s.pinMap) {
-        flush();
-        heading = "";
-      }
-      current.push(labelled(s.title, seg.el));
-    }
-    flush();
-    return rows;
   }
 
   private symbolParity() {

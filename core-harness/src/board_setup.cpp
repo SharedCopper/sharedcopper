@@ -1,0 +1,750 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: Board Setup's board-only pages as project-settings pieces (board_setup.h). The parameters
+ * are KiCad's own PARAM objects of BOARD_DESIGN_SETTINGS; the checks are the panels'
+ * (PANEL_SETUP_TRACKS_AND_VIAS::Validate(), PANEL_ZONE_PROPERTIES::AcceptOptions(),
+ * PANEL_SETUP_TEXT_AND_GRAPHICS::TransferDataFromWindow(), BOARD_DESIGN_SETTINGS::ValidateDesignRules()
+ * for the teardrop ratios and differential pairs). Derived from KiCad sources (Copyright The KiCad
+ * Developers, GPL-3.0-or-later).
+ */
+
+#include "board_setup.h"
+#include "project_pieces.h"
+
+#include <board.h>
+#include <board_design_settings.h>
+#include <board_design_settings_defaults.h>
+#include <drc/drc_item.h>
+#include <eda_text.h>
+#include <pcb_track.h>
+#include <project.h>
+#include <settings/json_settings.h>
+#include <teardrop/teardrop_parameters.h>
+#include <zones.h>
+
+#include <wx/string.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <sstream>
+#include <tuple>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+struct PIECE
+{
+    const char*              kiid;
+    const char*              type;
+    std::vector<std::string> paths; ///< the parameters' JSON paths in BOARD_DESIGN_SETTINGS ("a.b")
+};
+
+
+/// A layer class' parameters ("defaults.<name>_..."), as PANEL_SETUP_TEXT_AND_GRAPHICS' rows
+const char* const TEXT_CLASSES[] = { "silk", "copper", "fab", "other" };
+
+
+std::vector<std::string> defaultsPaths()
+{
+    std::vector<std::string> paths;
+
+    for( const char* name : TEXT_CLASSES )
+    {
+        for( const char* key : { "line_width", "text_size_h", "text_size_v", "text_thickness", "text_italic",
+                                 "text_upright" } )
+        {
+            paths.push_back( std::string( "defaults." ) + name + "_" + key );
+        }
+    }
+
+    for( const char* path : { "defaults.board_outline_line_width", "defaults.courtyard_line_width",
+                              // the dimension defaults (PANEL_SETUP_DIMENSIONS)
+                              "defaults.dimension_units", "defaults.dimension_precision",
+                              "defaults.dimensions.units_format", "defaults.dimensions.suppress_zeroes",
+                              "defaults.dimensions.text_position", "defaults.dimensions.keep_text_aligned",
+                              "defaults.dimensions.arrow_length", "defaults.dimensions.extension_offset" } )
+    {
+        paths.push_back( path );
+    }
+
+    return paths;
+}
+
+
+const std::vector<PIECE>& pieces()
+{
+    static const std::vector<PIECE> all = {
+        { "board-defaults", "BOARD_DEFAULTS", defaultsPaths() },
+        { "board-formatting", "BOARD_FORMATTING",
+          { "defaults.apply_defaults_to_fp_fields", "defaults.apply_defaults_to_fp_text",
+            "defaults.apply_defaults_to_fp_shapes", "defaults.apply_defaults_to_fp_dimensions",
+            "defaults.apply_defaults_to_fp_barcodes" } },
+        { "board-sizes", "TRACK_VIA_SIZES", { "track_widths", "via_dimensions", "diff_pair_dimensions" } },
+        { "board-zones", "ZONE_DEFAULTS",
+          { "defaults.zones.min_clearance", "defaults.zones.min_thickness", "defaults.zones.fill_mode",
+            "defaults.zones.hatch_thickness", "defaults.zones.hatch_gap", "defaults.zones.hatch_orientation",
+            "defaults.zones.hatch_smoothing_level", "defaults.zones.hatch_smoothing_value",
+            "defaults.zones.border_display_style", "defaults.zones.border_hatch_pitch",
+            "defaults.zones.thermal_relief_gap", "defaults.zones.thermal_relief_spoke_width",
+            "defaults.zones.pad_connection", "defaults.zones.corner_smoothing", "defaults.zones.corner_radius",
+            "defaults.zones.remove_islands", "defaults.zones.min_island_area" } },
+        { "board-teardrops", "TEARDROP_DEFAULTS", { "teardrop_parameters" } },
+        { "board-tuning", "TUNING_DEFAULTS", { "tuning_pattern_settings" } },
+        { "board-severities", "DRC_SEVERITIES", { "rule_severities" } },
+    };
+    return all;
+}
+
+
+const PIECE* pieceOf( const std::string& aKiid )
+{
+    for( const PIECE& p : pieces() )
+    {
+        if( aKiid == p.kiid )
+            return &p;
+    }
+
+    return nullptr;
+}
+
+
+/// KiCad keeps the teardrop shapes as a list; the state keys them by target name
+json teardropsToState( json aState )
+{
+    if( !aState.contains( "teardrop_parameters" ) || !aState["teardrop_parameters"].is_array() )
+        return aState;
+
+    json keyed = json::object();
+
+    for( const json& entry : aState["teardrop_parameters"] )
+    {
+        if( entry.is_object() && entry.contains( "td_target_name" ) && entry["td_target_name"].is_string() )
+            keyed[entry["td_target_name"].get<std::string>()] = entry;
+    }
+
+    aState["teardrop_parameters"] = keyed;
+    return aState;
+}
+
+
+json teardropsFromState( json aState )
+{
+    if( !aState.contains( "teardrop_parameters" ) || !aState["teardrop_parameters"].is_object() )
+        return aState;
+
+    json list = json::array();
+
+    for( int i = TARGET_ROUND; i <= TARGET_TRACK; i++ )
+    {
+        std::string name = GetTeardropTargetCanonicalName( (TARGET_TD) i );
+
+        if( aState["teardrop_parameters"].contains( name ) )
+            list.push_back( aState["teardrop_parameters"][name] );
+    }
+
+    aState["teardrop_parameters"] = list;
+    return aState;
+}
+
+
+double number( const json& aJson, const char* aKey, double aMissing = 0.0 )
+{
+    return aJson.is_object() && aJson.contains( aKey ) && aJson[aKey].is_number() ? aJson[aKey].get<double>()
+                                                                                  : aMissing;
+}
+
+
+/// A length in mm as a message shows it
+std::string mm( double aValue )
+{
+    std::ostringstream out;
+    out.precision( 6 );
+    out << aValue << " mm";
+    return out.str();
+}
+
+
+/// "<label> must be between <min> and <max>." when @a aState's value at @a aPointer is outside; the
+/// pointer into @a aInvalid
+std::string inRange( const json& aState, const std::string& aPointer, const std::string& aLabel, double aMin,
+                     double aMax, std::string* aInvalid, bool aLength = true )
+{
+    json::json_pointer ptr( aPointer );
+
+    if( !aState.contains( ptr ) )
+        return "";
+
+    const json& v = aState[ptr];
+
+    auto show = [aLength]( double aValue )
+    {
+        if( aLength )
+            return mm( aValue );
+
+        std::ostringstream out;
+        out << aValue;
+        return out.str();
+    };
+
+    if( v.is_number() && v.get<double>() >= aMin - 1e-9 && v.get<double>() <= aMax + 1e-9 )
+        return "";
+
+    *aInvalid = aPointer;
+    return aLabel + " must be between " + show( aMin ) + " and " + show( aMax ) + ".";
+}
+
+
+std::string checkSizes( const json& aState, std::string* aInvalid )
+{
+    // A track width, via size or pair over 1 m is a slip (and overflows KiCad's integers past 2 m)
+    constexpr double LARGEST = 1000.0;
+    const char*      lists[] = { "track_widths", "via_dimensions", "diff_pair_dimensions" };
+
+    for( const char* key : lists )
+    {
+        if( aState.contains( key ) && !aState[key].is_array() )
+        {
+            *aInvalid = std::string( "/" ) + key;
+            return "Pre-defined sizes are lists.";
+        }
+    }
+
+    auto bad = []( const json& v ) { return !v.is_number() || v.get<double>() < 0 || v.get<double>() > LARGEST; };
+
+    const json& widths = aState.contains( "track_widths" ) ? aState["track_widths"] : json::array();
+
+    for( size_t i = 1; i < widths.size(); i++ )
+    {
+        if( bad( widths[i] ) )
+        {
+            *aInvalid = "/track_widths";
+            return "A track width must be between 0 mm and " + mm( LARGEST ) + ".";
+        }
+    }
+
+    const json& vias = aState.contains( "via_dimensions" ) ? aState["via_dimensions"] : json::array();
+
+    for( size_t i = 1; i < vias.size(); i++ )
+    {
+        const json& v = vias[i];
+
+        if( !v.is_object() || !v.contains( "diameter" ) || !v.contains( "drill" ) || bad( v["diameter"] )
+            || bad( v["drill"] ) )
+        {
+            *aInvalid = "/via_dimensions";
+            return "A via size and hole must be between 0 mm and " + mm( LARGEST ) + ".";
+        }
+
+        std::optional<int> diameter, drill;
+
+        if( v["diameter"].get<double>() > 0 )
+            diameter = pcbIUScale.mmToIU( v["diameter"].get<double>() );
+
+        if( v["drill"].get<double>() > 0 )
+            drill = pcbIUScale.mmToIU( v["drill"].get<double>() );
+
+        if( std::optional<PCB_VIA::VIA_PARAMETER_ERROR> error = PCB_VIA::ValidateViaParameters( diameter, drill ) )
+        {
+            *aInvalid = "/via_dimensions";
+            return std::string( error->m_Message.utf8_str() );
+        }
+    }
+
+    const json& pairs = aState.contains( "diff_pair_dimensions" ) ? aState["diff_pair_dimensions"] : json::array();
+
+    for( size_t i = 1; i < pairs.size(); i++ )
+    {
+        const json& p = pairs[i];
+
+        if( !p.is_object() || !p.contains( "width" ) || !p.contains( "gap" ) || !p.contains( "via_gap" )
+            || bad( p["width"] ) || bad( p["gap"] ) || bad( p["via_gap"] ) )
+        {
+            *aInvalid = "/diff_pair_dimensions";
+            return "A differential pair's width and gaps must be between 0 mm and " + mm( LARGEST ) + ".";
+        }
+
+        if( p["width"].get<double>() > 0 && p["gap"].get<double>() <= 0 )
+        {
+            *aInvalid = "/diff_pair_dimensions";
+            return "No differential pair gap defined.";
+        }
+    }
+
+    return "";
+}
+
+
+std::string checkZones( const json& aState, std::string* aInvalid )
+{
+    const std::string at = "/defaults/zones/";
+    const double      minThickness = ZONE_THICKNESS_MIN_VALUE_MM;
+    std::string       problem;
+
+    auto check = [&]( const char* aKey, const char* aLabel, double aMin, double aMax, bool aLength = true )
+    {
+        if( problem.empty() )
+            problem = inRange( aState, at + aKey, aLabel, aMin, aMax, aInvalid, aLength );
+    };
+
+    // (the parameters' ranges are 25 mm where AcceptOptions() allows more: the tighter one)
+    check( "min_clearance", "Clearance", 0, 25 );
+    check( "min_thickness", "Minimum width", minThickness, 25 );
+    check( "corner_radius", "Radius", 0, 1000 );
+    check( "thermal_relief_gap", "Thermal relief gap", 0, 25 );
+    check( "thermal_relief_spoke_width", "Thermal spoke width", 0, 25 );
+    check( "border_hatch_pitch", "Outline hatch pitch", ZONE_BORDER_HATCH_MINDIST_MM, ZONE_BORDER_HATCH_MAXDIST_MM );
+    check( "min_island_area", "Area limit", 0, 1e9, false );
+    check( "pad_connection", "Pad connections", 0, 3, false );
+    check( "border_display_style", "Outline display", 0, 3, false );
+    check( "corner_smoothing", "Corner smoothing", 0, 2, false );
+    check( "remove_islands", "Remove islands", 0, 2, false );
+    check( "fill_mode", "Fill mode", 0, 2, false );
+    check( "hatch_smoothing_level", "Smoothing effort", 0, 3, false );
+    check( "hatch_smoothing_value", "Smoothing amount", 0, 1, false );
+    check( "hatch_orientation", "Orientation", -360, 360, false );
+
+    if( !problem.empty() )
+        return problem;
+
+    if( !aState.contains( json::json_pointer( "/defaults/zones" ) ) )
+        return "";
+
+    const json& zones = aState.at( json::json_pointer( "/defaults/zones" ) );
+    double      thickness = number( zones, "min_thickness", minThickness );
+
+    if( number( zones, "fill_mode" ) == (int) ZONE_FILL_MODE::HATCH_PATTERN )
+    {
+        check( "hatch_thickness", "Hatch width", thickness, 25 );
+        check( "hatch_gap", "Hatch gap", thickness, 25 );
+    }
+    else
+    {
+        check( "hatch_thickness", "Hatch width", 0, 25 );
+        check( "hatch_gap", "Hatch gap", 0, 25 );
+    }
+
+    if( !problem.empty() )
+        return problem;
+
+    if( number( zones, "thermal_relief_spoke_width", thickness ) < thickness - 1e-9 )
+    {
+        *aInvalid = at + "thermal_relief_spoke_width";
+        return "Thermal spoke width cannot be smaller than the minimum width.";
+    }
+
+    return "";
+}
+
+
+std::string checkDefaults( const json& aState, std::string* aInvalid )
+{
+    const std::string at = "/defaults/";
+    std::string       problem;
+
+    auto check = [&]( const std::string& aKey, const std::string& aLabel, double aMin, double aMax, bool aLength )
+    {
+        if( problem.empty() )
+            problem = inRange( aState, at + aKey, aLabel, aMin, aMax, aInvalid, aLength );
+    };
+
+    // PANEL_SETUP_TEXT_AND_GRAPHICS::TransferDataFromWindow()
+    const char* const labels[] = { "Silk Layers", "Copper Layers", "Fab Layers", "Other Layers" };
+
+    for( int i = 0; i < 4; i++ )
+    {
+        std::string name = TEXT_CLASSES[i], row = labels[i];
+
+        check( name + "_line_width", row + ": line width", MINIMUM_LINE_WIDTH_MM, MAXIMUM_LINE_WIDTH_MM, true );
+        check( name + "_text_size_h", row + ": text width", TEXT_MIN_SIZE_MM, TEXT_MAX_SIZE_MM, true );
+        check( name + "_text_size_v", row + ": text height", TEXT_MIN_SIZE_MM, TEXT_MAX_SIZE_MM, true );
+
+        if( !problem.empty() )
+            return problem;
+
+        json::json_pointer w( at + name + "_text_size_h" ), h( at + name + "_text_size_v" ),
+                t( at + name + "_text_thickness" );
+
+        if( aState.contains( w ) && aState.contains( h ) && aState.contains( t ) )
+        {
+            // Text thickness cannot be over a quarter of the text's size
+            double largest = std::min( (double) MAXIMUM_LINE_WIDTH_MM,
+                                       std::min( aState[w].get<double>(), aState[h].get<double>() ) / 4 );
+
+            check( name + "_text_thickness", row + ": text thickness", MINIMUM_LINE_WIDTH_MM, largest, true );
+
+            if( !problem.empty() )
+                return problem;
+        }
+    }
+
+    check( "board_outline_line_width", "Edge Cuts: line width", MINIMUM_LINE_WIDTH_MM, MAXIMUM_LINE_WIDTH_MM, true );
+    check( "courtyard_line_width", "Courtyards: line width", MINIMUM_LINE_WIDTH_MM, MAXIMUM_LINE_WIDTH_MM, true );
+    check( "dimension_units", "Units", 0, 3, false );
+    check( "dimension_precision", "Precision", 0, 9, false );
+    check( "dimensions/units_format", "Units format", 0, 2, false );
+    check( "dimensions/text_position", "Text position", 0, 1, false );
+    // (stored in nm)
+    check( "dimensions/arrow_length", "Arrow length (nm)", 0, 1e9, false );
+    check( "dimensions/extension_offset", "Extension line offset (nm)", 0, 1e9, false );
+    return problem;
+}
+
+
+std::string checkTeardrops( const json& aState, std::string* aInvalid )
+{
+    json::json_pointer ptr( "/teardrop_parameters" );
+
+    if( !aState.contains( ptr ) )
+        return "";
+
+    if( !aState[ptr].is_object() )
+    {
+        *aInvalid = ptr.to_string();
+        return "Teardrop settings are kept per shape.";
+    }
+
+    const std::pair<TARGET_TD, const char*> shapes[] = { { TARGET_ROUND, "Round shapes" },
+                                                         { TARGET_RECT, "Rectangular shapes" },
+                                                         { TARGET_TRACK, "Track to track" } };
+
+    for( const auto& [target, label] : shapes )
+    {
+        std::string name = GetTeardropTargetCanonicalName( target );
+
+        if( !aState[ptr].contains( name ) )
+        {
+            *aInvalid = ptr.to_string() + "/" + name;
+            return std::string( label ) + ": the settings are missing.";
+        }
+
+        std::string at = ptr.to_string() + "/" + name + "/", row = label;
+
+        struct RANGE
+        {
+            const char* key;
+            const char* label;
+            double      min, max;
+            bool        length;
+        };
+
+        // (the ratios are shown as percentages: ValidateDesignRules() holds them to 0..1)
+        for( const RANGE& r : { RANGE{ "td_length_ratio", "best length ratio", 0, 1, false },
+                                RANGE{ "td_height_ratio", "best width ratio", 0, 1, false },
+                                RANGE{ "td_width_to_size_filter_ratio", "track width limit ratio", 0, 1, false },
+                                RANGE{ "td_maxlen", "maximum length", 0, 1000, true },
+                                RANGE{ "td_maxheight", "maximum width", 0, 1000, true } } )
+        {
+            std::string problem = inRange( aState, at + r.key, row + ": " + r.label, r.min, r.max, aInvalid, r.length );
+
+            if( !problem.empty() )
+                return problem;
+        }
+    }
+
+    return "";
+}
+
+
+std::string checkTuning( const json& aState, std::string* aInvalid )
+{
+    const std::pair<const char*, const char*> kinds[] = { { "single_track_defaults", "Single track" },
+                                                          { "diff_pair_defaults", "Differential pair" },
+                                                          { "diff_pair_skew_defaults", "Differential pair skew" } };
+
+    for( const auto& [key, label] : kinds )
+    {
+        std::string at = std::string( "/tuning_pattern_settings/" ) + key + "/", row = label;
+        std::string problem;
+
+        for( const auto& [param, name] : { std::pair{ "min_amplitude", "minimum amplitude" },
+                                           std::pair{ "max_amplitude", "maximum amplitude" },
+                                           std::pair{ "spacing", "spacing" } } )
+        {
+            if( problem.empty() )
+                problem = inRange( aState, at + param, row + ": " + name, 0, 1000, aInvalid );
+        }
+
+        if( problem.empty() )
+            problem = inRange( aState, at + "corner_radius_percentage", row + ": radius (%)", 0, 100, aInvalid, false );
+
+        if( problem.empty() )
+            problem = inRange( aState, at + "corner_style", row + ": corner style", 0, 1, aInvalid, false );
+
+        if( !problem.empty() )
+            return problem;
+    }
+
+    return "";
+}
+
+
+std::string checkSeverities( const json& aState, std::string* aInvalid )
+{
+    json::json_pointer ptr( "/rule_severities" );
+
+    if( !aState.contains( ptr ) )
+        return "";
+
+    for( const auto& [key, v] : aState[ptr].items() )
+    {
+        if( !v.is_string() || ( v != "error" && v != "warning" && v != "ignore" ) )
+        {
+            *aInvalid = ( ptr / key ).to_string();
+            return "A severity is error, warning or ignore.";
+        }
+    }
+
+    return "";
+}
+
+
+/// A new board's settings (the panels' Reset to Defaults)
+BOARD_DESIGN_SETTINGS& freshSettings()
+{
+    static std::unique_ptr<BOARD_DESIGN_SETTINGS> fresh;
+
+    if( !fresh )
+        fresh = std::make_unique<BOARD_DESIGN_SETTINGS>( nullptr, "board_design_settings" );
+
+    return *fresh;
+}
+
+
+json settingsJson( BOARD_DESIGN_SETTINGS& aSettings, const PIECE& aPiece )
+{
+    return teardropsToState( KICADWEB::SettingsParamsJson( aSettings, aPiece.paths ) );
+}
+
+} // namespace
+
+
+const std::vector<std::string>& KICADWEB::BoardPieceKiids()
+{
+    static const std::vector<std::string> all = []
+    {
+        std::vector<std::string> out;
+
+        for( const PIECE& p : pieces() )
+            out.push_back( p.kiid );
+
+        out.push_back( NET_SETTINGS_KIID );
+        out.push_back( TEXT_VARIABLES_KIID );
+        return out;
+    }();
+    return all;
+}
+
+
+bool KICADWEB::BoardPieceIs( const std::string& aKiid )
+{
+    return pieceOf( aKiid ) || ProjectPieceIs( aKiid );
+}
+
+
+const char* KICADWEB::BoardPieceType( const std::string& aKiid )
+{
+    const PIECE* piece = pieceOf( aKiid );
+    return piece ? piece->type : ProjectPieceType( aKiid );
+}
+
+
+json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
+{
+    if( const PIECE* piece = pieceOf( aKiid ) )
+        return settingsJson( aBoard.GetDesignSettings(), *piece );
+
+    return ProjectPieceJson( *aBoard.GetProject(), aKiid );
+}
+
+
+json KICADWEB::BoardPieceDefault( const std::string& aKiid )
+{
+    const PIECE* piece = pieceOf( aKiid );
+
+    if( !piece )
+        return ProjectPieceDefault( aKiid );
+
+    json state = settingsJson( freshSettings(), *piece );
+
+    // (a new board's lists are empty: "use netclass" alone, as the panel saves them)
+    BoardPieceNormalize( aKiid, state );
+    return state;
+}
+
+
+std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
+{
+    const PIECE* piece = pieceOf( aKiid );
+
+    if( !piece )
+        return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
+
+    BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
+    json                   state = teardropsFromState( aState );
+
+    if( aKiid == "board-teardrops" && state.contains( "teardrop_parameters" ) )
+    {
+        json before = SettingsParamsJson( bds, piece->paths );
+
+        if( before.value( "teardrop_parameters", json() ) == state["teardrop_parameters"] )
+            return {};
+
+        // The parameter's load only ever turns curved edges on (an entry with td_curve_segcount 0 leaves
+        // them as they are): off first, as a load into a new project finds them
+        TEARDROP_PARAMETERS_LIST* list = bds.GetTeadropParamsList();
+
+        for( int i = TARGET_ROUND; i <= TARGET_TRACK; i++ )
+            list->GetParameters( (TARGET_TD) i )->m_CurvedEdges = false;
+
+        SettingsParamsSet( bds, piece->paths, state );
+        return { "teardrop_parameters" };
+    }
+
+    return SettingsParamsSet( bds, piece->paths, state );
+}
+
+
+std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid )
+{
+    const PIECE*             piece = pieceOf( aKiid );
+    std::vector<std::string> out;
+
+    for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
+        out.push_back( SettingsPointer( path ).to_string() );
+
+    return out;
+}
+
+
+void KICADWEB::BoardPieceNormalize( const std::string& aKiid, json& aState )
+{
+    if( aKiid == "board-zones" )
+    {
+        json::json_pointer zones( "/defaults/zones" );
+
+        // AcceptOptions(): no smoothing, no radius
+        if( aState.contains( zones ) && number( aState[zones], "corner_smoothing", -1 ) == 0 )
+            aState[zones]["corner_radius"] = 0.0;
+
+        return;
+    }
+
+    if( aKiid != "board-sizes" )
+        return;
+
+    // PANEL_SETUP_TRACKS_AND_VIAS::TransferDataFromWindow(): rows without their first value dropped,
+    // the lists sorted, "use netclass" (zeros) first
+    auto isList = [&]( const char* aKey ) { return aState.contains( aKey ) && aState[aKey].is_array(); };
+
+    if( isList( "track_widths" ) )
+    {
+        std::vector<double> widths;
+        bool                numbers = true;
+
+        for( const json& w : aState["track_widths"] )
+        {
+            numbers &= w.is_number();
+
+            if( w.is_number() && w.get<double>() != 0 )
+                widths.push_back( w.get<double>() );
+        }
+
+        if( numbers )
+        {
+            std::sort( widths.begin(), widths.end() );
+            widths.insert( widths.begin(), 0.0 );
+            aState["track_widths"] = widths;
+        }
+    }
+
+    auto rows = [&]( const char* aKey, const std::vector<const char*>& aColumns )
+    {
+        if( !isList( aKey ) )
+            return;
+
+        std::vector<json> kept;
+        json              blank = json::object();
+
+        for( const char* column : aColumns )
+            blank[column] = 0.0;
+
+        for( const json& row : aState[aKey] )
+        {
+            // (a malformed row stays, for the check to refuse)
+            if( !row.is_object() || !row.contains( aColumns[0] ) || !row[aColumns[0]].is_number() )
+                return;
+
+            if( row[aColumns[0]].get<double>() != 0 )
+                kept.push_back( row );
+        }
+
+        std::stable_sort( kept.begin(), kept.end(),
+                          [&]( const json& a, const json& b )
+                          {
+                              for( const char* column : aColumns )
+                              {
+                                  double x = number( a, column ), y = number( b, column );
+
+                                  if( x != y )
+                                      return x < y;
+                              }
+
+                              return false;
+                          } );
+        kept.insert( kept.begin(), blank );
+        aState[aKey] = kept;
+    };
+
+    rows( "via_dimensions", { "diameter", "drill" } );
+    rows( "diff_pair_dimensions", { "width", "gap", "via_gap" } );
+}
+
+
+std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
+{
+    if( !pieceOf( aKiid ) )
+        return ProjectPieceCheck( aKiid, aState, aInvalid );
+
+    if( aKiid == "board-sizes" )
+        return checkSizes( aState, aInvalid );
+
+    if( aKiid == "board-zones" )
+        return checkZones( aState, aInvalid );
+
+    if( aKiid == "board-defaults" )
+        return checkDefaults( aState, aInvalid );
+
+    if( aKiid == "board-teardrops" )
+        return checkTeardrops( aState, aInvalid );
+
+    if( aKiid == "board-tuning" )
+        return checkTuning( aState, aInvalid );
+
+    if( aKiid == "board-severities" )
+        return checkSeverities( aState, aInvalid );
+
+    return "";
+}
+
+
+json KICADWEB::BoardSeverityRows()
+{
+    json rows = json::array();
+
+    for( const std::reference_wrapper<RC_ITEM>& ref : DRC_ITEM::GetItemsWithSeverities() )
+    {
+        const RC_ITEM& item = ref.get();
+        std::string    title( item.GetErrorText( false ).utf8_str() );
+
+        if( item.GetErrorCode() == 0 )
+            rows.push_back( { { "key", "" }, { "title", title }, { "heading", true } } );
+        else if( !title.empty() && !item.GetSettingsKey().IsEmpty() )
+            rows.push_back( { { "key", std::string( item.GetSettingsKey().utf8_str() ) }, { "title", title } } );
+    }
+
+    return rows;
+}

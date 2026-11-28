@@ -1150,13 +1150,31 @@ export type SchSetupPage =
   | "embedded-files";
 /** The pieces of the project file the board shares (core-harness/src/project_pieces.h). */
 export type SharedSetupPage = "net-settings" | "text-variables";
-/** Board Setup's pages (M11 e; dialog_board_setup.cpp): so far the pieces the schematic shares. */
-export type BoardSetupPage = SharedSetupPage;
+/** Board Setup's pages (M11 e; dialog_board_setup.cpp): the pieces of the board's project file
+ *  (core-harness/src/board_setup.h), two of them shared with Schematic Setup. */
+export type BoardSetupPage =
+  | SharedSetupPage
+  | "board-defaults"
+  | "board-formatting"
+  | "board-sizes"
+  | "board-zones"
+  | "board-teardrops"
+  | "board-tuning"
+  | "board-severities";
+/** A row of a Violation Severity page: a heading, or a check's settings key and title. */
+export interface SeverityRow {
+  key: string;
+  title: string;
+  heading?: boolean;
+  /** ERC's pin conflicts check ("From Pin Conflicts Map" or "Ignore"). */
+  pinMap?: boolean;
+}
 export interface BoardSetup {
   ok: boolean;
   error?: string;
   pages: Record<BoardSetupPage, Record<string, unknown>>;
   defaults: Partial<Record<BoardSetupPage, Record<string, unknown>>>;
+  severities?: SeverityRow[];
 }
 export interface SchSetup {
   ok: boolean;
@@ -1164,7 +1182,7 @@ export interface SchSetup {
   pages: Record<SchSetupPage, Record<string, unknown>>;
   /** KiCad's defaults (none for the net chains and embedded files: Reset to Defaults is off there). */
   defaults: Partial<Record<SchSetupPage, Record<string, unknown>>>;
-  severities: { key: string; title: string; heading?: boolean; pinMap?: boolean }[];
+  severities: SeverityRow[];
   pinTypes: string[];
   /** The Net Chains page's member counts: each committed chain's nets. */
   chainNets: Record<string, number>;

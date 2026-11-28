@@ -894,16 +894,21 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   if (what === "download") {
     let board: Uint8Array | null = null;
+    // The board's .kicad_pro (Board Setup's settings) as of the same moment as its save
+    let boardPro: Uint8Array | null = null;
     const headers: Record<string, string> = {};
     if (meta.board) {
-      const r = await withDoc(host, meta.board, (doc) => boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1"));
+      const r = await withDoc(host, meta.board, (doc) => {
+        boardPro = doc.pro;
+        return boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
+      });
       if (!r) return json(res, 500, { error: "the project's board is missing" });
       if (!r.ok) return json(res, r.status, r.body);
       board = r.data;
       Object.assign(headers, r.headers);
     }
     return onSchematic(async (doc) => {
-      const sch = projects!.schematicFiles(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
+      const sch = projects!.schematicFiles(doc, query.get("format") ?? "kicad10", query.get("force") === "1", boardPro);
       if (!sch.ok) return json(res, sch.status, sch.body);
       if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
       return attachment(res, `${meta.name}.zip`, await projects!.zip(id, board, sch.files), headers);

@@ -80,7 +80,10 @@ std::string SchFidelityReport( int aSch, int aMaxExamples );
 /// KiCad Version, on the sheets as they are now): {"ok", "target", "targetName", "schVersion", "lossy",
 /// "blocked", "entries": [{"bucket","feature","detail","count"}], "error"?, "files": {"<path>": text}}
 /// (the sheet files and the .kicad_pro). A lossy export needs @a aForce; a dry run only classifies.
-std::string SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce );
+/// @a aBoardProject, when the project has a board, is the board's .kicad_pro: its sections are the ones
+/// exported (project_file.h ProjectFileWithBoard()).
+std::string SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce,
+                            const std::string& aBoardProject );
 
 /// Apply-path fidelity on this copy (changes it): every top-level item set to its own state
 /// (modify), then every item but sheets removed and added back from its state (add); each time the

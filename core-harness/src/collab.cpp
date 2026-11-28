@@ -17,9 +17,11 @@
  *                       {"kind":"modify", "kiid":"project-file", "state"}   the board's .kicad_pro
  *                                                    (project_file.h): loaded as opening the
  *                                                    project does (design rules, net classes)
- *                       {"kind":"modify|props", "kiid":"net-settings"|"text-variables", "state",
- *                        "props"?}                   the pieces the schematic's Setup shares
- *                                                    (project_pieces.h), after the whole file
+ *                       {"kind":"modify|props", "kiid":<piece>, "state", "props"?}
+ *                                                    Board Setup's pieces of the project file
+ *                                                    (board_setup.h; "net-settings" and
+ *                                                    "text-variables" are the schematic's too,
+ *                                                    project_pieces.h), after the whole file
  *   out (captured):     {"kind":"add|modify|remove","kiid","type",
  *                        "before"?: state, "after"?: state,
  *                        "props"?: [names of the properties that changed (modify)],
@@ -29,6 +31,7 @@
 
 #include "collab.h"
 #include "basics.h"
+#include "board_setup.h"
 #include "capture.h"
 #include "harness.h"
 #include "project_file.h"
@@ -73,6 +76,7 @@
 #include <map>
 #include <memory>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <set>
 
@@ -246,6 +250,34 @@ BOARD_ITEM* resolveTop( BOARD* aBoard, const std::string& aKiid )
 {
     BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
     return isSyncable( item ) ? item : nullptr;
+}
+
+
+/// Two settings states alike: numbers to a nanometre (KiCad keeps lengths as whole ones; the file has mm).
+bool sameSettings( const json& a, const json& b )
+{
+    if( a.is_number() && b.is_number() )
+    {
+        double x = a.get<double>(), y = b.get<double>();
+        return std::fabs( x - y ) <= std::max( 1e-6, 1e-9 * std::max( std::fabs( x ), std::fabs( y ) ) );
+    }
+
+    if( a.is_array() && b.is_array() )
+        return a.size() == b.size() && std::equal( a.begin(), a.end(), b.begin(), sameSettings );
+
+    if( !a.is_object() || !b.is_object() )
+        return a == b;
+
+    if( a.size() != b.size() )
+        return false;
+
+    for( const auto& [key, value] : a.items() )
+    {
+        if( !b.contains( key ) || !sameSettings( value, b[key] ) )
+            return false;
+    }
+
+    return true;
 }
 
 
@@ -1097,9 +1129,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             continue;
         }
 
-        // The project file's pieces the schematic shares (project_pieces.h): set after the whole file,
-        // a props op (the server's per-property merge, undo) only on the values it names
-        if( KICADWEB::ProjectPieceIs( kiid ) )
+        // Board Setup's pieces of the project file (board_setup.h): set after the whole file, a props op
+        // (the server's per-property merge, undo) only on the values it names
+        if( KICADWEB::BoardPieceIs( kiid ) )
         {
             if( p.kind != "modify" && p.kind != "props" )
                 return errorJson( kiid + " can only be modified", i );
@@ -1218,15 +1250,14 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         projectFileLoaded( board );
     }
 
-    // Then the pieces, as the schematic's Setup set them (and pcbnew after a change to the project's
-    // net classes or text variables: the nets take their classes again, every item is drawn again)
+    // Then the pieces, as Board and Schematic Setup set them (and pcbnew after its dialog: the nets
+    // take their classes again, every item is drawn again)
     json pieceOps = json::array();
 
     for( const PIECE_STATE& ps : pieceStates )
     {
-        PROJECT& project = *board->GetProject();
-        json     now = KICADWEB::ProjectPieceJson( project, ps.kiid );
-        json     state = ps.state;
+        json now = KICADWEB::BoardPieceJson( *board, ps.kiid );
+        json state = ps.state;
 
         if( !ps.props.empty() )
         {
@@ -1238,12 +1269,12 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             state = *merged;
         }
 
-        KICADWEB::ProjectPieceSet( project, ps.kiid, state );
+        KICADWEB::BoardPieceSet( *board, ps.kiid, state );
         pieceOps.push_back( { { "kind", "modify" },
                               { "kiid", ps.kiid },
-                              { "type", KICADWEB::ProjectPieceType( ps.kiid ) },
+                              { "type", KICADWEB::BoardPieceType( ps.kiid ) },
                               { "before", b64encode( now.dump() ) },
-                              { "after", b64encode( KICADWEB::ProjectPieceJson( project, ps.kiid ).dump() ) } } );
+                              { "after", b64encode( KICADWEB::BoardPieceJson( *board, ps.kiid ).dump() ) } } );
     }
 
     if( !pieceStates.empty() )
@@ -1337,13 +1368,17 @@ std::string KICADWEB::BoardProjectPieces( int aBoard )
     json pieces = json::object();
     json defaults = json::object();
 
-    for( const char* kiid : { NET_SETTINGS_KIID, TEXT_VARIABLES_KIID } )
+    for( const std::string& kiid : BoardPieceKiids() )
     {
-        pieces[kiid] = ProjectPieceJson( *board->GetProject(), kiid );
-        defaults[kiid] = ProjectPieceDefault( kiid );
+        pieces[kiid] = BoardPieceJson( *board, kiid );
+        defaults[kiid] = BoardPieceDefault( kiid );
     }
 
-    return json{ { "ok", true }, { "pieces", pieces }, { "defaults", defaults } }.dump();
+    return json{ { "ok", true },
+                 { "pieces", pieces },
+                 { "defaults", defaults },
+                 { "severities", BoardSeverityRows() } }
+            .dump();
 }
 
 
@@ -1367,17 +1402,16 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
         return j.dump();
     };
 
-    if( !ProjectPieceIs( kiid ) )
-        return fail( "no shared project setting '" + kiid + "'" );
+    if( !BoardPieceIs( kiid ) )
+        return fail( "no Board Setup page '" + kiid + "'" );
 
     if( !in.contains( "changes" ) || !in["changes"].is_object() )
         return fail( "changes: {\"<JSON pointer>\": value}" );
 
     // As the schematic's SchSetupSet() (sch_setup.h): the changes on the piece as it is here, the same
     // checks, one op with the pointers that changed
-    PROJECT& project = *board->GetProject();
-    json     before = ProjectPieceJson( project, kiid );
-    json     want = before;
+    json before = BoardPieceJson( *board, kiid );
+    json want = before;
 
     for( const auto& [pointer, value] : in["changes"].items() )
     {
@@ -1394,9 +1428,8 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
 
         bool ours = false, inside = false;
 
-        for( const std::string& path : ProjectPiecePaths( kiid ) )
+        for( const std::string& p : BoardPiecePointers( kiid ) )
         {
-            std::string p = SettingsPointer( path ).to_string();
             ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
             inside |= pointer.rfind( p + "/", 0 ) == 0;
         }
@@ -1415,17 +1448,39 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
         }
     }
 
+    BoardPieceNormalize( kiid, want );
+
     std::string invalid;
-    std::string problem = ProjectPieceCheck( kiid, want, &invalid );
+    std::string problem = BoardPieceCheck( kiid, want, &invalid );
 
     if( !problem.empty() )
         return fail( problem, invalid );
 
-    ProjectPieceSet( project, kiid, want );
+    BoardPieceSet( *board, kiid, want );
+
+    json after = BoardPieceJson( *board, kiid );
+
+    // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), for the
+    // board's pages (the shared ones' checks are the panels' alone, as in SchSetupSet())
+    if( !ProjectPieceIs( kiid ) )
+    {
+        for( const auto& [pointer, value] : in["changes"].items() )
+        {
+            json::json_pointer ptr( pointer );
+            bool kept = want.contains( ptr ) ? after.contains( ptr ) && sameSettings( after[ptr], want[ptr] )
+                                             : !after.contains( ptr );
+
+            if( !kept )
+            {
+                BoardPieceSet( *board, kiid, before );
+                return fail( pointer + ": out of range", pointer );
+            }
+        }
+    }
+
     projectFileLoaded( board );
     ViewerProjectSettingsChanged( aBoard );
 
-    json after = ProjectPieceJson( project, kiid );
     json ops = json::array();
 
     if( after != before )
@@ -1461,7 +1516,7 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
         diff( before, after, json::json_pointer() );
         ops.push_back( { { "kind", "modify" },
                          { "kiid", kiid },
-                         { "type", ProjectPieceType( kiid ) },
+                         { "type", BoardPieceType( kiid ) },
                          { "before", b64encode( before.dump() ) },
                          { "after", b64encode( after.dump() ) },
                          { "props", props },
@@ -1489,13 +1544,13 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
                 .dump();
     }
 
-    if( KICADWEB::ProjectPieceIs( aKiid ) )
+    if( KICADWEB::BoardPieceIs( aKiid ) )
     {
         if( !board->GetProject() )
             return "null";
 
-        std::string text = KICADWEB::ProjectPieceJson( *board->GetProject(), aKiid ).dump();
-        return json{ { "kiid", aKiid }, { "type", KICADWEB::ProjectPieceType( aKiid ) }, { "state", b64encode( text ) },
+        std::string text = KICADWEB::BoardPieceJson( *board, aKiid ).dump();
+        return json{ { "kiid", aKiid }, { "type", KICADWEB::BoardPieceType( aKiid ) }, { "state", b64encode( text ) },
                      { "fp", fingerprint( text ) } }
                 .dump();
     }
@@ -1521,8 +1576,8 @@ std::string KICADWEB::CollabFingerprint( int aBoard, const std::string& aKiid )
     if( board && board->GetProject() && aKiid == KICADWEB::PROJECT_FILE_KIID )
         return fingerprint( projectFileText( board ) );
 
-    if( board && board->GetProject() && KICADWEB::ProjectPieceIs( aKiid ) )
-        return fingerprint( KICADWEB::ProjectPieceJson( *board->GetProject(), aKiid ).dump() );
+    if( board && board->GetProject() && KICADWEB::BoardPieceIs( aKiid ) )
+        return fingerprint( KICADWEB::BoardPieceJson( *board, aKiid ).dump() );
 
     BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
     return item ? fingerprint( formatItem( item ) ) : "";

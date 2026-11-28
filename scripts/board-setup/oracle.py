@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Board Setup's shared pages as KiCad reads them (scripts/board-setup/smoke.sh). For each project:
-  1. the board's project file at the end (the drc step's) holds the net classes, assignments and text variables
-     as the last piecesState, and so does the schematic's (both editors' copies of the one .kicad_pro);
+"""Board Setup's pages as KiCad reads them (scripts/board-setup/smoke.sh). For each project:
+  1. the board's project file at the end (the drc step's) holds every page's state as the last piecesState, the
+     schematic's copy holds the shared ones (net classes, assignments, text variables), and the one project file a
+     download writes (the drc step's downloadProjectFile) is the schematic's copy with the board's board section;
   2. DRC: our core's after the steps, as the server's DRC job runs it (the drc step: the board as the session saves
      it, loaded with the board's project file) equals the pristine kicad-cli's (`pcb drc --format json --units mm
      --severity-all`) on those two files, and differs from kicad-cli's on the original files (the changes took
@@ -50,6 +51,34 @@ def pieces_of(pro):
     }
 
 
+BOARD_KEYS = ("board", "pcbnew", "tuning_profiles", "component_class_settings")
+
+
+def holds(file, state):
+    """Every value of @a state is in @a file (the file may hold more)."""
+    if isinstance(state, dict):
+        return isinstance(file, dict) and all(k in file and holds(file[k], v) for k, v in state.items())
+    return same(file, state)
+
+
+def board_pages(pro, last):
+    """The board-only pages (board_setup.h) that the project file does not hold as the last state."""
+    ds = pro.get("board", {}).get("design_settings", {})
+    bad = []
+    for kiid, state in last.items():
+        if not kiid.startswith("board-"):
+            continue
+        if kiid == "board-teardrops":
+            # (the file keeps the shapes as a list; the state keys them by target)
+            held = {e["td_target_name"]: e for e in ds.get("teardrop_parameters", [])}
+            ok = holds(held, state["teardrop_parameters"])
+        else:
+            ok = holds(ds, state)
+        if not ok:
+            bad.append(kiid)
+    return bad
+
+
 def drc(directory, name):
     out = os.path.join(directory, "drc-kicad-cli.json")
     env = dict(os.environ, KICAD_CONFIG_HOME=cfg, LD_LIBRARY_PATH=cli_lib)
@@ -89,18 +118,31 @@ for pcb in boards:
     drc_step = [s for s in steps if s.get("do") == "drc"][-1]
     board_pro = json.loads(drc_step["projectFile"])
 
-    # 1. Both copies of the project file hold the last state of the shared pieces
+    # 1. Both copies of the project file hold the last state
     sch_files = json.load(open(os.path.join(sync, f"sync-native-{name}.json.copy0.sch.json"), encoding="utf-8"))
     sch_pro = json.loads(sch_files[name + ".kicad_pro"])
     for label, pro in (("board", board_pro), ("schematic", sch_pro)):
         held = pieces_of(pro)
-        bad = [k for k in last if not same(held[k], last[k])]
-        print(f"  {label} project file: {', '.join(sorted(last))} {'as the last state' if not bad else 'DIFFER: ' + ', '.join(bad)}")
+        bad = [k for k in held if not same(held[k], last[k])]
+        print(f"  {label} project file: {', '.join(sorted(held))} {'as the last state' if not bad else 'DIFFER: ' + ', '.join(bad)}")
         if bad:
             failed = True
             for k in bad:
                 print(f"     {k}: file {json.dumps(held[k])[:300]}")
                 print(f"     {' ' * len(k)}  state {json.dumps(last[k])[:300]}")
+
+    bad = board_pages(board_pro, last)
+    pages = sorted(k for k in last if k.startswith("board-"))
+    print(f"  board project file: {', '.join(pages)} {'as the last state' if pages and not bad else 'DIFFER: ' + ', '.join(bad)}")
+    failed |= bool(bad) or not pages
+
+    download = json.loads(drc_step["downloadProjectFile"])
+    wrong = [k for k in sorted(set(sch_pro) | set(download))
+             if download.get(k) != (board_pro.get(k, sch_pro.get(k)) if k in BOARD_KEYS else sch_pro.get(k))]
+    apart = sch_pro.get("board") != board_pro.get("board")
+    print(f"  the download's project file: {'the schematic copy with the board sections of the board copy' if not wrong else 'DIFFERS in ' + ', '.join(wrong)}"
+          f" (the two copies' board sections differ: {apart})")
+    failed |= bool(wrong) or bool(board_pages(download, last)) or not apart
 
     # 2. DRC: ours as the server runs it == kicad-cli's on the same files; != kicad-cli's on the original files
     original_dir = os.path.join(work, name, "original")
@@ -112,6 +154,13 @@ for pcb in boards:
         f.write(drc_step["projectFile"])
     theirs, err = drc(final_dir, name)
     before, err0 = drc(original_dir, name)
+    # (and on the project file the download writes)
+    download_dir = os.path.join(work, name, "download")
+    shutil.copytree(final_dir, download_dir, ignore=shutil.ignore_patterns("drc-kicad-cli.json"))
+    with open(os.path.join(download_dir, name + ".kicad_pro"), "w", encoding="utf-8", newline="") as f:
+        f.write(drc_step["downloadProjectFile"])
+    downloaded, err1 = drc(download_dir, name)
+    err = err or err1
     if err or err0:
         print(f"  DRC: {err or err0}")
         failed = True
@@ -135,9 +184,12 @@ for pcb in boards:
                     print(f"       ours: {x[:400]}")
                 for x in sorted(only_theirs)[:2]:
                     print(f"       kicad-cli: {x[:400]}")
+    same_download = canonical(downloaded) == canonical(theirs)
+    failed |= not same_download
+    print(f"  DRC with the download's project file: {'as with the board copy' if same_download else 'DIFFERS'}")
     changed = canonical(before) != canonical(theirs)
     delta = {k: t[k] - t0[k] for k in set(t) | set(t0) if t[k] != t0[k]}
-    print(f"  the net classes changed DRC's report: {'yes ' + json.dumps(delta, sort_keys=True) if changed else 'NO'}")
+    print(f"  the steps changed DRC's report: {'yes ' + json.dumps(delta, sort_keys=True) if changed else 'NO'}")
     if not changed:
         failed = True
 

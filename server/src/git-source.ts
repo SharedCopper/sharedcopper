@@ -5,6 +5,7 @@
 // download), and a push imported through B3a (projects.ts importFiles) as one version per document.
 // Each call holds its documents open (doc-host.ts leases) while it runs.
 
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
@@ -44,7 +45,7 @@ export class ProjectGitSource implements GitProjectSource {
   private readonly jobs: JobRunner;
   /** The last export of each document (by its id), for consecutive commits of the same seq; dropped
    *  when the document closes. */
-  private readonly exported = new Map<string, { seq: number; files: Map<string, Uint8Array> }>();
+  private readonly exported = new Map<string, { seq: number; proKey: string; files: Map<string, Uint8Array> }>();
 
   constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner }) {
     this.projects = opts.projects;
@@ -118,13 +119,15 @@ export class ProjectGitSource implements GitProjectSource {
     ]);
   }
 
-  /** Each document's files at a seq, saved for KiCad 10.0 (the last one kept). */
-  private async exportDoc(meta: ProjectMeta, doc: "schematic" | "board", s: DocSession, seq: number): Promise<Map<string, Uint8Array>> {
+  /** Each document's files at a seq, saved for KiCad 10.0 (the last one kept). A schematic's .kicad_pro takes
+   *  the board's sections from @a boardPro (the board's project file at the state's board version). */
+  private async exportDoc(meta: ProjectMeta, doc: "schematic" | "board", s: DocSession, seq: number, boardPro: Uint8Array | null = null): Promise<Map<string, Uint8Array>> {
+    const proKey = boardPro ? createHash("sha256").update(boardPro).digest("hex") : "";
     const hit = this.exported.get(s.id);
-    if (hit?.seq === seq) return hit.files;
+    if (hit?.seq === seq && hit.proKey === proKey) return hit.files;
     const files = new Map<string, Uint8Array>();
     if (doc === "schematic") {
-      const r = s.exportSchematicAt(seq, GIT_TARGET);
+      const r = s.exportSchematicAt(seq, GIT_TARGET, boardPro);
       if (!r.ok) {
         const lost = r.entries.map((e) => `${e.feature}${e.count > 1 ? ` (${e.count})` : ""}`).join(", ");
         throw new GitError(`SharedCopper can't export schematic version ${seq} for ${TARGET_NAME}${lost ? ` without losing ${lost}` : `: ${r.error ?? "the export failed"}`}. ${NATIVE}`);
@@ -138,14 +141,15 @@ export class ProjectGitSource implements GitProjectSource {
       files.set(`${meta.name}.kicad_pcb`, r.data);
     }
     // Kept only while the document is open (its close drops the entry)
-    if (this.host.peek(s.id) === s) this.exported.set(s.id, { seq, files });
+    if (this.host.peek(s.id) === s) this.exported.set(s.id, { seq, proKey, files });
     return files;
   }
 
   async tree(id: string, state: GitState) {
     const tree = new Map(await this.projects.filesAt(id, state.imports));
     return this.withDocs(id, async ({ meta, sch, board }) => {
-      for (const [p, d] of await this.exportDoc(meta, "schematic", sch, state.schematic)) tree.set(p, d);
+      const boardPro = board && state.board !== null ? board.projectFileAt(state.board) : null;
+      for (const [p, d] of await this.exportDoc(meta, "schematic", sch, state.schematic, boardPro)) tree.set(p, d);
       if (board && state.board !== null) for (const [p, d] of await this.exportDoc(meta, "board", board, state.board)) tree.set(p, d);
       return tree;
     });

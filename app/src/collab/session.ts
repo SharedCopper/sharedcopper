@@ -115,10 +115,11 @@ const parentOf = (op: { parent?: string; files?: Record<string, string> }) => ({
 /** The project file's pseudo item (core-harness/src/project_file.h): the board's design rules and net classes. */
 export const PROJECT_FILE_KIID = "project-file";
 
-/** Ops that change the board's project settings: the whole file, or a piece Schematic Setup shares with the
- *  board (core-harness/src/project_pieces.h: its net classes, its text variables). */
+/** Ops that change the board's project settings: the whole file, or one of Board Setup's pieces
+ *  (core-harness/src/board_setup.h: "board-...", and the net classes and text variables it shares with
+ *  Schematic Setup). */
 const touchesProject = (ops: { kiid: string }[]) =>
-  ops.some((o) => o.kiid === PROJECT_FILE_KIID || o.kiid === "net-settings" || o.kiid === "text-variables");
+  ops.some((o) => o.kiid === PROJECT_FILE_KIID || o.kiid === "net-settings" || o.kiid === "text-variables" || o.kiid.startsWith("board-"));
 
 /** The core requests of a document kind. */
 const API = {

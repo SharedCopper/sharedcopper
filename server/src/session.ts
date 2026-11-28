@@ -442,9 +442,9 @@ export class DocSession {
    * A schematic document for an older KiCad (core sch_collab.h SchExportOlder: kicad-cli's `sch
    * downgrade` on the sheets as they are now): the report, and the sheet files and project file.
    */
-  exportSchematic(target: string, dryRun: boolean, force: boolean) {
+  exportSchematic(target: string, dryRun: boolean, force: boolean, boardPro: Uint8Array | null) {
     if (this.model.kind !== "schematic") throw new Error("not a schematic");
-    return JSON.parse(this.core.schExportOlder(this.h, target, dryRun, force)) as {
+    return JSON.parse(this.core.schExportOlder(this.h, target, dryRun, force, boardPro ? Buffer.from(boardPro).toString("utf8") : "")) as {
       ok: boolean;
       target: string;
       targetName: string;
@@ -461,13 +461,15 @@ export class DocSession {
    * The schematic at @a seq for an older KiCad (exportSchematic on a rebuild of that version; the git
    * remote's commits, git.ts). Never forced: a lossy export comes back `ok: false` with its report.
    */
-  exportSchematicAt(seq: number, target: string) {
+  exportSchematicAt(seq: number, target: string, boardPro: Uint8Array | null) {
     if (this.model.kind !== "schematic") throw new Error("not a schematic");
-    if (seq === this.seq) return this.exportSchematic(target, false, false);
+    if (seq === this.seq) return this.exportSchematic(target, false, false, boardPro);
     if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw new Error(`no seq ${seq} (document at ${this.seq})`);
     const h = this.rebuild(seq);
     try {
-      return JSON.parse(this.core.schExportOlder(h, target, false, false)) as ReturnType<DocSession["exportSchematic"]>;
+      return JSON.parse(this.core.schExportOlder(h, target, false, false, boardPro ? Buffer.from(boardPro).toString("utf8") : "")) as ReturnType<
+        DocSession["exportSchematic"]
+      >;
     } finally {
       this.model.free(h);
     }

@@ -53,8 +53,12 @@ export interface KiCadCore {
   schCollabSave(sch: number): string;
   /** New KIIDs for items whose KIID another item already has; how many. */
   schReplaceDuplicateKiids(sch: number): number;
-  /** KiCad's Export for Older KiCad Version of the schematic now: report + {files}. */
-  schExportOlder(sch: number, target: string, dryRun: boolean, force: boolean): string;
+  /** KiCad's Export for Older KiCad Version of the schematic now: report + {files}. @a boardProject is the
+   *  project's board's .kicad_pro ("" without a board): its sections are the ones exported. */
+  schExportOlder(sch: number, target: string, dryRun: boolean, force: boolean, boardProject: string): string;
+  /** One .kicad_pro of the schematic's and the board's copies (core-harness/src/project_file.h); "" if
+   *  either is not a JSON object. */
+  projectFileWithBoard(schematicProject: string, boardProject: string): string;
   /** eeschema's ERC on the schematic now (core-harness/src/sch_erc.h): the report JSON. */
   schErcRun(sch: number): string;
   /** kicad-cli's `sch export bom` (its options) and `sch export python-bom` (core-harness/src/sch_fields_table.h). */

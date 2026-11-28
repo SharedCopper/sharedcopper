@@ -12,7 +12,7 @@
 
 import { Entry, Segmented, Switch } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
-import type { EditResult } from "../protocol";
+import type { EditResult, SeverityRow } from "../protocol";
 import { group, panelFrame } from "../schematic/update-panel";
 
 export type Json = unknown;
@@ -131,6 +131,8 @@ export interface NumberSpec {
   /** The value shown is the state's times this (a ratio as %). */
   scale?: number;
   integer?: boolean;
+  /** The state keeps a whole number (nm shown as mm). */
+  stateInteger?: boolean;
   min?: number;
   max?: number;
 }
@@ -355,8 +357,11 @@ export abstract class SetupPanel<P extends string> {
     if (v === null || (spec.integer && !Number.isInteger(v))) return `${spec.label} must be a${spec.integer ? " whole" : ""} number.`;
     if (spec.min !== undefined && v < spec.min) return `${spec.label} must be at least ${spec.min}${unit}.`;
     if (spec.max !== undefined && v > spec.max) return `${spec.label} must be less than ${spec.max}${unit}.`;
-    const value = spec.scale ? +(v / spec.scale).toFixed(10) : v;
-    if (write && getAt(this.draft[this.page], spec.ptr) !== value) setAt(this.draft[this.page], spec.ptr, value);
+    const scaled = spec.scale ? +(v / spec.scale).toFixed(10) : v;
+    const value = spec.stateInteger ? Math.round(scaled) : scaled;
+    // (an entry still showing the state's value, rounded as it shows it, changes nothing)
+    const now = Number(getAt(this.draft[this.page], spec.ptr) ?? 0) * (spec.scale ?? 1);
+    if (write && v !== +now.toFixed(spec.integer ? 0 : 4)) setAt(this.draft[this.page], spec.ptr, value);
     return null;
   }
 
@@ -522,6 +527,36 @@ export abstract class SetupPanel<P extends string> {
   }
 
   // ---- The pages both editors have
+
+  /** PANEL_SETUP_SEVERITIES: @a rows under their headings, each error, warning or ignore (the pointers are
+   *  "/rule_severities/<key>"). ERC's pin conflicts map row is "From Pin Conflicts Map" or "Ignore". */
+  protected severityPage(rows: SeverityRow[]) {
+    const out: HTMLElement[] = [];
+    let current: HTMLElement[] = [];
+    let heading = "";
+    const flush = () => {
+      if (current.length) out.push(group(heading || "Violations", ...current));
+      current = [];
+    };
+    for (const s of rows) {
+      if (s.heading) {
+        flush();
+        heading = s.title;
+        continue;
+      }
+      const ptr = `/rule_severities/${escape(s.key)}`;
+      const options: [string, string][] = s.pinMap ? [["error", "From Pin Conflicts Map"], ["ignore", "Ignore"]] : [["error", "Error"], ["warning", "Warning"], ["ignore", "Ignore"]];
+      const now = String(this.get(ptr) ?? "error");
+      const seg = this.choice(ptr, s.title, options, (t) => t, () => (s.pinMap && now === "warning" ? "error" : now));
+      if (s.pinMap) {
+        flush();
+        heading = "";
+      }
+      current.push(labelled(s.title, seg.el));
+    }
+    flush();
+    return out;
+  }
 
   /** PANEL_SETUP_NETCLASSES with @a columns (eeschema's or pcbnew's): rows in priority order, the Default last;
    *  the other editor's columns are kept as they are. Then the net class assignments (netclass_patterns). */
