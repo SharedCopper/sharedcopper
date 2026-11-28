@@ -50,7 +50,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     deps.board.onChange(() => {
       if (deps.board.serverSeq === seen) return;
       seen = deps.board.serverSeq;
-      void this.refresh();
+      // (hidden, it reads again when opened)
+      if (this.shown) void this.refresh();
     });
   }
 
