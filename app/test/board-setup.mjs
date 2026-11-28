@@ -20,6 +20,8 @@
 //   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
 //   B12 the project downloaded for KiCad 10.0 has the board's settings
 //   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
+//   B13 a board alone, downloading for KiCad 10.0: a lossy export is listed in the page (no alert or confirm): Cancel
+//       downloads nothing, Download Anyway downloads with force; a blocked one says why and offers only Close
 //   B8  phone width (390 px): the panel fits (the long pages too), a tap changes the page
 //
 //   node board-setup.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -540,6 +542,49 @@ try {
       ...checked({ value: dave["net-settings"].classes.Default.clearance === 0.3, noSchematic: !/schematic/i.test(note) }),
       note,
     });
+    // B13 the export report in the page (the server's compat report replaced by one that is lossy, then blocked)
+    {
+      const report = (over) => ({ ok: true, targetName: "KiCad 10.0", lossy: true, blocked: false, entries: [{ bucket: "drop", feature: "Test feature", detail: "for this test", count: 2 }], ...over });
+      let answer = report({});
+      let dialogs = 0;
+      const urls = [];
+      solo.page.on("dialog", (d) => {
+        dialogs++;
+        void d.dismiss();
+      });
+      solo.page.on("request", (q) => /\/download\?/.test(q.url()) && urls.push(q.url()));
+      await solo.page.route("**/compat?target=10.0", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(answer) }));
+      const box = solo.page.locator("#export-report");
+      await solo.page.click("#download");
+      await box.waitFor({ timeout: 30000 });
+      const shown = await box.textContent();
+      await solo.page.screenshot({ path: join(out, "export-report.png") });
+      await box.locator("button", { hasText: "Cancel" }).click();
+      await solo.page.waitForTimeout(300);
+      const cancelled = (await box.count()) === 0 && urls.length === 0;
+      await solo.page.click("#download");
+      const [dl] = await Promise.all([solo.page.waitForEvent("download", { timeout: 60000 }), box.locator("button", { hasText: "Download Anyway" }).click()]);
+      answer = report({ ok: false, blocked: true, entries: [{ bucket: "block", feature: "Test blocker", detail: "", count: 1 }] });
+      await solo.page.click("#download");
+      await box.waitFor({ timeout: 30000 });
+      const blocked = await box.textContent();
+      const buttons = await box.locator("button").allTextContents();
+      await box.locator("button", { hasText: "Close" }).click();
+      await solo.page.unroute("**/compat?target=10.0");
+      step({
+        name: "B13 a lossy KiCad 10.0 export is listed in the page (Cancel downloads nothing, Download Anyway downloads with force); a blocked one offers only Close; no native dialog",
+        ...checked({
+          listed: /Saving for KiCad 10\.0 changes these features:/.test(shown) && /dropped: Test feature \(2\): for this test/.test(shown),
+          cancelled,
+          forced: urls.length === 1 && urls[0].includes("force=1") && dl.suggestedFilename().endsWith(".kicad_pcb"),
+          blockedText: /This board cannot be saved for KiCad 10\.0:/.test(blocked) && /blocks export: Test blocker \(1\)/.test(blocked),
+          onlyClose: JSON.stringify(buttons) === JSON.stringify(["Close"]),
+          noDialog: dialogs === 0,
+        }),
+        shown,
+        urls,
+      });
+    }
     await solo.ctx.close();
 
     // B8 phone width

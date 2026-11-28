@@ -11,6 +11,7 @@ import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
+import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
@@ -120,30 +121,19 @@ export async function resolveName(params: URLSearchParams): Promise<string> {
   return name;
 }
 
-interface ExportReport {
-  ok: boolean;
-  targetName: string;
-  lossy: boolean;
-  blocked: boolean;
-  entries: { bucket: string; feature: string; detail: string; count: number }[];
-  error?: string;
-}
-
 async function download(doc: string, format: string, status: (text: string) => void) {
   const api = `/api/boards/${encodeURIComponent(doc)}`;
   let force = false;
   if (format === "kicad10") {
     const report = (await (await fetch(`${api}/compat?target=10.0`)).json()) as ExportReport;
-    const lines = report.entries
-      .filter((e) => e.bucket !== "keep")
-      .map((e) => `- ${e.bucket === "lower" ? "approximated" : e.bucket === "drop" ? "dropped" : "blocks export"}: ${e.feature} (${e.count})${e.detail ? `: ${e.detail}` : ""}`);
+    const button = document.getElementById("download")!;
     if (report.blocked) {
       status(`Cannot export for ${report.targetName}`);
-      alert(`This board cannot be saved for ${report.targetName}:\n\n${lines.join("\n")}`);
+      await askExport(button, `This board cannot be saved for ${report.targetName}:`, report);
       return;
     }
     if (report.lossy) {
-      if (!confirm(`Saving for ${report.targetName} changes these features:\n\n${lines.join("\n")}\n\nDownload anyway?`)) return;
+      if (!(await askExport(button, `Saving for ${report.targetName} changes these features:`, report))) return;
       force = true;
     }
   }

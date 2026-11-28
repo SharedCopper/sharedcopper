@@ -304,6 +304,29 @@ button:disabled {
   color: var(--warn);
 }
 
+/* What a download for an older KiCad would change (export-report.ts) */
+.export-report {
+  position: fixed;
+  z-index: 45;
+  width: min(380px, calc(100vw - 16px));
+  max-height: 60vh;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--panel-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.export-report ul {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 .download {
   display: inline-flex;
   align-items: stretch;

@@ -214,14 +214,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
   the server restarts.
 
-## The board download for an older KiCad asks with alert and confirm
-
-- **Status:** in progress — `worktree-agent-a64c97fc7cfee07f8` (M11 e2's thread).
-- **What:** `download()` in `app/src/collab/ui.ts` shows a blocked or lossy KiCad 10 export with the browser's
-  `alert()` / `confirm()`.
-- **Repro:** download a board for KiCad 10.0 that uses something KiCad 10 lacks.
-- **Why it matters:** the page's rule is inline confirmation (no alert/confirm), and these block the page.
-
 ## A board alone has no way to download its project file
 
 - **Status:** in progress — `worktree-agent-a64c97fc7cfee07f8` (M11 e2's thread).
