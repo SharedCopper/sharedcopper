@@ -119,7 +119,10 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   track), then green. M10 h's `m10-all.sh` run: the schematic's box drag too, `sch-collab-test.sh` T3
   on WebGPU (`"selected":0` of 143), green on the rerun. M10 c's run (Cairo, XB2 head copy, 2026-11-27):
   S3 (`"windowOk":false`), then S16 (`timed out in Bob waiting for ... i.locked === false` after the L
-  key), then S3 (`"shiftAdds":false`), then green: four runs.
+  key), then S3 (`"shiftAdds":false`), then green: four runs. M10 d2's runs (2026-11-27, WebGPU, green on
+  the rerun each): `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, so
+  U5's undo counts were off too) and `sch-symbols-test.sh` G6 (the pin's alternate function not set:
+  `"failedChecks":["changed"]`).
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
