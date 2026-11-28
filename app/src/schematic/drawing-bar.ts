@@ -122,6 +122,10 @@ const EDIT_ICONS: Record<string, string> = {
   find: `<circle cx="6.5" cy="6.5" r="4"/><path d="M9.5 9.5l5 5"/>`,
   // Net Navigator: a net branching to three pins
   netNav: `<path d="M2 8h5M7 3v10M7 3h4M7 8h4M7 13h4"/><circle cx="12.5" cy="3" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/><circle cx="12.5" cy="13" r="1.2"/>`,
+  // Plot: a printer
+  plot: `<path d="M4.5 6V2h7v4"/><rect x="2" y="6" width="12" height="5" rx="1"/><path d="M4.5 9.5h7V14h-7z"/>`,
+  // Export Netlist: a sheet with a net leaving it
+  netlist: `<path d="M3 1.5h6l3 3v6"/><path d="M9 1.5v3h3"/><path d="M3 1.5v13h5"/><path d="M8 12h6M11.5 9.5 14 12l-2.5 2.5"/>`,
 };
 
 export interface EditActions {
@@ -142,6 +146,8 @@ export interface EditActions {
   setup(): void;
   find(): void;
   netNav(): void;
+  plot(): void;
+  netlist(): void;
 }
 
 /**
@@ -175,6 +181,8 @@ export class EditBar {
       ["setup", "Schematic Setup", ""],
       ["find", "Find and Replace", "Ctrl+F"],
       ["netNav", "Net Navigator", ""],
+      ["plot", "Plot", ""],
+      ["netlist", "Export Netlist", ""],
     ];
     for (const [id, label, key] of items) {
       const b = document.createElement("button");

@@ -20,6 +20,7 @@ import { BrowserViewStateStore, ViewStateController, type SchematicView } from "
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
+import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { SchematicSetupPanel } from "./setup-panel";
 import { DecouplingPanel } from "./decoupling-panel";
@@ -385,6 +386,10 @@ export async function openProject(opts: {
   const findDeps = { core: client, schematic: session, pane, tools, onMessage: opts.status };
   const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));
   const netNav = new NetNavigatorPanel(findDeps, panelHost("sch-netnav"));
+  // eeschema's Plot and Export Netlist: kicad-cli's jobs on the server
+  const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, currentPage: () => pane.current?.page, onMessage: opts.status };
+  const plotPanel = new SchematicPlotPanel(exportDeps, panelHost("sch-plot"));
+  const netlistPanel = new SchematicNetlistPanel(exportDeps, panelHost("sch-netlist"));
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
@@ -403,6 +408,8 @@ export async function openProject(opts: {
     setup: () => void setup.toggle(),
     find: () => void findPanel.toggle(),
     netNav: () => void netNav.toggle(),
+    plot: () => plotPanel.toggle(),
+    netlist: () => netlistPanel.toggle(),
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
@@ -721,6 +728,9 @@ export async function openProject(opts: {
     /** eeschema's Find and Replace and net navigator. */
     findPanel,
     netNav,
+    /** eeschema's Plot and Export Netlist (the server's kicad-cli jobs). */
+    plotPanel,
+    netlistPanel,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("kicadweb.schsetup.v1.BoardPieces", {}),
     viewState,
