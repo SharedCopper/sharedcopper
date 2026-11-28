@@ -60,6 +60,9 @@ export interface KiCadCore {
   /** kicad-cli's `sch export bom` (its options) and `sch export python-bom` (core-harness/src/sch_fields_table.h). */
   schBomJob(sch: number, optionsJson: string): string;
   schBomXml(sch: number): string;
+  /** kicad-cli's `pcb export <command>` with its options (core-harness/src/pcb_exports.h): JSON {ok, exitCode, report,
+   *  error?, files: [{name, data (base64)}]}. The job may change the board: run it on a copy. */
+  pcbExportJob(h: number, command: string, optionsJson: string): string;
   /** kicad-cli's `sch export pdf|svg|dxf|ps|png` and `sch export netlist` (core-harness/src/sch_exports.h). */
   schPlotJob(sch: number, optionsJson: string): string;
   schNetlistJob(sch: number, optionsJson: string): string;

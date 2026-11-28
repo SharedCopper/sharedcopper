@@ -56,6 +56,28 @@ export interface SchExportResult {
   error?: string;
 }
 
+/** A board export on a snapshot: `kicad-cli pcb export <command>` with its options (core-harness/src/pcb_exports.h). */
+export interface PcbExportJob {
+  pcb: Uint8Array;
+  pro: Uint8Array | null;
+  stem: string;
+  command: string;
+  options: PcbExportOptions;
+}
+
+/** kicad-cli's options by their long names: a switch, a value, a repeated option, define-var's NAME=value pairs. */
+export type PcbExportOptions = Record<string, string | boolean | number | string[] | Record<string, string>>;
+
+/** Every file the export wrote (by its path in kicad-cli's output folder) and KiCad's report; "error" is kicad-cli's
+ *  refusal of the options. */
+export interface PcbExportResult {
+  ok: boolean;
+  exitCode: number;
+  files: { name: string; data: string }[];
+  report: { severity: string; text: string }[];
+  error?: string;
+}
+
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
 export interface FillResult {
   seq: number;
@@ -148,6 +170,11 @@ export class JobRunner {
   /** A schematic export (BOM, legacy BOM XML) on a snapshot of a schematic. */
   schExport(job: SchExportJob): Promise<SchExportResult> {
     return this.run<SchExportResult>("schExport", job);
+  }
+
+  /** A board export (Gerbers, drill files, plots, ...: kicad-cli's `pcb export`) on a snapshot of a board. */
+  pcbExport(job: PcbExportJob): Promise<PcbExportResult> {
+    return this.run<PcbExportResult>("pcbExport", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */

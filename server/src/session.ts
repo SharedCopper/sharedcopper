@@ -52,7 +52,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { JobRunner, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { JobRunner, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
@@ -775,6 +775,18 @@ export class DocSession {
         this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
       }
     });
+  }
+
+  /**
+   * A board export as a job pinned to the current seq, on a job worker (the caller downloads it): kicad-cli's `pcb
+   * export <command>` with its options (Gerbers, drill and position files, IPC-2581, ODB++, plots, ...).
+   */
+  async pcbExport(command: string, options: PcbExportOptions): Promise<PcbExportResult & { seq: number }> {
+    if (!(this.model instanceof BoardModel)) throw Object.assign(new Error("not a board"), { status: 400 });
+    const seq = this.seq;
+    const pcb = this.model.save(this.h);
+    const r = await this.job(() => this.jobs.pcbExport({ pcb, pro: this.pro, stem: this.name, command, options }));
+    return { ...r, seq };
   }
 
   /**

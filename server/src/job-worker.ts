@@ -99,6 +99,16 @@ function schExport(c: KiCadCore, job: { files: Record<string, Uint8Array>; root:
   }
 }
 
+/** kicad-cli's `pcb export <command>` (core-harness/src/pcb_exports.h) on the board as the snapshot has it. */
+function pcbExport(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; command: string; options: unknown }) {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  try {
+    return JSON.parse(c.pcbExportJob(h, job.command, JSON.stringify(job.options ?? {}))) as unknown;
+  } finally {
+    c.freeBoard(h);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -121,6 +131,7 @@ type JobMessage = {
   files: Record<string, Uint8Array>;
   root: string;
   exportKind: string;
+  command: string;
   options: Record<string, unknown>;
   ses: string;
   routeOptions: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean; routable: string[]; save?: boolean };
@@ -140,6 +151,7 @@ parentPort!.on("message", async (msg: JobMessage) => {
     }
     if (msg.kind === "schExport")
       return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
+    if (msg.kind === "pcbExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbExport(c, msg) });
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);

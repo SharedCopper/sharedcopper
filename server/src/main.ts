@@ -47,6 +47,10 @@
 // GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
 // DELETE /api/boards/<id> (409 for a project's board: delete the project).
+// GET /api/boards/<id>/export/<command>?<options> (M11 g: `kicad-cli pcb export <command>` on the board at the current
+// seq: gerbers, drill, pos, ipc2581, odb, ipcd356, gencad, hyperlynx, svg, dxf, pdf, ps, png, stats, stackup, bom;
+// kicad-cli's options by their long names, a switch as name=true, a repeated option repeated, define-var=NAME=value;
+// one file as itself, several as a zip; kicad-cli's refusal is a 422 with its reason).
 // History (B1; a project's schematic: the same under /api/projects/<id>/schematic/history):
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
 // ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
@@ -84,7 +88,7 @@ import type { PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
-import { JobRunner, type SchExportKind } from "./jobs.ts";
+import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { autoroute } from "./router/router.ts";
 import { availableParallelism } from "node:os";
@@ -543,6 +547,12 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     );
   }
 
+  if (what === "export") {
+    if (parts.length !== 5) return json(res, 404, { error: "unknown export" });
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    return boardExport(res, doc, parts[4], query);
+  }
+
   if (what === "download" || what === "save") {
     const at = query.get("seq");
     const format = what === "save" ? "native" : (query.get("format") ?? "kicad10");
@@ -551,6 +561,63 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     return attachment(res, `${doc.name}.kicad_pcb`, r.data, r.headers);
   }
   return json(res, 404, { error: "unknown endpoint" });
+}
+
+/** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */
+const PCB_EXPORTS = new Set(["gerbers", "drill", "pos", "ipc2581", "odb", "ipcd356", "gencad", "hyperlynx", "svg", "dxf", "pdf", "ps", "png", "stats", "stackup", "bom", "hpgl"]);
+
+/** A file's type by its extension (the fabrication formats are text). */
+const EXPORT_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  svg: "image/svg+xml",
+  dxf: "image/vnd.dxf",
+  ps: "application/postscript",
+  png: "image/png",
+  zip: "application/zip",
+  tgz: "application/gzip",
+  json: "application/json; charset=utf-8",
+  gbrjob: "application/json; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
+  csv: "text/csv; charset=utf-8",
+};
+
+/** The options of a board export from its query: name=true is a switch (false leaves it off), a repeated name a
+ *  repeated option, define-var=NAME=value each a variable; the rest are values as given. */
+function pcbExportOptions(query: URLSearchParams): PcbExportOptions {
+  const options: PcbExportOptions = {};
+  for (const key of new Set(query.keys())) {
+    const values = query.getAll(key);
+    if (key === "define-var") {
+      const vars: Record<string, string> = {};
+      for (const v of values) {
+        const at = v.indexOf("=");
+        if (at > 0) vars[v.slice(0, at)] = v.slice(at + 1);
+      }
+      options[key] = vars;
+    } else if (values.length > 1) options[key] = values;
+    else if (values[0] === "true") options[key] = true;
+    else if (values[0] !== "false") options[key] = values[0];
+  }
+  return options;
+}
+
+/** `kicad-cli pcb export <command>` on the board at the current seq, as a download. */
+async function boardExport(res: ServerResponse, doc: DocSession, command: string, query: URLSearchParams) {
+  if (!PCB_EXPORTS.has(command)) return json(res, 404, { error: `unknown export (${[...PCB_EXPORTS].join(", ")})` });
+  const r = await doc.pcbExport(command, pcbExportOptions(query));
+  const failed = { exitCode: r.exitCode, report: r.report, seq: r.seq };
+  if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", ...failed });
+  if (!r.files.length) return json(res, 422, { error: "the export wrote no file", ...failed });
+  const seqHeader = { "X-SharedCopper-Seq": String(r.seq) };
+  const bytes = (f: { data: string }) => new Uint8Array(Buffer.from(f.data, "base64"));
+  if (r.files.length === 1 && !r.files[0].name.includes("/")) {
+    const f = r.files[0];
+    const type = EXPORT_TYPES[f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase()] ?? "text/plain; charset=utf-8";
+    return attachment(res, f.name, bytes(f), { "Content-Type": type, ...seqHeader });
+  }
+  // Several files (Gerbers, a plot per layer, drill files and maps, ODB++ as a folder): a zip, as kicad-cli writes a folder
+  const zip = zipSync(Object.fromEntries(r.files.map((f) => [f.name, bytes(f)])));
+  return attachment(res, `${doc.name}-${command}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
 }
 
 /**
