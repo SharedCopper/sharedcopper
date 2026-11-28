@@ -40,7 +40,6 @@
 #include "project_sync_script.h"
 #include "sch_collab.h"
 #include "sch_edit_script.h"
-#include "sch_exports.h"
 #include "schematic.h"
 #include "selection_script.h"
 #include "viewer.h"
@@ -382,27 +381,6 @@ int main( int argc, char** argv )
             nlohmann::json stats = nlohmann::json::parse( KICADWEB::SchStats( h ) );
             rc = net.value( "ok", false ) ? 0 : 1;
             result = stats.dump();
-        }
-        else if( sub == "export" && argc == 7 )
-        {
-            // M10 f: `sch export <file> plot|netlist <options JSON> <out dir>`, kicad-cli's plot or netlist job
-            // (sch_exports.h) on the schematic as loaded, its files written into the folder
-            namespace fs = std::filesystem;
-            std::string    kind = argv[4];
-            nlohmann::json r = nlohmann::json::parse( kind == "plot" ? KICADWEB::SchPlotJob( h, argv[5] )
-                                                                     : KICADWEB::SchNetlistJob( h, argv[5] ) );
-
-            for( nlohmann::json& f : r["files"] )
-            {
-                fs::path path = fs::path( argv[6] ) / f.value( "name", "" );
-                fs::create_directories( path.parent_path() );
-                std::ofstream( path, std::ios::binary ) << KICADWEB::SchBase64Decode( f.value( "data", "" ) );
-                f.erase( "data" );
-            }
-
-            r.erase( "text" );
-            rc = r.value( "ok", false ) ? 0 : 1;
-            result = r.dump();
         }
         else if( sub == "nets" && argc == 5 )
         {
