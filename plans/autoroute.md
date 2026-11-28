@@ -127,7 +127,8 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] UI (toolbar button + menu, Inspector row; tested through Playwright)
 - [x] Docker image (built, image-check + deploy-test pass)
 - [x] Tests, docs
-- [ ] Push to master (asked: paid CI) and deploy
+- [x] Pushed to master 4ca7a56 (Cameron OK'd, 2026-11-27); CI run 46106450394 success 2026-11-27 9:12 PM PST (05:12Z), image ghcr.io/cinderblock/sharedcopper:4ca7a56…
+- [ ] Deploy: ops pin bump (Renovate or Cameron); prod /healthz still at 1b9991d
 - [ ] Route esp-xb2-prog once it is placed
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
@@ -143,8 +144,6 @@ needed there). Telling that thread is Cameron's call.
 
 2. `POST /api/autoroute` is unauthenticated like the rest of the server's API (uploads are too);
    one slot + a queue bounds CPU. Recommendation: fine for the LAN deploy; revisit with accounts.
-1. Push to master: repo CLAUDE.md says push and deploy without asking, but pushes start paid CI
-   (private repo, ubuntu-latest). Recommendation: ask once the branch is ready.
 
 ## Things not to do
 
