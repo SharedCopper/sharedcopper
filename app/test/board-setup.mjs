@@ -34,6 +34,12 @@
 //       KiCad 10.0 and in the nightly's format
 //   B13 a board alone, downloading for KiCad 10.0: a lossy export is listed in the page (no alert or confirm): Cancel
 //       downloads nothing, Download Anyway downloads with force; a blocked one says why and offers only Close
+//   B21 Microvia Stacks and Tuning Profiles: a preset and a profile with a track propagation row; the net class's
+//       Tuning Profile; Alice and the downloaded project file have them
+//   B22 Component Classes: an assignment with a reference condition reaches Alice and the download; an empty class
+//       name is refused
+//   B23 Embedded Files: a file added from the page reaches Alice (with its size), downloads byte for byte and is in
+//       the downloaded board; removed and applied, it is gone
 //   B20 a board alone (KiCad's video demo): two copper layers instead of four asks before deleting the inner
 //       layers' items; Cancel sends nothing; confirmed, one group removes them; undo brings them back
 //   B8  phone width (390 px): the panel fits (the long pages too), a tap changes the page
@@ -761,6 +767,116 @@ try {
       refusal,
     });
   }
+  // B21 Microvia Stacks, Tuning Profiles and the net class's profile
+  {
+    await openSetup(bob, "Microvia Stacks");
+    const b0 = await boardSeq(bob);
+    await setupButton(bob, "Add Preset").click();
+    await field(bob, "/via_stack_presets/0/name").fill("Signal");
+    await at(bob, "/via_stack_presets/0/use_netclass").click();
+    await field(bob, "/via_stack_presets/0/via_size").fill("0.3");
+    await field(bob, "/via_stack_presets/0/via_drill").fill("0.1");
+    await applyAndWait(bob);
+    await openSetup(bob, "Tuning Profiles");
+    await setupButton(bob, "Add Profile").click();
+    const name = entry(bob.page.locator("#board-setup"), "Name");
+    await name.fill("Fast");
+    await name.press("Tab");
+    await bob.page.locator('#board-setup [data-ptr="/profiles/Fast/target_impedance"]').waitFor();
+    await field(bob, "/profiles/Fast/target_impedance").fill("90");
+    await radio(bob, "/profiles/Fast/type", "Differential").click();
+    await setupButton(bob, "Add Track Propagation to Fast").click();
+    await field(bob, "/profiles/Fast/layer_entries/0/width").fill("0.15");
+    await field(bob, "/profiles/Fast/layer_entries/0/delay").fill("60");
+    await bob.page.screenshot({ path: join(out, "tuning.png") });
+    await applyAndWait(bob);
+    await openSetup(bob, "Net Classes");
+    const row = li(bob, "data-netclass", "HighCurrent");
+    await row.locator('button[aria-label^="Tuning Profile:"]').click();
+    await menuItem(bob, "Fast").click();
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const pieces = await boardPieces(alice);
+    const pro = await downloadPro("native");
+    const stack = pro.board?.design_settings?.via_stack_presets?.[0];
+    const profile = pro.tuning_profiles?.tuning_profiles_impedance_geometric?.[0];
+    step({
+      name: "B21 a microvia stack preset, a tuning profile with a track propagation row and the net class's Tuning Profile reach Alice and the downloaded project file",
+      ...checked({
+        groups: (await boardSeq(alice)) === b0 + 3,
+        stack: pieces["board-via-stacks"].via_stack_presets[0]?.name === "Signal" && stack?.via_size === 0.3 && stack?.use_netclass === false,
+        profile: profile?.profile_name === "Fast" && profile?.target_impedance === 90 && profile?.type === 1,
+        row: profile?.layer_entries?.[0]?.width === 150000 && profile?.layer_entries?.[0]?.delay === 6000000,
+        netclass: pro.net_settings?.classes?.find((c) => c.name === "HighCurrent")?.tuning_profile === "Fast",
+      }),
+      stack,
+      profile,
+    });
+  }
+
+  // B22 Component Classes
+  {
+    await openSetup(bob, "Component Classes");
+    await setupButton(bob, "Add Custom Assignment").click();
+    await field(bob, "/assignments/0/component_class").fill("Bypass");
+    await setupButton(bob, "Add condition to assignment 1").click();
+    await menuItem(bob, "Add Reference Condition").click();
+    await field(bob, "/assignments/0/conditions/REFERENCE/primary").fill("C201,C202");
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const pieces = await boardPieces(alice);
+    const pro = await downloadPro("native");
+    const r0 = await boardSeq(bob);
+    await field(bob, "/assignments/0/component_class").fill("");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const refusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "B22 a component class assignment reaches Alice and the download; an empty class name is refused",
+      ...checked({
+        state: pieces["board-component-classes"].assignments[0]?.component_class === "Bypass",
+        download: pro.component_class_settings?.assignments?.[0]?.conditions?.REFERENCE?.primary === "C201,C202",
+        refused: refusal === "Error with conditions for component class assignment ",
+        nothingSent: (await boardSeq(alice)) === r0,
+      }),
+      refusal,
+    });
+  }
+
+  // B23 Embedded Files
+  {
+    const content = Buffer.from("SharedCopper embedded file\n".repeat(40));
+    await openSetup(bob, "Embedded Files");
+    const b0 = await boardSeq(bob);
+    await bob.page.locator('#board-setup input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: content });
+    await bob.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, b0, { timeout: 30000 });
+    await settled([alice, bob]);
+    await openSetup(alice, "Embedded Files");
+    const listedText = await alice.page.locator('#board-setup li[data-file="notes.txt"]').textContent();
+    const [dl] = await Promise.all([
+      alice.page.waitForEvent("download", { timeout: 60000 }),
+      alice.page.locator('#board-setup li[data-file="notes.txt"] button', { hasText: "Download" }).click(),
+    ]);
+    const path = join(out, "notes.txt");
+    await dl.saveAs(path);
+    const same = Buffer.compare(await readFile(path), content) === 0;
+    const pcb = await downloadPcb();
+    await bob.page.locator('#board-setup li[data-file="notes.txt"] button', { hasText: "Remove" }).click();
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const after = await downloadPcb();
+    step({
+      name: "B23 an embedded file added from the page reaches Alice with its size, downloads byte for byte and is in the board; removed and applied, it is gone",
+      ...checked({
+        listed: /notes\.txt/.test(listedText) && /1\.1 KiB/.test(listedText),
+        same,
+        inBoard: /\(embedded_files/.test(pcb) && /"?notes\.txt"?/.test(pcb),
+        removed: !/notes\.txt/.test(after),
+      }),
+      listedText,
+    });
+  }
   await alice.ctx.close();
   await bob.ctx.close();
 
@@ -928,7 +1044,7 @@ try {
     const f2 = await fit(phone, "board-setup");
     const pageNow = await ev(phone, () => window.kicadweb.collab.boardSetup.page);
     const long = {};
-    for (const label of ["Board Editor Layers", "Physical Stackup", "Board Finish", "Defaults", "Pre-defined Sizes", "Zones", "Teardrops", "Violation Severity"]) {
+    for (const label of ["Board Editor Layers", "Physical Stackup", "Board Finish", "Defaults", "Pre-defined Sizes", "Microvia Stacks", "Zones", "Teardrops", "Tuning Profiles", "Component Classes", "Violation Severity", "Embedded Files"]) {
       await openSetup(phone, label, true);
       long[label] = fits(await fit(phone, "board-setup"));
     }
