@@ -6,6 +6,7 @@
 /out/
 *.wasm
 node_modules/
+__pycache__/
 
 # Download and compiler caches that survive `rm -rf build`
 /.cache/
