@@ -43,6 +43,9 @@ Scope (from the brief):
   `DSN::ImportSpecctraSession` (free functions; the import takes a `COMMIT&`, so our op capture
   works), brought back into the headless core. No converter of our own.
 
+- `POST /api/autoroute` needs no login, like the rest of the server's API, while the service is LAN
+  only; one slot + a queue bounds CPU. Revisit when accounts arrive (Cameron, 2026-11-28).
+
 ## Design
 
 Seam (server, `server/src/router/`): `Router` interface
@@ -144,8 +147,7 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-2. `POST /api/autoroute` is unauthenticated like the rest of the server's API (uploads are too);
-   one slot + a queue bounds CPU. Recommendation: fine for the LAN deploy; revisit with accounts.
+None. (`POST /api/autoroute` without a login: decided 2026-11-28, under "Decisions already made".)
 
 ## Things not to do
 
