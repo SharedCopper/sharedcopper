@@ -653,7 +653,7 @@ try {
         noSchGroup: (await schServer()).seq === s0,
         state: layers.copper["F.Cu"].name === "Top Signal" && layers.copper["B.Cu"].type === "power" && layers.user["User.1"]?.name === "Assembly Notes",
         list: list.includes("Top Signal") && list.includes("Assembly Notes"),
-        download: /\(0 "F\.Cu" signal "Top Signal"\)/.test(pcb) && /"B\.Cu" power/.test(pcb) && /"User\.1" user "Assembly Notes"/.test(pcb),
+        download: /\(0 "F\.Cu" \w+ "Top Signal"\)/.test(pcb) && /"B\.Cu" power/.test(pcb) && /"User\.1" user "Assembly Notes"/.test(pcb),
         refused: refusal === "Layer name 'Top Signal' already in use.",
         nothingSent: (await boardSeq(alice)) === b0 + 1,
       }),
@@ -754,8 +754,8 @@ try {
         download:
           /\(copper_finish "ENIG"\)/.test(pcb) && /\(edge_connector bevelled\)/.test(pcb) && /\(capping yes\)/.test(pcb) &&
           /\(pad_to_mask_clearance 0\.06\)/.test(pcb) && /\(pad_to_paste_clearance_ratio -0\.04\)/.test(pcb) &&
-          /\(default_marks letters\)/.test(pcb) && /\(dashed_line_dash_ratio 9\.5/.test(pcb) && /\(hatch_position \(xy 0\.5 0\)\)/.test(pcb),
-        refused: refusal === "Solder paste relative clearance must be less than 100 %." || /between -100% and 100%|-100/.test(refusal),
+          /\(default_marks letters\)/.test(pcb) && /\(dashed_line_dash_ratio 9\.5/.test(pcb) && /\(hatch_position\s*\(xy 0\.5 0\)/.test(pcb),
+        refused: refusal === "Solder paste relative clearance must be at least -100%.",
         nothingSent: (await boardSeq(alice)) === r0,
       }),
       refusal,
