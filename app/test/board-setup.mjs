@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// M11 e1 and e2a end to end: pcbnew's Board Setup (app/src/collab/board-setup.ts; core-harness/src/board_setup.h,
-// project_pieces.h), with the document server (data dir) and headless Chromium pages (Alice, Bob)
+// M11 e1, e2 and e3 end to end: pcbnew's Board Setup (app/src/collab/board-setup.ts; core-harness/src/board_setup.h,
+// project_pieces.h, board_file_setup.h), with the document server (data dir) and headless Chromium pages (Alice, Bob)
 // on one project (KiCad's complex_hierarchy demo) and on a board alone (pic_programmer).
 //   B1  the ⋯ menu's Board Setup… opens the panel on Net Classes with pcbnew's columns (mm) and the Default's values
 //   B2  a class added from the page with a clearance, a track width and a PCB colour and an assignment: one op group
@@ -22,11 +22,20 @@
 //   B16 Update Files with a new .kicad_dru: the board takes it
 //   B11 Violation Severity: Clearance set to Ignore: the server's DRC reports no clearance violation
 //   B12 the project downloaded for KiCad 10.0 has the board's settings
+//   B17 Board Editor Layers: Bob's layer names, type and user layer are one board group; Alice's layer list and the
+//       downloaded board have them; a name in use is refused
+//   B18 Physical Stackup: four copper layers (the new rows before Apply), a thickness, a material from KiCad's list
+//       and a colour; Alice's layers and routing layer choices follow; the downloaded board has the stackup; undo
+//       goes back to two layers and redo to four
+//   B19 Board Finish, Solder Mask/Paste, Drill Chart, Formatting's dashed lines and Zones' hatch offsets reach
+//       Alice and the downloaded board; a paste ratio of -200 % is refused
 //   B7  a board alone: Board Setup changes its own project file (no schematic); the note says nothing of one
 //   B14 a board alone: the ⋯ menu's Download Project File gives <board>.kicad_pro with its Board Setup values, for
 //       KiCad 10.0 and in the nightly's format
 //   B13 a board alone, downloading for KiCad 10.0: a lossy export is listed in the page (no alert or confirm): Cancel
 //       downloads nothing, Download Anyway downloads with force; a blocked one says why and offers only Close
+//   B20 a board alone (KiCad's video demo): two copper layers instead of four asks before deleting the inner
+//       layers' items; Cancel sends nothing; confirmed, one group removes them; undo brings them back
 //   B8  phone width (390 px): the panel fits (the long pages too), a tap changes the page
 //
 //   node board-setup.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -603,8 +612,216 @@ try {
       error: pro.error,
     });
   }
+  // The project download's board file
+  const downloadPcb = async () => {
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=native&force=1`);
+    if (!res.ok) return `${res.status} ${await res.text()}`;
+    const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    return Object.entries(z).filter(([n]) => n.endsWith(".kicad_pcb")).map(([, d]) => new TextDecoder().decode(d)).join("");
+  };
+  const layerList = (p) => ev(p, () => document.querySelector("#layers")?.textContent ?? "");
+  const routeLayers = (p) => ev(p, () => [...document.querySelectorAll("#route-layer option")].map((o) => o.textContent));
+  const menuItem = (p, label) => p.page.locator(".popup-menu [role=menuitem]", { hasText: exact(label) });
+  const setupButton = (p, label) => p.page.locator("#board-setup button", { hasText: exact(label) });
+
+  // B17 Board Editor Layers
+  {
+    await openSetup(bob, "Board Editor Layers");
+    const b0 = await boardSeq(bob);
+    const s0 = (await schServer()).seq;
+    await field(bob, "/copper/F.Cu/name").fill("Top Signal");
+    await radio(bob, "/copper/B.Cu/type", "Power plane").click();
+    await setupButton(bob, "Add User-defined Layer").click();
+    await menuItem(bob, "User.1").click();
+    await field(bob, "/user/User.1/name").fill("Assembly Notes");
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const layers = (await boardPieces(alice))["board-layers"];
+    await alice.page.waitForFunction(() => document.querySelector("#layers")?.textContent.includes("Top Signal"), null, { timeout: 30000 });
+    const list = await layerList(alice);
+    const pcb = await downloadPcb();
+    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    await field(bob, "/copper/B.Cu/name").fill("Top Signal");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const refusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "B17 Board Editor Layers: Bob's names, type and user layer are one board group, in Alice's layer list and the downloaded board; a name in use is refused",
+      ...checked({
+        oneGroup,
+        noSchGroup: (await schServer()).seq === s0,
+        state: layers.copper["F.Cu"].name === "Top Signal" && layers.copper["B.Cu"].type === "power" && layers.user["User.1"]?.name === "Assembly Notes",
+        list: list.includes("Top Signal") && list.includes("Assembly Notes"),
+        download: /\(0 "F\.Cu" signal "Top Signal"\)/.test(pcb) && /"B\.Cu" power/.test(pcb) && /"User\.1" user "Assembly Notes"/.test(pcb),
+        refused: refusal === "Layer name 'Top Signal' already in use.",
+        nothingSent: (await boardSeq(alice)) === b0 + 1,
+      }),
+      refusal,
+    });
+  }
+
+  // B18 Physical Stackup: four copper layers
+  {
+    await openSetup(bob, "Physical Stackup");
+    const b0 = await boardSeq(bob);
+    await bob.page.locator('#board-setup button[aria-label^="Copper layers:"]').click();
+    await menuItem(bob, "4").click();
+    await bob.page.waitForFunction(() => window.kicadweb.collab.boardSetup.draft["board-stackup"].layers["In2.Cu"], null, { timeout: 30000 });
+    const preview = await ev(bob, () => Object.keys(window.kicadweb.collab.boardSetup.draft["board-stackup"].layers));
+    await field(bob, "/layers/F.Cu/thickness").fill("0.07");
+    await setupButton(bob, "dielectric 1 material list").click();
+    await menuItem(bob, "FR408-HR").click();
+    await bob.page.locator('#board-setup button[aria-label^="F.Mask color:"]').click();
+    await menuItem(bob, "Blue").click();
+    const total = await ev(bob, () => document.querySelector("#board-setup [data-thickness]")?.textContent ?? "");
+    await bob.page.screenshot({ path: join(out, "stackup.png"), fullPage: true });
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const stackup = (await boardPieces(alice))["board-stackup"];
+    await alice.page.waitForFunction(() => document.querySelector("#layers")?.textContent.includes("In2.Cu"), null, { timeout: 30000 });
+    await alice.page.waitForTimeout(500);
+    const route = await routeLayers(alice);
+    const pcb = await downloadPcb();
+    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    await ev(bob, () => window.kicadweb.collab.session.undo());
+    await settled([alice, bob]);
+    const undone = (await boardPieces(alice))["board-stackup"];
+    await ev(bob, () => window.kicadweb.collab.session.redo());
+    await settled([alice, bob]);
+    const redone = (await boardPieces(alice))["board-stackup"];
+    const d1 = stackup.layers["dielectric 1"]?.sublayers?.[0] ?? {};
+    step({
+      name: "B18 Physical Stackup: four copper layers with a thickness, a material and a colour reach Alice (layers, routing layers) and the downloaded board; undo and redo",
+      ...checked({
+        preview: ["In1.Cu", "In2.Cu", "dielectric 3"].every((k) => preview.includes(k)),
+        oneGroup,
+        state: stackup.copper_layers === 4 && stackup.has_stackup && stackup.layers["F.Cu"].thickness === 0.07 && d1.material === "FR408-HR" && d1.epsilon_r === 3.69 && stackup.layers["F.Mask"].color === "Blue",
+        thickness: total === `Board thickness from stackup: ${stackup.thickness} mm`,
+        route: route.length === 4,
+        download: /\(stackup/.test(pcb) && /"In2\.Cu"/.test(pcb) && /\(material "FR408-HR"\)/.test(pcb) && /\(color "Blue"\)/.test(pcb),
+        undone: undone.copper_layers === 2 && !undone.layers["In1.Cu"],
+        redone: redone.copper_layers === 4 && redone.layers["F.Cu"].thickness === 0.07,
+      }),
+      preview,
+      total,
+      route,
+    });
+  }
+
+  // B19 the rest of the board file's pages
+  {
+    const b0 = await boardSeq(bob);
+    await openSetup(bob, "Board Finish");
+    await bob.page.locator('#board-setup button[aria-label^="Copper finish:"]').click();
+    await menuItem(bob, "ENIG").click();
+    await radio(bob, "/edge_connector", "Yes, bevelled").click();
+    await at(bob, "/fill_vias").click();
+    await at(bob, "/cap_vias").click();
+    await applyAndWait(bob);
+    await openSetup(bob, "Solder Mask/Paste");
+    await field(bob, "/solder_mask_expansion").fill("0.06");
+    await field(bob, "/solder_paste_margin_ratio").fill("-4");
+    await applyAndWait(bob);
+    await openSetup(bob, "Drill Chart");
+    await radio(bob, "/mark_policy", "Letters").click();
+    await field(bob, "/symbol_size").fill("2.2");
+    await applyAndWait(bob);
+    await openSetup(bob, "Formatting");
+    await field(bob, "/plot/dashed_line_dash_ratio").fill("9.5");
+    await applyAndWait(bob);
+    await openSetup(bob, "Zones");
+    await entry(bob.page.locator("#board-setup"), "F.Cu offset X (mm)").fill("0.5");
+    await applyAndWait(bob);
+    await settled([alice, bob]);
+    const groups = (await boardSeq(alice)) - b0;
+    const pieces = await boardPieces(alice);
+    const pcb = await downloadPcb();
+    await openSetup(bob, "Solder Mask/Paste");
+    const r0 = await boardSeq(bob);
+    await field(bob, "/solder_paste_margin_ratio").fill("-200");
+    await apply(bob);
+    await bob.page.waitForTimeout(800);
+    const refusal = await statusOf(bob);
+    await bob.page.locator("#board-setup .dlg-actions button", { hasText: "Revert" }).click();
+    step({
+      name: "B19 Board Finish, Solder Mask/Paste, Drill Chart, dashed lines and hatch offsets reach Alice and the downloaded board; a paste ratio of -200 % is refused",
+      ...checked({
+        fiveGroups: groups === 5,
+        finish: pieces["board-finish"].finish_type === "ENIG" && pieces["board-finish"].cap_vias === true && pieces["board-finish"].edge_connector === "bevelled",
+        mask: pieces["board-mask-paste"].solder_mask_expansion === 0.06 && pieces["board-mask-paste"].solder_paste_margin_ratio === -0.04,
+        zones: pieces["board-zones"].zone_layer_offsets["F.Cu"]?.x === 0.5,
+        download:
+          /\(copper_finish "ENIG"\)/.test(pcb) && /\(edge_connector bevelled\)/.test(pcb) && /\(capping yes\)/.test(pcb) &&
+          /\(pad_to_mask_clearance 0\.06\)/.test(pcb) && /\(pad_to_paste_clearance_ratio -0\.04\)/.test(pcb) &&
+          /\(default_marks letters\)/.test(pcb) && /\(dashed_line_dash_ratio 9\.5/.test(pcb) && /\(hatch_position \(xy 0\.5 0\)\)/.test(pcb),
+        refused: refusal === "Solder paste relative clearance must be less than 100 %." || /between -100% and 100%|-100/.test(refusal),
+        nothingSent: (await boardSeq(alice)) === r0,
+      }),
+      refusal,
+    });
+  }
   await alice.ctx.close();
   await bob.ctx.close();
+
+  // B20 a board alone with inner layers: removing them asks, then deletes; undo
+  {
+    const f = new FormData();
+    f.append("pcb", new Blob([await readFile(join(demos, "video", "video.kicad_pcb"))]), "video.kicad_pcb");
+    f.append("pro", new Blob([await readFile(join(demos, "video", "video.kicad_pro"))]), "video.kicad_pro");
+    f.append("title", "Layers");
+    f.append("by", "Erin");
+    const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
+    const board = await r.json();
+    if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
+    const solo = await open("Erin", `/b/${board.id}`);
+    const inner = async () => {
+      const res = await fetch(`${base}/api/boards/${board.id}/download?format=native&force=1`);
+      const t = await res.text();
+      return (t.match(/\(layers? "In[12]\.Cu"/g) ?? []).length;
+    };
+    const before = await inner();
+    await openSetup(solo, "Physical Stackup");
+    const b0 = await boardSeq(solo);
+    await solo.page.locator('#board-setup button[aria-label^="Copper layers:"]').click();
+    await menuItem(solo, "2").click();
+    await solo.page.waitForFunction(() => !window.kicadweb.collab.boardSetup.draft["board-stackup"].layers["In1.Cu"], null, { timeout: 30000 });
+    await apply(solo);
+    const confirm = solo.page.locator("#board-setup .setup-confirm");
+    await confirm.waitFor({ state: "visible", timeout: 30000 });
+    const asked = await confirm.textContent();
+    await solo.page.screenshot({ path: join(out, "remove-layers.png") });
+    await confirm.locator("button", { hasText: "Cancel" }).click();
+    await solo.page.waitForTimeout(500);
+    const cancelled = (await boardSeq(solo)) === b0 && !(await confirm.isVisible());
+    await apply(solo);
+    await confirm.waitFor({ state: "visible", timeout: 30000 });
+    await confirm.locator("button", { hasText: "Delete Items and Apply" }).click();
+    await solo.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, b0, { timeout: 60000 });
+    await settled([solo]);
+    const removed = await inner();
+    const oneGroup = (await boardSeq(solo)) === b0 + 1;
+    const list = await layerList(solo);
+    await ev(solo, () => window.kicadweb.collab.session.undo());
+    await settled([solo]);
+    const undone = await inner();
+    step({
+      name: "B20 two copper layers instead of four: asked before deleting the inner layers' items; Cancel sends nothing; confirmed, one group; undo brings them back",
+      ...checked({
+        asked: /Items on removed layers \(.*In1.*In2.*\) will be deleted from the board\./.test(asked),
+        cancelled,
+        oneGroup,
+        removed: before > 0 && removed === 0,
+        list: !list.includes("In1.Cu"),
+        undone: undone === before,
+      }),
+      asked,
+      before,
+      removed,
+      undone,
+    });
+    await solo.ctx.close();
+  }
 
   // B7 a board alone: its own project file, no schematic
   {
@@ -711,7 +928,7 @@ try {
     const f2 = await fit(phone, "board-setup");
     const pageNow = await ev(phone, () => window.kicadweb.collab.boardSetup.page);
     const long = {};
-    for (const label of ["Defaults", "Pre-defined Sizes", "Zones", "Teardrops", "Violation Severity"]) {
+    for (const label of ["Board Editor Layers", "Physical Stackup", "Board Finish", "Defaults", "Pre-defined Sizes", "Zones", "Teardrops", "Violation Severity"]) {
       await openSetup(phone, label, true);
       long[label] = fits(await fit(phone, "board-setup"));
     }

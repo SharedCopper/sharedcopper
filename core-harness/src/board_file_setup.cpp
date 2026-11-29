@@ -443,7 +443,7 @@ void setEnabled( BOARD& aBoard, const LSET& aEnabled )
 {
     LSET before = aBoard.GetEnabledLayers();
 
-    for( PCB_LAYER_ID layer : ( before & ~aEnabled ).Seq() )
+    for( PCB_LAYER_ID layer : LSET( before & ~aEnabled ).Seq() )
     {
         aBoard.SetLayerName( layer, wxEmptyString );
         aBoard.SetLayerType( layer, IsCopperLayer( layer ) ? LT_SIGNAL : LT_UNDEFINED );
@@ -529,7 +529,7 @@ json layersJson( BOARD& aBoard )
                                                         : BOARD::GetStandardLayerName( layer ) ) } };
     }
 
-    for( PCB_LAYER_ID layer : ( enabled & LSET::UserDefinedLayersMask() ).Seq() )
+    for( PCB_LAYER_ID layer : LSET( enabled & LSET::UserDefinedLayersMask() ).Seq() )
     {
         user[layerName( layer )] = { { "name", utf8( aBoard.GetLayerName( layer ) ) },
                                      { "type", userLayerType( aBoard.GetLayerType( layer ) ) } };
@@ -670,12 +670,15 @@ json finishJson( BOARD& aBoard )
 void setFinish( BOARD& aBoard, const json& aState )
 {
     BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
-    json                   now = finishJson( aBoard );
-    std::string            finish = textOr( aState, "finish_type", now["finish_type"] );
-    std::string            edge = textOr( aState, "edge_connector", now["edge_connector"] );
-    bool                   plating = boolOr( aState, "edge_plating", now["edge_plating"] );
+    const json             now = finishJson( aBoard );
+    const std::string      finishNow = now["finish_type"];
+    const std::string      edgeNow = now["edge_connector"];
+    const bool             platingNow = now["edge_plating"];
+    const std::string      finish = textOr( aState, "finish_type", finishNow );
+    const std::string      edge = textOr( aState, "edge_connector", edgeNow );
+    const bool             plating = boolOr( aState, "edge_plating", platingNow );
 
-    if( finish != now["finish_type"] || edge != now["edge_connector"] || plating != now["edge_plating"] )
+    if( finish != finishNow || edge != edgeNow || plating != platingNow )
     {
         keepStackup( aBoard );
         BOARD_STACKUP& stackup = bds.GetStackupDescriptor();
