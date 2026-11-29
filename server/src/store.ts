@@ -34,6 +34,7 @@ import type { MetaDb } from "./db.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalLast, writeFileDocBase } from "./journal.ts";
+import { splitRules, withRules } from "./rules.ts";
 import { DocSession } from "./session.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
@@ -85,6 +86,8 @@ export function fileVersionOf(pcb: Uint8Array) {
 }
 
 export class BoardStore {
+  /** The project's .kicad_dru (projects.ts), for a project board made before boards held their rules. */
+  projectRules?: (project: string) => Promise<string | null>;
   /** The current seq of another document (a project's schematic), for op groups computed from it
    *  (Update PCB from Schematic); set by main.ts once the project store exists. */
   seqOf: (doc: string) => number | undefined = () => undefined;
@@ -175,8 +178,13 @@ export class BoardStore {
     if (!this.has(id)) return null;
     const d = this.boardDir(id);
     const meta = this.meta(id);
-    const pro = meta.hasPro ? await this.opts.blobs.get(`boards/${id}/upload.kicad_pro`) : null;
+    let pro = meta.hasPro ? await this.opts.blobs.get(`boards/${id}/upload.kicad_pro`) : null;
     if (meta.hasPro && !pro) throw new Error(`board ${id}: its upload.kicad_pro is missing`);
+    // A project made before boards held their custom rules: its .kicad_dru is the board's
+    if (pro && meta.project && this.projectRules) {
+      const rules = await this.projectRules(meta.project);
+      if (rules !== null && splitRules(this.opts.core, pro).rules === null) pro = withRules(this.opts.core, pro, rules);
+    }
     const t0 = performance.now();
     const log = (msg: string) => this.log(`board ${id}: ${msg}`);
     const session = new DocSession({

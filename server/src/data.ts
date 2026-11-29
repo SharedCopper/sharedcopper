@@ -63,6 +63,7 @@ export async function openData(opts: DataOptions) {
   const p = new ProjectStore({ ...common, boards: b });
   // Update PCB from Schematic's group on a board names the schematic's seq it was computed from
   b.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? p.schLastSeq(doc.slice(SCH_DOC_PREFIX.length)) : undefined);
+  b.projectRules = (id) => p.rules(id);
   boards = b;
   projects = p;
   return { host, db, blobs, trash, boards: b, projects: p };

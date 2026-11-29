@@ -94,6 +94,8 @@
     { "by": "a", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/min_track_width": 0.25, "/rules/min_through_hole_diameter": 0.5, "/rules/min_resolved_spokes": 1, "/rules/use_height_for_length_calcs": false } },
     { "by": "b", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/min_clearance": 30 }, "expectFail": true },
     { "by": "b", "do": "boardOnly", "kiid": "board-constraints", "changes": { "/rules/max_error": 0.00001 }, "expectFail": true },
+    { "by": "a", "do": "boardOnly", "kiid": "design-rules", "changes": { "/sharedcopper/design_rules": "(version 1)\n(rule big_via_hole\n  (constraint hole_size (min 2mm))\n  (condition \"A.Type == 'Via'\"))\n" } },
+    { "by": "b", "do": "boardOnly", "kiid": "design-rules", "changes": { "/sharedcopper/design_rules": 7 }, "expectFail": true },
     { "by": "a", "do": "piecesState" },
     { "by": "a", "do": "drc" }
   ]

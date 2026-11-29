@@ -119,7 +119,7 @@ export const PROJECT_FILE_KIID = "project-file";
  *  (core-harness/src/board_setup.h: "board-...", and the net classes and text variables it shares with
  *  Schematic Setup). */
 const touchesProject = (ops: { kiid: string }[]) =>
-  ops.some((o) => o.kiid === PROJECT_FILE_KIID || o.kiid === "net-settings" || o.kiid === "text-variables" || o.kiid.startsWith("board-"));
+  ops.some((o) => o.kiid === PROJECT_FILE_KIID || o.kiid === "net-settings" || o.kiid === "text-variables" || o.kiid === "design-rules" || o.kiid.startsWith("board-"));
 
 /** The core requests of a document kind. */
 const API = {

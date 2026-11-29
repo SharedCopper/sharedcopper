@@ -304,6 +304,40 @@ button:disabled {
   color: var(--warn);
 }
 
+/* Board Setup's Custom Rules */
+.rules-editor {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  font: 11.5px/1.45 ui-monospace, "Cascadia Mono", Menlo, monospace;
+  background: var(--panel-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.rules-messages {
+  margin: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+.rules-messages li.error {
+  color: var(--danger);
+}
+
+.rules-messages .link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* What a download for an older KiCad would change (export-report.ts) */
 .export-report {
   position: fixed;

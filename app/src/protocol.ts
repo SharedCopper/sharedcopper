@@ -1161,7 +1161,8 @@ export type BoardSetupPage =
   | "board-zones"
   | "board-teardrops"
   | "board-tuning"
-  | "board-severities";
+  | "board-severities"
+  | "design-rules";
 /** A row of a Violation Severity page: a heading, or a check's settings key and title. */
 export interface SeverityRow {
   key: string;
@@ -1169,6 +1170,11 @@ export interface SeverityRow {
   heading?: boolean;
   /** ERC's pin conflicts check ("From Pin Conflicts Map" or "Ignore"). */
   pinMap?: boolean;
+}
+export interface RuleCheck {
+  /** No error (warnings and notes allowed). */
+  ok: boolean;
+  messages: { severity: "error" | "warning" | "info"; text: string; line?: number; column?: number }[];
 }
 export interface BoardSetup {
   ok: boolean;
@@ -1555,6 +1561,8 @@ export interface Requests {
   /** Board Setup: every page of the board's (the pieces it shares with the schematic, KiCad's defaults), and a
    *  page's changes (one op group on the board; `invalid`: the pointer refused). */
   "kicadweb.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
+  /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
+  "kicadweb.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
   "kicadweb.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];

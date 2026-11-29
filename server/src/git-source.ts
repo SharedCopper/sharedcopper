@@ -7,12 +7,14 @@
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
 import { isLeftover, kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
+import { splitRules } from "./rules.ts";
 import type { DocSession } from "./session.ts";
 
 /** The KiCad version a clone's files are saved for (the project download's default). */
@@ -43,11 +45,13 @@ export class ProjectGitSource implements GitProjectSource {
   private readonly projects: ProjectStore;
   private readonly host: DocHost;
   private readonly jobs: JobRunner;
+  private readonly core: KiCadCore;
   /** The last export of each document (by its id), for consecutive commits of the same seq; dropped
    *  when the document closes. */
   private readonly exported = new Map<string, { seq: number; proKey: string; files: Map<string, Uint8Array> }>();
 
-  constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner }) {
+  constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner; core: KiCadCore }) {
+    this.core = opts.core;
     this.projects = opts.projects;
     this.host = opts.host;
     this.jobs = opts.jobs;
@@ -151,6 +155,11 @@ export class ProjectGitSource implements GitProjectSource {
       const boardPro = board && state.board !== null ? board.projectFileAt(state.board) : null;
       for (const [p, d] of await this.exportDoc(meta, "schematic", sch, state.schematic, boardPro)) tree.set(p, d);
       if (board && state.board !== null) for (const [p, d] of await this.exportDoc(meta, "board", board, state.board)) tree.set(p, d);
+      // The custom rules the board holds (rules.ts) as <name>.kicad_dru
+      const rules = boardPro ? splitRules(this.core, boardPro).rules : null;
+      const dru = `${meta.name}.kicad_dru`;
+      if (rules) tree.set(dru, utf8.encode(rules));
+      else if (rules === "") tree.delete(dru);
       return tree;
     });
   }

@@ -91,6 +91,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-teardrops",
   "board-tuning",
   "board-severities",
+  "design-rules",
 ]);
 
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */

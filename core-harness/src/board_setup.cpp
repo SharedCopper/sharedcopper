@@ -10,6 +10,7 @@
  */
 
 #include "board_setup.h"
+#include "design_rules.h"
 #include "project_pieces.h"
 
 #include <board.h>
@@ -35,6 +36,17 @@ using json = nlohmann::json;
 
 namespace
 {
+
+/// Custom Rules: the text, not one of BOARD_DESIGN_SETTINGS' parameters (design_rules.h)
+const char* const RULES_KIID = "design-rules";
+const char* const RULES_POINTER = "/sharedcopper/design_rules";
+
+
+json rulesState( const std::string& aRules )
+{
+    return json{ { "sharedcopper", { { "design_rules", aRules } } } };
+}
+
 
 struct PIECE
 {
@@ -539,6 +551,7 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
         for( const PIECE& p : pieces() )
             out.push_back( p.kiid );
 
+        out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
         return out;
@@ -549,12 +562,15 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
 
 bool KICADWEB::BoardPieceIs( const std::string& aKiid )
 {
-    return pieceOf( aKiid ) || ProjectPieceIs( aKiid );
+    return pieceOf( aKiid ) || aKiid == RULES_KIID || ProjectPieceIs( aKiid );
 }
 
 
 const char* KICADWEB::BoardPieceType( const std::string& aKiid )
 {
+    if( aKiid == RULES_KIID )
+        return "DESIGN_RULES";
+
     const PIECE* piece = pieceOf( aKiid );
     return piece ? piece->type : ProjectPieceType( aKiid );
 }
@@ -565,6 +581,9 @@ json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( const PIECE* piece = pieceOf( aKiid ) )
         return settingsJson( aBoard.GetDesignSettings(), *piece );
 
+    if( aKiid == RULES_KIID )
+        return rulesState( BoardRules( aBoard ) );
+
     return ProjectPieceJson( *aBoard.GetProject(), aKiid );
 }
 
@@ -572,6 +591,9 @@ json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
 json KICADWEB::BoardPieceDefault( const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
+
+    if( aKiid == RULES_KIID )
+        return rulesState( "" );
 
     if( !piece )
         return ProjectPieceDefault( aKiid );
@@ -587,6 +609,17 @@ json KICADWEB::BoardPieceDefault( const std::string& aKiid )
 std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
 {
     const PIECE* piece = pieceOf( aKiid );
+
+    if( aKiid == RULES_KIID )
+    {
+        json::json_pointer ptr( RULES_POINTER );
+
+        if( !aState.contains( ptr ) || !aState[ptr].is_string() || aState[ptr] == BoardRules( aBoard ) )
+            return {};
+
+        SetBoardRules( aBoard, aState[ptr].get<std::string>() );
+        return { "sharedcopper.design_rules" };
+    }
 
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
@@ -620,6 +653,9 @@ std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid 
 {
     const PIECE*             piece = pieceOf( aKiid );
     std::vector<std::string> out;
+
+    if( aKiid == RULES_KIID )
+        return { RULES_POINTER };
 
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
@@ -714,6 +750,26 @@ void KICADWEB::BoardPieceNormalize( const std::string& aKiid, json& aState )
 
 std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
 {
+    if( aKiid == RULES_KIID )
+    {
+        json::json_pointer ptr( RULES_POINTER );
+
+        // (KiCad saves rules with syntax errors: its "Check rule syntax" reports them, CheckDesignRules())
+        if( !aState.contains( ptr ) || !aState[ptr].is_string() )
+        {
+            *aInvalid = ptr.to_string();
+            return "Custom rules are text.";
+        }
+
+        if( aState[ptr].get<std::string>().size() > 1000000 )
+        {
+            *aInvalid = ptr.to_string();
+            return "Custom rules exceed the 1 MB limit.";
+        }
+
+        return "";
+    }
+
     if( !pieceOf( aKiid ) )
         return ProjectPieceCheck( aKiid, aState, aInvalid );
 

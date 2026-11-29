@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "design_rules.h"
 #include "project_file.h"
 #include "router.h"
 #include "schematic.h"
@@ -175,6 +176,10 @@ int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
 {
     auto              start = CLOCK::now();
     SETTINGS_MANAGER& settingsManager = Pgm().GetSettingsManager();
+
+    // The custom rules the project file holds into <board>.kicad_dru, which KiCad's loader reads
+    // (design_rules.h)
+    WriteRulesForBoard( std::string( aPath.utf8_str() ) );
 
     // getBoard(): the project next to the board, loaded and made active.
     wxFileName pro = aPath;

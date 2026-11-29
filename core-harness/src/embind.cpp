@@ -69,6 +69,9 @@
  *       KiCad; boardProject, the board's .kicad_pro or "", gives the board's sections)
  *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
  *   projectFileDowngrade(projectFile, target) -> JSON (report + the .kicad_pro for that KiCad)
+ *   projectFileSplitRules(projectFile) -> JSON {"text" (without SharedCopper's key), "rules" | null}
+ *   projectFileWithRules(projectFile, rules) -> the project file holding them (design_rules.h)
+ *   checkDesignRules(h, rules) -> JSON {"ok", "messages"}: KiCad's "Check rule syntax"
  *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
  *   schEditSetProps(sch, kiid, json) -> ops
  *
@@ -183,6 +186,7 @@
 #include "decoupling.h"
 #include "footprints.h"
 #include "project_sync.h"
+#include "design_rules.h"
 #include "project_file.h"
 #include "harness.h"
 #include "headless_app.h"
@@ -713,6 +717,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
     emscripten::function( "projectFileWithBoard", &KICADWEB::ProjectFileWithBoard );
     emscripten::function( "projectFileDowngrade", &KICADWEB::ProjectFileDowngrade );
+    emscripten::function( "projectFileSplitRules", &KICADWEB::ProjectFileSplitRules );
+    emscripten::function( "projectFileWithRules", &KICADWEB::ProjectFileWithRules );
+    emscripten::function( "checkDesignRules", &KICADWEB::CheckDesignRules );
     emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
     emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
 
