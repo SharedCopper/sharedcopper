@@ -59,10 +59,10 @@ const MANDATORY = ["F.CrtYd", "B.CrtYd", "Edge.Cuts", "Margin"];
 
 /** PANEL_SETUP_DRILL_CHART's grouping keys (DrillGroupKeyToken()) and mark styles. */
 const DRILL_KEYS: [string, string][] = [
-  ["size", "Size"], ["slot", "Slot"], ["plating", "Plating"], ["span", "Layer span"], ["operation", "Operation"],
-  ["hole_function", "Hole function"], ["protection", "Via protection"], ["post_machining", "Post-machining"],
+  ["size", "Hole size"], ["slot", "Slot shape"], ["plating", "Plating"], ["span", "Layer span"], ["operation", "Drill operation"],
+  ["hole_function", "Hole function"], ["protection", "IPC-4761 protection"], ["post_machining", "Post-machining"],
 ];
-const DRILL_MARKS: [string, string][] = [["shapes", "Shapes"], ["letters", "Letters"], ["shapes_then_letters", "Shapes, then letters"], ["size_text", "Size text"]];
+const DRILL_MARKS: [string, string][] = [["shapes", "Curated shapes"], ["letters", "Letters"], ["shapes_then_letters", "Curated shapes, then letters"], ["size_text", "Hole size text"]];
 
 /** PANEL_SETUP_BOARD_FINISH's via protection, in its order. */
 const VIA_PROTECTION: [string, string][] = [
@@ -139,6 +139,9 @@ const TUNING_KINDS = [
   { key: "diff_pair_skew_defaults", title: "Default Properties for Differential Pair Skews", name: "Differential pair skew" },
 ];
 
+/** "A", "A and B", "A, B, and C". */
+const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+
 export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   /** The project's schematic session, once the project page has opened it (null: a board alone). */
   private schematic: CollabSession | null = null;
@@ -206,8 +209,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const r = await this.deps.core.request("kicadweb.boardsetup.v1.Removals", { kiid: page, changes });
     if (!r.ok || (!r.items && !r.footprintLayers.length)) return null;
     const parts = [
-      r.items ? `Items on removed layers (${r.layers.map((l) => `${l.layer}: ${l.items}`).join(", ")}) will be deleted from the board.` : "",
-      r.footprintLayers.length ? `Footprints keep their items on ${r.footprintLayers.join(", ")}, which will no longer be shown.` : "",
+      r.items ? `Board items will be deleted: ${r.layers.map((l) => `${l.layer} (${l.items})`).join(", ")}.` : "",
+      r.footprintLayers.length ? `Footprints keep their items on ${listed(r.footprintLayers)}, but those items will be hidden.` : "",
     ].filter(Boolean);
     const cancel = () => {
       this.confirm.hidden = true;
@@ -436,10 +439,10 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const total = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `Board thickness from stackup: ${boardThickness(layers)} mm` });
     total.dataset.thickness = "";
     let target = String(boardThickness(layers));
-    const wanted = this.parsed("Target thickness (mm)", target, "stackup-target", (text) => ({ value: text }), (v) => (target = String(v)));
+    const wanted = this.parsed("Target board thickness (mm)", target, "stackup-target", (text) => ({ value: text }), (v) => (target = String(v)));
     const adjust = button("Adjust Unlocked Dielectric Layers", () => {
       const mm = Number(target.trim().replace(",", "."));
-      const r = Number.isFinite(mm) && mm >= 0 ? adjustDielectrics(this.stackupLayers(), mm) : { problem: "Target thickness must be a number." };
+      const r = Number.isFinite(mm) && mm >= 0 ? adjustDielectrics(this.stackupLayers(), mm) : { problem: "Target board thickness must be a number." };
       if (r.problem) this.status.textContent = r.problem;
       else {
         this.set("/layers", r.layers as Json);
@@ -493,13 +496,13 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
           ...this.materialRows(sub, name, "dielectric"),
           ...this.lossRows(sub, name),
           this.number({ ptr: `${sub}/spec_frequency`, label: `${name} specified frequency`, unit: "GHz", scale: 1e-9, min: 0 }),
-          this.strings(`${sub}/model`, `${name} dielectric model`, [["constant", "Constant"], ["djordjevic_sarkar", "Djordjevic-Sarkar"]]),
+          this.strings(`${sub}/model`, `${name} model`, [["constant", "Constant"], ["djordjevic_sarkar", "Djordjevic-Sarkar"]]),
         ];
         rows.push(...parts);
         if (sublayers.length > 1)
-          rows.push(this.actions(button(`Remove Sublayer ${i + 1} of ${key}`, () => this.setSublayers(at, sublayers.filter((_, j) => j !== i)))));
+          rows.push(this.actions(button(`Remove Sublayer ${i + 1} from ${key}`, () => this.setSublayers(at, sublayers.filter((_, j) => j !== i)))));
       });
-      rows.push(this.actions(button(`Add Dielectric Sublayer to ${key}`, () => {
+      rows.push(this.actions(button(`Add Sublayer to ${key}`, () => {
         const last = sublayers[sublayers.length - 1];
         this.setSublayers(at, [...sublayers, { ...last, locked: false }]);
       })));
@@ -517,7 +520,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   private materialRows(at: string, name: string, type: "silkscreen" | "soldermask" | "dielectric") {
     const materials = this.choices?.materials[type] ?? [];
     const colors = this.choices?.colors[type] ?? [];
-    const pick = this.addButton(`${name} material list`, materials.map((m) => [m.name, m.name] as [string, string]), (chosen) => {
+    const pick = this.addButton(`${name} material presets`, materials.map((m) => [m.name, m.name] as [string, string]), (chosen) => {
       const m = materials.find((x) => x.name === chosen)!;
       this.set(`${at}/material`, m.name);
       if (type !== "silkscreen") {
@@ -538,9 +541,9 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       }),
     ];
     if (custom) {
-      const t = this.parsed(`${name} color (#rrggbbaa)`, now, `${at}-color`, (text) => {
+      const t = this.parsed(`${name} color hex (#rrggbb or #rrggbbaa)`, now, `${at}-color`, (text) => {
         const s = text.trim();
-        return /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? { value: s.toUpperCase() } : { problem: `${name}: color is #rrggbb or #rrggbbaa.` };
+        return /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? { value: s.toUpperCase() } : { problem: `${name}: color must be #rrggbb or #rrggbbaa.` };
       }, (v) => this.set(`${at}/color`, v as string));
       out.push(t.row);
     }
@@ -588,7 +591,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         this.strings("/edge_connector", "Edge card connectors", [["none", "None"], ["yes", "Yes"], ["bevelled", "Yes, bevelled"]]),
         this.onOff("/edge_plating", "Plated board edge"),
       ),
-      group("Via Protection", ...vias),
+      group("Via Protection", note('Applies to vias with protection set to "From rules".'), ...vias),
     ];
   }
 
@@ -626,10 +629,10 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       box,
       group(
         "Symbols",
-        this.strings("/mark_policy", "Marks", DRILL_MARKS),
+        this.strings("/mark_policy", "Default marks", DRILL_MARKS),
         this.mm("/symbol_size", "Symbol size", 0),
         this.mm("/symbol_width", "Symbol line width", 0),
-        this.onOff("/freeze_assignments", "Keep symbol assignments"),
+        this.onOff("/freeze_assignments", "Keep existing symbol assignments when holes change"),
       ),
       note("Drill charts and maps on the board use these settings."),
     ];
@@ -643,14 +646,14 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         this.mm("/solder_mask_expansion", "Solder mask expansion"),
         this.mm("/solder_mask_min_width", "Solder mask minimum web width", 0),
         this.mm("/solder_mask_to_copper_clearance", "Solder mask to copper clearance", 0),
-        this.onOff("/allow_soldermask_bridges_in_footprints", "Allow bridged solder mask apertures within footprints"),
+        this.onOff("/allow_soldermask_bridges_in_footprints", "Allow bridged solder mask apertures between pads within footprints"),
       ),
       group(
         "Solder Paste",
         this.mm("/solder_paste_margin", "Solder paste clearance"),
         this.number({ ptr: "/solder_paste_margin_ratio", label: "Solder paste relative clearance", unit: "%", scale: 100, min: -100, max: 100 }),
       ),
-      note("Footprints and pads with their own values override these."),
+      note("Footprint and pad overrides take precedence for mask expansion and paste clearances."),
     ];
   }
 
@@ -848,7 +851,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const rows = copper.flatMap((layer) =>
       (["x", "y"] as const).map((axis) => {
         const value = offsets()[layer]?.[axis];
-        const label = `${layer} offset ${axis.toUpperCase()}`;
+        const label = `${layer} ${axis.toUpperCase()} offset`;
         const t = this.parsed(`${label} (mm)`, value === undefined ? "" : String(value), `hatch-${layer}-${axis}`, (text) => {
           const s = text.trim().replace(",", ".");
           if (s === "") return { value: undefined };
@@ -866,7 +869,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         return t.row;
       }),
     );
-    const box = group("Hatched Fill Offsets", ...rows);
+    const box = group("Hatched Fill Offsets", note("Leave blank for no offset."), ...rows);
     box.dataset.ptr = "/zone_layer_offsets";
     return box;
   }

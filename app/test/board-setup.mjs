@@ -670,7 +670,7 @@ try {
     await bob.page.waitForFunction(() => window.kicadweb.collab.boardSetup.draft["board-stackup"].layers["In2.Cu"], null, { timeout: 30000 });
     const preview = await ev(bob, () => Object.keys(window.kicadweb.collab.boardSetup.draft["board-stackup"].layers));
     await field(bob, "/layers/F.Cu/thickness").fill("0.07");
-    await setupButton(bob, "dielectric 1 material list").click();
+    await setupButton(bob, "dielectric 1 material presets").click();
     await menuItem(bob, "FR408-HR").click();
     await bob.page.locator('#board-setup button[aria-label^="F.Mask color:"]').click();
     await menuItem(bob, "Blue").click();
@@ -731,7 +731,7 @@ try {
     await field(bob, "/plot/dashed_line_dash_ratio").fill("9.5");
     await applyAndWait(bob);
     await openSetup(bob, "Zones");
-    await entry(bob.page.locator("#board-setup"), "F.Cu offset X (mm)").fill("0.5");
+    await entry(bob.page.locator("#board-setup"), "F.Cu X offset (mm)").fill("0.5");
     await applyAndWait(bob);
     await settled([alice, bob]);
     const groups = (await boardSeq(alice)) - b0;
@@ -808,7 +808,7 @@ try {
     step({
       name: "B20 two copper layers instead of four: asked before deleting the inner layers' items; Cancel sends nothing; confirmed, one group; undo brings them back",
       ...checked({
-        asked: /Items on removed layers \(.*In1.*In2.*\) will be deleted from the board\./.test(asked),
+        asked: /Board items will be deleted: In1.*\(\d+\), In2.*\(\d+\)\./.test(asked),
         cancelled,
         oneGroup,
         removed: before > 0 && removed === 0,

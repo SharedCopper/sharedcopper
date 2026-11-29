@@ -55,8 +55,8 @@ export function boardThickness(layers: StackupLayers) {
 /**
  * PANEL_SETUP_BOARD_STACKUP::setDefaultLayerWidths(): the unlocked dielectrics share what the copper, masks,
  * extra sublayers and locked dielectrics leave of @a target: prepregs 0.1 mm, cores the rest (both less when
- * there is no room), alternating from the top (core only for two layers). KiCad's message when the target is
- * under what is fixed, or when every dielectric is locked.
+ * there is no room), alternating from the top (core only for two layers). A message when the target is under
+ * what is fixed, or when every dielectric is locked.
  */
 export function adjustDielectrics(layers: StackupLayers, target: number): { layers?: StackupLayers; problem?: string } {
   const next = JSON.parse(JSON.stringify(layers)) as StackupLayers;
@@ -73,8 +73,8 @@ export function adjustDielectrics(layers: StackupLayers, target: number): { laye
       });
     } else fixed += item.thickness ?? 0;
   }
-  if (!unlocked) return { problem: "All dielectric thickness layers are locked." };
-  if (target < fixed) return { problem: `Value too small (min value ${+fixed.toFixed(6)} mm).` };
+  if (!unlocked) return { problem: "All dielectric layers are locked." };
+  if (target < fixed) return { problem: `Target board thickness is too small (minimum ${+fixed.toFixed(6)} mm).` };
   const copper = order.filter((k) => next[k].type === "copper").length;
   const cores = copper === 2 ? 1 : copper / 2 - 1;
   const prepregs = copper - 1 - cores;

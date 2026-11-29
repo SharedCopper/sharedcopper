@@ -955,7 +955,7 @@ std::string checkFinish( const json& aState, std::string* aInvalid )
     std::string finish = textOr( aState, "finish_type", "" );
 
     if( finish.empty() || finish.size() > 100 )
-        return refuse( aInvalid, "/finish_type", "Copper finish is 1 to 100 characters." );
+        return refuse( aInvalid, "/finish_type", "Copper finish must be 1 to 100 characters." );
 
     std::string edge = textOr( aState, "edge_connector", "" );
 
@@ -1363,12 +1363,17 @@ std::string KICADWEB::BoardFileExtraCheck( const std::string& aKiid, const json&
             {
                 PCB_LAYER_ID layer = layerByName( key );
 
-                if( layer == UNDEFINED_LAYER || !IsCopperLayer( layer )
-                    || !( std::fabs( numberOr( offset, "x", 1e9 ) ) <= 1000 )
+                if( layer == UNDEFINED_LAYER || !IsCopperLayer( layer ) )
+                {
+                    return refuse( aInvalid, "/zone_layer_offsets/" + key,
+                                   key + ": hatch offsets apply only to copper layers." );
+                }
+
+                if( !( std::fabs( numberOr( offset, "x", 1e9 ) ) <= 1000 )
                     || !( std::fabs( numberOr( offset, "y", 1e9 ) ) <= 1000 ) )
                 {
                     return refuse( aInvalid, "/zone_layer_offsets/" + key,
-                                   key + ": hatch offsets are from -1000 mm to 1000 mm on a copper layer." );
+                                   key + ": hatch offset must be from -1000 mm to 1000 mm." );
                 }
             }
         }
