@@ -687,6 +687,13 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return copperOrder(Object.keys(copper)).map((k) => [k, copper[k].name]);
   }
 
+  /** "<base> 1", "<base> 2", ...: the first not taken. */
+  private static numbered(base: string, taken: (name: string) => boolean) {
+    let n = 1;
+    while (taken(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+
   /** A layer choice at @a ptr; @a none names "no layer" (any value that is not one of the board's). */
   private layerChoice(ptr: string, label: string, none?: string) {
     const options = this.copperOptions();
@@ -733,7 +740,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       const taken = (n: string) => presets().some((p) => p.name.toLowerCase() === n.toLowerCase());
       write([
         ...presets(),
-        { name: BoardSetupPanel.freshName("Preset", taken), start_layer: copper[0], end_layer: copper[1], staggered: false, via_size: 0, via_drill: 0, use_netclass: true, filled: true, capped: false, pitch: 0 },
+        { name: BoardSetupPanel.numbered("Preset", taken), start_layer: copper[0], end_layer: copper[1], staggered: false, via_size: 0, via_drill: 0, use_netclass: true, filled: true, capped: false, pitch: 0 },
       ]);
     });
     const empty = rows.length ? [] : [note("No microvia stack presets.")];
@@ -762,7 +769,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const rows = names.map((name, i) => this.profile(name, i, profiles, write));
     const add = button("Add Profile", () => {
       const order = Math.max(-1, ...Object.values(profiles()).map((p) => p.order)) + 1;
-      const fresh = BoardSetupPanel.freshName("Profile", (n) => n in profiles());
+      const fresh = BoardSetupPanel.numbered("Profile", (n) => n in profiles());
       write({ ...profiles(), [fresh]: newProfile(order) });
     });
     const empty = rows.length ? [] : [note("No tuning profiles.")];
@@ -772,7 +779,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   private profile(name: string, index: number, profiles: () => Record<string, TuningProfile>, write: (next: Record<string, TuningProfile>) => void) {
     const at = `/profiles/${escape(name)}`;
     const p = profiles()[name];
-    const rename = this.parsed("Name", name, `profile-${index}-name`, (text) => {
+    const rename = this.parsed(`${name} name`, name, `profile-${index}-name`, (text) => {
       const t = text.trim();
       if (!t) return { problem: "Tuning profile must have a name" };
       if (t !== name && t in profiles()) return { problem: "Tuning profile name already in use" };
@@ -791,7 +798,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       const rows = (this.get(`${at}/${key}`) ?? []) as T[];
       const parts = rows.map((_, j) => {
         const label = `${name} ${title.toLowerCase()} ${j + 1}`;
-        return this.group_(label, ...fields(`${at}/${key}/${j}`, label), this.actions(button(`Delete ${title} ${j + 1} of ${name}`, () => {
+        return this.group_(label, ...fields(`${at}/${key}/${j}`, label), this.actions(button(`Delete ${label}`, () => {
           this.set(`${at}/${key}`, rows.filter((_, k) => k !== j) as unknown as Json);
           this.render();
         })));
@@ -811,8 +818,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       this.named(`${at}/frequency`, `${name} frequency`, 1e-9, "GHz", { min: 0 }),
       this.onOff(`${at}/model_solder_mask`, `${name}: model solder mask`),
       this.onOff(`${at}/enable_time_domain_tuning`, `${name}: enable time domain tuning`),
-      this.named(`${at}/via_prop_delay`, `${name} via propagation delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
-      this.named(`${at}/net_chain_bridge_prop_delay`, `${name} net chain bridge propagation delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
+      this.named(`${at}/via_prop_delay`, `${name} via global unit delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
+      this.named(`${at}/net_chain_bridge_prop_delay`, `${name} net chain bridge global unit delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
       ...list(
         "layer_entries",
         "Track Propagation",
@@ -820,8 +827,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         () => ({ signal_layer: copper.find((l) => !p.layer_entries.some((e) => e.signal_layer === l)) ?? copper[0], top_reference_layer: "", bottom_reference_layer: "", width: 0, diff_pair_gap: 0, delay: 0 }),
         (row, label) => [
           this.layerChoice(`${row}/signal_layer`, `${label} signal layer`),
-          this.layerChoice(`${row}/top_reference_layer`, `${label} top reference`, "None"),
-          this.layerChoice(`${row}/bottom_reference_layer`, `${label} bottom reference`, "None"),
+          this.layerChoice(`${row}/top_reference_layer`, `${label} top reference`, "<None>"),
+          this.layerChoice(`${row}/bottom_reference_layer`, `${label} bottom reference`, "<None>"),
           nm(`${row}/width`, `${label} track width`),
           ...(p.type === 1 ? [nm(`${row}/diff_pair_gap`, `${label} diff pair gap`)] : []),
           this.named(`${row}/delay`, `${label} unit delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
@@ -863,7 +870,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         const type = key.split("-")[0];
         const label = `${title} ${CONDITION_TYPES.find(([t]) => t === type)?.[1].toLowerCase() ?? type}`;
         const ptr = `${at}/conditions/${key}`;
-        const remove = button(`Delete ${label}${key.includes("-") ? ` ${key.split("-")[1]}` : ""}`, () => {
+        const remove = button(`Delete ${label} condition${key.includes("-") ? ` ${Number(key.split("-")[1]) + 1}` : ""}`, () => {
           const next = { ...((this.get(`${at}/conditions`) ?? {}) as Record<string, Json>) };
           delete next[key];
           this.set(`${at}/conditions`, next);
@@ -873,13 +880,13 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
           type === "SIDE"
             ? [this.choiceMenu(`${ptr}/primary`, label, ["Any", "Front", "Back"])]
             : type === "ROTATION"
-              ? [this.choiceMenu(`${ptr}/primary`, label, ["Any", "0", "90", "180", "-90"])]
+              ? [this.choiceMenu(`${ptr}/primary`, label, ["Any", "0", "90", "180", "-90"], (v) => (v === "Any" ? v : `${v}°`))]
               : type === "FOOTPRINT_FIELD"
-                ? [this.text(`${ptr}/primary`, `${title} field name`), this.text(`${ptr}/secondary`, `${title} field value`)]
-                : [this.text(`${ptr}/primary`, type === "REFERENCE" ? `${label}s (comma separated)` : label)];
+                ? [this.text(`${ptr}/primary`, `${title} footprint field`), this.text(`${ptr}/secondary`, `${title} field value`)]
+                : [this.text(`${ptr}/primary`, type === "REFERENCE" ? `${label} (comma-separated)` : label)];
         return [...fields, this.actions(remove)];
       });
-      const add = this.addButton(`Add condition to ${title.toLowerCase()}`, CONDITION_TYPES.map(([t, , label]) => [t, label] as [string, string]), (type) => {
+      const add = this.addButton(`Add Condition to ${title}`, CONDITION_TYPES.map(([t, , label]) => [t, label] as [string, string]), (type) => {
         const now = (this.get(`${at}/conditions`) ?? {}) as Record<string, Json>;
         const blank = type === "SIDE" || type === "ROTATION" ? { primary: "Any" } : type === "FOOTPRINT_FIELD" ? { primary: "", secondary: "" } : { primary: "" };
         this.set(`${at}/conditions`, { ...now, [conditionKey(now, type)]: blank });
@@ -901,8 +908,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     ];
   }
 
-  private choiceMenu(ptr: string, label: string, values: string[]) {
-    const row = this.menuButton(label, values.map((v) => [v, v] as [string, string]), String(this.get(ptr) ?? values[0]), (v) => this.set(ptr, v));
+  private choiceMenu(ptr: string, label: string, values: string[], shown: (v: string) => string = (v) => v) {
+    const row = this.menuButton(label, values.map((v) => [v, shown(v)] as [string, string]), String(this.get(ptr) ?? values[0]), (v) => this.set(ptr, v));
     row.querySelector("button")!.dataset.ptr = ptr;
     return row;
   }

@@ -299,10 +299,12 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   - **Text & Graphics**: Defaults (line widths, text sizes, and dimension settings), Formatting (dashed lines
     and board defaults for added footprints), and Text Variables.
   - **Design Rules**: Constraints (minimum clearances, widths, and holes), Solder Mask/Paste, Net Classes
-    (clearance, track width, via and µvia sizes, differential pair width and gap, PCB color, and net
-    assignment patterns), Pre-defined Sizes (track widths, via sizes, and differential pairs), Zones
-    (defaults for new zones and hatched fill offsets), Teardrops, Length-tuning Patterns, Custom Rules, and
-    Violation Severity.
+    (clearance, track width, via and µvia sizes, differential pair width and gap, PCB color, tuning profile,
+    and net assignment patterns), Pre-defined Sizes (track widths, via sizes, and differential pairs),
+    Microvia Stacks (stacked and staggered microvia presets), Zones (defaults for new zones and hatched fill
+    offsets), Teardrops, Length-tuning Patterns, Tuning Profiles (impedance and delay settings per layer,
+    assigned to net classes), Component Classes (assignment rules), Custom Rules, and Violation Severity.
+  - **Board Data**: Embedded Files (files and fonts stored in the board).
   - In a project, Net Classes and Text Variables also update the schematic, and downloading the project
     includes the board's settings. **Custom Rules** edits the board's `.kicad_dru` and validates it with
     KiCad's **Check Rule Syntax**; the server's DRC applies the rules, and downloads and git commits include

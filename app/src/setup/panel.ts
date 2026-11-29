@@ -550,18 +550,19 @@ export abstract class SetupPanel<P extends string> {
     for (const [name, f] of Object.entries(files())) {
       const li = document.createElement("li");
       li.dataset.file = name;
+      const download = button("Download", () => void this.downloadFile(name));
+      download.setAttribute("aria-label", `Download ${name}`);
+      const remove = button("Remove", () => {
+        const next = { ...files() };
+        delete next[name];
+        this.set("/files", next);
+        this.render();
+      });
+      remove.setAttribute("aria-label", `Remove ${name}`);
       li.append(
         Object.assign(document.createElement("strong"), { textContent: name }),
         Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `${f.type}, ${bytes(f.size ?? 0)}` }),
-        this.actions(
-          button("Download", () => void this.downloadFile(name)),
-          button("Remove", () => {
-            const next = { ...files() };
-            delete next[name];
-            this.set("/files", next);
-            this.render();
-          }),
-        ),
+        this.actions(download, remove),
       );
       list.append(li);
     }
@@ -572,7 +573,7 @@ export abstract class SetupPanel<P extends string> {
     const add = button("Add File…", () => picker.click());
     return [
       group("Embedded Files", list, this.actions(add), picker,
-        note(`Added files are saved in the ${document_} immediately. Removals and Embed fonts take effect when you select Apply.`)),
+        note(`Added files are saved to the ${document_} immediately. Removals and the "Embed fonts" setting take effect when you select Apply.`)),
       group("Fonts", this.toggle_("/embedded_fonts", "Embed fonts")),
     ];
   }

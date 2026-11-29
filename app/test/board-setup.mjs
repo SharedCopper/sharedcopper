@@ -779,7 +779,7 @@ try {
     await applyAndWait(bob);
     await openSetup(bob, "Tuning Profiles");
     await setupButton(bob, "Add Profile").click();
-    const name = entry(bob.page.locator("#board-setup"), "Name");
+    const name = entry(bob.page.locator("#board-setup"), "Profile 1 name");
     await name.fill("Fast");
     await name.press("Tab");
     await bob.page.locator('#board-setup [data-ptr="/profiles/Fast/target_impedance"]').waitFor();
@@ -819,7 +819,7 @@ try {
     await openSetup(bob, "Component Classes");
     await setupButton(bob, "Add Custom Assignment").click();
     await field(bob, "/assignments/0/component_class").fill("Bypass");
-    await setupButton(bob, "Add condition to assignment 1").click();
+    await setupButton(bob, "Add Condition to Assignment 1").click();
     await menuItem(bob, "Add Reference Condition").click();
     await field(bob, "/assignments/0/conditions/REFERENCE/primary").fill("C201,C202");
     await applyAndWait(bob);
@@ -837,7 +837,7 @@ try {
       ...checked({
         state: pieces["board-component-classes"].assignments[0]?.component_class === "Bypass",
         download: pro.component_class_settings?.assignments?.[0]?.conditions?.REFERENCE?.primary === "C201,C202",
-        refused: refusal === "Error with conditions for component class assignment ",
+        refused: refusal === "Assignment 1 needs a component class.",
         nothingSent: (await boardSeq(alice)) === r0,
       }),
       refusal,

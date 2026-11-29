@@ -184,7 +184,7 @@ std::string checkProfiles( const json& aState, std::string* aInvalid )
         if( name.empty() )
             return "Tuning profile must have a name";
 
-        const std::string row = "Tuning profile '" + name + "': ";
+        const std::string row = "Tuning profile \"" + name + "\": ";
 
         if( !profile.is_object() || !profile.contains( "type" ) || !profile["type"].is_number_integer()
             || profile["type"].get<int>() < 0 || profile["type"].get<int>() > 1 )
@@ -197,7 +197,7 @@ std::string checkProfiles( const json& aState, std::string* aInvalid )
             if( !profile.contains( key ) || !profile[key].is_number() || profile[key].get<double>() < 0
                 || profile[key].get<double>() > 1e15 )
             {
-                return row + "impedance, frequency and delays must be 0 or more.";
+                return row + "target impedance, frequency, and delays must be 0 or greater.";
             }
         }
 
@@ -220,10 +220,10 @@ std::string checkProfiles( const json& aState, std::string* aInvalid )
             }
 
             if( !atLeastZero( layer, "width" ) || !atLeastZero( layer, "diff_pair_gap" ) || !atLeastZero( layer, "delay" ) )
-                return row + "widths, gaps and delays must be 0 or more.";
+                return row + "track widths, diff pair gaps, and delays must be 0 or greater.";
 
             if( !seen.insert( layer["signal_layer"].get<std::string>() ).second )
-                return "Duplicated signal layer configuration in tuning profile";
+                return row + "Duplicated signal layer configuration in tuning profile";
         }
 
         for( const json& via : profile["via_overrides"] )
@@ -232,7 +232,7 @@ std::string checkProfiles( const json& aState, std::string* aInvalid )
                 || !isLayer( via, "via_layer_from", false ) || !isLayer( via, "via_layer_to", false )
                 || !atLeastZero( via, "delay" ) )
             {
-                return row + "via delay overrides name copper layers and a delay of 0 or more.";
+                return row + "via delay overrides name copper layers and a delay of 0 or greater.";
             }
         }
     }
@@ -255,13 +255,17 @@ std::string checkClasses( const json& aState, std::string* aInvalid )
     if( !aState[ptr].is_array() )
         return "Component class assignments are a list.";
 
+    int number_ = 0;
+
     for( const json& entry : aState[ptr] )
     {
+        number_++;
+
         if( !entry.is_object() || !entry.contains( "component_class" ) || !entry["component_class"].is_string()
             || !entry.contains( "conditions_operator" ) || !entry["conditions_operator"].is_string()
             || ( entry.contains( "conditions" ) && !entry["conditions"].is_object() && !entry["conditions"].is_null() ) )
         {
-            return "Each assignment has a component class, Match all or Match any, and its conditions.";
+            return "Component class assignment " + std::to_string( number_ ) + " is incomplete.";
         }
 
         std::string             name = entry["component_class"].get<std::string>();
@@ -295,7 +299,10 @@ std::string checkClasses( const json& aState, std::string* aInvalid )
             }
         }
 
-        if( name.empty() || !COMPONENT_CLASS_MANAGER::CompileAssignmentRule( data ) )
+        if( name.empty() )
+            return "Assignment " + std::to_string( number_ ) + " needs a component class.";
+
+        if( !COMPONENT_CLASS_MANAGER::CompileAssignmentRule( data ) )
             return "Error with conditions for component class assignment " + name;
     }
 
@@ -327,7 +334,8 @@ std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInv
             return "Each preset has a name.";
         }
 
-        wxString name = wxString::FromUTF8( preset["name"].get<std::string>() );
+        wxString          name = wxString::FromUTF8( preset["name"].get<std::string>() );
+        const std::string row = "Preset \"" + preset["name"].get<std::string>() + "\": ";
 
         for( const wxString& other : names )
         {
@@ -338,24 +346,24 @@ std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInv
         names.push_back( name );
 
         if( !isLayer( preset, "start_layer", false ) || !isLayer( preset, "end_layer", false ) )
-            return "Select a start and an end layer present on this board.";
+            return row + "Select a start and an end layer present on this board.";
 
         int start = LSET::NameToLayer( wxString::FromUTF8( preset["start_layer"].get<std::string>() ) );
         int end = LSET::NameToLayer( wxString::FromUTF8( preset["end_layer"].get<std::string>() ) );
 
         if( aBoard && ( !aBoard->IsLayerEnabled( ToLAYER_ID( start ) ) || !aBoard->IsLayerEnabled( ToLAYER_ID( end ) ) ) )
-            return "Select a start and an end layer present on this board.";
+            return row + "Select a start and an end layer present on this board.";
 
         if( start == end )
-            return "The start and end layers must be different.";
+            return row + "The start and end layers must be different.";
 
         double pitch = number( preset, "pitch", 0 );
 
         if( preset.value( "staggered", false ) && pitch <= 0 )
-            return "Staggered stacks need a pitch greater than zero.";
+            return row + "Staggered stacks need a pitch greater than zero.";
 
         if( pitch < 0 || pitch > MAX_MICROVIA_STACK_PITCH_MM )
-            return "The pitch must be " + mm( MAX_MICROVIA_STACK_PITCH_MM ) + " or less.";
+            return row + "The pitch must be " + mm( MAX_MICROVIA_STACK_PITCH_MM ) + " or less.";
 
         if( preset.value( "use_netclass", false ) )
             continue;
@@ -364,7 +372,7 @@ std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInv
         double             size = number( preset, "via_size", 0 ), hole = number( preset, "via_drill", 0 );
 
         if( size < 0 || size > 1000 || hole < 0 || hole > 1000 )
-            return "Via diameter and hole must be between 0 mm and 1000 mm.";
+            return row + "Via diameter and hole must be between 0 mm and 1000 mm.";
 
         if( size > 0 )
             diameter = pcbIUScale.mmToIU( size );
@@ -373,7 +381,7 @@ std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInv
             drill = pcbIUScale.mmToIU( hole );
 
         if( std::optional<PCB_VIA::VIA_PARAMETER_ERROR> error = PCB_VIA::ValidateViaParameters( diameter, drill ) )
-            return std::string( error->m_Message.utf8_str() );
+            return row + std::string( error->m_Message.utf8_str() );
     }
 
     aInvalid->clear();
