@@ -145,12 +145,20 @@ json classesJson( BOARD& aBoard )
 }
 
 
+/// The layer a canonical name is, or UNDEFINED_LAYER
+int layerNamed( const json& aName )
+{
+    wxString name = wxString::FromUTF8( aName.get<std::string>() );
+    return LSET::NameToLayer( name );
+}
+
+
 bool isLayer( const json& aEntry, const char* aKey, bool aAllowNone )
 {
     if( !aEntry.contains( aKey ) || !aEntry[aKey].is_string() )
         return false;
 
-    int layer = LSET::NameToLayer( wxString::FromUTF8( aEntry[aKey].get<std::string>() ) );
+    int layer = layerNamed( aEntry[aKey] );
 
     if( layer == UNDEFINED_LAYER )
         return aAllowNone;
@@ -348,8 +356,8 @@ std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInv
         if( !isLayer( preset, "start_layer", false ) || !isLayer( preset, "end_layer", false ) )
             return row + "Select a start and an end layer present on this board.";
 
-        int start = LSET::NameToLayer( wxString::FromUTF8( preset["start_layer"].get<std::string>() ) );
-        int end = LSET::NameToLayer( wxString::FromUTF8( preset["end_layer"].get<std::string>() ) );
+        int start = layerNamed( preset["start_layer"] );
+        int end = layerNamed( preset["end_layer"] );
 
         if( aBoard && ( !aBoard->IsLayerEnabled( ToLAYER_ID( start ) ) || !aBoard->IsLayerEnabled( ToLAYER_ID( end ) ) ) )
             return row + "Select a start and an end layer present on this board.";
