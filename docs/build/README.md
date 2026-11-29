@@ -299,8 +299,8 @@ The web core never opens a window, so it links wx with the GUI gutted
 archives with the functions of the objects listed in `web/wx-headless/members.txt` replaced by
 `unreachable` (`web/wx-headless/gut.py`), so the linker drops what only they used. A call to one traps.
 When a trap's stack names an unexpected function (wasm-opt merges the identical stubs), rebuild with every
-stub distinct: `touch web/wx-headless/members.txt; rm build/wasm/kicad/.kicadweb-configure;
-DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
+stub distinct:
+`DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
 headless code needs with a `keep` line. The native harness links GTK wx unchanged.
 
 The browser viewer (results: [m1-results.md](m1-results.md)):

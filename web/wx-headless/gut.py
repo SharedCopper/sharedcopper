@@ -16,12 +16,12 @@ initialised), the functions matching a `keep` line, and the classes with an OnIn
 
   gut.py <members.txt> <llvm-cxxfilt> <llvm-ar> <output dir> <libwx_*.a>...
 
-An archive is copied only when it, members.txt or this script is newer than the copy; each copy made
-is reported.
+A copy that comes out unchanged is left as it was (so nothing relinks); each one written is reported.
 
 GUT_DISTINCT=1 (debugging a trap): give every gutted body its own address load, so wasm-opt does not
 merge them all into one function and a trap's stack names the function that was called.
 """
+import filecmp
 import itertools
 import os
 import re
@@ -132,7 +132,10 @@ def write_archive(ar, dest, members):
         for i in range(0, len(paths), 100):
             subprocess.run([ar, "qcS", new, *paths[i:i + 100]], check=True)
         subprocess.run([ar, "s", new], check=True)
+        if os.path.exists(dest) and filecmp.cmp(new, dest, shallow=False):
+            return False
         os.replace(new, dest)
+        return True
 
 
 def main():
@@ -142,11 +145,7 @@ def main():
     archives = sys.argv[5:]
     members_re, keep_re = read_list(list_path)
     os.makedirs(out_dir, exist_ok=True)
-    newest_tool = max(os.path.getmtime(p) for p in (list_path, __file__, wo.__file__))
     dests = [os.path.join(out_dir, os.path.basename(a)) for a in archives]
-    newest = max([newest_tool] + [os.path.getmtime(a) for a in archives])
-    if all(os.path.exists(d) and os.path.getmtime(d) >= newest for d in dests):
-        return
 
     contents, objects, listed, used = {}, {}, set(), set()
     for archive in archives:
@@ -188,8 +187,8 @@ def main():
                     gutted_bytes += sum(o.funcs[n][1] - o.funcs[n][0] for n in bodies)
                     data = o.replace_bodies(data, bodies, body)
             rewritten.append((name, data))
-        write_archive(ar, dest, rewritten)
-        print(f"wx-headless: {os.path.basename(archive)}: {gutted} functions gutted ({gutted_bytes} B of code)")
+        if write_archive(ar, dest, rewritten):
+            print(f"wx-headless: {os.path.basename(archive)}: {gutted} functions gutted ({gutted_bytes} B of code)")
 
 
 if __name__ == "__main__":

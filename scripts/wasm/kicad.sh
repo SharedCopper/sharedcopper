@@ -78,7 +78,7 @@ case ${1:-build} in
     shift || true
     # Re-run CMake when the configure recipe (or the web layer's CMake files, or what configuring makes
     # of wx: web/wx-headless, from the wx this build linked, deps.sh's stamp) changed.
-    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake "$ROOT"/web/wasm_object.py \
+    want=$( { declare -f configure; echo "$EMFLAGS" "${GUT_DISTINCT:-}"; cat "$ROOT"/web/cmake/*.cmake "$ROOT"/web/wasm_object.py \
               "$ROOT"/web/wx-headless/*.{py,txt} "$BUILD"/wasm/stamps/wx
               [ -z "$EXTRA_SUBDIRS" ] || { echo "$EXTRA_SUBDIRS"; cat "$ROOT"/core-harness/CMakeLists.txt; }; } |
             sha256sum | cut -c1-16)
