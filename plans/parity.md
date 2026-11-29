@@ -7,6 +7,7 @@ cloud backend", corrected right after to "*part database": a full cloud part dat
 on KiCad's own code (same approach as M2–M6: GUI-free parts of KiCad in the WASM core, the UI in
 TypeScript, every edit a collaboration op). The PCB-side history and build notes are in
 `plans/prototype.md` (M0–M6); this plan continues its numbering.
+Core download size (wx GUI code, other tools' importers): [core-size.md](core-size.md).
 
 ## Environment
 
