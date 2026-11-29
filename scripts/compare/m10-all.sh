@@ -27,6 +27,9 @@ step() { # name command...
 S=$ROOT/scripts
 # the server's job runner (no core)
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
+# other tools' boards (plans/core-size.md)
+step convert bash "$S/convert/suite.sh"
+step convert-test bash "$S/convert-test.sh"
 # M11
 step item-properties-smoke bash "$S/item-properties/smoke.sh"
 step item-properties bash "$S/item-properties-test.sh" cairo webgpu

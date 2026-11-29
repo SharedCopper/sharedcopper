@@ -123,7 +123,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the rerun each): `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, so
   U5's undo counts were off too) and `sch-symbols-test.sh` G6 (the pin's alternate function not set:
   `"failedChecks":["changed"]`). M10 f's runs (2026-11-28, `faad0f2e`): selection S3 once, then green;
-  sch-symbols G6 on WebGPU twice in a row, then green.
+  sch-symbols G6 on WebGPU twice in a row, then green. core-size's increment 2 gate (2026-11-29):
+  `project-sync-test.sh` U4 once (green on rerun) and sch-symbols G6; alternating runs of the same core
+  with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
@@ -225,3 +227,36 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   passes.
 - **Repro:** `bash scripts/hosting-test.sh` on sentinel in a fresh checkout.
 - **Why it matters:** two suites of the server's storage are silently out of reach of any gate.
+
+## Project-sync's two-browser test can fail U4 and U5 on WebGPU
+
+- **What:** `app/test/project-sync.mjs` on WebGPU (M11 e3b's gate, 2026-11-29): U4 ("a duplicated symbol: Update PCB
+  adds its footprint") got an update report that renumbered C101, C104, ... and added no footprint, and U5 followed;
+  Cairo passed 9/9 in the same run, and the whole suite passed 9/9 on both renderers on the next run.
+- **Repro:** `scripts/project-sync-test.sh cairo webgpu` on sentinel under load (intermittent).
+- **Why it matters:** an intermittent failure of a gate suite; the report reads as if another change reached the
+  schematic first.
+
+## The web core's font lookup has no aliases: missing fonts draw monospaced
+
+- **What:** `web/font/fontconfig_web.cpp` takes an exact family name or the first font of its index
+  (FreeMono, by file name). A board's outline text in a font that isn't among the pinned ones (an Altium
+  or Eagle board's "Arial") is drawn with FreeMono's glyphs, and a converted board's cached glyph
+  outlines (`render_cache`) are FreeMono's too. `kicad-cli` with Fontconfig picks a proportional
+  substitute.
+- **Repro:** convert `qa/data/pcbnew/plugins/altium/HiFive/HiFive1.B01.PcbDoc` and compare the
+  silkscreen "DIGITAL" / "GND" texts' `render_cache` with kicad-cli's import of the same file
+  (`scripts/convert/suite.sh` leaves render caches out of that comparison).
+- **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
+  converted board carries those glyphs.
+
+## The image's dated apt snapshots aren't used: TLS fails before ca-certificates is installed
+
+- **What:** the Dockerfile's `fonts` stage (likewise the other stages that `apt-get update --snapshot`
+  in a base without `ca-certificates`) can't verify `snapshot.ubuntu.com` ("Certificate verification
+  failed: ... unknown issuer"), warns, and installs from the live `archive.ubuntu.com` over http
+  instead. CI run [46241110146](https://github.com/cinderblock/SharedCopper/actions/runs/46241110146)
+  (2026-11-29) failed when that mirror was unreachable; successful runs show the same warnings.
+- **Repro:** build the `fonts` stage without cache and read apt's `Ign:` lines for the snapshot.
+- **Why it matters:** the images aren't built from the dated package sets the Dockerfile names, and a
+  mirror outage fails the build.

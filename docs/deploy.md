@@ -13,7 +13,7 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
 | Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, the trash of deleted ones ([Storage](#storage-and-restarts); back it up before upgrading from a release without the database). Owned by the image's `node` user (uid 1000) |
-| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…}` (`open`: documents open now); the image's `HEALTHCHECK` polls it every 30 s |
+| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"convert":true}` (`open`: documents open now; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
 
@@ -41,7 +41,8 @@ Environment (all optional; the image sets the paths):
 The reverse proxy must pass WebSocket upgrades on `/collab` and must not strip the
 `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` / `Cross-Origin-Resource-Policy`
 headers: the browser runs KiCad's threads on `SharedArrayBuffer`, which needs them. The server
-sends the core (33 MB) precompressed (7.7 MB brotli), with ETags. The footprint libraries (155
+sends the core (43 MB, 8.6 MB brotli) precompressed with ETags, and the board converter (20 MB,
+4.6 MB brotli) only when a browser converts a file itself. The footprint libraries (155
 libraries, 15,468 footprints, 190 MB of `.kicad_mod`) are one JSON bundle per library, also
 precompressed; a browser fetches a library only when a footprint from it is previewed or placed.
 
@@ -54,6 +55,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   board of the same name, the project's own symbol and footprint libraries and library tables,
   settings and drawing sheets (backups and outputs are left out). Each project lists its sheet
   hierarchy, every sheet a link into the project.
+- **Other board formats**: choose a file on `/` and pick where to convert it: **In this browser**
+  (the original file is not uploaded, only the converted board; first use downloads the converter and
+  KiCad's fonts) or **On the server** (converted in memory; only the converted board is kept). Both
+  run KiCad's own importers, as `kicad-cli pcb import` does, and save the result as a KiCad board with
+  the net classes and custom rules the importer reads. Any KiCad warnings are listed before the board
+  opens. Formats: Altium (`.PcbDoc`, `.CSPcbDoc`, and `.CMPcbDoc`), SolidWorks (`.SWPcbDoc`), Eagle
+  (`.brd`, XML and binary), PADS (`.asc` and `.pcb`), Allegro (`.brd`), CADSTAR (`.cpa`), EasyEDA
+  (`.json`, `.epro`, and `.epro2`), KiCad legacy (`.brd`), P-CAD, gEDA, Protel Autotrax, Sprint
+  Layout, DipTrace, Fabmaster, TARGET 3001!, and Easy-PC. A `.zip` is always treated as a KiCad
+  project, not another tool's export.
 - `/p/<id>`: a project: its schematic next to its live board (the board's page at `/b/<id>` shows it
   too). Board / Schematic / Split in the toolbar (Split from 900 px wide). The schematic is
   eeschema's own drawing, and everyone on the project's link edits the same one live, each with
@@ -320,7 +331,9 @@ selected beside **Export**, or a zip with the `.kicad_dru` when the board has cu
 KiCad 10.0 cannot represent some settings, the page lists what would be changed or lost and asks
 first.
 
-HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
+HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `dru`, `title`, `by`),
+`POST /api/convert` (multipart: `file`, another tool's board, `title`, `by`: `201 {id, url, report}`, or
+`422 {error, report, messages}` when KiCad can't import it; up to two conversions at once, 10 minutes each),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,
 `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`,
 `GET /api/boards/<id>/project-file?format=kicad10|native[&force=1][&seq=N]` (the `.kicad_pro`);

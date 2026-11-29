@@ -10,7 +10,7 @@
 #   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one;
 #               adds naga and the WebGPU bindings (emdawnwebgpu) as docker/emsdk.Dockerfile does,
 #               after deps so they do not rebuild the dependencies
-#   core        + core-harness: kicad-web-core.mjs/.wasm, precompressed
+#   core        + core-harness: kicad-web-core and kicad-web-import (.mjs/.wasm), precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -76,9 +76,11 @@ RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
 # ---- core: the harness on top, then the module the browsers and the server load
 FROM kicad-libs AS core
 COPY core-harness core-harness
-RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core \
+RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import \
  && mkdir -p /out/core \
- && cp build/wasm/kicad/extra/core-harness/kicad-web-core.mjs build/wasm/kicad/extra/core-harness/kicad-web-core.wasm /out/core/
+ && for m in kicad-web-core kicad-web-import; do \
+      cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
+    done
 
 # ---- fonts: GNU FreeFont, Liberation (sha256-pinned downloads) and Noto Sans (dated snapshot)
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS fonts
@@ -176,8 +178,9 @@ COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
 # The server imports the wire protocol's types from the app; Node strips type-only imports, the
-# file is here for readers and tools.
+# file is here for readers and tools. It runs the conversion code it shares with the page.
 COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
+COPY app/src/convert-formats.ts app/src/convert-formats.ts
 # Assign Footprints' list of the official libraries (fp-info.json): KiCad's reader in this core
 RUN node server/scripts/fp-info.mjs core fplib \
  && node server/scripts/precompress.mjs core fonts web fplib/fp-info.json \

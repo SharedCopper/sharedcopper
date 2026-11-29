@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 20:32:05 -0800
+Subject: [PATCH] eeschema: no other tools' schematic importers in the web core
+
+Under KICAD_WEB_CORE the schematic plugin manager creates only KiCad's own
+plugins and the HTTP library one: the web core opens KiCad projects, and the
+module every browser downloads need not carry the importers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ eeschema/sch_io/sch_io_mgr.cpp | 26 +++++++++-----------------
+ 1 file changed, 9 insertions(+), 17 deletions(-)
+
+diff --git a/eeschema/sch_io/sch_io_mgr.cpp b/eeschema/sch_io/sch_io_mgr.cpp
+index cf3ecafd4f6dc2a088041eeafbce1b9a185331fa..4d96a52672ac918f42f51065f4e321157c039a27 100644
+--- a/eeschema/sch_io/sch_io_mgr.cpp
++++ b/eeschema/sch_io/sch_io_mgr.cpp
+@@ -26,31 +26,27 @@
+ #include <wx/uri.h>
+ 
+ #include <sch_io/sch_io_mgr.h>
+-#include <sch_io/eagle/sch_io_eagle.h>
+ #include <sch_io/kicad_legacy/sch_io_kicad_legacy.h>
+ #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
++#include <sch_io/http_lib/sch_io_http_lib.h>
+ 
++#ifndef KICAD_WEB_CORE
++#include <sch_io/eagle/sch_io_eagle.h>
+ #include <sch_io/altium/sch_io_altium.h>
+ #include <sch_io/cadstar/sch_io_cadstar_archive.h>
+ #include <sch_io/easyeda/sch_io_easyeda.h>
+ #include <sch_io/easyedapro/sch_io_easyedapro.h>
+ #include <sch_io/easyedapro/sch_io_easyedapro_v3.h>
+ #include <sch_io/geda/sch_io_geda.h>
+-#ifndef KICAD_WEB_CORE
+ #include <sch_io/database/sch_io_database.h>
+-#endif
+ #include <sch_io/ltspice/sch_io_ltspice.h>
+-#include <sch_io/http_lib/sch_io_http_lib.h>
+-#ifndef KICAD_WEB_CORE
+ #include <sch_io/pads/sch_io_pads.h>
+-#endif
+ #include <sch_io/diptrace/sch_io_diptrace.h>
+ #include <sch_io/pcad/sch_io_pcad.h>
+-#ifndef KICAD_WEB_CORE
+ #include <sch_io/orcad/sch_io_orcad.h>
+-#endif
+ #include <sch_io/easypc/sch_io_easypc.h>
+ #include <sch_io/target3001/sch_io_target3001.h>
++#endif
+ #include <common.h>     // for ExpandEnvVarSubstitutions
+ #include <ki_exception.h>
+ 
+@@ -85,30 +81,26 @@ SCH_IO* SCH_IO_MGR::FindPlugin( SCH_FILE_T aFileType )
+     {
+     case SCH_KICAD:           return new SCH_IO_KICAD_SEXPR();
+     case SCH_LEGACY:          return new SCH_IO_KICAD_LEGACY();
++    case SCH_HTTP:            return new SCH_IO_HTTP_LIB();
++#ifndef KICAD_WEB_CORE
++    // The web core has no database backends and no OLE image decoders (libwmf, libemf2svg), and
++    // reads no other tool's schematics or symbol libraries: it is downloaded by every browser.
+     case SCH_ALTIUM:          return new SCH_IO_ALTIUM();
+     case SCH_CADSTAR_ARCHIVE: return new SCH_IO_CADSTAR_ARCHIVE();
+-#ifndef KICAD_WEB_CORE
+-    // The web core has no database backends and no OLE image decoders (libwmf, libemf2svg),
+-    // so it leaves out database libraries and the PADS Logic and OrCAD importers.
+     case SCH_DATABASE:        return new SCH_IO_DATABASE();
+-#endif
+     case SCH_EAGLE:           return new SCH_IO_EAGLE();
+     case SCH_EASYEDA:         return new SCH_IO_EASYEDA();
+     case SCH_EASYEDAPRO:      return new SCH_IO_EASYEDAPRO();
+     case SCH_EASYEDAPRO_V3:   return new SCH_IO_EASYEDAPRO_V3();
+     case SCH_GEDA:            return new SCH_IO_GEDA();
+     case SCH_LTSPICE:         return new SCH_IO_LTSPICE();
+-    case SCH_HTTP:            return new SCH_IO_HTTP_LIB();
+-#ifndef KICAD_WEB_CORE
+     case SCH_PADS:            return new SCH_IO_PADS();
+-#endif
+     case SCH_DIPTRACE:        return new SCH_IO_DIPTRACE();
+     case SCH_PCAD:            return new SCH_IO_PCAD();
+-#ifndef KICAD_WEB_CORE
+     case SCH_ORCAD:           return new SCH_IO_ORCAD();
+-#endif
+     case SCH_EASYPC:          return new SCH_IO_EASYPC();
+     case SCH_TARGET3001:      return new SCH_IO_TARGET3001();
++#endif
+     default:                  return nullptr;
+     }
+ }

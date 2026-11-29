@@ -1142,8 +1142,8 @@ Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions an
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files) — in progress, same
-worktree, branch `m11-e3b` (merged with master after e3a).
+Increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files) — merged; same worktree,
+branch `m11-e3b` (merged with master after e3a).
 
 Decisions (increment e3b, Claude, 2026-11-29):
 - **Pieces as the other pages**: `board-via-stacks` (the design settings' `via_stack_presets`),
@@ -1161,7 +1161,7 @@ Decisions (increment e3b, Claude, 2026-11-29):
 Steps (increment e3b):
 1. [x] Core, server, page; smoke steps (board-setup/steps.json: the four pages, a tuning profile on a net class,
        an embedded file added and one undone), e2e B21-B23; Gemini 4 Neon review, docs
-2. [ ] Every suite on the merge, merge
+2. [x] Every suite on the merge, merge
 
 Increment e3a (Board Setup's board-file pages) — merged; worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
 (branch `worktree-agent-a8edb80e1c9e2aef2`, off `d6b7851`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
@@ -1969,6 +1969,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files): merged into master
+      after every suite. e3a's CI "Build image" run 46258508371 succeeded (the core-size merge `7046f1f`'s run
+      46241110146 had failed on Ubuntu's archive mirrors). Sentinel: 436G free; nothing removed.
 - [x] M11 increment e3a (Board Setup's board-file pages: layers, stackup, finish, mask and paste, drill chart, dashed
       lines, hatch offsets): merged into master after every suite. Sentinel: 440G free; nothing removed.
 - [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master

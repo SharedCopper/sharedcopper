@@ -27,6 +27,8 @@ done
 
 node "$ROOT/core-harness/test/sizes.mjs" "$K/kicad-web-core.wasm" "$BUILD/wasm/opt-O3/kicad-web-core.wasm" \
   "$BUILD/wasm/opt-Oz/kicad-web-core.wasm"
+# the JS glue, and the importer module (only fetched to convert another tool's board)
+node "$ROOT/core-harness/test/sizes.mjs" "$K/kicad-web-core.mjs" "$K/kicad-web-import.mjs" "$K/kicad-web-import.wasm"
 
 echo
 mapfile -t archives < <(find "$BUILD/wasm/kicad" "$BUILD/wasm/sysroot/lib" \

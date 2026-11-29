@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 21:37:51 -0800
+Subject: [PATCH] allegro: number the custom user layers in class order
+
+FinalizeLayers() gave each layer class's custom layers the next user layers
+while iterating an unordered_map, so the same board's User.N numbering (and
+the footprint libraries' layers) differed between standard libraries
+(libstdc++ and libc++).  Iterate the classes in order.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/pcb_io/allegro/allegro_builder.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/pcb_io/allegro/allegro_builder.cpp b/pcbnew/pcb_io/allegro/allegro_builder.cpp
+index cbfe4b3d854ba2953aaa39b673bc6d768269ce8e..9722774c65455142d0f0b0360185d5ae6bf9c2dc 100644
+--- a/pcbnew/pcb_io/allegro/allegro_builder.cpp
++++ b/pcbnew/pcb_io/allegro/allegro_builder.cpp
+@@ -25,6 +25,7 @@
+ #include <array>
+ #include <cmath>
+ #include <limits>
++#include <map>
+ #include <regex>
+ #include <set>
+ #include <string>
+@@ -579,7 +580,12 @@ public:
+         const std::vector<CUSTOM_LAYER>* etchList = m_ClassCustomLayerLists[LAYER_INFO::CLASS::ETCH];
+         int nextAutoUser = 0;
+ 
+-        for( const auto& [classId, layerList] : m_ClassCustomLayerLists )
++        // In class order: each class's layers take the next user layers, so an unordered map's order
++        // would number them differently from one standard library to another
++        const std::map<uint8_t, std::vector<CUSTOM_LAYER>*> classLists( m_ClassCustomLayerLists.begin(),
++                                                                        m_ClassCustomLayerLists.end() );
++
++        for( const auto& [classId, layerList] : classLists )
+         {
+             if( classId == LAYER_INFO::CLASS::ETCH || layerList == etchList )
+                 continue;

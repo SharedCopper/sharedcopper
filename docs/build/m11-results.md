@@ -261,3 +261,38 @@ ask before deleting In1 and In2's items (Cancel sends nothing), delete them in o
 `scripts/compare/m10-all.sh` on `ea8a2ca` (e3a with master's core-size increment), 2026-11-29 12:53-3:30 AM PST
 (08:53Z-11:30Z): every suite but `image` and `deploy` at once except the board selection test's S3 flake (box
 selections, as before), green on its rerun; the image and its deploy test after, under the shared lock.
+
+## Increment e3b: Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files
+
+No KiCad patch. Board Setup gains Microvia Stacks, Tuning Profiles, Component Classes and Embedded Files, and Net
+Classes its Tuning Profile column. Each is a piece of the board document (`board_setup.cpp`): the design settings'
+`via_stack_presets`, the project file's `tuning_profiles` (keyed by name) and `component_class_settings` (each
+assignment compiled by `COMPONENT_CLASS_MANAGER` as KiCad's panel checks it), and the board file's embedded files
+(`embedded_piece.h`, now shared with Schematic Setup's page, as is the panel's page). After a change the core
+synchronizes the tuning profiles' delays and the component classes, as a load does. The project file saves now
+store the tuning profile and component class settings first (they are nested settings of their own; without this
+they were lost on reload). KiCad's track width and delay calculators are left out (the page says so).
+
+### Core (`scripts/board-setup/smoke.sh`)
+
+The e3a steps, then microvia stack presets (and refusals: a name in use aside from case, start == end), a tuning
+profile with a track propagation row and a via delay override (a duplicated signal layer refused), the net class's
+profile, component class assignments (a custom expression that doesn't parse refused), embedded files added and one
+undone, and "embed fonts": 71 steps, converged on all four projects, native == wasm; the saved board and project
+file loaded fresh hold every page's state; kicad-cli's save of our board keeps it and its DRC equals ours.
+
+### Two browsers (`scripts/board-setup-test.sh`, Cairo and WebGPU)
+
+B1-B23 on both renderers: a preset, a profile with a track propagation row and the net class's profile in the
+downloaded project file; a component class assignment there; an embedded file listed with its size on the other
+page, downloaded byte for byte, in the downloaded board, and gone after Remove and Apply; the new pages fit a phone.
+
+### Size
+
+`kicad-web-core.wasm` 48.85 MiB raw (51,220,080 bytes, +44,268).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on `c25e5f5`, 2026-11-29 3:59-6:37 AM PST (11:59Z-14:37Z): all green but the
+project-sync test's U4/U5 on WebGPU (ISSUES.md, new; 9/9 on both renderers on its rerun) and the board selection
+test's S3 flake (green on its third run); the image and its deploy test after.

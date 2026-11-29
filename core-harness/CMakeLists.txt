@@ -5,6 +5,7 @@
 # Builds natively (oracle comparison) and with Emscripten:
 #   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
+#   kicad-web-import  wasm only: the importers of other tools' boards, apart from the core
 
 add_compile_definitions( PCBNEW )
 
@@ -60,6 +61,21 @@ endif()
 # kicad-cli's own command objects for the board exports (pcb_exports.cpp): they read the options as kicad-cli
 # does and send the job through the headless KIWAY.
 set( KICADWEB_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
+
+# The headless program itself, which every module and the command line link: pcbnew's face, KiCad's
+# editor-only symbols, and kicad-cli's command base.
+add_library( core_harness_base STATIC
+    src/headless_app.cpp
+    ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
+    ${KICADWEB_CLI_DIR}/command.cpp
+    )
+
+# kicad-cli's `pcb import` (import_board.cpp): the command line and the importer module only. What
+# links it also links pcbnew_core_importers, where the importers register.
+add_library( core_harness_import STATIC
+    src/import_board.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_import.cpp
+    )
 
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
 # harness code is compiled against eeschema's headers only: pcbnew and eeschema have headers of the
@@ -130,7 +146,7 @@ add_library( core_harness_common STATIC
     src/design_rules.cpp
     src/footprints.cpp
     src/harness.cpp
-    src/headless_app.cpp
+    src/headless_faces.cpp
     src/item_properties.cpp
     src/pcb_exports.cpp
     src/placement.cpp
@@ -141,12 +157,10 @@ add_library( core_harness_common STATIC
     src/selection_script.cpp
     src/viewer.cpp
     src/zones.cpp
-    ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
     # cvpcb's footprint services, which ERC asks the cvpcb face for (schematic.cpp's kiface);
     # pcbnew code, so built with pcbnew's headers.
     ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_services.cpp
     # kicad-cli's board export commands (pcb_exports.cpp)
-    ${KICADWEB_CLI_DIR}/command.cpp
     ${KICADWEB_CLI_DIR}/command_pcb_export_base.cpp
     ${KICADWEB_CLI_DIR}/command_pcb_export_drill.cpp
     ${KICADWEB_CLI_DIR}/command_pcb_export_dxf.cpp
@@ -167,33 +181,38 @@ add_library( core_harness_common STATIC
     ${KICADWEB_CLI_DIR}/command_pcb_export_svg.cpp
     )
 
-target_include_directories( core_harness_common PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/pcbnew
-    ${CMAKE_SOURCE_DIR}/common
-    ${CMAKE_SOURCE_DIR}/3d-viewer
-    ${CMAKE_SOURCE_DIR}/cvpcb
-    ${CMAKE_BINARY_DIR}
-    # the Specctra lexer pcbnew generates (specctra_import_export/specctra_lexer.h)
-    ${CMAKE_BINARY_DIR}/pcbnew
-    # kicad-cli's command headers (<cli/command_pcb_export_*.h>)
-    ${CMAKE_SOURCE_DIR}/kicad
-    )
+foreach( lib core_harness_base core_harness_import core_harness_common )
+    target_include_directories( ${lib} PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/pcbnew
+        ${CMAKE_SOURCE_DIR}/common
+        ${CMAKE_SOURCE_DIR}/3d-viewer
+        ${CMAKE_SOURCE_DIR}/cvpcb
+        ${CMAKE_BINARY_DIR}
+        # the Specctra lexer pcbnew generates (specctra_import_export/specctra_lexer.h)
+        ${CMAKE_BINARY_DIR}/pcbnew
+        # kicad-cli's command headers (<cli/command_pcb_export_*.h>)
+        ${CMAKE_SOURCE_DIR}/kicad
+        )
+endforeach()
 
-target_link_libraries( core_harness_common PUBLIC core_harness_sch argparse::argparse ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_base PUBLIC argparse::argparse ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_import PUBLIC core_harness_base )
+target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 
 if( EMSCRIPTEN )
     # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in
     # web/stubs/GLU_stub.c, the browser has none). Both live in the sysroot.
     find_library( KICADWEB_PNG_LIBRARY NAMES png16 png REQUIRED )
     find_library( KICADWEB_GLU_LIBRARY NAMES GLU REQUIRED )
-    target_link_libraries( core_harness_common PUBLIC ${KICADWEB_PNG_LIBRARY} ${KICADWEB_GLU_LIBRARY} )
+    target_link_libraries( core_harness_base PUBLIC ${KICADWEB_PNG_LIBRARY} ${KICADWEB_GLU_LIBRARY} )
 endif()
 
 # The registrar objects must be linked by each executable directly (object libraries only reach
 # the target that links them), so the self-registering DRC providers and generators are kept.
 add_executable( core-harness src/cli_main.cpp )
-target_link_libraries( core-harness PRIVATE core_harness_common pcbnew_core_registrars )
+target_link_libraries( core-harness PRIVATE core_harness_common core_harness_import pcbnew_core_registrars
+                       pcbnew_core_importers ${PCBNEW_IO_LIBRARIES} )
 
 if( NOT EMSCRIPTEN )
     # Link natively with lld too: it resolves archives the same way as wasm-ld (lazily, in any
@@ -243,4 +262,20 @@ if( EMSCRIPTEN )
         -sEXPORTED_RUNTIME_METHODS=FS
         )
     set_target_properties( kicad-web-core PROPERTIES SUFFIX ".mjs" )
+
+    # The importer module: the browser loads it only to convert a file there, the server to convert
+    # one for the browser.  Its memory starts smaller; one conversion per instance.
+    add_executable( kicad-web-import src/import_embind.cpp )
+    target_link_libraries( kicad-web-import PRIVATE core_harness_import pcbnew_core_importers
+                           pcbnew_core_footprint_parity ${PCBNEW_IO_LIBRARIES} )
+    target_link_options( kicad-web-import PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -sINITIAL_MEMORY=128MB
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadImporter
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        )
+    set_target_properties( kicad-web-import PROPERTIES SUFFIX ".mjs" )
+    # the core and the importer ship together: building the core builds both
+    add_dependencies( kicad-web-core kicad-web-import )
 endif()
