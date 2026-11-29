@@ -49,6 +49,7 @@ import type {
   CvpcbSymbols,
   BomPresets,
   RuleCheck,
+  BoardRemovals,
   BoardSetup,
   FieldsTable,
   UpdatePcbOptions,
@@ -257,6 +258,8 @@ interface KiCadCore {
   schNetChainCreate(sch: number, json: string): string;
   boardProjectPieces(board: number): string;
   boardProjectPieceSet(board: number, json: string): string;
+  boardSetupRemovals(board: number, json: string): string;
+  boardSetupStackup(board: number, json: string): string;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -825,10 +828,18 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const none = {} as BoardSetup["pages"];
     if (!board) return { ok: false, error: "no board open", pages: none, defaults: {} };
     const r = JSON.parse(need().boardProjectPieces(board)) as Omit<BoardSetup, "pages"> & { pieces?: BoardSetup["pages"] };
-    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {}, severities: r.severities };
+    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {}, severities: r.severities, choices: r.choices };
   },
   "kicadweb.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
+  },
+  "kicadweb.boardsetup.v1.Removals"(request) {
+    if (!board) return { ok: false, error: "no board open", layers: [], items: 0, footprintLayers: [] };
+    return JSON.parse(need().boardSetupRemovals(board, JSON.stringify(request))) as BoardRemovals;
+  },
+  "kicadweb.boardsetup.v1.Stackup"(request) {
+    if (!board) return { ok: false, error: "no board open" };
+    return JSON.parse(need().boardSetupStackup(board, JSON.stringify(request))) as { ok: boolean; error?: string };
   },
   "kicadweb.boardsetup.v1.CheckRules"({ rules }) {
     if (!board) return { ok: false, messages: [{ severity: "error", text: "no board open" }] };

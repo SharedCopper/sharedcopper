@@ -83,6 +83,7 @@ export const PROJECT_FILE_KIID = "project-file";
 export const PROJECT_PIECE_KIIDS = new Set([
   "net-settings",
   "text-variables",
+  "board-mask-paste",
   "board-defaults",
   "board-formatting",
   "board-constraints",
@@ -93,6 +94,10 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-severities",
   "design-rules",
 ]);
+
+/** Board Setup's pieces kept in the board file (core-harness/src/board_file_setup.h), in the order the
+ *  core applies them: an imported board's are compared and applied as its items are. */
+export const BOARD_FILE_PIECE_KIIDS = ["board-stackup", "board-layers", "board-finish", "board-mask-paste", "board-drill-chart", "board-formatting", "board-zones"];
 
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
 export class BoardModel implements DocModel {
@@ -122,7 +127,10 @@ export class BoardModel implements DocModel {
   }
 
   items(h: number) {
-    return JSON.parse(this.core.listItems(h, "*", 0)) as ItemRow[];
+    return [
+      ...BOARD_FILE_PIECE_KIIDS.map((kiid) => ({ kiid, class: "BOARD_SETUP" })),
+      ...(JSON.parse(this.core.listItems(h, "*", 0)) as ItemRow[]),
+    ];
   }
 
   fingerprint(h: number, kiid: string) {

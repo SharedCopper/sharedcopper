@@ -1151,9 +1151,15 @@ export type SchSetupPage =
 /** The pieces of the project file the board shares (core-harness/src/project_pieces.h). */
 export type SharedSetupPage = "net-settings" | "text-variables";
 /** Board Setup's pages (M11 e; dialog_board_setup.cpp): the pieces of the board's project file
- *  (core-harness/src/board_setup.h), two of them shared with Schematic Setup. */
+ *  (core-harness/src/board_setup.h), two of them shared with Schematic Setup, and of its board file
+ *  (board_file_setup.h). */
 export type BoardSetupPage =
   | SharedSetupPage
+  | "board-layers"
+  | "board-stackup"
+  | "board-finish"
+  | "board-mask-paste"
+  | "board-drill-chart"
   | "board-defaults"
   | "board-formatting"
   | "board-constraints"
@@ -1182,6 +1188,23 @@ export interface BoardSetup {
   pages: Record<BoardSetupPage, Record<string, unknown>>;
   defaults: Partial<Record<BoardSetupPage, Record<string, unknown>>>;
   severities?: SeverityRow[];
+  choices?: BoardSetupChoices;
+}
+/** The board-file pages' choices (core-harness/src/board_file_setup.h BoardFileChoices()). */
+export interface BoardSetupChoices {
+  finishes: string[];
+  colors: Record<"silkscreen" | "soldermask" | "dielectric", { name: string; color: string }[]>;
+  materials: Record<"silkscreen" | "soldermask" | "dielectric", { name: string; epsilon_r: number; loss_tangent: number }[]>;
+  userLayers: { layer: string; name: string }[];
+}
+/** What a Board Setup change of the layers removes. */
+export interface BoardRemovals {
+  ok: boolean;
+  error?: string;
+  layers: { layer: string; items: number }[];
+  items: number;
+  /** Layers footprints keep items on (not removed, no longer shown). */
+  footprintLayers: string[];
 }
 export interface SchSetup {
   ok: boolean;
@@ -1564,6 +1587,11 @@ export interface Requests {
   /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
   "kicadweb.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
   "kicadweb.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
+  "kicadweb.boardsetup.v1.Removals": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, BoardRemovals];
+  "kicadweb.boardsetup.v1.Stackup": [
+    { state: Record<string, unknown>; copper_layers: number },
+    { ok: boolean; error?: string; layers?: Record<string, unknown>; report?: string },
+  ];
   "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
   "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];

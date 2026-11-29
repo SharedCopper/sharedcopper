@@ -10,6 +10,7 @@
  */
 
 #include "board_setup.h"
+#include "board_file_setup.h"
 #include "design_rules.h"
 #include "project_pieces.h"
 
@@ -551,6 +552,9 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
         for( const PIECE& p : pieces() )
             out.push_back( p.kiid );
 
+        for( const std::string& kiid : BoardFilePieceKiids() )
+            out.push_back( kiid );
+
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
@@ -562,7 +566,7 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
 
 bool KICADWEB::BoardPieceIs( const std::string& aKiid )
 {
-    return pieceOf( aKiid ) || aKiid == RULES_KIID || ProjectPieceIs( aKiid );
+    return pieceOf( aKiid ) || BoardFilePieceIs( aKiid ) || aKiid == RULES_KIID || ProjectPieceIs( aKiid );
 }
 
 
@@ -570,6 +574,9 @@ const char* KICADWEB::BoardPieceType( const std::string& aKiid )
 {
     if( aKiid == RULES_KIID )
         return "DESIGN_RULES";
+
+    if( BoardFilePieceIs( aKiid ) )
+        return BoardFilePieceType( aKiid );
 
     const PIECE* piece = pieceOf( aKiid );
     return piece ? piece->type : ProjectPieceType( aKiid );
@@ -579,7 +586,14 @@ const char* KICADWEB::BoardPieceType( const std::string& aKiid )
 json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
 {
     if( const PIECE* piece = pieceOf( aKiid ) )
-        return settingsJson( aBoard.GetDesignSettings(), *piece );
+    {
+        json state = settingsJson( aBoard.GetDesignSettings(), *piece );
+        BoardFileExtraJson( aBoard, aKiid, state );
+        return state;
+    }
+
+    if( BoardFilePieceIs( aKiid ) )
+        return BoardFilePieceJson( aBoard, aKiid );
 
     if( aKiid == RULES_KIID )
         return rulesState( BoardRules( aBoard ) );
@@ -588,9 +602,12 @@ json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
 }
 
 
-json KICADWEB::BoardPieceDefault( const std::string& aKiid )
+json KICADWEB::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
+
+    if( BoardFilePieceIs( aKiid ) )
+        return BoardFilePieceDefault( aBoard, aKiid );
 
     if( aKiid == RULES_KIID )
         return rulesState( "" );
@@ -602,6 +619,7 @@ json KICADWEB::BoardPieceDefault( const std::string& aKiid )
 
     // (a new board's lists are empty: "use netclass" alone, as the panel saves them)
     BoardPieceNormalize( aKiid, state );
+    BoardFileExtraDefault( aKiid, state );
     return state;
 }
 
@@ -621,8 +639,18 @@ std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string&
         return { "sharedcopper.design_rules" };
     }
 
+    if( BoardFilePieceIs( aKiid ) )
+    {
+        json before = BoardFilePieceJson( aBoard, aKiid );
+        BoardFilePieceSet( aBoard, aKiid, aState );
+        return before == BoardFilePieceJson( aBoard, aKiid ) ? std::set<std::string>()
+                                                              : std::set<std::string>{ aKiid };
+    }
+
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
+
+    BoardFileExtraSet( aBoard, aKiid, aState );
 
     BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
     json                   state = teardropsFromState( aState );
@@ -657,8 +685,14 @@ std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid 
     if( aKiid == RULES_KIID )
         return { RULES_POINTER };
 
+    if( BoardFilePieceIs( aKiid ) )
+        return BoardFilePiecePointers( aKiid );
+
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
+
+    for( const std::string& pointer : BoardFileExtraPointers( aKiid ) )
+        out.push_back( pointer );
 
     return out;
 }
@@ -770,8 +804,14 @@ std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aSt
         return "";
     }
 
+    if( BoardFilePieceIs( aKiid ) )
+        return BoardFilePieceCheck( aKiid, aState, aInvalid );
+
     if( !pieceOf( aKiid ) )
         return ProjectPieceCheck( aKiid, aState, aInvalid );
+
+    if( std::string problem = BoardFileExtraCheck( aKiid, aState, aInvalid ); !problem.empty() )
+        return problem;
 
     if( aKiid == "board-constraints" )
     {

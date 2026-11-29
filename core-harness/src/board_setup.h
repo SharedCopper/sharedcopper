@@ -16,8 +16,11 @@
  *   "board-tuning"      Length-tuning Patterns
  *   "board-severities"  Violation Severity
  *   "design-rules"      Custom Rules (the board's .kicad_dru, in the project file: design_rules.h)
+ * and the pages kept in the board file (board_file_setup.h): "board-stackup", "board-layers",
+ * "board-finish", "board-mask-paste", "board-drill-chart" (and "board-formatting"'s dashed lines and
+ * "board-zones"' hatch offsets).
  * The schematic has none of these: a project's download takes the "board" section of the project file
- * from the board's copy (project_file.h ProjectFileWithBoard()).
+ * from the board's copy (project_file.h ProjectFileWithBoard()); the board file is the board's.
  */
 
 #ifndef KICADWEB_BOARD_SETUP_H
@@ -45,8 +48,9 @@ const char* BoardPieceType( const std::string& aKiid );
 /// The piece's state as KiCad stores its parameters.
 nlohmann::json BoardPieceJson( BOARD& aBoard, const std::string& aKiid );
 
-/// KiCad's defaults (a new board's, as the dialog's Reset to Defaults).
-nlohmann::json BoardPieceDefault( const std::string& aKiid );
+/// KiCad's defaults (a new board's, as the dialog's Reset to Defaults; the board-file pages' are the
+/// board's layers with KiCad's values).
+nlohmann::json BoardPieceDefault( BOARD& aBoard, const std::string& aKiid );
 
 /// Set the parameters @a aState has, as loading them does. The JSON paths that changed.
 std::set<std::string> BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aState );

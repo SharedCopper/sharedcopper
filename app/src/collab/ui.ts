@@ -76,6 +76,8 @@ export interface CollabPage {
   setLayerActivator(fn: (layerId: number) => void): void;
   /** Look up a layer's theme color by board layer name. */
   layerColor(layerName: string): string | null;
+  /** The layer list again, after the board's layers changed. */
+  refreshLayers(): Promise<void>;
   /** The status bar's cursor coordinates (local origin, polar display). */
   coords: CursorReadout;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
@@ -348,11 +350,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await updateUnrouted();
 
   // A new project file (a peer's, an undo or redo, a restore) brings new net classes and presets: the
-  // same width and via stay chosen where the new lists have them, else the net class's (index 0).
+  // same width and via stay chosen where the new lists have them, else the net class's (index 0). Board
+  // Setup may also have changed the layers: the layer list and layer choices follow (a removed active
+  // layer gives way to F.Cu).
   let routerChoicesQueue = Promise.resolve();
   const refreshRouterChoices = async () => {
     const before = route.info?.ok ? route.info : null;
-    const info = await route.refreshInfo();
+    await page.refreshLayers();
+    let info = await route.refreshInfo();
+    if (info.ok && !info.copperLayers.some((l) => l.id === info.activeLayer)) {
+      await route.switchLayer(0);
+      info = await route.refreshInfo();
+      if (info.ok) page.markActiveLayer(info.activeLayer);
+    }
     if (before && info.ok) {
       const width = before.trackWidthIndex > 0 ? before.trackWidths[before.trackWidthIndex] : undefined;
       const wantWidth = width === undefined ? 0 : Math.max(0, info.trackWidths.findIndex((w, i) => i > 0 && w === width));
@@ -368,6 +378,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (Object.keys(cfg).length) await route.configure(cfg);
     }
     await fillRouterChoices();
+    fillZoneLayers();
   };
   session.onProjectFile(() => {
     routerChoicesQueue = routerChoicesQueue.then(refreshRouterChoices, refreshRouterChoices);
@@ -386,9 +397,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   zf<HTMLSelectElement>("net").replaceChildren(
     ...nets.map((n) => Object.assign(document.createElement("option"), { value: n.name, textContent: n.name || "<no net>" })),
   );
-  zf<HTMLSelectElement>("layer").replaceChildren(
-    ...(route.info?.copperLayers ?? []).map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
-  );
+  const fillZoneLayers = () => {
+    const select = zf<HTMLSelectElement>("layer");
+    const now = select.value;
+    select.replaceChildren(
+      ...(route.info?.copperLayers ?? []).map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
+    );
+    if ([...select.options].some((o) => o.value === now)) select.value = now;
+  };
+  fillZoneLayers();
 
   const showZoneSettings = (s: ZoneSettings) => {
     zf<HTMLSelectElement>("net").value = s.net ?? "";
