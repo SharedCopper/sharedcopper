@@ -29,6 +29,7 @@ S=$ROOT/scripts
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
 # M11
 step item-properties-smoke bash "$S/item-properties/smoke.sh"
+step item-properties bash "$S/item-properties-test.sh" cairo webgpu
 step board-setup-smoke bash "$S/board-setup/smoke.sh"
 step board-setup bash "$S/board-setup-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
