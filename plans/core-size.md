@@ -38,10 +38,10 @@ server suites outside it); it also takes the M11 thread's `~/build/.m10-run.lock
 |---|---|---|---|
 | `kicad-web-core.wasm`, before (`912620a`) | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 (10.39 MiB) |
 | `kicad-web-core.wasm`, after 1 (wx GUI) | 51,022,632 (48.66 MiB) | 15,254,979 | 10,212,519 (9.74 MiB) |
-| `kicad-web-core.wasm`, after 2 (importers out) | 44,797,030 (42.72 MiB) | 13,359,731 | 8,961,045 (8.55 MiB) |
+| `kicad-web-core.wasm`, after 2 (importers out, merged with M11 e3a) | 44,951,615 (42.87 MiB) | 13,412,332 | 8,996,585 (8.58 MiB) |
 | `kicad-web-import.wasm` (only to convert in the browser) | 20,548,389 (19.60 MiB) | 6,840,440 | 4,786,933 (4.57 MiB) |
 | `kicad-web-core.mjs`, before | 314,603 | 76,266 | 65,675 |
-| `kicad-web-core.mjs`, after 1 and 2 | 280,401 | 68,434 | 59,139 |
+| `kicad-web-core.mjs`, after 1 and 2 | 280,401 | 68,425 | 59,133 |
 | `kicad-web-import.mjs` | 216,791 | 53,411 | 46,522 |
 
 The browser converting also fetches the pinned fonts (17.2 MB raw, 7.4 MB brotli) unless a board page
@@ -57,7 +57,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 3. [x] wx GUI: gate, merge (`7046f1f`); CI run 46241110146 failed on an Ubuntu mirror (below)
 4. [x] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
 5. [x] Importers: upload/convert flow (browser or server, user's choice), browser test
-6. [ ] Importers: copy review [x], docs [x], gate [ ], merge, CI — **current**
+6. [ ] Importers: copy review [x], docs [x], gate [x], merge [x], CI — **current**
 
 ## Findings
 
@@ -123,7 +123,11 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 - Gate on increment 2 before the M11 e3a merge (2026-11-29): `m10-all.sh` all 0 but the WebGPU flakes
   project-sync U4 (green on rerun) and sch-symbols G6 (ISSUES.md: also without the gut); deploy test
   with the server converting; extras as increment 1's.
+- Gate on the tree merged with M11 e3a (`2fe1e12`, finished 2026-11-29 6:43 AM PST): `m10-all.sh`
+  every step 0, no flakes; M0 verdicts as before; conversion 27/27, browser conversion 33/33; mirror,
+  git, import, history (26/26, 39/39), autoroute, browser, git-image and hosting unload (16/16)
+  pass; hosting migrate fails as before this work (ISSUES.md).
 
 ## Where to resume
 
-Merged M11 e3a; re-gating, then push and watch CI. Afterwards remove `~/build/KiCadWeb-cs2`.
+Increment 2 pushed; watch its CI run. Afterwards remove `~/build/KiCadWeb-cs2`.
