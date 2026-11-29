@@ -1142,6 +1142,21 @@ Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions an
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment d1 (the Properties panel) — in progress, same worktree.
+
+Decisions (increment d1, Claude, 2026-11-29):
+- **KiCad's property system, as `PROPERTIES_PANEL`** (`core-harness/src/item_properties.h`): the properties every
+  selected item has (available and shown in design editors, choices alike), each with its value or "Mixed",
+  pcbnew's layer and net choices (`PCB_PROPERTIES_PANEL::updateLists()`), dynamic properties (fields); a set is one
+  commit over every item, refused whole by KiCad's validators; a pad's position moves its footprint.
+- Shown in the inspector as a "Properties" disclosure under its quick controls (no new page).
+- Left for d2: footprint fields add and remove, "Edit Text and Graphics Properties" (bulk), padstack editing.
+
+Steps (increment d1):
+1. [x] Core, page; smoke `scripts/item-properties/smoke.sh` (19 steps, 3 projects), e2e I1-I5; Gemini 4 Neon
+       review, docs
+2. [ ] Every suite, merge
+
 Increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files) — merged; same worktree,
 branch `m11-e3b` (merged with master after e3a).
 
