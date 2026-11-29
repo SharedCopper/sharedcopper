@@ -20,6 +20,9 @@
  *       kicad-cli pcb export specctra writes, named <out.dsn> as given)
  *   core-harness export <in.kicad_pcb> <command> <options.json text> <out dir>
  *       = kicad-cli pcb export <command> (pcb_exports.h: its options as JSON), the files written into <out dir>
+ *   core-harness import <other tool's board> <out dir> [<format>]
+ *       = kicad-cli pcb import [--format <format>] (import_board.h), the converted files written into
+ *       the (empty) <out dir>
  *   core-harness ses <in.kicad_pcb> <in.ses> <out.kicad_pcb> [<options.json>] [<result.json>]
  *       a router's session applied as one commit (AutorouteImportSes), the board saved as
  *       `pcb drc --save-board` saves it
@@ -46,6 +49,7 @@
 #include "footprints.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "import_board.h"
 #include "pcb_exports.h"
 #include "project_sync_script.h"
 #include "sch_collab.h"
@@ -585,6 +589,21 @@ int main( int argc, char** argv )
             fs::path path = fs::path( argv[5] ) / f.value( "name", "" );
             fs::create_directories( path.parent_path() );
             std::ofstream( path, std::ios::binary ) << KICADWEB::SchBase64Decode( f.value( "data", "" ) );
+            f.erase( "data" );
+        }
+
+        rc = r.value( "ok", false ) ? 0 : 1;
+        result = r.dump();
+    }
+    else if( cmd == "import" && ( argc == 4 || argc == 5 ) )
+    {
+        namespace fs = std::filesystem;
+        fs::create_directories( argv[3] );
+        nlohmann::json r = nlohmann::json::parse( KICADWEB::ImportBoard( argv[2], argc == 5 ? argv[4] : "auto", argv[3] ) );
+
+        for( nlohmann::json& f : r["files"] )
+        {
+            f["bytes"] = KICADWEB::SchBase64Decode( f.value( "data", "" ) ).size();
             f.erase( "data" );
         }
 

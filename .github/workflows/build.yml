@@ -99,6 +99,9 @@ jobs:
           curl -fsS http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
           # The autorouter: Freerouting on the image's JRE
           curl -fsS http://127.0.0.1:8080/healthz | grep -q '"autoroute":"Freerouting '
+          # Other tools' boards: the importer module, and the server converting with it
+          curl -fsS http://127.0.0.1:8080/healthz | grep -q '"convert":true'
+          curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-import.wasm | grep -qi '^content-encoding: br'
           docker exec sc /opt/java/openjdk/bin/java -version
           curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/
           # The source offer every page links to: this exact commit

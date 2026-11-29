@@ -6,14 +6,13 @@
  * Mirrors what kicad-cli does before running a PCB job (kicad/kicad_cli.cpp PGM_KICAD::OnPgmInit
  * and pcbnew/pcbnew.cpp IFACE::OnKifaceStart), minus the parts that belong to the desktop
  * application: the job handler (the board export jobs run through pcb_exports.h instead), API handlers,
- * git merge drivers and the 3D viewer settings.
+ * git merge drivers and the 3D viewer settings. The other faces and the jobs pcbnew's face runs are the
+ * program's (HeadlessFaces()).
  * The program/kiface shape follows KiCad's qa/qa_utils/test_app_main.cpp.
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
 #include "headless_app.h"
-#include "pcb_exports.h"
-#include "schematic.h"
 
 #include <clocale>
 
@@ -64,16 +63,15 @@ struct HEADLESS_KIFACE : public KIFACE_BASE
 
     void* IfaceOrAddress( int aDataId ) override { return nullptr; }
 
-    // kicad-cli's board export commands send their jobs here (pcb_exports.h)
+    // kicad-cli's commands send their jobs here
     int HandleJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter ) override
     {
-        return KICADWEB::RunPcbJob( aJob, aReporter, aProgressReporter );
+        return KICADWEB::HeadlessFaces().job( aJob, aReporter, aProgressReporter );
     }
 };
 
 
-/// A KIWAY whose faces are the statically linked headless kifaces: pcbnew, eeschema, and cvpcb's
-/// footprint services (which ERC and the netlist exporters ask for).
+/// A KIWAY whose faces are the statically linked headless kifaces: pcbnew, and the program's others.
 struct HEADLESS_KIWAY : public KIWAY
 {
     HEADLESS_KIWAY() :
@@ -85,10 +83,8 @@ struct HEADLESS_KIWAY : public KIWAY
     {
         switch( aFaceId )
         {
-        case FACE_PCB:   return &Kiface();
-        case FACE_SCH:   return KICADWEB::SchKiface();
-        case FACE_CVPCB: return KICADWEB::CvpcbKiface();
-        default:         return nullptr;
+        case FACE_PCB: return &Kiface();
+        default:       return KICADWEB::HeadlessFaces().face( aFaceId );
         }
     }
 };
@@ -179,8 +175,7 @@ bool KICADWEB::StartHeadless( int aArgc, char** aArgv, wxString* aError )
     }
 
     // kicad-cli starts a face when a job first asks for it; these start up front.
-    if( !KICADWEB::SchKiface()->OnKifaceStart( &Pgm(), KFCTL_CLI, g_kiway )
-        || !KICADWEB::CvpcbKiface()->OnKifaceStart( &Pgm(), KFCTL_CLI, g_kiway ) )
+    if( !HeadlessFaces().start( Pgm(), *g_kiway ) )
     {
         *aError = wxS( "eeschema/cvpcb kiface start failed" );
         return false;

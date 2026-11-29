@@ -1,0 +1,1041 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 20:31:43 -0800
+Subject: [PATCH] pcbnew: move the board import job out of the jobs handler
+
+`kicad-cli pcb import`'s job, unchanged, with its layer-name helper, as
+RunPcbImportJob() in pcb_import_job.cpp, so a headless program without the
+jobs handler runs kicad-cli's import.  The jobs handler calls it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt          |   1 +
+ pcbnew/pcb_import_job.cpp      | 496 +++++++++++++++++++++++++++++++++
+ pcbnew/pcb_import_job.h        |  35 +++
+ pcbnew/pcbnew_jobs_handler.cpp | 447 +----------------------------
+ 4 files changed, 534 insertions(+), 445 deletions(-)
+ create mode 100644 pcbnew/pcb_import_job.cpp
+ create mode 100644 pcbnew/pcb_import_job.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 9f647a7406083e8c2255b534db98c60723f74fcc..5bdd56a652122dd7f0b5882cbd6aba096d68893c 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -482,6 +482,7 @@ set( PCBNEW_CLASS_SRCS
+     pcb_layer_box_selector.cpp
+     pcb_edit_frame.cpp
+     pcb_export_jobs.cpp
++    pcb_import_job.cpp
+     pcb_plotter.cpp
+     pcbnew_config.cpp
+     pcbnew_jobs_handler.cpp
+diff --git a/pcbnew/pcb_import_job.cpp b/pcbnew/pcb_import_job.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b88630a08a2295562a23a1e847ea62cbaab6abe
+--- /dev/null
++++ b/pcbnew/pcb_import_job.cpp
+@@ -0,0 +1,496 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <pcb_import_job.h>
++#include <board.h>
++#include <cli/exit_codes.h>
++#include <footprint.h>
++#include <footprint_import_reconciler.h>
++#include <import_net_names.h>
++#include <jobs/job_import_utils.h>
++#include <jobs/job_pcb_import.h>
++#include <lset.h>
++#include <pcb_io/common/plugin_common_layer_mapping.h>
++#include <pcb_io/pcb_io_mgr.h>
++#include <pcb_track.h>
++#include <pgm_base.h>
++#include <reporter.h>
++#include <settings/settings_manager.h>
++#include <wildcards_and_files_ext.h>
++#include <zone.h>
++
++#include <map>
++#include <memory>
++#include <set>
++#include <vector>
++#include <nlohmann/json.hpp>
++#include <wx/file.h>
++#include <wx/filename.h>
++#include <page_info.h>
++#include <base_units.h>
++
++
++// Resolve a KiCad layer name (canonical board-file name such as "F.Cu", or the GUI display name)
++// to its layer id.  Returns UNDEFINED_LAYER when no layer matches.
++static PCB_LAYER_ID resolveKiCadLayerName( const wxString& aName )
++{
++    for( PCB_LAYER_ID layer : LSET::AllLayersMask().Seq() )
++    {
++        if( LSET::Name( layer ) == aName || LayerName( layer ) == aName )
++            return layer;
++    }
++
++    return UNDEFINED_LAYER;
++}
++
++
++int RunPcbImportJob( JOB* aJob, REPORTER& aReporter )
++{
++    JOB_PCB_IMPORT* job = dynamic_cast<JOB_PCB_IMPORT*>( aJob );
++
++    if( !job )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    // Check that input file exists
++    if( !wxFile::Exists( job->m_inputFile ) )
++    {
++        aReporter.Report( wxString::Format( _( "Input file not found: '%s'\n" ), job->m_inputFile ),
++                            RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++    }
++
++    // Map job format to PCB_IO file type
++    PCB_IO_MGR::PCB_FILE_T fileType = PCB_IO_MGR::PCB_FILE_UNKNOWN;
++
++    switch( job->m_format )
++    {
++    case JOB_PCB_IMPORT::FORMAT::AUTO:
++        fileType = PCB_IO_MGR::FindPluginTypeFromBoardPath( job->m_inputFile );
++        break;
++
++    // "pads" names the vendor format, not the dialect: PADS writes both an ASCII export and a
++    // binary PowerPCB database, and both use the .pcb extension. Resolve the dialect by content
++    // so an explicit --format pads on a binary file imports it instead of handing it to the ASCII
++    // reader, which parses nothing and silently yields an empty board.
++    case JOB_PCB_IMPORT::FORMAT::PADS_ASCII:
++        fileType = PCB_IO_MGR::FindPluginTypeFromBoardPath( job->m_inputFile ) == PCB_IO_MGR::PADS_BINARY
++                                                                                           ? PCB_IO_MGR::PADS_BINARY
++                                                                                           : PCB_IO_MGR::PADS;
++        break;
++
++    case JOB_PCB_IMPORT::FORMAT::ALTIUM:     fileType = PCB_IO_MGR::ALTIUM_DESIGNER;     break;
++    case JOB_PCB_IMPORT::FORMAT::EAGLE:      fileType = PCB_IO_MGR::EAGLE;               break;
++    case JOB_PCB_IMPORT::FORMAT::CADSTAR:    fileType = PCB_IO_MGR::CADSTAR_PCB_ARCHIVE; break;
++    case JOB_PCB_IMPORT::FORMAT::FABMASTER:  fileType = PCB_IO_MGR::FABMASTER;           break;
++    case JOB_PCB_IMPORT::FORMAT::PCAD:       fileType = PCB_IO_MGR::PCAD;                break;
++    case JOB_PCB_IMPORT::FORMAT::SOLIDWORKS: fileType = PCB_IO_MGR::SOLIDWORKS_PCB;      break;
++    case JOB_PCB_IMPORT::FORMAT::EASYPC:     fileType = PCB_IO_MGR::EASYPC;              break;
++    case JOB_PCB_IMPORT::FORMAT::TARGET3001: fileType = PCB_IO_MGR::TARGET3001;          break;
++    }
++
++    // FindPluginTypeFromBoardPath returns FILE_TYPE_NONE (not PCB_FILE_UNKNOWN) when no plugin
++    // claims the file.  Quiet sentinel: lets the top-level `import` command try the schematic face.
++    if( fileType == PCB_IO_MGR::PCB_FILE_UNKNOWN || fileType == PCB_IO_MGR::FILE_TYPE_NONE )
++    {
++        aReporter.Report( wxString::Format( _( "No PCB importer recognizes the file format of '%s'\n" ),
++                                              job->m_inputFile ),
++                            RPT_SEVERITY_INFO );
++        return CLI::EXIT_CODES::ERR_UNKNOWN_FILE_FORMAT;
++    }
++
++    if( job->m_probeOnly )
++    {
++        IO_RELEASER<PCB_IO> pi( PCB_IO_MGR::FindPlugin( fileType ) );
++
++        if( !pi )
++        {
++            aReporter.Report( wxString::Format( _( "No plugin found for file type '%s'\n" ),
++                                                  PCB_IO_MGR::ShowType( fileType ) ),
++                                RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        try
++        {
++            job->m_projectBoards = pi->EnumerateProjectBoards( job->m_inputFile );
++        }
++        catch( const IO_ERROR& ioe )
++        {
++            aReporter.Report( wxString::Format( _( "Failed to inspect board project: %s\n" ), ioe.What() ),
++                                RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++        }
++
++        return CLI::EXIT_CODES::SUCCESS;
++    }
++
++
++    // Determine output path
++    wxString outputPath = job->GetConfiguredOutputPath();
++
++    if( outputPath.IsEmpty() )
++        outputPath = DefaultImportOutputPath( job->m_inputFile, FILEEXT::KiCadPcbFileExtension );
++
++    // The generated footprint library and its table row belong to the *active* project, so an
++    // import with no project loaded needs a transient active one at the output location (never
++    // written to disk; LoadProject returns false yet still registers it, hence the GetProject()
++    // check).
++    SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
++    PROJECT*          projectPtr = nullptr;
++    bool              createdTransientProject = false;
++
++    if( mgr.IsProjectOpenNotDummy() )
++    {
++        projectPtr = &mgr.Prj();
++    }
++    else
++    {
++        wxFileName projectFn( outputPath );
++        projectFn.SetExt( FILEEXT::ProjectFileExtension );
++
++        // PROJECT requires an absolute path; -o may be relative to the working directory
++        projectFn.MakeAbsolute();
++
++        mgr.LoadProject( projectFn.GetFullPath(), true );
++        projectPtr = mgr.GetProject( projectFn.GetFullPath() );
++        createdTransientProject = ( projectPtr != nullptr );
++    }
++
++    if( !projectPtr )
++    {
++        aReporter.Report( _( "Could not establish a project for the import\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    // unloads the transient project on every exit path
++    struct TRANSIENT_PROJECT_GUARD
++    {
++        SETTINGS_MANAGER& m_mgr;
++        PROJECT*          m_project;
++        bool              m_active;
++
++        ~TRANSIENT_PROJECT_GUARD()
++        {
++            if( m_active )
++                m_mgr.UnloadProject( m_project, false );
++        }
++    } transientProjectGuard{ mgr, projectPtr, createdTransientProject };
++
++    std::unique_ptr<BOARD> board;
++
++    struct BOARD_PROJECT_GUARD
++    {
++        std::unique_ptr<BOARD>& board;
++
++        ~BOARD_PROJECT_GUARD()
++        {
++            if( board )
++                board->ClearProject();
++        }
++    } boardProjectGuard{ board };
++
++    wxString               formatName = PCB_IO_MGR::ShowType( fileType );
++    std::vector<wxString>  warnings;
++
++    // Real source-to-KiCad layer decisions, captured by our mapping callback so the report can
++    // show them and so explicit overrides can be validated.
++    struct CAPTURED_LAYER
++    {
++        wxString     m_source;
++        PCB_LAYER_ID m_target;
++        wxString     m_method;
++    };
++
++    std::vector<CAPTURED_LAYER> capturedLayers;
++    std::set<wxString>          seenSourceLayers;
++    bool                        layersCaptured = false;
++
++    try
++    {
++        // Declared before the plugin so it outlives the plugin's pointer to it
++        IMPORT_MESSAGE_COLLECTOR importMessages( aReporter );
++        IO_RELEASER<PCB_IO>      pi( PCB_IO_MGR::FindPlugin( fileType ) );
++
++        if( !pi )
++        {
++            aReporter.Report( wxString::Format( _( "No plugin found for file type '%s'\n" ), formatName ),
++                                RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++
++        // Without this the importer's warnings never reach the import report
++        pi->SetReporter( &importMessages );
++
++        // Replace the plugin's default best-guess callback so we can apply explicit overrides and
++        // capture the resulting mapping.  Only mappable importers expose their source layers; for
++        // others the report falls back to listing the imported board's enabled layers.
++        if( LAYER_MAPPABLE_PLUGIN* mappable = dynamic_cast<LAYER_MAPPABLE_PLUGIN*>( pi.get() ) )
++        {
++            if( !job->m_layerMap.empty() || job->m_reportFormat != IMPORT_REPORT_FORMAT::NONE )
++            {
++                mappable->RegisterCallback(
++                        [&]( const std::vector<INPUT_LAYER_DESC>& aDescs )
++                                -> std::map<wxString, PCB_LAYER_ID>
++                        {
++                            std::map<wxString, PCB_LAYER_ID> result;
++
++                            for( const INPUT_LAYER_DESC& desc : aDescs )
++                            {
++                                PCB_LAYER_ID target = desc.AutoMapLayer;
++                                wxString     method = wxS( "auto" );
++
++                                if( auto it = job->m_layerMap.find( desc.Name );
++                                    it != job->m_layerMap.end() )
++                                {
++                                    PCB_LAYER_ID resolved = resolveKiCadLayerName( it->second );
++
++                                    if( resolved == UNDEFINED_LAYER )
++                                    {
++                                        warnings.push_back( wxString::Format(
++                                                _( "Layer map entry '%s' -> '%s' names an unknown "
++                                                   "KiCad layer; using automatic mapping instead" ),
++                                                desc.Name, it->second ) );
++                                    }
++                                    else if( !desc.PermittedLayers.Contains( resolved ) )
++                                    {
++                                        warnings.push_back( wxString::Format(
++                                                _( "Layer map entry '%s' -> '%s' is not a permitted "
++                                                   "target for this layer; using automatic mapping "
++                                                   "instead" ),
++                                                desc.Name, it->second ) );
++                                    }
++                                    else
++                                    {
++                                        target = resolved;
++                                        method = wxS( "explicit" );
++                                    }
++                                }
++
++                                if( desc.Required && target == UNDEFINED_LAYER )
++                                {
++                                    warnings.push_back( wxString::Format(
++                                            _( "No KiCad layer mapping for required source layer "
++                                               "'%s'; its items will not be imported" ),
++                                            desc.Name ) );
++                                }
++
++                                result.emplace( desc.Name, target );
++                                capturedLayers.push_back( { desc.Name, target, method } );
++                                seenSourceLayers.insert( desc.Name );
++                            }
++
++                            layersCaptured = true;
++                            return result;
++                        } );
++            }
++        }
++        else if( !job->m_layerMap.empty() )
++        {
++            warnings.push_back( _( "A layer map was provided, but this importer does not support "
++                                   "layer remapping; it will be ignored" ) );
++        }
++
++        aReporter.Report( wxString::Format( _( "Importing '%s' using %s format...\n" ),
++                                              job->m_inputFile, formatName ),
++                            RPT_SEVERITY_INFO );
++
++        // LoadBoard reports load failures and user cancellations by throwing.
++        try
++        {
++            // pcb_id selects a board only within an EasyEDA Pro project.  Other importers must
++            // continue receiving no properties so their existing design-settings import paths remain
++            // unchanged.
++            const std::map<std::string, UTF8>* importProperties = nullptr;
++            std::map<std::string, UTF8>        importPropertyStorage;
++
++            if( fileType == PCB_IO_MGR::EASYEDAPRO || fileType == PCB_IO_MGR::EASYEDAPRO_V3 )
++            {
++                if( !job->m_importPcbId.empty() )
++                {
++                    importPropertyStorage.emplace( "pcb_id", std::string( job->m_importPcbId.ToUTF8() ) );
++                    importProperties = &importPropertyStorage;
++                }
++            }
++            else if( fileType == PCB_IO_MGR::EAGLE )
++            {
++                // PCB_IO_EAGLE uses these to center the BOARD
++                PAGE_INFO defaultPaper;
++                VECTOR2I  pageSize = defaultPaper.GetSizeIU( pcbIUScale.IU_PER_MILS );
++                importPropertyStorage["page_width"] = std::to_string( pageSize.x );
++                importPropertyStorage["page_height"] = std::to_string( pageSize.y );
++                importProperties = &importPropertyStorage;
++            }
++
++
++            board = pi->LoadBoard( job->m_inputFile, importProperties, projectPtr );
++        }
++        catch( const IO_CANCELLED& ioce )
++        {
++            // We should not be here, as the plugin should not have used an interactive dialog
++            // in the CLI context.
++            // But technically the file is not invalid
++            aReporter.Report( wxString::Format( _( "Unexpected cancellation: %s\n" ), ioce.What() ),
++                                RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++        catch( const IO_ERROR& ioe )
++        {
++            aReporter.Report( wxString::Format( _( "Failed to load board: %s\n" ), ioe.What() ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++        }
++        board->SetProject( projectPtr, job->m_isPartOfMultiBoardProject );
++
++
++
++        if( !ApplyImportedNetNameMap( *board, job->m_netNameMap, aReporter ) )
++            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++        // Extract a project footprint library and re-link FPIDs, as the board editor does.
++        // Each EasyEDA Pro project board needs a distinct cache; using the archive name makes
++        // every board compete to publish the same .pretty directory.
++        if( PCB_IO_MGR::ImportGeneratesProjectLibrary( fileType ) )
++        {
++            const wxString reconciliationPath = job->m_importPcbId.empty() ? job->m_inputFile : outputPath;
++            ReconcileImportedFootprints( *pi, *board, *projectPtr, reconciliationPath, nullptr, aReporter );
++        }
++
++        // Flag explicit map entries that never matched a source layer so typos do not pass silently.
++        if( layersCaptured )
++        {
++            for( const auto& [source, target] : job->m_layerMap )
++            {
++                if( !seenSourceLayers.contains( source ) )
++                {
++                    warnings.push_back( wxString::Format( _( "Layer map entry '%s' does not match any source layer "
++                                                             "in the imported file; it will be ignored" ),
++                                                          source ) );
++                }
++            }
++        }
++
++        // Save as KiCad format
++
++        IO_RELEASER<PCB_IO> kicadPlugin( PCB_IO_MGR::FindPlugin( PCB_IO_MGR::KICAD_SEXP ) );
++        kicadPlugin->SaveBoard( outputPath, *board );
++        wxString importedRules = pi->GetImportedDesignRules();
++
++        if( !importedRules.IsEmpty() )
++        {
++            wxFileName rulesPath( outputPath );
++            rulesPath.SetExt( FILEEXT::DesignRulesFileExtension );
++
++            wxFile rulesFile( rulesPath.GetFullPath(), wxFile::write );
++
++            if( rulesFile.IsOpened() )
++            {
++                rulesFile.Write( importedRules );
++            }
++            else
++            {
++                aReporter.Report( wxString::Format( _( "Could not write imported design rules to '%s'\n" ),
++                                                      rulesPath.GetFullPath() ),
++                                    RPT_SEVERITY_WARNING );
++            }
++        }
++
++        aReporter.Report( wxString::Format( _( "Successfully saved imported board to '%s'\n" ), outputPath ),
++                            RPT_SEVERITY_INFO );
++
++        // Generate report if requested
++        IMPORT_REPORT_DATA reportData;
++        importMessages.Flush( job->m_reportFormat, reportData );
++
++        if( job->m_reportFormat != IMPORT_REPORT_FORMAT::NONE )
++        {
++            reportData.m_sourceFile = wxFileName( job->m_inputFile ).GetFullName();
++            reportData.m_sourceFormat = formatName;
++            reportData.m_outputFile = wxFileName( outputPath ).GetFullName();
++
++            size_t trackCount = 0;
++            size_t viaCount = 0;
++
++            for( PCB_TRACK* track : board->Tracks() )
++            {
++                if( track->Type() == PCB_VIA_T )
++                    viaCount++;
++                else
++                    trackCount++;
++            }
++
++            reportData.m_statistics = {
++                { wxS( "footprints" ), board->Footprints().size() },
++                { wxS( "tracks" ), trackCount },
++                { wxS( "vias" ), viaCount },
++                { wxS( "zones" ), board->Zones().size() }
++            };
++
++            // Build layer mapping info, carried only in the JSON report.  Prefer the real
++            // source-to-KiCad decisions captured during load; fall back to the imported board's
++            // enabled layers for importers that do not expose a mappable layer set.
++            nlohmann::json layerMappings = nlohmann::json::object();
++
++            if( layersCaptured )
++            {
++                for( const CAPTURED_LAYER& mapped : capturedLayers )
++                {
++                    std::string kicadLayer = mapped.m_target == UNDEFINED_LAYER
++                                                     ? std::string()
++                                                     : LSET::Name( mapped.m_target ).ToStdString();
++
++                    layerMappings[mapped.m_source.ToStdString()] = {
++                        { "kicad_layer", kicadLayer },
++                        { "method", mapped.m_method.ToStdString() }
++                    };
++                }
++            }
++            else
++            {
++                for( PCB_LAYER_ID layer : board->GetEnabledLayers().Seq() )
++                {
++                    wxString layerName = board->GetLayerName( layer );
++
++                    layerMappings[layerName.ToStdString()] = {
++                        { "kicad_layer", LSET::Name( layer ).ToStdString() },
++                        { "method", "auto" }
++                    };
++                }
++            }
++
++            reportData.m_extraJson["layer_mapping"] = layerMappings;
++            reportData.m_warnings.insert( reportData.m_warnings.end(), warnings.begin(), warnings.end() );
++
++            if( !WriteImportReport( &aReporter, job->m_reportFormat, job->m_reportFile, reportData ) )
++                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++        }
++        else
++        {
++            // No report requested, but explicit-mapping problems still need to surface.
++            for( const wxString& warning : warnings )
++                aReporter.Report( warning + wxS( "\n" ), RPT_SEVERITY_WARNING );
++        }
++    }
++    catch( const IO_ERROR& ioe )
++    {
++        aReporter.Report( wxString::Format( _( "Error during import: %s\n" ), ioe.What() ), RPT_SEVERITY_ERROR );
++
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    return CLI::EXIT_CODES::SUCCESS;
++}
+diff --git a/pcbnew/pcb_import_job.h b/pcbnew/pcb_import_job.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee010d359d44d0e75c06e2ecd2b62cbdcf9f4609
+--- /dev/null
++++ b/pcbnew/pcb_import_job.h
+@@ -0,0 +1,35 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef PCB_IMPORT_JOB_H
++#define PCB_IMPORT_JOB_H
++
++class JOB;
++class REPORTER;
++
++/**
++ * `kicad-cli pcb import`: load another tool's board (#JOB_PCB_IMPORT) with its importer and save
++ * it as a KiCad board, with the import report the job asks for.  The jobs handler's job, here so
++ * a headless program without the handler runs it.
++ *
++ * @return a CLI::EXIT_CODES value.
++ */
++int RunPcbImportJob( JOB* aJob, REPORTER& aReporter );
++
++#endif
+diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
+index ccd27d296f766870802335978e5035aa5fc45083..bc6429c920f8139bcade447dc0dc28daf2931224 100644
+--- a/pcbnew/pcbnew_jobs_handler.cpp
++++ b/pcbnew/pcbnew_jobs_handler.cpp
+@@ -80,6 +80,7 @@
+ #include <jobs/job_pcb_render.h>
+ #include <jobs/job_pcb_drc.h>
+ #include <jobs/job_pcb_import.h>
++#include <pcb_import_job.h>
+ #include <jobs/job_import_utils.h>
+ #include <jobs/job_pcb_upgrade.h>
+ #include <jobs/job_pcb_downgrade.h>
+@@ -2273,453 +2274,9 @@ DS_PROXY_VIEW_ITEM* PCBNEW_JOBS_HANDLER::getDrawingSheetProxyView( BOARD* aBrd )
+ 
+ 
+ 
+-// Resolve a KiCad layer name (canonical board-file name such as "F.Cu", or the GUI display name)
+-// to its layer id.  Returns UNDEFINED_LAYER when no layer matches.
+-static PCB_LAYER_ID resolveKiCadLayerName( const wxString& aName )
+-{
+-    for( PCB_LAYER_ID layer : LSET::AllLayersMask().Seq() )
+-    {
+-        if( LSET::Name( layer ) == aName || LayerName( layer ) == aName )
+-            return layer;
+-    }
+-
+-    return UNDEFINED_LAYER;
+-}
+-
+-
+ int PCBNEW_JOBS_HANDLER::JobImport( JOB* aJob )
+ {
+-    JOB_PCB_IMPORT* job = dynamic_cast<JOB_PCB_IMPORT*>( aJob );
+-
+-    if( !job )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    // Check that input file exists
+-    if( !wxFile::Exists( job->m_inputFile ) )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Input file not found: '%s'\n" ), job->m_inputFile ),
+-                            RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-    }
+-
+-    // Map job format to PCB_IO file type
+-    PCB_IO_MGR::PCB_FILE_T fileType = PCB_IO_MGR::PCB_FILE_UNKNOWN;
+-
+-    switch( job->m_format )
+-    {
+-    case JOB_PCB_IMPORT::FORMAT::AUTO:
+-        fileType = PCB_IO_MGR::FindPluginTypeFromBoardPath( job->m_inputFile );
+-        break;
+-
+-    // "pads" names the vendor format, not the dialect: PADS writes both an ASCII export and a
+-    // binary PowerPCB database, and both use the .pcb extension. Resolve the dialect by content
+-    // so an explicit --format pads on a binary file imports it instead of handing it to the ASCII
+-    // reader, which parses nothing and silently yields an empty board.
+-    case JOB_PCB_IMPORT::FORMAT::PADS_ASCII:
+-        fileType = PCB_IO_MGR::FindPluginTypeFromBoardPath( job->m_inputFile ) == PCB_IO_MGR::PADS_BINARY
+-                                                                                           ? PCB_IO_MGR::PADS_BINARY
+-                                                                                           : PCB_IO_MGR::PADS;
+-        break;
+-
+-    case JOB_PCB_IMPORT::FORMAT::ALTIUM:     fileType = PCB_IO_MGR::ALTIUM_DESIGNER;     break;
+-    case JOB_PCB_IMPORT::FORMAT::EAGLE:      fileType = PCB_IO_MGR::EAGLE;               break;
+-    case JOB_PCB_IMPORT::FORMAT::CADSTAR:    fileType = PCB_IO_MGR::CADSTAR_PCB_ARCHIVE; break;
+-    case JOB_PCB_IMPORT::FORMAT::FABMASTER:  fileType = PCB_IO_MGR::FABMASTER;           break;
+-    case JOB_PCB_IMPORT::FORMAT::PCAD:       fileType = PCB_IO_MGR::PCAD;                break;
+-    case JOB_PCB_IMPORT::FORMAT::SOLIDWORKS: fileType = PCB_IO_MGR::SOLIDWORKS_PCB;      break;
+-    case JOB_PCB_IMPORT::FORMAT::EASYPC:     fileType = PCB_IO_MGR::EASYPC;              break;
+-    case JOB_PCB_IMPORT::FORMAT::TARGET3001: fileType = PCB_IO_MGR::TARGET3001;          break;
+-    }
+-
+-    // FindPluginTypeFromBoardPath returns FILE_TYPE_NONE (not PCB_FILE_UNKNOWN) when no plugin
+-    // claims the file.  Quiet sentinel: lets the top-level `import` command try the schematic face.
+-    if( fileType == PCB_IO_MGR::PCB_FILE_UNKNOWN || fileType == PCB_IO_MGR::FILE_TYPE_NONE )
+-    {
+-        m_reporter->Report( wxString::Format( _( "No PCB importer recognizes the file format of '%s'\n" ),
+-                                              job->m_inputFile ),
+-                            RPT_SEVERITY_INFO );
+-        return CLI::EXIT_CODES::ERR_UNKNOWN_FILE_FORMAT;
+-    }
+-
+-    if( job->m_probeOnly )
+-    {
+-        IO_RELEASER<PCB_IO> pi( PCB_IO_MGR::FindPlugin( fileType ) );
+-
+-        if( !pi )
+-        {
+-            m_reporter->Report( wxString::Format( _( "No plugin found for file type '%s'\n" ),
+-                                                  PCB_IO_MGR::ShowType( fileType ) ),
+-                                RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        try
+-        {
+-            job->m_projectBoards = pi->EnumerateProjectBoards( job->m_inputFile );
+-        }
+-        catch( const IO_ERROR& ioe )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Failed to inspect board project: %s\n" ), ioe.What() ),
+-                                RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-        }
+-
+-        return CLI::EXIT_CODES::SUCCESS;
+-    }
+-
+-
+-    // Determine output path
+-    wxString outputPath = job->GetConfiguredOutputPath();
+-
+-    if( outputPath.IsEmpty() )
+-        outputPath = DefaultImportOutputPath( job->m_inputFile, FILEEXT::KiCadPcbFileExtension );
+-
+-    // The generated footprint library and its table row belong to the *active* project, so an
+-    // import with no project loaded needs a transient active one at the output location (never
+-    // written to disk; LoadProject returns false yet still registers it, hence the GetProject()
+-    // check).
+-    SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
+-    PROJECT*          projectPtr = nullptr;
+-    bool              createdTransientProject = false;
+-
+-    if( mgr.IsProjectOpenNotDummy() )
+-    {
+-        projectPtr = &mgr.Prj();
+-    }
+-    else
+-    {
+-        wxFileName projectFn( outputPath );
+-        projectFn.SetExt( FILEEXT::ProjectFileExtension );
+-
+-        // PROJECT requires an absolute path; -o may be relative to the working directory
+-        projectFn.MakeAbsolute();
+-
+-        mgr.LoadProject( projectFn.GetFullPath(), true );
+-        projectPtr = mgr.GetProject( projectFn.GetFullPath() );
+-        createdTransientProject = ( projectPtr != nullptr );
+-    }
+-
+-    if( !projectPtr )
+-    {
+-        m_reporter->Report( _( "Could not establish a project for the import\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    // unloads the transient project on every exit path
+-    struct TRANSIENT_PROJECT_GUARD
+-    {
+-        SETTINGS_MANAGER& m_mgr;
+-        PROJECT*          m_project;
+-        bool              m_active;
+-
+-        ~TRANSIENT_PROJECT_GUARD()
+-        {
+-            if( m_active )
+-                m_mgr.UnloadProject( m_project, false );
+-        }
+-    } transientProjectGuard{ mgr, projectPtr, createdTransientProject };
+-
+-    std::unique_ptr<BOARD> board;
+-
+-    struct BOARD_PROJECT_GUARD
+-    {
+-        std::unique_ptr<BOARD>& board;
+-
+-        ~BOARD_PROJECT_GUARD()
+-        {
+-            if( board )
+-                board->ClearProject();
+-        }
+-    } boardProjectGuard{ board };
+-
+-    wxString               formatName = PCB_IO_MGR::ShowType( fileType );
+-    std::vector<wxString>  warnings;
+-
+-    // Real source-to-KiCad layer decisions, captured by our mapping callback so the report can
+-    // show them and so explicit overrides can be validated.
+-    struct CAPTURED_LAYER
+-    {
+-        wxString     m_source;
+-        PCB_LAYER_ID m_target;
+-        wxString     m_method;
+-    };
+-
+-    std::vector<CAPTURED_LAYER> capturedLayers;
+-    std::set<wxString>          seenSourceLayers;
+-    bool                        layersCaptured = false;
+-
+-    try
+-    {
+-        // Declared before the plugin so it outlives the plugin's pointer to it
+-        IMPORT_MESSAGE_COLLECTOR importMessages( *m_reporter );
+-        IO_RELEASER<PCB_IO>      pi( PCB_IO_MGR::FindPlugin( fileType ) );
+-
+-        if( !pi )
+-        {
+-            m_reporter->Report( wxString::Format( _( "No plugin found for file type '%s'\n" ), formatName ),
+-                                RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-
+-        // Without this the importer's warnings never reach the import report
+-        pi->SetReporter( &importMessages );
+-
+-        // Replace the plugin's default best-guess callback so we can apply explicit overrides and
+-        // capture the resulting mapping.  Only mappable importers expose their source layers; for
+-        // others the report falls back to listing the imported board's enabled layers.
+-        if( LAYER_MAPPABLE_PLUGIN* mappable = dynamic_cast<LAYER_MAPPABLE_PLUGIN*>( pi.get() ) )
+-        {
+-            if( !job->m_layerMap.empty() || job->m_reportFormat != IMPORT_REPORT_FORMAT::NONE )
+-            {
+-                mappable->RegisterCallback(
+-                        [&]( const std::vector<INPUT_LAYER_DESC>& aDescs )
+-                                -> std::map<wxString, PCB_LAYER_ID>
+-                        {
+-                            std::map<wxString, PCB_LAYER_ID> result;
+-
+-                            for( const INPUT_LAYER_DESC& desc : aDescs )
+-                            {
+-                                PCB_LAYER_ID target = desc.AutoMapLayer;
+-                                wxString     method = wxS( "auto" );
+-
+-                                if( auto it = job->m_layerMap.find( desc.Name );
+-                                    it != job->m_layerMap.end() )
+-                                {
+-                                    PCB_LAYER_ID resolved = resolveKiCadLayerName( it->second );
+-
+-                                    if( resolved == UNDEFINED_LAYER )
+-                                    {
+-                                        warnings.push_back( wxString::Format(
+-                                                _( "Layer map entry '%s' -> '%s' names an unknown "
+-                                                   "KiCad layer; using automatic mapping instead" ),
+-                                                desc.Name, it->second ) );
+-                                    }
+-                                    else if( !desc.PermittedLayers.Contains( resolved ) )
+-                                    {
+-                                        warnings.push_back( wxString::Format(
+-                                                _( "Layer map entry '%s' -> '%s' is not a permitted "
+-                                                   "target for this layer; using automatic mapping "
+-                                                   "instead" ),
+-                                                desc.Name, it->second ) );
+-                                    }
+-                                    else
+-                                    {
+-                                        target = resolved;
+-                                        method = wxS( "explicit" );
+-                                    }
+-                                }
+-
+-                                if( desc.Required && target == UNDEFINED_LAYER )
+-                                {
+-                                    warnings.push_back( wxString::Format(
+-                                            _( "No KiCad layer mapping for required source layer "
+-                                               "'%s'; its items will not be imported" ),
+-                                            desc.Name ) );
+-                                }
+-
+-                                result.emplace( desc.Name, target );
+-                                capturedLayers.push_back( { desc.Name, target, method } );
+-                                seenSourceLayers.insert( desc.Name );
+-                            }
+-
+-                            layersCaptured = true;
+-                            return result;
+-                        } );
+-            }
+-        }
+-        else if( !job->m_layerMap.empty() )
+-        {
+-            warnings.push_back( _( "A layer map was provided, but this importer does not support "
+-                                   "layer remapping; it will be ignored" ) );
+-        }
+-
+-        m_reporter->Report( wxString::Format( _( "Importing '%s' using %s format...\n" ),
+-                                              job->m_inputFile, formatName ),
+-                            RPT_SEVERITY_INFO );
+-
+-        // LoadBoard reports load failures and user cancellations by throwing.
+-        try
+-        {
+-            // pcb_id selects a board only within an EasyEDA Pro project.  Other importers must
+-            // continue receiving no properties so their existing design-settings import paths remain
+-            // unchanged.
+-            const std::map<std::string, UTF8>* importProperties = nullptr;
+-            std::map<std::string, UTF8>        importPropertyStorage;
+-
+-            if( fileType == PCB_IO_MGR::EASYEDAPRO || fileType == PCB_IO_MGR::EASYEDAPRO_V3 )
+-            {
+-                if( !job->m_importPcbId.empty() )
+-                {
+-                    importPropertyStorage.emplace( "pcb_id", std::string( job->m_importPcbId.ToUTF8() ) );
+-                    importProperties = &importPropertyStorage;
+-                }
+-            }
+-            else if( fileType == PCB_IO_MGR::EAGLE )
+-            {
+-                // PCB_IO_EAGLE uses these to center the BOARD
+-                PAGE_INFO defaultPaper;
+-                VECTOR2I  pageSize = defaultPaper.GetSizeIU( pcbIUScale.IU_PER_MILS );
+-                importPropertyStorage["page_width"] = std::to_string( pageSize.x );
+-                importPropertyStorage["page_height"] = std::to_string( pageSize.y );
+-                importProperties = &importPropertyStorage;
+-            }
+-
+-
+-            board = pi->LoadBoard( job->m_inputFile, importProperties, projectPtr );
+-        }
+-        catch( const IO_CANCELLED& ioce )
+-        {
+-            // We should not be here, as the plugin should not have used an interactive dialog
+-            // in the CLI context.
+-            // But technically the file is not invalid
+-            m_reporter->Report( wxString::Format( _( "Unexpected cancellation: %s\n" ), ioce.What() ),
+-                                RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-        catch( const IO_ERROR& ioe )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Failed to load board: %s\n" ), ioe.What() ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-        }
+-        board->SetProject( projectPtr, job->m_isPartOfMultiBoardProject );
+-
+-
+-
+-        if( !ApplyImportedNetNameMap( *board, job->m_netNameMap, *m_reporter ) )
+-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-        // Extract a project footprint library and re-link FPIDs, as the board editor does.
+-        // Each EasyEDA Pro project board needs a distinct cache; using the archive name makes
+-        // every board compete to publish the same .pretty directory.
+-        if( PCB_IO_MGR::ImportGeneratesProjectLibrary( fileType ) )
+-        {
+-            const wxString reconciliationPath = job->m_importPcbId.empty() ? job->m_inputFile : outputPath;
+-            ReconcileImportedFootprints( *pi, *board, *projectPtr, reconciliationPath, nullptr, *m_reporter );
+-        }
+-
+-        // Flag explicit map entries that never matched a source layer so typos do not pass silently.
+-        if( layersCaptured )
+-        {
+-            for( const auto& [source, target] : job->m_layerMap )
+-            {
+-                if( !seenSourceLayers.contains( source ) )
+-                {
+-                    warnings.push_back( wxString::Format( _( "Layer map entry '%s' does not match any source layer "
+-                                                             "in the imported file; it will be ignored" ),
+-                                                          source ) );
+-                }
+-            }
+-        }
+-
+-        // Save as KiCad format
+-
+-        IO_RELEASER<PCB_IO> kicadPlugin( PCB_IO_MGR::FindPlugin( PCB_IO_MGR::KICAD_SEXP ) );
+-        kicadPlugin->SaveBoard( outputPath, *board );
+-        wxString importedRules = pi->GetImportedDesignRules();
+-
+-        if( !importedRules.IsEmpty() )
+-        {
+-            wxFileName rulesPath( outputPath );
+-            rulesPath.SetExt( FILEEXT::DesignRulesFileExtension );
+-
+-            wxFile rulesFile( rulesPath.GetFullPath(), wxFile::write );
+-
+-            if( rulesFile.IsOpened() )
+-            {
+-                rulesFile.Write( importedRules );
+-            }
+-            else
+-            {
+-                m_reporter->Report( wxString::Format( _( "Could not write imported design rules to '%s'\n" ),
+-                                                      rulesPath.GetFullPath() ),
+-                                    RPT_SEVERITY_WARNING );
+-            }
+-        }
+-
+-        m_reporter->Report( wxString::Format( _( "Successfully saved imported board to '%s'\n" ), outputPath ),
+-                            RPT_SEVERITY_INFO );
+-
+-        // Generate report if requested
+-        IMPORT_REPORT_DATA reportData;
+-        importMessages.Flush( job->m_reportFormat, reportData );
+-
+-        if( job->m_reportFormat != IMPORT_REPORT_FORMAT::NONE )
+-        {
+-            reportData.m_sourceFile = wxFileName( job->m_inputFile ).GetFullName();
+-            reportData.m_sourceFormat = formatName;
+-            reportData.m_outputFile = wxFileName( outputPath ).GetFullName();
+-
+-            size_t trackCount = 0;
+-            size_t viaCount = 0;
+-
+-            for( PCB_TRACK* track : board->Tracks() )
+-            {
+-                if( track->Type() == PCB_VIA_T )
+-                    viaCount++;
+-                else
+-                    trackCount++;
+-            }
+-
+-            reportData.m_statistics = {
+-                { wxS( "footprints" ), board->Footprints().size() },
+-                { wxS( "tracks" ), trackCount },
+-                { wxS( "vias" ), viaCount },
+-                { wxS( "zones" ), board->Zones().size() }
+-            };
+-
+-            // Build layer mapping info, carried only in the JSON report.  Prefer the real
+-            // source-to-KiCad decisions captured during load; fall back to the imported board's
+-            // enabled layers for importers that do not expose a mappable layer set.
+-            nlohmann::json layerMappings = nlohmann::json::object();
+-
+-            if( layersCaptured )
+-            {
+-                for( const CAPTURED_LAYER& mapped : capturedLayers )
+-                {
+-                    std::string kicadLayer = mapped.m_target == UNDEFINED_LAYER
+-                                                     ? std::string()
+-                                                     : LSET::Name( mapped.m_target ).ToStdString();
+-
+-                    layerMappings[mapped.m_source.ToStdString()] = {
+-                        { "kicad_layer", kicadLayer },
+-                        { "method", mapped.m_method.ToStdString() }
+-                    };
+-                }
+-            }
+-            else
+-            {
+-                for( PCB_LAYER_ID layer : board->GetEnabledLayers().Seq() )
+-                {
+-                    wxString layerName = board->GetLayerName( layer );
+-
+-                    layerMappings[layerName.ToStdString()] = {
+-                        { "kicad_layer", LSET::Name( layer ).ToStdString() },
+-                        { "method", "auto" }
+-                    };
+-                }
+-            }
+-
+-            reportData.m_extraJson["layer_mapping"] = layerMappings;
+-            reportData.m_warnings.insert( reportData.m_warnings.end(), warnings.begin(), warnings.end() );
+-
+-            if( !WriteImportReport( m_reporter, job->m_reportFormat, job->m_reportFile, reportData ) )
+-                return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-        }
+-        else
+-        {
+-            // No report requested, but explicit-mapping problems still need to surface.
+-            for( const wxString& warning : warnings )
+-                m_reporter->Report( warning + wxS( "\n" ), RPT_SEVERITY_WARNING );
+-        }
+-    }
+-    catch( const IO_ERROR& ioe )
+-    {
+-        m_reporter->Report( wxString::Format( _( "Error during import: %s\n" ), ioe.What() ), RPT_SEVERITY_ERROR );
+-
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    return CLI::EXIT_CODES::SUCCESS;
++    return RunPcbImportJob( aJob, *m_reporter );
+ }
+ 
+ 
