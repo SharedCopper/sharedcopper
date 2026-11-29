@@ -1221,6 +1221,8 @@ export interface BoardProperty {
   mixed?: boolean;
   optional?: boolean;
   choices?: { label: string; value: number }[];
+  /** A field or custom property that can be renamed and removed. */
+  key?: boolean;
 }
 export interface BoardProperties {
   ok: boolean;
@@ -1228,6 +1230,50 @@ export interface BoardProperties {
   description: string;
   count: number;
   properties: BoardProperty[];
+  /** The groups with an add button: "Fields" (footprints), "Custom Properties" (always). */
+  add?: string[];
+}
+/** The Properties panel's keys (item_properties.h BoardItemPropertyKey). */
+export type PropertyKeyAction = "addField" | "addCustomProperty" | "removeField" | "removeCustomProperty" | "rename";
+/** Edit Text and Graphics Properties (core-harness/src/global_edit.h): lengths in nm, layers by id. */
+export interface TextAndGraphicsInfo {
+  ok: boolean;
+  error?: string;
+  layers: { id: number; name: string }[];
+  fonts: string[];
+  defaults: { name: string; lineThickness: number; textWidth?: number; textHeight?: number; textThickness?: number; italic?: boolean; upright?: boolean }[];
+}
+export interface TextAndGraphicsScope {
+  references?: boolean;
+  values?: boolean;
+  otherFields?: boolean;
+  footprintTexts?: boolean;
+  footprintGraphics?: boolean;
+  footprintDimensions?: boolean;
+  boardTexts?: boolean;
+  boardGraphics?: boolean;
+  boardDimensions?: boolean;
+}
+export interface TextAndGraphicsRequest {
+  scope: TextAndGraphicsScope;
+  /** Each left out: not filtered by it. */
+  filter: { layer?: number; reference?: string; footprint?: string; selected?: string[] };
+  action: "specified" | "defaults";
+  /** Each left out: left unchanged. */
+  values: {
+    layer?: number;
+    lineWidth?: number;
+    textWidth?: number;
+    textHeight?: number;
+    thickness?: number;
+    autoThickness?: boolean;
+    bold?: boolean;
+    italic?: boolean;
+    keepUpright?: boolean;
+    visible?: boolean;
+    font?: string;
+    centerOnFootprint?: boolean;
+  };
 }
 export interface SchSetup {
   ok: boolean;
@@ -1705,6 +1751,11 @@ export interface Requests {
   "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
   "kicadweb.edit.v1.Properties": [{ kiids: string[] }, BoardProperties];
   "kicadweb.edit.v1.SetProperties": [{ kiids: string[]; values: Record<string, string | number | boolean | null> }, EditResult];
+  /** Add, remove or rename a footprint field or a custom property on the items. */
+  "kicadweb.edit.v1.PropertyKey": [{ kiids: string[]; action: PropertyKeyAction; name: string; newName?: string }, EditResult];
+  "kicadweb.edit.v1.TextAndGraphicsInfo": [Record<string, never>, TextAndGraphicsInfo];
+  /** Edit Text and Graphics Properties: one commit; count is the items the scope and filters picked. */
+  "kicadweb.edit.v1.EditTextAndGraphics": [TextAndGraphicsRequest, EditResult & { count?: number }];
   /** Editing basics (core-harness/src/basics.h). */
   "kicadweb.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];

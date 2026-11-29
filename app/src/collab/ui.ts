@@ -13,6 +13,7 @@ import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
+import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -937,6 +938,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
   const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
+  // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
+  const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
   // pcbnew's Board Setup: a card at the top of the left panel, which scrolls (the ⋯ menu opens it), one op group
   // per page's Apply
   const setupHost = document.createElement("section");
@@ -1154,6 +1157,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     itemProperties,
     exchangeDialog,
     fabOutputs,
+    textGraphics,
     boardSetup,
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),

@@ -2666,6 +2666,78 @@ dialog::backdrop {
   grid-template-columns: 1fr 1fr auto;
 }
 
+/* Edit Text and Graphics Properties (text-graphics-dialog.ts) */
+.text-graphics-dialog {
+  width: min(560px, 94vw);
+}
+
+.tg-scope {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 6px 12px;
+}
+
+.tg-row {
+  grid-template-columns: minmax(7em, 34%) 1fr;
+  align-items: center;
+}
+
+.tg-label {
+  color: var(--muted);
+}
+
+/* The layer and font menus: over the whole viewport, inside the modal dialog */
+.tg-menu-host {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tg-menu-host > * {
+  pointer-events: auto;
+}
+
+.tg-defaults-wrap {
+  overflow-x: auto;
+}
+
+.tg-defaults {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-defaults th,
+.tg-defaults td {
+  padding: 3px 8px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tg-defaults th[scope="row"] {
+  text-align: left;
+  font-weight: 500;
+}
+
+/* pcbnew's Properties panel: a new field or custom property's name, and a key's rename/remove menu */
+.props-row.props-add.props-add-key {
+  grid-template-columns: 1fr auto;
+}
+
+.props-key-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.props-key-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
 .props-row.props-switch {
   grid-template-columns: 1fr;
 }

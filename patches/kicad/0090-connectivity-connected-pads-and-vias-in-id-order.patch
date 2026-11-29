@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 12:15:20 -0800
+Subject: [PATCH] connectivity: connected pads and vias in id order
+
+GetConnectedPadsAndVias() returned them in the order the connectivity search found them, which
+differs between builds (a native and a WebAssembly build of the same tree): the teardrops a commit
+rebuilds were created in a different order, so the commit's changes differed.
+---
+ pcbnew/connectivity/connectivity_data.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/pcbnew/connectivity/connectivity_data.cpp b/pcbnew/connectivity/connectivity_data.cpp
+index 2954a42cc423e8b0de161cf97093d01f893e2b8b..151444fdc46db5c76087630392630a2dfa7cd7e1 100644
+--- a/pcbnew/connectivity/connectivity_data.cpp
++++ b/pcbnew/connectivity/connectivity_data.cpp
+@@ -690,6 +690,9 @@ const
+ void CONNECTIVITY_DATA::GetConnectedPadsAndVias( const BOARD_CONNECTED_ITEM* aItem, std::vector<PAD*>* pads,
+                                                  std::vector<PCB_VIA*>* vias )
+ {
++    const size_t padsBefore = pads->size();
++    const size_t viasBefore = vias->size();
++
+     for( CN_ITEM* citem : m_connAlgo->ItemEntry( aItem ).GetItems() )
+     {
+         for( CN_ITEM* connected : citem->ConnectedItems() )
+@@ -705,6 +708,16 @@ void CONNECTIVITY_DATA::GetConnectedPadsAndVias( const BOARD_CONNECTED_ITEM* aIt
+             }
+         }
+     }
++
++    // The connected items come in the order the connectivity search found them, which differs between
++    // builds and runs; callers that create items from them (teardrops) need one order
++    auto byUuid = []( const BOARD_ITEM* a, const BOARD_ITEM* b )
++    {
++        return a->m_Uuid < b->m_Uuid;
++    };
++
++    std::sort( pads->begin() + padsBefore, pads->end(), byUuid );
++    std::sort( vias->begin() + viasBefore, vias->end(), byUuid );
+ }
+ 
+ 

@@ -5,12 +5,14 @@
 // selected item as one edit. Lengths are shown in mm, ratios as percentages; an override left empty is unset.
 
 import type { CoreClient } from "../client";
-import type { BoardProperty } from "../protocol";
+import type { BoardProperty, PropertyKeyAction } from "../protocol";
 import { parseLength, mmValue, Segmented, Switch } from "./controls";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
 
 let ids = 0;
+
+const MORE = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
 
 export interface ItemPropertiesDeps {
   client: CoreClient;
@@ -22,6 +24,10 @@ export class ItemProperties {
   /** The selected items' ids, and the properties shown (tests read them). */
   kiids: string[] = [];
   shown: BoardProperty[] = [];
+  /** The groups with an add row (Fields, Custom Properties). */
+  private addable: string[] = [];
+  /** The field or custom property being renamed (its label is an entry). */
+  private renaming: string | null = null;
   private readonly body = document.createElement("div");
   private readonly menu: PopupMenu;
   private request = 0;
@@ -68,6 +74,7 @@ export class ItemProperties {
     const r = await this.deps.client.request("kicadweb.edit.v1.Properties", { kiids: this.kiids });
     if (request !== this.request) return;
     this.shown = r.ok ? r.properties : [];
+    this.addable = r.ok ? (r.add ?? []) : [];
     this.render(r.ok ? r.description : (r.error ?? "Could not load properties."));
   }
 
@@ -77,12 +84,22 @@ export class ItemProperties {
     const typed = focused ? (document.activeElement as HTMLInputElement).value : "";
     const out: HTMLElement[] = [Object.assign(document.createElement("div"), { className: "props-title", textContent: title })];
     let group = "";
+    const groupEnd = () => {
+      if (this.addable.includes(group)) out.push(this.addRow(group));
+    };
     for (const p of this.shown) {
       if (p.group !== group) {
+        groupEnd();
         group = p.group;
         out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: group }));
       }
-      out.push(this.row(p));
+      out.push(p.key ? this.keyed(p) : this.row(p));
+    }
+    groupEnd();
+    // (pcbnew's panel shows Custom Properties even without any, for its add button)
+    for (const g of this.addable) {
+      if (this.shown.some((p) => p.group === g)) continue;
+      out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: g }), this.addRow(g));
     }
     this.body.replaceChildren(...out);
     if (focused) {
@@ -100,6 +117,112 @@ export class ItemProperties {
     if (!r.ok) this.deps.status(r.error ?? `Could not update ${name}.`);
     await this.refresh();
     return r;
+  }
+
+  /** Add, remove or rename a field or custom property on the selected items (one edit). */
+  async key(action: PropertyKeyAction, name: string, newName?: string) {
+    const kiids = this.kiids;
+    const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.PropertyKey", { kiids, action, name, newName }));
+    if (!r.ok) this.deps.status(r.error ?? "Could not change the property.");
+    await this.refresh();
+    return r;
+  }
+
+  /** pcbnew's add button of a group (Add Field, Add Custom Property), with the new key's name typed first. */
+  private addRow(group: string) {
+    const field = group === "Fields";
+    const row = document.createElement("div");
+    row.className = "props-row props-add props-add-key";
+    row.dataset.add = group;
+    const box = document.createElement("div");
+    box.className = "entry-box props-entry";
+    const input = Object.assign(document.createElement("input"), { type: "text", placeholder: field ? "Field name" : "Property name", spellcheck: false, autocomplete: "off" });
+    input.dataset.prop = `+${group}`;
+    input.setAttribute("aria-label", field ? "New field name" : "New custom property name");
+    box.append(input);
+    const add = Object.assign(document.createElement("button"), { type: "button", textContent: field ? "Add Field" : "Add Property" });
+    const go = async () => {
+      const name = input.value.trim();
+      if (!name) {
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+        return;
+      }
+      input.removeAttribute("aria-invalid");
+      const r = await this.key(field ? "addField" : "addCustomProperty", name);
+      if (r.ok) input.value = "";
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") void go();
+      else if (e.key === "Escape") {
+        input.value = "";
+        input.blur();
+      }
+    });
+    add.addEventListener("click", () => void go());
+    row.append(box, add);
+    return row;
+  }
+
+  /** A field or custom property's row: its value, and a menu to rename or remove it. */
+  private keyed(p: BoardProperty) {
+    const row = this.row(p);
+    row.classList.add("props-field");
+    const label = row.querySelector<HTMLElement>(".props-label");
+    if (label && this.renaming === p.name) {
+      const box = document.createElement("div");
+      box.className = "entry-box props-entry";
+      const input = Object.assign(document.createElement("input"), { type: "text", value: p.name, spellcheck: false, autocomplete: "off" });
+      input.dataset.prop = `~${p.name}`;
+      input.setAttribute("aria-label", `New name for ${p.name}`);
+      box.append(input);
+      let done = false;
+      const finish = (save: boolean) => {
+        if (done) return;
+        done = true;
+        this.renaming = null;
+        const name = input.value.trim();
+        if (save && name && name !== p.name) void this.key("rename", p.name, name);
+        else void this.refresh();
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(true);
+        else if (e.key === "Escape") finish(false);
+      });
+      // (a re-render replaces the entry, keeping its text: that is no rename yet)
+      input.addEventListener("blur", () => input.isConnected && finish(true));
+      label.replaceWith(box);
+      queueMicrotask(() => {
+        input.focus();
+        input.select();
+      });
+    }
+    const more = Object.assign(document.createElement("button"), { type: "button", className: "props-key-btn", innerHTML: MORE });
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-label", `${p.name}: rename or remove`);
+    const field = p.group === "Fields";
+    more.addEventListener("click", () => {
+      const r = more.getBoundingClientRect();
+      this.menu.open({
+        at: { x: r.left, y: r.bottom },
+        label: p.name,
+        returnFocus: more,
+        items: [
+          { id: "rename", label: "Rename…" },
+          { id: "remove", label: field ? "Remove Field" : "Remove Custom Property", danger: true },
+        ],
+        onChoose: (id) => {
+          if (id === "rename") {
+            this.renaming = p.name;
+            void this.refresh();
+          } else void this.key(field ? "removeField" : "removeCustomProperty", p.name);
+        },
+      });
+    });
+    row.append(more);
+    return row;
   }
 
   private labelled(p: BoardProperty, control: HTMLElement, id?: string) {

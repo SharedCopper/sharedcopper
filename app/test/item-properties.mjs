@@ -9,6 +9,13 @@
 //   I3  three tracks: a Width typed is on all three for Bob
 //   I4  a pad: its Position X typed moves its footprint (as pcbnew does)
 //   I5  phone width (390 px): the inspector with the properties fits
+//   M11 d2:
+//   I6  Add Field: a name typed in the Fields group's add row adds the field (a rename/remove menu on its row);
+//       a value typed; Bob has both
+//   I7  the field renamed and removed from its menu, as Bob sees it; undo brings it back with its value
+//   I8  Add Custom Property on a track (the group shows without members), its value; a used name refused
+//   I9  Edit Text and Graphics Properties from the ⋯ menu: every reference designator 1.5 mm high and italic,
+//       one group, in Bob's save
 //
 //   node item-properties.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                            --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -197,6 +204,109 @@ try {
       ...checked({ moved: after.x - before.x === 1270000 && after.y === before.y }),
       before: [before.x, before.y],
       after: [after.x, after.y],
+    });
+  }
+
+  // I6
+  const fp = footprints[1].kiid;
+  {
+    await select(alice, [fp]);
+    const s0 = await seqOf(alice);
+    const add = alice.page.locator('#all-props [data-add="Fields"]');
+    await add.locator("input").fill("MPN");
+    await add.locator("button").click();
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "MPN"), null, { timeout: 30000 });
+    await type(alice, "MPN", "PN-100");
+    await settled([alice, bob]);
+    const bobs = await props(bob, [fp]);
+    const mpn = bobs.properties.find((p) => p.name === "MPN");
+    step({
+      name: "I6 Add Field: a field named first, in Fields with a rename/remove menu; its value typed; Bob has both",
+      ...checked({ group: mpn?.group === "Fields", key: mpn?.key === true, value: mpn?.value === "PN-100", menu: (await row(alice, "MPN").locator(".props-key-btn").count()) === 1 }),
+      mpn,
+    });
+  }
+
+  // I7
+  {
+    await row(alice, "MPN").locator(".props-key-btn").click();
+    await alice.page.getByRole("menuitem", { name: "Rename…" }).click();
+    const input = alice.page.locator('#all-props input[aria-label="New name for MPN"]');
+    await input.waitFor({ timeout: 10000 });
+    await input.fill("Manufacturer PN");
+    let s0 = await seqOf(alice);
+    await input.press("Enter");
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await settled([alice, bob]);
+    const renamed = await props(bob, [fp]);
+    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "Manufacturer PN"), null, { timeout: 30000 });
+    await row(alice, "Manufacturer PN").locator(".props-key-btn").click();
+    s0 = await seqOf(alice);
+    await alice.page.getByRole("menuitem", { name: "Remove Field" }).click();
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await settled([alice, bob]);
+    const removed = await props(bob, [fp]);
+    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await settled([alice, bob]);
+    const back = await props(bob, [fp]);
+    const names = (r) => r.properties.map((p) => p.name);
+    step({
+      name: "I7 a field renamed and removed from its menu, as Bob sees it; undo brings it back with its value",
+      ...checked({
+        renamed: names(renamed).includes("Manufacturer PN") && !names(renamed).includes("MPN"),
+        removed: !names(removed).includes("Manufacturer PN"),
+        back: valueOf(back, "Manufacturer PN") === "PN-100",
+      }),
+    });
+  }
+
+  // I8
+  {
+    const track = (await list(alice, "PCB_TRACK"))[0].kiid;
+    await select(alice, [track]);
+    const add = alice.page.locator('#all-props [data-add="Custom Properties"]');
+    const s0 = await seqOf(alice);
+    await add.locator("input").fill("Review");
+    await add.locator("input").press("Enter");
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "Review"), null, { timeout: 30000 });
+    await type(alice, "Review", "check width");
+    await settled([alice, bob]);
+    const review = (await props(bob, [track])).properties.find((p) => p.name === "Review");
+    const refused = await ev(alice, (k) => window.kicadweb.collab.itemProperties.key("addCustomProperty", "Width").then((r) => r.ok), track);
+    step({
+      name: "I8 Add Custom Property on a track (the group is shown without members); a used name is refused",
+      ...checked({ group: review?.group === "Custom Properties", value: review?.value === "check width", refused: refused === false }),
+      review,
+    });
+  }
+
+  // I9
+  {
+    await alice.page.locator("#doc-menu-btn").click();
+    await alice.page.getByRole("menuitem", { name: "Edit Text and Graphics Properties…" }).click();
+    const dialog = alice.page.locator("#text-graphics");
+    await dialog.waitFor({ state: "visible", timeout: 10000 });
+    await dialog.locator('[data-scope="references"]').click();
+    await dialog.locator('input[data-length="textHeight"]').fill("1.5");
+    await dialog.locator('[data-option="italic"] [data-value="on"]').click();
+    const s0 = await seqOf(alice);
+    await dialog.screenshot({ path: join(out, "text-graphics.png") });
+    await dialog.getByRole("button", { name: "Apply and Close" }).click();
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await settled([alice, bob]);
+    const closed = !(await dialog.evaluate((d) => d.open));
+    const last = await ev(alice, () => window.kicadweb.collab.textGraphics.last);
+    const text = new TextDecoder().decode(await ev(bob, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
+    const refs = text.split('(property "Reference"').slice(1).map((s) => s.slice(0, s.indexOf("(property ") > 0 ? s.indexOf("(property ") : 800));
+    const done = refs.filter((s) => /\(size [\d.]+ 1\.5\)/.test(s) && /\(italic yes\)|italic/.test(s)).length;
+    step({
+      name: "I9 Edit Text and Graphics Properties (⋯ menu): every reference designator 1.5 mm high and italic, one group, as Bob saves it",
+      ...checked({ closed, count: last?.ok === true && last.count === footprints.length, one: (await seqOf(bob)) === s0 + 1, refs: refs.length === footprints.length && done === refs.length }),
+      last,
+      refs: refs.length,
+      done,
     });
   }
 

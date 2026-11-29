@@ -15,6 +15,7 @@ import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
+import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
@@ -521,6 +522,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   fabOutputs = api.fabOutputs;
+  textGraphics = api.textGraphics;
   boardSetup = api.boardSetup;
   let info = projectInfo;
   if (!info) {
@@ -559,13 +561,14 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Board Setup… and Fabrication Outputs… (a live board), Update
-// Files… (a project), Delete board… or Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Text and Graphics Properties… and
+// Fabrication Outputs… (a live board), Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
+let textGraphics: TextGraphicsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
@@ -591,6 +594,7 @@ function openDocMenu() {
     returnFocus: docMenuBtn,
     items: [
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
+      ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
       ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
@@ -599,6 +603,7 @@ function openDocMenu() {
     onChoose: (id) => {
       done();
       if (id === "board-setup") void boardSetup?.show();
+      else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "update-files") updateFilesDialog?.open();

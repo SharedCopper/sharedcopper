@@ -728,6 +728,12 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
 
                 field->SetText( wxEmptyString );
                 field->SetVisible( false );
+
+                // Upright in the footprint, as BOARD_NETLIST_UPDATER adds a field: what the file gives back
+                // (a field's angle is saved relative to its footprint's), so a copy that loads it agrees
+                field->SetPosition( fp->GetPosition() );
+                field->Rotate( fp->GetPosition(), fp->GetOrientation() );
+
                 aCommit.Modify( fp, nullptr, RECURSE_MODE::NO_RECURSE );
                 fp->Add( field );
 

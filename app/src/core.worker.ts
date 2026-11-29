@@ -50,6 +50,7 @@ import type {
   BomPresets,
   RuleCheck,
   BoardProperties,
+  TextAndGraphicsInfo,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -113,6 +114,9 @@ interface KiCadCore {
   editSetProps(board: number, kiid: string, valuesJson: string): string;
   boardItemProperties(board: number, kiidsJson: string): string;
   boardSetItemProperties(board: number, json: string): string;
+  boardItemPropertyKey(board: number, json: string): string;
+  boardTextAndGraphicsInfo(board: number): string;
+  boardEditTextAndGraphics(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
   listLocalRatsnest(board: number): string;
@@ -1088,6 +1092,16 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.edit.v1.SetProperties"(request) {
     return edit((c, b) => c.boardSetItemProperties(b, JSON.stringify(request)));
+  },
+  "kicadweb.edit.v1.PropertyKey"(request) {
+    return edit((c, b) => c.boardItemPropertyKey(b, JSON.stringify(request)));
+  },
+  "kicadweb.edit.v1.TextAndGraphicsInfo"() {
+    if (!board) return { ok: false, error: "no board open", layers: [], fonts: [], defaults: [] };
+    return JSON.parse(need().boardTextAndGraphicsInfo(board)) as TextAndGraphicsInfo;
+  },
+  "kicadweb.edit.v1.EditTextAndGraphics"(request) {
+    return edit((c, b) => c.boardEditTextAndGraphics(b, JSON.stringify(request)));
   },
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {
     return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };
