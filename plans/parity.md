@@ -1091,7 +1091,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-11-28, after M11 e1; e1's and g's decisions and steps are below the increment list):
 - **g and e1 are merged.** g: kicad-cli's `pcb export` commands in the core (`core-harness/src/pcb_exports.h`, KiCad
@@ -1162,10 +1162,16 @@ the checkout's `.cache/testboards` (lost once on sentinel, Findings).
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment e2 — in progress, worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
+Increment e2a (the design-settings pages but Custom Rules) — merged; worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
 `worktree-agent-a64c97fc7cfee07f8`, off `5c3dab4`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
 `patches/kicad/`, 84 patches), built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`.
 Sentinel disk at the start: 636G free.
+
+Steps (increment e2a):
+1. [x] Core: the board-only pieces (`board_setup.cpp`), the download's merge (`project_file.h`), the sync script
+2. [x] Server: the download and git commits merge the board's sections; `PROJECT_PIECE_KIIDS`
+3. [x] UI pages, e2e B9-B12, Gemini 4 Neon review; the two download ISSUES (B13, B14)
+4. [x] Every suite (`m10-all.sh`, 49), merge
 
 Decisions (increment e2a, Claude, 2026-11-28):
 - **The board-only pages are pieces of the board document** (`core-harness/src/board_setup.h`): `board-defaults`,
@@ -1180,6 +1186,8 @@ Decisions (increment e2a, Claude, 2026-11-28):
 - **The download's project file** is made in the core (`project_file.h` `ProjectFileWithBoard()`, KiCad's own
   formatting), and for KiCad 10/9 before the downgrade, so the board's settings are downgraded and reported with the
   rest (`SchExportOlder`'s `aBoardProject`).
+- **Constraints went into e2a** (plain PARAMs); Custom Rules are e2b (the server ignored a project's `.kicad_dru`:
+  jobs load the board and its `.kicad_pro` only). Solder Mask/Paste is board-file state: e3.
 
 Increment e1 runs in worktree `.claude/worktrees/agent-aca59240318f872fb` (branch `worktree-agent-aca59240318f872fb`,
 off `773b170`), KiCad clone in its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 84 patches; e1 adds none),
@@ -1913,6 +1921,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment e2a (Board Setup's design-settings pages; the download takes the board's settings; the two
+      download ISSUES): merged into master after every suite passed (47/49 at once; sch-collab C9 and project P20 on
+      their fixes): `0f29e51`..`486d876`. Sentinel: 636G free; nothing removed.
 - [x] M11 increment e1 (Board Setup's Net Classes and Text Variables) and the dead job worker fix: merged into
       master after every suite passed (47/49 at once, the two known flakes on a rerun): `a5b9eb3`, `952e243`,
       `0bf9e20`, `71dccae`, `e0b3977`. Sentinel: 636G free; nothing removed.

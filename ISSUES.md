@@ -213,3 +213,12 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the same server.
 - **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
   the server restarts.
+
+## The server ignores a project's custom design rules
+
+- **Status:** in progress — `m11-e2b` (`worktree-agent-a64c97fc7cfee07f8`).
+- **What:** a project's `.kicad_dru` is kept with its files and downloaded, but the board's document and the server's
+  jobs (DRC, fills, exports, autoroute) load only the `.kicad_pcb` and `.kicad_pro`, so custom rules have no effect.
+- **Repro:** upload a project whose `.kicad_dru` sets a large `clearance`, run DRC in the page: nothing names the rule.
+- **Why it matters:** DRC passes boards KiCad would fail.
+

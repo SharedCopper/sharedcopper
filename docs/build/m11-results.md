@@ -130,3 +130,64 @@ The two failures were the known flakes: sch-symbols G6 on WebGPU (ISSUES.md) and
 vme-wren (the box selections, M11 g and before). After the last app change (a hidden Board Setup reads again only
 when opened), board-setup, sch-symbols, project and selection all passed on one run (12:28–12:36 PM PST,
 20:28Z–20:36Z).
+
+## Increment e2a: Board Setup's design-settings pages, and the board's settings in downloads
+
+No KiCad patch. Board Setup gains Defaults and Formatting (Text & Graphics), and Constraints, Pre-defined Sizes,
+Zones, Teardrops, Length-tuning Patterns and Violation Severity (Design Rules). Each is a piece of the board's
+project file (`core-harness/src/board_setup.h`), read and set through `BOARD_DESIGN_SETTINGS`' own PARAM objects,
+with KiCad's panels' checks and the parameters' ranges; Apply is one op group on the board (`props`, `complete`,
+undoable), and the live board takes it as a loaded project's (`projectFileLoaded()`: DRC engine, presets).
+
+The project download and git commits now write one `.kicad_pro` with both documents' settings (the decision in
+plans/parity.md): the schematic's copy with the `board`, `pcbnew`, `tuning_profiles` and `component_class_settings`
+sections from the board's (`project_file.h` `ProjectFileWithBoard()`, KiCad's formatting; for KiCad 10/9 the board's
+sections go into the export before the downgrade, `SchExportOlder`'s `aBoardProject`). Before, a board-only setting
+(e1's pages were shared ones) would have stayed on the server.
+
+Also, both ISSUES entries from e1: a lossy or blocked KiCad 10 download is listed in the page with Download Anyway /
+Cancel (or Close) instead of `alert()`/`confirm()` (`app/src/collab/export-report.ts`), and a board uploaded alone
+with its project file downloads it (⋯ Download Project File; `GET /api/boards/<id>/project-file`, downgraded by
+KiCad's `DowngradeProjectFileJson()`).
+
+Found on the way:
+- The pinned KiCad's teardrop parameter load only ever turns curved edges on (`td_curve_segcount` 0 leaves them), so a
+  set turns them off first.
+- The sync script's board and schematic share one PROJECT (one directory), so its `drc` step must save every copy, and
+  the merged project file is also checked against the file as opened (a copy without the board's changes, as the
+  server's schematic document is).
+
+### Core (`scripts/board-setup/smoke.sh`)
+
+The e1 steps, then board-only ones on the same four projects (native and wasm, three copies each): severities, sizes
+(given unsorted with an empty row; KiCad's normalized lists), zones, teardrops (curved edges on, then off), tuning,
+defaults, formatting, constraints, an undo, and the refusals (a severity "maybe", a via hole larger than its via, a
+pair without a gap, a zone minimum width of 1 um, a zone clearance of 30 mm, a teardrop ratio of 150 %, a silk text
+thickness over a quarter of its size, a constraint clearance of 30 mm, an approximation error of 10 nm). All steps
+converge, native == wasm. The board's project file holds every page's state; the merged download file (and the merge
+into the opened file) has the board sections of the board's copy and the rest as it was; the pristine kicad-cli's DRC
+on the saved board with that file equals ours and differs from its DRC on the original files.
+
+### Two browsers (`scripts/board-setup-test.sh`, Cairo and WebGPU)
+
+B1-B8 (e1) and B9-B14: Pre-defined Sizes (one board group, none on the schematic; sorted; in the download; undo and
+redo); a value of each of Constraints, Zones, Teardrops, Tuning, Defaults and Formatting reaching the other page and
+the download, and the refusals; Violation Severity's Clearance set to Ignore and the server's DRC reporting none; the
+KiCad 10.0 download with the board's settings; a board alone's project file download (nightly and KiCad 10.0); the
+export report in the page (with the server's compat answer replaced: Cancel downloads nothing, Download Anyway
+downloads with `force=1`, blocked offers only Close, no native dialog); the long pages at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 51.67 MiB raw (54,176,173 bytes, +76,509).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (49 suites) on `b0e4c7c`, 2026-11-28 1:35-4:10 PM PST (21:35Z-00:10Z): 47 of 49 green
+at once, the image and its deploy test included. Two failed on e2a's own changes, fixed in `486d876`:
+sch-collab's C9 (the download's `.kicad_pro` replaced the schematic's `board` section with the board's never-saved
+upload, dropping the defaults KiCad's save had added: the merge now overlays the board's values key by key) and the
+project page's P20 (a board alone's menu now has Download Project File). On `486d876`, 4:10-4:29 PM PST
+(00:10Z-00:29Z), sch-collab-smoke, sch-collab, project, board-setup-smoke, board-setup, sch-setup, cvpcb and
+fields-table all passed.
+
