@@ -217,3 +217,47 @@ an error with its line; the applied rule on the other page; the server's DRC rep
 
 `scripts/compare/m10-all.sh` (49 suites) on `3cc159d`, 2026-11-28 4:40-7:23 PM PST (00:40Z-03:23Z): 48 of 49 green at once, the image and its deploy test included. The board selection test failed S17 (a selected track's drawn pixels), on a rerun S3 (the box selections), then S17, and passed 36/36 on the next run (ISSUES.md's flake: S3 and S17 before e2).
 
+## Increment e3a: Board Setup's board-file pages
+
+No KiCad patch. Board Setup gains Board Editor Layers, Physical Stackup, Board Finish and Drill Chart (Board
+Stackup) and Solder Mask/Paste; Formatting its dashed line ratios and Zones its hatch offsets. Their settings are in
+the board file, so they are new pieces of the board document (`core-harness/src/board_file_setup.h`): our JSON of
+KiCad's objects, set through KiCad's own calls (`BOARD_STACKUP`, `BOARD::SetEnabledLayers()`, the drill symbol
+profile, `PCB_PLOT_PARAMS`), each state canonical (what KiCad's save and load give back: an unspecified dielectric
+material's values are the loader's, so a copy that applied the ops and one that loaded the saved file agree). The
+stackup's copper layer count is the stackup piece's; changing it or a layer reports every board-file piece that
+changed. Fewer layers remove what was on them, by `BOARD::RemoveAllItemsOnLayer()`'s rules through the edit's commit
+(through holes given every inner layer, as the panel does): one group, one undo step. A copy applying a group also
+removes what is left on the layers it disables, and refuses a track or blind via on a copper layer the board does not
+have. The page asks first with the counts (`kicadweb.boardsetup.v1.Removals`), and an imported board's stackup and
+layers are now compared and applied (`server/src/model.ts`), where before only items were.
+
+### Core (`scripts/board-setup/smoke.sh`)
+
+The e2 steps, then board-file ones on the same four projects (native and wasm, three copies each, 59 steps on
+complex_hierarchy): layer names, types and a user layer; four, six and two copper layers (on video, two removes 608
+tracks and both inner zones in the step's group, and undo brings them back); stackup thickness, material,
+dielectric sublayers, colour and impedance control; technical layers off (video's Dwgs.User shapes and dimensions
+removed, undone); finish and via protection; mask and paste; drill chart; dashed lines; hatch offsets; and KiCad's
+refusals (a name in use, "signal", a mandatory layer off, three copper layers, a negative thickness, a paste ratio
+of -200 %, and others). Every step converges, native == wasm; the board saved and loaded fresh holds every
+board-file page's state as the editing copy; the pristine kicad-cli's own save of our board has the same
+`general`, `layers` and `setup` sections (each differing from the original's), and its DRC equals ours.
+
+### Two browsers (`scripts/board-setup-test.sh`, Cairo and WebGPU)
+
+B1-B16 and B17-B20, 20/20 on both renderers: layer names, types and a user layer in Alice's layer list and the
+downloaded board; four copper layers with a thickness, KiCad's FR408-HR and a blue mask (the new rows shown before
+Apply; Alice's layers and routing layer choices follow; undo to two and redo to four); finish, mask and paste,
+drill chart, dashed lines and hatch offsets reaching the download; on KiCad's video demo alone, two copper layers
+ask before deleting In1 and In2's items (Cancel sends nothing), delete them in one group, and undo brings them back.
+
+### Size
+
+`kicad-web-core.wasm` 48.80 MiB raw (51,175,812 bytes) with core-size's cut merged.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on `ea8a2ca` (e3a with master's core-size increment), 2026-11-29 12:53-3:30 AM PST
+(08:53Z-11:30Z): every suite but `image` and `deploy` at once except the board selection test's S3 flake (box
+selections, as before), green on its rerun; the image and its deploy test after, under the shared lock.
