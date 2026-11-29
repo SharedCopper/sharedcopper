@@ -73,13 +73,24 @@ def holds(file, state):
     return same(file, state)
 
 
+# The pages kept in the board file (board_file_setup.h), and the board file's values of two others
+BOARD_FILE = ("board-stackup", "board-layers", "board-finish", "board-drill-chart")
+BOARD_FILE_KEYS = {"board-formatting": "plot", "board-zones": "zone_layer_offsets"}
+
+
 def board_pages(pro, last):
     """The board-only pages (board_setup.h) that the project file does not hold as the last state."""
     ds = pro.get("board", {}).get("design_settings", {})
     bad = []
     for kiid, state in last.items():
-        if not kiid.startswith("board-"):
+        if not kiid.startswith("board-") or kiid in BOARD_FILE:
             continue
+        if kiid == "board-mask-paste":
+            # (the one value of the page the project file keeps)
+            if not same(ds.get("rules", {}).get("solder_mask_to_copper_clearance"), state["solder_mask_to_copper_clearance"]):
+                bad.append(kiid)
+            continue
+        state = {k: v for k, v in state.items() if k != BOARD_FILE_KEYS.get(kiid)}
         if kiid == "board-teardrops":
             # (the file keeps the shapes as a list; the state keys them by target)
             held = {e["td_target_name"]: e for e in ds.get("teardrop_parameters", [])}
@@ -128,6 +139,46 @@ def canonical(report):
                 kept.append(json.dumps(v, sort_keys=True))
         out[k] = sorted(kept)
     return out
+
+
+def sections(text, names=("general", "layers", "setup")):
+    """The board file's top-level sections named, as text."""
+    out = {}
+    for name in names:
+        start = text.find("\n\t(" + name + "\n")
+        if start < 0:
+            out[name] = None
+            continue
+        depth, i, quoted = 0, start + 2, False
+        while i < len(text):
+            c = text[i]
+            if quoted:
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    quoted = False
+            elif c == '"':
+                quoted = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        out[name] = text[start + 1:i + 1]
+    return out
+
+
+def resaved(board, directory):
+    """kicad-cli's own load and save of the board (`pcb upgrade --force`)."""
+    copy = os.path.join(directory, "resave.kicad_pcb")
+    shutil.copyfile(board, copy)
+    env = dict(os.environ, KICAD_CONFIG_HOME=cfg, LD_LIBRARY_PATH=cli_lib)
+    r = subprocess.run([cli, "pcb", "upgrade", "--force", copy], capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        return None, f"kicad-cli upgrade exit {r.returncode}: {(r.stdout + r.stderr).strip()[-400:]}"
+    return open(copy, encoding="utf-8").read(), None
 
 
 def tally(report):
@@ -179,6 +230,24 @@ for pcb in boards:
               f" (board sections apart before: {apart})")
         failed |= bool(wrong) or bool(board_pages(doc, last))
     failed |= opened.get("board") == board_pro.get("board")
+
+    # The board file's pages as KiCad reads them: its own save of our saved board keeps them, and the stackup,
+    # layers and setup differ from the original's
+    ours_board = os.path.join(sync, f"sync-native-{name}.json.copy0.kicad_pcb")
+    resave_dir = os.path.join(work, name, "resave")
+    os.makedirs(resave_dir)
+    theirs_text, err = resaved(ours_board, resave_dir)
+    if err:
+        print(f"  board file: {err}")
+        failed = True
+    else:
+        a, b = sections(open(ours_board, encoding="utf-8").read()), sections(theirs_text)
+        original = sections(open(pcb, encoding="utf-8").read())
+        wrong = [k for k in a if a[k] != b[k] or a[k] is None]
+        same_as_before = [k for k in a if a[k] == original[k]]
+        print(f"  kicad-cli's save of our board: general, layers, setup {'the same' if not wrong else 'DIFFER: ' + ', '.join(wrong)}"
+              f"; unchanged by the steps: {', '.join(same_as_before) or 'none'}")
+        failed |= bool(wrong) or bool(same_as_before)
 
     # 2. DRC: ours as the server runs it == kicad-cli's on the same files; != kicad-cli's on the original files
     original_dir = os.path.join(work, name, "original")
