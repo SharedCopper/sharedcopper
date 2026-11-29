@@ -502,7 +502,7 @@ try {
     const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
     return Object.fromEntries(Object.entries(z).map(([n, d]) => [n.split("/").slice(1).join("/"), new TextDecoder().decode(d)]));
   };
-  const RULE = '(version 1)\n(rule big_via_hole\n  (constraint hole_size (min 2mm))\n  (condition "A.Type == \'Via\'"))\n';
+  const RULE = "(version 1)\n(rule wide_tracks\n  (constraint track_width (min 2mm)))\n";
 
   // B15 Custom Rules
   {
@@ -523,7 +523,7 @@ try {
     const seq = await boardSeq(alice);
     await alice.page.click("#drc");
     await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
-    const named = await ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /big_via_hole/.test(m.description)).length);
+    const named = await ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /wide_tracks/.test(m.description)).length);
     const native = await downloadFiles("native");
     const old = await downloadFiles("kicad10");
     step({
@@ -547,8 +547,15 @@ try {
     f.append("files", new Blob([imported]), `${PROJECT}.kicad_dru`);
     f.append("paths", JSON.stringify([`${PROJECT}.kicad_dru`]));
     f.append("by", "Carol");
+    // (an import of project files reloads the open pages)
+    for (const p of [alice, bob]) await ev(p, () => (window.beforeImport = true));
     const res = await fetch(`${base}/api/projects/${projectId}/files`, { method: "POST", body: f });
     const body = await res.json();
+    for (const p of [alice, bob]) {
+      await p.page.waitForFunction(() => !window.beforeImport && window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup && window.kicadweb.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+      await ev(p, () => window.kicadweb.project.setMode("board"));
+      await p.page.waitForTimeout(300);
+    }
     await settled([alice, bob]);
     const ba = (await boardPieces(alice))["design-rules"].sharedcopper.design_rules;
     const native = await downloadFiles("native");

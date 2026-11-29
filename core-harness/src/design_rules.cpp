@@ -120,9 +120,18 @@ public:
 
     void Add( const char* aSeverity, const wxString& aText, int aLine = 0, int aColumn = 0 )
     {
-        // (the parser's lines can hold an <a href='line:column'> link: the text without it)
-        wxString text = aText;
-        std::string plain = std::regex_replace( std::string( text.utf8_str() ), std::regex( "<[^>]*>" ), "" );
+        // The parser reports a place as an <a href='line:column'> link (KiCad's page goes there on a click):
+        // the place kept, the text without the markup
+        std::string text( aText.utf8_str() );
+        std::smatch link;
+
+        if( aLine == 0 && std::regex_search( text, link, std::regex( "href=['\"]([0-9]+):([0-9]+)['\"]" ) ) )
+        {
+            aLine = std::stoi( link[1].str() );
+            aColumn = std::stoi( link[2].str() );
+        }
+
+        std::string plain = std::regex_replace( text, std::regex( "<[^>]*>" ), "" );
         json        m = { { "severity", aSeverity }, { "text", plain } };
 
         if( aLine > 0 )
