@@ -250,7 +250,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
   converted board carries those glyphs.
 
-## The image's dated apt snapshots aren't used: TLS fails before ca-certificates is installed
+## The image's dated apt snapshots aren't used: TLS fails before ca-certificates is installed (in progress — m11-d2)
 
 - **What:** the Dockerfile's `fonts` stage (likewise the other stages that `apt-get update --snapshot`
   in a base without `ca-certificates`) can't verify `snapshot.ubuntu.com` ("Certificate verification
