@@ -302,7 +302,15 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 - **Properties** (in the board editor's Inspector): KiCad's Properties panel for the selected footprints,
   pads, tracks, vias, zones, and drawings. With multiple items selected, it lists their shared properties, shows
   "Mixed" where they differ, and applies each change to all of them as one undo step. Clear an override field to
-  remove the override. Changing a pad's position moves its footprint, as in pcbnew.
+  remove the override. Changing a pad's position moves its footprint, as in pcbnew. To add a footprint field or
+  custom property, enter a name at the end of the Fields or Custom Properties group, then Add Field (or Add
+  Custom Property); use the ⋯ menu on a row to rename or remove it.
+- **Edit Text and Graphics Properties** (from the board editor's ⋯ menu): KiCad's dialog for editing text,
+  fields, graphics, and dimensions in bulk. Choose a scope (reference designators, values, other footprint fields,
+  and footprint or PCB text, graphics, and dimensions), optionally filter by layer, parent reference designator,
+  parent footprint library link, or the current selection, then set new values or reset them to the layer and
+  dimension defaults from Board Setup. Leave a value blank or "Unchanged" to keep existing values. Applies as one
+  undo step.
 - **Board Setup** (from the board editor's ⋯ menu) includes KiCad's setup pages, saved where KiCad stores
   them (`.kicad_pro`, `.kicad_pcb`, or `.kicad_dru`). **Apply** runs KiCad's validation checks and saves the
   page's edits for everyone as a single undo step; changes take effect immediately in the server's DRC.

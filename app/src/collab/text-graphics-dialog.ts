@@ -271,8 +271,8 @@ export class TextGraphicsDialog {
           label,
           [
             ["", "Unchanged"],
-            ["on", "On"],
-            ["off", "Off"],
+            ["on", "Yes"],
+            ["off", "No"],
           ],
           s.tris[key],
           (v) => (s.tris[key] = v),
@@ -281,7 +281,7 @@ export class TextGraphicsDialog {
         seg.el.dataset.option = key;
         values.push(this.labelledRow(label, seg.el));
       }
-      values.push(sw("Center on footprint (footprint texts)", s.center, (on) => (s.center = on)));
+      values.push(sw("Center on footprint (footprint text only)", s.center, (on) => (s.center = on)));
       body.push(fieldset("Values", ...values));
     } else {
       body.push(fieldset("Layer defaults (Board Setup)", this.defaultsTable(info)));
@@ -333,7 +333,7 @@ export class TextGraphicsDialog {
         if (key === "thickness" && s.autoThickness) continue;
         if (!s.lengths[key].trim()) continue;
         const v = this.entries.get(key)?.value() ?? null;
-        if (v === null) return `${label}: enter a length, or leave it blank to keep each item's.`;
+        if (v === null) return `${label}: enter a length in mm, or leave it blank to keep existing values.`;
         values[key] = v;
       }
       if (s.autoThickness) values.autoThickness = true;

@@ -497,7 +497,7 @@ std::string KICADWEB::BoardEditTextAndGraphics( int aBoard, const std::string& a
     s.centerOnFootprint = values.value( "centerOnFootprint", false );
 
     if( s.layer && *s.layer != UNDEFINED_LAYER && !board->IsLayerEnabled( ToLAYER_ID( *s.layer ) ) )
-        return err( "Layer: not a layer of this board" );
+        return err( "Layer: not a layer of this board." );
 
     if( values.contains( "font" ) && !values["font"].is_null() )
     {
@@ -506,7 +506,9 @@ std::string KICADWEB::BoardEditTextAndGraphics( int aBoard, const std::string& a
         if( !values["font"].is_string()
             || std::find( fonts.begin(), fonts.end(), values["font"].get<std::string>() ) == fonts.end() )
         {
-            return err( "Font: not one of the fonts" );
+            return err( "Font: '"
+                        + ( values["font"].is_string() ? values["font"].get<std::string>() : values["font"].dump() )
+                        + "' is not available." );
         }
 
         s.font = wxString::FromUTF8( values["font"].get<std::string>() );

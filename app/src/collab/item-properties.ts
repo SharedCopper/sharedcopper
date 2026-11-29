@@ -123,7 +123,7 @@ export class ItemProperties {
   async key(action: PropertyKeyAction, name: string, newName?: string) {
     const kiids = this.kiids;
     const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.PropertyKey", { kiids, action, name, newName }));
-    if (!r.ok) this.deps.status(r.error ?? "Could not change the property.");
+    if (!r.ok) this.deps.status(r.error ?? "Could not apply the change.");
     await this.refresh();
     return r;
   }
@@ -140,7 +140,7 @@ export class ItemProperties {
     input.dataset.prop = `+${group}`;
     input.setAttribute("aria-label", field ? "New field name" : "New custom property name");
     box.append(input);
-    const add = Object.assign(document.createElement("button"), { type: "button", textContent: field ? "Add Field" : "Add Property" });
+    const add = Object.assign(document.createElement("button"), { type: "button", textContent: field ? "Add Field" : "Add Custom Property" });
     const go = async () => {
       const name = input.value.trim();
       if (!name) {

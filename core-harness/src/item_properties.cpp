@@ -692,10 +692,10 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
     auto checkNewKey = [&]( const wxString& aKey ) -> std::string
     {
         if( aKey.IsEmpty() )
-            return "a name is required";
+            return "enter a name.";
 
         if( isKeyNameInUse( front, aKey ) )
-            return "'" + utf8( aKey ) + "' is already in use";
+            return "'" + utf8( aKey ) + "' is already in use.";
 
         return "";
     };
@@ -708,7 +708,7 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
         // PCB_PROPERTIES_PANEL::addBlankField() and the rename of its placeholder, as one commit: a hidden,
         // empty field on every footprint selected
         if( footprints.empty() )
-            return err( "Add Field: no footprint selected" );
+            return err( "Add Field: no footprint selected." );
 
         if( std::string e = checkNewKey( name ); !e.empty() )
             return err( "Add Field: " + e );
@@ -716,7 +716,7 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
         for( FOOTPRINT* fp : footprints )
         {
             if( fp->HasField( name ) )
-                return err( "Add Field: '" + utf8( name ) + "' is already in use" );
+                return err( "Add Field: '" + utf8( name ) + "' is already in use." );
         }
 
         message = wxS( "Add Field" );
@@ -753,7 +753,7 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
             wxString dummy;
 
             if( item->GetCustomProperty( name, dummy ) )
-                return err( "Add Custom Property: '" + utf8( name ) + "' is already in use" );
+                return err( "Add Custom Property: '" + utf8( name ) + "' is already in use." );
         }
 
         message = wxS( "Add Custom Property" );
@@ -770,7 +770,7 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
     {
         // removeField(): the field is deleted (the commit's own removal of a field only hides it)
         if( !isKeyEditable( front, name, FIELDS ) )
-            return err( "Remove Field: '" + utf8( name ) + "' is not a field that can be removed" );
+            return err( "Remove Field: '" + utf8( name ) + "' cannot be removed." );
 
         message = wxS( "Remove Field" );
         edit = [&]( BOARD_COMMIT& aCommit )
@@ -815,7 +815,7 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
         PROPERTY_BASE* prop = PROPERTY_MANAGER::Instance().GetProperty( front, name );
 
         if( !prop || !isKeyEditable( front, name, prop->Group() ) )
-            return err( "Rename: '" + utf8( name ) + "' cannot be renamed" );
+            return err( "Rename: '" + utf8( name ) + "' cannot be renamed." );
 
         if( newName == name )
             return json{ { "ok", true }, { "ops", json::array() } }.dump();
