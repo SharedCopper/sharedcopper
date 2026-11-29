@@ -1157,6 +1157,37 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — in progress — worktree
+`.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `659a40e`), KiCad clone in its `upstream/kicad`
+(`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in `~/build/KiCadWeb-563fe3c3`
+through `~/build/m11-run.sh` (refs `refs/rbuild/a22c65f4/*`). Sentinel disk at the start: 426G free.
+
+Decisions (increment d2, Claude, 2026-11-29):
+- **The panel's keys as KiCad's** (`item_properties.cpp` `BoardItemPropertyKey`, request
+  `kicadweb.edit.v1.PropertyKey`): Add Field (a hidden, empty field on every selected footprint), Add Custom
+  Property (an empty one on every item; the group is always shown, as `rebuildProperties()` does), Remove Field /
+  Remove Custom Property, Rename (`onKeyRenamed()`); which keys can be renamed and removed is `isKeyEditable()` of
+  the first item, a new name must not be one of its properties (`isKeyNameInUse()`). KiCad adds a placeholder
+  ("Field1") and renames it as the label is typed (two commits); here the name is typed first, one commit with
+  KiCad's end state. A new field is upright in its footprint (rotated with it, as BOARD_NETLIST_UPDATER adds one):
+  KiCad's panel leaves its angle 0, which a reload of the file gives back differently, so copies diverged.
+- **Edit Text and Graphics Properties** (`core-harness/src/global_edit.h`, requests
+  `kicadweb.edit.v1.TextAndGraphicsInfo` / `EditTextAndGraphics`): `DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`'s
+  TransferDataFromWindow(), visitItem() and processItem() with the dialog's controls as a request ("Selected items
+  only" over the page's selection, as `IsSelected()` with parent footprints and groups); its window is not in the
+  core (wx GUI cut, plans/core-size.md). In the page: a dialog from the ⋯ menu (pcbnew's Edit menu), layer and font
+  choices as menus, bold/italic/upright/visible as three-way segmented controls, blank lengths unchanged, the layer
+  defaults as a table.
+- **KiCad patch 0090**: `CONNECTIVITY_DATA::GetConnectedPadsAndVias()` sorts by id. The connectivity search's order
+  differs between the native and the wasm build, so a commit that rebuilt many teardrops listed them in another
+  order (native != wasm ops; the files were equal). Not in `oracle-det` (no file output changes).
+- Left for d3: pad properties and padstacks beyond the property system (DIALOG_PAD_PROPERTIES), footprint
+  properties' 3D model list, generator children's read-only filter (`filterOutReadOnlyGenChildren()`).
+
+Steps (increment d2):
+1. [ ] Core, page; smoke steps (item-properties/steps.json: 26 more), e2e I6-I9; Gemini 4 Neon review, docs
+2. [ ] Every suite, merge
+
 Increment d1 (the Properties panel) — merged; same worktree.
 
 Decisions (increment d1, Claude, 2026-11-29):
