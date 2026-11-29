@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The board and project list page (/): upload a board or a whole KiCad project (a folder, or its
-// zip), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project,
+// zip), or another tool's board (converted to KiCad in this browser or on the server), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project,
 // delete one (confirmed inline in its row; a project's board goes with its project).
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
+import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
+import type { ConvertMessage, ConvertRequest } from "./convert.worker";
 
 interface BoardRow {
   id: string;
@@ -363,6 +365,7 @@ function kindOfChoice(list: Chosen[]) {
   const pcb = list.find((c) => lower(c).endsWith(".kicad_pcb"));
   if (pro && sch) return { kind: "project" as const, pro: pro.file };
   if (pcb) return { kind: "board" as const, pcb: pcb.file, pro: pro?.file };
+  if (list.length === 1 && isOtherToolBoard(list[0].file.name)) return { kind: "convert" as const, file: list[0].file };
   return { kind: "none" as const };
 }
 
@@ -370,6 +373,10 @@ function choose(list: Chosen[]) {
   chosen = list;
   const k = kindOfChoice(list);
   submit.disabled = k.kind === "none";
+  submit.textContent = k.kind === "convert" ? "Convert and Open" : "Upload and Open";
+  $("convert").hidden = k.kind !== "convert";
+  $("convert-result").hidden = true;
+  uploadStatus.textContent = "";
   $("drop-text").textContent =
     k.kind === "zip"
       ? `Project zip: ${k.zip.name}`
@@ -377,7 +384,117 @@ function choose(list: Chosen[]) {
         ? `Project ${k.pro.name.replace(/\.kicad_pro$/i, "")}: ${plural(list.length, "file")}`
         : k.kind === "board"
           ? `${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro; default design rules)"}`
-          : "Choose a project folder, project .zip, or .kicad_pcb";
+          : k.kind === "convert"
+            ? `${k.file.name}: board to convert`
+            : "Choose a KiCad project (folder or .zip), a .kicad_pcb, or another tool's board file";
+}
+
+// ---- another tool's board: where it is converted (remembered in this browser)
+
+type Where = "browser" | "server";
+const WHERE_KEY = "sharedcopper.convert";
+const whereButtons = [...$("convert-where").querySelectorAll<HTMLButtonElement>("button")];
+let where: Where = "browser";
+try {
+  if (localStorage.getItem(WHERE_KEY) === "server") where = "server";
+} catch {
+  // storage blocked: "In this browser"
+}
+
+function chooseWhere(next: Where, focus = false) {
+  where = next;
+  for (const b of whereButtons) {
+    const on = b.dataset.where === next;
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  }
+  $("convert-hint").textContent =
+    next === "browser"
+      ? "Converted in this browser: the original file is not uploaded, only the converted KiCad board. First use downloads the converter and KiCad's fonts (about 12 MB)."
+      : "The original file is uploaded and converted in memory; only the converted KiCad board is kept.";
+  try {
+    localStorage.setItem(WHERE_KEY, next);
+  } catch {
+    // ignore
+  }
+}
+chooseWhere(where);
+for (const b of whereButtons) {
+  b.addEventListener("click", () => chooseWhere(b.dataset.where as Where));
+  b.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    chooseWhere(b.dataset.where === "browser" ? "server" : "browser", true);
+  });
+}
+filesInput.accept = `${filesInput.accept},${OTHER_TOOL_EXTENSIONS.join(",")}`;
+
+/** Convert @a file in a worker of this page (the importer module), which ends with the file. */
+function convertHere(file: File, progress: (text: string) => void): Promise<ImportReply> {
+  const worker = new Worker(new URL("./convert.worker.ts", import.meta.url), { type: "module" });
+  return new Promise<ImportReply>((resolve, reject) => {
+    worker.onmessage = (e: MessageEvent<ConvertMessage>) => {
+      const m = e.data;
+      if ("progress" in m) progress(m.progress === "loading" ? "Downloading KiCad's importers…" : "Converting in this browser…");
+      else if ("reply" in m) resolve(m.reply);
+      else reject(new Error(m.error));
+    };
+    worker.onerror = (e) => reject(new Error(e.message || "the converter stopped"));
+    void file.arrayBuffer().then((buffer) => {
+      const data = new Uint8Array(buffer);
+      const base = new URL(import.meta.env.BASE_URL, location.href).href;
+      worker.postMessage({ name: file.name, data, base } satisfies ConvertRequest, [buffer]);
+    }, reject);
+  }).finally(() => worker.terminate());
+}
+
+async function post(url: string, form: FormData) {
+  const res = await fetch(url, { method: "POST", body: form });
+  const body = (await res.json()) as { url?: string; error?: string; report?: ImportReply["report"] };
+  if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return { url: body.url, report: body.report ?? null };
+}
+
+/** Convert and add the board; if KiCad had something to say, show it before opening. */
+async function convert(file: File, form: FormData) {
+  let added: { url: string; report: ImportReply["report"] };
+  if (where === "server") {
+    form.append("file", file, file.name);
+    uploadStatus.textContent = "Uploading and converting on the server…";
+    added = await post("/api/convert", form);
+  } else {
+    const reply = await convertHere(file, (text) => (uploadStatus.textContent = text));
+    if (!reply.ok) throw new Error(importFailure(reply));
+    const board = convertedBoard(reply);
+    form.append("pcb", board.pcb, board.pcb.name);
+    if (board.pro) form.append("pro", board.pro, board.pro.name);
+    if (board.dru) form.append("dru", board.dru, board.dru.name);
+    uploadStatus.textContent = "Uploading the converted board…";
+    added = { ...(await post("/api/boards", form)), report: reply.report };
+  }
+  const notes = [...(added.report?.errors ?? []), ...(added.report?.warnings ?? [])];
+  if (!notes.length) {
+    location.href = added.url;
+    return;
+  }
+  const box = $("convert-result");
+  const head = document.createElement("p");
+  const s = added.report!.statistics;
+  const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+  head.textContent = `Converted from ${added.report!.source_format}: ${count(s.footprints ?? 0, "footprint")}, ${count(s.tracks ?? 0, "track")}. KiCad reported:`;
+  const list = document.createElement("ul");
+  for (const n of notes) {
+    const li = document.createElement("li");
+    li.textContent = n;
+    list.append(li);
+  }
+  const open = document.createElement("a");
+  open.href = added.url;
+  open.textContent = "Open Board";
+  box.replaceChildren(head, list, open);
+  box.hidden = false;
+  uploadStatus.textContent = "";
 }
 
 $("pick-files").addEventListener("click", () => filesInput.click());
@@ -429,6 +546,18 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   const k = kindOfChoice(chosen);
   if (k.kind === "none") return;
   const form = new FormData();
+  form.append("title", $<HTMLInputElement>("title").value);
+  form.append("by", nameInput.value.trim());
+  submit.disabled = true;
+  if (k.kind === "convert") {
+    try {
+      await convert(k.file, form);
+    } catch (err) {
+      uploadStatus.textContent = `Conversion failed: ${(err as Error).message}`;
+      submit.disabled = false;
+    }
+    return;
+  }
   let url = "/api/projects";
   if (k.kind === "zip") {
     form.append("zip", k.zip, k.zip.name);
@@ -440,9 +569,6 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     form.append("pcb", k.pcb, k.pcb.name);
     if (k.pro) form.append("pro", k.pro, k.pro.name);
   }
-  form.append("title", $<HTMLInputElement>("title").value);
-  form.append("by", nameInput.value.trim());
-  submit.disabled = true;
   uploadStatus.textContent = k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…";
   try {
     const res = await fetch(url, { method: "POST", body: form });

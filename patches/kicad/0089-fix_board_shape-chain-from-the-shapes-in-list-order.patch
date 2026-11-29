@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 21:39:16 -0800
+Subject: [PATCH] fix_board_shape: chain from the shapes in list order
+
+ConnectBoardShapes() took each chain's start from a std::set of pointers, so
+which segment ends were moved to meet depended on where the shapes were
+allocated: the EasyEDA importer gave a board outline end 61 nm apart in two
+programs built from the same sources.  Order the set by the list.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/fix_board_shape.cpp | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/fix_board_shape.cpp b/pcbnew/fix_board_shape.cpp
+index e97331d032cb04f1e50dbd44348e61ae3e9e8a97..be1676a4c4efe8e00147d33b99643898f29fa5c7 100644
+--- a/pcbnew/fix_board_shape.cpp
++++ b/pcbnew/fix_board_shape.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include "fix_board_shape.h"
+ 
++#include <set>
++#include <unordered_map>
+ #include <vector>
+ #include <algorithm>
+ #include <limits>
+@@ -395,7 +397,20 @@ void ConnectBoardShapes( std::vector<PCB_SHAPE*>& aShapeList, int aChainingEpsil
+ 
+     PCB_SHAPE* graphic = nullptr;
+ 
+-    std::set<PCB_SHAPE*> startCandidates;
++    // Chain from the shapes in the list's order: ordered by their addresses, the start of a chain (and so
++    // which ends move to meet) would follow how the program laid out its memory
++    std::unordered_map<PCB_SHAPE*, size_t> listOrder;
++
++    for( size_t i = 0; i < aShapeList.size(); ++i )
++        listOrder.emplace( aShapeList[i], i );
++
++    auto earlier = [&listOrder]( PCB_SHAPE* a, PCB_SHAPE* b )
++    {
++        return listOrder.at( a ) < listOrder.at( b );
++    };
++
++    std::set<PCB_SHAPE*, decltype( earlier )> startCandidates( earlier );
++
+     for( PCB_SHAPE* shape : aShapeList )
+     {
+         if( shape->GetShape() == SHAPE_T::SEGMENT || shape->GetShape() == SHAPE_T::ARC

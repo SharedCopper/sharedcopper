@@ -303,6 +303,21 @@ stub distinct:
 `DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
 headless code needs with a `keep` line. The native harness links GTK wx unchanged.
 
+Other tools' boards (Altium, Eagle, PADS, Allegro, CADSTAR, EasyEDA and more; [core-size.md](../../plans/core-size.md)):
+KiCad's importers, kicad-cli's `pcb import` job (KiCad patches 0085–0086), are a module of their own
+(`kicad-web-import.mjs`, `core-harness/src/import_board.cpp`), which the core does not carry (nor eeschema's
+other-tool importers: patch 0087). The list page runs it in a Worker of its own ("In this browser",
+`app/src/convert.worker.ts`), the server in a worker thread per file (`server/src/convert.ts`, `POST /api/convert`).
+Building `kicad-web-core` builds it too.
+
+```bash
+bash scripts/convert/suite.sh          # KiCad's own importer test files: kicad-cli `pcb import` (oracle), the native
+                                       # and wasm harness (`core-harness import`) and the module, byte for byte (same
+                                       # UUID seed) and against kicad-cli in canonical form -> build/convert/
+bash scripts/convert-test.sh           # headless Chromium: both ways from the list page, their boards the same,
+                                       # a refused file, the module only fetched to convert, phone width
+```
+
 The browser viewer (results: [m1-results.md](m1-results.md)):
 
 ```bash

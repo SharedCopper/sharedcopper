@@ -44,7 +44,10 @@
 //   --doc <id>=<board.kicad_pcb> [--journal <dir> [--resume]]   documents from files (M2 tests)
 //
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
-// GET /api/boards; POST /api/boards (multipart: pcb, pro?, title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
+// POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
+// with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
+// refusal a 422 {error, report, messages};
+// GET /api/boards; POST /api/boards (multipart: pcb, pro?, dru? (custom rules, kept with the board), title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
 // DELETE /api/boards/<id> (409 for a project's board: delete the project).
 // GET /api/boards/<id>/export/<command>?<options> (M11 g: `kicad-cli pcb export <command>` on the board at the current
@@ -100,7 +103,9 @@ import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync, zipSync } from "fflate";
 import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
-import { splitRules } from "./rules.ts";
+import { splitRules, withRules } from "./rules.ts";
+import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
+import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
 import type { TrashEntry } from "./trash.ts";
 
@@ -185,6 +190,9 @@ if (!Number.isInteger(routeSlots) || routeSlots < 1)
   throw new Error(`AUTOROUTE_SLOTS must be a whole number, at least 1 (got ${JSON.stringify(env.AUTOROUTE_SLOTS)})`);
 console.log(router ? `autorouting: ${router.name}, ${routeSlots} at a time` : "autorouting: off (FREEROUTING_JAR is not set)");
 const jobs = new JobRunner(coreOptions, router, routeSlots);
+// Converting other tools' boards (POST /api/convert), where the core's directory has the importer module
+const importer = importerModule(coreOptions.coreDir);
+const converter = importer ? new Converter({ ...coreOptions, module: importer }) : null;
 jobs.warm();
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
@@ -350,6 +358,7 @@ async function uploadFrom(form: FormData) {
   if (!(pcb instanceof File)) throw Object.assign(new Error("missing the pcb file field"), { status: 400 });
   if (pcb.size > cfg.maxUploadBytes) throw Object.assign(new Error("upload too large"), { status: 413 });
   const pro = form.get("pro");
+  const dru = form.get("dru");
   const text = (k: string) => {
     const v = form.get(k);
     return typeof v === "string" ? v : undefined;
@@ -357,6 +366,7 @@ async function uploadFrom(form: FormData) {
   return {
     pcb: new Uint8Array(await pcb.arrayBuffer()),
     pro: pro instanceof File && pro.size ? new Uint8Array(await pro.arrayBuffer()) : null,
+    rules: dru instanceof File && dru.size ? await dru.text() : null,
     fileName: pcb.name || "board.kicad_pcb",
     title: text("title"),
     uploadedBy: text("by"),
@@ -487,6 +497,54 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   res.end();
 }
 
+/** An upload's project file holding its custom rules (rules.ts), if it came with any. */
+function withUploadedRules<T extends { pro: Uint8Array | null; rules: string | null }>(upload: T): T {
+  if (upload.rules === null) return upload;
+  return { ...upload, pro: withRules(core, upload.pro ?? new TextEncoder().encode("{}"), upload.rules) };
+}
+
+/** POST /api/convert: another tool's board, converted with KiCad's importers and added. */
+async function convertApi(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+  if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
+  if (!converter) return json(res, 503, { error: 'not available on this server; choose "In this browser" instead' });
+  const form = await readForm(req);
+  const file = form.get("file");
+  if (!(file instanceof File)) return json(res, 400, { error: "missing the file field" });
+  if (file.size > cfg.maxUploadBytes) return json(res, 413, { error: "upload too large" });
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
+  const t0 = performance.now();
+  let reply;
+  try {
+    reply = await converter.convert(file.name, new Uint8Array(await file.arrayBuffer()));
+  } catch (e) {
+    console.warn(`convert ${file.name} (${file.size} bytes): ${(e as Error).message}`);
+    return json(res, e instanceof ConversionFailed ? e.status : 500, { error: (e as Error).message });
+  }
+  console.log(`converted ${file.name} (${file.size} bytes) in ${Math.round(performance.now() - t0)} ms: exit ${reply.exitCode}`);
+  if (!reply.ok) return json(res, 422, { error: importFailure(reply), report: reply.report, messages: reply.messages });
+  try {
+    const out = convertedBoard(reply);
+    const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
+    const meta = await store.create(
+      withUploadedRules({
+        pcb: await bytes(out.pcb),
+        pro: out.pro ? await bytes(out.pro) : null,
+        rules: out.dru ? await out.dru.text() : null,
+        fileName: out.pcb.name,
+        title: text("title"),
+        uploadedBy: text("by"),
+      }),
+    );
+    return json(res, 201, { ...meta, url: `/b/${meta.id}`, report: reply.report });
+  } catch (e) {
+    return json(res, 422, { error: `KiCad's output could not be loaded (${(e as Error).message ?? e})`, report: reply.report });
+  }
+}
+
 async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (parts.length === 2) {
     if (req.method === "GET") {
@@ -498,7 +556,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
       const upload = await readUpload(req);
       try {
-        const meta = await store.create(upload);
+        const meta = await store.create(withUploadedRules(upload));
         return json(res, 201, { ...meta, url: `/b/${meta.id}` });
       } catch (e) {
         return json(res, 400, { error: String((e as Error).message ?? e) });
@@ -1014,6 +1072,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       projects: projects ? projects.count() : 0,
       open: host.openIds().length,
       autoroute: router?.name ?? null,
+      convert: converter !== null,
     });
   }
   if (!hostAllowed(req.headers.host)) return json(res, 421, { error: "unknown host" });
@@ -1028,6 +1087,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
+  if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
 
   // A project as a git repository (B3b): /git/<id>[.git]/info/refs, git-upload-pack, git-receive-pack
   if (parts[0] === "git" && parts.length >= 2) {

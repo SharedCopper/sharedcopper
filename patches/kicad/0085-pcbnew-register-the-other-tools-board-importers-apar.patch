@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 28 Nov 2026 20:31:37 -0800
+Subject: [PATCH] pcbnew: register the other tools' board importers apart from
+ KiCad's formats
+
+The registrations of the plugins that read other tools' boards and footprint
+libraries move to pcb_io_mgr_importers.h, which pcb_io_mgr.cpp includes as
+before.  Under KICAD_WEB_CORE it does not: an object library
+(pcbnew_core_importers) holds them, so a headless program that imports nothing
+does not link the importers (about 2.5 MB of a WebAssembly module).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt                |  27 +++++
+ pcbnew/pcb_io/pcb_io_mgr.cpp         | 136 +--------------------
+ pcbnew/pcb_io/pcb_io_mgr_importers.h | 169 +++++++++++++++++++++++++++
+ pcbnew/pcb_io/pcb_io_mgr_imports.cpp |  24 ++++
+ 4 files changed, 223 insertions(+), 133 deletions(-)
+ create mode 100644 pcbnew/pcb_io/pcb_io_mgr_importers.h
+ create mode 100644 pcbnew/pcb_io/pcb_io_mgr_imports.cpp
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index e1e48fe925ba475067d5287c210a71dfb7da41b2..9f647a7406083e8c2255b534db98c60723f74fcc 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -881,6 +881,33 @@ if( KICAD_WEB_CORE )
+ 
+     # Generated headers (lexers) come from the main object library's build.
+     add_dependencies( pcbnew_core_registrars pcbnew_kiface_objects )
++
++    # The other tools' board importers register here (pcb_io_mgr.cpp leaves them out under
++    # KICAD_WEB_CORE): a program that imports links this object library and PCBNEW_IO_LIBRARIES.
++    add_library( pcbnew_core_importers OBJECT pcb_io/pcb_io_mgr_imports.cpp )
++    target_link_libraries( pcbnew_core_importers
++        PRIVATE common core nlohmann_json rectpack2d gzip-hpp nanoflann planegcs Boost::boost
++                ZLIB::ZLIB )
++
++    if( KICAD_USE_PCH )
++        target_precompile_headers( pcbnew_core_importers REUSE_FROM pcbnew_kiface_objects )
++    endif()
++
++    add_dependencies( pcbnew_core_importers pcbnew_kiface_objects )
++
++    # The importers reconcile the footprints they make with FOOTPRINT::FootprintNeedsUpdate(), which
++    # lives with the library parity DRC provider (one of the registrars): a program that imports
++    # without the registrars links this.
++    add_library( pcbnew_core_footprint_parity OBJECT drc/drc_test_provider_library_parity.cpp )
++    target_link_libraries( pcbnew_core_footprint_parity
++        PRIVATE common core nlohmann_json rectpack2d gzip-hpp nanoflann planegcs Boost::boost
++                ZLIB::ZLIB )
++
++    if( KICAD_USE_PCH )
++        target_precompile_headers( pcbnew_core_footprint_parity REUSE_FROM pcbnew_kiface_objects )
++    endif()
++
++    add_dependencies( pcbnew_core_footprint_parity pcbnew_kiface_objects )
+ endif()
+ 
+ add_library( pcbnew_kiface MODULE
+diff --git a/pcbnew/pcb_io/pcb_io_mgr.cpp b/pcbnew/pcb_io/pcb_io_mgr.cpp
+index c4a85a56275389f63cd1457802daec4eb9a1a230..aee94094306707da32bb12597379deea19445193 100644
+--- a/pcbnew/pcb_io/pcb_io_mgr.cpp
++++ b/pcbnew/pcb_io/pcb_io_mgr.cpp
+@@ -29,30 +29,8 @@
+ #include <libraries/library_table.h>
+ #include <pcb_io/pcb_io_mgr.h>
+ 
+-#include <pcb_io/eagle/pcb_io_eagle.h>
+-#include <pcb_io/geda/pcb_io_geda.h>
+ #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+ #include <pcb_io/kicad_legacy/pcb_io_kicad_legacy.h>
+-#include <pcb_io/pcad/pcb_io_pcad.h>
+-#include <pcb_io/allegro/pcb_io_allegro.h>
+-#include <pcb_io/altium/pcb_io_altium_circuit_maker.h>
+-#include <pcb_io/altium/pcb_io_altium_circuit_studio.h>
+-#include <pcb_io/altium/pcb_io_altium_designer.h>
+-#include <pcb_io/altium/pcb_io_solidworks.h>
+-#include <pcb_io/cadstar/pcb_io_cadstar_archive.h>
+-#include <pcb_io/fabmaster/pcb_io_fabmaster.h>
+-#include <pcb_io/easyeda/pcb_io_easyeda_plugin.h>
+-#include <pcb_io/easyedapro/pcb_io_easyedapro.h>
+-#include <pcb_io/easyedapro/pcb_io_easyedapro_v3.h>
+-#include <pcb_io/ipc2581/pcb_io_ipc2581.h>
+-#include <pcb_io/odbpp/pcb_io_odbpp.h>
+-#include <pcb_io/pads/pcb_io_pads.h>
+-#include <pcb_io/sprint_layout/pcb_io_sprint_layout.h>
+-#include <pcb_io/diptrace/pcb_io_diptrace.h>
+-#include <pcb_io/easypc/pcb_io_easypc.h>
+-#include <pcb_io/autotrax/pcb_io_autotrax.h>
+-#include <pcb_io/target3001/pcb_io_target3001.h>
+-#include <pcb_io/pads/pcb_io_pads_binary.h>
+ #include <reporter.h>
+ #include <libraries/library_table_parser.h>
+ 
+@@ -335,115 +313,7 @@ static PCB_IO_MGR::REGISTER_PLUGIN registerLegacyPlugin(
+         wxT( "Legacy" ),
+         []() -> PCB_IO* { return new PCB_IO_KICAD_LEGACY; } );
+ 
+-// Keep non-KiCad plugins in alphabetical order
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerAllegroPlugin(
+-    PCB_IO_MGR::ALLEGRO,
+-    wxT( "Allegro" ),
+-    []() -> PCB_IO* { return new PCB_IO_ALLEGRO; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumCircuitMakerPlugin(
+-        PCB_IO_MGR::ALTIUM_CIRCUIT_MAKER,
+-        wxT( "Altium Circuit Maker" ),
+-        []() -> PCB_IO* { return new PCB_IO_ALTIUM_CIRCUIT_MAKER; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumCircuitStudioPlugin(
+-        PCB_IO_MGR::ALTIUM_CIRCUIT_STUDIO,
+-        wxT( "Altium Circuit Studio" ),
+-        []() -> PCB_IO* { return new PCB_IO_ALTIUM_CIRCUIT_STUDIO; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumDesignerPlugin(
+-        PCB_IO_MGR::ALTIUM_DESIGNER,
+-        wxT( "Altium Designer" ),
+-        []() -> PCB_IO* { return new PCB_IO_ALTIUM_DESIGNER; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerCadstarArchivePlugin(
+-        PCB_IO_MGR::CADSTAR_PCB_ARCHIVE,
+-        wxT( "CADSTAR PCB Archive" ),
+-        []() -> PCB_IO* { return new PCB_IO_CADSTAR_ARCHIVE; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerEaglePlugin(
+-        PCB_IO_MGR::EAGLE,
+-        wxT( "Eagle" ),
+-        []() -> PCB_IO* { return new PCB_IO_EAGLE; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAPlugin(
+-        PCB_IO_MGR::EASYEDA,
+-        wxT( "EasyEDA / JLCEDA Std" ),
+-	    []() -> PCB_IO* { return new PCB_IO_EASYEDA; });
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAProPlugin(
+-        PCB_IO_MGR::EASYEDAPRO,
+-        wxT( "EasyEDA / JLCEDA Pro" ),
+-        []() -> PCB_IO* { return new PCB_IO_EASYEDAPRO; });
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAProV3Plugin(
+-        PCB_IO_MGR::EASYEDAPRO_V3,
+-        wxT( "EasyEDA / JLCEDA Pro v3" ),
+-        []() -> PCB_IO* { return new PCB_IO_EASYEDAPRO_V3; });
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerFabmasterPlugin(
+-        PCB_IO_MGR::FABMASTER,
+-        wxT( "Fabmaster" ),
+-        []() -> PCB_IO* { return new PCB_IO_FABMASTER; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerGPCBPlugin(
+-        PCB_IO_MGR::GEDA_PCB,
+-        wxT( "gEDA / Lepton EDA" ),
+-        []() -> PCB_IO* { return new PCB_IO_GEDA; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerPcadPlugin(
+-        PCB_IO_MGR::PCAD,
+-        wxT( "P-Cad" ),
+-        []() -> PCB_IO* { return new PCB_IO_PCAD; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerSolidworksPCBPlugin(
+-        PCB_IO_MGR::SOLIDWORKS_PCB,
+-        wxT( "Solidworks PCB" ),
+-        []() -> PCB_IO* { return new PCB_IO_SOLIDWORKS; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerIPC2581Plugin(
+-        PCB_IO_MGR::IPC2581,
+-        wxT( "IPC-2581" ),
+-        []() -> PCB_IO* { return new PCB_IO_IPC2581; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerODBPPPlugin(
+-        PCB_IO_MGR::ODBPP,
+-        wxT( "ODB++" ),
+-        []() -> PCB_IO* { return new PCB_IO_ODBPP; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerPadsPlugin(
+-        PCB_IO_MGR::PADS,
+-        wxT( "PADS" ),
+-        []() -> PCB_IO* { return new PCB_IO_PADS(); } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerSprintLayoutPlugin(
+-        PCB_IO_MGR::SPRINT_LAYOUT,
+-        wxT( "Sprint Layout" ),
+-        []() -> PCB_IO* { return new PCB_IO_SPRINT_LAYOUT; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerDipTracePlugin(
+-        PCB_IO_MGR::DIPTRACE,
+-        wxT( "DipTrace" ),
+-        []() -> PCB_IO* { return new PCB_IO_DIPTRACE; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerEasyPcPlugin(
+-        PCB_IO_MGR::EASYPC,
+-        wxT( "Easy-PC" ),
+-        []() -> PCB_IO* { return new PCB_IO_EASYPC; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerTarget3001Plugin(
+-        PCB_IO_MGR::TARGET3001,
+-        wxT( "TARGET 3001!" ),
+-        []() -> PCB_IO* { return new PCB_IO_TARGET3001; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerAutotraxPlugin(
+-        PCB_IO_MGR::AUTOTRAX,
+-        wxT( "Protel Autotrax" ),
+-        []() -> PCB_IO* { return new PCB_IO_AUTOTRAX; } );
+-
+-static PCB_IO_MGR::REGISTER_PLUGIN registerPadsBinaryPlugin(
+-        PCB_IO_MGR::PADS_BINARY,
+-        wxT( "PADS Binary" ),
+-        []() -> PCB_IO* { return new PCB_IO_PADS_BINARY(); } );
++#ifndef KICAD_WEB_CORE
++#include <pcb_io/pcb_io_mgr_importers.h>
++#endif
+ // clang-format on
+diff --git a/pcbnew/pcb_io/pcb_io_mgr_importers.h b/pcbnew/pcb_io/pcb_io_mgr_importers.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..48b260d7a2882ed4819e33539caeab98eb083e4c
+--- /dev/null
++++ b/pcbnew/pcb_io/pcb_io_mgr_importers.h
+@@ -0,0 +1,169 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright (C) 2011-2012 SoftPLC Corporation, Dick Hollenbeck <dick@softplc.com>
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/**
++ * @file
++ * The registrations of the board importers for other tools' formats (and the PCB_IO plugins of
++ * other tools' footprint libraries), in their order.  Included once: by pcb_io_mgr.cpp, after
++ * KiCad's own formats, or under KICAD_WEB_CORE by pcb_io_mgr_imports.cpp, which only programs
++ * that import link.
++ */
++
++#ifndef PCB_IO_MGR_IMPORTERS_H
++#define PCB_IO_MGR_IMPORTERS_H
++
++#include <pcb_io/eagle/pcb_io_eagle.h>
++#include <pcb_io/geda/pcb_io_geda.h>
++#include <pcb_io/pcad/pcb_io_pcad.h>
++#include <pcb_io/allegro/pcb_io_allegro.h>
++#include <pcb_io/altium/pcb_io_altium_circuit_maker.h>
++#include <pcb_io/altium/pcb_io_altium_circuit_studio.h>
++#include <pcb_io/altium/pcb_io_altium_designer.h>
++#include <pcb_io/altium/pcb_io_solidworks.h>
++#include <pcb_io/cadstar/pcb_io_cadstar_archive.h>
++#include <pcb_io/fabmaster/pcb_io_fabmaster.h>
++#include <pcb_io/easyeda/pcb_io_easyeda_plugin.h>
++#include <pcb_io/easyedapro/pcb_io_easyedapro.h>
++#include <pcb_io/easyedapro/pcb_io_easyedapro_v3.h>
++#include <pcb_io/ipc2581/pcb_io_ipc2581.h>
++#include <pcb_io/odbpp/pcb_io_odbpp.h>
++#include <pcb_io/pads/pcb_io_pads.h>
++#include <pcb_io/sprint_layout/pcb_io_sprint_layout.h>
++#include <pcb_io/diptrace/pcb_io_diptrace.h>
++#include <pcb_io/easypc/pcb_io_easypc.h>
++#include <pcb_io/autotrax/pcb_io_autotrax.h>
++#include <pcb_io/target3001/pcb_io_target3001.h>
++#include <pcb_io/pads/pcb_io_pads_binary.h>
++
++// clang-format off
++// Keep non-KiCad plugins in alphabetical order
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerAllegroPlugin(
++    PCB_IO_MGR::ALLEGRO,
++    wxT( "Allegro" ),
++    []() -> PCB_IO* { return new PCB_IO_ALLEGRO; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumCircuitMakerPlugin(
++        PCB_IO_MGR::ALTIUM_CIRCUIT_MAKER,
++        wxT( "Altium Circuit Maker" ),
++        []() -> PCB_IO* { return new PCB_IO_ALTIUM_CIRCUIT_MAKER; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumCircuitStudioPlugin(
++        PCB_IO_MGR::ALTIUM_CIRCUIT_STUDIO,
++        wxT( "Altium Circuit Studio" ),
++        []() -> PCB_IO* { return new PCB_IO_ALTIUM_CIRCUIT_STUDIO; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerAltiumDesignerPlugin(
++        PCB_IO_MGR::ALTIUM_DESIGNER,
++        wxT( "Altium Designer" ),
++        []() -> PCB_IO* { return new PCB_IO_ALTIUM_DESIGNER; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerCadstarArchivePlugin(
++        PCB_IO_MGR::CADSTAR_PCB_ARCHIVE,
++        wxT( "CADSTAR PCB Archive" ),
++        []() -> PCB_IO* { return new PCB_IO_CADSTAR_ARCHIVE; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerEaglePlugin(
++        PCB_IO_MGR::EAGLE,
++        wxT( "Eagle" ),
++        []() -> PCB_IO* { return new PCB_IO_EAGLE; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAPlugin(
++        PCB_IO_MGR::EASYEDA,
++        wxT( "EasyEDA / JLCEDA Std" ),
++	    []() -> PCB_IO* { return new PCB_IO_EASYEDA; });
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAProPlugin(
++        PCB_IO_MGR::EASYEDAPRO,
++        wxT( "EasyEDA / JLCEDA Pro" ),
++        []() -> PCB_IO* { return new PCB_IO_EASYEDAPRO; });
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerEasyEDAProV3Plugin(
++        PCB_IO_MGR::EASYEDAPRO_V3,
++        wxT( "EasyEDA / JLCEDA Pro v3" ),
++        []() -> PCB_IO* { return new PCB_IO_EASYEDAPRO_V3; });
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerFabmasterPlugin(
++        PCB_IO_MGR::FABMASTER,
++        wxT( "Fabmaster" ),
++        []() -> PCB_IO* { return new PCB_IO_FABMASTER; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerGPCBPlugin(
++        PCB_IO_MGR::GEDA_PCB,
++        wxT( "gEDA / Lepton EDA" ),
++        []() -> PCB_IO* { return new PCB_IO_GEDA; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerPcadPlugin(
++        PCB_IO_MGR::PCAD,
++        wxT( "P-Cad" ),
++        []() -> PCB_IO* { return new PCB_IO_PCAD; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerSolidworksPCBPlugin(
++        PCB_IO_MGR::SOLIDWORKS_PCB,
++        wxT( "Solidworks PCB" ),
++        []() -> PCB_IO* { return new PCB_IO_SOLIDWORKS; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerIPC2581Plugin(
++        PCB_IO_MGR::IPC2581,
++        wxT( "IPC-2581" ),
++        []() -> PCB_IO* { return new PCB_IO_IPC2581; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerODBPPPlugin(
++        PCB_IO_MGR::ODBPP,
++        wxT( "ODB++" ),
++        []() -> PCB_IO* { return new PCB_IO_ODBPP; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerPadsPlugin(
++        PCB_IO_MGR::PADS,
++        wxT( "PADS" ),
++        []() -> PCB_IO* { return new PCB_IO_PADS(); } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerSprintLayoutPlugin(
++        PCB_IO_MGR::SPRINT_LAYOUT,
++        wxT( "Sprint Layout" ),
++        []() -> PCB_IO* { return new PCB_IO_SPRINT_LAYOUT; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerDipTracePlugin(
++        PCB_IO_MGR::DIPTRACE,
++        wxT( "DipTrace" ),
++        []() -> PCB_IO* { return new PCB_IO_DIPTRACE; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerEasyPcPlugin(
++        PCB_IO_MGR::EASYPC,
++        wxT( "Easy-PC" ),
++        []() -> PCB_IO* { return new PCB_IO_EASYPC; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerTarget3001Plugin(
++        PCB_IO_MGR::TARGET3001,
++        wxT( "TARGET 3001!" ),
++        []() -> PCB_IO* { return new PCB_IO_TARGET3001; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerAutotraxPlugin(
++        PCB_IO_MGR::AUTOTRAX,
++        wxT( "Protel Autotrax" ),
++        []() -> PCB_IO* { return new PCB_IO_AUTOTRAX; } );
++
++static PCB_IO_MGR::REGISTER_PLUGIN registerPadsBinaryPlugin(
++        PCB_IO_MGR::PADS_BINARY,
++        wxT( "PADS Binary" ),
++        []() -> PCB_IO* { return new PCB_IO_PADS_BINARY(); } );
++// clang-format on
++
++#endif
+diff --git a/pcbnew/pcb_io/pcb_io_mgr_imports.cpp b/pcbnew/pcb_io/pcb_io_mgr_imports.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c03e2bac3e5f96c445ac718f21bc32d66d9db426
+--- /dev/null
++++ b/pcbnew/pcb_io/pcb_io_mgr_imports.cpp
+@@ -0,0 +1,24 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// KiCadWeb headless core: the importers' registrations, in an object library of their own
++// (pcbnew_core_importers), so a program without it does not link the importers.
++
++#include <pcb_io/pcb_io_mgr.h>
++#include <pcb_io/pcb_io_mgr_importers.h>

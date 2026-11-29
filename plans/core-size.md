@@ -38,8 +38,14 @@ server suites outside it); it also takes the M11 thread's `~/build/.m10-run.lock
 |---|---|---|---|
 | `kicad-web-core.wasm`, before (`912620a`) | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 (10.39 MiB) |
 | `kicad-web-core.wasm`, after 1 (wx GUI) | 51,022,632 (48.66 MiB) | 15,254,979 | 10,212,519 (9.74 MiB) |
+| `kicad-web-core.wasm`, after 2 (importers out, merged with M11 e3a) | 44,951,615 (42.87 MiB) | 13,412,332 | 8,996,585 (8.58 MiB) |
+| `kicad-web-import.wasm` (only to convert in the browser) | 20,548,389 (19.60 MiB) | 6,840,440 | 4,786,933 (4.57 MiB) |
 | `kicad-web-core.mjs`, before | 314,603 | 76,266 | 65,675 |
-| `kicad-web-core.mjs`, after 1 | 280,401 | 68,434 | 59,139 |
+| `kicad-web-core.mjs`, after 1 and 2 | 280,401 | 68,425 | 59,133 |
+| `kicad-web-import.mjs` | 216,791 | 53,411 | 46,522 |
+
+The browser converting also fetches the pinned fonts (17.2 MB raw, 7.4 MB brotli) unless a board page
+already cached them.
 
 Baseline groups (MiB of code): KiCad 32.73 (eeschema_core 11.72), third-party 2.73, **wx GUI 2.36**,
 harness/registrars 2.11, wx base 0.90, system 0.27.
@@ -48,10 +54,10 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 
 1. [x] Baseline size report of `origin/master`
 2. [x] wx GUI: find what keeps it linked, cut it (`web/wx-headless/`)
-3. [x] wx GUI: gate, merge — **CI running**
-4. [ ] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
-5. [ ] Importers: upload/convert flow (browser or server, user's choice), browser test
-6. [ ] Importers: copy review, docs, gate, merge, CI
+3. [x] wx GUI: gate, merge (`7046f1f`); CI run 46241110146 failed on an Ubuntu mirror (below)
+4. [x] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
+5. [x] Importers: upload/convert flow (browser or server, user's choice), browser test
+6. [ ] Importers: copy review [x], docs [x], gate [x], merge [x], CI — **current**
 
 ## Findings
 
@@ -88,9 +94,40 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
   import, autoroute, browser, git-image, history (26/26, 39/39) and hosting unload (16/16) pass;
   hosting migrate fails the same with the core from before this change (ISSUES.md).
 
+### Importers (2026-11-29)
+
+- Core: KiCad patch 0085 moves the board importers' registrations to `pcb_io_mgr_importers.h`, which
+  under `KICAD_WEB_CORE` only `pcbnew_core_importers` (an object library) includes; 0087 leaves
+  eeschema's other-tool schematic plugins out of the web core (nothing in the app used them; the
+  native harness, built the same way, loses them too). A project's library table naming a non-KiCad
+  library (Eagle, Altium, gEDA, ...) no longer resolves in the core. IPC-2581 and ODB++ stay (they
+  are exporters; their importer classes are export-only).
+- Module `kicad-web-import` (`import_embind.cpp`, `import_board.cpp`): kicad-cli's command object and
+  `pcb import` job (0086, `RunPcbImportJob`) through a KIWAY of its own; also writes the
+  `.kicad_pro` (kicad-cli doesn't: net classes and design settings would be lost). It links
+  `drc_test_provider_library_parity.cpp` alone for `FOOTPRINT::FootprintNeedsUpdate()`. Building
+  `kicad-web-core` builds it.
+- Determinism: Allegro's user layers numbered by `unordered_map` order (0088), and outline chaining
+  started from a `std::set` of pointers (0089: an EasyEDA board end 61 nm apart between two wasm
+  programs). Both are in `oracle-det` now. Legacy boards' nil-UUID footprints can be written in
+  memory-address order: compared canonically.
+- The web font lookup has no aliases (ISSUES.md): kicad-cli comparison leaves out `render_cache`.
+- Suite (`scripts/convert/suite.sh`): 27 files of KiCad's importer test data, 13 formats: native ==
+  wasm == module byte for byte (one legacy board canonically); == kicad-cli canonically on 25, ==
+  `oracle-det` on the two the patches change. No fixtures for Easy-PC, TARGET 3001!, SolidWorks.
+- Not offered: schematic import (the core never had a UI for it); EasyEDA `.zip` exports (a `.zip`
+  is a KiCad project); a converted board's footprint library (the board embeds its footprints).
+- CI run 46241110146 (increment 1) failed in the `fonts` stage: Ubuntu's mirror unreachable, after
+  the dated snapshot was skipped as always (ISSUES.md). Not re-run (billed); increment 2's push
+  builds both.
+- Gate on increment 2 before the M11 e3a merge (2026-11-29): `m10-all.sh` all 0 but the WebGPU flakes
+  project-sync U4 (green on rerun) and sch-symbols G6 (ISSUES.md: also without the gut); deploy test
+  with the server converting; extras as increment 1's.
+- Gate on the tree merged with M11 e3a (`2fe1e12`, finished 2026-11-29 6:43 AM PST): `m10-all.sh`
+  every step 0, no flakes; M0 verdicts as before; conversion 27/27, browser conversion 33/33; mirror,
+  git, import, history (26/26, 39/39), autoroute, browser, git-image and hosting unload (16/16)
+  pass; hosting migrate fails as before this work (ISSUES.md).
+
 ## Where to resume
 
-Increment 1 pushed; watch its CI. Increment 2 is developed uncommitted in the worktree (KiCad
-patches 0085–0089, `core-harness/src/import_*`, `server/src/convert*`, `app/src/convert*`,
-`scripts/convert/`, copy reviewed by Gemini 4 Neon); its conversion suite (27/27) and browser test
-(33/33) passed in `~/build/KiCadWeb-cs2`. Next: commit, full gate, push.
+Increment 2 pushed; watch its CI run. Afterwards remove `~/build/KiCadWeb-cs2`.
