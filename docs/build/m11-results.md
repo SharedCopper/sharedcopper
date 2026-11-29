@@ -296,3 +296,39 @@ page, downloaded byte for byte, in the downloaded board, and gone after Remove a
 `scripts/compare/m10-all.sh` on `c25e5f5`, 2026-11-29 3:59-6:37 AM PST (11:59Z-14:37Z): all green but the
 project-sync test's U4/U5 on WebGPU (ISSUES.md, new; 9/9 on both renderers on its rerun) and the board selection
 test's S3 flake (green on its third run); the image and its deploy test after.
+
+## Increment d1: the Properties panel
+
+No KiCad patch. The board inspector gains a "Properties" disclosure: pcbnew's Properties panel
+(`core-harness/src/item_properties.h`, `app/src/collab/item-properties.ts`) over one or many selected items, as
+`PROPERTIES_PANEL::rebuildProperties()` builds it: the properties every item has (available, shown in design
+editors, with the same choices), in KiCad's groups and order, each with its value or "Mixed", with pcbnew's layer
+and net choices; dynamic properties (fields) included. A change is one commit over every item (KiCad's validators
+refuse it whole); a pad's position moves its footprint, as pcbnew does. Lengths in mm, ratios as percentages; an
+override field left empty is unset.
+
+### Core (`scripts/item-properties/smoke.sh`)
+
+On pic_programmer, complex_hierarchy and video, three copies, native and wasm, 19 steps: the lists of one footprint,
+three footprints, a footprint's pads, tracks, vias (where a board has them), texts, a zone and a mix, alike on every
+copy; a clearance override on three footprints, a value and "exclude from position files", pad overrides, track
+widths, via sizes, text thickness and italics, an override cleared and its undo, orientations, and an unknown
+property refused. Every step converges, native == wasm, and the pristine kicad-cli's own save of each final board
+is ours (ids aside: our saves keep teardrop zones' ids, KiCad patch 0063) and differs from the original.
+
+### Two browsers (`scripts/item-properties-test.sh`, Cairo and WebGPU)
+
+I1-I5, 5/5 on both renderers: one footprint's groups and properties; three footprints' reference "Mixed", a
+clearance override typed set on all three in one group (Bob has it; undo takes it off); three tracks' width; a
+pad's Position X moving its footprint; the inspector with the properties at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 42.99 MiB raw (45,073,567 bytes), with core-size's second increment (other tools' importers
+out of the core) merged.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now with `item-properties-smoke` and `item-properties`) on `16ee601`, 2026-11-29
+8:37-11:07 AM PST (16:37Z-19:07Z): all green but two known flakes, green on their reruns: project-sync's U4/U5 on
+WebGPU (ISSUES.md) and sch-symbols' G6 on WebGPU; the image and its deploy test after.

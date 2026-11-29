@@ -1092,9 +1092,24 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-11-29, after M11 e3 and d1; each increment's decisions and steps are below the list):
+- **e3 is done** (e3a: Board Editor Layers, Physical Stackup, Board Finish, Drill Chart, Solder Mask/Paste, dashed
+  lines, hatch offsets as board-file pieces, `core-harness/src/board_file_setup.h`; e3b: Microvia Stacks, Tuning
+  Profiles, Component Classes, Embedded Files). Left of Board Setup: Design Rules' rule-family pages (KiCad's
+  structured editor of the `.kicad_dru`), Tuning Profiles' width and delay calculators, Import Settings from
+  Another Board.
+- **d1 is done**: the inspector's "Properties" disclosure is pcbnew's Properties panel over one or many items
+  (`core-harness/src/item_properties.h`, `app/src/collab/item-properties.ts`, requests `kicadweb.edit.v1.Properties`
+  / `SetProperties`). **Next: d2**: footprint fields (add, remove, rename: the panel's dynamic properties and
+  `PCB_PROPERTIES_PANEL::addBlankField()`), Edit Text and Graphics Properties (`DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`,
+  bulk with filters), then pad properties and padstacks beyond the property system; then c → f → a → b → h.
+- Gate as below, through `~/build/m11-run.sh` (m10-run.sh with its own lock, `~/build/.m11-run.lock`, so a build or
+  core smoke runs while the core-size agent's gate holds `.m10-run.lock`); `image` and `deploy` (port 19083, tag
+  `sharedcopper:m10`) only under `.m10-run.lock`. Known flakes: selection S3/S17, sch-symbols G6, project-sync
+  U4/U5 on WebGPU (ISSUES.md).
+Earlier note (after M11 e2):
 - **g, e1, e2a and e2b are merged.** g: kicad-cli's `pcb export` commands in the core and Fabrication Outputs…
   (left of g: `.kicad_jobset` runs, IDF and the 3D formats (M13), Specctra). e1/e2: Board Setup… (⋯ menu, a card at
   the top of the left panel, `app/src/collab/board-setup.ts` on `app/src/setup/panel.ts`) with Net Classes, Text
@@ -1142,7 +1157,7 @@ Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions an
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment d1 (the Properties panel) — in progress, same worktree.
+Increment d1 (the Properties panel) — merged; same worktree.
 
 Decisions (increment d1, Claude, 2026-11-29):
 - **KiCad's property system, as `PROPERTIES_PANEL`** (`core-harness/src/item_properties.h`): the properties every
@@ -1155,7 +1170,7 @@ Decisions (increment d1, Claude, 2026-11-29):
 Steps (increment d1):
 1. [x] Core, page; smoke `scripts/item-properties/smoke.sh` (19 steps, 3 projects), e2e I1-I5; Gemini 4 Neon
        review, docs
-2. [ ] Every suite, merge
+2. [x] Every suite, merge
 
 Increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files) — merged; same worktree,
 branch `m11-e3b` (merged with master after e3a).
@@ -1984,6 +1999,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment d1 (the Properties panel over one or many items): merged into master after every suite (two
+      known WebGPU flakes green on rerun). e3b's CI "Build image" run 46283870498 succeeded. Sentinel: 442G free;
+      nothing removed.
 - [x] M11 increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files): merged into master
       after every suite. e3a's CI "Build image" run 46258508371 succeeded (the core-size merge `7046f1f`'s run
       46241110146 had failed on Ubuntu's archive mirrors). Sentinel: 436G free; nothing removed.
