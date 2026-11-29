@@ -57,7 +57,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 3. [x] wx GUI: gate, merge (`7046f1f`); CI run 46241110146 failed on an Ubuntu mirror (below)
 4. [x] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
 5. [x] Importers: upload/convert flow (browser or server, user's choice), browser test
-6. [ ] Importers: copy review [x], docs [x], gate [x], merge [x], CI — **current**
+6. [x] Importers: copy review, docs, gate, merge (`3968c0c`), CI (46274862618)
 
 ## Findings
 
@@ -130,4 +130,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 
 ## Where to resume
 
-Increment 2 pushed; watch its CI run. Afterwards remove `~/build/KiCadWeb-cs2`.
+Done. Increment 2 is on `master` (`3968c0c`); its CI run
+[46274862618](https://github.com/cinderblock/SharedCopper/actions/runs/46274862618) built and
+smoke-tested the image with both increments. The ops repo's Renovate deploys it. The second sentinel
+checkout and the helper scripts are removed.
