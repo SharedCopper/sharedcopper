@@ -123,7 +123,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the rerun each): `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, so
   U5's undo counts were off too) and `sch-symbols-test.sh` G6 (the pin's alternate function not set:
   `"failedChecks":["changed"]`). M10 f's runs (2026-11-28, `faad0f2e`): selection S3 once, then green;
-  sch-symbols G6 on WebGPU twice in a row, then green.
+  sch-symbols G6 on WebGPU twice in a row, then green. core-size's increment 2 gate (2026-11-29):
+  `project-sync-test.sh` U4 once (green on rerun) and sch-symbols G6; alternating runs of the same core
+  with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
