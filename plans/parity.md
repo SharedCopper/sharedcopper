@@ -1162,6 +1162,23 @@ the checkout's `.cache/testboards` (lost once on sentinel, Findings).
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment e2b (Custom Rules) — in progress, same worktree, branch `m11-e2b`.
+
+Decisions (increment e2b, Claude, 2026-11-28):
+- **The rules travel in the board's project file**, under `sharedcopper.design_rules`
+  (`core-harness/src/design_rules.h`): every load of the board (rebuilds, joiners, jobs) writes them to
+  `<board>.kicad_dru` for KiCad, so no new storage, protocol or job inputs. Downloads, git commits and the
+  board-alone project download take the key out and write `<name>.kicad_dru` (`server/src/rules.ts`). A project
+  made before this takes its `.kicad_dru` when its board opens; an imported or removed `.kicad_dru` is a board
+  op (a "project-file" one), and an imported `.kicad_pro` keeps the board's rules.
+- Board Setup's Custom Rules page saves the text as typed, as KiCad does; Check Rule Syntax is
+  `PANEL_SETUP_RULES::OnCompile()` with its plausibility warnings.
+- A board import now conflicts with any later change of a Board Setup piece, not only of the whole project file.
+
+Steps (increment e2b):
+1. [x] Core, server, page; smoke steps and e2e B15-B16
+2. [ ] Gemini 4 Neon review, docs, every suite, merge
+
 Increment e2a (the design-settings pages but Custom Rules) — merged; worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
 `worktree-agent-a64c97fc7cfee07f8`, off `5c3dab4`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
 `patches/kicad/`, 84 patches), built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`.
