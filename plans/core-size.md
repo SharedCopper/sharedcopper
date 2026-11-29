@@ -25,28 +25,30 @@ Make the wasm core every browser downloads smaller. User, 2026-11-28 (comments i
 ## Environment
 
 As `plans/prototype.md`. Worktree `.claude/worktrees/agent-a27aaa44165c2d5b9` (branch
-`worktree-agent-a27aaa44165c2d5b9`), own sentinel checkout `~/build/KiCadWeb-6d3d6c0a`, detached runs
+`worktree-agent-a27aaa44165c2d5b9`), own sentinel checkout `~/build/KiCadWeb-6d3d6c0a` (and
+`~/build/KiCadWeb-cs2` for development beside a running gate; remove it when done), detached runs
 through `~/build/core-size-run.sh <name> "<command>"` (status `~/build/core-size-status/<name>`, holds
-rbuild's lock for this checkout). The full gate also takes the M11 thread's `~/build/.m10-run.lock`
-(both gates build `sharedcopper:m10` and use port 19083).
+rbuild's lock for this checkout). Gate: `~/build/core-size-gate.sh` (build, `m10-all.sh`, then the
+server suites outside it); it also takes the M11 thread's `~/build/.m10-run.lock` (both gates build
+`sharedcopper:m10` and use port 19083).
 
-## Measured baseline (`912620a`, `scripts/wasm/size-report.sh`)
+## Measured (`scripts/wasm/size-report.sh`; MiB = 1,048,576 bytes; gzip -9, brotli q11)
 
-| | raw | gzip -9 | brotli q11 |
+| | raw | gzip | brotli |
 |---|---|---|---|
-| `kicad-web-core.wasm` | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 |
-| `kicad-web-core.mjs` | 314,603 | 76,266 | 65,675 |
+| `kicad-web-core.wasm`, before (`912620a`) | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 (10.39 MiB) |
+| `kicad-web-core.wasm`, after 1 (wx GUI) | 51,022,632 (48.66 MiB) | 15,254,979 | 10,212,519 (9.74 MiB) |
+| `kicad-web-core.mjs`, before | 314,603 | 76,266 | 65,675 |
+| `kicad-web-core.mjs`, after 1 | 280,401 | 68,434 | 59,139 |
 
-Code 41.11 MiB in 55,018 functions, data 10.38 MiB. By group: KiCad 32.73 (eeschema_core 11.72),
-third-party 2.73, wx GUI 2.36, harness/registrars 2.11, wx base 0.90, system 0.27. Importer
-libraries: pads 0.48, cadstar 0.39, altium 0.39, ipc2581 0.30, odbpp 0.29 (both exporters), plus
-others and eeschema's.
+Baseline groups (MiB of code): KiCad 32.73 (eeschema_core 11.72), third-party 2.73, **wx GUI 2.36**,
+harness/registrars 2.11, wx base 0.90, system 0.27.
 
 ## Steps
 
 1. [x] Baseline size report of `origin/master`
 2. [x] wx GUI: find what keeps it linked, cut it (`web/wx-headless/`)
-3. [ ] wx GUI: gate, merge, CI  — **current**
+3. [x] wx GUI: gate, merge — **CI running**
 4. [ ] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
 5. [ ] Importers: upload/convert flow (browser or server, user's choice), browser test
 6. [ ] Importers: copy review, docs, gate, merge, CI
@@ -75,15 +77,20 @@ others and eeschema's.
   attributes (the Symbol Fields Table's data model); the data view model base; key/mouse state and
   window lookup queries; `wxLogGui`'s collecting (KiCad's `LIB_LOGGER`); `wxAuiPaneInfo` and
   `wxDataFormat` values built by KiCad statics.
-- Result (production build): wasm 51.67 -> 48.60 MiB raw, gzip 15.43 -> 14.52, brotli 10.39 ->
-  9.72 MiB; wx GUI group 2.36 -> 0.77 MiB.
+- Result: wx GUI group 2.36 -> 0.77 MiB of code; module sizes in the table above.
 - **What remains of the "wx GUI" group** and why (from the linked module): image codecs (png, jpeg,
   bmp, svg, gif, tiff..., ~250 KB): KiCad's `wxInitAllImageHandlers()` and reference images; image,
   colour, font, DC, bitmap and stock-object classes: KiCad's model and plot code use them;
   wxPGChoices / property classes: the property system; menus (`wxMenu`): KiCad's tools build
   `ACTION_MENU`s; `wxApp`, events, config, art provider registry, wxModules.
 - Not touched: KiCad's own GUI code (dialogs, frames) is still linked; it is KiCad code, not wx.
+- Gate on `8c56d39` (sentinel, 2026-11-29): `m10-all.sh` 49/49 (M0 verdicts as before), mirror, git,
+  import, autoroute, browser, git-image, history (26/26, 39/39) and hosting unload (16/16) pass;
+  hosting migrate fails the same with the core from before this change (ISSUES.md).
 
 ## Where to resume
 
-Gate running/merging for increment 1 (see Progress).
+Increment 1 pushed; watch its CI. Increment 2 is developed uncommitted in the worktree (KiCad
+patches 0085–0089, `core-harness/src/import_*`, `server/src/convert*`, `app/src/convert*`,
+`scripts/convert/`, copy reviewed by Gemini 4 Neon); its conversion suite (27/27) and browser test
+(33/33) passed in `~/build/KiCadWeb-cs2`. Next: commit, full gate, push.

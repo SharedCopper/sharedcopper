@@ -213,3 +213,15 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the same server.
 - **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
   the server restarts.
+
+## The hosting and history suites can't run as written: old server code is fetched without auth
+
+- **What:** `scripts/hosting-test.sh` and `scripts/history-test.sh` fetch an earlier commit's server code
+  from `codeload.github.com` without credentials, which answers 404 for this private repository
+  (`curl: (22) The requested URL returned error: 404`, both exit 2). With the old code put in place by
+  hand (`git archive <rev> server` into `build/<suite>/legacy-<rev>/`), history passes; hosting's
+  `migrate` still fails because the pre-phase-1 server drives today's core with old Embind calls
+  (`[old] git ...: sync failed: BindingError: Cannot pass non-string to std::string`), while `unload`
+  passes.
+- **Repro:** `bash scripts/hosting-test.sh` on sentinel in a fresh checkout.
+- **Why it matters:** two suites of the server's storage are silently out of reach of any gate.
