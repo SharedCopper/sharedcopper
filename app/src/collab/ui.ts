@@ -19,6 +19,7 @@ import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
 import { PropertiesInspector } from "./inspector";
+import { ItemProperties } from "./item-properties";
 import { PopupMenu } from "./menu";
 import { BrowserViewStateStore, ViewStateController } from "../viewstate";
 import { DisplayPanel } from "./display-panel";
@@ -569,8 +570,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     page.status(r.ok ? `Updated ${ref} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
   };
 
+  // pcbnew's Properties panel, under the inspector's quick controls
+  const itemProperties = new ItemProperties({ client: page.client, session, status: page.status }, $<HTMLDetailsElement>("all-props"), page.stage);
   // Instantiate Properties Inspector
   inspector = new PropertiesInspector({
+    selectProperties: (kiids) => itemProperties.select(kiids),
     client: page.client,
     session,
     tool,
@@ -1147,6 +1151,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     createArray,
     coords: page.coords,
     inspector,
+    itemProperties,
     exchangeDialog,
     fabOutputs,
     boardSetup,

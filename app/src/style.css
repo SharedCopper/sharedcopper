@@ -2624,6 +2624,19 @@ dialog::backdrop {
   min-width: 0;
 }
 
+/* pcbnew's Properties panel under the inspector's quick controls */
+.all-props summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.item-properties {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
 .props-title {
   font-weight: 600;
   overflow-wrap: anywhere;

@@ -6,6 +6,7 @@
 
 #include "project_sync_script.h"
 #include "collab.h"
+#include "item_properties.h"
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "harness.h"
@@ -21,6 +22,9 @@
 
 #include <board.h>
 #include <footprint.h>
+#include <pad.h>
+#include <pcb_track.h>
+#include <zone.h>
 
 #include <nlohmann/json.hpp>
 
@@ -282,6 +286,66 @@ std::string footprintKiid( int aBoard, const std::string& aRef, int aIndex, std:
     return refs[i].second;
 }
 
+
+/// The ids a properties step names, alike on every copy: {"footprints": [indices]}, {"pads": index of a
+/// footprint (by reference order)}, {"tracks": n}, {"vias": n}, {"texts": n} (board texts and shapes),
+/// {"zones": n}, each sorted by id
+json propertyItems( int aBoard, const json& aItems )
+{
+    json   kiids = json::array();
+    BOARD* board = KICADWEB::GetBoard( aBoard );
+
+    auto first = [&]( std::vector<std::string> aAll, int aCount )
+    {
+        std::sort( aAll.begin(), aAll.end() );
+
+        for( int i = 0; i < aCount && i < (int) aAll.size(); i++ )
+            kiids.push_back( aAll[i] );
+    };
+
+    for( int index : aItems.value( "footprints", std::vector<int>() ) )
+    {
+        std::string chosen, kiid = footprintKiid( aBoard, "", index, &chosen );
+
+        if( !kiid.empty() )
+            kiids.push_back( kiid );
+    }
+
+    if( aItems.contains( "pads" ) )
+    {
+        std::string chosen, kiid = footprintKiid( aBoard, "", aItems["pads"].get<int>(), &chosen );
+
+        for( FOOTPRINT* fp : board->Footprints() )
+        {
+            if( fp->m_Uuid.AsString().ToStdString() == kiid )
+            {
+                for( PAD* pad : fp->Pads() )
+                    kiids.push_back( pad->m_Uuid.AsString().ToStdString() );
+            }
+        }
+    }
+
+    std::vector<std::string> tracks, vias, drawings, zones;
+
+    for( PCB_TRACK* t : board->Tracks() )
+        ( t->Type() == PCB_VIA_T ? vias : tracks ).push_back( t->m_Uuid.AsString().ToStdString() );
+
+    for( BOARD_ITEM* d : board->Drawings() )
+    {
+        if( d->Type() == PCB_TEXT_T )
+            drawings.push_back( d->m_Uuid.AsString().ToStdString() );
+    }
+
+    for( ZONE* z : board->Zones() )
+        zones.push_back( z->m_Uuid.AsString().ToStdString() );
+
+    first( tracks, aItems.value( "tracks", 0 ) );
+    first( vias, aItems.value( "vias", 0 ) );
+    first( drawings, aItems.value( "texts", 0 ) );
+    first( zones, aItems.value( "zones", 0 ) );
+    return kiids;
+}
+
 } // namespace
 
 
@@ -474,6 +538,31 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                                                                 : EditDelete( aBoards[me], json::array( { kiid } ).dump() ) );
             out["result"] = r;
             out["ok"] = r.value( "ok", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "itemProperties" )
+        {
+            // M11 d: the Properties panel's list over the items named, the same on every copy
+            json lists[3];
+
+            for( int i = 0; i < 3; i++ )
+                lists[i] = json::parse( BoardItemProperties( aBoards[i], propertyItems( aBoards[i], step.value( "items", json::object() ) ).dump() ) );
+
+            out["result"] = lists[me];
+            out["same"] = lists[0] == lists[1] && lists[1] == lists[2];
+            out["ok"] = out["same"].get<bool>() && lists[me].value( "ok", false );
+            stepOk = out["ok"];
+        }
+        else if( what == "setItemProperties" )
+        {
+            json req = { { "kiids", propertyItems( aBoards[me], step.value( "items", json::object() ) ) },
+                         { "values", step.value( "values", json::object() ) } };
+            json r = json::parse( BoardSetItemProperties( aBoards[me], req.dump() ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
             stepOk = out["ok"];
 
             if( stepOk && !r["ops"].empty() )

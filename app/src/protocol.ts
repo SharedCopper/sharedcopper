@@ -1210,6 +1210,25 @@ export interface BoardRemovals {
   /** Layers footprints keep items on (not removed, no longer shown). */
   footprintLayers: string[];
 }
+/** pcbnew's Properties panel over items (core-harness/src/item_properties.h): lengths in nm, angles in degrees. */
+export interface BoardProperty {
+  name: string;
+  group: string;
+  type: "string" | "bool" | "int" | "double" | "distance" | "area" | "angle" | "ratio" | "time" | "color" | "enum";
+  writeable: boolean;
+  /** Left out when the items differ; null for an override that is not set. */
+  value?: string | number | boolean | null;
+  mixed?: boolean;
+  optional?: boolean;
+  choices?: { label: string; value: number }[];
+}
+export interface BoardProperties {
+  ok: boolean;
+  error?: string;
+  description: string;
+  count: number;
+  properties: BoardProperty[];
+}
 export interface SchSetup {
   ok: boolean;
   error?: string;
@@ -1684,6 +1703,8 @@ export interface Requests {
   /** Set KiCad properties by name, e.g. {Reference: "R7"}. */
   "kicadweb.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
   "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
+  "kicadweb.edit.v1.Properties": [{ kiids: string[] }, BoardProperties];
+  "kicadweb.edit.v1.SetProperties": [{ kiids: string[]; values: Record<string, string | number | boolean | null> }, EditResult];
   /** Editing basics (core-harness/src/basics.h). */
   "kicadweb.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];

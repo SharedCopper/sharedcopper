@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# M11 d1 core-level test: pcbnew's Properties panel over board items (core-harness/src/item_properties.h).
+#  1. scripts/project-sync/smoke.sh with scripts/item-properties/steps.json on three copies of each project, native
+#     and wasm: the properties of footprints (one and several), pads, tracks, vias, texts, zones and a mix listed
+#     alike on every copy; overrides, values, widths, sizes, text settings and orientations set on several items,
+#     an override cleared, an undo, and a property that does not exist refused; every step converges, native == wasm.
+#  2. KiCad reading the result: the pristine kicad-cli's own save (`pcb upgrade --force`) of the final board is
+#     ours, and differs from the original.
+#
+#   scripts/item-properties/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
+# Output: build/item-properties/ (sync/: the project-sync smoke's files; resave/; summary.txt)
+set -euo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+
+OUT=$BUILD/item-properties
+ORACLE=$BUILD/native/oracle-install
+SRC=$BUILD/src/kicad
+[ -x "$ORACLE/bin/kicad-cli" ] || die "missing $ORACLE/bin/kicad-cli (scripts/build-native.sh oracle)"
+rm -rf "$OUT"
+mkdir -p "$OUT/resave"
+export LC_ALL=C TZ=UTC
+
+projects=("$@")
+[ ${#projects[@]} -gt 0 ] || projects=(demos/pic_programmer/pic_programmer.kicad_pcb
+  demos/complex_hierarchy/complex_hierarchy.kicad_pcb demos/video/video.kicad_pcb)
+
+status=0
+log "Properties panel steps (project-sync smoke)"
+OUT=$OUT/sync STEPS=$ROOT/scripts/item-properties/steps.json \
+  bash "$ROOT/scripts/project-sync/smoke.sh" "${projects[@]}" | tee "$OUT/summary.txt" || status=1
+
+log "KiCad's own save of the final boards"
+FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
+for p in "${projects[@]}"; do
+  name=$(basename "$p" .kicad_pcb)
+  ours=$OUT/sync/sync-native-$name.json.copy0.kicad_pcb
+  mkdir -p "$OUT/resave/$name"
+  cp "$ours" "$OUT/resave/$name/$name.kicad_pcb"
+  in_image native env "KICAD_STOCK_DATA_HOME=$ORACLE/share/kicad" "FONTCONFIG_FILE=$FONTS/fonts.conf" \
+    "LD_LIBRARY_PATH=$ORACLE/lib" "KICAD_CONFIG_HOME=$OUT/resave/cfg" \
+    "$ORACLE/bin/kicad-cli" pcb upgrade --force "$OUT/resave/$name/$name.kicad_pcb" >/dev/null || status=1
+  if cmp -s "$ours" "$OUT/resave/$name/$name.kicad_pcb"; then
+    echo "  $name: kicad-cli's save is ours" | tee -a "$OUT/summary.txt"
+  else
+    echo "  $name: kicad-cli's save DIFFERS" | tee -a "$OUT/summary.txt"
+    diff "$ours" "$OUT/resave/$name/$name.kicad_pcb" | head -20
+    status=1
+  fi
+  if cmp -s "$ours" "$SRC/$p"; then
+    echo "  $name: unchanged from the original" | tee -a "$OUT/summary.txt"
+    status=1
+  fi
+done
+exit "$status"

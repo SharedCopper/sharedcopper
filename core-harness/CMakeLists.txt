@@ -131,6 +131,7 @@ add_library( core_harness_common STATIC
     src/footprints.cpp
     src/harness.cpp
     src/headless_app.cpp
+    src/item_properties.cpp
     src/pcb_exports.cpp
     src/placement.cpp
     src/project_sync.cpp

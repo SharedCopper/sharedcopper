@@ -49,6 +49,7 @@ import type {
   CvpcbSymbols,
   BomPresets,
   RuleCheck,
+  BoardProperties,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -110,6 +111,8 @@ interface KiCadCore {
   editDragCancel(board: number): void;
   editDelete(board: number, kiidsJson: string): string;
   editSetProps(board: number, kiid: string, valuesJson: string): string;
+  boardItemProperties(board: number, kiidsJson: string): string;
+  boardSetItemProperties(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
   listLocalRatsnest(board: number): string;
@@ -1079,6 +1082,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return JSON.parse(need().polarConvert(JSON.stringify(req)));
   },
 
+  "kicadweb.edit.v1.Properties"({ kiids }) {
+    if (!board) return { ok: false, error: "no board open", description: "", count: 0, properties: [] };
+    return JSON.parse(need().boardItemProperties(board, JSON.stringify(kiids))) as BoardProperties;
+  },
+  "kicadweb.edit.v1.SetProperties"(request) {
+    return edit((c, b) => c.boardSetItemProperties(b, JSON.stringify(request)));
+  },
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {
     return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };
   },

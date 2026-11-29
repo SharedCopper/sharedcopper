@@ -30,6 +30,8 @@ export interface InspectorDeps {
   updateFootprint(kiid: string): void;
   onZoneSelected(kiid: string | null): Promise<void>;
   focusZoneField(): void;
+  /** The Properties section's selection (item-properties.ts). */
+  selectProperties(kiids: string[]): void;
 }
 
 export class PropertiesInspector {
@@ -119,6 +121,7 @@ export class PropertiesInspector {
     else if (isOther && single) this.renderOtherItem(single);
     else if (isMulti) this.renderMulti(items);
 
+    this.deps.selectProperties(items.map((i) => i.kiid));
     void this.deps.onZoneSelected(isZone && single ? single.kiid : null);
   }
 

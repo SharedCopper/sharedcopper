@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pcbnew's Properties panel in the inspector (core-harness/src/item_properties.h): every property all the
+// selected items have, in KiCad's groups and order, with each one's value or "Mixed"; a change sets it on every
+// selected item as one edit. Lengths are shown in mm, ratios as percentages; an override left empty is unset.
+
+import type { CoreClient } from "../client";
+import type { BoardProperty } from "../protocol";
+import { parseLength, mmValue, Segmented, Switch } from "./controls";
+import { PopupMenu } from "./menu";
+import type { CollabSession } from "./session";
+
+let ids = 0;
+
+export interface ItemPropertiesDeps {
+  client: CoreClient;
+  session: CollabSession;
+  status(text: string): void;
+}
+
+export class ItemProperties {
+  /** The selected items' ids, and the properties shown (tests read them). */
+  kiids: string[] = [];
+  shown: BoardProperty[] = [];
+  private readonly body = document.createElement("div");
+  private readonly menu: PopupMenu;
+  private request = 0;
+
+  constructor(
+    private readonly deps: ItemPropertiesDeps,
+    private readonly host: HTMLDetailsElement,
+    menuHost: HTMLElement,
+  ) {
+    this.menu = new PopupMenu(menuHost);
+    this.body.className = "item-properties";
+    host.append(this.body);
+    host.addEventListener("toggle", () => {
+      try {
+        localStorage.setItem("sharedcopper.allProperties", host.open ? "1" : "");
+      } catch {
+        // storage blocked
+      }
+      if (host.open) void this.refresh();
+    });
+    try {
+      host.open = localStorage.getItem("sharedcopper.allProperties") === "1";
+    } catch {
+      // storage blocked
+    }
+    let seen = deps.session.serverSeq;
+    deps.session.onChange(() => {
+      if (deps.session.serverSeq === seen) return;
+      seen = deps.session.serverSeq;
+      void this.refresh();
+    });
+  }
+
+  select(kiids: string[]) {
+    this.kiids = kiids;
+    this.host.hidden = !kiids.length;
+    void this.refresh();
+  }
+
+  /** The properties again (a selection, an edit); not while the panel is closed. */
+  async refresh() {
+    if (!this.host.open || !this.kiids.length) return;
+    const request = ++this.request;
+    const r = await this.deps.client.request("kicadweb.edit.v1.Properties", { kiids: this.kiids });
+    if (request !== this.request) return;
+    this.shown = r.ok ? r.properties : [];
+    this.render(r.ok ? r.description : (r.error ?? "Could not read the properties."));
+  }
+
+  private render(title: string) {
+    // (the field being typed in keeps its text and the focus)
+    const focused = document.activeElement instanceof HTMLInputElement && this.body.contains(document.activeElement) ? document.activeElement.dataset.prop : undefined;
+    const typed = focused ? (document.activeElement as HTMLInputElement).value : "";
+    const out: HTMLElement[] = [Object.assign(document.createElement("div"), { className: "props-title", textContent: title })];
+    let group = "";
+    for (const p of this.shown) {
+      if (p.group !== group) {
+        group = p.group;
+        out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: group }));
+      }
+      out.push(this.row(p));
+    }
+    this.body.replaceChildren(...out);
+    if (focused) {
+      const input = this.body.querySelector<HTMLInputElement>(`input[data-prop="${CSS.escape(focused)}"]`);
+      if (input) {
+        input.focus();
+        input.value = typed;
+      }
+    }
+  }
+
+  async set(name: string, value: string | number | boolean | null) {
+    const kiids = this.kiids;
+    const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
+    if (!r.ok) this.deps.status(r.error ?? `Could not set ${name}.`);
+    await this.refresh();
+    return r;
+  }
+
+  private labelled(p: BoardProperty, control: HTMLElement, id?: string) {
+    const row = document.createElement("div");
+    row.className = "props-row";
+    row.dataset.property = p.name;
+    const label = document.createElement(id ? "label" : "span");
+    label.className = "props-label";
+    label.textContent = p.name;
+    if (id && label instanceof HTMLLabelElement) label.htmlFor = id;
+    row.append(label, control);
+    return row;
+  }
+
+  private entry(p: BoardProperty, text: string, unit: string, read: (s: string) => string | number | null | undefined) {
+    const box = document.createElement("div");
+    box.className = "entry-box props-entry";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = `item-prop-${++ids}`;
+    input.dataset.prop = p.name;
+    input.value = text;
+    input.placeholder = p.mixed ? "Mixed" : p.optional ? "Not set" : "";
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.readOnly = !p.writeable;
+    let committed = text;
+    const commit = () => {
+      if (input.readOnly || input.value === committed) return;
+      const value = input.value.trim() === "" && p.optional ? null : read(input.value);
+      if (value === undefined) {
+        input.setAttribute("aria-invalid", "true");
+        return;
+      }
+      input.removeAttribute("aria-invalid");
+      committed = input.value;
+      void this.set(p.name, value);
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") commit();
+      else if (e.key === "Escape") {
+        input.value = committed;
+        input.blur();
+      }
+    });
+    input.addEventListener("blur", commit);
+    box.append(input);
+    if (unit) box.append(Object.assign(document.createElement("span"), { className: "unit", textContent: unit }));
+    return this.labelled(p, box, input.id);
+  }
+
+  private row(p: BoardProperty): HTMLElement {
+    const value = p.mixed || p.value === null || p.value === undefined ? undefined : p.value;
+    const number = (scale: number, integer: boolean) => (s: string) => {
+      const v = Number(s.trim().replace(",", "."));
+      if (!Number.isFinite(v)) return undefined;
+      return integer ? Math.round(v * scale) : +(v * scale).toPrecision(12);
+    };
+    const shownNumber = (scale: number) => (value === undefined ? "" : String(+(Number(value) / scale).toFixed(4)));
+    switch (p.type) {
+      case "bool": {
+        const sw = new Switch(p.mixed ? `${p.name} (mixed)` : p.name, value === true, (on) => void this.set(p.name, on));
+        sw.el.disabled = !p.writeable;
+        const row = document.createElement("div");
+        row.className = "props-row props-switch";
+        row.dataset.property = p.name;
+        row.append(sw.el);
+        return row;
+      }
+      case "enum": {
+        const choices = p.choices ?? [];
+        if (choices.length <= 5) {
+          const seg = new Segmented<string>(
+            p.name,
+            choices.map((c) => [String(c.value), c.label]),
+            value === undefined ? "" : String(value),
+            (v) => void this.set(p.name, Number(v)),
+          );
+          seg.el.classList.add("compact", "wrap");
+          if (!p.writeable) for (const c of choices) seg.disable(String(c.value), true);
+          return this.labelled(p, seg.el);
+        }
+        const label = value === undefined ? "Mixed" : (choices.find((c) => c.value === value)?.label ?? String(value));
+        const b = Object.assign(document.createElement("button"), { type: "button", className: "props-menu-btn", textContent: label, disabled: !p.writeable });
+        b.setAttribute("aria-haspopup", "menu");
+        b.setAttribute("aria-label", `${p.name}: ${label}`);
+        b.addEventListener("click", () => {
+          const r = b.getBoundingClientRect();
+          this.menu.open({
+            at: { x: r.left, y: r.bottom },
+            label: p.name,
+            items: choices.map((c) => ({ id: String(c.value), label: c.label || "<no net>" })),
+            returnFocus: b,
+            onChoose: (id) => void this.set(p.name, Number(id)),
+          });
+        });
+        return this.labelled(p, b);
+      }
+      case "distance":
+        return this.entry(p, value === undefined ? "" : mmValue(Number(value)), "mm", (s) => parseLength(s) ?? undefined);
+      case "area":
+        return this.entry(p, shownNumber(1e12), "mm²", number(1e12, true));
+      case "angle":
+        return this.entry(p, shownNumber(1), "°", number(1, false));
+      case "ratio":
+        return this.entry(p, shownNumber(0.01), "%", number(0.01, false));
+      case "time":
+        return this.entry(p, shownNumber(1), "ps", number(1, true));
+      case "int":
+        return this.entry(p, value === undefined ? "" : String(value), "", number(1, true));
+      case "double":
+        return this.entry(p, shownNumber(1), "", number(1, false));
+      default:
+        return this.entry(p, value === undefined ? "" : String(value), "", (s) => s);
+    }
+  }
+}

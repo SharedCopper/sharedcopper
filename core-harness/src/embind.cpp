@@ -95,6 +95,8 @@
  *   schNetChainCreate(sch, json) -> ops; the board's share of the project file (project_pieces.h, collab.h):
  *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
  *   Board Setup's Embedded Files: boardEmbeddedFileAdd(h, json) -> ops, boardEmbeddedFileData(h, name);
+ *   The board's Properties panel (item_properties.h): boardItemProperties(h, kiidsJson),
+ *   boardSetItemProperties(h, json) -> ops;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -193,6 +195,7 @@
 #include "project_file.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "item_properties.h"
 #include "router.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
@@ -775,6 +778,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetupStackup", &KICADWEB::BoardSetupStackup );
     emscripten::function( "boardEmbeddedFileAdd", &KICADWEB::BoardEmbeddedFileAdd );
     emscripten::function( "boardEmbeddedFileData", &KICADWEB::BoardEmbeddedFileData );
+    emscripten::function( "boardItemProperties", &KICADWEB::BoardItemProperties );
+    emscripten::function( "boardSetItemProperties", &KICADWEB::BoardSetItemProperties );
     emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
     emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
     emscripten::function( "schDrawState", &KICADWEB::SchDrawState );
