@@ -22,6 +22,9 @@
  *                                                    (board_setup.h; "net-settings" and
  *                                                    "text-variables" are the schematic's too,
  *                                                    project_pieces.h), after the whole file
+ *                                                    (the board file's pieces too, board_file_setup.h:
+ *                                                    stackup, then layers, then the rest; what is left
+ *                                                    on layers a group disables is removed)
  *   out (captured):     {"kind":"add|modify|remove","kiid","type",
  *                        "before"?: state, "after"?: state,
  *                        "props"?: [names of the properties that changed (modify)],
@@ -31,6 +34,7 @@
 
 #include "collab.h"
 #include "basics.h"
+#include "board_file_setup.h"
 #include "board_setup.h"
 #include "capture.h"
 #include "design_rules.h"
@@ -1263,8 +1267,64 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     }
 
     // Then the pieces, as Board and Schematic Setup set them (and pcbnew after its dialog: the nets
-    // take their classes again, every item is drawn again)
-    json pieceOps = json::array();
+    // take their classes again, every item is drawn again). The board file's go first: the stackup
+    // (its copper count), the layers, then the stackup again for the values of layers they enable.
+    auto order = []( const PIECE_STATE& aPiece )
+    {
+        return aPiece.kiid == "board-stackup" ? 0 : aPiece.kiid == "board-layers" ? 1 : 3;
+    };
+
+    std::stable_sort( pieceStates.begin(), pieceStates.end(),
+                      [&]( const PIECE_STATE& a, const PIECE_STATE& b )
+                      {
+                          return order( a ) < order( b );
+                      } );
+
+    std::vector<std::string>    pieceKiids;  ///< the pieces to report, each once
+    std::map<std::string, json> pieceBefore;
+    bool                        boardFile = false;
+    bool                        layersInGroup = false;
+
+    for( const PIECE_STATE& ps : pieceStates )
+    {
+        if( !pieceBefore.count( ps.kiid ) )
+        {
+            pieceKiids.push_back( ps.kiid );
+            pieceBefore[ps.kiid] = KICADWEB::BoardPieceJson( *board, ps.kiid );
+        }
+
+        boardFile |= KICADWEB::BoardFilePieceIs( ps.kiid );
+        layersInGroup |= ps.kiid == "board-layers";
+    }
+
+    // (a board-file piece can change another: fewer layers, the stackup; a finish, its stackup)
+    std::map<std::string, json> filesBefore;
+
+    if( boardFile )
+    {
+        for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
+            filesBefore[kiid] = KICADWEB::BoardPieceJson( *board, kiid );
+    }
+
+    if( layersInGroup )
+    {
+        std::vector<PIECE_STATE> again;
+
+        for( const PIECE_STATE& ps : pieceStates )
+        {
+            if( ps.kiid == "board-stackup" )
+                again.push_back( ps );
+        }
+
+        auto after = std::find_if( pieceStates.begin(), pieceStates.end(),
+                                   [&]( const PIECE_STATE& ps )
+                                   {
+                                       return order( ps ) > 1;
+                                   } );
+        pieceStates.insert( after, again.begin(), again.end() );
+    }
+
+    const LSET enabledBefore = board->GetEnabledLayers();
 
     for( const PIECE_STATE& ps : pieceStates )
     {
@@ -1282,15 +1342,59 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         }
 
         KICADWEB::BoardPieceSet( *board, ps.kiid, state );
+    }
+
+    const LSET enabledAfter = board->GetEnabledLayers();
+    const LSET removedLayers = enabledBefore & ~enabledAfter;
+
+    // An item put on a layer the board does not have (drawn while someone removed the layer): refused,
+    // the pieces put back
+    if( enabledAfter != enabledBefore || !prepared.empty() )
+    {
+        for( size_t i = 0; i < prepared.size(); ++i )
+        {
+            const PREPARED& p = prepared[i];
+
+            if( !p.item || p.kind == "props" || !KICADWEB::ItemOffBoardLayers( *board, *p.item ) )
+                continue;
+
+            if( p.target && KICADWEB::ItemOffBoardLayers( *board, *p.target ) )
+                continue;
+
+            std::string kiid = kiidStr( p.item->m_Uuid );
+
+            for( const auto& [k, before] : filesBefore )
+                KICADWEB::BoardPieceSet( *board, k, before );
+
+            return errorJson( p.kind + ": " + kiid + " is on a layer this board does not have" );
+        }
+    }
+
+    json pieceOps = json::array();
+
+    auto report = [&]( const std::string& aKiid, const json& aBefore )
+    {
         pieceOps.push_back( { { "kind", "modify" },
-                              { "kiid", ps.kiid },
-                              { "type", KICADWEB::BoardPieceType( ps.kiid ) },
-                              { "before", b64encode( now.dump() ) },
-                              { "after", b64encode( KICADWEB::BoardPieceJson( *board, ps.kiid ).dump() ) } } );
+                              { "kiid", aKiid },
+                              { "type", KICADWEB::BoardPieceType( aKiid ) },
+                              { "before", b64encode( aBefore.dump() ) },
+                              { "after", b64encode( KICADWEB::BoardPieceJson( *board, aKiid ).dump() ) } } );
+    };
+
+    for( const std::string& kiid : pieceKiids )
+        report( kiid, pieceBefore[kiid] );
+
+    for( const auto& [kiid, before] : filesBefore )
+    {
+        if( !pieceBefore.count( kiid ) && KICADWEB::BoardPieceJson( *board, kiid ) != before )
+            report( kiid, before );
     }
 
     if( !pieceStates.empty() )
     {
+        if( enabledAfter != enabledBefore )
+            board->BuildConnectivity();
+
         projectFileLoaded( board );
         KICADWEB::ViewerProjectSettingsChanged( aBoard );
     }
@@ -1344,6 +1448,18 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         }
     }
 
+    // What is left on layers the pieces disabled goes (items the group does not name: someone's
+    // added there meanwhile)
+    if( removedLayers.any() )
+    {
+        std::set<BOARD_ITEM*> named;
+
+        for( const PREPARED& p : prepared )
+            named.insert( p.target );
+
+        KICADWEB::RemoveItemsOffLayers( *board, commit, removedLayers, named );
+    }
+
     json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
 
     if( projectFile )
@@ -1383,14 +1499,213 @@ std::string KICADWEB::BoardProjectPieces( int aBoard )
     for( const std::string& kiid : BoardPieceKiids() )
     {
         pieces[kiid] = BoardPieceJson( *board, kiid );
-        defaults[kiid] = BoardPieceDefault( kiid );
+        defaults[kiid] = BoardPieceDefault( *board, kiid );
     }
 
     return json{ { "ok", true },
                  { "pieces", pieces },
                  { "defaults", defaults },
-                 { "severities", BoardSeverityRows() } }
+                 { "severities", BoardSeverityRows() },
+                 { "choices", BoardFileChoices() } }
             .dump();
+}
+
+
+namespace
+{
+
+/// Board Setup's changes ({"<JSON pointer>": value}) on a piece's state; KiCad's message, or "".
+std::string applyChanges( const std::string& aKiid, const json& aChanges, json& aWant, std::string* aInvalid )
+{
+    for( const auto& [pointer, value] : aChanges.items() )
+    {
+        json::json_pointer ptr;
+        *aInvalid = pointer;
+
+        try
+        {
+            ptr = json::json_pointer( pointer );
+        }
+        catch( const std::exception& )
+        {
+            return "not a JSON pointer: " + pointer;
+        }
+
+        bool ours = false, inside = false;
+
+        for( const std::string& p : KICADWEB::BoardPiecePointers( aKiid ) )
+        {
+            ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
+            inside |= pointer.rfind( p + "/", 0 ) == 0;
+        }
+
+        if( !ours )
+            return pointer + " is not a setting of " + aKiid;
+
+        if( value.is_null() && inside )
+        {
+            if( aWant.contains( ptr ) && aWant[ptr.parent_pointer()].is_object() )
+                aWant[ptr.parent_pointer()].erase( ptr.back() );
+        }
+        else
+        {
+            aWant[ptr] = value;
+        }
+    }
+
+    aInvalid->clear();
+    return "";
+}
+
+
+/// The op of a piece changed by this copy, with the pointers that changed (complete: setting them on
+/// "before" gives "after").
+json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter )
+{
+    std::vector<std::string> props;
+    std::function<void( const json&, const json&, const json::json_pointer& )> diff =
+            [&]( const json& a, const json& b, const json::json_pointer& at )
+    {
+        if( a.is_object() && b.is_object() )
+        {
+            std::set<std::string> keys;
+
+            for( const auto& [k, v] : a.items() )
+                keys.insert( k );
+
+            for( const auto& [k, v] : b.items() )
+                keys.insert( k );
+
+            for( const std::string& k : keys )
+            {
+                if( !a.contains( k ) || !b.contains( k ) )
+                    props.push_back( ( at / k ).to_string() );
+                else
+                    diff( a[k], b[k], at / k );
+            }
+        }
+        else if( a != b )
+        {
+            props.push_back( at.to_string() );
+        }
+    };
+
+    diff( aBefore, aAfter, json::json_pointer() );
+    return { { "kind", "modify" },
+             { "kiid", aKiid },
+             { "type", KICADWEB::BoardPieceType( aKiid ) },
+             { "before", b64encode( aBefore.dump() ) },
+             { "after", b64encode( aAfter.dump() ) },
+             { "props", props },
+             { "complete", true } };
+}
+
+
+/// One of the board file's pieces set by this copy: what disabled layers held removed in the same
+/// group, and every board-file piece that changed reported.
+json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
+{
+    BOARD* board = KICADWEB::GetBoard( aBoard );
+
+    std::map<std::string, json> before;
+
+    for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
+        before[kiid] = KICADWEB::BoardPieceJson( *board, kiid );
+
+    // (Physical Stackup's OK makes the stackup the file's)
+    if( aKiid == "board-stackup" && aWant != before[aKiid] )
+        aWant["has_stackup"] = true;
+
+    const LSET enabledBefore = board->GetEnabledLayers();
+    KICADWEB::BoardPieceSet( *board, aKiid, aWant );
+    const LSET enabledAfter = board->GetEnabledLayers();
+
+    json ops = json::array();
+
+    for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
+    {
+        json after = KICADWEB::BoardPieceJson( *board, kiid );
+
+        if( after != before[kiid] )
+            ops.push_back( pieceOp( kiid, before[kiid], after ) );
+    }
+
+    if( enabledAfter != enabledBefore )
+    {
+        json items = KICADWEB::PushEdit(
+                aBoard,
+                [&]( BOARD_COMMIT& aCommit )
+                {
+                    KICADWEB::RemoveItemsOffLayers( *board, aCommit, enabledBefore & ~enabledAfter, {} );
+                    KICADWEB::HolesOnInnerLayers( *board, aCommit );
+                },
+                wxS( "Board Setup" ) );
+
+        for( const json& op : items["ops"] )
+            ops.push_back( op );
+
+        board->BuildConnectivity();
+    }
+
+    if( !ops.empty() )
+    {
+        projectFileLoaded( board );
+        KICADWEB::ViewerProjectSettingsChanged( aBoard );
+    }
+
+    return { { "ok", true }, { "ops", ops }, { "state", KICADWEB::BoardPieceJson( *board, aKiid ) } };
+}
+
+} // namespace
+
+
+std::string KICADWEB::BoardSetupRemovals( int aBoard, const std::string& aJson )
+{
+    BOARD*      board = GetBoard( aBoard );
+    json        in = json::parse( aJson, nullptr, false );
+    std::string kiid = in.is_object() ? in.value( "kiid", "" ) : "";
+
+    if( !board || !board->GetProject() || !BoardFilePieceIs( kiid ) || !in.contains( "changes" )
+        || !in["changes"].is_object() )
+    {
+        return R"({"ok":false,"error":"no such Board Setup change"})";
+    }
+
+    json        want = BoardPieceJson( *board, kiid );
+    std::string invalid;
+    std::string problem = applyChanges( kiid, in["changes"], want, &invalid );
+
+    if( problem.empty() )
+        problem = BoardPieceCheck( kiid, want, &invalid );
+
+    // (the Set reports it)
+    if( !problem.empty() )
+        return R"({"ok":true,"layers":[],"items":0,"footprintLayers":[]})";
+
+    json out = BoardRemovals( *board, board->GetEnabledLayers() & ~BoardLayersAfter( *board, kiid, want ) );
+    out["ok"] = true;
+    return out.dump();
+}
+
+
+std::string KICADWEB::BoardSetupStackup( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   in = json::parse( aJson, nullptr, false );
+
+    if( !board || !board->GetProject() || !in.is_object() )
+        return R"({"ok":false,"error":"the board has no project"})";
+
+    json state = in.value( "state", json::object() );
+    int  count = in.value( "copper_layers", board->GetCopperLayerCount() );
+
+    if( count < 2 || count > 32 || count % 2 )
+        return R"({"ok":false,"error":"The number of copper layers must be an even number from 2 to 32."})";
+
+    json out = BoardStackupPreview( *board, state, count );
+    out["ok"] = true;
+    out["report"] = BoardStackupText( *board );
+    return out.dump();
 }
 
 
@@ -1422,43 +1737,12 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
 
     // As the schematic's SchSetupSet() (sch_setup.h): the changes on the piece as it is here, the same
     // checks, one op with the pointers that changed
-    json before = BoardPieceJson( *board, kiid );
-    json want = before;
+    json        before = BoardPieceJson( *board, kiid );
+    json        want = before;
+    std::string where;
 
-    for( const auto& [pointer, value] : in["changes"].items() )
-    {
-        json::json_pointer ptr;
-
-        try
-        {
-            ptr = json::json_pointer( pointer );
-        }
-        catch( const std::exception& )
-        {
-            return fail( "not a JSON pointer: " + pointer, pointer );
-        }
-
-        bool ours = false, inside = false;
-
-        for( const std::string& p : BoardPiecePointers( kiid ) )
-        {
-            ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
-            inside |= pointer.rfind( p + "/", 0 ) == 0;
-        }
-
-        if( !ours )
-            return fail( pointer + " is not a setting of " + kiid, pointer );
-
-        if( value.is_null() && inside )
-        {
-            if( want.contains( ptr ) && want[ptr.parent_pointer()].is_object() )
-                want[ptr.parent_pointer()].erase( ptr.back() );
-        }
-        else
-        {
-            want[ptr] = value;
-        }
-    }
+    if( std::string problem = applyChanges( kiid, in["changes"], want, &where ); !problem.empty() )
+        return fail( problem, where );
 
     BoardPieceNormalize( kiid, want );
 
@@ -1467,6 +1751,9 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
 
     if( !problem.empty() )
         return fail( problem, invalid );
+
+    if( BoardFilePieceIs( kiid ) )
+        return setBoardFilePiece( aBoard, kiid, want ).dump();
 
     BoardPieceSet( *board, kiid, want );
 
@@ -1496,44 +1783,7 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
     json ops = json::array();
 
     if( after != before )
-    {
-        std::vector<std::string> props;
-        std::function<void( const json&, const json&, const json::json_pointer& )> diff =
-                [&]( const json& a, const json& b, const json::json_pointer& at )
-        {
-            if( a.is_object() && b.is_object() )
-            {
-                std::set<std::string> keys;
-
-                for( const auto& [k, v] : a.items() )
-                    keys.insert( k );
-
-                for( const auto& [k, v] : b.items() )
-                    keys.insert( k );
-
-                for( const std::string& k : keys )
-                {
-                    if( !a.contains( k ) || !b.contains( k ) )
-                        props.push_back( ( at / k ).to_string() );
-                    else
-                        diff( a[k], b[k], at / k );
-                }
-            }
-            else if( a != b )
-            {
-                props.push_back( at.to_string() );
-            }
-        };
-
-        diff( before, after, json::json_pointer() );
-        ops.push_back( { { "kind", "modify" },
-                         { "kiid", kiid },
-                         { "type", BoardPieceType( kiid ) },
-                         { "before", b64encode( before.dump() ) },
-                         { "after", b64encode( after.dump() ) },
-                         { "props", props },
-                         { "complete", true } } );
-    }
+        ops.push_back( pieceOp( kiid, before, after ) );
 
     return json{ { "ok", true }, { "ops", ops }, { "state", after } }.dump();
 }

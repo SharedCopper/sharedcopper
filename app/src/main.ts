@@ -243,6 +243,12 @@ function renderLayers(layers: LayerInfo[]) {
   }
 }
 
+/** Board Setup may have enabled, disabled or renamed layers: the list again. */
+async function refreshLayers() {
+  if (!view) return;
+  renderLayers(await view.refreshLayers());
+}
+
 // Layer visibility presets (All / Front / Back)
 function applyLayerPreset(mode: "all" | "front" | "back") {
   if (!view) return;
@@ -500,6 +506,7 @@ const collabPage: CollabPage = {
   markActiveLayer,
   setLayerActivator: (fn) => (onActivateLayer = fn),
   layerColor: getLayerColor,
+  refreshLayers,
   coords,
   layerVisibility,
   applyLayerVisibility,

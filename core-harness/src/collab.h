@@ -34,12 +34,21 @@ std::string CollabStateOf( int aBoard, const std::string& aKiid );
 /// The board's .kicad_pro as KiCad saves it now (its "project-file" item's text); "" without a project.
 std::string BoardProjectFileText( int aBoard );
 
-/// Board Setup's pieces of the board's project file (board_setup.h): {"ok", "pieces": {"<kiid>": state},
-/// "defaults": KiCad's (Reset to Defaults), "severities": Violation Severity's rows}; and a change to one,
+/// Board Setup's pieces of the board's project file and board file (board_setup.h): {"ok", "pieces":
+/// {"<kiid>": state}, "defaults": KiCad's (Reset to Defaults), "severities": Violation Severity's rows,
+/// "choices": the board-file pages' (board_file_setup.h)}; and a change to one,
 /// {"kiid", "changes": {"<JSON pointer>": value}} (null inside a parameter removes that key), with KiCad's
 /// panels' checks: {"ok", "ops", "state"}.
 std::string BoardProjectPieces( int aBoard );
 std::string BoardProjectPieceSet( int aBoard, const std::string& aJson );
+
+/// What a Board Setup change of the layers ({"kiid", "changes"}) would remove:
+/// {"ok", "layers": [{"layer", "items"}], "items", "footprintLayers"}.
+std::string BoardSetupRemovals( int aBoard, const std::string& aJson );
+
+/// Physical Stackup for {"state", "copper_layers"}: {"ok", "layers": the stackup with that many copper
+/// layers, "report": Export to Clipboard's text of the board's}.
+std::string BoardSetupStackup( int aBoard, const std::string& aJson );
 
 /// Fingerprint (hash of KiCad's s-expression for the item) of a live item, "" if absent.
 std::string CollabFingerprint( int aBoard, const std::string& aKiid );

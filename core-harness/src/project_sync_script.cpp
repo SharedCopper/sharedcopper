@@ -768,6 +768,19 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             }
             else if( int h = LoadBoard( wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err ) )
             {
+                // M11 e3: the board file's pages read the same from the saved file as from the copy
+                json now = json::parse( BoardProjectPieces( aBoards[me] ) )["pieces"];
+                json loaded = json::parse( BoardProjectPieces( h ) )["pieces"];
+                json differ = json::array();
+
+                for( const char* kiid : { "board-stackup", "board-layers", "board-finish", "board-mask-paste",
+                                          "board-drill-chart", "board-formatting", "board-zones" } )
+                {
+                    if( now[kiid] != loaded[kiid] )
+                        differ.push_back( { { "kiid", kiid }, { "copy", now[kiid] }, { "file", loaded[kiid] } } );
+                }
+
+                out["reloadDiffers"] = differ;
                 summary = json::parse( RunDrc( h, false, wxString::FromUTF8( ( dir / "drc.json" ).string() ) ), nullptr, false );
                 FreeBoard( h );
             }
@@ -855,7 +868,8 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             std::ostringstream original;
             original << opened.rdbuf();
             out["mergedWithOpened"] = ProjectFileWithBoard( original.str(), projectFile );
-            out["ok"] = out["report"].is_object() && summary.is_object() && !summary.contains( "error" );
+            out["ok"] = out["report"].is_object() && summary.is_object() && !summary.contains( "error" )
+                        && out.value( "reloadDiffers", json::array() ).empty();
             stepOk = out["ok"];
         }
         else if( what == "piecesState" )

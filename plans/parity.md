@@ -1142,6 +1142,36 @@ Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions an
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment e3a (Board Setup's board-file pages) — merged; worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
+(branch `worktree-agent-a8edb80e1c9e2aef2`, off `d6b7851`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
+`patches/kicad/`, 84 patches; e3a adds none), built and tested in `~/build/KiCadWeb-563fe3c3` through
+`~/build/m11-run.sh` (m10-run.sh with its own lock, while the core-size agent's gate held `.m10-run.lock`).
+Sentinel disk at the start: 500G free. e3 is split: e3a the board-file pages, e3b Tuning Profiles, Microvia
+Stacks, Component Classes and Embedded Files.
+
+Decisions (increment e3a, Claude, 2026-11-28):
+- **Board-file pieces** (`core-harness/src/board_file_setup.h`): `board-stackup` (copper layer count, the stackup,
+  impedance control; `has_stackup` and the thickness travel too, for undo), `board-layers` (names, copper and user
+  layer types, technical and user layers), `board-finish` (finish, edge connector and plating, via protection),
+  `board-mask-paste` (with the project's mask to copper clearance), `board-drill-chart`; `board-formatting` gains
+  the dashed line ratios, `board-zones` the hatch offsets. Each state is canonical: what KiCad's save and load give
+  back (an unspecified material's values as the loader's), so a copy that applied the ops and one that loaded the
+  file agree (checked by the smoke's reload step).
+- **The copper layer count is the stackup piece's** (KiCad's Physical Stackup page); a stackup change that enables
+  or removes layers reports the layers piece's change too, and the other way round.
+- **Fewer layers remove items** in the editing copy's commit (`BOARD::RemoveAllItemsOnLayer()`'s rules through
+  the commit, through holes given every inner layer as the panel does), one group with the pieces; a copy applying
+  a group removes what is left on the layers it disables (added meanwhile), and refuses a track or blind via on a
+  copper layer the board does not have. The page asks first, with the counts.
+- **An import compares the board file's pieces** as items (`server/src/model.ts`): an imported board's stackup or
+  layers are applied, where before they were left out of the diff.
+
+Steps (increment e3a):
+1. [x] Core (`board_file_setup.cpp`), server, page; smoke steps (board-setup/steps.json, reload and kicad-cli
+       re-save checks); e2e B17-B20 (20/20 on Cairo and WebGPU)
+2. [x] Gemini 4 Neon review, docs, every suite (on the merge of core-size: every suite green but the selection test's
+       S3 flake, green on its rerun), merge
+
 Increment e2b (Custom Rules) — merged; same worktree, branch `m11-e2b`.
 
 Decisions (increment e2b, Claude, 2026-11-28):
@@ -1918,6 +1948,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment e3a (Board Setup's board-file pages: layers, stackup, finish, mask and paste, drill chart, dashed
+      lines, hatch offsets): merged into master after every suite. Sentinel: 440G free; nothing removed.
 - [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master
       after every suite passed (48/49 at once, the selection test's known flake (S17, S3) on its fourth run). Sentinel: 533G free; nothing removed.
       CI "Build image" run 46221374800 succeeded (2026-11-28 ~8:00 PM PST, 04:00Z); production's `/healthz` then

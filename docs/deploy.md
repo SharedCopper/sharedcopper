@@ -299,18 +299,25 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   multiple times, and variables as `define-var=NAME=value` (for example,
   `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
   If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
-- **Board Setup** (from the board editor's ⋯ menu) includes KiCad's Net Classes (clearance, track
-  width, via and µvia sizes, differential pair width and gap, PCB color, and net assignment
-  patterns), Text Variables, Defaults (line widths, text sizes, and dimension settings), Formatting
-  (board defaults for added footprints), Constraints (the board's minimum clearances, widths, and
-  holes), Pre-defined Sizes (track widths, via sizes, and differential pairs), Zones (defaults for
-  new zones), Teardrops, Length-tuning Patterns, and Violation Severity pages. **Apply** runs
-  KiCad's validation checks and saves the page's edits for everyone as a single undo step. Settings
-  are stored in `.kicad_pro` and take effect immediately in the server's DRC. In a project, Net
-  Classes and Text Variables also update the schematic, and downloading the project includes the
-  board's settings in its `.kicad_pro`. The **Custom Rules** page edits the board's `.kicad_dru`
-  and validates it with KiCad's **Check Rule Syntax**. Server DRC applies the rules, and downloads
-  and git commits include the `.kicad_dru`.
+- **Board Setup** (from the board editor's ⋯ menu) includes KiCad's setup pages, saved where KiCad stores
+  them (`.kicad_pro`, `.kicad_pcb`, or `.kicad_dru`). **Apply** runs KiCad's validation checks and saves the
+  page's edits for everyone as a single undo step; changes take effect immediately in the server's DRC.
+  - **Board Stackup**: Board Editor Layers (layer names, copper layer types, and technical and user-defined
+    layers), Physical Stackup (copper layer count, thicknesses, materials, colors, and dielectric
+    properties), Board Finish (copper finish, edge card connectors, and via protection), and Drill Chart.
+    Removing copper layers or disabling a layer with items on it asks first; deleted board items share the
+    same undo step, while footprint items on disabled layers are kept, hidden.
+  - **Text & Graphics**: Defaults (line widths, text sizes, and dimension settings), Formatting (dashed lines
+    and board defaults for added footprints), and Text Variables.
+  - **Design Rules**: Constraints (minimum clearances, widths, and holes), Solder Mask/Paste, Net Classes
+    (clearance, track width, via and µvia sizes, differential pair width and gap, PCB color, and net
+    assignment patterns), Pre-defined Sizes (track widths, via sizes, and differential pairs), Zones
+    (defaults for new zones and hatched fill offsets), Teardrops, Length-tuning Patterns, Custom Rules, and
+    Violation Severity.
+  - In a project, Net Classes and Text Variables also update the schematic, and downloading the project
+    includes the board's settings. **Custom Rules** edits the board's `.kicad_dru` and validates it with
+    KiCad's **Check Rule Syntax**; the server's DRC applies the rules, and downloads and git commits include
+    the `.kicad_dru`.
 
 For a standalone board uploaded with a `.kicad_pro`, the editor's ⋯ menu includes **Download
 Project File**. It downloads the `.kicad_pro` (including Board Setup changes) in the format

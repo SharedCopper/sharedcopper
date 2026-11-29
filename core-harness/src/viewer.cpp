@@ -594,6 +594,15 @@ void loadColors( VIEWER& aViewer )
 }
 
 
+/// The board's dashed line ratios (Board Setup's Formatting; PCB_EDIT_FRAME::onBoardLoaded)
+void loadDashRatios( VIEWER& aViewer )
+{
+    auto* rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
+    rs->SetDashLengthRatio( aViewer.board->GetPlotOptions().GetDashedLineDashRatio() );
+    rs->SetGapLengthRatio( aViewer.board->GetPlotOptions().GetDashedLineGapRatio() );
+}
+
+
 double screenScaleFor( const VIEWER& aViewer, double aPixelsPerNm )
 {
     return aPixelsPerNm / ( aViewer.gal->GetScreenDPI() * WORLD_UNIT_LENGTH );
@@ -669,6 +678,7 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( v->displayOptions );
 
     loadColors( *v );
+    loadDashRatios( *v );
     addBoard( *v );
     applyVisibility( *v );
 
@@ -1239,13 +1249,16 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
 
 void KICADWEB::ViewerProjectSettingsChanged( int aBoardHandle )
 {
-    // PCB_EDIT_FRAME after Board Setup: every item drawn again (text variables, net class colours)
+    // PCB_EDIT_FRAME after Board Setup: every item drawn again (text variables, net class colours, layers
+    // enabled or disabled, dashed lines)
     for( auto& [handle, v] : g_viewers )
     {
         if( v->boardHandle != aBoardHandle )
             continue;
 
-        v->view->UpdateAllItems( KIGFX::GEOMETRY | KIGFX::REPAINT );
+        loadDashRatios( *v );
+        applyVisibility( *v );
+        v->view->UpdateAllItems( KIGFX::ALL );
         v->view->MarkDirty();
     }
 }

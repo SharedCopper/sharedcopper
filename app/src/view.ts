@@ -263,6 +263,13 @@ export class BoardView {
     }
   }
 
+  /** The board's layers again (Board Setup changed them). */
+  async refreshLayers() {
+    const r = await this.client.request("kicadweb.viewer.v1.Layers", { surface: this.surface });
+    this.layers = r.layers;
+    return r.layers;
+  }
+
   async setLayerVisible(layer: number, visible: boolean) {
     const l = this.layers.find((x) => x.id === layer);
     if (l) l.visible = visible;

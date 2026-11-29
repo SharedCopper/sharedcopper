@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // pcbnew's Board Setup as a panel beside the board (DIALOG_BOARD_SETUP's pages, KiCad's labels): Net Classes
-// (pcbnew's columns), Text Variables, Defaults and Formatting (Text & Graphics), and Constraints, Pre-defined Sizes,
-// Zones, Teardrops, Length-tuning Patterns, Custom Rules and Violation Severity (Design Rules). Each page is a piece of the board's
-// project file (core-harness/src/board_setup.h; lengths in mm, as the file holds them): Apply is one edit of the
-// board's collaboration session (setup/panel.ts). Net Classes and Text Variables are the schematic's too
-// (project_pieces.h): in a project the same change then goes to the schematic's session, as KiCad's two editors
-// read one project file.
+// (pcbnew's columns), Text Variables, Board Editor Layers, Physical Stackup, Board Finish and Drill Chart (Board
+// Stackup), Defaults and Formatting (Text & Graphics), and Constraints, Solder Mask/Paste, Pre-defined Sizes,
+// Zones, Teardrops, Length-tuning Patterns, Custom Rules and Violation Severity (Design Rules). Each page is a piece
+// of the board's project file (core-harness/src/board_setup.h) or board file (board_file_setup.h); lengths in mm, as
+// the files hold them: Apply is one edit of the board's collaboration session (setup/panel.ts). Fewer layers remove
+// what is on them, after asking. Net Classes and Text Variables are the schematic's too (project_pieces.h): in a
+// project the same change then goes to the schematic's session, as KiCad's two editors read one project file.
 
 import type { CoreClient } from "../client";
-import type { BoardSetupPage, SeverityRow, SharedSetupPage } from "../protocol";
+import type { BoardSetupChoices, BoardSetupPage, SeverityRow, SharedSetupPage } from "../protocol";
 import { group } from "../schematic/update-panel";
 import { button, labelled, note, SetupPanel, type Json, type NetClassColumn, type NumberSpec, type SendResult, type SetupData, type State } from "../setup/panel";
+import { adjustDielectrics, boardThickness, copperOrder, stackupOrder, type StackupItem, type StackupLayers } from "./board-setup-stackup";
 import { Segmented, Switch } from "./controls";
 import type { CollabSession } from "./session";
 
@@ -24,9 +26,14 @@ export interface BoardSetupDeps {
 const PAGES: [BoardSetupPage, string][] = [
   ["net-settings", "Net Classes"],
   ["text-variables", "Text Variables"],
+  ["board-layers", "Board Editor Layers"],
+  ["board-stackup", "Physical Stackup"],
+  ["board-finish", "Board Finish"],
+  ["board-drill-chart", "Drill Chart"],
   ["board-defaults", "Defaults"],
   ["board-formatting", "Formatting"],
   ["board-constraints", "Constraints"],
+  ["board-mask-paste", "Solder Mask/Paste"],
   ["board-sizes", "Pre-defined Sizes"],
   ["board-zones", "Zones"],
   ["board-teardrops", "Teardrops"],
@@ -36,6 +43,32 @@ const PAGES: [BoardSetupPage, string][] = [
 ];
 
 const SHARED: BoardSetupPage[] = ["net-settings", "text-variables"];
+
+/** The pages whose changes can remove items (fewer layers): Apply asks first. */
+const LAYER_PAGES: BoardSetupPage[] = ["board-layers", "board-stackup"];
+
+/** Board Editor Layers' copper types and user layer types. */
+const COPPER_TYPES: [string, string][] = [["signal", "Signal"], ["power", "Power plane"], ["mixed", "Mixed"], ["jumper", "Jumper"]];
+const USER_TYPES: [string, string][] = [["auxiliary", "Auxiliary"], ["front", "Off-board, front"], ["back", "Off-board, back"]];
+/** PANEL_SETUP_LAYERS' technical layers, in its order, and those always on. */
+const TECH_LAYERS = [
+  "F.CrtYd", "F.Fab", "F.Adhes", "F.Paste", "F.SilkS", "F.Mask", "B.Mask", "B.SilkS", "B.Paste", "B.Adhes", "B.Fab", "B.CrtYd",
+  "Edge.Cuts", "Margin", "Eco1.User", "Eco2.User", "Cmts.User", "Dwgs.User",
+];
+const MANDATORY = ["F.CrtYd", "B.CrtYd", "Edge.Cuts", "Margin"];
+
+/** PANEL_SETUP_DRILL_CHART's grouping keys (DrillGroupKeyToken()) and mark styles. */
+const DRILL_KEYS: [string, string][] = [
+  ["size", "Hole size"], ["slot", "Slot shape"], ["plating", "Plating"], ["span", "Layer span"], ["operation", "Drill operation"],
+  ["hole_function", "Hole function"], ["protection", "IPC-4761 protection"], ["post_machining", "Post-machining"],
+];
+const DRILL_MARKS: [string, string][] = [["shapes", "Curated shapes"], ["letters", "Letters"], ["shapes_then_letters", "Curated shapes, then letters"], ["size_text", "Hole size text"]];
+
+/** PANEL_SETUP_BOARD_FINISH's via protection, in its order. */
+const VIA_PROTECTION: [string, string][] = [
+  ["fill_vias", "Fill vias"], ["cap_vias", "Cap filled vias"], ["plug_vias_front", "Plug vias, front"], ["plug_vias_back", "Plug vias, back"],
+  ["tent_vias_front", "Tent vias, front"], ["tent_vias_back", "Tent vias, back"], ["cover_vias_front", "Cover vias, front"], ["cover_vias_back", "Cover vias, back"],
+];
 
 /** PANEL_SETUP_NETCLASSES' pcbnew columns (sizes in mm, as the project file holds them). */
 const BOARD_COLUMNS: NetClassColumn[] = [
@@ -106,11 +139,17 @@ const TUNING_KINDS = [
   { key: "diff_pair_skew_defaults", title: "Default Properties for Differential Pair Skews", name: "Differential pair skew" },
 ];
 
+/** "A", "A and B", "A, B, and C". */
+const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+
 export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   /** The project's schematic session, once the project page has opened it (null: a board alone). */
   private schematic: CollabSession | null = null;
-  /** Violation Severity's rows. */
+  /** Violation Severity's rows, and the board-file pages' choices. */
   severities: SeverityRow[] = [];
+  choices: BoardSetupChoices | null = null;
+  /** The layer removal this browser was asked about and confirmed (its changes as JSON). */
+  private confirmedRemoval = "";
 
   constructor(
     private readonly deps: BoardSetupDeps,
@@ -138,10 +177,15 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const r = await this.deps.core.request("kicadweb.boardsetup.v1.Get", {});
     if (!r.ok) return { error: r.error ?? "Could not load Board Setup." };
     this.severities = r.severities ?? [];
+    this.choices = r.choices ?? null;
     return { pages: r.pages as Record<BoardSetupPage, State>, defaults: r.defaults as Partial<Record<BoardSetupPage, State>> };
   }
 
   protected async send(page: BoardSetupPage, changes: Record<string, Json>): Promise<SendResult> {
+    if (LAYER_PAGES.includes(page)) {
+      const asked = await this.confirmRemovals(page, changes);
+      if (asked) return { ok: false, ops: [], error: asked };
+    }
     let res: SendResult = { ok: false, ops: [] };
     const r = await this.deps.board.edit(async () => (res = await this.deps.core.request("kicadweb.boardsetup.v1.Set", { kiid: page, changes })));
     if (!r.ok) return { ...r, invalid: res.invalid };
@@ -154,6 +198,39 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return r;
   }
 
+  /** PANEL_SETUP_LAYERS::TransferDataFromWindow()'s question before items on removed layers are deleted:
+   *  asks in the panel ("Delete Items and Apply" applies), or null when there is nothing to ask. */
+  private async confirmRemovals(page: BoardSetupPage, changes: Record<string, Json>): Promise<string | null> {
+    const key = JSON.stringify([page, changes]);
+    if (this.confirmedRemoval === key) {
+      this.confirmedRemoval = "";
+      return null;
+    }
+    const r = await this.deps.core.request("kicadweb.boardsetup.v1.Removals", { kiid: page, changes });
+    if (!r.ok || (!r.items && !r.footprintLayers.length)) return null;
+    const parts = [
+      r.items ? `Board items will be deleted: ${r.layers.map((l) => `${l.layer} (${l.items})`).join(", ")}.` : "",
+      r.footprintLayers.length ? `Footprints keep their items on ${listed(r.footprintLayers)}, but those items will be hidden.` : "",
+    ].filter(Boolean);
+    const cancel = () => {
+      this.confirm.hidden = true;
+      this.status.textContent = "Not applied.";
+    };
+    this.confirm.replaceChildren(
+      Object.assign(document.createElement("div"), { textContent: parts.join(" ") }),
+      this.actions(
+        button("Cancel", cancel),
+        button(r.items ? "Delete Items and Apply" : "Apply Anyway", () => {
+          this.confirm.hidden = true;
+          this.confirmedRemoval = key;
+          void this.applyPage();
+        }, "primary-btn"),
+      ),
+    );
+    this.confirm.hidden = false;
+    return "Confirm to apply.";
+  }
+
   protected fill(page: BoardSetupPage): HTMLElement[] {
     const sch = !!this.schematic;
     const fill: Record<BoardSetupPage, () => HTMLElement[]> = {
@@ -163,6 +240,11 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
           `Sizes are in mm. Leave fields blank on non-Default classes to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
         ),
       "text-variables": () => this.textVariablesPage(sch ? " Changes here also update the schematic's text variables." : ""),
+      "board-layers": () => this.layersPage(),
+      "board-stackup": () => this.stackupPage(),
+      "board-finish": () => this.finishPage(),
+      "board-drill-chart": () => this.drillPage(),
+      "board-mask-paste": () => this.maskPage(),
       "board-defaults": () => this.defaultsPage(),
       "board-formatting": () => this.formattingPage(),
       "board-constraints": () => this.constraintsPage(),
@@ -253,6 +335,328 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return [group("Design Rules", editor, this.actions(check), results), note("Uses KiCad custom rule syntax. Saved with the board and included as .kicad_dru in downloads.")];
   }
 
+  // ---- Board Stackup
+
+  /** A switch for a boolean setting. */
+  private onOff(ptr: string, label: string, after?: () => void) {
+    return this.flag(ptr, label, (v) => v === true, (on) => on, after);
+  }
+
+  private group_(title: string, ...children: HTMLElement[]) {
+    const box = group(title, ...children);
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", title);
+    return box;
+  }
+
+  /** A button that opens a menu of @a options. */
+  private addButton(label: string, options: [string, string][], onChoose: (id: string) => void) {
+    const b = button(label, () => {
+      const r = b.getBoundingClientRect();
+      this.menu.open({ at: { x: r.left, y: r.bottom }, label, items: options.map(([id, t]) => ({ id, label: t })), returnFocus: b, onChoose });
+    });
+    b.setAttribute("aria-haspopup", "menu");
+    b.disabled = !options.length;
+    return b;
+  }
+
+  private strings(ptr: string, label: string, options: [string, string][], after?: () => void) {
+    const seg = new Segmented<string>(label, options, String(this.get(ptr)), (id) => {
+      this.set(ptr, id);
+      after?.();
+    });
+    seg.el.classList.add("wrap");
+    seg.el.dataset.ptr = ptr;
+    return labelled(label, seg.el);
+  }
+
+  /** A name entry of a layer row, labelled "<layer> name". */
+  private layerName(ptr: string, layer: string, off = false) {
+    const row = this.text(ptr, `${layer} name`);
+    const input = row.querySelector("input")!;
+    input.disabled = off;
+    return row;
+  }
+
+  /** PANEL_SETUP_LAYERS. */
+  private layersPage() {
+    const at = (group: string, layer: string) => `/${group}/${layer}`;
+    const copper = copperOrder(Object.keys((this.get("/copper") ?? {}) as State));
+    const coppers = copper.map((layer) =>
+      this.group_(layer, this.layerName(`${at("copper", layer)}/name`, layer), this.strings(`${at("copper", layer)}/type`, `${layer} type`, COPPER_TYPES)),
+    );
+    const tech = TECH_LAYERS.map((layer) => {
+      const ptr = at("tech", layer);
+      const on = this.get(`${ptr}/enabled`) === true;
+      const enabled = this.onOff(`${ptr}/enabled`, layer, () => this.render());
+      enabled.disabled = MANDATORY.includes(layer);
+      return this.group_(layer, enabled, this.layerName(`${ptr}/name`, layer, !on));
+    });
+    const user = (this.get("/user") ?? {}) as Record<string, { name: string; type: string }>;
+    const order = (this.choices?.userLayers ?? []).map((l) => l.layer);
+    const users = Object.keys(user)
+      .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+      .map((layer) =>
+        this.group_(
+          layer,
+          this.layerName(`${at("user", layer)}/name`, layer),
+          this.strings(`${at("user", layer)}/type`, `${layer} type`, USER_TYPES),
+          this.actions(button("Delete", () => {
+            const next = { ...((this.get("/user") ?? {}) as State) };
+            delete next[layer];
+            this.set("/user", next);
+            this.render();
+          })),
+        ),
+      );
+    const free = (this.choices?.userLayers ?? []).filter((l) => !user[l.layer]);
+    const add = this.addButton("Add User-defined Layer", free.map((l) => [l.layer, l.name] as [string, string]), (layer) => {
+      this.set("/user", { ...((this.get("/user") ?? {}) as State), [layer]: { name: free.find((l) => l.layer === layer)!.name, type: "auxiliary" } });
+      this.render();
+    });
+    return [
+      group("Copper Layers", ...coppers),
+      note("Change the number of copper layers on the Physical Stackup page."),
+      group("Technical Layers", ...tech),
+      group("User-defined Layers", ...users, this.actions(add)),
+    ];
+  }
+
+  private stackupLayers() {
+    return (this.get("/layers") ?? {}) as StackupLayers;
+  }
+
+  /** PANEL_SETUP_BOARD_STACKUP: the copper layer count, impedance control, then the stackup top to bottom. */
+  private stackupPage() {
+    const layers = this.stackupLayers();
+    const count = Number(this.get("/copper_layers"));
+    const counts = Array.from({ length: 16 }, (_, i) => [String(2 * i + 2), String(2 * i + 2)] as [string, string]);
+    const out: HTMLElement[] = [
+      this.menuButton("Copper layers", counts, String(count), (n) => void this.setCopperCount(Number(n))),
+      this.onOff("/impedance_controlled", "Impedance controlled"),
+    ];
+    for (const key of stackupOrder(layers)) out.push(this.stackupItem(key, layers[key]));
+    const total = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `Board thickness from stackup: ${boardThickness(layers)} mm` });
+    total.dataset.thickness = "";
+    let target = String(boardThickness(layers));
+    const wanted = this.parsed("Target board thickness (mm)", target, "stackup-target", (text) => ({ value: text }), (v) => (target = String(v)));
+    const adjust = button("Adjust Unlocked Dielectric Layers", () => {
+      const mm = Number(target.trim().replace(",", "."));
+      const r = Number.isFinite(mm) && mm >= 0 ? adjustDielectrics(this.stackupLayers(), mm) : { problem: "Target board thickness must be a number." };
+      if (r.problem) this.status.textContent = r.problem;
+      else {
+        this.set("/layers", r.layers as Json);
+        this.render();
+      }
+    });
+    const report = document.createElement("textarea");
+    Object.assign(report, { className: "rules-editor", rows: 12, wrap: "off", readOnly: true, hidden: true });
+    report.setAttribute("aria-label", "Stackup report");
+    const show = button("Show Stackup Report", () => {
+      void this.deps.core.request("kicadweb.boardsetup.v1.Stackup", { state: { layers: this.stackupLayers() }, copper_layers: count }).then((r) => {
+        report.value = r.report ?? r.error ?? "";
+        report.hidden = false;
+      });
+    });
+    out.push(total, group("Dielectric Thickness", wanted.row, this.actions(adjust)), this.actions(show), report);
+    return out;
+  }
+
+  private async setCopperCount(count: number) {
+    const state = { layers: this.stackupLayers(), copper_layers: count };
+    const r = await this.deps.core.request("kicadweb.boardsetup.v1.Stackup", { state, copper_layers: count });
+    if (!r.ok || !r.layers) {
+      this.status.textContent = r.error ?? "Could not build the stackup.";
+      return;
+    }
+    this.set("/copper_layers", count);
+    this.set("/layers", r.layers as Json);
+    this.render();
+  }
+
+  /** One stackup layer's settings (a dielectric's sublayers each with their own). */
+  private stackupItem(key: string, item: StackupItem) {
+    const at = `/layers/${key}`;
+    const rows: HTMLElement[] = [];
+    const material = item.type === "silkscreen" || item.type === "soldermask" || item.type === "dielectric" ? item.type : null;
+    const thickness = (ptr: string, label: string) => this.number({ ptr: `${ptr}/thickness`, label, unit: "mm", min: 0 });
+    if (item.type === "copper") rows.push(thickness(at, `${key} thickness`));
+    if (item.type === "soldermask") rows.push(thickness(at, `${key} thickness`));
+    if (material && material !== "dielectric") rows.push(...this.materialRows(at, key, material));
+    if (item.type === "soldermask") rows.push(...this.lossRows(at, key));
+    if (item.type === "dielectric") {
+      rows.push(this.strings(`${at}/kind`, `${key} type`, [["core", "Core"], ["prepreg", "PrePreg"]]));
+      const sublayers = item.sublayers ?? [];
+      sublayers.forEach((_, i) => {
+        const sub = `${at}/sublayers/${i}`;
+        const name = sublayers.length > 1 ? `${key} (${i + 1}/${sublayers.length})` : key;
+        const parts = [
+          thickness(sub, `${name} thickness`),
+          this.onOff(`${sub}/locked`, `${name} thickness locked`),
+          ...this.materialRows(sub, name, "dielectric"),
+          ...this.lossRows(sub, name),
+          this.number({ ptr: `${sub}/spec_frequency`, label: `${name} specified frequency`, unit: "GHz", scale: 1e-9, min: 0 }),
+          this.strings(`${sub}/model`, `${name} model`, [["constant", "Constant"], ["djordjevic_sarkar", "Djordjevic-Sarkar"]]),
+        ];
+        rows.push(...parts);
+        if (sublayers.length > 1)
+          rows.push(this.actions(button(`Remove Sublayer ${i + 1} from ${key}`, () => this.setSublayers(at, sublayers.filter((_, j) => j !== i)))));
+      });
+      rows.push(this.actions(button(`Add Sublayer to ${key}`, () => {
+        const last = sublayers[sublayers.length - 1];
+        this.setSublayers(at, [...sublayers, { ...last, locked: false }]);
+      })));
+    }
+    const title = item.type === "dielectric" ? key : `${key} (${item.type === "solderpaste" ? "solder paste" : item.type === "soldermask" ? "solder mask" : item.type === "silkscreen" ? "silk screen" : "copper"})`;
+    return this.group_(title, ...rows);
+  }
+
+  private setSublayers(at: string, sublayers: unknown) {
+    this.set(`${at}/sublayers`, sublayers as Json);
+    this.render();
+  }
+
+  /** Material (KiCad's list: choosing one sets its loss values) and colour. */
+  private materialRows(at: string, name: string, type: "silkscreen" | "soldermask" | "dielectric") {
+    const materials = this.choices?.materials[type] ?? [];
+    const colors = this.choices?.colors[type] ?? [];
+    const pick = this.addButton(`${name} material presets`, materials.map((m) => [m.name, m.name] as [string, string]), (chosen) => {
+      const m = materials.find((x) => x.name === chosen)!;
+      this.set(`${at}/material`, m.name);
+      if (type !== "silkscreen") {
+        this.set(`${at}/epsilon_r`, m.epsilon_r);
+        this.set(`${at}/loss_tangent`, m.loss_tangent);
+      }
+      this.render();
+    });
+    const now = String(this.get(`${at}/color`) ?? "Not specified");
+    const custom = now.startsWith("#");
+    const options: [string, string][] = [...colors.map((c) => [c.name, c.name] as [string, string]), ["custom", "User defined"]];
+    const out = [
+      this.text(`${at}/material`, `${name} material`),
+      this.actions(pick),
+      this.menuButton(`${name} color`, options, custom ? "custom" : now, (chosen) => {
+        this.set(`${at}/color`, chosen === "custom" ? "#808080FF" : chosen);
+        this.render();
+      }),
+    ];
+    if (custom) {
+      const t = this.parsed(`${name} color hex (#rrggbb or #rrggbbaa)`, now, `${at}-color`, (text) => {
+        const s = text.trim();
+        return /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? { value: s.toUpperCase() } : { problem: `${name}: color must be #rrggbb or #rrggbbaa.` };
+      }, (v) => this.set(`${at}/color`, v as string));
+      out.push(t.row);
+    }
+    return out;
+  }
+
+  private lossRows(at: string, name: string) {
+    return [
+      this.number({ ptr: `${at}/epsilon_r`, label: `${name} Epsilon R`, unit: "", min: 0 }),
+      this.number({ ptr: `${at}/loss_tangent`, label: `${name} loss tangent`, unit: "", min: 0 }),
+    ];
+  }
+
+  /** PANEL_SETUP_BOARD_FINISH. */
+  private finishPage() {
+    const finishes = this.choices?.finishes ?? [];
+    const now = String(this.get("/finish_type"));
+    const userDefined = finishes[finishes.length - 1] ?? "User defined";
+    const listed = finishes.slice(0, -1).includes(now);
+    const options = finishes.map((f) => [f, f] as [string, string]);
+    const rows: HTMLElement[] = [
+      this.menuButton("Copper finish", options, listed ? now : userDefined, (f) => {
+        this.set("/finish_type", f);
+        this.render();
+      }),
+    ];
+    if (!listed) rows.push(this.text("/finish_type", "Finish name"));
+    const filled = this.get("/fill_vias") === true;
+    const allowed: Record<string, boolean> = {
+      cap_vias: filled,
+      plug_vias_front: !filled,
+      plug_vias_back: !filled,
+      cover_vias_front: filled || this.get("/tent_vias_front") === true || this.get("/plug_vias_front") === true,
+      cover_vias_back: filled || this.get("/tent_vias_back") === true || this.get("/plug_vias_back") === true,
+    };
+    const vias = VIA_PROTECTION.map(([key, label]) => {
+      const el = this.onOff(`/${key}`, label, () => this.clearDisallowed());
+      el.disabled = allowed[key] === false;
+      return el;
+    });
+    return [
+      group("Board Finish", ...rows),
+      group(
+        "Edge Connector",
+        this.strings("/edge_connector", "Edge card connectors", [["none", "None"], ["yes", "Yes"], ["bevelled", "Yes, bevelled"]]),
+        this.onOff("/edge_plating", "Plated board edge"),
+      ),
+      group("Via Protection", note('Applies to vias with protection set to "From rules".'), ...vias),
+    ];
+  }
+
+  /** A choice the person has just ruled out is cleared (VIA_PROTECTION_RULES; a stored one is only greyed). */
+  private clearDisallowed() {
+    const filled = this.get("/fill_vias") === true;
+    const off = (key: string) => {
+      if (this.get(`/${key}`) === true) this.set(`/${key}`, false);
+    };
+    if (!filled) off("cap_vias");
+    if (filled) {
+      off("plug_vias_front");
+      off("plug_vias_back");
+    }
+    for (const side of ["front", "back"])
+      if (!filled && this.get(`/tent_vias_${side}`) !== true && this.get(`/plug_vias_${side}`) !== true) off(`cover_vias_${side}`);
+    this.render();
+  }
+
+  /** PANEL_SETUP_DRILL_CHART. */
+  private drillPage() {
+    const grouped = () => (this.get("/group_by") ?? []) as string[];
+    const keys = DRILL_KEYS.map(([key, label]) => {
+      const s = new Switch(label, grouped().includes(key), (on) => {
+        const now = new Set(grouped());
+        if (on) now.add(key);
+        else now.delete(key);
+        this.set("/group_by", DRILL_KEYS.map(([k]) => k).filter((k) => now.has(k)));
+      });
+      return s.el;
+    });
+    const box = this.group_("Group holes by", ...keys);
+    box.dataset.ptr = "/group_by";
+    return [
+      box,
+      group(
+        "Symbols",
+        this.strings("/mark_policy", "Default marks", DRILL_MARKS),
+        this.mm("/symbol_size", "Symbol size", 0),
+        this.mm("/symbol_width", "Symbol line width", 0),
+        this.onOff("/freeze_assignments", "Keep existing symbol assignments when holes change"),
+      ),
+      note("Drill charts and maps on the board use these settings."),
+    ];
+  }
+
+  /** PANEL_SETUP_MASK_AND_PASTE. */
+  private maskPage() {
+    return [
+      group(
+        "Solder Mask",
+        this.mm("/solder_mask_expansion", "Solder mask expansion"),
+        this.mm("/solder_mask_min_width", "Solder mask minimum web width", 0),
+        this.mm("/solder_mask_to_copper_clearance", "Solder mask to copper clearance", 0),
+        this.onOff("/allow_soldermask_bridges_in_footprints", "Allow bridged solder mask apertures between pads within footprints"),
+      ),
+      group(
+        "Solder Paste",
+        this.mm("/solder_paste_margin", "Solder paste clearance"),
+        this.number({ ptr: "/solder_paste_margin_ratio", label: "Solder paste relative clearance", unit: "%", scale: 100, min: -100, max: 100 }),
+      ),
+      note("Footprint and pad overrides take precedence for mask expansion and paste clearances."),
+    ];
+  }
+
   // ---- Text & Graphics
 
   /** PANEL_SETUP_DEFAULTS: the layer classes' line widths and text, then the dimension defaults. */
@@ -305,10 +709,12 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return out;
   }
 
-  /** PANEL_SETUP_FORMATTING's footprint defaults (the dashed line ratios are the board file's: not here yet). */
+  /** PANEL_SETUP_FORMATTING: the dashed line ratios (the board file's) and the footprint defaults. */
   private formattingPage() {
     const t = (key: string, label: string) => this.toggle_(`/defaults/${key}`, label);
+    const ratio = (key: string, label: string) => this.number({ ptr: `/plot/${key}`, label, unit: "× line width", min: 0 });
     return [
+      group("Dashed Lines", ratio("dashed_line_dash_ratio", "Dash length"), ratio("dashed_line_gap_ratio", "Gap length")),
       group(
         "When Adding Footprints to Board",
         t("apply_defaults_to_fp_fields", "Apply board defaults to footprint fields"),
@@ -433,8 +839,39 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
         this.disabled(this.number({ ptr: at("hatch_smoothing_level"), label: "Smoothing effort", unit: "", integer: true, min: 0, max: 3 }), !hatched),
         this.disabled(this.number({ ptr: at("hatch_smoothing_value"), label: "Smoothing amount", unit: "", min: 0, max: 1 }), !hatched),
       ),
+      this.hatchOffsets(),
       note("New zones start with these settings."),
     ];
+  }
+
+  /** PANEL_SETUP_ZONE_HATCH_OFFSETS: where each copper layer's hatched zone fills start (blank: no offset). */
+  private hatchOffsets() {
+    const copper = copperOrder(Object.keys((this.base["board-layers"]?.copper ?? {}) as State));
+    const offsets = () => (this.get("/zone_layer_offsets") ?? {}) as Record<string, { x: number; y: number }>;
+    const rows = copper.flatMap((layer) =>
+      (["x", "y"] as const).map((axis) => {
+        const value = offsets()[layer]?.[axis];
+        const label = `${layer} ${axis.toUpperCase()} offset`;
+        const t = this.parsed(`${label} (mm)`, value === undefined ? "" : String(value), `hatch-${layer}-${axis}`, (text) => {
+          const s = text.trim().replace(",", ".");
+          if (s === "") return { value: undefined };
+          const n = Number(s);
+          return Number.isFinite(n) ? { value: n } : { problem: `${label} must be a number.` };
+        }, (v) => {
+          const next = { ...offsets() };
+          const other = next[layer] ?? { x: 0, y: 0 };
+          const now = { ...other, [axis]: v === undefined ? 0 : (v as number) };
+          if (v === undefined && !now.x && !now.y) delete next[layer];
+          else next[layer] = now;
+          this.set("/zone_layer_offsets", next);
+        });
+        t.input.inputMode = "decimal";
+        return t.row;
+      }),
+    );
+    const box = group("Hatched Fill Offsets", note("Leave blank for no offset."), ...rows);
+    box.dataset.ptr = "/zone_layer_offsets";
+    return box;
   }
 
   /** PANEL_SETUP_TEARDROPS: each shape's sizes (the ratios as percentages). */
