@@ -543,6 +543,14 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             if( stepOk && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
         }
+        else if( ( what == "itemProperties" || what == "setItemProperties" )
+                 && propertyItems( aBoards[me], step.value( "items", json::object() ) ).empty() )
+        {
+            // (a board without items of the kind: vias on a two-layer demo)
+            out["skipped"] = true;
+            out["ok"] = true;
+            stepOk = true;
+        }
         else if( what == "itemProperties" )
         {
             // M11 d: the Properties panel's list over the items named, the same on every copy
