@@ -300,10 +300,11 @@ try {
     const last = await ev(alice, () => window.kicadweb.collab.textGraphics.last);
     const text = new TextDecoder().decode(await ev(bob, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
     const refs = text.split('(property "Reference"').slice(1).map((s) => s.slice(0, s.indexOf("(property ") > 0 ? s.indexOf("(property ") : 800));
-    const done = refs.filter((s) => /\(size [\d.]+ 1\.5\)/.test(s) && /\(italic yes\)|italic/.test(s)).length;
+    // (KiCad writes a text's size height first; the dialog also takes footprint texts that show ${REFERENCE})
+    const done = refs.filter((s) => /\(size 1\.5 [\d.]+\)/.test(s) && /\(italic yes\)/.test(s)).length;
     step({
       name: "I9 Edit Text and Graphics Properties (⋯ menu): every reference designator 1.5 mm high and italic, one group, as Bob saves it",
-      ...checked({ closed, count: last?.ok === true && last.count === footprints.length, one: (await seqOf(bob)) === s0 + 1, refs: refs.length === footprints.length && done === refs.length }),
+      ...checked({ closed, count: last?.ok === true && last.count >= footprints.length, one: (await seqOf(bob)) === s0 + 1, refs: refs.length === footprints.length && done === refs.length }),
       last,
       refs: refs.length,
       done,

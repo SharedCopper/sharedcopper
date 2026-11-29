@@ -2677,6 +2677,15 @@ dialog::backdrop {
   gap: 6px 12px;
 }
 
+.text-graphics-dialog .switch {
+  justify-self: start;
+  text-align: start;
+}
+
+.text-graphics-dialog .dlg-row {
+  align-items: center;
+}
+
 .tg-row {
   grid-template-columns: minmax(7em, 34%) 1fr;
   align-items: center;
