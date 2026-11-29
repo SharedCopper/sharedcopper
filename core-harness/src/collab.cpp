@@ -66,7 +66,9 @@
 #include <pcb_text.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
+#include <project/component_class_settings.h>
 #include <project/net_settings.h>
+#include <project/tuning_profiles.h>
 #include <properties/property_mgr.h>
 #include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
@@ -298,6 +300,13 @@ std::string projectFileText( BOARD* aBoard )
 
     if( pf.NetSettings() )
         pf.NetSettings()->SaveToFile();
+
+    // (Board Setup's Tuning Profiles and Component Classes are nested settings of their own)
+    if( pf.TuningProfileParameters() )
+        pf.TuningProfileParameters()->SaveToFile();
+
+    if( pf.ComponentClassSettings() )
+        pf.ComponentClassSettings()->SaveToFile();
 
     return pf.FormatAsString();
 }

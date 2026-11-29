@@ -7,6 +7,7 @@ cloud backend", corrected right after to "*part database": a full cloud part dat
 on KiCad's own code (same approach as M2–M6: GUI-free parts of KiCad in the WASM core, the UI in
 TypeScript, every edit a collaboration op). The PCB-side history and build notes are in
 `plans/prototype.md` (M0–M6); this plan continues its numbering.
+Core download size (wx GUI code, other tools' importers): [core-size.md](core-size.md).
 
 ## Environment
 
@@ -1141,7 +1142,28 @@ Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions an
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment e3a (Board Setup's board-file pages) — in progress, worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
+Increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files) — in progress, same
+worktree, branch `m11-e3b` (merged with master after e3a).
+
+Decisions (increment e3b, Claude, 2026-11-29):
+- **Pieces as the other pages**: `board-via-stacks` (the design settings' `via_stack_presets`),
+  `board-tuning-profiles` (the project file's `tuning_profiles`, keyed by name with "order"),
+  `board-component-classes` (`component_class_settings`; each assignment checked by
+  `COMPONENT_CLASS_MANAGER::CompileAssignmentRule()`), `board-embedded-files` (the board file's;
+  `core-harness/src/embedded_piece.h`, shared with Schematic Setup's page). After a change the core synchronizes
+  the tuning profiles' delays and the component classes as a load does.
+- Net Classes gains the Tuning Profile column; Embedded Files moved to the shared setup panel.
+- Left out: KiCad's track width and delay calculators on Tuning Profiles (they need the transmission line
+  calculators; the page says they are not available yet); Design Rules' rule-family pages
+  (`PANEL_SETUP_CONSTRAINT_RULES`: Clearance, Tracks and Vias, ..., a structured editor of the `.kicad_dru` the
+  Custom Rules page edits as text).
+
+Steps (increment e3b):
+1. [x] Core, server, page; smoke steps (board-setup/steps.json: the four pages, a tuning profile on a net class,
+       an embedded file added and one undone), e2e B21-B23; Gemini 4 Neon review, docs
+2. [ ] Every suite on the merge, merge
+
+Increment e3a (Board Setup's board-file pages) — merged; worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
 (branch `worktree-agent-a8edb80e1c9e2aef2`, off `d6b7851`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
 `patches/kicad/`, 84 patches; e3a adds none), built and tested in `~/build/KiCadWeb-563fe3c3` through
 `~/build/m11-run.sh` (m10-run.sh with its own lock, while the core-size agent's gate held `.m10-run.lock`).
@@ -1168,7 +1190,8 @@ Decisions (increment e3a, Claude, 2026-11-28):
 Steps (increment e3a):
 1. [x] Core (`board_file_setup.cpp`), server, page; smoke steps (board-setup/steps.json, reload and kicad-cli
        re-save checks); e2e B17-B20 (20/20 on Cairo and WebGPU)
-2. [ ] Gemini 4 Neon review, docs, every suite, merge
+2. [x] Gemini 4 Neon review, docs, every suite (on the merge of core-size: every suite green but the selection test's
+       S3 flake, green on its rerun), merge
 
 Increment e2b (Custom Rules) — merged; same worktree, branch `m11-e2b`.
 
@@ -1946,6 +1969,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment e3a (Board Setup's board-file pages: layers, stackup, finish, mask and paste, drill chart, dashed
+      lines, hatch offsets): merged into master after every suite. Sentinel: 440G free; nothing removed.
 - [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master
       after every suite passed (48/49 at once, the selection test's known flake (S17, S3) on its fourth run). Sentinel: 533G free; nothing removed.
       CI "Build image" run 46221374800 succeeded (2026-11-28 ~8:00 PM PST, 04:00Z); production's `/healthz` then
