@@ -1091,51 +1091,30 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-28, after M11 e1; e1's and g's decisions and steps are below the increment list):
-- **g and e1 are merged.** g: kicad-cli's `pcb export` commands in the core (`core-harness/src/pcb_exports.h`, KiCad
-  patches 0081–0084), Fabrication Outputs… in the ⋯ menu; left of g: `.kicad_jobset` runs (KiCad's `JOBSET` +
-  `JOBS_RUNNER` over the headless kiface), IDF and the 3D formats (M13), Specctra (autoroute's). e1: Board Setup… in
-  the ⋯ menu, a card at the top of the left panel (`app/src/collab/board-setup.ts`) on the shared setup panel
-  (`app/src/setup/panel.ts`, which Schematic Setup uses too), with Net Classes (pcbnew's columns) and Text Variables;
-  requests `kicadweb.boardsetup.v1.Get` / `Set`; core smoke `scripts/board-setup/smoke.sh` (project-sync steps
-  `boardSetup`, `drc`), e2e `app/test/board-setup.mjs`.
-- **Next: e2**, the `.kicad_pro` `board.design_settings` pages. The pinned KiCad's Board Setup
-  (`pcbnew/dialogs/dialog_board_setup.cpp`) is larger than the plan's list: Board Stackup (Board Editor Layers,
-  Physical Stackup, Board Finish, Drill Chart), Text & Graphics (Defaults, Formatting, Text Variables), Design Rules
-  (Constraints with rule families over a rule document `m_ruleDocument` — Clearance, Tracks and Vias, Holes,
-  Silkscreen, Mask and Paste, High Speed, Footprints — Solder Mask/Paste, Pre-defined Sizes, Microvia Stacks, Zones,
-  Teardrops, Length-tuning Patterns, Tuning Profiles, Net Classes, Component Classes, Custom Rules, Violation
-  Severity), Board Data (Embedded Files). Suggested slices:
-  - e2a, the pages that are plain `BOARD_DESIGN_SETTINGS` PARAMs: Pre-defined Sizes (`track_widths`,
-    `via_dimensions`, `diff_pair_dimensions`), Zones (`defaults.zones.*`), Teardrops (`teardrop_options`,
-    `teardrop_parameters`), Length-tuning Patterns (`tuning_pattern_settings`), Defaults (`defaults.*`), Violation
-    Severity (`rule_severities`): d1's generic `PIECE`s (`core-harness/src/sch_setup.cpp`) over
-    `BOARD_DESIGN_SETTINGS`' PARAMs (it is a nested JSON_SETTINGS of PROJECT_FILE at `board.design_settings`), board
-    pseudo items as `project_pieces.h`'s (collab.cpp's apply, state and fingerprint already handle "pieces"; the
-    server's `PROJECT_PIECE_KIIDS` marks the project file changed), then `projectFileLoaded()`.
-    **Decide first**: these are board-only, but the project download's `.kicad_pro` is the schematic document's
-    (`server/src/projects.ts` `zip()`, `schematicFiles()`), so a board-only change would not reach it. Recommended:
-    the download (and any other writer of the project's `.kicad_pro`) takes the `board` section from the board
-    document's project file, as KiCad's one file holds pcbnew's section; the alternative is to send every board
-    page's change to the schematic's copy too (a schematic op group per board change).
-  - e2b, Constraints and Custom Rules (the rule document and the `.kicad_dru`, B3a's project-file items, with
-    KiCad's `DRC_RULES_PARSER` syntax check), Solder Mask/Paste.
-  - e3, Board Stackup, Layers, Board Finish: board-file state (`(setup (stackup ...))`, `(layers ...)`), a pseudo item
-    of the board document (decide its op shape: the stackup as one state, layer count changes as a commit that
-    removes items on dropped layers, as `PANEL_SETUP_LAYERS::TransferDataFromWindow()` does).
-  - Left of e1: the Net Classes page's Tuning Profile column (its choices are the Tuning Profiles page's).
-- **f (inspection)** starts with e1's finding: DRC on a live board of the project-sync script reports nothing (the
-  server's DRC job, on a fresh load, is right). Look at it before the DRC panel or clearance resolution use the live
-  board's DRC engine.
-- **a (routing)**: the generators (`pcbnew/generators/`: tuning patterns, via stacks, via stitching) are board items
-  with their own commits; the router already runs in the core (M4). Autoroute (`plans/autoroute.md`, merged
-  2026-11-27) owns the Specctra path and its patches 0073–0075.
-- Order suggestion: e2 → e3 → d → c → f → a → b → h (g, e1 done).
-Keep `~/build/m10-run.sh <sha> [command]` and `scripts/compare/m10-all.sh` (49 suites: e1 added `jobs`,
-`board-setup-smoke` and `board-setup`; g `pcb-exports-smoke` and `pcb-exports`) as the gate; the board suites need
-the checkout's `.cache/testboards` (lost once on sentinel, Findings).
+Where to resume (Claude, 2026-11-28, after M11 e2; each increment's decisions and steps are below the list):
+- **g, e1, e2a and e2b are merged.** g: kicad-cli's `pcb export` commands in the core and Fabrication Outputs…
+  (left of g: `.kicad_jobset` runs, IDF and the 3D formats (M13), Specctra). e1/e2: Board Setup… (⋯ menu, a card at
+  the top of the left panel, `app/src/collab/board-setup.ts` on `app/src/setup/panel.ts`) with Net Classes, Text
+  Variables, Defaults, Formatting, Constraints, Pre-defined Sizes, Zones, Teardrops, Length-tuning Patterns, Custom
+  Rules and Violation Severity; the pages are pieces of the board's project file (`core-harness/src/board_setup.h`,
+  requests `kicadweb.boardsetup.v1.Get` / `Set` / `CheckRules`); custom rules travel in the project file
+  (`design_rules.h`, `server/src/rules.ts`); downloads and git commits merge the board's sections into one
+  `.kicad_pro` (`project_file.h`). Smoke `scripts/board-setup/smoke.sh`, e2e `app/test/board-setup.mjs` (B1-B16).
+- **Next: e3**, Board Setup's board-file pages and the rest: Board Editor Layers, Physical Stackup, Board Finish,
+  Drill Chart, Solder Mask/Paste (board file `(setup ...)`; `solder_mask_to_copper_clearance` is project), the
+  dashed line ratios of Formatting (plot settings), Zones' hatch offsets; then Tuning Profiles (and Net Classes'
+  Tuning Profile column), Microvia Stacks (`via_stack_presets`), Component Classes and Embedded Files. Board-file
+  state is not a PARAM: a piece of the board document with its own JSON (decide its op shape; a layer count change
+  is a commit that removes the items on dropped layers, as `PANEL_SETUP_LAYERS::TransferDataFromWindow()`).
+- **Then d → c → f → a → b → h.** f starts with e1's finding: DRC on a live board of the project-sync script reports
+  nothing (the server's DRC job, on a fresh load, is right). a: the generators (`pcbnew/generators/`) are board
+  items with their own commits; the router already runs in the core (M4); autoroute owns patches 0073-0075.
+- Gate: `scripts/compare/m10-all.sh` (49 suites) through `~/build/m10-run.sh <sha> [command]` on
+  `~/build/KiCadWeb-563fe3c3` (~2.5 h); the board suites need its `.cache/testboards`. Download or editor-menu
+  changes also show in sch-collab (C9) and project (P20). The project-sync script's board and schematic share one
+  PROJECT: a step that writes one copy's project must do it on all three.
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
   footprint drag with the router, track width / via size from net class and the presets, via
@@ -1162,7 +1141,7 @@ the checkout's `.cache/testboards` (lost once on sentinel, Findings).
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment e2b (Custom Rules) — in progress, same worktree, branch `m11-e2b`.
+Increment e2b (Custom Rules) — merged; same worktree, branch `m11-e2b`.
 
 Decisions (increment e2b, Claude, 2026-11-28):
 - **The rules travel in the board's project file**, under `sharedcopper.design_rules`
@@ -1177,7 +1156,7 @@ Decisions (increment e2b, Claude, 2026-11-28):
 
 Steps (increment e2b):
 1. [x] Core, server, page; smoke steps and e2e B15-B16
-2. [ ] Gemini 4 Neon review, docs, every suite, merge
+2. [x] Gemini 4 Neon review, docs, every suite, merge
 
 Increment e2a (the design-settings pages but Custom Rules) — merged; worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
 `worktree-agent-a64c97fc7cfee07f8`, off `5c3dab4`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
@@ -1938,9 +1917,12 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master
+      after every suite passed (48/49 at once, the selection test's known flake (S17, S3) on its fourth run). Sentinel: 533G free; nothing removed.
 - [x] M11 increment e2a (Board Setup's design-settings pages; the download takes the board's settings; the two
       download ISSUES): merged into master after every suite passed (47/49 at once; sch-collab C9 and project P20 on
-      their fixes): `0f29e51`..`486d876`. Sentinel: 636G free; nothing removed.
+      their fixes): `0f29e51`..`486d876`. Sentinel: 636G free; nothing removed. CI "Build image" run
+      46206686313 succeeded.
 - [x] M11 increment e1 (Board Setup's Net Classes and Text Variables) and the dead job worker fix: merged into
       master after every suite passed (47/49 at once, the two known flakes on a rerun): `a5b9eb3`, `952e243`,
       `0bf9e20`, `71dccae`, `e0b3977`. Sentinel: 636G free; nothing removed.

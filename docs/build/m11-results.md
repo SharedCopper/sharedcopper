@@ -191,3 +191,29 @@ project page's P20 (a board alone's menu now has Download Project File). On `486
 (00:10Z-00:29Z), sch-collab-smoke, sch-collab, project, board-setup-smoke, board-setup, sch-setup, cvpcb and
 fields-table all passed.
 
+## Increment e2b: Custom Rules
+
+No KiCad patch. Board Setup's Custom Rules page edits the board's `.kicad_dru` with KiCad's Check Rule Syntax
+(`PANEL_SETUP_RULES`' parser and plausibility checks; a message with a line takes the cursor there). Before, a
+project's custom rules were kept with its files and downloaded, but no server job or page ran them. The rules now
+live in the board document's project file (`sharedcopper.design_rules`, `core-harness/src/design_rules.h`), so
+every load of the board writes `<board>.kicad_dru` for KiCad: the server's DRC, fills, exports and autoroute run
+them. Downloads, git commits and a board alone's project download take the key out and write `<name>.kicad_dru`
+(`server/src/rules.ts`). A project made before takes its `.kicad_dru` when its board opens; an imported or removed
+`.kicad_dru` is a board op, and an imported `.kicad_pro` keeps the board's rules. A board import now conflicts with
+any later change of a Board Setup page.
+
+Found on the way: KiCad's parser reports an error to its reporter (a link with line and column) rather than throwing.
+
+### Tests
+
+`scripts/board-setup/smoke.sh`: the custom rules step (a `hole_size` rule on vias) and a refusal; native == wasm, the
+rules in the board's project file, kicad-cli's DRC with the `.kicad_dru` and the stripped `.kicad_pro` equals ours (6
+to 199 violations of the rule on the boards with vias). `scripts/board-setup-test.sh` B15-B16 on Cairo and WebGPU:
+an error with its line; the applied rule on the other page; the server's DRC reporting it; both downloads'
+`.kicad_dru` and `.kicad_pro`; an Update Files of a new `.kicad_dru` becoming the board's.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (49 suites) on `3cc159d`, 2026-11-28 4:40-7:23 PM PST (00:40Z-03:23Z): 48 of 49 green at once, the image and its deploy test included. The board selection test failed S17 (a selected track's drawn pixels), on a rerun S3 (the box selections), then S17, and passed 36/36 on the next run (ISSUES.md's flake: S3 and S17 before e2).
+
