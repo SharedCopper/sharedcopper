@@ -32,9 +32,24 @@ inline constexpr const char* PROJECT_FILE_KIID = "project-file";
 inline constexpr const char* BOARD_PROJECT_KEYS[] = { "board", "pcbnew", "tuning_profiles",
                                                       "component_class_settings" };
 
+/// @a aFrom's values into @a aInto: objects key by key, anything else replaced. Keys only @a aInto has stay
+/// (a copy KiCad saved holds every parameter; a project file never saved since its upload may not).
+inline void OverlayJson( nlohmann::json& aInto, const nlohmann::json& aFrom )
+{
+    if( !aInto.is_object() || !aFrom.is_object() )
+    {
+        aInto = aFrom;
+        return;
+    }
+
+    for( const auto& [key, value] : aFrom.items() )
+        OverlayJson( aInto[key], value );
+}
+
+
 /// The one .kicad_pro a project's download (or git commit) writes: the schematic's copy (@a aSchematic),
-/// with the board's sections from the board's copy (@a aBoard), as KiCad's single file holds what both
-/// editors set. Written as KiCad writes it. Empty when either text is not a JSON object.
+/// with the values of the board's sections from the board's copy (@a aBoard), as KiCad's single file holds
+/// what both editors set. Written as KiCad writes it. Empty when either text is not a JSON object.
 inline std::string ProjectFileWithBoard( const std::string& aSchematic, const std::string& aBoard )
 {
     nlohmann::json doc = nlohmann::json::parse( aSchematic, nullptr, false, true );
@@ -46,7 +61,7 @@ inline std::string ProjectFileWithBoard( const std::string& aSchematic, const st
     for( const char* key : BOARD_PROJECT_KEYS )
     {
         if( board.contains( key ) )
-            doc[key] = board[key];
+            OverlayJson( doc[key], board[key] );
     }
 
     // (JSON_SETTINGS::FormatAsString(): two spaces and a newline)
