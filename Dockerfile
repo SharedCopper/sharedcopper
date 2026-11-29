@@ -82,13 +82,22 @@ RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 
+# ---- jre: the Java runtime Freerouting runs on (copied into the runtime below). Its CA bundle is also
+# what the stages below verify snapshot.ubuntu.com / snapshot.debian.org with until their own
+# ca-certificates is installed: their bases have none, and apt would otherwise skip the dated snapshot
+# (TLS failure) and install from the live archive.
+FROM ${TEMURIN_IMAGE} AS jre
+
 # ---- fonts: GNU FreeFont, Liberation (sha256-pinned downloads) and Noto Sans (dated snapshot)
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS fonts
 ARG APT_SNAPSHOT=20261115T000000Z
-RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl unzip fonts-noto-core \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
 ENV ROOT=/src
 WORKDIR /src
 COPY scripts/lib scripts/lib
@@ -142,9 +151,12 @@ RUN bun install --frozen-lockfile --production
 # process; GPL-3.0-or-later. Fetched by the same script and lock as the tests use.
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS freerouting
 ARG APT_SNAPSHOT=20261115T000000Z
-RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
 ENV ROOT=/src
 WORKDIR /src
 COPY scripts/lib scripts/lib
@@ -152,17 +164,17 @@ COPY freerouting.lock freerouting.lock
 COPY scripts/autoroute/fetch-freerouting.sh scripts/autoroute/fetch-freerouting.sh
 RUN mkdir -p /out/freerouting && cp "$(bash scripts/autoroute/fetch-freerouting.sh | tail -1)" /out/freerouting/
 
-# ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
-FROM ${TEMURIN_IMAGE} AS jre
-
 # ---- runtime
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
 ARG FREEROUTING_VERSION
 # git: the projects' git remote (B3b) is git's own http-backend over a bare repository per project
 ARG APT_SNAPSHOT=20261115T000000Z
-RUN apt-get update --snapshot "$APT_SNAPSHOT" \
+COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
 WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts

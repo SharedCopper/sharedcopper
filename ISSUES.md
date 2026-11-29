@@ -250,13 +250,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
   converted board carries those glyphs.
 
-## The image's dated apt snapshots aren't used: TLS fails before ca-certificates is installed (in progress — m11-d2)
+## The toolchain images install from the live apt archive, not their dated snapshot
 
-- **What:** the Dockerfile's `fonts` stage (likewise the other stages that `apt-get update --snapshot`
-  in a base without `ca-certificates`) can't verify `snapshot.ubuntu.com` ("Certificate verification
-  failed: ... unknown issuer"), warns, and installs from the live `archive.ubuntu.com` over http
-  instead. CI run [46241110146](https://github.com/cinderblock/SharedCopper/actions/runs/46241110146)
-  (2026-11-29) failed when that mirror was unreachable; successful runs show the same warnings.
-- **Repro:** build the `fonts` stage without cache and read apt's `Ign:` lines for the snapshot.
-- **Why it matters:** the images aren't built from the dated package sets the Dockerfile names, and a
-  mirror outage fails the build.
+- **What:** the Dockerfile's `toolchain` stage, `docker/emsdk.Dockerfile` and `docker/native.Dockerfile` run
+  `apt-get update --snapshot` but `apt-get install` without it, so the install takes the live archive's
+  lists (`apt-cache policy` shows only `archive.ubuntu.com`). The image's `fonts`, `freerouting` and
+  `runtime` stages were fixed (APT::Snapshot for every apt call, a bootstrap CA bundle: the commit after
+  `5d59cf3`); these were left because changing the `toolchain` stage rebuilds the cached dependency
+  build (`deps`, `kicad-libs`), and the two images must stay identical to it.
+- **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
+- **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails
+  when the Ubuntu mirror is down. Fix it with the next change that rebuilds the toolchain anyway.
