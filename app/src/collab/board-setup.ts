@@ -2,8 +2,9 @@
 //
 // pcbnew's Board Setup as a panel beside the board (DIALOG_BOARD_SETUP's pages, KiCad's labels): Net Classes
 // (pcbnew's columns), Text Variables, Board Editor Layers, Physical Stackup, Board Finish and Drill Chart (Board
-// Stackup), Defaults and Formatting (Text & Graphics), and Constraints, Solder Mask/Paste, Pre-defined Sizes,
-// Zones, Teardrops, Length-tuning Patterns, Custom Rules and Violation Severity (Design Rules). Each page is a piece
+// Stackup), Defaults and Formatting (Text & Graphics), Constraints, Solder Mask/Paste, Pre-defined Sizes, Microvia
+// Stacks, Zones, Teardrops, Length-tuning Patterns, Tuning Profiles, Component Classes, Custom Rules and Violation
+// Severity (Design Rules), and Embedded Files (Board Data). Each page is a piece
 // of the board's project file (core-harness/src/board_setup.h) or board file (board_file_setup.h); lengths in mm, as
 // the files hold them: Apply is one edit of the board's collaboration session (setup/panel.ts). Fewer layers remove
 // what is on them, after asking. Net Classes and Text Variables are the schematic's too (project_pieces.h): in a
@@ -12,7 +13,8 @@
 import type { CoreClient } from "../client";
 import type { BoardSetupChoices, BoardSetupPage, SeverityRow, SharedSetupPage } from "../protocol";
 import { group } from "../schematic/update-panel";
-import { button, labelled, note, SetupPanel, type Json, type NetClassColumn, type NumberSpec, type SendResult, type SetupData, type State } from "../setup/panel";
+import { button, escape, labelled, note, SetupPanel, type Json, type NetClassColumn, type NumberSpec, type SendResult, type SetupData, type State } from "../setup/panel";
+import { CONDITION_TYPES, conditionKey, newProfile, type ClassAssignment, type TuningProfile, type ViaStackPreset } from "./board-setup-rules";
 import { adjustDielectrics, boardThickness, copperOrder, stackupOrder, type StackupItem, type StackupLayers } from "./board-setup-stackup";
 import { Segmented, Switch } from "./controls";
 import type { CollabSession } from "./session";
@@ -35,11 +37,15 @@ const PAGES: [BoardSetupPage, string][] = [
   ["board-constraints", "Constraints"],
   ["board-mask-paste", "Solder Mask/Paste"],
   ["board-sizes", "Pre-defined Sizes"],
+  ["board-via-stacks", "Microvia Stacks"],
   ["board-zones", "Zones"],
   ["board-teardrops", "Teardrops"],
   ["board-tuning", "Length-tuning Patterns"],
+  ["board-tuning-profiles", "Tuning Profiles"],
+  ["board-component-classes", "Component Classes"],
   ["design-rules", "Custom Rules"],
   ["board-severities", "Violation Severity"],
+  ["board-embedded-files", "Embedded Files"],
 ];
 
 const SHARED: BoardSetupPage[] = ["net-settings", "text-variables"];
@@ -198,6 +204,15 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return r;
   }
 
+  /** Embedded Files: one edit of the board each (setup/panel.ts embed()). */
+  protected embedOne(name: string, data: string) {
+    return this.deps.board.edit(() => this.deps.core.request("kicadweb.boardsetup.v1.EmbedFile", { name, data }));
+  }
+
+  protected embeddedData(name: string) {
+    return this.deps.core.request("kicadweb.boardsetup.v1.EmbeddedFile", { name });
+  }
+
   /** PANEL_SETUP_LAYERS::TransferDataFromWindow()'s question before items on removed layers are deleted:
    *  asks in the panel ("Delete Items and Apply" applies), or null when there is nothing to ask. */
   private async confirmRemovals(page: BoardSetupPage, changes: Record<string, Json>): Promise<string | null> {
@@ -236,7 +251,10 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     const fill: Record<BoardSetupPage, () => HTMLElement[]> = {
       "net-settings": () =>
         this.netClassesPage(
-          BOARD_COLUMNS,
+          [
+            ...BOARD_COLUMNS,
+            { key: "tuning_profile", label: "Tuning Profile", kind: "choice", choices: () => Object.keys((this.base["board-tuning-profiles"]?.profiles ?? {}) as State) },
+          ],
           `Sizes are in mm. Leave fields blank on non-Default classes to inherit from Default.${sch ? " Changes here also update the schematic's net classes." : ""}`,
         ),
       "text-variables": () => this.textVariablesPage(sch ? " Changes here also update the schematic's text variables." : ""),
@@ -245,6 +263,10 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "board-finish": () => this.finishPage(),
       "board-drill-chart": () => this.drillPage(),
       "board-mask-paste": () => this.maskPage(),
+      "board-via-stacks": () => this.viaStacksPage(),
+      "board-tuning-profiles": () => this.profilesPage(),
+      "board-component-classes": () => this.classesPage(),
+      "board-embedded-files": () => this.embeddedPage("board"),
       "board-defaults": () => this.defaultsPage(),
       "board-formatting": () => this.formattingPage(),
       "board-constraints": () => this.constraintsPage(),
@@ -655,6 +677,234 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       ),
       note("Footprint and pad overrides take precedence for mask expansion and paste clearances."),
     ];
+  }
+
+  // ---- Microvia stacks, tuning profiles, component classes
+
+  /** The board's copper layers, front to back, as menu options ("F.Cu" shown with the board's name). */
+  private copperOptions(): [string, string][] {
+    const copper = (this.base["board-layers"]?.copper ?? {}) as Record<string, { name: string }>;
+    return copperOrder(Object.keys(copper)).map((k) => [k, copper[k].name]);
+  }
+
+  /** A layer choice at @a ptr; @a none names "no layer" (any value that is not one of the board's). */
+  private layerChoice(ptr: string, label: string, none?: string) {
+    const options = this.copperOptions();
+    const now = String(this.get(ptr) ?? "");
+    const all: [string, string][] = none ? [["", none], ...options] : options;
+    const shown = none && !options.some(([k]) => k === now) ? "" : now;
+    const row = this.menuButton(label, all, shown, (id) => this.set(ptr, id));
+    row.querySelector("button")!.dataset.ptr = ptr;
+    return row;
+  }
+
+  private named(ptr: string, label: string, scale: number, unit: string, options: { min?: number; integer?: boolean } = {}) {
+    return this.number({ ptr, label, unit, scale, stateInteger: options.integer, min: options.min });
+  }
+
+  /** PANEL_SETUP_VIA_STACKS (DIALOG_MICROVIA_STACK's fields inline). */
+  private viaStacksPage() {
+    const presets = () => (this.get("/via_stack_presets") ?? []) as ViaStackPreset[];
+    const write = (next: ViaStackPreset[]) => {
+      this.set("/via_stack_presets", next as unknown as Json);
+      this.render();
+    };
+    const rows = presets().map((preset, i) => {
+      const at = `/via_stack_presets/${i}`;
+      const name = preset.name || `Preset ${i + 1}`;
+      const box = this.group_(
+        name,
+        this.text(`${at}/name`, `${name} name`),
+        this.strings_(`${at}/staggered`, `${name} type`, [["false", "Stacked"], ["true", "Staggered"]], (v) => v === "true", () => this.render()),
+        this.layerChoice(`${at}/start_layer`, `${name} start layer`),
+        this.layerChoice(`${at}/end_layer`, `${name} end layer`),
+        this.onOff(`${at}/use_netclass`, `${name}: use netclass values`, () => this.render()),
+        this.disabled(this.mm(`${at}/via_size`, `${name} via diameter`, 0), preset.use_netclass),
+        this.disabled(this.mm(`${at}/via_drill`, `${name} via hole`, 0), preset.use_netclass),
+        this.onOff(`${at}/filled`, `${name}: copper-filled`),
+        this.onOff(`${at}/capped`, `${name}: capped`),
+        this.disabled(this.mm(`${at}/pitch`, `${name} pitch`, 0), !preset.staggered),
+        this.actions(button(`Delete ${name}`, () => write(presets().filter((_, j) => j !== i)))),
+      );
+      return box;
+    });
+    const add = button("Add Preset", () => {
+      const copper = this.copperOptions().map(([k]) => k);
+      const taken = (n: string) => presets().some((p) => p.name.toLowerCase() === n.toLowerCase());
+      write([
+        ...presets(),
+        { name: BoardSetupPanel.freshName("Preset", taken), start_layer: copper[0], end_layer: copper[1], staggered: false, via_size: 0, via_drill: 0, use_netclass: true, filled: true, capped: false, pitch: 0 },
+      ]);
+    });
+    const empty = rows.length ? [] : [note("No microvia stack presets.")];
+    return [...rows, ...empty, this.actions(add), note("Placed microvia stacks use these presets.")];
+  }
+
+  /** A segmented choice whose value is not a string (a boolean, an enum). */
+  private strings_(ptr: string, label: string, options: [string, string][], value: (id: string) => Json, after?: () => void) {
+    const seg = new Segmented<string>(label, options, String(this.get(ptr)), (id) => {
+      this.set(ptr, value(id));
+      after?.();
+    });
+    seg.el.classList.add("wrap");
+    seg.el.dataset.ptr = ptr;
+    return labelled(label, seg.el);
+  }
+
+  /** PANEL_SETUP_TUNING_PROFILES. */
+  private profilesPage() {
+    const profiles = () => (this.get("/profiles") ?? {}) as Record<string, TuningProfile>;
+    const write = (next: Record<string, TuningProfile>) => {
+      this.set("/profiles", next as unknown as Json);
+      this.render();
+    };
+    const names = Object.keys(profiles()).sort((a, b) => profiles()[a].order - profiles()[b].order);
+    const rows = names.map((name, i) => this.profile(name, i, profiles, write));
+    const add = button("Add Profile", () => {
+      const order = Math.max(-1, ...Object.values(profiles()).map((p) => p.order)) + 1;
+      const fresh = BoardSetupPanel.freshName("Profile", (n) => n in profiles());
+      write({ ...profiles(), [fresh]: newProfile(order) });
+    });
+    const empty = rows.length ? [] : [note("No tuning profiles.")];
+    return [...rows, ...empty, this.actions(add), note("Assign a profile to a net class on the Net Classes page. KiCad's width and delay calculators are not available here yet.")];
+  }
+
+  private profile(name: string, index: number, profiles: () => Record<string, TuningProfile>, write: (next: Record<string, TuningProfile>) => void) {
+    const at = `/profiles/${escape(name)}`;
+    const p = profiles()[name];
+    const rename = this.parsed("Name", name, `profile-${index}-name`, (text) => {
+      const t = text.trim();
+      if (!t) return { problem: "Tuning profile must have a name" };
+      if (t !== name && t in profiles()) return { problem: "Tuning profile name already in use" };
+      return { value: t };
+    }, () => undefined);
+    // (renaming re-keys the profile: on leaving the field, so typing doesn't re-render under the cursor)
+    rename.input.addEventListener("change", () => {
+      const next = rename.input.value.trim();
+      if (!next || next === name || next in profiles()) return;
+      const all = { ...profiles() };
+      all[next] = all[name];
+      delete all[name];
+      write(all);
+    });
+    const list = <T extends Record<string, unknown>>(key: "layer_entries" | "via_overrides", title: string, add: string, blank: () => T, fields: (row: string, label: string) => HTMLElement[]) => {
+      const rows = (this.get(`${at}/${key}`) ?? []) as T[];
+      const parts = rows.map((_, j) => {
+        const label = `${name} ${title.toLowerCase()} ${j + 1}`;
+        return this.group_(label, ...fields(`${at}/${key}/${j}`, label), this.actions(button(`Delete ${title} ${j + 1} of ${name}`, () => {
+          this.set(`${at}/${key}`, rows.filter((_, k) => k !== j) as unknown as Json);
+          this.render();
+        })));
+      });
+      return [...parts, this.actions(button(`${add} to ${name}`, () => {
+        this.set(`${at}/${key}`, [...rows, blank()] as unknown as Json);
+        this.render();
+      }))];
+    };
+    const copper = this.copperOptions().map(([k]) => k);
+    const nm = (ptr: string, label: string) => this.named(ptr, label, 1e-6, "mm", { min: 0, integer: true });
+    return this.group_(
+      name,
+      rename.row,
+      this.strings_(`${at}/type`, `${name} type`, [["0", "Single"], ["1", "Differential"]], Number, () => this.render()),
+      this.named(`${at}/target_impedance`, `${name} target impedance`, 1, "ohms", { min: 0 }),
+      this.named(`${at}/frequency`, `${name} frequency`, 1e-9, "GHz", { min: 0 }),
+      this.onOff(`${at}/model_solder_mask`, `${name}: model solder mask`),
+      this.onOff(`${at}/enable_time_domain_tuning`, `${name}: enable time domain tuning`),
+      this.named(`${at}/via_prop_delay`, `${name} via propagation delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
+      this.named(`${at}/net_chain_bridge_prop_delay`, `${name} net chain bridge propagation delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
+      ...list(
+        "layer_entries",
+        "Track Propagation",
+        "Add Track Propagation",
+        () => ({ signal_layer: copper.find((l) => !p.layer_entries.some((e) => e.signal_layer === l)) ?? copper[0], top_reference_layer: "", bottom_reference_layer: "", width: 0, diff_pair_gap: 0, delay: 0 }),
+        (row, label) => [
+          this.layerChoice(`${row}/signal_layer`, `${label} signal layer`),
+          this.layerChoice(`${row}/top_reference_layer`, `${label} top reference`, "None"),
+          this.layerChoice(`${row}/bottom_reference_layer`, `${label} bottom reference`, "None"),
+          nm(`${row}/width`, `${label} track width`),
+          ...(p.type === 1 ? [nm(`${row}/diff_pair_gap`, `${label} diff pair gap`)] : []),
+          this.named(`${row}/delay`, `${label} unit delay`, 1e-5, "ps/cm", { min: 0, integer: true }),
+        ],
+      ),
+      ...list(
+        "via_overrides",
+        "Via Delay Override",
+        "Add Via Delay Override",
+        () => ({ signal_layer_from: copper[0], signal_layer_to: copper[copper.length - 1], via_layer_from: copper[0], via_layer_to: copper[copper.length - 1], delay: 0 }),
+        (row, label) => [
+          this.layerChoice(`${row}/signal_layer_from`, `${label} signal layer from`),
+          this.layerChoice(`${row}/signal_layer_to`, `${label} signal layer to`),
+          this.layerChoice(`${row}/via_layer_from`, `${label} via layer from`),
+          this.layerChoice(`${row}/via_layer_to`, `${label} via layer to`),
+          this.named(`${row}/delay`, `${label} delay`, 1e-6, "ps", { min: 0, integer: true }),
+        ],
+      ),
+      this.actions(button(`Delete ${name}`, () => {
+        const all = { ...profiles() };
+        delete all[name];
+        write(all);
+      })),
+    );
+  }
+
+  /** PANEL_ASSIGN_COMPONENT_CLASSES. */
+  private classesPage() {
+    const assignments = () => (this.get("/assignments") ?? []) as ClassAssignment[];
+    const write = (next: ClassAssignment[]) => {
+      this.set("/assignments", next as unknown as Json);
+      this.render();
+    };
+    const rows = assignments().map((a, i) => {
+      const at = `/assignments/${i}`;
+      const title = `Assignment ${i + 1}`;
+      const conditions = Object.keys(a.conditions ?? {});
+      const parts = conditions.map((key) => {
+        const type = key.split("-")[0];
+        const label = `${title} ${CONDITION_TYPES.find(([t]) => t === type)?.[1].toLowerCase() ?? type}`;
+        const ptr = `${at}/conditions/${key}`;
+        const remove = button(`Delete ${label}${key.includes("-") ? ` ${key.split("-")[1]}` : ""}`, () => {
+          const next = { ...((this.get(`${at}/conditions`) ?? {}) as Record<string, Json>) };
+          delete next[key];
+          this.set(`${at}/conditions`, next);
+          this.render();
+        });
+        const fields =
+          type === "SIDE"
+            ? [this.choiceMenu(`${ptr}/primary`, label, ["Any", "Front", "Back"])]
+            : type === "ROTATION"
+              ? [this.choiceMenu(`${ptr}/primary`, label, ["Any", "0", "90", "180", "-90"])]
+              : type === "FOOTPRINT_FIELD"
+                ? [this.text(`${ptr}/primary`, `${title} field name`), this.text(`${ptr}/secondary`, `${title} field value`)]
+                : [this.text(`${ptr}/primary`, type === "REFERENCE" ? `${label}s (comma separated)` : label)];
+        return [...fields, this.actions(remove)];
+      });
+      const add = this.addButton(`Add condition to ${title.toLowerCase()}`, CONDITION_TYPES.map(([t, , label]) => [t, label] as [string, string]), (type) => {
+        const now = (this.get(`${at}/conditions`) ?? {}) as Record<string, Json>;
+        const blank = type === "SIDE" || type === "ROTATION" ? { primary: "Any" } : type === "FOOTPRINT_FIELD" ? { primary: "", secondary: "" } : { primary: "" };
+        this.set(`${at}/conditions`, { ...now, [conditionKey(now, type)]: blank });
+        this.render();
+      });
+      return this.group_(
+        title,
+        this.text(`${at}/component_class`, `${title} component class`),
+        this.strings(`${at}/conditions_operator`, `${title} match`, [["ALL", "Match all"], ["ANY", "Match any"]]),
+        ...parts.flat(),
+        this.actions(add),
+        this.actions(button(`Delete ${title}`, () => write(assignments().filter((_, j) => j !== i)))),
+      );
+    });
+    const add = button("Add Custom Assignment", () => write([...assignments(), { component_class: "", conditions_operator: "ALL", conditions: {} }]));
+    return [
+      this.onOff("/sheet_component_classes/enabled", "Assign component class per sheet"),
+      group("Custom Assignments", ...rows, ...(rows.length ? [] : [note("No custom assignments.")]), this.actions(add)),
+    ];
+  }
+
+  private choiceMenu(ptr: string, label: string, values: string[]) {
+    const row = this.menuButton(label, values.map((v) => [v, v] as [string, string]), String(this.get(ptr) ?? values[0]), (v) => this.set(ptr, v));
+    row.querySelector("button")!.dataset.ptr = ptr;
+    return row;
   }
 
   // ---- Text & Graphics

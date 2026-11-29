@@ -68,10 +68,6 @@ const validChainName = (n: string) => n !== "" && !/["'() ]/.test(n);
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function bytes(n: number) {
-  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`;
-}
-
 /** A page's state as the panel edits it: the Net Chains page also holds the chains' classes (net settings). */
 function pageState(setup: SchSetup, page: SchSetupPage): State {
   if (page !== "net-chains") return setup.pages[page] as State;
@@ -158,7 +154,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
       "bus-aliases": () => this.busAliases(),
       "net-chains": () => this.netChains(),
       "text-variables": () => this.textVariablesPage(board ? " The board uses the same variables." : ""),
-      "embedded-files": () => this.embeddedFiles(),
+      "embedded-files": () => this.embeddedPage("schematic"),
     };
     return fill[page]();
   }
@@ -306,76 +302,13 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     return [group(`${n} net ${n === 1 ? "chain" : "chains"}`, list, note("A chain class groups chains for the board's design rules; the net class applies to every net in the chain."))];
   }
 
-  private embeddedFiles() {
-    // PANEL_EMBEDDED_FILES: the files kept in the schematic, Add (at once: it uploads), Export, Remove (on
-    // Apply), and "Embed fonts"
-    const files = () => (this.get("/files") ?? {}) as Record<string, { type: string; size: number }>;
-    const list = document.createElement("ul");
-    list.className = "setup-fields";
-    list.setAttribute("aria-label", "Embedded Files");
-    for (const [name, f] of Object.entries(files())) {
-      const li = document.createElement("li");
-      li.dataset.file = name;
-      li.append(
-        Object.assign(document.createElement("strong"), { textContent: name }),
-        Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `${f.type}, ${bytes(f.size)}` }),
-        this.actions(
-          button("Download", () => void this.downloadFile(name)),
-          button("Remove", () => {
-            const next = { ...files() };
-            delete next[name];
-            this.set("/files", next);
-            this.render();
-          }),
-        ),
-      );
-      list.append(li);
-    }
-    if (!Object.keys(files()).length) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No embedded files." }));
-    const picker = Object.assign(document.createElement("input"), { type: "file", hidden: true, multiple: true });
-    picker.setAttribute("aria-hidden", "true");
-    picker.addEventListener("change", () => void this.embed([...(picker.files ?? [])]));
-    const add = button("Add File…", () => picker.click());
-    return [
-      group("Embedded Files", list, this.actions(add), picker,
-        note("Added files are saved in the schematic immediately. Removals and Embed fonts take effect when you select Apply.")),
-      group("Fonts", this.toggle_("/embedded_fonts", "Embed fonts")),
-    ];
+  /** Add files to the schematic: one edit each (setup/panel.ts embed()). */
+  protected embedOne(name: string, data: string) {
+    return this.deps.schematic.edit(() => this.deps.core.request("kicadweb.schsetup.v1.EmbedFile", { name, data }));
   }
 
-  /** Add files to the schematic (one edit each), as PANEL_EMBEDDED_FILES::AddEmbeddedFile(). */
-  async embed(files: { name: string; data: Uint8Array }[] | File[]) {
-    for (const f of files) {
-      const data = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.data;
-      let s = "";
-      for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode(...data.subarray(i, i + 0x8000));
-      const r = await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.schsetup.v1.EmbedFile", { name: f.name, data: btoa(s) }));
-      if (!r.ok) {
-        this.status.textContent = r.error ?? `Failed to add file '${f.name}'.`;
-        return r;
-      }
-      this.deps.onMessage(`Embedded '${f.name}'.`);
-    }
-    await this.refresh();
-    return { ok: true, ops: [] } as EditResult;
-  }
-
-  /** Export: the file's bytes, downloaded under its name. */
-  private async downloadFile(name: string) {
-    const r = await this.deps.core.request("kicadweb.schsetup.v1.EmbeddedFile", { name });
-    if (!r.ok || r.data === undefined) {
-      this.status.textContent = r.error ?? `Failed to open file '${name}'.`;
-      return;
-    }
-    const bin = atob(r.data);
-    const data = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([data]));
-    const a = Object.assign(document.createElement("a"), { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  protected embeddedData(name: string) {
+    return this.deps.core.request("kicadweb.schsetup.v1.EmbeddedFile", { name });
   }
 
   private formatting() {

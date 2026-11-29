@@ -1160,6 +1160,10 @@ export type BoardSetupPage =
   | "board-finish"
   | "board-mask-paste"
   | "board-drill-chart"
+  | "board-via-stacks"
+  | "board-tuning-profiles"
+  | "board-component-classes"
+  | "board-embedded-files"
   | "board-defaults"
   | "board-formatting"
   | "board-constraints"
@@ -1587,6 +1591,8 @@ export interface Requests {
   /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
   "kicadweb.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
   "kicadweb.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
+  "kicadweb.boardsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { invalid?: string }];
+  "kicadweb.boardsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
   "kicadweb.boardsetup.v1.Removals": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, BoardRemovals];
   "kicadweb.boardsetup.v1.Stackup": [
     { state: Record<string, unknown>; copper_layers: number },

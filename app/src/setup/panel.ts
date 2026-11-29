@@ -110,6 +110,11 @@ export function textEntry(label: string, value: string, onInput: (v: string) => 
   return { row, input };
 }
 
+/** A file's size as KiCad's list shows it. */
+function bytes(n: number) {
+  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
 export function note(text: string) {
   return Object.assign(document.createElement("div"), { className: "dlg-note", textContent: text });
 }
@@ -142,7 +147,10 @@ export interface NumberSpec {
 export interface NetClassColumn {
   key: string;
   label: string;
-  kind: "length" | "color" | "lineStyle";
+  /** "choice": one of the names the panel gives (the board's Tuning Profile). */
+  kind: "length" | "color" | "lineStyle" | "choice";
+  /** A "choice" column's names ("" for none). */
+  choices?: () => string[];
   /** A length's unit as the state holds it ("mils": the schematic's, "mm": the board's). */
   unit?: "mils" | "mm";
 }
@@ -227,6 +235,10 @@ export abstract class SetupPanel<P extends string> {
   protected abstract fill(page: P): HTMLElement[];
   /** Send @a changes (JSON pointer -> value; null removes a key) of @a page to the document(s). */
   protected abstract send(page: P, changes: Record<string, Json>): Promise<SendResult>;
+  /** Embedded Files' requests: add a file (base64; one edit of the document), read one's bytes. */
+  protected abstract embedOne(name: string, data: string): Promise<EditResult>;
+  protected abstract embeddedData(name: string): Promise<{ ok: boolean; error?: string; data?: string }>;
+
   /** Before Apply: a page's own checks and questions (a result stops Apply with it). */
   protected prepareApply(_page: P, _option?: boolean): EditResult | null {
     return null;
@@ -528,6 +540,78 @@ export abstract class SetupPanel<P extends string> {
 
   // ---- The pages both editors have
 
+  /** PANEL_EMBEDDED_FILES: the files kept in the @a document, Add (at once: it uploads), Download, Remove (on
+   *  Apply), and "Embed fonts". */
+  protected embeddedPage(document_: "schematic" | "board") {
+    const files = () => (this.get("/files") ?? {}) as Record<string, { type: string; size: number }>;
+    const list = document.createElement("ul");
+    list.className = "setup-fields";
+    list.setAttribute("aria-label", "Embedded Files");
+    for (const [name, f] of Object.entries(files())) {
+      const li = document.createElement("li");
+      li.dataset.file = name;
+      li.append(
+        Object.assign(document.createElement("strong"), { textContent: name }),
+        Object.assign(document.createElement("div"), { className: "dlg-note", textContent: `${f.type}, ${bytes(f.size ?? 0)}` }),
+        this.actions(
+          button("Download", () => void this.downloadFile(name)),
+          button("Remove", () => {
+            const next = { ...files() };
+            delete next[name];
+            this.set("/files", next);
+            this.render();
+          }),
+        ),
+      );
+      list.append(li);
+    }
+    if (!Object.keys(files()).length) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No embedded files." }));
+    const picker = Object.assign(document.createElement("input"), { type: "file", hidden: true, multiple: true });
+    picker.setAttribute("aria-hidden", "true");
+    picker.addEventListener("change", () => void this.embed([...(picker.files ?? [])]));
+    const add = button("Add File…", () => picker.click());
+    return [
+      group("Embedded Files", list, this.actions(add), picker,
+        note(`Added files are saved in the ${document_} immediately. Removals and Embed fonts take effect when you select Apply.`)),
+      group("Fonts", this.toggle_("/embedded_fonts", "Embed fonts")),
+    ];
+  }
+
+  /** Add files (one edit each), as PANEL_EMBEDDED_FILES::AddEmbeddedFile(). */
+  async embed(files: { name: string; data: Uint8Array }[] | File[]): Promise<EditResult> {
+    for (const f of files) {
+      const data = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.data;
+      let s = "";
+      for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode(...data.subarray(i, i + 0x8000));
+      const r = await this.embedOne(f.name, btoa(s));
+      if (!r.ok) {
+        this.status.textContent = r.error ?? `Failed to add file '${f.name}'.`;
+        return r;
+      }
+      this.onMessage(`Embedded '${f.name}'.`);
+    }
+    await this.refresh();
+    return { ok: true, ops: [] };
+  }
+
+  /** The file's bytes, downloaded under its name. */
+  private async downloadFile(name: string) {
+    const r = await this.embeddedData(name);
+    if (!r.ok || r.data === undefined) {
+      this.status.textContent = r.error ?? `Failed to open file '${name}'.`;
+      return;
+    }
+    const bin = atob(r.data);
+    const data = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([data]));
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
   /** PANEL_SETUP_SEVERITIES: @a rows under their headings, each error, warning or ignore (the pointers are
    *  "/rule_severities/<key>"). ERC's pin conflicts map row is "From Pin Conflicts Map" or "Ignore". */
   protected severityPage(rows: SeverityRow[]) {
@@ -610,6 +694,12 @@ export abstract class SetupPanel<P extends string> {
           const t = this.colorEntry(col.label, value as string | undefined, `nc-${i}-${col.key}`, NO_COLOR, (v) => update((c) => ({ ...c, [col.key]: v ?? NO_COLOR })));
           t.input.disabled = isDefault;
           return t.row;
+        }
+        if (col.kind === "choice") {
+          const now = String(value ?? "");
+          const options: [string, string][] = [["", "<Not defined>"], ...col.choices!().map((c) => [c, c] as [string, string])];
+          const row = this.menuButton(col.label, options, now, (id) => update((c) => ({ ...c, [col.key]: id })));
+          return row;
         }
         const style = value === undefined ? "none" : String(value);
         const styles: [string, string][] = [["none", "<Not defined>"], ...LINE_STYLES.map((s, j) => [String(j), s] as [string, string])];

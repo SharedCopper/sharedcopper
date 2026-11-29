@@ -70,6 +70,7 @@ add_library( core_harness_sch STATIC
     src/sch_collab.cpp
     src/sch_decoupling.cpp
     src/decoupling_common.cpp
+    src/embedded_piece.cpp
     src/project_pieces.cpp
     src/sch_drawing.cpp
     src/sch_edit_script.cpp

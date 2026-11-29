@@ -42,6 +42,11 @@ std::string BoardProjectFileText( int aBoard );
 std::string BoardProjectPieces( int aBoard );
 std::string BoardProjectPieceSet( int aBoard, const std::string& aJson );
 
+/// Embedded Files' Add File ({"name", "data": base64}: a "board-embedded-files" change, as
+/// BoardProjectPieceSet()), and a file's bytes ({"ok", "name", "data": base64}).
+std::string BoardEmbeddedFileAdd( int aBoard, const std::string& aJson );
+std::string BoardEmbeddedFileData( int aBoard, const std::string& aName );
+
 /// What a Board Setup change of the layers ({"kiid", "changes"}) would remove:
 /// {"ok", "layers": [{"layer", "items"}], "items", "footprintLayers"}.
 std::string BoardSetupRemovals( int aBoard, const std::string& aJson );

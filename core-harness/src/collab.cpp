@@ -38,6 +38,7 @@
 #include "board_setup.h"
 #include "capture.h"
 #include "design_rules.h"
+#include "embedded_piece.h"
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
@@ -313,6 +314,10 @@ void projectFileLoaded( BOARD* aBoard )
     BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
 
     aBoard->SynchronizeNetsAndNetClasses( false );
+
+    // (as a load: the tuning profiles' delays, the component classes the assignments give)
+    aBoard->SynchronizeTuningProfileProperties();
+    aBoard->SynchronizeComponentClasses( std::unordered_set<wxString>() );
 
     // The preset lists were replaced: keep the chosen presets where they still exist
     if( bds.GetTrackWidthIndex() >= (int) bds.m_TrackWidthList.size() )
@@ -1502,6 +1507,10 @@ std::string KICADWEB::BoardProjectPieces( int aBoard )
         defaults[kiid] = BoardPieceDefault( *board, kiid );
     }
 
+    // (the embedded files' page lists them with their sizes)
+    pieces["board-embedded-files"] = EmbeddedView( *board->GetEmbeddedFiles(), pieces["board-embedded-files"] );
+    defaults.erase( "board-embedded-files" );
+
     return json{ { "ok", true },
                  { "pieces", pieces },
                  { "defaults", defaults },
@@ -1659,6 +1668,44 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
 } // namespace
 
 
+std::string KICADWEB::BoardEmbeddedFileAdd( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   in = json::parse( aJson, nullptr, false );
+
+    auto fail = []( const std::string& aError )
+    {
+        return json{ { "ok", false }, { "error", aError }, { "ops", json::array() } }.dump();
+    };
+
+    if( !board || !board->GetProject() || !in.is_object() )
+        return fail( "the board has no project" );
+
+    std::string name = in.value( "name", "" );
+    std::string error;
+    json        entry = EmbeddedEntry( name, b64decode( in.value( "data", "" ) ), &error );
+
+    if( entry.is_null() )
+        return fail( error );
+
+    json pointer = ( json::json_pointer( "/files" ) / name ).to_string();
+    json set = { { "kiid", "board-embedded-files" }, { "changes", { { pointer.get<std::string>(), entry } } } };
+    return BoardProjectPieceSet( aBoard, set.dump() );
+}
+
+
+std::string KICADWEB::BoardEmbeddedFileData( int aBoard, const std::string& aName )
+{
+    BOARD*      board = GetBoard( aBoard );
+    std::string bytes;
+
+    if( !board || !EmbeddedBytes( *board->GetEmbeddedFiles(), aName, &bytes ) )
+        return json{ { "ok", false }, { "error", "Failed to open file '" + aName + "'." } }.dump();
+
+    return json{ { "ok", true }, { "name", aName }, { "data", b64encode( bytes ) } }.dump();
+}
+
+
 std::string KICADWEB::BoardSetupRemovals( int aBoard, const std::string& aJson )
 {
     BOARD*      board = GetBoard( aBoard );
@@ -1747,7 +1794,7 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
     BoardPieceNormalize( kiid, want );
 
     std::string invalid;
-    std::string problem = BoardPieceCheck( kiid, want, &invalid );
+    std::string problem = BoardPieceCheck( kiid, want, &invalid, board );
 
     if( !problem.empty() )
         return fail( problem, invalid );
@@ -1760,8 +1807,10 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
     json after = BoardPieceJson( *board, kiid );
 
     // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), for the
-    // board's pages (the shared ones' checks are the panels' alone, as in SchSetupSet())
-    if( !ProjectPieceIs( kiid ) )
+    // board's pages (the shared ones' checks are the panels' alone, as in SchSetupSet(); lists the loader
+    // completes, as tuning profiles and component classes, differ by design)
+    if( !ProjectPieceIs( kiid ) && kiid != "board-tuning-profiles" && kiid != "board-component-classes"
+        && kiid != "board-embedded-files" )
     {
         for( const auto& [pointer, value] : in["changes"].items() )
         {

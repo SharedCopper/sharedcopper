@@ -12,11 +12,16 @@
 #include "board_setup.h"
 #include "board_file_setup.h"
 #include "design_rules.h"
+#include "embedded_piece.h"
 #include "project_pieces.h"
 
 #include <board.h>
 #include <board_design_settings.h>
 #include <board_design_settings_defaults.h>
+#include <component_classes/component_class_manager.h>
+#include <project/component_class_settings.h>
+#include <project/tuning_profiles.h>
+#include <project/project_file.h>
 #include <drc/drc_item.h>
 #include <eda_text.h>
 #include <pcb_track.h>
@@ -38,9 +43,342 @@ using json = nlohmann::json;
 namespace
 {
 
+double number( const json& aJson, const char* aKey, double aMissing = 0.0 )
+{
+    return aJson.is_object() && aJson.contains( aKey ) && aJson[aKey].is_number() ? aJson[aKey].get<double>()
+                                                                                  : aMissing;
+}
+
+
+/// A length in mm as a message shows it
+std::string mm( double aValue )
+{
+    std::ostringstream out;
+    out.precision( 6 );
+    out << aValue << " mm";
+    return out.str();
+}
+
+
 /// Custom Rules: the text, not one of BOARD_DESIGN_SETTINGS' parameters (design_rules.h)
 const char* const RULES_KIID = "design-rules";
 const char* const RULES_POINTER = "/sharedcopper/design_rules";
+
+/// The project file's settings outside the board's design settings, and the board's embedded files
+const char* const TUNING_KIID = "board-tuning-profiles";
+const char* const CLASSES_KIID = "board-component-classes";
+const char* const EMBEDDED_KIID = "board-embedded-files";
+
+/// The tuning profiles' parameter (TUNING_PROFILES)
+const char* const TUNING_PARAM = "tuning_profiles_impedance_geometric";
+
+const std::vector<std::string> CLASSES_PATHS = { "sheet_component_classes", "assignments" };
+
+
+bool customIs( const std::string& aKiid )
+{
+    return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID;
+}
+
+
+/// KiCad keeps the profiles as a list; the state keys them by name ("order" keeps the list's)
+json profilesToState( const json& aParams )
+{
+    json profiles = json::object();
+    int  order = 0;
+
+    if( aParams.contains( TUNING_PARAM ) && aParams[TUNING_PARAM].is_array() )
+    {
+        for( const json& entry : aParams[TUNING_PARAM] )
+        {
+            if( !entry.is_object() || !entry.contains( "profile_name" ) || !entry["profile_name"].is_string() )
+                continue;
+
+            json profile = entry;
+            profile.erase( "profile_name" );
+            profile["order"] = order++;
+            profiles[entry["profile_name"].get<std::string>()] = profile;
+        }
+    }
+
+    return json{ { "profiles", profiles } };
+}
+
+
+json profilesFromState( const json& aState )
+{
+    std::vector<std::pair<double, json>> list;
+
+    if( aState.contains( "profiles" ) && aState["profiles"].is_object() )
+    {
+        for( const auto& [name, profile] : aState["profiles"].items() )
+        {
+            json entry = profile;
+            double order = entry.contains( "order" ) && entry["order"].is_number() ? entry["order"].get<double>() : 1e9;
+            entry.erase( "order" );
+            entry["profile_name"] = name;
+            list.emplace_back( order, entry );
+        }
+    }
+
+    std::stable_sort( list.begin(), list.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+    json params = json::array();
+
+    for( const auto& [order, entry] : list )
+        params.push_back( entry );
+
+    return json{ { TUNING_PARAM, params } };
+}
+
+
+json tuningJson( BOARD& aBoard )
+{
+    TUNING_PROFILES& profiles = *aBoard.GetProject()->GetProjectFile().TuningProfileParameters();
+    return profilesToState( KICADWEB::SettingsParamsJson( profiles, { TUNING_PARAM } ) );
+}
+
+
+json classesJson( BOARD& aBoard )
+{
+    COMPONENT_CLASS_SETTINGS& settings = *aBoard.GetProject()->GetProjectFile().ComponentClassSettings();
+    return KICADWEB::SettingsParamsJson( settings, CLASSES_PATHS );
+}
+
+
+bool isLayer( const json& aEntry, const char* aKey, bool aAllowNone )
+{
+    if( !aEntry.contains( aKey ) || !aEntry[aKey].is_string() )
+        return false;
+
+    int layer = LSET::NameToLayer( wxString::FromUTF8( aEntry[aKey].get<std::string>() ) );
+
+    if( layer == UNDEFINED_LAYER )
+        return aAllowNone;
+
+    return layer >= 0 && IsCopperLayer( layer );
+}
+
+
+bool atLeastZero( const json& aEntry, const char* aKey )
+{
+    return aEntry.contains( aKey ) && aEntry[aKey].is_number() && aEntry[aKey].get<double>() >= 0
+           && aEntry[aKey].get<double>() <= 2e9;
+}
+
+
+/// PANEL_SETUP_TUNING_PROFILE_INFO::ValidateProfile(), over the keyed profiles
+std::string checkProfiles( const json& aState, std::string* aInvalid )
+{
+    const json::json_pointer ptr( "/profiles" );
+
+    if( !aState.contains( ptr ) || !aState[ptr].is_object() )
+    {
+        *aInvalid = ptr.to_string();
+        return "Tuning profiles are kept by name.";
+    }
+
+    for( const auto& [name, profile] : aState[ptr].items() )
+    {
+        *aInvalid = ( ptr / name ).to_string();
+
+        if( name.empty() )
+            return "Tuning profile must have a name";
+
+        const std::string row = "Tuning profile '" + name + "': ";
+
+        if( !profile.is_object() || !profile.contains( "type" ) || !profile["type"].is_number_integer()
+            || profile["type"].get<int>() < 0 || profile["type"].get<int>() > 1 )
+        {
+            return row + "type is single or differential.";
+        }
+
+        for( const char* key : { "target_impedance", "frequency", "via_prop_delay", "net_chain_bridge_prop_delay" } )
+        {
+            if( !profile.contains( key ) || !profile[key].is_number() || profile[key].get<double>() < 0
+                || profile[key].get<double>() > 1e15 )
+            {
+                return row + "impedance, frequency and delays must be 0 or more.";
+            }
+        }
+
+        if( !profile.contains( "enable_time_domain_tuning" ) || !profile["enable_time_domain_tuning"].is_boolean()
+            || !profile.contains( "model_solder_mask" ) || !profile["model_solder_mask"].is_boolean()
+            || !profile.contains( "layer_entries" ) || !profile["layer_entries"].is_array()
+            || !profile.contains( "via_overrides" ) || !profile["via_overrides"].is_array() )
+        {
+            return row + "incomplete.";
+        }
+
+        std::set<std::string> seen;
+
+        for( const json& layer : profile["layer_entries"] )
+        {
+            if( !layer.is_object() || !isLayer( layer, "signal_layer", false )
+                || !isLayer( layer, "top_reference_layer", true ) || !isLayer( layer, "bottom_reference_layer", true ) )
+            {
+                return row + "signal and reference layers are copper layers.";
+            }
+
+            if( !atLeastZero( layer, "width" ) || !atLeastZero( layer, "diff_pair_gap" ) || !atLeastZero( layer, "delay" ) )
+                return row + "widths, gaps and delays must be 0 or more.";
+
+            if( !seen.insert( layer["signal_layer"].get<std::string>() ).second )
+                return "Duplicated signal layer configuration in tuning profile";
+        }
+
+        for( const json& via : profile["via_overrides"] )
+        {
+            if( !via.is_object() || !isLayer( via, "signal_layer_from", false ) || !isLayer( via, "signal_layer_to", false )
+                || !isLayer( via, "via_layer_from", false ) || !isLayer( via, "via_layer_to", false )
+                || !atLeastZero( via, "delay" ) )
+            {
+                return row + "via delay overrides name copper layers and a delay of 0 or more.";
+            }
+        }
+    }
+
+    aInvalid->clear();
+    return "";
+}
+
+
+/// PANEL_ASSIGN_COMPONENT_CLASSES::Validate(): each assignment compiles to a rule
+std::string checkClasses( const json& aState, std::string* aInvalid )
+{
+    const json::json_pointer ptr( "/assignments" );
+
+    if( !aState.contains( ptr ) )
+        return "";
+
+    *aInvalid = ptr.to_string();
+
+    if( !aState[ptr].is_array() )
+        return "Component class assignments are a list.";
+
+    for( const json& entry : aState[ptr] )
+    {
+        if( !entry.is_object() || !entry.contains( "component_class" ) || !entry["component_class"].is_string()
+            || !entry.contains( "conditions_operator" ) || !entry["conditions_operator"].is_string()
+            || ( entry.contains( "conditions" ) && !entry["conditions"].is_object() && !entry["conditions"].is_null() ) )
+        {
+            return "Each assignment has a component class, Match all or Match any, and its conditions.";
+        }
+
+        std::string             name = entry["component_class"].get<std::string>();
+        COMPONENT_CLASS_ASSIGNMENT_DATA data;
+        data.SetComponentClass( wxString::FromUTF8( name ) );
+        data.SetConditionsOperation( entry["conditions_operator"] == "ALL"
+                                             ? COMPONENT_CLASS_ASSIGNMENT_DATA::CONDITIONS_OPERATOR::ALL
+                                             : COMPONENT_CLASS_ASSIGNMENT_DATA::CONDITIONS_OPERATOR::ANY );
+
+        if( entry.contains( "conditions" ) && entry["conditions"].is_object() )
+        {
+            for( const auto& [key, condition] : entry["conditions"].items() )
+            {
+                // ("REFERENCE", "REFERENCE-1", ...)
+                std::string type = key.substr( 0, key.find( '-' ) );
+                auto text = [&condition]( const char* aKey )
+                {
+                    return condition.is_object() && condition.contains( aKey ) && condition[aKey].is_string()
+                                   ? wxString::FromUTF8( condition[aKey].get<std::string>() )
+                                   : wxString();
+                };
+
+                if( type != "REFERENCE" && type != "FOOTPRINT" && type != "SIDE" && type != "ROTATION"
+                    && type != "FOOTPRINT_FIELD" && type != "CUSTOM" && type != "SHEET_NAME" )
+                {
+                    return "Unknown component class condition " + key + ".";
+                }
+
+                data.AddCondition( COMPONENT_CLASS_ASSIGNMENT_DATA::GetConditionType( wxString::FromUTF8( type ) ),
+                                   text( "primary" ), text( "secondary" ) );
+            }
+        }
+
+        if( name.empty() || !COMPONENT_CLASS_MANAGER::CompileAssignmentRule( data ) )
+            return "Error with conditions for component class assignment " + name;
+    }
+
+    aInvalid->clear();
+    return "";
+}
+
+
+/// PANEL_SETUP_VIA_STACKS and DIALOG_MICROVIA_STACK's checks
+std::string checkViaStacks( BOARD* aBoard, const json& aState, std::string* aInvalid )
+{
+    const json::json_pointer ptr( "/via_stack_presets" );
+
+    if( !aState.contains( ptr ) )
+        return "";
+
+    *aInvalid = ptr.to_string();
+
+    if( !aState[ptr].is_array() )
+        return "Microvia stack presets are a list.";
+
+    std::vector<wxString> names;
+
+    for( const json& preset : aState[ptr] )
+    {
+        if( !preset.is_object() || !preset.contains( "name" ) || !preset["name"].is_string()
+            || wxString::FromUTF8( preset["name"].get<std::string>() ).Trim().Trim( false ).IsEmpty() )
+        {
+            return "Each preset has a name.";
+        }
+
+        wxString name = wxString::FromUTF8( preset["name"].get<std::string>() );
+
+        for( const wxString& other : names )
+        {
+            if( other.CmpNoCase( name ) == 0 )
+                return "A preset named \"" + std::string( name.utf8_str() ) + "\" already exists.";
+        }
+
+        names.push_back( name );
+
+        if( !isLayer( preset, "start_layer", false ) || !isLayer( preset, "end_layer", false ) )
+            return "Select a start and an end layer present on this board.";
+
+        int start = LSET::NameToLayer( wxString::FromUTF8( preset["start_layer"].get<std::string>() ) );
+        int end = LSET::NameToLayer( wxString::FromUTF8( preset["end_layer"].get<std::string>() ) );
+
+        if( aBoard && ( !aBoard->IsLayerEnabled( ToLAYER_ID( start ) ) || !aBoard->IsLayerEnabled( ToLAYER_ID( end ) ) ) )
+            return "Select a start and an end layer present on this board.";
+
+        if( start == end )
+            return "The start and end layers must be different.";
+
+        double pitch = number( preset, "pitch", 0 );
+
+        if( preset.value( "staggered", false ) && pitch <= 0 )
+            return "Staggered stacks need a pitch greater than zero.";
+
+        if( pitch < 0 || pitch > MAX_MICROVIA_STACK_PITCH_MM )
+            return "The pitch must be " + mm( MAX_MICROVIA_STACK_PITCH_MM ) + " or less.";
+
+        if( preset.value( "use_netclass", false ) )
+            continue;
+
+        std::optional<int> diameter, drill;
+        double             size = number( preset, "via_size", 0 ), hole = number( preset, "via_drill", 0 );
+
+        if( size < 0 || size > 1000 || hole < 0 || hole > 1000 )
+            return "Via diameter and hole must be between 0 mm and 1000 mm.";
+
+        if( size > 0 )
+            diameter = pcbIUScale.mmToIU( size );
+
+        if( hole > 0 )
+            drill = pcbIUScale.mmToIU( hole );
+
+        if( std::optional<PCB_VIA::VIA_PARAMETER_ERROR> error = PCB_VIA::ValidateViaParameters( diameter, drill ) )
+            return std::string( error->m_Message.utf8_str() );
+    }
+
+    aInvalid->clear();
+    return "";
+}
 
 
 json rulesState( const std::string& aRules )
@@ -116,6 +454,7 @@ const std::vector<PIECE>& pieces()
         { "board-teardrops", "TEARDROP_DEFAULTS", { "teardrop_parameters" } },
         { "board-tuning", "TUNING_DEFAULTS", { "tuning_pattern_settings" } },
         { "board-severities", "DRC_SEVERITIES", { "rule_severities" } },
+        { "board-via-stacks", "VIA_STACKS", { "via_stack_presets" } },
     };
     return all;
 }
@@ -171,22 +510,6 @@ json teardropsFromState( json aState )
     return aState;
 }
 
-
-double number( const json& aJson, const char* aKey, double aMissing = 0.0 )
-{
-    return aJson.is_object() && aJson.contains( aKey ) && aJson[aKey].is_number() ? aJson[aKey].get<double>()
-                                                                                  : aMissing;
-}
-
-
-/// A length in mm as a message shows it
-std::string mm( double aValue )
-{
-    std::ostringstream out;
-    out.precision( 6 );
-    out << aValue << " mm";
-    return out.str();
-}
 
 
 /// "<label> must be between <min> and <max>." when @a aState's value at @a aPointer is outside; the
@@ -555,6 +878,9 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
         for( const std::string& kiid : BoardFilePieceKiids() )
             out.push_back( kiid );
 
+        out.push_back( TUNING_KIID );
+        out.push_back( CLASSES_KIID );
+        out.push_back( EMBEDDED_KIID );
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
@@ -566,7 +892,8 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
 
 bool KICADWEB::BoardPieceIs( const std::string& aKiid )
 {
-    return pieceOf( aKiid ) || BoardFilePieceIs( aKiid ) || aKiid == RULES_KIID || ProjectPieceIs( aKiid );
+    return pieceOf( aKiid ) || BoardFilePieceIs( aKiid ) || customIs( aKiid ) || aKiid == RULES_KIID
+           || ProjectPieceIs( aKiid );
 }
 
 
@@ -574,6 +901,9 @@ const char* KICADWEB::BoardPieceType( const std::string& aKiid )
 {
     if( aKiid == RULES_KIID )
         return "DESIGN_RULES";
+
+    if( customIs( aKiid ) )
+        return aKiid == TUNING_KIID ? "TUNING_PROFILES" : aKiid == CLASSES_KIID ? "COMPONENT_CLASSES" : "EMBEDDED_FILES";
 
     if( BoardFilePieceIs( aKiid ) )
         return BoardFilePieceType( aKiid );
@@ -598,6 +928,15 @@ json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( aKiid == RULES_KIID )
         return rulesState( BoardRules( aBoard ) );
 
+    if( aKiid == TUNING_KIID )
+        return tuningJson( aBoard );
+
+    if( aKiid == CLASSES_KIID )
+        return classesJson( aBoard );
+
+    if( aKiid == EMBEDDED_KIID )
+        return EmbeddedJson( *aBoard.GetEmbeddedFiles() );
+
     return ProjectPieceJson( *aBoard.GetProject(), aKiid );
 }
 
@@ -611,6 +950,16 @@ json KICADWEB::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 
     if( aKiid == RULES_KIID )
         return rulesState( "" );
+
+    if( aKiid == TUNING_KIID )
+        return json{ { "profiles", json::object() } };
+
+    if( aKiid == CLASSES_KIID )
+        return json{ { "sheet_component_classes", { { "enabled", false } } }, { "assignments", json::array() } };
+
+    // (the panel has no Reset to Defaults for embedded files)
+    if( aKiid == EMBEDDED_KIID )
+        return EmbeddedJson( *aBoard.GetEmbeddedFiles() );
 
     if( !piece )
         return ProjectPieceDefault( aKiid );
@@ -646,6 +995,21 @@ std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string&
         return before == BoardFilePieceJson( aBoard, aKiid ) ? std::set<std::string>()
                                                               : std::set<std::string>{ aKiid };
     }
+
+    if( aKiid == TUNING_KIID )
+    {
+        TUNING_PROFILES& profiles = *aBoard.GetProject()->GetProjectFile().TuningProfileParameters();
+        return SettingsParamsSet( profiles, { TUNING_PARAM }, profilesFromState( aState ) );
+    }
+
+    if( aKiid == CLASSES_KIID )
+    {
+        COMPONENT_CLASS_SETTINGS& settings = *aBoard.GetProject()->GetProjectFile().ComponentClassSettings();
+        return SettingsParamsSet( settings, CLASSES_PATHS, aState );
+    }
+
+    if( aKiid == EMBEDDED_KIID )
+        return EmbeddedSet( *aBoard.GetEmbeddedFiles(), aState );
 
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
@@ -687,6 +1051,15 @@ std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid 
 
     if( BoardFilePieceIs( aKiid ) )
         return BoardFilePiecePointers( aKiid );
+
+    if( aKiid == TUNING_KIID )
+        return { "/profiles" };
+
+    if( aKiid == CLASSES_KIID )
+        return { "/sheet_component_classes", "/assignments" };
+
+    if( aKiid == EMBEDDED_KIID )
+        return { "/files", "/embedded_fonts" };
 
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
@@ -782,7 +1155,8 @@ void KICADWEB::BoardPieceNormalize( const std::string& aKiid, json& aState )
 }
 
 
-std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
+std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid,
+                                       BOARD* aBoard )
 {
     if( aKiid == RULES_KIID )
     {
@@ -806,6 +1180,18 @@ std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aSt
 
     if( BoardFilePieceIs( aKiid ) )
         return BoardFilePieceCheck( aKiid, aState, aInvalid );
+
+    if( aKiid == TUNING_KIID )
+        return checkProfiles( aState, aInvalid );
+
+    if( aKiid == CLASSES_KIID )
+        return checkClasses( aState, aInvalid );
+
+    if( aKiid == EMBEDDED_KIID )
+        return EmbeddedCheck( aState, aInvalid );
+
+    if( aKiid == "board-via-stacks" )
+        return checkViaStacks( aBoard, aState, aInvalid );
 
     if( !pieceOf( aKiid ) )
         return ProjectPieceCheck( aKiid, aState, aInvalid );

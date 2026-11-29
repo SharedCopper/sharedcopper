@@ -74,7 +74,7 @@ def holds(file, state):
 
 
 # The pages kept in the board file (board_file_setup.h), and the board file's values of two others
-BOARD_FILE = ("board-stackup", "board-layers", "board-finish", "board-drill-chart")
+BOARD_FILE = ("board-stackup", "board-layers", "board-finish", "board-drill-chart", "board-embedded-files")
 BOARD_FILE_KEYS = {"board-formatting": "plot", "board-zones": "zone_layer_offsets"}
 
 
@@ -84,6 +84,17 @@ def board_pages(pro, last):
     bad = []
     for kiid, state in last.items():
         if not kiid.startswith("board-") or kiid in BOARD_FILE:
+            continue
+        if kiid == "board-tuning-profiles":
+            # (the file keeps a list; the state keys it by name, "order" its place)
+            held = {e["profile_name"]: e for e in pro.get("tuning_profiles", {}).get("tuning_profiles_impedance_geometric", [])}
+            want = {n: {k: v for k, v in p.items() if k != "order"} for n, p in state["profiles"].items()}
+            if not (holds(held, want) and len(held) == len(want) and held):
+                bad.append(kiid)
+            continue
+        if kiid == "board-component-classes":
+            if not (holds(pro.get("component_class_settings", {}), state) and state["assignments"]):
+                bad.append(kiid)
             continue
         if kiid == "board-mask-paste":
             # (the one value of the page the project file keeps)
@@ -287,6 +298,10 @@ for pcb in boards:
                     print(f"       ours: {x[:400]}")
                 for x in sorted(only_theirs)[:2]:
                     print(f"       kicad-cli: {x[:400]}")
+    embedded = open(ours_board, encoding="utf-8").read()
+    kept = "(embedded_files" in embedded and '"notes.txt"' in embedded and '"drawing.pdf"' not in embedded
+    print(f"  the board's embedded files: {'notes.txt (the undone one not)' if kept else 'WRONG'}")
+    failed |= not kept
     named = sum(1 for v in theirs.get("violations", []) if "big_via_hole" in v.get("description", ""))
     print(f"  violations of the custom rule in kicad-cli's report: {named}")
     same_download = canonical(downloaded) == canonical(theirs)

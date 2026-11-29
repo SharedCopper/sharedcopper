@@ -260,6 +260,8 @@ interface KiCadCore {
   boardProjectPieceSet(board: number, json: string): string;
   boardSetupRemovals(board: number, json: string): string;
   boardSetupStackup(board: number, json: string): string;
+  boardEmbeddedFileAdd(board: number, json: string): string;
+  boardEmbeddedFileData(board: number, name: string): string;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -832,6 +834,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
+  },
+  "kicadweb.boardsetup.v1.EmbedFile"(request) {
+    return edit((c, b) => c.boardEmbeddedFileAdd(b, JSON.stringify(request)));
+  },
+  "kicadweb.boardsetup.v1.EmbeddedFile"({ name }) {
+    if (!board) return { ok: false, error: "no board open" };
+    return JSON.parse(need().boardEmbeddedFileData(board, name)) as { ok: boolean; error?: string; data?: string };
   },
   "kicadweb.boardsetup.v1.Removals"(request) {
     if (!board) return { ok: false, error: "no board open", layers: [], items: 0, footprintLayers: [] };

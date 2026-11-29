@@ -20,6 +20,8 @@
 
 #include <connection_graph.h>
 #include <connectivity/conn_netchain_manager.h>
+#include "embedded_piece.h"
+
 #include <embedded_files.h>
 #include <erc/erc.h>
 #include <erc/erc_item.h>
@@ -37,7 +39,6 @@
 #include <template_fieldnames.h>
 
 #include <nlohmann/json.hpp>
-#include <wx/ffile.h>
 #include <wx/filename.h>
 
 #include <algorithm>
@@ -331,125 +332,14 @@ std::set<std::string> setNetChains( SCHEMATIC& aSch, const json& aState )
 }
 
 
-// ---- Embedded Files: the schematic's files as the root sheet file keeps them (WriteEmbeddedFiles)
-
-const char* fileTypeName( EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE aType )
-{
-    using FT = EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE;
-
-    switch( aType )
-    {
-    case FT::DATASHEET: return "datasheet";
-    case FT::FONT: return "font";
-    case FT::MODEL: return "model";
-    case FT::WORKSHEET: return "worksheet";
-    default: return "other";
-    }
-}
-
-
-EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE fileTypeOf( const std::string& aName )
-{
-    using FT = EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE;
-
-    return aName == "datasheet" ? FT::DATASHEET
-           : aName == "font"    ? FT::FONT
-           : aName == "model"   ? FT::MODEL
-           : aName == "worksheet" ? FT::WORKSHEET
-                                  : FT::OTHER;
-}
-
-
-json embeddedJson( SCHEMATIC& aSch )
-{
-    json files = json::object();
-
-    for( const auto& [name, file] : aSch.EmbeddedFileMap() )
-    {
-        // (the save skips a file without data)
-        if( !file || file->compressedEncodedData.empty() )
-            continue;
-
-        files[utf8( name )] = { { "type", fileTypeName( file->type ) },
-                                { "checksum", file->data_hash },
-                                { "data", file->compressedEncodedData } };
-    }
-
-    return json{ { "embedded_fonts", aSch.GetAreFontsEmbedded() }, { "files", files } };
-}
-
-
-/// The page's view: the data left out (the size instead), as the panel lists the files
-json embeddedView( SCHEMATIC& aSch, json aState )
-{
-    for( auto& [name, file] : aState["files"].items() )
-    {
-        EMBEDDED_FILES::EMBEDDED_FILE* f = aSch.GetEmbeddedFile( wx( name ) );
-        file.erase( "data" );
-        file["size"] = f ? (double) f->decompressedData.size() : 0.0;
-    }
-
-    return aState;
-}
-
-
-std::set<std::string> setEmbedded( SCHEMATIC& aSch, const json& aState )
-{
-    std::set<std::string> changed;
-
-    if( aState.contains( "embedded_fonts" ) && aState["embedded_fonts"].is_boolean()
-        && aState["embedded_fonts"].get<bool>() != aSch.GetAreFontsEmbedded() )
-    {
-        aSch.SetAreFontsEmbedded( aState["embedded_fonts"].get<bool>() );
-        changed.insert( "embedded_fonts" );
-    }
-
-    if( !aState.contains( "files" ) || !aState["files"].is_object() )
-        return changed;
-
-    json now = embeddedJson( aSch )["files"];
-    const json& want = aState["files"];
-
-    for( const auto& [name, file] : now.items() )
-    {
-        if( !want.contains( name ) )
-        {
-            aSch.RemoveFile( wx( name ) );
-            changed.insert( "files" );
-        }
-    }
-
-    for( const auto& [name, file] : want.items() )
-    {
-        if( now.contains( name ) && now[name] == file )
-            continue;
-
-        // As the file's parser reads one (SCH_IO_KICAD_SEXPR_PARSER: name, type, data, checksum)
-        auto f = std::make_shared<EMBEDDED_FILES::EMBEDDED_FILE>();
-        f->name = wx( name );
-        f->type = fileTypeOf( file.value( "type", "other" ) );
-        f->compressedEncodedData = file.value( "data", "" );
-        f->data_hash = file.value( "checksum", "" );
-
-        if( EMBEDDED_FILES::DecompressAndDecode( *f ) != EMBEDDED_FILES::RETURN_CODE::OK )
-            continue;
-
-        aSch.RemoveFile( f->name );
-        aSch.AddFile( f );
-        changed.insert( "files" );
-    }
-
-    return changed;
-}
-
-
 json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
 {
     switch( aPiece.owner )
     {
     case OWNER::SHARED: return KICADWEB::ProjectPieceJson( aSch.Project(), aPiece.kiid );
     case OWNER::SCHEMATIC_DATA:
-        return std::string( aPiece.kiid ) == KICADWEB::NET_CHAINS_KIID ? netChainsJson( aSch ) : embeddedJson( aSch );
+        return std::string( aPiece.kiid ) == KICADWEB::NET_CHAINS_KIID ? netChainsJson( aSch )
+                                                               : KICADWEB::EmbeddedJson( aSch );
     default: return KICADWEB::SettingsParamsJson( ownerOf( aSch, aPiece.owner ), aPiece.paths );
     }
 }
@@ -458,7 +348,8 @@ json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
 /// What the page shows of a state (Setup's pages, a Set's reply)
 json pageView( SCHEMATIC& aSch, const PIECE& aPiece, const json& aState )
 {
-    return std::string( aPiece.kiid ) == KICADWEB::EMBEDDED_FILES_KIID ? embeddedView( aSch, aState ) : aState;
+    return std::string( aPiece.kiid ) == KICADWEB::EMBEDDED_FILES_KIID ? KICADWEB::EmbeddedView( aSch, aState )
+                                                                    : aState;
 }
 
 
@@ -493,7 +384,8 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
     {
     case OWNER::SHARED: changed = KICADWEB::ProjectPieceSet( aSch.Project(), kiid, aState ); break;
     case OWNER::SCHEMATIC_DATA:
-        changed = kiid == KICADWEB::NET_CHAINS_KIID ? setNetChains( aSch, aState ) : setEmbedded( aSch, aState );
+        changed = kiid == KICADWEB::NET_CHAINS_KIID ? setNetChains( aSch, aState )
+                                                    : KICADWEB::EmbeddedSet( aSch, aState );
         break;
     default: changed = KICADWEB::SettingsParamsSet( ownerOf( aSch, aPiece.owner ), aPiece.paths, aState );
     }
@@ -799,19 +691,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
     }
     else if( kiid == KICADWEB::EMBEDDED_FILES_KIID )
     {
-        json::json_pointer ptr( "/files" );
-
-        if( aState.contains( ptr ) && !aState[ptr].is_object() )
-        {
-            *aInvalid = ptr.to_string();
-            return "Embedded files are a list.";
-        }
-
-        if( aState.contains( "embedded_fonts" ) && !aState["embedded_fonts"].is_boolean() )
-        {
-            *aInvalid = "/embedded_fonts";
-            return "Embed fonts is on or off.";
-        }
+        return KICADWEB::EmbeddedCheck( aState, aInvalid );
     }
 
     return "";
@@ -1112,30 +992,16 @@ std::string KICADWEB::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
     if( name.empty() || name.find( '/' ) != std::string::npos || name.find( '\\' ) != std::string::npos )
         return errorReply( "Failed to add file '" + name + "'." ).dump();
 
-    // PANEL_EMBEDDED_FILES::AddEmbeddedFile(): the file as EMBEDDED_FILES::AddFile() reads it from disk
-    std::string bytes = SchBase64Decode( in.value( "data", "" ) );
-    wxFileName  fn( wxFileName::GetTempDir(), wx( name ) );
-
-    {
-        wxFFile out( fn.GetFullPath(), wxS( "wb" ) );
-
-        if( !out.IsOpened() || out.Write( bytes.data(), bytes.size() ) != bytes.size() )
-            return errorReply( "Failed to read file '" + name + "'." ).dump();
-    }
-
     const PIECE* piece = pieceOf( EMBEDDED_FILES_KIID );
-    json         before = pieceJson( *sch, *piece );
-    EMBEDDED_FILES scratch;
-    EMBEDDED_FILES::EMBEDDED_FILE* added = scratch.AddFile( fn, true );
-    wxRemoveFile( fn.GetFullPath() );
+    std::string  error;
+    json         entry = KICADWEB::EmbeddedEntry( name, SchBase64Decode( in.value( "data", "" ) ), &error );
 
-    if( !added )
-        return errorReply( "Failed to add file '" + name + "'." ).dump();
+    if( entry.is_null() )
+        return errorReply( error ).dump();
 
+    json before = pieceJson( *sch, *piece );
     json want = before;
-    want["files"][name] = { { "type", fileTypeName( added->type ) },
-                            { "checksum", added->data_hash },
-                            { "data", added->compressedEncodedData } };
+    want["files"][name] = entry;
 
     json ops = json::array();
     json err = setChecked( aSch, *sch, *piece, before, want, { ( json::json_pointer( "/files" ) / name ).to_string() }, ops );
@@ -1154,12 +1020,11 @@ std::string KICADWEB::SchEmbeddedFileData( int aSch, const std::string& aName )
     if( !sch )
         return errorReply( "bad schematic handle" ).dump();
 
-    EMBEDDED_FILES::EMBEDDED_FILE* file = sch->GetEmbeddedFile( wx( aName ) );
+    std::string bytes;
 
-    if( !file )
+    if( !KICADWEB::EmbeddedBytes( *sch, aName, &bytes ) )
         return errorReply( "Failed to open file '" + aName + "'." ).dump();
 
-    std::string bytes( file->decompressedData.begin(), file->decompressedData.end() );
     return json{ { "ok", true }, { "name", aName }, { "data", SchBase64Encode( bytes ) } }.dump();
 }
 

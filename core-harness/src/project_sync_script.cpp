@@ -705,6 +705,18 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             if( stepOk && !rb["ops"].empty() )
                 made.push_back( { false, rb["ops"] } );
         }
+        else if( what == "boardEmbed" )
+        {
+            // M11 e3b: Board Setup's Embedded Files' Add File: the board's group alone
+            json req = { { "name", step.value( "name", "" ) }, { "data", step.value( "data", "" ) } };
+            json rb = json::parse( BoardEmbeddedFileAdd( aBoards[me], req.dump() ) );
+            out["board"] = rb;
+            out["ok"] = rb.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !rb["ops"].empty() )
+                made.push_back( { false, rb["ops"] } );
+        }
         else if( what == "boardSetup" )
         {
             // M11 e1: a Board Setup change of a shared piece: the board's group, then the same change to the
@@ -774,7 +786,8 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
                 json differ = json::array();
 
                 for( const char* kiid : { "board-stackup", "board-layers", "board-finish", "board-mask-paste",
-                                          "board-drill-chart", "board-formatting", "board-zones" } )
+                                          "board-drill-chart", "board-formatting", "board-zones", "board-via-stacks",
+                                          "board-tuning-profiles", "board-component-classes", "board-embedded-files" } )
                 {
                     if( now[kiid] != loaded[kiid] )
                         differ.push_back( { { "kiid", kiid }, { "copy", now[kiid] }, { "file", loaded[kiid] } } );

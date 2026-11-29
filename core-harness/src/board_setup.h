@@ -16,6 +16,10 @@
  *   "board-tuning"      Length-tuning Patterns
  *   "board-severities"  Violation Severity
  *   "design-rules"      Custom Rules (the board's .kicad_dru, in the project file: design_rules.h)
+ *   "board-via-stacks"  Microvia Stacks
+ *   "board-tuning-profiles"    Tuning Profiles (the project file's "tuning_profiles", keyed by name)
+ *   "board-component-classes"  Component Classes (the project file's "component_class_settings")
+ *   "board-embedded-files"     Embedded Files (the board file's; embedded_piece.h)
  * and the pages kept in the board file (board_file_setup.h): "board-stackup", "board-layers",
  * "board-finish", "board-mask-paste", "board-drill-chart" (and "board-formatting"'s dashed lines and
  * "board-zones"' hatch offsets).
@@ -63,7 +67,9 @@ std::vector<std::string> BoardPiecePointers( const std::string& aKiid );
 void BoardPieceNormalize( const std::string& aKiid, nlohmann::json& aState );
 
 /// The panel's checks: KiCad's message, @a aInvalid the pointer refused; empty when the state is fine.
-std::string BoardPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid );
+/// With @a aBoard, layers a piece names must be the board's.
+std::string BoardPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid,
+                             BOARD* aBoard = nullptr );
 
 /// Violation Severity's rows (PANEL_SETUP_SEVERITIES over DRC_ITEM's items with severities):
 /// [{"key", "title", "heading"?}].
