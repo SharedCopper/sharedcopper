@@ -22,6 +22,7 @@
 #include <inspectable.h>
 #include <netinfo.h>
 #include <pad.h>
+#include <pcb_shape.h>
 #include <pcb_track.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
