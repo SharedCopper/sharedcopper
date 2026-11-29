@@ -2,7 +2,7 @@
   "steps": [
     { "by": "a", "do": "itemProperties", "items": { "footprints": [0] } },
     { "by": "b", "do": "itemProperties", "items": { "footprints": [0, 1, 2] } },
-    { "by": "a", "do": "itemProperties", "items": { "pads": 0 } },
+    { "by": "a", "do": "itemProperties", "items": { "pads": 2 } },
     { "by": "a", "do": "itemProperties", "items": { "tracks": 3 } },
     { "by": "a", "do": "itemProperties", "items": { "vias": 2 } },
     { "by": "a", "do": "itemProperties", "items": { "texts": 2 } },
@@ -10,7 +10,7 @@
     { "by": "a", "do": "itemProperties", "items": { "footprints": [0], "tracks": 1, "texts": 1 } },
     { "by": "a", "do": "setItemProperties", "items": { "footprints": [0, 1, 2] }, "values": { "Clearance Override": 350000 } },
     { "by": "b", "do": "setItemProperties", "items": { "footprints": [1] }, "values": { "Exclude From Position Files": true, "Value": "M11d" } },
-    { "by": "b", "do": "setItemProperties", "items": { "pads": 0 }, "values": { "Clearance Override": 250000, "Thermal Relief Gap": 300000 } },
+    { "by": "b", "do": "setItemProperties", "items": { "pads": 2 }, "values": { "Clearance Override": 250000, "Thermal Relief Gap": 300000 } },
     { "by": "a", "do": "setItemProperties", "items": { "tracks": 3 }, "values": { "Width": 400000 } },
     { "by": "a", "do": "setItemProperties", "items": { "vias": 2 }, "values": { "Diameter": 900000, "Hole": 450000 } },
     { "by": "b", "do": "setItemProperties", "items": { "texts": 2 }, "values": { "Thickness": 200000, "Italic": true } },

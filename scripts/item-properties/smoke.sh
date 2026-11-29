@@ -5,7 +5,7 @@
 #     alike on every copy; overrides, values, widths, sizes, text settings and orientations set on several items,
 #     an override cleared, an undo, and a property that does not exist refused; every step converges, native == wasm.
 #  2. KiCad reading the result: the pristine kicad-cli's own save (`pcb upgrade --force`) of the final board is
-#     ours, and differs from the original.
+#     ours (ids aside: our saves keep teardrop zones' ids, KiCad patch 0063), and differs from the original.
 #
 #   scripts/item-properties/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
 # Output: build/item-properties/ (sync/: the project-sync smoke's files; resave/; summary.txt)
@@ -39,11 +39,11 @@ for p in "${projects[@]}"; do
   in_image native env "KICAD_STOCK_DATA_HOME=$ORACLE/share/kicad" "FONTCONFIG_FILE=$FONTS/fonts.conf" \
     "LD_LIBRARY_PATH=$ORACLE/lib" "KICAD_CONFIG_HOME=$OUT/resave/cfg" \
     "$ORACLE/bin/kicad-cli" pcb upgrade --force "$OUT/resave/$name/$name.kicad_pcb" >/dev/null || status=1
-  if cmp -s "$ours" "$OUT/resave/$name/$name.kicad_pcb"; then
+  if cmp -s <(grep -v '(uuid ' "$ours") <(grep -v '(uuid ' "$OUT/resave/$name/$name.kicad_pcb"); then
     echo "  $name: kicad-cli's save is ours" | tee -a "$OUT/summary.txt"
   else
     echo "  $name: kicad-cli's save DIFFERS" | tee -a "$OUT/summary.txt"
-    diff "$ours" "$OUT/resave/$name/$name.kicad_pcb" | head -20
+    diff <(grep -v '(uuid ' "$ours") <(grep -v '(uuid ' "$OUT/resave/$name/$name.kicad_pcb") | head -20
     status=1
   fi
   if cmp -s "$ours" "$SRC/$p"; then
