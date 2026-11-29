@@ -225,3 +225,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   passes.
 - **Repro:** `bash scripts/hosting-test.sh` on sentinel in a fresh checkout.
 - **Why it matters:** two suites of the server's storage are silently out of reach of any gate.
+
+## The web core's font lookup has no aliases: missing fonts draw monospaced
+
+- **What:** `web/font/fontconfig_web.cpp` takes an exact family name or the first font of its index
+  (FreeMono, by file name). A board's outline text in a font that isn't among the pinned ones (an Altium
+  or Eagle board's "Arial") is drawn with FreeMono's glyphs, and a converted board's cached glyph
+  outlines (`render_cache`) are FreeMono's too. `kicad-cli` with Fontconfig picks a proportional
+  substitute.
+- **Repro:** convert `qa/data/pcbnew/plugins/altium/HiFive/HiFive1.B01.PcbDoc` and compare the
+  silkscreen "DIGITAL" / "GND" texts' `render_cache` with kicad-cli's import of the same file
+  (`scripts/convert/suite.sh` leaves render caches out of that comparison).
+- **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
+  converted board carries those glyphs.

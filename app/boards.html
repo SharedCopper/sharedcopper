@@ -17,7 +17,7 @@
         <h1>Add a project or board</h1>
         <form id="upload" class="upload">
           <div class="drop" id="drop">
-            <span id="drop-text">Drop a KiCad project folder, project <code>.zip</code>, or <code>.kicad_pcb</code> (with optional <code>.kicad_pro</code>) here</span>
+            <span id="drop-text">Drop a KiCad project (folder or <code>.zip</code>), a <code>.kicad_pcb</code> (with optional <code>.kicad_pro</code>), or a board from Altium, Eagle, PADS, or another tool</span>
             <span class="pick-buttons">
               <button id="pick-files" type="button">Choose Files…</button>
               <button id="pick-folder" type="button">Choose Folder…</button>
@@ -25,13 +25,22 @@
             <input id="files" type="file" accept=".kicad_pcb,.kicad_pro,.kicad_sch,.zip" multiple hidden />
             <input id="folder" type="file" webkitdirectory multiple hidden />
           </div>
+          <div id="convert" class="convert" hidden>
+            <span id="convert-label">Convert to KiCad</span>
+            <div id="convert-where" class="segmented" role="radiogroup" aria-labelledby="convert-label">
+              <button type="button" role="radio" data-where="browser" aria-checked="true" tabindex="0">In this browser</button>
+              <button type="button" role="radio" data-where="server" aria-checked="false" tabindex="-1">On the server</button>
+            </div>
+            <p id="convert-hint" class="muted small"></p>
+          </div>
           <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
           <button id="submit" type="submit" disabled>Upload and Open</button>
           <span id="upload-status" class="muted" role="status"></span>
         </form>
+        <div id="convert-result" class="convert-result" hidden></div>
         <p class="muted small">
-          KiCad 10.0 and newer files. Uploading a project opens all its schematic sheets (read-only for now)
-          alongside its board, with cross-probing between them. Everyone with the link edits the same live
+          KiCad 10.0 and newer files; another tool's board is converted to KiCad. Uploading a project opens all
+          its schematic sheets alongside its board, with cross-probing between them. Everyone with the link edits the same live
           board; download a board in KiCad 10.0 or nightly format, or the full project as a <code>.zip</code>,
           at any time.
         </p>

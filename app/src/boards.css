@@ -95,6 +95,63 @@ button:disabled {
   cursor: default;
 }
 
+.convert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.convert[hidden] {
+  display: none;
+}
+
+.convert p {
+  margin: 0;
+  flex-basis: 100%;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.segmented button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+
+.segmented button[aria-checked="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.convert-result {
+  margin-top: 12px;
+}
+
+.convert-result ul {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  max-height: 16em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .page {
   max-width: 1100px;
   margin: 0 auto;
