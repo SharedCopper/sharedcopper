@@ -503,7 +503,7 @@ std::string KICADWEB::BoardItemProperties( int aBoard, const std::string& aKiids
     }
 
     std::string description = items.size() == 1 ? utf8( items.front()->GetFriendlyName() )
-                                                : std::to_string( items.size() ) + " objects";
+                                                : std::to_string( items.size() ) + " items";
     return json{ { "ok", true }, { "count", items.size() }, { "description", description }, { "properties", list } }
             .dump();
 }

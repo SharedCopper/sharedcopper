@@ -68,7 +68,7 @@ export class ItemProperties {
     const r = await this.deps.client.request("kicadweb.edit.v1.Properties", { kiids: this.kiids });
     if (request !== this.request) return;
     this.shown = r.ok ? r.properties : [];
-    this.render(r.ok ? r.description : (r.error ?? "Could not read the properties."));
+    this.render(r.ok ? r.description : (r.error ?? "Could not load properties."));
   }
 
   private render(title: string) {
@@ -97,7 +97,7 @@ export class ItemProperties {
   async set(name: string, value: string | number | boolean | null) {
     const kiids = this.kiids;
     const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
-    if (!r.ok) this.deps.status(r.error ?? `Could not set ${name}.`);
+    if (!r.ok) this.deps.status(r.error ?? `Could not update ${name}.`);
     await this.refresh();
     return r;
   }
@@ -122,7 +122,7 @@ export class ItemProperties {
     input.id = `item-prop-${++ids}`;
     input.dataset.prop = p.name;
     input.value = text;
-    input.placeholder = p.mixed ? "Mixed" : p.optional ? "Not set" : "";
+    input.placeholder = p.mixed ? "Mixed" : p.optional ? "Default" : "";
     input.spellcheck = false;
     input.autocomplete = "off";
     input.readOnly = !p.writeable;
@@ -162,7 +162,7 @@ export class ItemProperties {
     const shownNumber = (scale: number) => (value === undefined ? "" : String(+(Number(value) / scale).toFixed(4)));
     switch (p.type) {
       case "bool": {
-        const sw = new Switch(p.mixed ? `${p.name} (mixed)` : p.name, value === true, (on) => void this.set(p.name, on));
+        const sw = new Switch(p.mixed ? `${p.name} (Mixed)` : p.name, value === true, (on) => void this.set(p.name, on));
         sw.el.disabled = !p.writeable;
         const row = document.createElement("div");
         row.className = "props-row props-switch";

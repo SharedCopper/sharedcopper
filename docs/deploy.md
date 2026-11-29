@@ -288,6 +288,10 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   multiple times, and variables as `define-var=NAME=value` (for example,
   `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
   If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
+- **Properties** (in the board editor's Inspector): KiCad's Properties panel for the selected footprints,
+  pads, tracks, vias, zones, and drawings. With multiple items selected, it lists their shared properties, shows
+  "Mixed" where they differ, and applies each change to all of them as one undo step. Clear an override field to
+  remove the override. Changing a pad's position moves its footprint, as in pcbnew.
 - **Board Setup** (from the board editor's ⋯ menu) includes KiCad's setup pages, saved where KiCad stores
   them (`.kicad_pro`, `.kicad_pcb`, or `.kicad_dru`). **Apply** runs KiCad's validation checks and saves the
   page's edits for everyone as a single undo step; changes take effect immediately in the server's DRC.

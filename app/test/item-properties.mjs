@@ -3,7 +3,7 @@
 // core-harness/src/item_properties.h), with the document server (data dir) and headless Chromium pages (Alice,
 // Bob) on KiCad's complex_hierarchy board alone.
 //   I1  one footprint selected: the Properties disclosure lists KiCad's groups and properties; its Clearance
-//       Override is "Not set"
+//       Override is empty ("Default")
 //   I2  three footprints: the reference is "Mixed"; a Clearance Override typed sets all three in one group, which
 //       Bob's core has; undo takes it off all three
 //   I3  three tracks: a Width typed is on all three for Bob
@@ -137,12 +137,12 @@ try {
     const names = await ev(alice, () => window.kicadweb.collab.itemProperties.shown.map((p) => p.name));
     await alice.page.screenshot({ path: join(out, "one.png") });
     step({
-      name: "I1 one footprint: KiCad's groups and properties; its Clearance Override is Not set",
+      name: "I1 one footprint: KiCad's groups and properties; its Clearance Override is the default (empty)",
       ...checked({
         title: title === "Footprint",
         groups: groups.length > 1,
         names: ["Position X", "Position Y", "Orientation", "Reference", "Value", "Clearance Override"].every((n) => names.includes(n)),
-        placeholder: placeholder === "Not set",
+        placeholder: placeholder === "Default",
       }),
       title,
       groups,
