@@ -1,0 +1,58 @@
+# What gut.py makes of wxWidgets for the web core (see gut.py).
+#   member <lib>/<object regex>    every function of the object traps (but the ones gut.py keeps)
+#   keep <demangled name regex>    except these
+
+# Whole libraries of widgets: docking, HTML view, Scintilla editor, OpenGL canvas
+member aui/.*
+member html/.*
+member stc/.*
+member gl/.*
+# The property grid widget and its property classes; wxPGChoices (KiCad's model uses it) stays
+member propgrid/propgridlib_(propgrid|propgridpagestate|propgridiface|editors|advprops|manager|props)
+# How the native look is drawn
+member core/corelib_renderg
+
+# Grid, data view, list and tree widgets
+member core/corelib_(grid|gridsel|gridctrl|grideditors|datavgen|datavcmn|rowheightcache)
+member core/corelib_(generic_listctrl|listctrlcmn|treectlg|treebase|treelist|vlbox|vscroll|scrlwing|editlbox|rearrangectrl)
+# Dialogs: file, directory, print, font, colour, choice, text, message, progress, log window
+member core/corelib_(filectrlg|filectrlcmn|filedlgg|dirctrlg|dirdlgg|dirctrlcmn|filepickerg|filepickercmn|filehistorycmn)
+member core/corelib_(prntdlgg|prntbase|printps|dcpsg|fontdlgg|colrdlgg|choicdgg|textdlgg|msgdlgg|richmsgdlgg|progdlgg|logg)
+# Composite controls
+member core/corelib_(calctrlg|calctrlcmn|srchctlg|combocmn|combog|odcombo|datectlg|timectrlg|spinctlg|splitter)
+member core/corelib_(headerctrlg|headerctrlcmn|collheaderctrlg|collpaneg|hyperlinkg|hyperlnkcmn|bmpcboxg|bmpcboxcmn)
+member core/corelib_(treebkg|mdig|tbarbase|popupcmn|generic_statusbr|statbar|generic_infobar|bookctrl)
+# Layout and windows: sizers, the window base classes, dialogs and frames
+member core/corelib_(sizer|gbsizer|layout|containr|wincmn|dlgcmn|toplvcmn|framecmn)
+# The DOM port's widgets
+member core/corelib_wasm_(window|control|dialog|frame|toplevel|button|anybutton|bmpbuttn|checkbox|checklst|choice|combobox|listbox)
+member core/corelib_wasm_(radiobox|radiobut|slider|scrolbar|spinbutt|statbox|stattext|statbmp|statline|textctrl|textentry|toolbar)
+member core/corelib_wasm_(notebook|gauge|popupwin|nonownedwnd|evtloop|clipbrd|dnd|dataobj|tooltip|dcclient|dcscreen)
+# The Tango and standard art (icons) providers' bitmaps
+member core/corelib_(arttango|artstd)
+member core/corelib_(markupparser|markuptext)
+
+# Data that lives in the widgets' objects and that KiCad's headless code uses: the property classes'
+# choices, the grid table base and cell attributes (the Symbol Fields Table's and footprint fields'
+# data models), the data view model base
+keep wxPG(Choices|ChoicesData|ChoiceEntry|Cell|CellData|StringTokenizer)::
+keep ^wxPGInitResourceModule\(
+keep ^wxGrid(TableBase|TableMessage|StringTable|CellAttr|CellAttrProvider|CellWorker|CellCoords)[A-Za-z]*::
+keep ^wxGridCellBoolEditor::(IsTrueValue|UseStringValues)\(
+keep ^wxDataViewModel::
+
+# Static queries KiCad's tools make, which answer without a window
+keep ^wx(GetKeyState|GetMouseState|GetMousePosition|GetTopLevelParent|FindWindowAtPoint)\(
+keep ^wxWindowBase::(GetCapture|FindWindowById|FindWindowByName|FindWindowByLabel|DoFindFocus|FindFocus|NewControlId|UnreserveControlId|FromDIP|ToDIP|FromPhys|ToPhys)\(
+# KiCad's log collectors are wxLogGui: collecting and an empty Flush() need no dialog
+keep ^wxLogGui::(wxLogGui|Clear|Flush|DoLogRecord)\(
+
+# Value classes KiCad's static initialisers construct, and the HTML tag handlers' link markers
+keep ^wxAuiPaneInfo::
+keep ^wxDataFormat::
+keep ^_wx_link_dummy_func_
+
+# Run when wx starts: wxModule objects are created by class name and initialised (gut.py also keeps every
+# class with an OnInit()), and the art providers register
+keep Module[A-Za-z0-9_]*::
+keep ArtProvider::wx[A-Za-z]*ArtProvider\(

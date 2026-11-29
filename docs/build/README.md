@@ -290,7 +290,18 @@ The harness commands behind it: `core-harness sch load|save|erc|netlist|nets <ro
 `schNetlist`, `schNets`, `schStats`, `schFree` (see `core-harness/src/embind.cpp`). Symbols come from
 each schematic's embedded `lib_symbols`; no symbol library is needed. Link debugging:
 `scripts/wasm/why-extract.sh` (in the emsdk image) and `scripts/wasm/why-chain.py` show which reference
-pulled an archive member into the wasm link.
+pulled an archive member into the wasm link; `scripts/wasm/why-live.sh` (in the emsdk image) shows why a
+function stayed in it (`--why <regex>` chains from a root), what references wx (`--entries`) and what a
+cut would save (`--cut`, `--cut-obj`).
+
+The web core never opens a window, so it links wx with the GUI gutted
+([core-size.md](../../plans/core-size.md)): configuring (`web/cmake/FindwxWidgets.cmake`) copies wx's GUI
+archives with the functions of the objects listed in `web/wx-headless/members.txt` replaced by
+`unreachable` (`web/wx-headless/gut.py`), so the linker drops what only they used. A call to one traps.
+When a trap's stack names an unexpected function (wasm-opt merges the identical stubs), rebuild with every
+stub distinct: `touch web/wx-headless/members.txt; rm build/wasm/kicad/.kicadweb-configure;
+DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
+headless code needs with a `keep` line. The native harness links GTK wx unchanged.
 
 The browser viewer (results: [m1-results.md](m1-results.md)):
 

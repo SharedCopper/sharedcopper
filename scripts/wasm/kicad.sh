@@ -76,8 +76,10 @@ case ${1:-build} in
     configure ;;
   build)
     shift || true
-    # Re-run CMake when the configure recipe (or the web layer's CMake files) changed.
-    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake
+    # Re-run CMake when the configure recipe (or the web layer's CMake files, or what configuring makes
+    # of wx: web/wx-headless, from the wx this build linked, deps.sh's stamp) changed.
+    want=$( { declare -f configure; echo "$EMFLAGS"; cat "$ROOT"/web/cmake/*.cmake "$ROOT"/web/wasm_object.py \
+              "$ROOT"/web/wx-headless/*.{py,txt} "$BUILD"/wasm/stamps/wx
               [ -z "$EXTRA_SUBDIRS" ] || { echo "$EXTRA_SUBDIRS"; cat "$ROOT"/core-harness/CMakeLists.txt; }; } |
             sha256sum | cut -c1-16)
     if [ ! -f "$B/build.ninja" ] || [ "$(cat "$B/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
