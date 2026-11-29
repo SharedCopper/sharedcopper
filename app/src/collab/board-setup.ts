@@ -250,7 +250,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       editor.focus();
       editor.setSelectionRange(at, at);
     };
-    return [group("Design Rules", editor, this.actions(check), results), note("KiCad's custom rule syntax, kept with the board and written to its .kicad_dru in downloads.")];
+    return [group("Design Rules", editor, this.actions(check), results), note("Uses KiCad custom rule syntax. Saved with the board and included as .kicad_dru in downloads.")];
   }
 
   // ---- Text & Graphics

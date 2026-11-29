@@ -171,10 +171,10 @@ async function downloadProjectFile(doc: string, format: string, status: (text: s
     const report = body.report;
     if (!report) return status(`Download failed: ${body.error ?? res.status}`);
     if (report.blocked) {
-      await askExport(anchor, `The project file cannot be saved for ${report.targetName}:`, report);
+      await askExport(anchor, `The project file cannot be exported for ${report.targetName}:`, report);
       return;
     }
-    if (!(await askExport(anchor, `Saving the project file for ${report.targetName} changes these settings:`, report))) return;
+    if (!(await askExport(anchor, `Exporting the project file for ${report.targetName} changes or drops these settings:`, report))) return;
     res = await fetch(`${url}&force=1`);
   }
   if (!res.ok) {

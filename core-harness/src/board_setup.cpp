@@ -755,10 +755,16 @@ std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aSt
         json::json_pointer ptr( RULES_POINTER );
 
         // (KiCad saves rules with syntax errors: its "Check rule syntax" reports them, CheckDesignRules())
-        if( !aState.contains( ptr ) || !aState[ptr].is_string() || aState[ptr].get<std::string>().size() > 1000000 )
+        if( !aState.contains( ptr ) || !aState[ptr].is_string() )
         {
             *aInvalid = ptr.to_string();
-            return "Custom rules are text of at most 1 MB.";
+            return "Custom rules are text.";
+        }
+
+        if( aState[ptr].get<std::string>().size() > 1000000 )
+        {
+            *aInvalid = ptr.to_string();
+            return "Custom rules exceed the 1 MB limit.";
         }
 
         return "";

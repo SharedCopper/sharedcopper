@@ -297,11 +297,15 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   KiCad's validation checks and saves the page's edits for everyone as a single undo step. Settings
   are stored in `.kicad_pro` and take effect immediately in the server's DRC. In a project, Net
   Classes and Text Variables also update the schematic, and downloading the project includes the
-  board's settings in its `.kicad_pro`.
+  board's settings in its `.kicad_pro`. The **Custom Rules** page edits the board's `.kicad_dru`
+  and validates it with KiCad's **Check Rule Syntax**. Server DRC applies the rules, and downloads
+  and git commits include the `.kicad_dru`.
 
-A board uploaded on its own with its `.kicad_pro` has **Download Project File** in the editor's ⋯
-menu: its project file, including the settings changed in Board Setup, in the format chosen beside
-**Export**. If KiCad 10 can't hold some of it, the page lists what would be lost and asks first.
+For a standalone board uploaded with a `.kicad_pro`, the editor's ⋯ menu includes **Download
+Project File**. It downloads the `.kicad_pro` (including Board Setup changes) in the format
+selected beside **Export**, or a zip with the `.kicad_dru` when the board has custom rules. If
+KiCad 10.0 cannot represent some settings, the page lists what would be changed or lost and asks
+first.
 
 HTTP API: `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `title`, `by`),
 `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`,
