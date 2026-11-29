@@ -225,3 +225,12 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   passes.
 - **Repro:** `bash scripts/hosting-test.sh` on sentinel in a fresh checkout.
 - **Why it matters:** two suites of the server's storage are silently out of reach of any gate.
+
+## Project-sync's two-browser test can fail U4 and U5 on WebGPU
+
+- **What:** `app/test/project-sync.mjs` on WebGPU (M11 e3b's gate, 2026-11-29): U4 ("a duplicated symbol: Update PCB
+  adds its footprint") got an update report that renumbered C101, C104, ... and added no footprint, and U5 followed;
+  Cairo passed 9/9 in the same run, and the whole suite passed 9/9 on both renderers on the next run.
+- **Repro:** `scripts/project-sync-test.sh cairo webgpu` on sentinel under load (intermittent).
+- **Why it matters:** an intermittent failure of a gate suite; the report reads as if another change reached the
+  schematic first.
