@@ -1919,6 +1919,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       the ops repo's Renovate bump
 - [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master
       after every suite passed (48/49 at once, the selection test's known flake (S17, S3) on its fourth run). Sentinel: 533G free; nothing removed.
+      CI "Build image" run 46221374800 succeeded (2026-11-28 ~8:00 PM PST, 04:00Z); production's `/healthz` then
+      showed `912620a` (e2a): e2b reaches it through the ops repo's Renovate bump.
 - [x] M11 increment e2a (Board Setup's design-settings pages; the download takes the board's settings; the two
       download ISSUES): merged into master after every suite passed (47/49 at once; sch-collab C9 and project P20 on
       their fixes): `0f29e51`..`486d876`. Sentinel: 636G free; nothing removed. CI "Build image" run
