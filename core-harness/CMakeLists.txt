@@ -145,6 +145,7 @@ add_library( core_harness_common STATIC
     src/decoupling.cpp
     src/design_rules.cpp
     src/footprints.cpp
+    src/global_edit.cpp
     src/harness.cpp
     src/headless_faces.cpp
     src/item_properties.cpp

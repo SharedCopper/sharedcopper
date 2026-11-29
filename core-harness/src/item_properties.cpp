@@ -23,10 +23,13 @@
 #include <netinfo.h>
 #include <pad.h>
 #include <pcb_shape.h>
+#include <pcb_field.h>
 #include <pcb_track.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
 #include <string_utils.h>
+#include <tool/tool_manager.h>
+#include <view/view.h>
 
 #include <nlohmann/json.hpp>
 
@@ -34,6 +37,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -403,6 +407,32 @@ bool common( const std::vector<BOARD_ITEM*>& aItems, const wxString& aName, json
     return true;
 }
 
+
+const wxString CUSTOM_PROPERTIES = wxS( "Custom Properties" );
+const wxString FIELDS = wxS( "Fields" );
+
+
+/// PCB_PROPERTIES_PANEL::isKeyEditable(): a custom property, or a field of the front item (a footprint)
+/// that is not mandatory nor private, can be renamed and removed
+bool isKeyEditable( BOARD_ITEM* aFront, const wxString& aName, const wxString& aGroup )
+{
+    if( aGroup == CUSTOM_PROPERTIES )
+        return true;
+
+    if( aFront->Type() != PCB_FOOTPRINT_T )
+        return false;
+
+    PCB_FIELD* field = static_cast<FOOTPRINT*>( aFront )->GetField( aName );
+    return field && !field->IsMandatory() && !field->IsPrivate();
+}
+
+
+/// PCB_PROPERTIES_PANEL::isKeyNameInUse(): the front item has a property of that name
+bool isKeyNameInUse( BOARD_ITEM* aFront, const wxString& aName )
+{
+    return PROPERTY_MANAGER::Instance().GetProperty( aFront, aName ) != nullptr;
+}
+
 } // namespace
 
 
@@ -499,13 +529,37 @@ std::string KICADWEB::BoardItemProperties( int aBoard, const std::string& aKiids
         json p = { { "name", utf8( name ) },
                    { "group", groupOf[name].IsEmpty() ? std::string( "Basic Properties" ) : utf8( groupOf[name] ) } };
 
-        if( common( items, name, p ) )
-            list.push_back( p );
+        if( !common( items, name, p ) )
+            continue;
+
+        if( ( groupOf[name] == FIELDS || groupOf[name] == CUSTOM_PROPERTIES )
+            && isKeyEditable( items.front(), name, groupOf[name] ) )
+        {
+            p["key"] = true;
+        }
+
+        list.push_back( p );
     }
+
+    // The groups with an add button: Fields when it is shown, Custom Properties always
+    // (PROPERTIES_PANEL::rebuildProperties() shows it even without members)
+    json add = json::array();
+
+    if( std::any_of( list.begin(), list.end(),
+                     []( const json& p )
+                     {
+                         return p["group"] == "Fields";
+                     } ) )
+    {
+        add.push_back( "Fields" );
+    }
+
+    add.push_back( "Custom Properties" );
 
     std::string description = items.size() == 1 ? utf8( items.front()->GetFriendlyName() )
                                                 : std::to_string( items.size() ) + " items";
-    return json{ { "ok", true }, { "count", items.size() }, { "description", description }, { "properties", list } }
+    return json{ { "ok", true }, { "count", items.size() }, { "description", description }, { "properties", list },
+                 { "add", add } }
             .dump();
 }
 
@@ -601,4 +655,200 @@ std::string KICADWEB::BoardSetItemProperties( int aBoard, const std::string& aJs
         return err( failed );
 
     return result.dump();
+}
+
+
+std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   in = json::parse( aJson, nullptr, false );
+
+    if( !board || !in.is_object() || !in.contains( "name" ) || !in["name"].is_string() )
+        return err( "{kiids, action, name, newName?}" );
+
+    std::vector<BOARD_ITEM*> items;
+    std::string              error;
+
+    if( !resolve( *board, in.value( "kiids", json::array() ), items, error ) )
+        return err( error );
+
+    const std::string action = in.value( "action", "" );
+    const wxString    name = wxString::FromUTF8( in["name"].get<std::string>() );
+    const wxString    newName = wxString::FromUTF8( in.value( "newName", "" ) );
+    BOARD_ITEM*       front = items.front();
+    TOOL_MANAGER*     tools = GetToolManager( aBoard );
+    KIGFX::VIEW*      view = tools ? tools->GetView() : nullptr;
+
+    std::vector<FOOTPRINT*> footprints;
+
+    for( BOARD_ITEM* item : items )
+    {
+        if( item->Type() == PCB_FOOTPRINT_T )
+            footprints.push_back( static_cast<FOOTPRINT*>( item ) );
+    }
+
+    // A new or renamed key, as the panel's label editor takes it (PROPERTIES_PANEL::onLabelEditEnding():
+    // an empty or used name drops the new item, or keeps the old name)
+    auto checkNewKey = [&]( const wxString& aKey ) -> std::string
+    {
+        if( aKey.IsEmpty() )
+            return "a name is required";
+
+        if( isKeyNameInUse( front, aKey ) )
+            return "'" + utf8( aKey ) + "' is already in use";
+
+        return "";
+    };
+
+    std::function<void( BOARD_COMMIT& )> edit;
+    wxString                             message;
+
+    if( action == "addField" )
+    {
+        // PCB_PROPERTIES_PANEL::addBlankField() and the rename of its placeholder, as one commit: a hidden,
+        // empty field on every footprint selected
+        if( footprints.empty() )
+            return err( "Add Field: no footprint selected" );
+
+        if( std::string e = checkNewKey( name ); !e.empty() )
+            return err( "Add Field: " + e );
+
+        for( FOOTPRINT* fp : footprints )
+        {
+            if( fp->HasField( name ) )
+                return err( "Add Field: '" + utf8( name ) + "' is already in use" );
+        }
+
+        message = wxS( "Add Field" );
+        edit = [&]( BOARD_COMMIT& aCommit )
+        {
+            for( FOOTPRINT* fp : footprints )
+            {
+                PCB_FIELD* field = new PCB_FIELD( fp, FIELD_T::USER, name );
+
+                field->SetText( wxEmptyString );
+                field->SetVisible( false );
+                aCommit.Modify( fp, nullptr, RECURSE_MODE::NO_RECURSE );
+                fp->Add( field );
+
+                if( view )
+                    view->Add( field );
+            }
+        };
+    }
+    else if( action == "addCustomProperty" )
+    {
+        // addBlankCustomProperty() and the rename of its placeholder: an empty custom property on every item
+        if( std::string e = checkNewKey( name ); !e.empty() )
+            return err( "Add Custom Property: " + e );
+
+        for( BOARD_ITEM* item : items )
+        {
+            wxString dummy;
+
+            if( item->GetCustomProperty( name, dummy ) )
+                return err( "Add Custom Property: '" + utf8( name ) + "' is already in use" );
+        }
+
+        message = wxS( "Add Custom Property" );
+        edit = [&]( BOARD_COMMIT& aCommit )
+        {
+            for( BOARD_ITEM* item : items )
+            {
+                aCommit.Modify( item, nullptr, RECURSE_MODE::NO_RECURSE );
+                item->SetCustomProperty( name, wxEmptyString );
+            }
+        };
+    }
+    else if( action == "removeField" )
+    {
+        // removeField(): the field is deleted (the commit's own removal of a field only hides it)
+        if( !isKeyEditable( front, name, FIELDS ) )
+            return err( "Remove Field: '" + utf8( name ) + "' is not a field that can be removed" );
+
+        message = wxS( "Remove Field" );
+        edit = [&]( BOARD_COMMIT& aCommit )
+        {
+            for( FOOTPRINT* fp : footprints )
+            {
+                PCB_FIELD* field = fp->GetField( name );
+
+                if( field && !field->IsMandatory() )
+                {
+                    aCommit.Modify( fp, nullptr, RECURSE_MODE::NO_RECURSE );
+
+                    if( view )
+                        view->Remove( field );
+
+                    fp->Remove( field );
+                    delete field;
+                }
+            }
+        };
+    }
+    else if( action == "removeCustomProperty" )
+    {
+        message = wxS( "Remove Custom Property" );
+        edit = [&]( BOARD_COMMIT& aCommit )
+        {
+            for( BOARD_ITEM* item : items )
+            {
+                wxString dummy;
+
+                if( item->GetCustomProperty( name, dummy ) )
+                {
+                    aCommit.Modify( item, nullptr, RECURSE_MODE::NO_RECURSE );
+                    item->RemoveCustomProperty( name );
+                }
+            }
+        };
+    }
+    else if( action == "rename" )
+    {
+        // onKeyRenamed(): the field of each footprint that has it, else each item's custom property
+        PROPERTY_BASE* prop = PROPERTY_MANAGER::Instance().GetProperty( front, name );
+
+        if( !prop || !isKeyEditable( front, name, prop->Group() ) )
+            return err( "Rename: '" + utf8( name ) + "' cannot be renamed" );
+
+        if( newName == name )
+            return json{ { "ok", true }, { "ops", json::array() } }.dump();
+
+        if( std::string e = checkNewKey( newName ); !e.empty() )
+            return err( "Rename: " + e );
+
+        message = wxS( "Rename Property" );
+        edit = [&]( BOARD_COMMIT& aCommit )
+        {
+            for( BOARD_ITEM* item : items )
+            {
+                if( item->Type() == PCB_FOOTPRINT_T )
+                {
+                    PCB_FIELD* field = static_cast<FOOTPRINT*>( item )->GetField( name );
+
+                    if( field && !field->IsMandatory() )
+                    {
+                        aCommit.Modify( item, nullptr, RECURSE_MODE::NO_RECURSE );
+                        field->SetName( newName );
+                        continue;
+                    }
+                }
+
+                wxString value;
+
+                if( item->GetCustomProperty( name, value ) )
+                {
+                    aCommit.Modify( item, nullptr, RECURSE_MODE::NO_RECURSE );
+                    item->RemoveCustomProperty( name );
+                    item->SetCustomProperty( newName, value );
+                }
+            }
+        };
+    }
+    else
+    {
+        return err( "action: addField, addCustomProperty, removeField, removeCustomProperty or rename" );
+    }
+
+    return KICADWEB::PushEdit( aBoard, edit, message ).dump();
 }

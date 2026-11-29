@@ -6,6 +6,7 @@
 
 #include "project_sync_script.h"
 #include "collab.h"
+#include "global_edit.h"
 #include "item_properties.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -543,7 +544,7 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             if( stepOk && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
         }
-        else if( ( what == "itemProperties" || what == "setItemProperties" )
+        else if( ( what == "itemProperties" || what == "setItemProperties" || what == "propertyKey" )
                  && propertyItems( aBoards[me], step.value( "items", json::object() ) ).empty() )
         {
             // (a board without items of the kind: vias on a two-layer demo)
@@ -575,6 +576,59 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
 
             if( stepOk && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "propertyKey" )
+        {
+            // M11 d2: a field or custom property added, removed or renamed on the items named
+            json req = { { "kiids", propertyItems( aBoards[me], step.value( "items", json::object() ) ) },
+                         { "action", step.value( "action", "" ) },
+                         { "name", step.value( "name", "" ) },
+                         { "newName", step.value( "newName", "" ) } };
+            json r = json::parse( BoardItemPropertyKey( aBoards[me], req.dump() ) );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "editTextAndGraphics" )
+        {
+            // M11 d2: Edit Text and Graphics Properties; "selected" names items as the properties steps do,
+            // "layerFilterName" and "layerName" layers by name
+            json   req = step.value( "request", json::object() );
+            BOARD* board = GetBoard( aBoards[me] );
+
+            if( step.contains( "selected" ) )
+                req["filter"]["selected"] = propertyItems( aBoards[me], step["selected"] );
+
+            if( step.contains( "layerFilterName" ) )
+                req["filter"]["layer"] = (int) board->GetLayerID( wxString::FromUTF8( step["layerFilterName"].get<std::string>() ) );
+
+            if( step.contains( "layerName" ) )
+                req["values"]["layer"] = (int) board->GetLayerID( wxString::FromUTF8( step["layerName"].get<std::string>() ) );
+
+            json r = json::parse( BoardEditTextAndGraphics( aBoards[me], req.dump() ) );
+            out["result"] = { { "ok", r.value( "ok", false ) }, { "count", r.value( "count", -1 ) },
+                              { "error", r.value( "error", "" ) }, { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "textAndGraphicsInfo" )
+        {
+            // What the dialog shows, the same on every copy
+            json infos[3];
+
+            for( int i = 0; i < 3; i++ )
+                infos[i] = json::parse( BoardTextAndGraphicsInfo( aBoards[i] ) );
+
+            out["result"] = infos[me];
+            out["same"] = infos[0] == infos[1] && infos[1] == infos[2];
+            out["ok"] = out["same"].get<bool>() && infos[me].value( "ok", false );
+            stepOk = out["ok"];
         }
         else if( what == "decouplingLinks" )
         {
