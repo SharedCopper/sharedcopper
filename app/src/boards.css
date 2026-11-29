@@ -355,7 +355,7 @@ summary:focus-visible {
 
   .boards tr {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     border-bottom: 1px solid var(--border);
     padding: 6px 0;
   }
@@ -363,6 +363,8 @@ summary:focus-visible {
   .boards td {
     border: 0;
     padding: 2px 4px;
+    /* a long board name breaks instead of widening the page */
+    overflow-wrap: anywhere;
   }
 
   /* A row's delete confirm and its error take the row's width */
