@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 18:27:33 -0800
+Subject: [PATCH] pcb parser: a padstack layer's thermal spoke angle is that
+ layer's
+
+The (padstack (layer ... (thermal_bridge_angle ...))) of an inner or back layer
+set the front layer's angle: a board saved with a front/inner/back padstack whose
+layers have their own spoke angles loaded with another one on the front layer and
+the default on the others, so a save and a load were not a fixed point. The width
+and gap next to it already use the layer.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+index 680bb166b3ed964fd8014512b949fd7ee250f994..beb9a1ce80d4c978eec026eacb12a81b1b728eb0 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+@@ -8381,7 +8381,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
+                     break;
+ 
+                 case T_thermal_bridge_angle:
+-                    padstack.SetThermalSpokeAngle( EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T ) );
++                    padstack.SetThermalSpokeAngle( EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T ),
++                                                   curLayer );
+                     NeedRIGHT();
+                     break;
+ 
