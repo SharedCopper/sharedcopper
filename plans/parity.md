@@ -1092,9 +1092,23 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-29, after M11 e3 and d1; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-11-29, after M11 d2; each increment's decisions and steps are below the list):
+- **d2 is done**: the Properties panel adds, renames and removes footprint fields and custom properties
+  (`item_properties.cpp` `BoardItemPropertyKey`, request `kicadweb.edit.v1.PropertyKey`), and Edit Text and
+  Graphics Properties is a dialog from the ⋯ menu (`core-harness/src/global_edit.h`,
+  `app/src/collab/text-graphics-dialog.ts`). KiCad patch 0090 (connected pads and vias in id order). The image's
+  fonts, freerouting and runtime stages now install from the dated apt snapshot (ISSUES.md keeps the toolchain
+  stage's part: it waits for the next change that rebuilds the dependency stage anyway).
+- **Next: d3**, pad properties and padstacks beyond the property system (`DIALOG_PAD_PROPERTIES`: padstack mode and
+  per-layer shapes, custom pad primitives, offsets, chamfers, trapezoid deltas, mask/paste margins, the pad's
+  teardrop settings, Push Pad Properties), the footprint properties' 3D model list (with M13), generator children's
+  read-only filter; then c → f → a → b → h. The global edit dialogs' home is `global_edit.h` (Edit Track & Via
+  Properties joins it in a).
+- Gate and flakes as below (d2 ran it under `~/build/m10-run.sh`: no other agent held `.m10-run.lock`).
+
+Earlier note (after M11 e3 and d1):
 - **e3 is done** (e3a: Board Editor Layers, Physical Stackup, Board Finish, Drill Chart, Solder Mask/Paste, dashed
   lines, hatch offsets as board-file pieces, `core-harness/src/board_file_setup.h`; e3b: Microvia Stacks, Tuning
   Profiles, Component Classes, Embedded Files). Left of Board Setup: Design Rules' rule-family pages (KiCad's
@@ -1157,7 +1171,7 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — in progress — worktree
+Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — merged; worktree
 `.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `659a40e`), KiCad clone in its `upstream/kicad`
 (`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in `~/build/KiCadWeb-563fe3c3`
 through `~/build/m11-run.sh` (refs `refs/rbuild/a22c65f4/*`). Sentinel disk at the start: 426G free.
@@ -1185,8 +1199,10 @@ Decisions (increment d2, Claude, 2026-11-29):
   properties' 3D model list, generator children's read-only filter (`filterOutReadOnlyGenChildren()`).
 
 Steps (increment d2):
-1. [ ] Core, page; smoke steps (item-properties/steps.json: 26 more), e2e I6-I9; Gemini 4 Neon review, docs
-2. [ ] Every suite, merge
+1. [x] Core, page; smoke steps (item-properties/steps.json: 26 more), e2e I6-I9; Gemini 4 Neon review (took the
+       messages' periods and wording, Yes/No for the three-way controls, "Add Custom Property", the docs' rewrites;
+       kept KiCad's own labels: "Set to specified values", "Filter Items", "Apply and Close", "Rename…"), docs
+2. [x] Every suite (P20 updated for the menu entry; B10 and G6 flakes, ISSUES.md), merge
 
 Increment d1 (the Properties panel) — merged; same worktree.
 
@@ -2030,6 +2046,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment d2 (fields and custom properties in the Properties panel; Edit Text and Graphics Properties;
+      KiCad patch 0090) and the image's dated apt snapshots: merged into master after every suite. Sentinel: 424G
+      free; nothing removed.
 - [x] M11 increment d1 (the Properties panel over one or many items): merged into master after every suite (two
       known WebGPU flakes green on rerun). e3b's CI "Build image" run 46283870498 succeeded. Sentinel: 442G free;
       nothing removed.

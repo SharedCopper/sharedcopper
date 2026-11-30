@@ -125,7 +125,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `"failedChecks":["changed"]`). M10 f's runs (2026-11-28, `faad0f2e`): selection S3 once, then green;
   sch-symbols G6 on WebGPU twice in a row, then green. core-size's increment 2 gate (2026-11-29):
   `project-sync-test.sh` U4 once (green on rerun) and sch-symbols G6; alternating runs of the same core
-  with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without.
+  with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without. M11 d2's runs (2026-11-29):
+  G6 failed 5 of 6 WebGPU runs and 1 of 3 Cairo runs, d1's core (`16ee601`) 1 of 5 WebGPU runs; only
+  `"changed"` fails (the `lib_id` read from C104's text), while its pins already have the new symbol's
+  alternate functions and the alternate is set, so the change landed; `board-setup-test.sh` B10 on Cairo once
+  (Apply still disabled after a typed clearance), green on the rerun.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 

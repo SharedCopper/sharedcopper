@@ -332,3 +332,52 @@ out of the core) merged.
 `scripts/compare/m10-all.sh` (now with `item-properties-smoke` and `item-properties`) on `16ee601`, 2026-11-29
 8:37-11:07 AM PST (16:37Z-19:07Z): all green but two known flakes, green on their reruns: project-sync's U4/U5 on
 WebGPU (ISSUES.md) and sch-symbols' G6 on WebGPU; the image and its deploy test after.
+
+## Increment d2: fields and custom properties; Edit Text and Graphics Properties
+
+KiCad patch 0090. The Properties panel adds, renames and removes footprint fields and custom properties as pcbnew's
+`PCB_PROPERTIES_PANEL` does (`item_properties.cpp` `BoardItemPropertyKey`): Add Field puts a hidden, empty field on
+every selected footprint, Add Custom Property an empty one on every item, Remove and Rename act on the items that
+have the key; which keys can change is `isKeyEditable()` of the first item, and a new name must not be one of its
+properties. KiCad adds a placeholder and renames it as the label is typed; here the name comes first, one commit.
+Edit Text and Graphics Properties (`core-harness/src/global_edit.h`) is `DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`'s
+walk, filters and changes with the dialog's controls as a request; the page's dialog opens from the ⋯ menu.
+
+Findings: a field KiCad's panel adds keeps angle 0 in a rotated footprint, and the file (a field's angle is saved
+relative to its footprint's) gives it back as another angle: the copies that loaded the op disagreed with the one
+that made it. The new field is now rotated with its footprint, as BOARD_NETLIST_UPDATER adds one. A commit that
+rebuilt many teardrops (step 35: every reference and value text on complex_hierarchy) listed them in another order
+in the native and the wasm build: `CONNECTIVITY_DATA::GetConnectedPadsAndVias()` returns the connectivity search's
+order. Patch 0090 sorts them by id (the files were equal before; the ops were not).
+
+### Core (`scripts/item-properties/smoke.sh`)
+
+d1's 19 steps and 26 more on pic_programmer, complex_hierarchy and video, three copies, native and wasm: a field
+added on three footprints, its value set on two, the list (MPN "Mixed", a key), renamed; refusals (a used name, an
+empty one, removing Value, renaming to Value); a custom property on a footprint and a track, set, renamed, removed
+from the track; a field removed and the removal undone; the dialog's info alike on every copy; Edit Text and
+Graphics on references and values (sizes, thickness, italic, upright, visible), layer defaults on F.Silkscreen,
+selected items only, an outline font and back to KiCad's, a layer with "center on footprint" undone, and two
+refusals (a zero text height, an unknown font). 45/45 steps converge on every project, native == wasm, and the
+pristine kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/item-properties-test.sh`, Cairo and WebGPU)
+
+I1-I9, 9/9 on both renderers: d1's five, then Add Field typed in the Fields group (Bob has it and its value), the
+field renamed and removed from its row's menu and the removal undone, a custom property on a track (a used name
+refused), and Edit Text and Graphics from the ⋯ menu: every reference designator 1.5 mm high and italic in one
+group, in Bob's save.
+
+### Size
+
+`kicad-web-core.wasm` 43.06 MiB raw (45,154,647 bytes, +81,080).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on `84979e7`, 2026-11-29 12:30-3:43 PM PST (20:30Z-23:43Z), the image (with the dated
+apt snapshots: no `Ign:` or `Err:` lines) and its deploy test included: all green but three. The project test's P20
+expected the ⋯ menu without the new entry (fixed); board-setup B10 on Cairo once (green on the rerun) and
+sch-symbols G6 (ISSUES.md). On the final `287a446`: item-properties smoke and e2e, board-setup, sch-collab and
+project green; sch-symbols G6 failed on WebGPU in 5 of 6 runs this session and passed on the sixth (Cairo green),
+d1's core 1 of 5: only its `lib_id` check fails, with the new symbol's pins and the alternate in place (ISSUES.md;
+d2 changes nothing in eeschema).
