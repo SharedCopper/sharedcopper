@@ -434,3 +434,61 @@ two filters off (one group, Bob's pads alike), and the dialog at phone width.
 and its deploy test included: all 53 steps green on the first run, sch-symbols G6 among them. (An earlier run on
 `a66eadc` was stopped after the item-properties smoke showed kicad-cli's re-save of a front/inner/back padstack
 differing: patch 0093 and the smoke's round padstack.)
+
+## Increment c1: pcbnew's drawing tools for graphic shapes
+
+KiCad patches 0094-0095. pcbnew's own DRAWING_TOOL runs in the core one UI event per call
+(`core-harness/src/pcb_drawing.h`, requests `kicadweb.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`): patch 0094
+splits drawShape(), drawManagedShape() and DrawZone()'s loops into a set-up, a step per TOOL_EVENT and an end, and
+the Draw*() loops into one "run" per tool that both the tool's own event loop and a host drive (HostStart(),
+HostEvent(), HostStop()). The core hands it KiCad's own events (motion, click and double click with Shift, Ctrl and
+Alt, and the tool's actions: cancel, finish, delete last point, close outline, arc posture and modes, line width),
+so the snapping, the arc modes, tangent arcs, chained lines and curves, the auto constraints and each commit are
+pcbnew's. Lines, arcs (all five modes), rectangles, circles, ellipses, elliptical arcs, Bézier curves and graphic
+polygons; text boxes, zones, rule areas and via stitching stay with c3 and b (their settings come from dialogs).
+Each call's pushes are one op group; Backspace after a committed line (pcbnew pops its undo entry) is that group's
+inverse, sent as a "retract" group that also takes it off the page's undo stack. The auto constraints a shape gets
+(PCB_CONSTRAINT items: coincident ends, horizontal and vertical lines, tangents) travel in the groups, and the
+whole-board diff lists them. In the page: a Draw menu in the toolbar with pcbnew's tools and keys, its Ctrl+Shift
+keys starting a tool at the pointer, and a hint card over the canvas (what a click does, the layer menu, the line
+width, the arc mode menu, Delete Last Point, Close Outline, Finish, Cancel/Done); while a shape is in progress
+others' edits wait, and the shape is presence.
+
+Findings: an auto constraint could bind a footprint's graphic (a board line ending on a silkscreen outline), and
+the board parser drops a member in another footprint scope, so kicad-cli's re-save lost the member (patch 0095
+leaves such constraints out when they are made). Ctrl is also pcbnew's grid override and Shift its item snapping:
+the smoke and the e2e hold Shift so each demo draws the same shapes (on a dense board a click snaps to an item,
+and a line ending on another graphic's end closes the path, which pcbnew commits, selects, and ends the chain).
+A Bézier's last control point is where the pointer was before the last click (pcbnew applies the geometry on
+motion), so the smoke moves the pointer before each click, as the page does.
+
+### Core (`scripts/pcb-drawing/smoke.sh`)
+
+18 project-sync steps on pic_programmer, complex_hierarchy and video, three copies, native and wasm, each drawing
+through a viewer of the drawing copy's own at a fixed scale: a line chain (two groups, with coincident and axis
+constraints), a line taken back with Backspace (the line's group and its retraction), a Ctrl free-angle line from a
+hotkey start, a line widened twice and moved to B.Silkscreen mid-draw, a rectangle, a circle, an ellipse, arcs in
+the center, start-end-midpoint and tangent modes (the tangent arc from the chain's end) and one with its posture
+switched, a chained pair of Bézier curves, an elliptical arc, graphic polygons closed by a double click and on the
+first corner (one corner taken back), a closed path of three lines (snapping), and two undos. 18/18 steps converge
+on every project, native == wasm, and the pristine kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/pcb-drawing-test.sh`, Cairo and WebGPU)
+
+D1-D7, 7/7 on both renderers: the Draw menu with pcbnew's tools; Draw Lines on F.Silkscreen (chosen in the hint
+card) with real mouse clicks, two segments in two groups in Bob's save, Esc twice back to Select; Bob sees a line
+in progress as presence; Backspace takes the committed line back for everyone; Ctrl+Shift+C at the pointer and one
+click make a circle, which pcbnew selects; an arc in the Start, End, Midpoint mode from the Mode menu; a polygon
+closed by a double click, the tool ends, undo removes it; at phone width (390 px, touch) the menu and the hint card
+fit and two taps draw a rectangle.
+
+### Size
+
+`kicad-web-core.wasm` 43.75 MiB raw (45,875,451 bytes, +626,174): DRAWING_TOOL, the shape behaviours, the zone
+creation helper and the constraint builder are now linked.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (now 55 steps, with `pcb-drawing-smoke` and `pcb-drawing`) on `ac33697`,
+2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
+all 55 steps green on the first run.

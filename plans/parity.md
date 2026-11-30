@@ -1092,9 +1092,24 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-29, after M11 d3; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-11-30, after M11 c1; each increment's decisions and steps are below the list):
+- **c1 is done**: pcbnew's DRAWING_TOOL for lines, arcs (five modes), rectangles, circles, ellipses, elliptical
+  arcs, Béziers and graphic polygons, one event per call (KiCad patch 0094; 0095 keeps auto constraints off
+  footprint items), `core-harness/src/pcb_drawing.h`, `app/src/collab/drawing.ts` / `drawing-bar.ts`, requests
+  `kicadweb.pcbdraw.v1.*`. Auto constraints (PCB_CONSTRAINT) travel as board items.
+- **Next: c2** (PCB_POINT_EDITOR on graphic shapes, the same split as 0094: OnSelectionChange()'s loop into a
+  set-up, a step per event and an end; the select tool hands a press on a hovered handle to it), then c3 (text,
+  text boxes, tables), c4 (dimensions), c5 (reference images, Import Graphics, outline from courtyards); then
+  f → a → b → h.
+- **A gap the list did not have**: KiCad's geometric constraints (KiCad 11's PCB_CONSTRAINT: the Constraints panel,
+  the constraint tools, the solver when items move). c1 carries the auto constraints the drawing tools make; the
+  point editor's constraint drag comes with c2; the rest needs a place in M11 (proposed: with h).
+- Gate as below: `~/build/m10-run.sh <sha> bash scripts/compare/m10-all.sh` (55 steps since c1). Note: `m11-run.sh`
+  uses the same checkout as `m10-run.sh` (`~/build/KiCadWeb-563fe3c3`): never run one while the other runs.
+
+Earlier note (after M11 d3):
 - **d3 is done, and with it d** (but the footprint properties' 3D model list, which waits for M13): Pad Properties
   (`core-harness/src/pad_properties.h`, `app/src/collab/pad-dialog.ts`, requests `kicadweb.edit.v1.PadProperties` /
   `SetPadProperties` / `PadSettings`), the pad's Copy, Paste and Push Pad Properties, generator children left out of
@@ -1192,7 +1207,7 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment c1 (pcbnew's drawing tools for graphic shapes) — in progress; worktree
+Increment c1 (pcbnew's drawing tools for graphic shapes) — merged; worktree
 `.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `6352e10`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 93 patches; c1 adds 0094), built and tested in
 `~/build/KiCadWeb-563fe3c3` through `~/build/m11-run.sh` (refs `refs/rbuild/a733be57/*`). Sentinel disk at the start:
@@ -1227,7 +1242,7 @@ Steps (increment c1):
 2. [x] Page (Draw menu, hint card, keys), e2e `app/test/pcb-drawing.mjs` D1-D7 (7/7 on Cairo and WebGPU)
 3. [x] Gemini 4 Neon review (took the docs' rewrite, the hints' wording, "/ switches direction" while drawing an
        arc, the full aria-label, the status line's Ctrl rule; kept KiCad's action names), docs
-4. [ ] Every suite, merge
+4. [x] Every suite (55/55 on the first run, on `ac33697`), merge
 
 Findings (increment c1):
 - An auto constraint could bind a footprint's graphic (a board line ending on a silkscreen outline): the board
@@ -2155,6 +2170,8 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment c1 (pcbnew's drawing tools for graphic shapes, one event per call; the Draw menu and hint card;
+      KiCad patches 0094-0095): merged into master after every suite (55/55). Sentinel: 394G free; nothing removed.
 - [x] M11 increment d3 (Pad Properties; copy, paste and push pad properties; generator children out of the
       Properties panel; KiCad patches 0091-0093) and the sch-symbols G6 fix: merged into master after every suite
       (53/53). Sentinel: 398G free; nothing removed.
