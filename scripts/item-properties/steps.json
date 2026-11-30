@@ -61,7 +61,7 @@
     { "by": "b", "do": "undo" },
     { "by": "a", "do": "setPadProperties", "pad": { "flipped": true }, "controls": { "orientation": 15, "number": "99" }, "layers": { "0": { "shape": 4, "cornerRatio": 25 } } },
     { "by": "b", "do": "setPadProperties", "pad": { "kind": "smd", "n": 1 }, "controls": { "customShapeInZone": 1, "zoneConnection": 1, "techLayers": [1, 13, 5] } },
-    { "by": "a", "do": "padSettings", "action": "push", "pad": { "kind": "pth" }, "sameFootprints": true },
+    { "by": "a", "do": "padSettings", "action": "push", "pad": { "kind": "pth" }, "sameFootprints": true, "filters": { "shape": false, "size": false } },
     { "by": "b", "do": "padSettings", "action": "paste", "pad": { "kind": "pth", "n": 1 }, "to": { "kind": "pth", "n": 6, "count": 3 } },
     { "by": "b", "do": "undo" },
     { "by": "a", "do": "padSettings", "action": "push", "pad": { "kind": "smd" }, "filters": { "shape": false, "size": false } },
