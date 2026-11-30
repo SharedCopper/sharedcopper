@@ -305,6 +305,16 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   remove the override. Changing a pad's position moves its footprint, as in pcbnew. To add a footprint field or
   custom property, enter a name at the end of the Fields or Custom Properties group, then Add Field (or Add
   Custom Property); use the ⋯ menu on a row to rename or remove it.
+- **Pad Properties** (a pad's **Properties…** in its right-click menu, or **E** with one pad selected): KiCad's
+  Pad Properties dialog. Set the pad type, number, net, position, and angle; the padstack mode (Normal,
+  Front/Inner/Back, or Custom, for through-hole pads) and each layer's shape, size, offset, corners, and
+  trapezoid; the hole, post-machining, and backdrilling; copper and technical layers; zone connections and thermal
+  reliefs; clearance overrides; and teardrops. KiCad's pad checks run as you edit: errors block **OK**, warnings
+  are shown. A custom pad's shape primitives are kept as they are (KiCad edits them in the footprint editor).
+  The pad's right-click menu also has **Copy Pad Properties to Default**, **Paste Default Pad Properties to
+  Selected** (also for several selected pads), and **Push Pad Properties to Other Pads…**, which applies the pad's
+  properties to the matching pads on the current footprint or on every footprint with the same library link.
+  Each change is one undo step.
 - **Edit Text and Graphics Properties** (from the board editor's ⋯ menu): KiCad's dialog for editing text,
   fields, graphics, and dimensions in bulk. Choose a scope (reference designators, values, other footprint fields,
   and footprint or PCB text, graphics, and dimensions), optionally filter by layer, parent reference designator,

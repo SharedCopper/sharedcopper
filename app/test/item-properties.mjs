@@ -16,6 +16,14 @@
 //   I8  Add Custom Property on a track (the group shows without members), its value; a used name refused
 //   I9  Edit Text and Graphics Properties from the ⋯ menu: every reference designator 1.5 mm high and italic,
 //       one group, in Bob's save
+//   M11 d3:
+//   I10 a pad's Properties… (its context menu) opens Pad Properties: a rounded rectangle 2 mm wide, one group, as
+//       Bob's core shows it
+//   I11 a pad size of 0: KiCad's check refuses it in the dialog (no op); E opens the dialog on a pad
+//   I12 Copy Pad Properties to Default on one pad, Paste Default Pad Properties to Selected on another: one group,
+//       Bob's pad has the shape; undo
+//   I13 Push Pad Properties to Other Pads… (Change Pads on Current Footprint): the footprint's pads like the first
+//   I14 phone width (390 px): the Pad Properties dialog fits
 //
 //   node item-properties.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                            --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -311,8 +319,153 @@ try {
     });
   }
 
+  // M11 d3: Pad Properties on the footprint with the most pads
+  const allPads = await list(alice, "PAD");
+  const padCount = new Map();
+  for (const p of allPads) padCount.set(p.parent, (padCount.get(p.parent) ?? 0) + 1);
+  const padFp = footprints.reduce((best, f) => ((padCount.get(f.kiid) ?? 0) > (padCount.get(best.kiid) ?? 0) ? f : best), footprints[0]);
+  const fpPads = allPads.filter((p) => p.parent === padFp.kiid);
+  const padInfo = (p, kiid) => ev(p, (k) => window.kicadweb.collab.client.request("kicadweb.edit.v1.PadProperties", { kiid: k }), kiid);
+  const menuOn = async (p, pad, label) => {
+    await ev(p, (k) => window.kicadweb.collab.tool.select([k]), pad.kiid);
+    await ev(p, async ([x, y]) => {
+      const c = window.kicadweb.collab;
+      await c.tool.settledSelection();
+      await c.contextMenu.openSelect({ x, y }, c.toClient(x, y));
+    }, [pad.x, pad.y]);
+    await p.page.waitForFunction(() => window.kicadweb.collab.contextMenu.isOpen, null, { timeout: 10000 });
+    const labels = await ev(p, () => window.kicadweb.collab.contextMenu.menu.labels);
+    await p.page.locator(`.popup-menu [role="menuitem"][data-label="${label}"]`).click();
+    return labels;
+  };
+  const dlg = (p) => p.page.locator("#pad-properties");
+
+  // I10
+  {
+    const pad = fpPads[0];
+    const labels = await menuOn(alice, pad, "Properties…");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    const number = await dlg(alice).locator('[data-control="number"]').inputValue();
+    await dlg(alice).locator('.props-menu-btn[aria-label^="Pad shape"]').click();
+    await alice.page.locator('.popup-menu [role="menuitem"][data-label="Rounded rectangle"]').click();
+    const size = dlg(alice).locator('[data-control="sizeX"]');
+    await size.fill("2");
+    await size.press("Tab");
+    await alice.page.waitForTimeout(600);
+    const s0 = await seqOf(alice);
+    await alice.page.screenshot({ path: join(out, "pad-dialog.png") });
+    await dlg(alice).locator(".primary-btn").click();
+    await alice.page.waitForFunction(() => !window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const shown = await padInfo(bob, pad.kiid);
+    const l0 = shown.controls.layers[0];
+    step({
+      name: "I10 a pad's Properties… opens Pad Properties: a rounded rectangle 2 mm wide, one group, in Bob's core",
+      ...checked({
+        menu: labels.includes("Copy Pad Properties to Default") && labels.includes("Push Pad Properties to Other Pads…"),
+        number: number === shown.controls.number,
+        one: (await seqOf(bob)) === s0 + 1,
+        shape: l0.shape === 4,
+        size: l0.sizeX === 2000000,
+      }),
+      labels,
+      layer: l0,
+      last: await ev(alice, () => window.kicadweb.collab.padDialog.last),
+    });
+  }
+
+  // I11
+  {
+    const pad = fpPads[1];
+    await ev(alice, (k) => window.kicadweb.collab.tool.select([k]), pad.kiid);
+    await ev(alice, () => window.kicadweb.collab.tool.settledSelection());
+    await alice.page.locator("#stage").focus().catch(() => {});
+    await alice.page.keyboard.press("e");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    const size = dlg(alice).locator('[data-control="sizeX"]');
+    await size.fill("0");
+    await size.press("Tab");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.messages.errors.length > 0, null, { timeout: 30000 });
+    const live = await ev(alice, () => window.kicadweb.collab.padDialog.messages);
+    const s0 = await seqOf(alice);
+    await dlg(alice).locator(".primary-btn").click();
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.last !== null, null, { timeout: 30000 });
+    const last = await ev(alice, () => window.kicadweb.collab.padDialog.last);
+    const stillOpen = await ev(alice, () => window.kicadweb.collab.padDialog.shown);
+    const shownErrors = await dlg(alice).locator(".pad-messages .pad-error").count();
+    await dlg(alice).locator("button", { hasText: "Cancel" }).click();
+    await alice.page.waitForTimeout(300);
+    step({
+      name: "I11 E on a pad opens Pad Properties; a size of 0 is refused by KiCad's check in the dialog (no op)",
+      ...checked({ live: live.errors.length > 0, refused: last?.ok === false, stillOpen, shownErrors: shownErrors > 0, noOp: (await seqOf(alice)) === s0 }),
+      live,
+      last,
+    });
+  }
+
+  // I12
+  {
+    const target = fpPads[2] ?? fpPads[1];
+    const before = (await padInfo(bob, target.kiid)).controls.layers[0].shape;
+    await menuOn(alice, fpPads[0], "Copy Pad Properties to Default");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padActions.buffer !== null, null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    await menuOn(alice, target, "Paste Default Pad Properties to Selected");
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await settled([alice, bob]);
+    const pasted = (await padInfo(bob, target.kiid)).controls.layers[0];
+    const one = (await seqOf(bob)) === s0 + 1;
+    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await settled([alice, bob]);
+    const undone = (await padInfo(bob, target.kiid)).controls.layers[0].shape;
+    step({
+      name: "I12 Copy Pad Properties to Default, then Paste Default Pad Properties to Selected on another pad: one group, Bob has it; undo",
+      ...checked({ one, pasted: pasted.shape === 4 && pasted.sizeX === 2000000, undone: undone === before }),
+      before,
+      pasted,
+      undone,
+    });
+  }
+
+  // I13
+  {
+    await menuOn(alice, fpPads[0], "Push Pad Properties to Other Pads…");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.padActions.pushShown, null, { timeout: 30000 });
+    const push = alice.page.locator("#push-pad-properties");
+    await push.locator('[data-filter="shape"]').click();
+    await push.locator('[data-filter="size"]').click();
+    const s0 = await seqOf(alice);
+    await push.locator(".primary-btn").click();
+    await alice.page.waitForFunction(() => !window.kicadweb.collab.padActions.pushShown, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const last = await ev(alice, () => window.kicadweb.collab.padActions.last);
+    const shapes = await Promise.all(fpPads.map(async (p) => (await padInfo(bob, p.kiid)).controls.layers[0].shape));
+    step({
+      name: "I13 Push Pad Properties to Other Pads… on the current footprint (shape and size filters off): one group, Bob's pads alike",
+      ...checked({ one: (await seqOf(bob)) === s0 + 1, count: (last?.count ?? 0) >= 2, alike: shapes.filter((s) => s === 4).length === last?.count }),
+      last,
+      shapes,
+    });
+  }
+
   await alice.ctx.close();
   await bob.ctx.close();
+
+  // I14 phone width
+  {
+    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    await ev(phone, (k) => window.kicadweb.collab.padDialog.open(k), fpPads[0].kiid);
+    await phone.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await phone.page.waitForTimeout(400);
+    const fit = await ev(phone, () => {
+      const d = document.documentElement;
+      const r = document.getElementById("pad-properties").getBoundingClientRect();
+      return { client: d.clientWidth, scroll: d.scrollWidth, left: r.left, right: r.right };
+    });
+    await phone.page.screenshot({ path: join(out, "pad-phone.png") });
+    step({ name: "I14 phone width (390 px): the Pad Properties dialog fits", ...checked({ fits: fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1 }), fit });
+    await phone.ctx.close();
+  }
 
   // I5 phone width
   {

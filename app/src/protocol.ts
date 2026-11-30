@@ -1275,6 +1275,120 @@ export interface TextAndGraphicsRequest {
     centerOnFootprint?: boolean;
   };
 }
+/** One edit layer's controls of the Pad Properties dialog (core-harness/src/pad_properties.h): nm, percent. */
+export interface PadLayerControls {
+  layer: number;
+  /** The dialog's pad shape choice (0 circular ... 8 custom with a rectangular base). */
+  shape: number;
+  sizeX: number;
+  sizeY: number;
+  offset: boolean;
+  offsetX: number;
+  offsetY: number;
+  trapDelta: number;
+  /** 0 horizontal, 1 vertical */
+  trapAxis: number;
+  cornerRatio: number;
+  /** Derived from the ratio (a readout; a set takes the ratio). */
+  cornerRadius: number;
+  chamferRatio: number;
+  chamfers: { topLeft: boolean; topRight: boolean; bottomLeft: boolean; bottomRight: boolean };
+  primitives: number;
+}
+export interface PadPostMachining {
+  /** 0 none, 1 countersink, 2 counterbore */
+  mode: number;
+  size: number;
+  depth?: number;
+  angle?: number;
+}
+/** DIALOG_PAD_PROPERTIES' controls: choices as its selection indexes, lengths in nm, angles in degrees. */
+export interface PadControls {
+  /** 0 through-hole, 1 SMD, 2 edge connector, 3 NPTH, 4 SMD aperture, 5 copper only */
+  type: number;
+  number: string;
+  net: string;
+  posX: number;
+  posY: number;
+  /** In its footprint, seen from the front. */
+  orientation: number;
+  padstackMode: "normal" | "frontInnerBack" | "custom";
+  layers: PadLayerControls[];
+  /** 0 round, 1 oblong */
+  holeShape: number;
+  holeX: number;
+  holeY: number;
+  padToDie: number | null;
+  padToDieDelay: number | null;
+  clearance: number | null;
+  maskMargin: number | null;
+  pasteMargin: number | null;
+  /** Percent. */
+  pasteRatio: number | null;
+  spokeWidth: number | null;
+  thermalGap: number | null;
+  spokeAngle: number;
+  teardrops: {
+    enabled: boolean;
+    useNextTrack: boolean;
+    preferZoneConnection: boolean;
+    maxLength: number;
+    maxWidth: number;
+    lengthPercent: number;
+    widthPercent: number;
+    trackWidthPercent: number;
+    curvedEdges: boolean;
+  };
+  /** 0 from parent footprint, 1 solid, 2 thermal relief, 3 none */
+  zoneConnection: number;
+  /** 0 pad shape, 1 pad convex hull */
+  customShapeInZone: number;
+  fabProperty: number;
+  /** 0 none, 1 top, 2 bottom, 3 top and bottom */
+  backdrill: number;
+  backdrillTop: { size: number; layer: number };
+  backdrillBottom: { size: number; layer: number };
+  postMachiningTop: PadPostMachining;
+  postMachiningBottom: PadPostMachining;
+  /** 0 none, 1 source, 2 sink */
+  simType: number;
+  copperLayers: number;
+  techLayers: number[];
+}
+export interface PadDialogInfo {
+  parent?: string;
+  flipped?: boolean;
+  editLayers: Record<PadControls["padstackMode"], { layer: number; name: string }[]>;
+  copperChoices: string[][];
+  typeDefaults: { copperLayers: number; techLayers: number[] }[];
+  techLayers: { layer: number; name: string }[];
+  copperLayers: { layer: number; name: string }[];
+  nets: string[];
+  legacyTeardrops: boolean;
+  /** Percent, by edit layer id. */
+  ipcRatio: Record<string, number>;
+}
+export interface PadProperties {
+  ok: boolean;
+  error?: string;
+  controls: PadControls;
+  info: PadDialogInfo;
+  errors: string[];
+  warnings: string[];
+}
+/** Copy Pad Properties to Default: the buffer the page keeps (the pad's KiCad API message). */
+export interface PadBuffer {
+  pad: unknown;
+}
+export type PadSettingsRequest =
+  | { action: "copy"; kiid: string }
+  | { action: "paste"; kiids: string[]; buffer: PadBuffer }
+  | {
+      action: "push";
+      kiid: string;
+      sameFootprints: boolean;
+      filters: { shape: boolean; size: boolean; layers: boolean; orientation: boolean; type: boolean };
+    };
 export interface SchSetup {
   ok: boolean;
   error?: string;
@@ -1754,6 +1868,12 @@ export interface Requests {
   /** Add, remove or rename a footprint field or a custom property on the items. */
   "kicadweb.edit.v1.PropertyKey": [{ kiids: string[]; action: PropertyKeyAction; name: string; newName?: string }, EditResult];
   "kicadweb.edit.v1.TextAndGraphicsInfo": [Record<string, never>, TextAndGraphicsInfo];
+  "kicadweb.edit.v1.PadProperties": [{ kiid: string }, PadProperties];
+  "kicadweb.edit.v1.SetPadProperties": [
+    { kiid: string; controls: PadControls; check?: boolean },
+    EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
+  ];
+  "kicadweb.edit.v1.PadSettings": [PadSettingsRequest, EditResult & { buffer?: PadBuffer; count?: number }];
   /** Edit Text and Graphics Properties: one commit; count is the items the scope and filters picked. */
   "kicadweb.edit.v1.EditTextAndGraphics": [TextAndGraphicsRequest, EditResult & { count?: number }];
   /** Editing basics (core-harness/src/basics.h). */

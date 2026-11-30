@@ -51,6 +51,7 @@ import type {
   RuleCheck,
   BoardProperties,
   TextAndGraphicsInfo,
+  PadProperties,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -117,6 +118,9 @@ interface KiCadCore {
   boardItemPropertyKey(board: number, json: string): string;
   boardTextAndGraphicsInfo(board: number): string;
   boardEditTextAndGraphics(board: number, json: string): string;
+  boardPadProperties(board: number, kiid: string): string;
+  boardSetPadProperties(board: number, json: string): string;
+  boardPadSettings(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
   listLocalRatsnest(board: number): string;
@@ -1102,6 +1106,15 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.edit.v1.EditTextAndGraphics"(request) {
     return edit((c, b) => c.boardEditTextAndGraphics(b, JSON.stringify(request)));
+  },
+  "kicadweb.edit.v1.PadProperties"({ kiid }) {
+    return JSON.parse(need().boardPadProperties(needBoard(), kiid)) as PadProperties;
+  },
+  "kicadweb.edit.v1.SetPadProperties"(request) {
+    return edit((c, b) => c.boardSetPadProperties(b, JSON.stringify(request)));
+  },
+  "kicadweb.edit.v1.PadSettings"(request) {
+    return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));
   },
   "kicadweb.edit.v1.ItemInfo"({ kiid }) {
     return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };

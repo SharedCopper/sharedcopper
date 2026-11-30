@@ -2729,6 +2729,50 @@ dialog::backdrop {
   font-weight: 500;
 }
 
+/* Pad Properties and Push Pad Properties (pad-dialog.ts) */
+.pad-dialog {
+  width: min(560px, 94vw);
+}
+
+.pad-dialog .switch,
+.pad-push-dialog .switch {
+  justify-self: start;
+  text-align: start;
+}
+
+.pad-dialog .dlg-row {
+  align-items: end;
+}
+
+.pad-parent {
+  margin: 0;
+  font-weight: 500;
+}
+
+.pad-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pad-messages {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.pad-messages .pad-error {
+  color: var(--danger);
+}
+
+.pad-messages .pad-warning {
+  color: var(--warn);
+}
+
+.pad-push-dialog .dlg-actions {
+  flex-wrap: wrap;
+}
+
 /* pcbnew's Properties panel: a new field or custom property's name, and a key's rename/remove menu */
 .props-row.props-add.props-add-key {
   grid-template-columns: 1fr auto;

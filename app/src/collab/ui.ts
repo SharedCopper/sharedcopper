@@ -14,6 +14,7 @@ import { BoardSetupPanel } from "./board-setup";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
+import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -817,6 +818,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     placement,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
+    pads: {
+      open: (kiid) => void padDialog.open(kiid),
+      copy: (kiid) => void padActions.copy(kiid),
+      paste: (kiids) => void padActions.paste(kiids),
+      canPaste: () => padActions.buffer !== null,
+      push: (kiid) => padActions.openPush(kiid),
+    },
     openAddFootprint: () => void openChooser(),
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
@@ -940,6 +948,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
   // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
   const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
+  // pcbnew's Pad Properties dialog (a pad's Properties…, E) and PAD_TOOL's copy, paste and push of pad properties
+  const padDialog = new PadDialog({ client: page.client, session, status: page.status });
+  const padActions = new PadActions({ client: page.client, session, status: page.status });
   // pcbnew's Board Setup: a card at the top of the left panel, which scrolls (the ⋯ menu opens it), one op group
   // per page's Apply
   const setupHost = document.createElement("section");
@@ -1039,7 +1050,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
     if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
-      inspector.focusPrimary();
+      // pcbnew: Properties on a pad opens its Pad Properties dialog
+      const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
+      if (only?.class === "PAD") void padDialog.open(only.kiid);
+      else inspector.focusPrimary();
     } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void tool.toggleLock();
@@ -1158,6 +1172,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     exchangeDialog,
     fabOutputs,
     textGraphics,
+    padDialog,
+    padActions,
     boardSetup,
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),

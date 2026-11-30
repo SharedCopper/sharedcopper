@@ -55,6 +55,14 @@ export interface ContextMenuDeps {
   placement: PlacementActions;
   setTool(name: "select" | "route" | "zone" | "place"): void;
   focusProperties(): void;
+  /** pcbnew's pad actions (pad-dialog.ts): Pad Properties, copy, paste and push. */
+  pads: {
+    open(kiid: string): void;
+    copy(kiid: string): void;
+    paste(kiids: string[]): void;
+    canPaste(): boolean;
+    push(kiid: string): void;
+  };
   openAddFootprint(): void;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
@@ -162,6 +170,15 @@ export class BoardContextMenu {
     const items: MenuItem[] = [
       { id: "props", label: "Properties…", key: "E", icon: IC.props },
     ];
+
+    if (item.class === "PAD") {
+      // PAD_TOOL's menu (pcbnew's pad context menu)
+      items.push(
+        { id: "pad-copy", label: "Copy Pad Properties to Default", icon: IC.copy },
+        { id: "pad-paste", label: "Paste Default Pad Properties to Selected", icon: IC.paste, disabled: !this.deps.pads.canPaste() || item.locked },
+        { id: "pad-push", label: "Push Pad Properties to Other Pads…", icon: IC.props, disabled: item.locked },
+      );
+    }
 
     if (item.parent) {
       items.push({
@@ -278,6 +295,15 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array },
     );
+    const pads = selected.filter((i) => i.class === "PAD");
+    if (pads.length) {
+      items.push("separator", {
+        id: "pad-paste-multi",
+        label: "Paste Default Pad Properties to Selected",
+        icon: IC.paste,
+        disabled: !this.deps.pads.canPaste(),
+      });
+    }
     if (fps.length) {
       items.push("separator", {
         id: "change-fp-multi",
@@ -444,7 +470,21 @@ export class BoardContextMenu {
     const { tool, view } = this.deps;
     switch (id) {
       case "props":
-        this.deps.focusProperties();
+        // pcbnew: a pad's Properties is its Pad Properties dialog
+        if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);
+        else this.deps.focusProperties();
+        return;
+      case "pad-copy":
+        if (target && !Array.isArray(target)) this.deps.pads.copy(target.kiid);
+        return;
+      case "pad-paste":
+        if (target && !Array.isArray(target)) this.deps.pads.paste([target.kiid]);
+        return;
+      case "pad-paste-multi":
+        if (Array.isArray(target)) this.deps.pads.paste(target.filter((i) => i.class === "PAD").map((i) => i.kiid));
+        return;
+      case "pad-push":
+        if (target && !Array.isArray(target)) this.deps.pads.push(target.kiid);
         return;
       case "restore-area":
         if (tool.lastArea) this.deps.restoreToVersion({ area: tool.lastArea });
