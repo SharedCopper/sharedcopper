@@ -69,8 +69,12 @@ interface PendingGroup {
   baseSeq: number;
   ops: CapturedOp[];
   sentAt: number;
-  /** Where the group came from, so a rejection can drop it from the right stack. */
-  origin: "edit" | "undo" | "redo";
+  /**
+   * Where the group came from, so a rejection can drop it from the right stack. "retract": it takes
+   * this client's last group back, and that group leaves the undo stack (pcbnew's drawing tool
+   * popping the line it just committed).
+   */
+  origin: "edit" | "undo" | "redo" | "retract";
   /** Another document's state the group was computed from (Update PCB from Schematic). */
   source?: OpSource;
 }
@@ -517,6 +521,7 @@ export class CollabSession {
     if (origin === "redo" || origin === "edit") this.undoStack.push(ops);
     if (origin === "edit") this.redoStack.length = 0;
     if (origin === "undo") this.redoStack.push(ops);
+    if (origin === "retract") this.undoStack.pop();
     this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
@@ -545,11 +550,11 @@ export class CollabSession {
     });
   }
 
-  endDrag(fn: () => Promise<EditResult | Record<string, never>>) {
+  endDrag(fn: () => Promise<EditResult | Record<string, never>>, origin: "edit" | "retract" = "edit") {
     return this.run(async () => {
       const r = await fn();
       this.dragging = false;
-      if ("ops" in r && r.ok) this.commitLocal(r.ops, "edit");
+      if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);
       if ("ops" in r && (!r.ok || !r.ops.length)) this.note(`drag ended without a change${r.error ? `: ${r.error}` : ""}`);
       const deferred = this.deferred;
       this.deferred = [];

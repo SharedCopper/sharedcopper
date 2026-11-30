@@ -49,6 +49,7 @@
 #include <api/board/board_types.pb.h>
 #include <board.h>
 #include <board_commit.h>
+#include <constraints/pcb_constraint.h>
 #include <board_design_settings.h>
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
@@ -2267,6 +2268,7 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
         items.insert( items.end(), board->Points().begin(), board->Points().end() );
         items.insert( items.end(), board->Groups().begin(), board->Groups().end() );
         items.insert( items.end(), board->Generators().begin(), board->Generators().end() );
+        items.insert( items.end(), board->Constraints().begin(), board->Constraints().end() );
         std::erase_if( items, []( BOARD_ITEM* i ) { return !isSyncable( i ); } );
     }
 

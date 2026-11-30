@@ -131,6 +131,9 @@
  *   routerDragBegin(h, x, y, freeAngle, mods), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
  *
+ * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):
+ *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawState(h)
+ *
  * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
  *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
  *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
@@ -202,6 +205,7 @@
 #include "global_edit.h"
 #include "item_properties.h"
 #include "pad_properties.h"
+#include "pcb_drawing.h"
 #include "router.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
@@ -888,6 +892,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "routerDragMove", &KICADWEB::RouterDragMove );
     emscripten::function( "routerDragEnd", &KICADWEB::RouterDragEnd );
     emscripten::function( "routerDragCancel", &KICADWEB::RouterDragCancel );
+
+    emscripten::function( "pcbDrawTool", &KICADWEB::PcbDrawTool );
+    emscripten::function( "pcbDrawEvent", &KICADWEB::PcbDrawEvent );
+    emscripten::function( "pcbDrawLayer", &KICADWEB::PcbDrawLayer );
+    emscripten::function( "pcbDrawState", &KICADWEB::PcbDrawState );
 
     emscripten::function( "listNets", &KICADWEB::ListNets );
     emscripten::function( "zoneDefaults", &KICADWEB::ZoneDefaults );

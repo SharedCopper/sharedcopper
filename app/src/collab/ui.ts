@@ -6,7 +6,17 @@
 // overlay, DRC, the History panel, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
-import type { FieldChange, FootprintExchangeRequest, ItemInfo, RelativeReference, Renderer, RouterConfig, RouterState, ZoneSettings } from "../protocol";
+import type {
+  FieldChange,
+  FootprintExchangeRequest,
+  ItemInfo,
+  PcbDrawToolName,
+  RelativeReference,
+  Renderer,
+  RouterConfig,
+  RouterState,
+  ZoneSettings,
+} from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
@@ -17,6 +27,8 @@ import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
+import { PcbDrawingTool } from "./drawing";
+import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
@@ -190,12 +202,16 @@ async function downloadProjectFile(doc: string, format: string, status: (text: s
   status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"})`);
 }
 
-const TOOL_HINTS: Record<"select" | "route" | "zone" | "place", string> = {
+const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place", string> = {
   select: "R rotate · F flip · E properties · L lock · Right-click menu",
   route: "V via · / posture · W width · +/- layer · End finish · Esc cancel",
   zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
+  draw: "Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
 };
+
+/** pcbnew's Ctrl+Shift keys of its drawing tools. */
+const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier" };
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -293,7 +309,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onContextMenu: (world, css) => contextMenu.openRoute(world, css),
   });
-  page.setLayerActivator((layerId) => void route.switchLayer(layerId));
 
   const updateUnrouted = async () => {
     const { edges } = await page.client.request("kicadweb.board.v1.Ratsnest", {});
@@ -671,8 +686,50 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
   $("add-footprint").addEventListener("click", () => void openChooser());
 
+  // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
+  // Draw menu, their keys, and the hint card over the canvas while one runs
+  const drawing = new PcbDrawingTool(page.client, session, document.body, {
+    onState(s) {
+      drawHint.sync(s);
+      // Esc with nothing in progress ends pcbnew's tool: back to selecting
+      if (!s.tool && toolName === "draw") setTool("select");
+    },
+    onMessage: (text) => page.status(text),
+    onSelection: () => void tool.refresh(),
+  });
+  const drawHint = new DrawingHint(drawing, page.stage, () => view.layers);
+  const drawBtn = $<HTMLButtonElement>("tool-draw");
+  const drawMenu = new PopupMenu(document.body);
+  /** Start a drawing tool: from the menu, or from its key with the pointer @a at (its first point). */
+  const startDrawing = (name: PcbDrawToolName, at?: { x: number; y: number }) => {
+    setTool("draw");
+    void drawing.setTool(name, { at });
+  };
+  const openDrawMenu = () => {
+    const r = drawBtn.getBoundingClientRect();
+    drawBtn.setAttribute("aria-expanded", "true");
+    const done = () => drawBtn.setAttribute("aria-expanded", "false");
+    drawMenu.open({
+      at: { x: r.left, y: r.bottom + 2 },
+      label: "Draw",
+      returnFocus: drawBtn,
+      items: toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
+      onChoose: (id) => {
+        done();
+        startDrawing(id as PcbDrawToolName);
+      },
+      onCancel: done,
+    });
+  };
+  drawBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (drawMenu.isOpen) drawMenu.cancel();
+    else openDrawMenu();
+  });
+  page.setLayerActivator((layerId) => void (toolName === "draw" ? drawing.setLayer(layerId) : route.switchLayer(layerId)));
+
   // ---- Tool switching
-  type ToolName = "select" | "route" | "zone" | "place";
+  type ToolName = "select" | "route" | "zone" | "draw" | "place";
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const hintsEl = $("tool-hints");
@@ -681,19 +738,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     contextMenu.close();
     if (toolName === "route") void route.cancel();
     if (toolName === "zone") void zoneTool.cancel();
+    if (toolName === "draw") void drawing.stop();
     const leavingPlacement = toolName === "place" && placeTool.pending;
     toolName = next;
     if (leavingPlacement) placeTool.cancel(false);
-    view.tool = next === "route" ? route : next === "zone" ? zoneTool : next === "place" ? placeTool : tool;
+    view.tool = next === "route" ? route : next === "zone" ? zoneTool : next === "draw" ? drawing : next === "place" ? placeTool : tool;
     page.stage.classList.toggle("routing-tool", next !== "select");
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
+    drawBtn.setAttribute("aria-pressed", String(next === "draw"));
     hintsEl.textContent = TOOL_HINTS[next];
     page.status(
       next === "route"
         ? "Route: click a pad or track to start"
         : next === "zone"
           ? "Zone: click corners to outline, double-click to close"
-          : "Select",
+          : next === "draw"
+            ? "Draw"
+            : "Select",
     );
     if (next === "zone") {
       zoneFormWrap.open = true;
@@ -1005,7 +1066,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
-    if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen) return;
+    if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
     if (picking) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1022,6 +1083,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
+    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves):
+    // the pointer is the first point, as a hotkey's position is in pcbnew
+    const drawKey = mod && e.shiftKey && !e.altKey ? DRAW_KEYS[e.key.toLowerCase()] : undefined;
+    if (drawKey) {
+      e.preventDefault();
+      startDrawing(drawKey, page.coords.last ?? tool.pointer);
+      return;
+    }
+    if (toolName === "draw" && drawing.key(e)) return;
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
     if (toolName === "place" && placeTool.key(e)) return;
@@ -1186,6 +1256,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("kicadweb.edit.v1.SetFields", { changes })),
     zoneTool,
     zoneEditor,
+    drawing,
+    drawMenu,
+    startDrawing,
     fplib,
     placeTool,
     openChooser,

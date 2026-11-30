@@ -73,6 +73,8 @@ export interface PresenceState {
   /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */
   /** A zone outline being drawn: corners so far plus the leader to the pointer, nm. */
   polygon?: { layerName: string; points: [number, number][]; leader: [number, number][] } | null;
+  /** A graphic shape being drawn (pcbnew's drawing tools): its outline as polylines, nm. */
+  shape?: { layerName: string; lines: [number, number][][] } | null;
   route?: {
     net: string;
     layerName: string;

@@ -1,0 +1,3706 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 23:09:36 -0800
+Subject: [PATCH] pcbnew tools: run the drawing tool's shapes one event at a
+ time without a frame
+
+A host with no PCB edit frame and no coroutine event loop (a headless core
+whose UI runs elsewhere) could not draw lines, rectangles, circles,
+ellipses, arcs, elliptical arcs, Bezier curves or graphic polygons with
+pcbnew's own DRAWING_TOOL: its loops wait for events, read the frame's
+design settings, active layer, magnetic settings, units, screen, canvas
+and appearance panel, run the selection actions and pop the frame's undo
+list.
+
+Split drawShape(), drawManagedShape() and DrawZone()'s loops into a
+set-up, a step per event and an end, and the Draw*() loops' bodies into
+runs (one class per tool) that commit each shape as before; the event
+loop drives them through runShapes(). Add HostStart/HostEvent/HostStop:
+the same runs one event at a time, the shapes committed on commits from
+the host's factory, PrimeTool()'s click delivered by the host, the line
+tool's Backspace after a pushed line handed to the host to undo.
+
+Without a frame the active layer is the view's, the settings pcbnew's,
+the selection tool is called directly, and nothing touches a local
+origin, cursor, message panel, toolbar or dialog (text boxes, zones, rule
+areas and via stitching are refused: their settings come from dialogs).
+PCB_TOOL_BASE's angle snap and auto constraint settings are the board
+editor's without a frame.  Under KICAD_WEB_CORE the tool registers no
+event handlers (they open the editor's dialogs) and leaves out its
+dialog and appearance panel calls.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/drawing_tool.cpp       | 2748 +++++++++++++++++----------
+ pcbnew/tools/drawing_tool.h         |  136 +-
+ pcbnew/tools/pcb_tool_base.cpp      |   10 +-
+ pcbnew/tools/zone_create_helper.cpp |   48 +-
+ 4 files changed, 1864 insertions(+), 1078 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 8741975fb917a6bc027a361fbf4d2d715a85f315..d926624e6da936c403a5ec5d43d07bfae5137638 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -192,17 +192,17 @@ static std::vector<PCB_CONSTRAINT*> stageAutoConstraints( BOARD* aBoard, PCB_SHA
+ 
+ // Solve after the push since a constraint only goes live at push time
+ // Append so the draw the bindings and the snap undo as one action
+-static void snapAutoConstraints( PCB_BASE_EDIT_FRAME* aFrame, BOARD* aBoard,
+-                                 const std::vector<PCB_CONSTRAINT*>& aConstraints )
++void DRAWING_TOOL::snapAutoConstraints( const std::vector<PCB_CONSTRAINT*>& aConstraints )
+ {
+     if( aConstraints.empty() )
+         return;
+ 
+-    BOARD_COMMIT commit( aFrame );
++    std::unique_ptr<BOARD_COMMIT> commitPtr = makeCommit();
++    BOARD_COMMIT&                 commit = *commitPtr;
+ 
+     for( PCB_CONSTRAINT* constraint : aConstraints )
+     {
+-        ApplyConstraintImmediately( aBoard, constraint, nullptr,
++        ApplyConstraintImmediately( m_board, constraint, nullptr,
+                                     [&]( BOARD_ITEM* aItem )
+                                     {
+                                         commit.Modify( aItem );
+@@ -278,6 +278,7 @@ protected:
+ 
+         if( id == ID_POPUP_PCB_SELECT_CUSTOM_WIDTH )
+         {
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (no frame shows this menu)
+             DIALOG_TRACK_VIA_SIZE sizeDlg( frame, bds );
+ 
+             if( sizeDlg.ShowModal() == wxID_OK )
+@@ -285,6 +286,7 @@ protected:
+                 bds.UseCustomTrackViaSize( true );
+                 bds.m_UseConnectedTrackWidth = false;
+             }
++#endif
+         }
+         else if( id >= ID_POPUP_PCB_SELECT_VIASIZE1 && id <= ID_POPUP_PCB_SELECT_VIASIZE16 )
+         {
+@@ -445,12 +447,12 @@ void DRAWING_TOOL::Reset( RESET_REASON aReason )
+     m_frame = getEditFrame<PCB_BASE_EDIT_FRAME>();
+ 
+     // Re-initialize session attributes
+-    const BOARD_DESIGN_SETTINGS& bds = m_frame->GetDesignSettings();
++    const BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+ 
+     if( aReason == RESET_REASON::SHUTDOWN )
+         return;
+ 
+-    m_layer = m_frame->GetActiveLayer();
++    m_layer = activeLayer();
+     m_stroke.SetWidth( bds.GetLineThickness( m_layer ) );
+     m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
+     m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+@@ -493,105 +495,304 @@ void DRAWING_TOOL::UpdateStatusBar() const
+ }
+ 
+ 
+-int DRAWING_TOOL::DrawLine( const TOOL_EVENT& aEvent )
++/// drawShapeBegin() .. drawShapeEnd(): the loop's state.
++struct DRAWING_TOOL::SHAPE_LOOP
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
++    SHAPE_LOOP( DRAWING_TOOL& aTool, const TOOL_EVENT& aToolEvent, PCB_SHAPE** aGraphic,
++                std::optional<VECTOR2D> aStartingPoint, std::stack<PCB_SHAPE*>* aCommittedGraphics, SHAPE_T aShape,
++                EDA_UNITS aUserUnits ) :
++            tool( aToolEvent ),
++            graphic( aGraphic ),
++            startingPoint( aStartingPoint ),
++            committedGraphics( aCommittedGraphics ),
++            shape( aShape ),
++            userUnits( aUserUnits ),
++            grid( aTool.m_toolMgr, aTool.magneticSettings() ),
++            // drawing assistant overlay
++            // TODO: workaround because EDA_SHAPE_TYPE_T is not visible from commons.
++            twoPointAsst( twoPointMgr, pcbIUScale, aUserUnits,
++                          ( aShape == SHAPE_T::ELLIPSE || aShape == SHAPE_T::ELLIPSE_ARC )
++                                  ? KIGFX::PREVIEW::GEOM_SHAPE::RECT
++                                  : static_cast<KIGFX::PREVIEW::GEOM_SHAPE>( aShape ) )
++    {
++    }
+ 
+-    if( m_inDrawingTool )
+-        return 0;
++    TOOL_EVENT              tool;
++    PCB_SHAPE**             graphic;
++    std::optional<VECTOR2D> startingPoint;
++    std::stack<PCB_SHAPE*>* committedGraphics;
++    SHAPE_T                 shape;
++    EDA_UNITS               userUnits;
++    PCB_GRID_HELPER         grid;
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    // geometric construction manager
++    KIGFX::PREVIEW::TWO_POINT_GEOMETRY_MANAGER twoPointMgr;
++    KIGFX::PREVIEW::TWO_POINT_ASSISTANT        twoPointAsst;
+ 
+-    BOARD_ITEM*             parent = m_frame->GetModel();
+-    PCB_SHAPE*              line = new PCB_SHAPE( parent );
+-    BOARD_COMMIT            commit( m_frame );
+-    SCOPED_DRAW_MODE        scopedDrawMode( m_mode, MODE::LINE );
+-    std::optional<VECTOR2D> startingPoint;
+-    std::stack<PCB_SHAPE*>  committedLines;
++    bool       started = false;
++    bool       cancelled = false;
++    bool       multiPhase = false;
++    PCB_SHAPE* marker = nullptr;
++    bool       isLocalOriginSet = true;
++    VECTOR2I   cursorPos;
+ 
+-    line->SetShape( SHAPE_T::SEGMENT );
+-    line->SetFlags( IS_NEW );
++    /// The starting point a host clicks (no event loop to deliver PrimeTool()'s click)
++    std::optional<VECTOR2D> primed;
++};
+ 
+-    if( aEvent.HasPosition() )
+-        startingPoint = getViewControls()->GetCursorPosition( !aEvent.DisableGridSnapping() );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;      // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++/// drawManagedShapeBegin() .. drawManagedShapeEnd(): the loop's state.
++struct DRAWING_TOOL::MANAGED_LOOP
++{
++    MANAGED_LOOP( DRAWING_TOOL& aTool, const TOOL_EVENT& aToolEvent, std::unique_ptr<PCB_SHAPE>& aGraphic,
++                  SHAPE_DRAW_BEHAVIOR& aBehavior, VECTOR2I* aLastClick ) :
++            tool( aToolEvent ),
++            graphicPtr( aGraphic ),
++            graphic( aGraphic.get() ),
++            behavior( aBehavior ),
++            lastClick( aLastClick ),
++            grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
+ 
+-    Activate();
++    TOOL_EVENT                  tool;
++    std::unique_ptr<PCB_SHAPE>& graphicPtr;
++    PCB_SHAPE*                  graphic;
++    SHAPE_DRAW_BEHAVIOR&        behavior;
++    VECTOR2I*                   lastClick;
++
++    // Add a VIEW_GROUP that serves as a preview for the new item
++    PCB_SELECTION                     preview;
++    PCB_GRID_HELPER                   grid;
++    std::unique_ptr<ARC_MODE_SESSION> arcSession;
++
++    bool started = false;
++    bool cancelled = false;
++    bool finished = false;
++};
++
++
++/// drawZoneBegin() .. drawZoneEnd(): the loop's state.
++struct DRAWING_TOOL::ZONE_LOOP
++{
++    ZONE_LOOP( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, ZONE_MODE aZoneMode,
++               const ZONE_CREATE_HELPER::PARAMS& aParams ) :
++            originalEvent( aEvent ),
++            zoneMode( aZoneMode ),
++            params( aParams ),
++            zoneTool( aTool, params ),
++            polyGeomMgr( zoneTool ),
++            grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    TOOL_EVENT                 originalEvent;   // This can change out from under us when the event loop runs
++    ZONE_MODE                  zoneMode;
++    ZONE_CREATE_HELPER::PARAMS params;
++    ZONE_CREATE_HELPER         zoneTool;
++
++    // the geometry manager which handles the zone geometry, and hands the calculated points
++    // over to the zone creator tool
++    POLYGON_GEOM_MANAGER polyGeomMgr;
++    bool                 started = false;
++    PCB_GRID_HELPER      grid;
++};
++
++
++/**
++ * A tool's run: its shapes one after another, as each Draw*() loop draws them.  Prepare() is the
++ * set-up before the tool is activated (false: nothing to draw), Start() the set-up after it.
++ * Begin() sets the next shape's loop up, Event() hands it one event (false when the shape's loop
++ * ended), End() finishes that loop and does what the Draw*() loop does with its result (commit the
++ * shape, chain the next one): false when the tool ends.
++ */
++class DRAWING_TOOL::RUN
++{
++public:
++    RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode ) :
++            m_tool( aTool ),
++            m_event( aEvent ),
++            m_mode( aMode )
++    {
++    }
++
++    virtual ~RUN() = default;
++
++    virtual bool Prepare() = 0;
++    virtual void Start() {}
++    virtual void Begin() = 0;
++    virtual bool Event( TOOL_EVENT& aEvent ) = 0;
++    virtual bool End( bool aShutdown ) = 0;
++
++    virtual bool                        InProgress() const = 0;
++    virtual const PCB_SHAPE*            Shape() const { return nullptr; }
++    virtual const POLYGON_GEOM_MANAGER* Polygon() const { return nullptr; }
++
++    /// The point the shape's loop primed the tool with (without a frame, the host clicks it)
++    virtual std::optional<VECTOR2D> Primed() const = 0;
++
++    MODE Mode() const { return m_mode; }
++
++protected:
++    DRAWING_TOOL& m_tool;
++    TOOL_EVENT    m_event;      // This can change out from under us when the event loop runs
++    MODE          m_mode;
++};
++
++
++/// The tools drawShape*() draws for: lines, rectangles, circles and ellipses.
++class DRAWING_TOOL::SHAPE_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    SHAPE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode, SHAPE_T aShapeType ) :
++            RUN( aTool, aEvent, aMode ),
++            m_shapeType( aShapeType )
++    {
++    }
++
++    ~SHAPE_RUN() override
++    {
++        delete m_graphic;
++    }
++
++    bool Prepare() override
++    {
++        m_parent = m_tool.model();
++        m_graphic = newShape();
++        m_commit = m_tool.makeCommit();
++
++        if( m_event.HasPosition() )
++            m_startingPoint = m_tool.getViewControls()->GetCursorPosition( !m_event.DisableGridSnapping() );
++
++        return true;
++    }
++
++    void Begin() override
++    {
++        m_loop = m_tool.drawShapeBegin( m_event, &m_graphic, m_startingPoint, committed() );
++    }
++
++    bool Event( TOOL_EVENT& aEvent ) override
++    {
++        return m_tool.drawShapeEvent( *m_loop, &aEvent );
++    }
++
++    bool InProgress() const override;
++    const PCB_SHAPE* Shape() const override { return InProgress() ? m_graphic : nullptr; }
++    std::optional<VECTOR2D> Primed() const override;
++
++protected:
++    /// The shape's loop's end: true if it drew a shape (or the tool goes on without one)
++    bool endLoop( bool aShutdown )
++    {
++        bool drawn = m_tool.drawShapeEnd( *m_loop, aShutdown );
++        m_loop.reset();
++        return drawn;
++    }
++
++    virtual PCB_SHAPE* newShape()
++    {
++        PCB_SHAPE* shape = new PCB_SHAPE( m_parent );
++        shape->SetShape( m_shapeType );
++        shape->SetFilled( false );
++        shape->SetFlags( IS_NEW );
++        return shape;
++    }
++
++    virtual std::stack<PCB_SHAPE*>* committed() { return nullptr; }
++
++    SHAPE_T                       m_shapeType;
++    std::unique_ptr<SHAPE_LOOP>   m_loop;
++    PCB_SHAPE*                    m_graphic = nullptr;
++    BOARD_ITEM*                   m_parent = nullptr;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    std::optional<VECTOR2D>       m_startingPoint;
++};
++
++
++/// DrawLine(): lines chained end to start, each its own commit.
++class DRAWING_TOOL::LINE_RUN : public DRAWING_TOOL::SHAPE_RUN
++{
++public:
++    LINE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            SHAPE_RUN( aTool, aEvent, MODE::LINE, SHAPE_T::SEGMENT )
++    {
++    }
+ 
+-    while( drawShape( originalEvent, &line, startingPoint, &committedLines ) )
++    bool End( bool aShutdown ) override
+     {
++        if( !endLoop( aShutdown ) )
++            return false;
++
++        PCB_SHAPE*& line = m_graphic;
++
+         if( line )
+         {
+-            commit.Add( line );
++            m_commit->Add( line );
+ 
+             std::vector<PCB_CONSTRAINT*> snaps;
+ 
+-            if( GetAutoConstraints() )
++            if( m_tool.GetAutoConstraints() )
+             {
+-                snaps = stageAutoConstraints( m_board, line, parent, commit,
+-                                              GetAngleSnapMode() != LEADER_MODE::DIRECT );
++                snaps = stageAutoConstraints( m_tool.m_board, line, m_parent, *m_commit,
++                                              m_tool.GetAngleSnapMode() != LEADER_MODE::DIRECT );
+             }
+ 
+-            commit.Push( _( "Draw Line" ) );
+-            snapAutoConstraints( m_frame, m_board, snaps );
+-            startingPoint = VECTOR2D( line->GetEnd() );
+-            committedLines.push( line );
++            m_commit->Push( _( "Draw Line" ) );
++            m_tool.snapAutoConstraints( snaps );
++            m_startingPoint = VECTOR2D( line->GetEnd() );
++            m_committedLines.push( line );
+         }
+         else
+         {
+-            startingPoint = std::nullopt;
++            m_startingPoint = std::nullopt;
+         }
+ 
+-        line = new PCB_SHAPE( parent );
++        line = newShape();
++        return true;
++    }
++
++protected:
++    PCB_SHAPE* newShape() override
++    {
++        PCB_SHAPE* line = new PCB_SHAPE( m_parent );
+         line->SetShape( SHAPE_T::SEGMENT );
+         line->SetFlags( IS_NEW );
++        return line;
+     }
+ 
+-    return 0;
+-}
+-
+-
+-int DRAWING_TOOL::DrawRectangle( const TOOL_EVENT& aEvent )
+-{
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    std::stack<PCB_SHAPE*>* committed() override { return &m_committedLines; }
+ 
+-    bool                    isTextBox = aEvent.IsAction( &PCB_ACTIONS::drawTextBox );
+-    PCB_SHAPE*              rect = nullptr;
+-    BOARD_COMMIT            commit( m_frame );
+-    BOARD_ITEM*             parent = m_frame->GetModel();
+-    SCOPED_DRAW_MODE        scopedDrawMode( m_mode, MODE::RECTANGLE );
+-    std::optional<VECTOR2D> startingPoint;
++private:
++    std::stack<PCB_SHAPE*> m_committedLines;
++};
+ 
+-    rect = isTextBox ? new PCB_TEXTBOX( parent ) : new PCB_SHAPE( parent );
+-    rect->SetShape( SHAPE_T::RECTANGLE );
+-    rect->SetFilled( false );
+-    rect->SetFlags( IS_NEW );
+ 
+-    if( aEvent.HasPosition() )
+-        startingPoint = getViewControls()->GetCursorPosition( !aEvent.DisableGridSnapping() );
++/// DrawRectangle(): rectangles, or text boxes (their properties dialog first).
++class DRAWING_TOOL::RECT_RUN : public DRAWING_TOOL::SHAPE_RUN
++{
++public:
++    RECT_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            SHAPE_RUN( aTool, aEvent, MODE::RECTANGLE, SHAPE_T::RECTANGLE ),
++            m_isTextBox( aEvent.IsAction( &PCB_ACTIONS::drawTextBox ) )
++    {
++    }
+ 
+-    TOOL_EVENT         originalEvent = aEvent;      // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++    bool End( bool aShutdown ) override
++    {
++        if( !endLoop( aShutdown ) )
++            return false;
+ 
+-    Activate();
++        PCB_SHAPE*& rect = m_graphic;
+ 
+-    while( drawShape( originalEvent, &rect, startingPoint, nullptr ) )
+-    {
+         if( rect )
+         {
+             bool cancelled = false;
+ 
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (HostStart() refuses text boxes)
+             if( PCB_TEXTBOX* textbox = dynamic_cast<PCB_TEXTBOX*>( rect ) )
+-                cancelled = m_frame->ShowTextBoxPropertiesDialog( textbox ) != wxID_OK;
++                cancelled = m_tool.m_frame->ShowTextBoxPropertiesDialog( textbox ) != wxID_OK;
++#endif
+ 
+             if( cancelled )
+             {
+@@ -601,258 +802,740 @@ int DRAWING_TOOL::DrawRectangle( const TOOL_EVENT& aEvent )
+             else
+             {
+                 rect->Normalize();
+-                commit.Add( rect );
+-                commit.Push( isTextBox ? _( "Draw Text Box" ) : _( "Draw Rectangle" ) );
++                m_commit->Add( rect );
++                m_commit->Push( m_isTextBox ? _( "Draw Text Box" ) : _( "Draw Rectangle" ) );
+ 
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, rect );
++                m_tool.selectItem( rect );
+             }
+         }
+ 
+-        rect = isTextBox ? new PCB_TEXTBOX( parent ) : new PCB_SHAPE( parent );
++        rect = newShape();
++        m_startingPoint = std::nullopt;
++        return true;
++    }
++
++protected:
++    PCB_SHAPE* newShape() override
++    {
++        PCB_SHAPE* rect = m_isTextBox ? new PCB_TEXTBOX( m_parent ) : new PCB_SHAPE( m_parent );
+         rect->SetShape( SHAPE_T::RECTANGLE );
+         rect->SetFilled( false );
+         rect->SetFlags( IS_NEW );
+-        startingPoint = std::nullopt;
++        return rect;
+     }
+ 
+-    return 0;
+-}
+-
+-
+-int DRAWING_TOOL::DrawCircle( const TOOL_EVENT& aEvent )
+-{
+-    return runSimpleShapeDraw( aEvent, SHAPE_T::CIRCLE, MODE::CIRCLE, _( "Draw Circle" ),
+-                               [this]( const TOOL_EVENT& e, PCB_SHAPE** s, std::optional<VECTOR2D> sp )
+-                               {
+-                                   return drawShape( e, s, sp, nullptr );
+-                               } );
+-}
+-
+-
+-int DRAWING_TOOL::DrawEllipse( const TOOL_EVENT& aEvent )
+-{
+-    return runSimpleShapeDraw( aEvent, SHAPE_T::ELLIPSE, MODE::ELLIPSE, _( "Draw Ellipse" ),
+-                               [this]( const TOOL_EVENT& e, PCB_SHAPE** s, std::optional<VECTOR2D> sp )
+-                               {
+-                                   return drawShape( e, s, sp, nullptr );
+-                               } );
+-}
++private:
++    bool m_isTextBox;
++};
+ 
+ 
+-int DRAWING_TOOL::DrawArc( const TOOL_EVENT& aEvent )
++/// DrawCircle(), DrawEllipse(): one shape per commit.
++class DRAWING_TOOL::SIMPLE_RUN : public DRAWING_TOOL::SHAPE_RUN
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++public:
++    SIMPLE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, SHAPE_T aShapeType, MODE aMode,
++                const wxString& aCommitLabel ) :
++            SHAPE_RUN( aTool, aEvent, aMode, aShapeType ),
++            m_commitLabel( aCommitLabel )
++    {
++    }
+ 
+-    BOARD_ITEM*             parent = m_frame->GetModel();
+-    std::unique_ptr<PCB_SHAPE> arc = std::make_unique<PCB_SHAPE>( parent );
+-    BOARD_COMMIT            commit( m_frame );
+-    SCOPED_DRAW_MODE        scopedDrawMode( m_mode, MODE::ARC );
+-    std::vector<VECTOR2D>   initialPts;
++    bool End( bool aShutdown ) override
++    {
++        if( !endLoop( aShutdown ) )
++            return false;
+ 
+-    arc->SetShape( SHAPE_T::ARC );
+-    arc->SetFlags( IS_NEW );
++        PCB_SHAPE*& shape = m_graphic;
+ 
+-    TOOL_EVENT         originalEvent = aEvent;      // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++        if( shape )
++        {
++            m_commit->Add( shape );
+ 
+-    Activate();
++            std::vector<PCB_CONSTRAINT*> snaps;
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
++            if( m_tool.GetAutoConstraints() )
++                snaps = stageAutoConstraints( m_tool.m_board, shape, m_parent, *m_commit, false );
+ 
+-    ARC_DRAW_BEHAVIOR arcBehavior( pcbIUScale, m_frame->GetUserUnits() );
++            m_commit->Push( m_commitLabel );
++            m_tool.snapAutoConstraints( snaps );
++            m_tool.selectItem( shape );
++        }
+ 
+-    APP_SETTINGS_BASE* cfg = m_frame->config();
++        shape = newShape();
++        m_startingPoint = std::nullopt;
++        return true;
++    }
+ 
+-    m_frame->SelectToolbarAction( PCB_ACTIONS::DrawArcForMode( StartArcDrawMode( aEvent, cfg, arcBehavior ) ) );
++private:
++    wxString m_commitLabel;
++};
+ 
+-    std::optional<ARC_TANGENT_SEED> tangentSeed;
+-    VECTOR2I                        lastClick;
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++/// The tools drawManagedShape*() draws for: arcs, elliptical arcs and Bezier curves.
++class DRAWING_TOOL::MANAGED_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    MANAGED_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode, SHAPE_T aShapeType ) :
++            RUN( aTool, aEvent, aMode ),
++            m_shapeType( aShapeType )
++    {
++    }
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    bool Prepare() override
+     {
+-        result = drawManagedShape( originalEvent, arc, arcBehavior, initialPts, tangentSeed, &lastClick );
++        m_parent = m_tool.model();
++        m_graphic = newShape();
++        m_commit = m_tool.makeCommit();
++        return true;
++    }
+ 
+-        tangentSeed.reset();
++    void Begin() override
++    {
++        m_loop = m_tool.drawManagedShapeBegin( m_event, m_graphic, behavior(), m_initialPts, m_tangentSeed,
++                                               &m_lastClick );
++    }
+ 
+-        if( arc )
+-        {
+-            PCB_SHAPE* committedArc = arc.get();
++    bool Event( TOOL_EVENT& aEvent ) override
++    {
++        return m_loop && m_tool.drawManagedShapeEvent( *m_loop, &aEvent );
++    }
+ 
+-            // The mode can change mid-draw so chain from whatever the settings hold now
+-            if( result == SHAPE_DRAW_RESULT::NEXT_SHAPE && cfg && cfg->m_ArcDrawMode == ARC_DRAW_MODE::TANGENT )
+-                tangentSeed = ArcTangentSeedNear( *committedArc, lastClick );
++    bool InProgress() const override;
++    const PCB_SHAPE* Shape() const override { return InProgress() ? m_graphic.get() : nullptr; }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
+ 
+-            commit.Add( arc.release() );
++protected:
++    SHAPE_DRAW_RESULT endLoop( bool aShutdown )
++    {
++        SHAPE_DRAW_RESULT result = m_loop ? m_tool.drawManagedShapeEnd( *m_loop, aShutdown )
++                                          : SHAPE_DRAW_RESULT::CANCELLED;
++        m_loop.reset();
++        return result;
++    }
+ 
+-            std::vector<PCB_CONSTRAINT*> snaps;
++    std::unique_ptr<PCB_SHAPE> newShape()
++    {
++        std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( m_parent );
++        shape->SetShape( m_shapeType );
++        shape->SetFlags( IS_NEW );
++        return shape;
++    }
+ 
+-            if( GetAutoConstraints() )
+-                snaps = stageAutoConstraints( m_board, committedArc, parent, commit, false );
++    /// Commit a finished shape as the Draw*() loop does.
++    void commitShape( PCB_SHAPE* aShape, const wxString& aLabel )
++    {
++        m_commit->Add( aShape );
+ 
+-            commit.Push( _( "Draw Arc" ) );
+-            snapAutoConstraints( m_frame, m_board, snaps );
++        std::vector<PCB_CONSTRAINT*> snaps;
+ 
+-            m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, committedArc );
+-        }
++        if( m_tool.GetAutoConstraints() )
++            snaps = stageAutoConstraints( m_tool.m_board, aShape, m_parent, *m_commit, false );
+ 
+-        arc = std::make_unique<PCB_SHAPE>( parent );
+-        arc->SetShape( SHAPE_T::ARC );
+-        arc->SetFlags( IS_NEW );
++        m_commit->Push( aLabel );
++        m_tool.snapAutoConstraints( snaps );
+ 
+-        initialPts.clear();
++        m_tool.selectItem( aShape );
+     }
+ 
+-    return 0;
+-}
+-
+-
+-int DRAWING_TOOL::DrawEllipseArc( const TOOL_EVENT& aEvent )
+-{
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    virtual SHAPE_DRAW_BEHAVIOR& behavior() = 0;
+ 
+-    BOARD_ITEM*                parent = m_frame->GetModel();
+-    std::unique_ptr<PCB_SHAPE> arc = std::make_unique<PCB_SHAPE>( parent );
+-    BOARD_COMMIT               commit( m_frame );
+-    SCOPED_DRAW_MODE           scopedDrawMode( m_mode, MODE::ELLIPSE_ARC );
+-    std::vector<VECTOR2D>      initialPts;
++    SHAPE_T                         m_shapeType;
++    std::unique_ptr<MANAGED_LOOP>   m_loop;
++    std::unique_ptr<PCB_SHAPE>      m_graphic;
++    BOARD_ITEM*                     m_parent = nullptr;
++    std::unique_ptr<BOARD_COMMIT>   m_commit;
++    std::vector<VECTOR2D>           m_initialPts;
++    std::optional<ARC_TANGENT_SEED> m_tangentSeed;
++    VECTOR2I                        m_lastClick;
++};
+ 
+-    arc->SetShape( SHAPE_T::ELLIPSE_ARC );
+-    arc->SetFlags( IS_NEW );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;      // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++/// DrawArc(): arcs in the arc draw mode, a tangent arc chained from the last one.
++class DRAWING_TOOL::ARC_RUN : public DRAWING_TOOL::MANAGED_RUN
++{
++public:
++    ARC_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::ARC, SHAPE_T::ARC ),
++            m_arcBehavior( pcbIUScale, aTool.userUnits() )
++    {
++    }
+ 
+-    Activate();
++    void Start() override
++    {
++        if( m_event.HasPosition() )
++            m_initialPts.push_back( m_tool.snapEventPosition( m_event ) );
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
++        m_cfg = m_tool.drawSettings();
+ 
+-    ELLIPSE_ARC_DRAW_BEHAVIOR ellipseBehavior( pcbIUScale, m_frame->GetUserUnits() );
++        ARC_DRAW_MODE mode = StartArcDrawMode( m_event, m_cfg, m_arcBehavior );
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++        if( m_tool.m_frame )
++            m_tool.m_frame->SelectToolbarAction( PCB_ACTIONS::DrawArcForMode( mode ) );
++    }
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    bool End( bool aShutdown ) override
+     {
+-        result = drawManagedShape( originalEvent, arc, ellipseBehavior, initialPts );
++        SHAPE_DRAW_RESULT           result = endLoop( aShutdown );
++        std::unique_ptr<PCB_SHAPE>& arc = m_graphic;
++
++        m_tangentSeed.reset();
+ 
+         if( arc )
+         {
+             PCB_SHAPE* committedArc = arc.get();
+-            commit.Add( arc.release() );
+-
+-            std::vector<PCB_CONSTRAINT*> snaps;
+ 
+-            if( GetAutoConstraints() )
+-                snaps = stageAutoConstraints( m_board, committedArc, parent, commit, false );
+-
+-            commit.Push( _( "Draw Elliptical Arc" ) );
+-            snapAutoConstraints( m_frame, m_board, snaps );
++            // The mode can change mid-draw so chain from whatever the settings hold now
++            if( result == SHAPE_DRAW_RESULT::NEXT_SHAPE && m_cfg && m_cfg->m_ArcDrawMode == ARC_DRAW_MODE::TANGENT )
++                m_tangentSeed = ArcTangentSeedNear( *committedArc, m_lastClick );
+ 
+-            m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, committedArc );
++            commitShape( arc.release(), _( "Draw Arc" ) );
+         }
+ 
+-        arc = std::make_unique<PCB_SHAPE>( parent );
+-        arc->SetShape( SHAPE_T::ELLIPSE_ARC );
+-        arc->SetFlags( IS_NEW );
+-
+-        initialPts.clear();
++        arc = newShape();
++        m_initialPts.clear();
++        return result == SHAPE_DRAW_RESULT::NEXT_SHAPE;
+     }
+ 
+-    return 0;
+-}
++private:
++    SHAPE_DRAW_BEHAVIOR& behavior() override { return m_arcBehavior; }
++
++    ARC_DRAW_BEHAVIOR  m_arcBehavior;
++    APP_SETTINGS_BASE* m_cfg = nullptr;
++};
+ 
+ 
+-int DRAWING_TOOL::DrawBezier( const TOOL_EVENT& aEvent )
++/// DrawEllipseArc()
++class DRAWING_TOOL::ELLIPSE_ARC_RUN : public DRAWING_TOOL::MANAGED_RUN
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
++public:
++    ELLIPSE_ARC_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::ELLIPSE_ARC, SHAPE_T::ELLIPSE_ARC ),
++            m_ellipseBehavior( pcbIUScale, aTool.userUnits() )
++    {
++    }
+ 
+-    if( m_inDrawingTool )
+-        return 0;
++    void Start() override
++    {
++        if( m_event.HasPosition() )
++            m_initialPts.push_back( m_tool.snapEventPosition( m_event ) );
++    }
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    bool End( bool aShutdown ) override
++    {
++        SHAPE_DRAW_RESULT           result = endLoop( aShutdown );
++        std::unique_ptr<PCB_SHAPE>& arc = m_graphic;
+ 
+-    BOARD_ITEM*               parent = m_frame->GetModel();
+-    std::unique_ptr<PCB_SHAPE> bezier = std::make_unique<PCB_SHAPE>( parent );
+-    BOARD_COMMIT              commit( m_frame );
+-    SCOPED_DRAW_MODE          scopedDrawMode( m_mode, MODE::BEZIER );
+-    std::vector<VECTOR2D>     initialPts;
++        if( arc )
++            commitShape( arc.release(), _( "Draw Elliptical Arc" ) );
+ 
+-    bezier->SetShape( SHAPE_T::BEZIER );
+-    bezier->SetFlags( IS_NEW );
++        arc = newShape();
++        m_initialPts.clear();
++        return result == SHAPE_DRAW_RESULT::NEXT_SHAPE;
++    }
+ 
+-    TOOL_EVENT         originalEvent = aEvent;      // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++private:
++    SHAPE_DRAW_BEHAVIOR& behavior() override { return m_ellipseBehavior; }
+ 
+-    Activate();
++    ELLIPSE_ARC_DRAW_BEHAVIOR m_ellipseBehavior;
++};
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
+ 
+-    BEZIER_DRAW_BEHAVIOR bezierBehavior( pcbIUScale, m_frame->GetUserUnits() );
++/// DrawBezier(): curves chained end to start, tangent-continuous.
++class DRAWING_TOOL::BEZIER_RUN : public DRAWING_TOOL::MANAGED_RUN
++{
++public:
++    BEZIER_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::BEZIER, SHAPE_T::BEZIER ),
++            m_bezierBehavior( pcbIUScale, aTool.userUnits() )
++    {
++    }
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++    void Start() override
++    {
++        if( m_event.HasPosition() )
++            m_initialPts.push_back( m_tool.snapEventPosition( m_event ) );
++    }
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    bool End( bool aShutdown ) override
+     {
+-        result = drawManagedShape( originalEvent, bezier, bezierBehavior, initialPts );
++        SHAPE_DRAW_RESULT           result = endLoop( aShutdown );
++        std::unique_ptr<PCB_SHAPE>& bezier = m_graphic;
+ 
+         if( bezier )
+         {
+             // Chain: next bezier starts at the end of this one
+-            initialPts.clear();
+-            initialPts.push_back( bezier->GetEnd() );
++            m_initialPts.clear();
++            m_initialPts.push_back( bezier->GetEnd() );
+ 
+             // If the last control arm is non-zero, mirror it for tangent continuity
+             if( bezier->GetEnd() != bezier->GetBezierC2() )
+             {
+                 VECTOR2D mirroredC1 = bezier->GetEnd()
+                                       - ( bezier->GetBezierC2() - bezier->GetEnd() );
+-                initialPts.push_back( mirroredC1 );
++                m_initialPts.push_back( mirroredC1 );
+             }
+ 
+-            PCB_SHAPE* committedBezier = bezier.get();
+-            commit.Add( bezier.release() );
+-
+-            std::vector<PCB_CONSTRAINT*> snaps;
+-
+-            if( GetAutoConstraints() )
+-                snaps = stageAutoConstraints( m_board, committedBezier, parent, commit, false );
+-
+-            commit.Push( _( "Draw Bezier" ) );
+-            snapAutoConstraints( m_frame, m_board, snaps );
+-
+-            m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, committedBezier );
++            commitShape( bezier.release(), _( "Draw Bezier" ) );
+         }
+         else
+         {
+-            initialPts.clear();
++            m_initialPts.clear();
+         }
+ 
+-        bezier = std::make_unique<PCB_SHAPE>( parent );
+-        bezier->SetShape( SHAPE_T::BEZIER );
+-        bezier->SetFlags( IS_NEW );
++        bezier = newShape();
++        return result == SHAPE_DRAW_RESULT::NEXT_SHAPE;
+     }
+ 
++private:
++    SHAPE_DRAW_BEHAVIOR& behavior() override { return m_bezierBehavior; }
++
++    BEZIER_DRAW_BEHAVIOR m_bezierBehavior;
++};
++
++
++/// DrawZone(): one outline (zones, rule areas, graphic polygons, ...); the tool ends with it.
++class DRAWING_TOOL::ZONE_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    ZONE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode ) :
++            RUN( aTool, aEvent, aMode )
++    {
++    }
++
++    bool Prepare() override
++    {
++        m_loop = m_tool.drawZoneBegin( m_event );
++        return m_loop != nullptr;
++    }
++
++    void Start() override;
++    void Begin() override {}
++
++    bool Event( TOOL_EVENT& aEvent ) override
++    {
++        return m_tool.drawZoneEvent( *m_loop, &aEvent );
++    }
++
++    bool End( bool aShutdown ) override
++    {
++        m_tool.drawZoneEnd( *m_loop );
++        return false;
++    }
++
++    bool                        InProgress() const override;
++    const POLYGON_GEOM_MANAGER* Polygon() const override;
++    std::optional<VECTOR2D>     Primed() const override { return m_primed; }
++
++private:
++    std::unique_ptr<ZONE_LOOP> m_loop;
++    std::optional<VECTOR2D>    m_primed;
++};
++
++
++void DRAWING_TOOL::runShapes( RUN& aRun )
++{
++    aRun.Begin();
++
++    while( TOOL_EVENT* evt = Wait() )
++    {
++        if( !aRun.Event( *evt ) )
++        {
++            if( !aRun.End( false ) )
++                return;
++
++            aRun.Begin();
++        }
++    }
++
++    // A shutdown must end the run rather than start another shape
++    aRun.End( true );
++}
++
++
++std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEvent )
++{
++    if( aEvent.IsAction( &PCB_ACTIONS::drawLine ) )
++        return std::make_unique<LINE_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawRectangle ) || aEvent.IsAction( &PCB_ACTIONS::drawTextBox ) )
++        return std::make_unique<RECT_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawCircle ) )
++        return std::make_unique<SIMPLE_RUN>( *this, aEvent, SHAPE_T::CIRCLE, MODE::CIRCLE, _( "Draw Circle" ) );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawEllipse ) )
++        return std::make_unique<SIMPLE_RUN>( *this, aEvent, SHAPE_T::ELLIPSE, MODE::ELLIPSE, _( "Draw Ellipse" ) );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawEllipseArc ) )
++        return std::make_unique<ELLIPSE_ARC_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawArc ) || aEvent.IsAction( &PCB_ACTIONS::drawArcCenter )
++        || aEvent.IsAction( &PCB_ACTIONS::drawArcStartEndMid )
++        || aEvent.IsAction( &PCB_ACTIONS::drawArcStartEndCenter )
++        || aEvent.IsAction( &PCB_ACTIONS::drawArcTangent )
++        || aEvent.IsAction( &PCB_ACTIONS::drawArcStartDirEnd ) )
++    {
++        return std::make_unique<ARC_RUN>( *this, aEvent );
++    }
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawBezier ) )
++        return std::make_unique<BEZIER_RUN>( *this, aEvent );
++
++    MODE zoneDrawMode = MODE::ZONE;
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawRuleArea ) )
++        zoneDrawMode = MODE::KEEPOUT;
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawPolygon ) )
++        zoneDrawMode = MODE::GRAPHIC_POLYGON;
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawViaStitchArea ) )
++        zoneDrawMode = MODE::STITCH;
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawPolygon ) || aEvent.IsAction( &PCB_ACTIONS::drawZone )
++        || aEvent.IsAction( &PCB_ACTIONS::drawCopperThievingZone ) || aEvent.IsAction( &PCB_ACTIONS::drawRuleArea )
++        || aEvent.IsAction( &PCB_ACTIONS::drawZoneCutout ) || aEvent.IsAction( &PCB_ACTIONS::drawSimilarZone )
++        || aEvent.IsAction( &PCB_ACTIONS::drawViaStitchArea ) )
++    {
++        return std::make_unique<ZONE_RUN>( *this, aEvent, zoneDrawMode );
++    }
++
++    return nullptr;
++}
++
++
++int DRAWING_TOOL::runDrawTool( const TOOL_EVENT& aEvent )
++{
++    if( m_isFootprintEditor && !m_frame->GetModel() )
++        return 0;
++
++    if( m_inDrawingTool )
++        return 0;
++
++    REENTRANCY_GUARD guard( &m_inDrawingTool );
++
++    std::unique_ptr<RUN> run = makeRun( aEvent );
++
++    if( !run )
++        return 0;
++
++    SCOPED_DRAW_MODE scopedDrawMode( m_mode, run->Mode() );
++
++    if( !run->Prepare() )
++        return 0;
++
++    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
++
++    Activate();
++    run->Start();
++    runShapes( *run );
++
+     return 0;
+ }
+ 
+ 
++int DRAWING_TOOL::DrawLine( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawRectangle( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawCircle( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawEllipse( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawArc( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawEllipseArc( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++int DRAWING_TOOL::DrawBezier( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++void DRAWING_TOOL::SetHostHandlers( HOST_COMMIT_FACTORY aCommits, std::function<void()> aUndoLastPush )
++{
++    m_hostCommits = std::move( aCommits );
++    m_hostUndo = std::move( aUndoLastPush );
++}
++
++
++bool DRAWING_TOOL::HostStart( const TOOL_EVENT& aAction )
++{
++    if( m_inDrawingTool || m_hostRun )
++        return false;
++
++    std::unique_ptr<RUN> run = makeRun( aAction );
++
++    if( !run )
++        return false;
++
++    // Without a frame there are no dialogs: a text box's properties and the settings of zones,
++    // rule areas and via stitching come from them
++    if( !m_frame && ( aAction.IsAction( &PCB_ACTIONS::drawTextBox )
++                      || ( dynamic_cast<ZONE_RUN*>( run.get() ) && run->Mode() != MODE::GRAPHIC_POLYGON ) ) )
++    {
++        return false;
++    }
++
++    m_inDrawingTool = true;
++    m_mode = run->Mode();
++
++    if( !run->Prepare() )
++    {
++        m_inDrawingTool = false;
++        m_mode = MODE::NONE;
++        return false;
++    }
++
++    m_hostRun = std::move( run );
++    m_hostRun->Start();
++    hostBegin();
++    return m_hostRun != nullptr;
++}
++
++
++void DRAWING_TOOL::hostBegin()
++{
++    m_hostRun->Begin();
++
++    // PrimeTool()'s click at the starting point, which an event loop would deliver first
++    if( std::optional<VECTOR2D> primed = m_hostRun->Primed() )
++    {
++        TOOL_EVENT prime( TC_MOUSE, TA_PRIME, BUT_LEFT );
++        prime.SetMousePosition( *primed );
++        HostEvent( prime );
++    }
++}
++
++
++bool DRAWING_TOOL::HostEvent( const TOOL_EVENT& aEvent )
++{
++    if( !m_hostRun )
++        return false;
++
++    TOOL_EVENT evt = aEvent;
++
++    if( m_hostRun->Event( evt ) )
++        return true;
++
++    if( m_hostRun->End( false ) )
++    {
++        hostBegin();
++        return m_hostRun != nullptr;
++    }
++
++    m_hostRun.reset();
++    m_inDrawingTool = false;
++    m_mode = MODE::NONE;
++    return false;
++}
++
++
++void DRAWING_TOOL::HostStop()
++{
++    if( !m_hostRun )
++        return;
++
++    m_hostRun->End( true );
++    m_hostRun.reset();
++    m_inDrawingTool = false;
++    m_mode = MODE::NONE;
++}
++
++
++bool DRAWING_TOOL::HostInProgress() const
++{
++    return m_hostRun && m_hostRun->InProgress();
++}
++
++
++const PCB_SHAPE* DRAWING_TOOL::HostShape() const
++{
++    return m_hostRun ? m_hostRun->Shape() : nullptr;
++}
++
++
++const POLYGON_GEOM_MANAGER* DRAWING_TOOL::HostPolygon() const
++{
++    return m_hostRun ? m_hostRun->Polygon() : nullptr;
++}
++
++
++std::unique_ptr<BOARD_COMMIT> DRAWING_TOOL::makeCommit()
++{
++    if( m_hostCommits )
++        return m_hostCommits();
++
++    return std::make_unique<BOARD_COMMIT>( m_frame );
++}
++
++
++PCB_LAYER_ID DRAWING_TOOL::activeLayer() const
++{
++    if( m_frame )
++        return m_frame->GetActiveLayer();
++
++    return getView()->GetPainter()->GetSettings()->GetActiveLayer();
++}
++
++
++BOARD_ITEM_CONTAINER* DRAWING_TOOL::model() const
++{
++    if( m_frame )
++        return m_frame->GetModel();
++
++    return m_board;
++}
++
++
++MAGNETIC_SETTINGS* DRAWING_TOOL::magneticSettings() const
++{
++    if( m_frame )
++        return m_frame->GetMagneticItemsSettings();
++
++    static MAGNETIC_SETTINGS fallback;
++
++    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() ) )
++        return &cfg->m_MagneticItems;
++
++    return &fallback;
++}
++
++
++APP_SETTINGS_BASE* DRAWING_TOOL::drawSettings() const
++{
++    if( m_frame )
++        return m_frame->config();
++
++    return m_toolMgr->GetSettings();
++}
++
++
++EDA_UNITS DRAWING_TOOL::userUnits() const
++{
++    return m_frame ? m_frame->GetUserUnits() : EDA_UNITS::MM;
++}
++
++
++void DRAWING_TOOL::clearSelection()
++{
++    if( m_frame )
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++    else if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
++        selTool->ClearSelection( true );
++}
++
++
++void DRAWING_TOOL::selectItem( EDA_ITEM* aItem )
++{
++    if( m_frame )
++        m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, aItem );
++    else if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
++    {
++        selTool->AddItemToSel( aItem, true );
++        selTool->GetSelection().SetIsHover( false );
++    }
++}
++
++
++void DRAWING_TOOL::showLayer( PCB_LAYER_ID aLayer )
++{
++#ifndef KICAD_WEB_CORE  // no appearance panel in the web core
++    if( m_frame )
++    {
++        m_frame->GetAppearancePanel()->SetLayerVisible( aLayer, true );
++        m_frame->GetCanvas()->Refresh();
++    }
++#endif
++}
++
++
++void DRAWING_TOOL::setMsgPanel( EDA_ITEM* aItem )
++{
++    if( m_frame )
++        m_frame->SetMsgPanel( aItem );
++}
++
++
++void DRAWING_TOOL::setCursor( KICURSOR aCursor )
++{
++    if( m_frame )
++        m_frame->GetCanvas()->SetCurrentCursor( aCursor );
++}
++
++
++void DRAWING_TOOL::undoLastPush()
++{
++    if( m_frame )
++    {
++        if( PICKED_ITEMS_LIST* undo = m_frame->PopCommandFromUndoList() )
++        {
++            m_frame->PutDataInPreviousState( undo );
++            m_frame->ClearListAndDeleteItems( undo );
++            delete undo;
++        }
++    }
++    else if( m_hostUndo )
++    {
++        m_hostUndo();
++    }
++}
++
++
++bool DRAWING_TOOL::SHAPE_RUN::InProgress() const
++{
++    return m_loop && m_loop->started;
++}
++
++
++std::optional<VECTOR2D> DRAWING_TOOL::SHAPE_RUN::Primed() const
++{
++    return m_loop ? m_loop->primed : std::nullopt;
++}
++
++
++bool DRAWING_TOOL::MANAGED_RUN::InProgress() const
++{
++    return m_loop && m_loop->started;
++}
++
++
++bool DRAWING_TOOL::ZONE_RUN::InProgress() const
++{
++    return m_loop && m_loop->started;
++}
++
++
++const POLYGON_GEOM_MANAGER* DRAWING_TOOL::ZONE_RUN::Polygon() const
++{
++    return InProgress() ? &m_loop->polyGeomMgr : nullptr;
++}
++
++
+ int DRAWING_TOOL::PlaceReferenceImage( const TOOL_EVENT& aEvent )
+ {
+     if( m_inDrawingTool )
+@@ -2914,22 +3597,22 @@ static void updateSegmentFromGeometryMgr( const KIGFX::PREVIEW::TWO_POINT_GEOMET
+ }
+ 
+ 
+-bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic, std::optional<VECTOR2D> aStartingPoint,
+-                              std::stack<PCB_SHAPE*>* aCommittedGraphics )
++std::unique_ptr<DRAWING_TOOL::SHAPE_LOOP> DRAWING_TOOL::drawShapeBegin( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
++                                                                     std::optional<VECTOR2D> aStartingPoint,
++                                                                     std::stack<PCB_SHAPE*>* aCommittedGraphics )
+ {
+     SHAPE_T shape = ( *aGraphic )->GetShape();
+ 
+     wxASSERT( shape == SHAPE_T::SEGMENT || shape == SHAPE_T::CIRCLE || shape == SHAPE_T::RECTANGLE
+               || shape == SHAPE_T::ELLIPSE || shape == SHAPE_T::ELLIPSE_ARC );
+ 
+-    const BOARD_DESIGN_SETTINGS& bds = m_frame->GetDesignSettings();
+-    EDA_UNITS                    userUnits = m_frame->GetUserUnits();
+-    PCB_GRID_HELPER              grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    PCB_SHAPE*&                  graphic = *aGraphic;
++    const BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
++    std::unique_ptr<SHAPE_LOOP>  loop = std::make_unique<SHAPE_LOOP>( *this, aTool, aGraphic, aStartingPoint,
++                                                                      aCommittedGraphics, shape, userUnits() );
+ 
+-    if( m_layer != m_frame->GetActiveLayer() )
++    if( m_layer != activeLayer() )
+     {
+-        m_layer = m_frame->GetActiveLayer();
++        m_layer = activeLayer();
+         m_stroke.SetWidth( bds.GetLineThickness( m_layer ) );
+         m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
+         m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+@@ -2944,49 +3627,85 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic, std
+     }
+ 
+     // Turn shapes on if they are off, so that the created object will be visible after completion
+-    m_frame->SetObjectVisible( LAYER_FILLED_SHAPES );
+-
+-    // geometric construction manager
+-    KIGFX::PREVIEW::TWO_POINT_GEOMETRY_MANAGER twoPointMgr;
+-
+-    // drawing assistant overlay
+-    // TODO: workaround because EDA_SHAPE_TYPE_T is not visible from commons.
+-    KIGFX::PREVIEW::GEOM_SHAPE          geomShape = ( shape == SHAPE_T::ELLIPSE || shape == SHAPE_T::ELLIPSE_ARC )
+-                                                            ? KIGFX::PREVIEW::GEOM_SHAPE::RECT
+-                                                            : static_cast<KIGFX::PREVIEW::GEOM_SHAPE>( shape );
+-    KIGFX::PREVIEW::TWO_POINT_ASSISTANT twoPointAsst( twoPointMgr, pcbIUScale, userUnits, geomShape );
++#ifndef KICAD_WEB_CORE  // no appearance panel in the web core
++    if( m_frame )
++        m_frame->SetObjectVisible( LAYER_FILLED_SHAPES );
++#endif
+ 
+     // Add a VIEW_GROUP that serves as a preview for the new item
+     m_preview.Clear();
+     m_view->Add( &m_preview );
+-    m_view->Add( &twoPointAsst );
++    m_view->Add( &loop->twoPointAsst );
+ 
+-    bool       started = false;
+-    bool       cancelled = false;
+-    bool       multiPhase = false;
+-    PCB_SHAPE* marker = nullptr;
+-    bool       isLocalOriginSet = ( m_frame->GetScreen()->m_LocalOrigin != VECTOR2D( 0, 0 ) );
+-    VECTOR2I   cursorPos = m_controls->GetMousePosition();
++    // Without a frame there is no local origin to set
++    loop->isLocalOriginSet = !m_frame || ( m_frame->GetScreen()->m_LocalOrigin != VECTOR2D( 0, 0 ) );
++    loop->cursorPos = m_controls->GetMousePosition();
++
++    m_controls->ShowCursor( true );
++    m_controls->ForceCursorPosition( false );
++    // Set initial cursor
++    setCursor( KICURSOR::PENCIL );
++
++    // Without a frame no event loop runs: the host moves the pointer and clicks the starting point
++    if( m_frame )
++        m_toolMgr->PostAction( ACTIONS::refreshPreview );
++
++    if( aStartingPoint )
++    {
++        if( m_frame )
++            m_toolMgr->PrimeTool( *aStartingPoint );
++        else
++            loop->primed = *aStartingPoint;
++    }
++
++    return loop;
++}
++
++
++void DRAWING_TOOL::drawShapeCleanup( SHAPE_LOOP& aLoop )
++{
++    m_preview.Clear();
++    m_view->Update( &m_preview );
++    delete *aLoop.graphic;
++    *aLoop.graphic = nullptr;
++
++    delete aLoop.marker;
++    aLoop.marker = nullptr;
++
++    if( !aLoop.isLocalOriginSet )
++        m_frame->GetScreen()->m_LocalOrigin = VECTOR2D( 0, 0 );
++}
++
++
++bool DRAWING_TOOL::drawShapeEvent( SHAPE_LOOP& aLoop, TOOL_EVENT* evt )
++{
++    const TOOL_EVENT&                           aTool = aLoop.tool;
++    const SHAPE_T                               shape = aLoop.shape;
++    const BOARD_DESIGN_SETTINGS&                bds = m_board->GetDesignSettings();
++    EDA_UNITS&                                  userUnits = aLoop.userUnits;
++    PCB_GRID_HELPER&                            grid = aLoop.grid;
++    PCB_SHAPE*&                                 graphic = *aLoop.graphic;
++    std::optional<VECTOR2D>&                    aStartingPoint = aLoop.startingPoint;
++    std::stack<PCB_SHAPE*>*                     aCommittedGraphics = aLoop.committedGraphics;
++    KIGFX::PREVIEW::TWO_POINT_GEOMETRY_MANAGER& twoPointMgr = aLoop.twoPointMgr;
++    KIGFX::PREVIEW::TWO_POINT_ASSISTANT&        twoPointAsst = aLoop.twoPointAsst;
++    bool&                                       started = aLoop.started;
++    bool&                                       cancelled = aLoop.cancelled;
++    bool&                                       multiPhase = aLoop.multiPhase;
++    PCB_SHAPE*&                                 marker = aLoop.marker;
++    bool&                                       isLocalOriginSet = aLoop.isLocalOriginSet;
++    VECTOR2I&                                   cursorPos = aLoop.cursorPos;
+ 
+     auto setCursor =
+             [&]()
+             {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
++                this->setCursor( KICURSOR::PENCIL );
+             };
+ 
+     auto cleanup =
+             [&]()
+             {
+-                m_preview.Clear();
+-                m_view->Update( &m_preview );
+-                delete graphic;
+-                graphic = nullptr;
+-
+-                delete marker;
+-                marker = nullptr;
+-
+-                if( !isLocalOriginSet )
+-                    m_frame->GetScreen()->m_LocalOrigin = VECTOR2D( 0, 0 );
++                drawShapeCleanup( aLoop );
+             };
+ 
+     auto updateGraphicToCursor = [&]( const VECTOR2I& aCursorPos, LEADER_MODE aAngleSnap )
+@@ -3022,456 +3741,430 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic, std
+         updateSegmentFromGeometryMgr( twoPointMgr, graphic );
+     };
+ 
+-    m_controls->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
+-    // Set initial cursor
+     setCursor();
+ 
+-    m_toolMgr->PostAction( ACTIONS::refreshPreview );
+-
+-    if( aStartingPoint )
+-        m_toolMgr->PrimeTool( *aStartingPoint );
++    if( started )
++        setMsgPanel( graphic );
+ 
+-    TOOL_EVENT* evt = nullptr;
++    grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    auto angleSnap = GetAngleSnapMode();
+ 
+-    // Main loop: keep receiving events
+-    while( ( evt = Wait() ) )
++    // Drawing rectangles and circles ignore the snap behavior by default, but constrains
++    // when the modifier key is pressed
++    if( shape == SHAPE_T::RECTANGLE
++        || shape == SHAPE_T::CIRCLE
++        || shape == SHAPE_T::ELLIPSE
++        || shape == SHAPE_T::ELLIPSE_ARC )
+     {
+-        setCursor();
++        if( evt->Modifier( MD_CTRL ) )
++            angleSnap = LEADER_MODE::DEG45;
++        else
++            angleSnap = LEADER_MODE::DIRECT;
++    }
++    else
++    {
++        // All other drawing uses the snap mode, except that is disabled with the modifier key
++        if( evt->Modifier( MD_CTRL ) )
++            angleSnap = LEADER_MODE::DIRECT;
++    }
+ 
+-        if( started )
+-            m_frame->SetMsgPanel( graphic );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    cursorPos = evt->HasPosition() ? evt->Position() : m_controls->GetMousePosition();
++    cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, { m_layer }, GRID_GRAPHICS ).position,
++                                  COORDS_PADDING );
++    m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        auto angleSnap = GetAngleSnapMode();
++    if( evt->IsCancelInteractive() || ( started && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        cleanup();
+ 
+-        // Drawing rectangles and circles ignore the snap behavior by default, but constrains
+-        // when the modifier key is pressed
+-        if( shape == SHAPE_T::RECTANGLE
+-            || shape == SHAPE_T::CIRCLE
+-            || shape == SHAPE_T::ELLIPSE
+-            || shape == SHAPE_T::ELLIPSE_ARC )
++        if( !started )
+         {
+-            if( evt->Modifier( MD_CTRL ) )
+-                angleSnap = LEADER_MODE::DEG45;
+-            else
+-                angleSnap = LEADER_MODE::DIRECT;
++            // We've handled the cancel event.  Don't cancel other tools
++            evt->SetPassEvent( false );
++            cancelled = true;
+         }
+-        else
++
++        return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( evt->IsPointEditor() )
+         {
+-            // All other drawing uses the snap mode, except that is disabled with the modifier key
+-            if( evt->Modifier( MD_CTRL ) )
+-                angleSnap = LEADER_MODE::DIRECT;
++            // don't exit (the point editor runs in the background)
++            return true;
+         }
+ 
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        cursorPos = evt->HasPosition() ? evt->Position() : m_controls->GetMousePosition();
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, { m_layer }, GRID_GRAPHICS ).position,
+-                                      COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
+-
+-        if( evt->IsCancelInteractive() || ( started && evt->IsAction( &ACTIONS::undo ) ) )
++        if( evt->IsMoveTool() && m_frame )
+         {
+-            cleanup();
+-
+-            if( !started )
+-            {
+-                // We've handled the cancel event.  Don't cancel other tools
+-                evt->SetPassEvent( false );
+-                cancelled = true;
+-            }
+-
+-            break;
++            // Make sure we come back after the move tool is done
++            m_frame->PushTool( aTool );
+         }
+-        else if( evt->IsActivate() )
+-        {
+-            if( evt->IsPointEditor() )
+-            {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( aTool );
+-            }
++        cleanup();
++        cancelled = true;
++        return false;
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    {
++        if( m_layer != activeLayer() )
++        {
++            m_layer = activeLayer();
++            m_stroke.SetWidth( bds.GetLineThickness( m_layer ) );
++            m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
++            m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+ 
+-            cleanup();
+-            cancelled = true;
+-            break;
++            m_textAttrs.m_Size = bds.GetTextSize( m_layer );
++            m_textAttrs.m_StrokeWidth = bds.GetTextThickness( m_layer );
++            m_textAttrs.m_Italic = bds.GetTextItalic( m_layer );
++            m_textAttrs.m_KeepUpright = bds.GetTextUpright( m_layer );
++            m_textAttrs.m_Mirrored = m_board->IsBackLayer( m_layer );
++            m_textAttrs.m_Halign = GR_TEXT_H_ALIGN_LEFT;
++            m_textAttrs.m_Valign = GR_TEXT_V_ALIGN_TOP;
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++
++        if( graphic )
+         {
+-            if( m_layer != m_frame->GetActiveLayer() )
++            if( !m_view->IsLayerVisible( m_layer ) )
+             {
+-                m_layer = m_frame->GetActiveLayer();
+-                m_stroke.SetWidth( bds.GetLineThickness( m_layer ) );
+-                m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
+-                m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+-
+-                m_textAttrs.m_Size = bds.GetTextSize( m_layer );
+-                m_textAttrs.m_StrokeWidth = bds.GetTextThickness( m_layer );
+-                m_textAttrs.m_Italic = bds.GetTextItalic( m_layer );
+-                m_textAttrs.m_KeepUpright = bds.GetTextUpright( m_layer );
+-                m_textAttrs.m_Mirrored = m_board->IsBackLayer( m_layer );
+-                m_textAttrs.m_Halign = GR_TEXT_H_ALIGN_LEFT;
+-                m_textAttrs.m_Valign = GR_TEXT_V_ALIGN_TOP;
++                showLayer( m_layer );
+             }
+ 
+-            if( graphic )
+-            {
+-                if( !m_view->IsLayerVisible( m_layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
+-
+-                graphic->SetLayer( m_layer );
+-                graphic->SetStroke( m_stroke );
++            graphic->SetLayer( m_layer );
++            graphic->SetStroke( m_stroke );
+ 
+-                if( PCB_TEXTBOX* pcb_textbox = dynamic_cast<PCB_TEXTBOX*>( graphic ) )
+-                    pcb_textbox->SetAttributes( m_textAttrs );
++            if( PCB_TEXTBOX* pcb_textbox = dynamic_cast<PCB_TEXTBOX*>( graphic ) )
++                pcb_textbox->SetAttributes( m_textAttrs );
+ 
+-                m_view->Update( &m_preview );
+-                frame()->SetMsgPanel( graphic );
+-            }
+-            else
+-            {
+-                evt->SetPassEvent();
+-            }
++            m_view->Update( &m_preview );
++            setMsgPanel( graphic );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++        else
+         {
+-            if( !graphic )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++            evt->SetPassEvent();
++        }
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( !graphic )
++            m_toolMgr->VetoContextMenuMouseWarp();
+ 
++        if( m_frame )
+             m_menu->ShowContextMenu( selection() );
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                    || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        if( !graphic )
++            return false;
++
++        if( !started )
+         {
+-            if( !graphic )
+-                break;
++            clearSelection();
+ 
+-            if( !started )
++            if( aStartingPoint )
+             {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-
+-                if( aStartingPoint )
+-                {
+-                    cursorPos = *aStartingPoint;
+-                    aStartingPoint = std::nullopt;
+-                }
+-
+-                // Init the new item attributes
+-                if( graphic )   // always true, but Coverity can't seem to figure that out
+-                {
+-                    graphic->SetShape( static_cast<SHAPE_T>( shape ) );
+-                    graphic->SetFilled( false );
+-                    graphic->SetStroke( m_stroke );
+-                    graphic->SetLayer( m_layer );
+-                }
+-
+-                if( PCB_TEXTBOX* pcb_textbox = dynamic_cast<PCB_TEXTBOX*>( graphic ) )
+-                    pcb_textbox->SetAttributes( m_textAttrs );
+-
+-                grid.SetSkipPoint( cursorPos );
+-
+-                twoPointMgr.SetOrigin( cursorPos );
+-                twoPointMgr.SetEnd( cursorPos );
+-
+-                if( !isLocalOriginSet )
+-                    m_frame->GetScreen()->m_LocalOrigin = cursorPos;
+-
+-                m_preview.Add( graphic );
+-                frame()->SetMsgPanel( graphic );
+-                m_controls->SetAutoPan( true );
+-                m_controls->CaptureCursor( true );
+-
+-                if( !m_view->IsLayerVisible( m_layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
+-
+-                updateSegmentFromGeometryMgr( twoPointMgr, graphic );
+-
+-                if( shape == SHAPE_T::ELLIPSE_ARC )
+-                    graphic->SetEditState( 1 );
+-
+-                started = true;
++                cursorPos = *aStartingPoint;
++                aStartingPoint = std::nullopt;
+             }
+-            else if( multiPhase )
+-            {
+-                if( !graphic->ContinueEdit( cursorPos ) )
+-                {
+-                    // Multi-phase shape is complete
+-                    if( marker )
+-                    {
+-                        m_preview.Remove( marker );
+-                        delete marker;
+-                        marker = nullptr;
+-                    }
+ 
+-                    graphic->EndEdit();
+-                    graphic->ClearEditFlags();
+-                    graphic->SetFlags( IS_NEW );
+-                    m_preview.Clear();
+-                    break;
+-                }
+-            }
+-            else
++            // Init the new item attributes
++            if( graphic )   // always true, but Coverity can't seem to figure that out
+             {
+-                // The click decides the shape, wherever the last motion event left it
+-                updateGraphicToCursor( cursorPos, angleSnap );
++                graphic->SetShape( static_cast<SHAPE_T>( shape ) );
++                graphic->SetFilled( false );
++                graphic->SetStroke( m_stroke );
++                graphic->SetLayer( m_layer );
++            }
+ 
+-                // Check if the shape needs more clicks
+-                if( graphic->ContinueEdit( cursorPos ) )
+-                {
+-                    multiPhase = true;
+-                    m_view->Remove( &twoPointAsst );
+-                    m_view->Update( &m_preview );
+-                }
+-                else
+-                {
+-                    PCB_SHAPE* snapItem = dynamic_cast<PCB_SHAPE*>( grid.GetSnapped() );
++            if( PCB_TEXTBOX* pcb_textbox = dynamic_cast<PCB_TEXTBOX*>( graphic ) )
++                pcb_textbox->SetAttributes( m_textAttrs );
+ 
+-                    if( shape == SHAPE_T::SEGMENT && snapItem && graphic->GetLength() > 0 )
+-                    {
+-                        // User has clicked on the end of an existing segment, closing a path
+-                        BOARD_COMMIT commit( m_frame );
++            grid.SetSkipPoint( cursorPos );
+ 
+-                        commit.Add( graphic );
++            twoPointMgr.SetOrigin( cursorPos );
++            twoPointMgr.SetEnd( cursorPos );
+ 
+-                        std::vector<PCB_CONSTRAINT*> snaps;
++            if( !isLocalOriginSet )
++                m_frame->GetScreen()->m_LocalOrigin = cursorPos;
+ 
+-                        if( GetAutoConstraints() )
+-                        {
+-                            snaps = stageAutoConstraints( m_board, graphic, m_frame->GetModel(), commit,
+-                                                          GetAngleSnapMode() != LEADER_MODE::DIRECT );
+-                        }
++            m_preview.Add( graphic );
++            setMsgPanel( graphic );
++            m_controls->SetAutoPan( true );
++            m_controls->CaptureCursor( true );
+ 
+-                        commit.Push( _( "Draw Line" ) );
+-                        snapAutoConstraints( m_frame, m_board, snaps );
+-                        m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, graphic );
++            if( !m_view->IsLayerVisible( m_layer ) )
++            {
++                showLayer( m_layer );
++            }
+ 
+-                        graphic = nullptr;
+-                    }
+-                    else if( twoPointMgr.IsEmpty()
+-                            || evt->IsDblClick( BUT_LEFT )
+-                            || evt->IsAction( &ACTIONS::cursorDblClick ) )
+-                    {
+-                        // User has clicked twice in the same spot, meaning we're finished
+-                        delete graphic;
+-                        graphic = nullptr;
+-                    }
++            updateSegmentFromGeometryMgr( twoPointMgr, graphic );
+ 
+-                    m_preview.Clear();
+-                    twoPointMgr.Reset();
+-                    break;
+-                }
+-            }
++            if( shape == SHAPE_T::ELLIPSE_ARC )
++                graphic->SetEditState( 1 );
+ 
+-            twoPointMgr.SetEnd( GetClampedCoords( cursorPos ) );
++            started = true;
+         }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++        else if( multiPhase )
+         {
+-            if( multiPhase )
++            if( !graphic->ContinueEdit( cursorPos ) )
+             {
+-                graphic->CalcEdit( GetClampedCoords( cursorPos ) );
+-
+-                if( shape == SHAPE_T::ELLIPSE_ARC )
++                // Multi-phase shape is complete
++                if( marker )
+                 {
+-                    VECTOR2I markerPos = evalEllipsePoint( graphic, cursorPos );
+-
+-                    if( !marker )
+-                    {
+-                        marker = new PCB_SHAPE( static_cast<BOARD_ITEM*>( m_frame->GetModel() ) );
+-                        marker->SetShape( SHAPE_T::CIRCLE );
+-                        marker->SetFilled( true );
+-                        marker->SetLayer( m_layer );
+-                        marker->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
+-                        m_preview.Add( marker );
+-                    }
+-
+-                    int radius = KiROUND( m_view->ToWorld( 4 ) );
+-                    marker->SetStart( markerPos );
+-                    marker->SetEnd( markerPos + VECTOR2I( radius, 0 ) );
++                    m_preview.Remove( marker );
++                    delete marker;
++                    marker = nullptr;
+                 }
+ 
+-                m_view->Update( &m_preview );
+-                frame()->SetMsgPanel( graphic );
++                graphic->EndEdit();
++                graphic->ClearEditFlags();
++                graphic->SetFlags( IS_NEW );
++                m_preview.Clear();
++                return false;
+             }
+-            else
++        }
++        else
++        {
++            // The click decides the shape, wherever the last motion event left it
++            updateGraphicToCursor( cursorPos, angleSnap );
++
++            // Check if the shape needs more clicks
++            if( graphic->ContinueEdit( cursorPos ) )
+             {
+-                updateGraphicToCursor( cursorPos, angleSnap );
++                multiPhase = true;
++                m_view->Remove( &twoPointAsst );
+                 m_view->Update( &m_preview );
+-                m_view->Update( &twoPointAsst );
+             }
+-        }
+-        else if( started && (   evt->IsAction( &PCB_ACTIONS::doDelete )
+-                             || evt->IsAction( &ACTIONS::deleteLastPoint ) ) )
+-        {
+-            if( aCommittedGraphics && !aCommittedGraphics->empty() )
++            else
+             {
+-                twoPointMgr.SetOrigin( aCommittedGraphics->top()->GetStart() );
+-                twoPointMgr.SetEnd( aCommittedGraphics->top()->GetEnd() );
+-                aCommittedGraphics->pop();
++                PCB_SHAPE* snapItem = dynamic_cast<PCB_SHAPE*>( grid.GetSnapped() );
+ 
+-                // Snap guides persist in the grid helper until the tool exits, so a mid-draw
+-                // backup must clear them or they linger on screen.
+-                grid.FullReset();
++                if( shape == SHAPE_T::SEGMENT && snapItem && graphic->GetLength() > 0 )
++                {
++                    // User has clicked on the end of an existing segment, closing a path
++                    std::unique_ptr<BOARD_COMMIT> commitPtr = makeCommit();
++                    BOARD_COMMIT&                 commit = *commitPtr;
++
++                    commit.Add( graphic );
++
++                    std::vector<PCB_CONSTRAINT*> snaps;
++
++                    if( GetAutoConstraints() )
++                    {
++                        snaps = stageAutoConstraints( m_board, graphic, model(), commit,
++                                                      GetAngleSnapMode() != LEADER_MODE::DIRECT );
++                    }
+ 
+-                getViewControls()->WarpMouseCursor( twoPointMgr.GetEnd(), true );
++                    commit.Push( _( "Draw Line" ) );
++                    snapAutoConstraints( snaps );
++                    selectItem( graphic );
+ 
+-                if( PICKED_ITEMS_LIST* undo = m_frame->PopCommandFromUndoList() )
++                    graphic = nullptr;
++                }
++                else if( twoPointMgr.IsEmpty()
++                        || evt->IsDblClick( BUT_LEFT )
++                        || evt->IsAction( &ACTIONS::cursorDblClick ) )
+                 {
+-                    m_frame->PutDataInPreviousState( undo );
+-                    m_frame->ClearListAndDeleteItems( undo );
+-                    delete undo;
++                    // User has clicked twice in the same spot, meaning we're finished
++                    delete graphic;
++                    graphic = nullptr;
+                 }
+ 
+-                updateSegmentFromGeometryMgr( twoPointMgr, graphic );
+-                m_view->Update( &m_preview );
+-                m_view->Update( &twoPointAsst );
+-            }
+-            else
+-            {
+-                cleanup();
+-                break;
++                m_preview.Clear();
++                twoPointMgr.Reset();
++                return false;
+             }
+         }
+-        else if( graphic && evt->IsAction( &PCB_ACTIONS::incWidth ) )
+-        {
+-            m_stroke.SetWidth( m_stroke.GetWidth() + WIDTH_STEP );
+-            graphic->SetStroke( m_stroke );
+-            m_view->Update( &m_preview );
+-            frame()->SetMsgPanel( graphic );
+-        }
+-        else if( graphic && evt->IsAction( &PCB_ACTIONS::decWidth ) )
++
++        twoPointMgr.SetEnd( GetClampedCoords( cursorPos ) );
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        if( multiPhase )
+         {
+-            if( (unsigned) m_stroke.GetWidth() > WIDTH_STEP )
++            graphic->CalcEdit( GetClampedCoords( cursorPos ) );
++
++            if( shape == SHAPE_T::ELLIPSE_ARC )
+             {
+-                m_stroke.SetWidth( m_stroke.GetWidth() - WIDTH_STEP );
+-                graphic->SetStroke( m_stroke );
+-                m_view->Update( &m_preview );
+-                frame()->SetMsgPanel( graphic );
++                VECTOR2I markerPos = evalEllipsePoint( graphic, cursorPos );
++
++                if( !marker )
++                {
++                    marker = new PCB_SHAPE( static_cast<BOARD_ITEM*>( model() ) );
++                    marker->SetShape( SHAPE_T::CIRCLE );
++                    marker->SetFilled( true );
++                    marker->SetLayer( m_layer );
++                    marker->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
++                    m_preview.Add( marker );
++                }
++
++                int radius = KiROUND( m_view->ToWorld( 4 ) );
++                marker->SetStart( markerPos );
++                marker->SetEnd( markerPos + VECTOR2I( radius, 0 ) );
+             }
++
++            m_view->Update( &m_preview );
++            setMsgPanel( graphic );
+         }
+-        else if( started && evt->IsAction( &PCB_ACTIONS::properties ) )
++        else
+         {
+-            frame()->OnEditItemRequest( graphic );
++            updateGraphicToCursor( cursorPos, angleSnap );
+             m_view->Update( &m_preview );
+-            frame()->SetMsgPanel( graphic );
++            m_view->Update( &twoPointAsst );
+         }
+-        else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                             || evt->IsAction( &ACTIONS::redo ) ) )
++    }
++    else if( started && (   evt->IsAction( &PCB_ACTIONS::doDelete )
++                         || evt->IsAction( &ACTIONS::deleteLastPoint ) ) )
++    {
++        if( aCommittedGraphics && !aCommittedGraphics->empty() )
+         {
+-            wxBell();
++            twoPointMgr.SetOrigin( aCommittedGraphics->top()->GetStart() );
++            twoPointMgr.SetEnd( aCommittedGraphics->top()->GetEnd() );
++            aCommittedGraphics->pop();
++
++            // Snap guides persist in the grid helper until the tool exits, so a mid-draw
++            // backup must clear them or they linger on screen.
++            grid.FullReset();
++
++            getViewControls()->WarpMouseCursor( twoPointMgr.GetEnd(), true );
++
++            undoLastPush();
++
++            updateSegmentFromGeometryMgr( twoPointMgr, graphic );
++            m_view->Update( &m_preview );
++            m_view->Update( &twoPointAsst );
+         }
+-        else if( evt->IsAction( &ACTIONS::resetLocalCoords ) )
++        else
+         {
+-            isLocalOriginSet = true;
+-            evt->SetPassEvent();
++            cleanup();
++            return false;
+         }
+-        else if( evt->IsAction( &ACTIONS::updateUnits ) )
++    }
++    else if( graphic && evt->IsAction( &PCB_ACTIONS::incWidth ) )
++    {
++        m_stroke.SetWidth( m_stroke.GetWidth() + WIDTH_STEP );
++        graphic->SetStroke( m_stroke );
++        m_view->Update( &m_preview );
++        setMsgPanel( graphic );
++    }
++    else if( graphic && evt->IsAction( &PCB_ACTIONS::decWidth ) )
++    {
++        if( (unsigned) m_stroke.GetWidth() > WIDTH_STEP )
+         {
+-            if( frame()->GetUserUnits() != userUnits )
+-            {
+-                userUnits = frame()->GetUserUnits();
+-                twoPointAsst.SetUnits( userUnits );
+-                m_view->Update( &twoPointAsst );
+-            }
+-            evt->SetPassEvent();
++            m_stroke.SetWidth( m_stroke.GetWidth() - WIDTH_STEP );
++            graphic->SetStroke( m_stroke );
++            m_view->Update( &m_preview );
++            setMsgPanel( graphic );
+         }
+-        else
++    }
++    else if( started && m_frame && evt->IsAction( &PCB_ACTIONS::properties ) )
++    {
++        frame()->OnEditItemRequest( graphic );
++        m_view->Update( &m_preview );
++        setMsgPanel( graphic );
++    }
++    else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                         || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_frame )
++            wxBell();
++    }
++    else if( evt->IsAction( &ACTIONS::resetLocalCoords ) )
++    {
++        isLocalOriginSet = true;
++        evt->SetPassEvent();
++    }
++    else if( evt->IsAction( &ACTIONS::updateUnits ) )
++    {
++        if( this->userUnits() != userUnits )
+         {
+-            evt->SetPassEvent();
++            userUnits = this->userUnits();
++            twoPointAsst.SetUnits( userUnits );
++            m_view->Update( &twoPointAsst );
+         }
++        evt->SetPassEvent();
++    }
++    else
++    {
++        evt->SetPassEvent();
+     }
+ 
++    return true;
++}
++
++
++bool DRAWING_TOOL::drawShapeEnd( SHAPE_LOOP& aLoop, bool aShutdown )
++{
+     // A shutdown must end the caller's loop rather than start another shape
+-    if( !evt )
++    if( aShutdown )
+     {
+-        cleanup();
+-        cancelled = true;
++        drawShapeCleanup( aLoop );
++        aLoop.cancelled = true;
+     }
+ 
+-    if( !isLocalOriginSet ) // reset the relative coordinate if it was not set before
++    if( !aLoop.isLocalOriginSet ) // reset the relative coordinate if it was not set before
+         m_frame->GetScreen()->m_LocalOrigin = VECTOR2D( 0, 0 );
+ 
+-    if( !multiPhase )
+-        m_view->Remove( &twoPointAsst );
++    if( !aLoop.multiPhase )
++        m_view->Remove( &aLoop.twoPointAsst );
+ 
+     m_view->Remove( &m_preview );
+ 
+     if( selection().Empty() )
+-        m_frame->SetMsgPanel( board() );
++        setMsgPanel( board() );
+ 
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    setCursor( KICURSOR::ARROW );
+     m_controls->SetAutoPan( false );
+     m_controls->CaptureCursor( false );
+     m_controls->ForceCursorPosition( false );
+ 
+-    return !cancelled;
++    return !aLoop.cancelled;
+ }
+ 
+ 
+ VECTOR2I DRAWING_TOOL::snapEventPosition( const TOOL_EVENT& aEvent )
+ {
+-    PCB_GRID_HELPER grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
++    PCB_GRID_HELPER grid( m_toolMgr, magneticSettings() );
+     grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
+ 
+-    SNAP_RESULT snap = grid.ResolveSnap( aEvent.Position(), LSET{ m_frame->GetActiveLayer() }, GRID_GRAPHICS );
++    SNAP_RESULT snap = grid.ResolveSnap( aEvent.Position(), LSET{ activeLayer() }, GRID_GRAPHICS );
+ 
+     return GetClampedCoords( snap.position, COORDS_PADDING );
+ }
+ 
+ 
+-SHAPE_DRAW_RESULT DRAWING_TOOL::drawManagedShape( const TOOL_EVENT& aTool, std::unique_ptr<PCB_SHAPE>& aGraphic,
+-                                                  SHAPE_DRAW_BEHAVIOR&         aBehavior,
+-                                                  const std::vector<VECTOR2D>& aInitialPts,
+-                                                  const std::optional<ARC_TANGENT_SEED>& aTangentSeed,
+-                                                  VECTOR2I*                    aLastClick )
++std::unique_ptr<DRAWING_TOOL::MANAGED_LOOP>
++DRAWING_TOOL::drawManagedShapeBegin( const TOOL_EVENT& aTool, std::unique_ptr<PCB_SHAPE>& aGraphic,
++                                     SHAPE_DRAW_BEHAVIOR& aBehavior, const std::vector<VECTOR2D>& aInitialPts,
++                                     const std::optional<ARC_TANGENT_SEED>& aTangentSeed, VECTOR2I* aLastClick )
+ {
+     if( !aGraphic )
+-        return SHAPE_DRAW_RESULT::CANCELLED;
++        return nullptr;
+ 
+     PCB_SHAPE* graphic = aGraphic.get();
+ 
+     aBehavior.Reset();
+ 
+-    if( m_layer != m_frame->GetActiveLayer() )
++    if( m_layer != activeLayer() )
+     {
+-        m_layer = m_frame->GetActiveLayer();
+-        m_stroke.SetWidth( m_frame->GetDesignSettings().GetLineThickness( m_layer ) );
++        m_layer = activeLayer();
++        m_stroke.SetWidth( m_board->GetDesignSettings().GetLineThickness( m_layer ) );
+         m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
+         m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+     }
+ 
++    std::unique_ptr<MANAGED_LOOP> loop = std::make_unique<MANAGED_LOOP>( *this, aTool, aGraphic, aBehavior,
++                                                                         aLastClick );
++    MANAGED_LOOP*                 l = loop.get();
++
+     // Add a VIEW_GROUP that serves as a preview for the new item
+-    PCB_SELECTION preview;
+-    m_view->Add( &preview );
++    m_view->Add( &loop->preview );
+     m_view->Add( &aBehavior.GetAssistant() );
+-    PCB_GRID_HELPER grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-
+-    auto setCursor =
+-            [&]()
+-            {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
+-            };
+-
+-    auto cleanup =
+-            [&] ()
+-            {
+-                preview.Clear();
+-                aGraphic.reset();
+-            };
+ 
+     // Clicking a graphic on the active layer starts a tangent arc from it instead of placing a start point
+     auto findTangentSeed =
+-            [&]( const VECTOR2I&, const VECTOR2I& aPos ) -> std::optional<ARC_TANGENT_SEED>
++            [this, l]( const VECTOR2I&, const VECTOR2I& aPos ) -> std::optional<ARC_TANGENT_SEED>
+             {
+                 const int tolerance = KiROUND( m_view->ToWorld( ARC_SEED_PICK_PIXELS ) );
+ 
+@@ -3489,7 +4182,7 @@ SHAPE_DRAW_RESULT DRAWING_TOOL::drawManagedShape( const TOOL_EVENT& aTool, std::
+                             return ArcTangentSeedAt( *aShape, aPos, tolerance );
+                         };
+ 
+-                if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( dynamic_cast<PCB_SHAPE*>( grid.GetSnapped() ) ) )
++                if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( dynamic_cast<PCB_SHAPE*>( l->grid.GetSnapped() ) ) )
+                     return seed;
+ 
+                 for( PCB_SHAPE* shape : CollectConstraintShapes( board(), m_layer ) )
+@@ -3501,32 +4194,34 @@ SHAPE_DRAW_RESULT DRAWING_TOOL::drawManagedShape( const TOOL_EVENT& aTool, std::
+                 return std::nullopt;
+             };
+ 
+-    ARC_MODE_SESSION arcSession( aBehavior, m_frame->config(), m_mode == MODE::ARC, aTangentSeed, findTangentSeed,
+-                                 [&]( ARC_DRAW_MODE aMode )
+-                                 {
+-                                     m_frame->SelectToolbarAction( PCB_ACTIONS::DrawArcForMode( aMode ) );
+-                                     m_toolMgr->PostAction( ACTIONS::refreshPreview );
+-                                 } );
++    loop->arcSession = std::make_unique<ARC_MODE_SESSION>(
++            aBehavior, drawSettings(), m_mode == MODE::ARC, aTangentSeed, findTangentSeed,
++            [this]( ARC_DRAW_MODE aMode )
++            {
++                // Without a frame the host moves the pointer after a mode change
++                if( m_frame )
++                {
++                    m_frame->SelectToolbarAction( PCB_ACTIONS::DrawArcForMode( aMode ) );
++                    m_toolMgr->PostAction( ACTIONS::refreshPreview );
++                }
++            } );
+ 
+     m_controls->ShowCursor( true );
+     m_controls->ForceCursorPosition( false );
+     // Set initial cursor
+-    setCursor();
++    setCursor( KICURSOR::PENCIL );
+ 
+-    bool started = false;
+-    bool cancelled = false;
+-    bool finished = false;
+-
+-    m_toolMgr->PostAction( ACTIONS::refreshPreview );
++    if( m_frame )
++        m_toolMgr->PostAction( ACTIONS::refreshPreview );
+ 
+     // Pre-load any initial points into the behaviour, advancing the construction
+     // state machine so that the next user click adds the subsequent point.
+     for( const VECTOR2D& pt : aInitialPts )
+-        arcSession.PlacePoint( pt, pt );
++        loop->arcSession->PlacePoint( pt, pt );
+ 
+     if( !aInitialPts.empty() || aTangentSeed )
+     {
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        clearSelection();
+ 
+         m_controls->SetAutoPan( true );
+         m_controls->CaptureCursor( true );
+@@ -3536,275 +4231,303 @@ SHAPE_DRAW_RESULT DRAWING_TOOL::drawManagedShape( const TOOL_EVENT& aTool, std::
+         graphic->SetStroke( m_stroke );
+ 
+         if( !m_view->IsLayerVisible( m_layer ) )
+-        {
+-            m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
+-            m_frame->GetCanvas()->Refresh();
+-        }
++            showLayer( m_layer );
+ 
+-        preview.Add( graphic );
+-        frame()->SetMsgPanel( graphic );
++        loop->preview.Add( graphic );
++        setMsgPanel( graphic );
+ 
+-        started = true;
++        loop->started = true;
+     }
+ 
+-    TOOL_EVENT* evt = nullptr;
+-
+-    // Main loop: keep receiving events
+-    while( ( evt = Wait() ) )
+-    {
+-        if( started )
+-            m_frame->SetMsgPanel( graphic );
+-
+-        setCursor();
+-
+-        graphic->SetLayer( m_layer );
+-
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        LEADER_MODE angleSnap = GetAngleSnapMode();
+-
+-        if( evt->Modifier( MD_CTRL ) )
+-            angleSnap = LEADER_MODE::DIRECT;
++    return loop;
++}
+ 
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        VECTOR2I cursorPos = m_controls->GetMousePosition();
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, graphic, GRID_GRAPHICS ).position, COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-        if( evt->IsCancelInteractive() )
+-        {
+-            cleanup();
++bool DRAWING_TOOL::drawManagedShapeEvent( MANAGED_LOOP& aLoop, TOOL_EVENT* evt )
++{
++    const TOOL_EVENT&    aTool = aLoop.tool;
++    PCB_SHAPE*           graphic = aLoop.graphic;
++    SHAPE_DRAW_BEHAVIOR& aBehavior = aLoop.behavior;
++    VECTOR2I*            aLastClick = aLoop.lastClick;
++    PCB_SELECTION&       preview = aLoop.preview;
++    PCB_GRID_HELPER&     grid = aLoop.grid;
++    ARC_MODE_SESSION&    arcSession = *aLoop.arcSession;
++    bool&                started = aLoop.started;
++    bool&                cancelled = aLoop.cancelled;
++    bool&                finished = aLoop.finished;
+ 
+-            if( !started )
++    auto setCursor =
++            [&]()
+             {
+-                // We've handled the cancel event.  Don't cancel other tools
+-                evt->SetPassEvent( false );
+-                cancelled = true;
+-            }
++                this->setCursor( KICURSOR::PENCIL );
++            };
+ 
+-            break;
+-        }
+-        else if( started && evt->IsAction( &ACTIONS::undo ) )
+-        {
+-            cleanup();
+-            break;
+-        }
+-        else if( arcSession.HandleModeEvent( *evt ) )
+-        {
+-            // A mode switch keeps the tool running rather than restarting it
+-        }
+-        else if( evt->IsActivate() )
+-        {
+-            if( evt->IsPointEditor() )
++    auto cleanup =
++            [&] ()
+             {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
++                preview.Clear();
++                aLoop.graphicPtr.reset();
++            };
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( aTool );
+-            }
++    if( started )
++        setMsgPanel( graphic );
+ 
+-            cleanup();
+-            cancelled = true;
+-            break;
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
+-        {
+-            if( !started )
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++    setCursor();
+ 
+-                m_controls->SetAutoPan( true );
+-                m_controls->CaptureCursor( true );
++    graphic->SetLayer( m_layer );
+ 
+-                // Init the new item attributes
+-                // (non-geometric, those are handled by the manager)
+-                graphic->SetStroke( m_stroke );
++    grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    LEADER_MODE angleSnap = GetAngleSnapMode();
+ 
+-                if( !m_view->IsLayerVisible( m_layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
++    if( evt->Modifier( MD_CTRL ) )
++        angleSnap = LEADER_MODE::DIRECT;
+ 
+-                preview.Add( graphic );
+-                frame()->SetMsgPanel( graphic );
+-                started = true;
+-            }
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = m_controls->GetMousePosition();
++    cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, graphic, GRID_GRAPHICS ).position, COORDS_PADDING );
++    m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-            arcSession.PlacePoint( cursorPos, cursorPos );
++    if( evt->IsCancelInteractive() )
++    {
++        cleanup();
+ 
+-            if( aLastClick )
+-                *aLastClick = cursorPos;
+-        }
+-        else if( evt->IsDblClick( BUT_LEFT )
+-                || evt->IsAction( &ACTIONS::cursorDblClick )
+-                || evt->IsAction( &ACTIONS::finishInteractive ) )
++        if( !started )
+         {
+-            // Keep whatever we have so far, and bail.  The caller commits it, but does
+-            // not start another shape in the chain.
+-            if( !started )
+-                cleanup();
+-
+-            finished = true;
+-            break;
++            // We've handled the cancel event.  Don't cancel other tools
++            evt->SetPassEvent( false );
++            cancelled = true;
+         }
+-        else if( evt->IsAction( &ACTIONS::deleteLastPoint ) || ( started && evt->IsAction( &ACTIONS::doDelete ) ) )
++
++        return false;
++    }
++    else if( started && evt->IsAction( &ACTIONS::undo ) )
++    {
++        cleanup();
++        return false;
++    }
++    else if( arcSession.HandleModeEvent( *evt ) )
++    {
++        // A mode switch keeps the tool running rather than restarting it
++    }
++    else if( evt->IsActivate() )
++    {
++        if( evt->IsPointEditor() )
+         {
+-            // Backspace is also doDelete's alternate hotkey, so a backup can arrive as either action
+-            // Snap guides persist in the grid helper until the tool exits, so a mid-draw backup
+-            // must clear them or they linger on screen.
+-            grid.FullReset();
+-            arcSession.RemoveLastPoint();
++            // don't exit (the point editor runs in the background)
++            return true;
+         }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
+-        {
+-            // set angle snap
+-            aBehavior.SetAngleSnap( angleSnap != LEADER_MODE::DIRECT );
+ 
+-            // update, but don't step the manager state
+-            aBehavior.SetCursorPosition( cursorPos );
++        if( evt->IsMoveTool() && m_frame )
++        {
++            // Make sure we come back after the move tool is done
++            m_frame->PushTool( aTool );
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++
++        cleanup();
++        cancelled = true;
++        return false;
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    {
++        if( !started )
+         {
+-            if( m_layer != m_frame->GetActiveLayer() )
+-            {
+-                m_layer = m_frame->GetActiveLayer();
+-                m_stroke.SetWidth( m_frame->GetDesignSettings().GetLineThickness( m_layer ) );
+-                m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
+-                m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+-            }
++            clearSelection();
+ 
+-            if( graphic )
+-            {
+-                if( !m_view->IsLayerVisible( m_layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
++            m_controls->SetAutoPan( true );
++            m_controls->CaptureCursor( true );
+ 
+-                graphic->SetLayer( m_layer );
+-                graphic->SetStroke( m_stroke );
+-                m_view->Update( &preview );
+-                frame()->SetMsgPanel( graphic );
+-            }
+-            else
++            // Init the new item attributes
++            // (non-geometric, those are handled by the manager)
++            graphic->SetStroke( m_stroke );
++
++            if( !m_view->IsLayerVisible( m_layer ) )
+             {
+-                evt->SetPassEvent();
++                showLayer( m_layer );
+             }
++
++            preview.Add( graphic );
++            setMsgPanel( graphic );
++            started = true;
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::properties ) )
++
++        arcSession.PlacePoint( cursorPos, cursorPos );
++
++        if( aLastClick )
++            *aLastClick = cursorPos;
++    }
++    else if( evt->IsDblClick( BUT_LEFT )
++            || evt->IsAction( &ACTIONS::cursorDblClick )
++            || evt->IsAction( &ACTIONS::finishInteractive ) )
++    {
++        // Keep whatever we have so far, and bail.  The caller commits it, but does
++        // not start another shape in the chain.
++        if( !started )
++            cleanup();
++
++        finished = true;
++        return false;
++    }
++    else if( evt->IsAction( &ACTIONS::deleteLastPoint ) || ( started && evt->IsAction( &ACTIONS::doDelete ) ) )
++    {
++        // Backspace is also doDelete's alternate hotkey, so a backup can arrive as either action
++        // Snap guides persist in the grid helper until the tool exits, so a mid-draw backup
++        // must clear them or they linger on screen.
++        grid.FullReset();
++        arcSession.RemoveLastPoint();
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        // set angle snap
++        aBehavior.SetAngleSnap( angleSnap != LEADER_MODE::DIRECT );
++
++        // update, but don't step the manager state
++        aBehavior.SetCursorPosition( cursorPos );
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    {
++        if( m_layer != activeLayer() )
+         {
+-            if( aBehavior.OnProperties( *graphic ) )
+-            {
+-                frame()->OnEditItemRequest( graphic );
+-                m_view->Update( &preview );
+-                frame()->SetMsgPanel( graphic );
+-                break;
+-            }
+-            else
+-            {
+-                evt->SetPassEvent();
+-            }
++            m_layer = activeLayer();
++            m_stroke.SetWidth( m_board->GetDesignSettings().GetLineThickness( m_layer ) );
++            m_stroke.SetLineStyle( LINE_STYLE::DEFAULT );
++            m_stroke.SetColor( COLOR4D::UNSPECIFIED );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            if( !graphic )
+-                m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-            m_menu->ShowContextMenu( selection() );
+-        }
+-        else if( evt->IsAction( &PCB_ACTIONS::incWidth ) )
++        if( graphic )
+         {
+-            m_stroke.SetWidth( m_stroke.GetWidth() + WIDTH_STEP );
+-
+-            if( graphic )
++            if( !m_view->IsLayerVisible( m_layer ) )
+             {
+-                graphic->SetStroke( m_stroke );
+-                m_view->Update( &preview );
+-                frame()->SetMsgPanel( graphic );
++                showLayer( m_layer );
+             }
+-        }
+-        else if( evt->IsAction( &PCB_ACTIONS::decWidth ) )
+-        {
+-            if( (unsigned) m_stroke.GetWidth() > WIDTH_STEP )
+-            {
+-                m_stroke.SetWidth( m_stroke.GetWidth() - WIDTH_STEP );
+ 
+-                if( graphic )
+-                {
+-                    graphic->SetStroke( m_stroke );
+-                    m_view->Update( &preview );
+-                    frame()->SetMsgPanel( graphic );
+-                }
+-            }
+-        }
+-        else if( evt->IsAction( &ACTIONS::arcPosture ) )
+-        {
+-            aBehavior.ToggleClockwise();
++            graphic->SetLayer( m_layer );
++            graphic->SetStroke( m_stroke );
++            m_view->Update( &preview );
++            setMsgPanel( graphic );
+         }
+-        else if( evt->IsAction( &ACTIONS::updateUnits ) )
++        else
+         {
+-            aBehavior.SetUnits( frame()->GetUserUnits() );
+-            m_view->Update( &aBehavior.GetAssistant() );
+             evt->SetPassEvent();
+         }
+-        else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                             || evt->IsAction( &ACTIONS::redo ) ) )
++    }
++    else if( m_frame && evt->IsAction( &PCB_ACTIONS::properties ) )
++    {
++        if( aBehavior.OnProperties( *graphic ) )
+         {
+-            wxBell();
++            frame()->OnEditItemRequest( graphic );
++            m_view->Update( &preview );
++            setMsgPanel( graphic );
++            return false;
+         }
+         else
+         {
+             evt->SetPassEvent();
+         }
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( !graphic )
++            m_toolMgr->VetoContextMenuMouseWarp();
++
++        if( m_frame )
++            m_menu->ShowContextMenu( selection() );
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::incWidth ) )
++    {
++        m_stroke.SetWidth( m_stroke.GetWidth() + WIDTH_STEP );
+ 
+-        if( aBehavior.IsComplete() )
++        if( graphic )
+         {
+-            break;
++            graphic->SetStroke( m_stroke );
++            m_view->Update( &preview );
++            setMsgPanel( graphic );
+         }
+-        else if( aBehavior.HasGeometryChanged() )
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::decWidth ) )
++    {
++        if( (unsigned) m_stroke.GetWidth() > WIDTH_STEP )
+         {
+-            aBehavior.ApplyToShape( *graphic );
+-            m_view->Update( &preview );
+-            m_view->Update( &aBehavior.GetAssistant() );
+-            aBehavior.ClearGeometryChanged();
++            m_stroke.SetWidth( m_stroke.GetWidth() - WIDTH_STEP );
+ 
+-            if( started )
+-                frame()->SetMsgPanel( graphic );
+-            else
+-                frame()->SetMsgPanel( board() );
++            if( graphic )
++            {
++                graphic->SetStroke( m_stroke );
++                m_view->Update( &preview );
++                setMsgPanel( graphic );
++            }
+         }
+     }
++    else if( evt->IsAction( &ACTIONS::arcPosture ) )
++    {
++        aBehavior.ToggleClockwise();
++    }
++    else if( evt->IsAction( &ACTIONS::updateUnits ) )
++    {
++        aBehavior.SetUnits( userUnits() );
++        m_view->Update( &aBehavior.GetAssistant() );
++        evt->SetPassEvent();
++    }
++    else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                         || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_frame )
++            wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
++
++    if( aBehavior.IsComplete() )
++    {
++        return false;
++    }
++    else if( aBehavior.HasGeometryChanged() )
++    {
++        aBehavior.ApplyToShape( *graphic );
++        m_view->Update( &preview );
++        m_view->Update( &aBehavior.GetAssistant() );
++        aBehavior.ClearGeometryChanged();
++
++        if( started )
++            setMsgPanel( graphic );
++        else
++            setMsgPanel( board() );
++    }
+ 
++    return true;
++}
++
++
++SHAPE_DRAW_RESULT DRAWING_TOOL::drawManagedShapeEnd( MANAGED_LOOP& aLoop, bool aShutdown )
++{
+     // A shutdown must end the caller's loop rather than start another shape
+-    if( !evt )
++    if( aShutdown )
+     {
+-        cleanup();
+-        cancelled = true;
++        aLoop.preview.Clear();
++        aLoop.graphicPtr.reset();
++        aLoop.cancelled = true;
+     }
+ 
+-    preview.Remove( graphic );
+-    m_view->Remove( &aBehavior.GetAssistant() );
+-    m_view->Remove( &preview );
++    aLoop.preview.Remove( aLoop.graphic );
++    m_view->Remove( &aLoop.behavior.GetAssistant() );
++    m_view->Remove( &aLoop.preview );
+ 
+     if( selection().Empty() )
+-        m_frame->SetMsgPanel( board() );
++        setMsgPanel( board() );
+ 
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    setCursor( KICURSOR::ARROW );
+     m_controls->SetAutoPan( false );
+     m_controls->CaptureCursor( false );
+     m_controls->ForceCursorPosition( false );
+ 
+-    if( cancelled )
++    if( aLoop.cancelled )
+     {
+-        aGraphic.reset();
++        aLoop.graphicPtr.reset();
+         return SHAPE_DRAW_RESULT::CANCELLED;
+     }
+ 
+-    return finished ? SHAPE_DRAW_RESULT::FINISHED : SHAPE_DRAW_RESULT::NEXT_SHAPE;
++    return aLoop.finished ? SHAPE_DRAW_RESULT::FINISHED : SHAPE_DRAW_RESULT::NEXT_SHAPE;
+ }
+ 
+ 
+@@ -3843,67 +4566,74 @@ bool DRAWING_TOOL::getSourceZoneForAction( ZONE_MODE aMode, ZONE** aZone )
+ }
+ 
+ 
+-int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
++std::unique_ptr<DRAWING_TOOL::ZONE_LOOP> DRAWING_TOOL::drawZoneBegin( const TOOL_EVENT& aEvent )
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-
+     ZONE_MODE zoneMode = aEvent.Parameter<ZONE_MODE>();
+-    MODE      drawMode = MODE::ZONE;
+-
+-    if( aEvent.IsAction( &PCB_ACTIONS::drawRuleArea ) )
+-        drawMode = MODE::KEEPOUT;
+-
+-    if( aEvent.IsAction( &PCB_ACTIONS::drawPolygon ) )
+-        drawMode = MODE::GRAPHIC_POLYGON;
+ 
+     const bool drawingThieving = aEvent.IsAction( &PCB_ACTIONS::drawCopperThievingZone );
+ 
+-    if( aEvent.IsAction( &PCB_ACTIONS::drawViaStitchArea ) )
+-        drawMode = MODE::STITCH;
+-
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, drawMode );
+-
+     // get a source zone, if we need one. We need it for:
+     // ZONE_MODE::CUTOUT (adding a hole to the source zone)
+     // ZONE_MODE::SIMILAR (creating a new zone using settings of source zone
+     ZONE* sourceZone = nullptr;
+ 
+     if( !getSourceZoneForAction( zoneMode, &sourceZone ) )
+-        return 0;
++        return nullptr;
+ 
+     // Turn zones on if they are off, so that the created object will be visible after completion
+-    m_frame->SetObjectVisible( LAYER_ZONES );
++#ifndef KICAD_WEB_CORE  // no appearance panel in the web core
++    if( m_frame )
++        m_frame->SetObjectVisible( LAYER_ZONES );
++#endif
+ 
+     ZONE_CREATE_HELPER::PARAMS params;
+ 
+-    params.m_keepout = drawMode == MODE::KEEPOUT;
++    params.m_keepout = m_mode == MODE::KEEPOUT;
+     params.m_thieving = drawingThieving;
+     params.m_mode = zoneMode;
+     params.m_sourceZone = sourceZone;
+-    params.m_layer = m_frame->GetActiveLayer();
++    params.m_layer = activeLayer();
+ 
+     if( zoneMode == ZONE_MODE::SIMILAR && !sourceZone->IsOnLayer( params.m_layer ) )
+         params.m_layer = sourceZone->GetFirstLayer();
+ 
+-    ZONE_CREATE_HELPER   zoneTool( *this, params );
+-    // the geometry manager which handles the zone geometry, and hands the calculated points
+-    // over to the zone creator tool
+-    POLYGON_GEOM_MANAGER polyGeomMgr( zoneTool );
+-    bool                 started     = false;
+-    PCB_GRID_HELPER      grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    TOOL_EVENT           originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER   raii( m_frame, originalEvent );
++    return std::make_unique<ZONE_LOOP>( *this, aEvent, zoneMode, params );
++}
++
++
++void DRAWING_TOOL::ZONE_RUN::Start()
++{
++    // Must be done after Activate() so that it gets set into the correct context
++    m_tool.m_controls->ShowCursor( true );
++    m_tool.m_controls->ForceCursorPosition( false );
++    // Set initial cursor
++    m_tool.setCursor( KICURSOR::PENCIL );
++
++    if( m_event.HasPosition() )
++    {
++        // Without a frame no event loop runs: the host clicks the point
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->PrimeTool( m_event.Position() );
++        else
++            m_primed = m_event.Position();
++    }
++}
++
++
++bool DRAWING_TOOL::drawZoneEvent( ZONE_LOOP& aLoop, TOOL_EVENT* evt )
++{
++    const ZONE_MODE             zoneMode = aLoop.zoneMode;
++    ZONE_CREATE_HELPER::PARAMS& params = aLoop.params;
++    ZONE_CREATE_HELPER&         zoneTool = aLoop.zoneTool;
++    POLYGON_GEOM_MANAGER&       polyGeomMgr = aLoop.polyGeomMgr;
++    bool&                       started = aLoop.started;
++    PCB_GRID_HELPER&            grid = aLoop.grid;
++    const TOOL_EVENT&           originalEvent = aLoop.originalEvent;
+ 
+     auto setCursor =
+             [&]()
+             {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
++                this->setCursor( KICURSOR::PENCIL );
+             };
+ 
+     auto cleanup =
+@@ -3921,183 +4651,180 @@ int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
+                 m_controls->CaptureCursor( false );
+             };
+ 
+-    Activate();
+-    // Must be done after Activate() so that it gets set into the correct context
+-    m_controls->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
+-    // Set initial cursor
+     setCursor();
+ 
+-    if( aEvent.HasPosition() )
+-        m_toolMgr->PrimeTool( aEvent.Position() );
+-
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        setCursor();
++    LSET layers( { activeLayer() } );
++    grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    LEADER_MODE angleSnap = GetAngleSnapMode();
+ 
+-        LSET layers( { m_frame->GetActiveLayer() } );
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        LEADER_MODE angleSnap = GetAngleSnapMode();
+-
+-        if( evt->Modifier( MD_CTRL ) )
+-            angleSnap = LEADER_MODE::DIRECT;
++    if( evt->Modifier( MD_CTRL ) )
++        angleSnap = LEADER_MODE::DIRECT;
+ 
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+ 
+-        VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : m_controls->GetMousePosition();
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, layers, GRID_GRAPHICS ).position, COORDS_PADDING );
++    VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : m_controls->GetMousePosition();
++    cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, layers, GRID_GRAPHICS ).position, COORDS_PADDING );
+ 
+-        m_controls->ForceCursorPosition( true, cursorPos );
++    m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-        polyGeomMgr.SetLeaderMode( angleSnap );
++    polyGeomMgr.SetLeaderMode( angleSnap );
+ 
+-        if( evt->IsCancelInteractive() )
++    if( evt->IsCancelInteractive() )
++    {
++        if( started )
+         {
+-            if( started )
+-            {
+-                cleanup();
+-            }
+-            else
+-            {
+-                // We've handled the cancel event.  Don't cancel other tools
+-                evt->SetPassEvent( false );
+-                break;
+-            }
++            cleanup();
+         }
+-        else if( evt->IsActivate() )
++        else
+         {
+-            if( started )
+-                cleanup();
+-
+-            if( evt->IsPointEditor() )
+-            {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
+-
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( originalEvent );
+-            }
+-
+-            break;
++            // We've handled the cancel event.  Don't cancel other tools
++            evt->SetPassEvent( false );
++            return false;
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    }
++    else if( evt->IsActivate() )
++    {
++        if( started )
++            cleanup();
++
++        if( evt->IsPointEditor() )
+         {
+-            if( zoneMode != ZONE_MODE::SIMILAR )
+-                params.m_layer = frame()->GetActiveLayer();
++            // don't exit (the point editor runs in the background)
++            return true;
++        }
+ 
+-            if( !m_view->IsLayerVisible( params.m_layer ) )
+-            {
+-                m_frame->GetAppearancePanel()->SetLayerVisible( params.m_layer, true );
+-                m_frame->GetCanvas()->Refresh();
+-            }
++        if( evt->IsMoveTool() && m_frame )
++        {
++            // Make sure we come back after the move tool is done
++            m_frame->PushTool( originalEvent );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++
++        return false;
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    {
++        if( zoneMode != ZONE_MODE::SIMILAR )
++            params.m_layer = activeLayer();
++
++        if( !m_view->IsLayerVisible( params.m_layer ) )
+         {
+-            if( !started )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++            showLayer( params.m_layer );
++        }
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( !started )
++            m_toolMgr->VetoContextMenuMouseWarp();
+ 
++        if( m_frame )
+             m_menu->ShowContextMenu( selection() );
+-        }
+-        // events that lock in nodes
+-        else if( evt->IsClick( BUT_LEFT )
+-                 || evt->IsAction( &ACTIONS::cursorClick )
+-                 || evt->IsDblClick( BUT_LEFT )
+-                 || evt->IsAction( &ACTIONS::cursorDblClick )
+-                 || evt->IsAction( &PCB_ACTIONS::closeOutline ) )
+-        {
+-            // Check if it is double click / closing line (so we have to finish the zone)
+-            const bool endPolygon = evt->IsDblClick( BUT_LEFT )
+-                                    || evt->IsAction( &PCB_ACTIONS::cursorDblClick )
+-                                    || evt->IsAction( &PCB_ACTIONS::closeOutline )
+-                                    || polyGeomMgr.NewPointClosesOutline( cursorPos );
++    }
++    // events that lock in nodes
++    else if( evt->IsClick( BUT_LEFT )
++             || evt->IsAction( &ACTIONS::cursorClick )
++             || evt->IsDblClick( BUT_LEFT )
++             || evt->IsAction( &ACTIONS::cursorDblClick )
++             || evt->IsAction( &PCB_ACTIONS::closeOutline ) )
++    {
++        // Check if it is double click / closing line (so we have to finish the zone)
++        const bool endPolygon = evt->IsDblClick( BUT_LEFT )
++                                || evt->IsAction( &PCB_ACTIONS::cursorDblClick )
++                                || evt->IsAction( &PCB_ACTIONS::closeOutline )
++                                || polyGeomMgr.NewPointClosesOutline( cursorPos );
+ 
+-            if( endPolygon )
+-            {
+-                polyGeomMgr.SetFinished();
+-                polyGeomMgr.Reset();
++        if( endPolygon )
++        {
++            polyGeomMgr.SetFinished();
++            polyGeomMgr.Reset();
+ 
+-                cleanup();
+-                break;
+-            }
+-            // adding a corner
+-            else if( polyGeomMgr.AddPoint( cursorPos ) )
++            cleanup();
++            return false;
++        }
++        // adding a corner
++        else if( polyGeomMgr.AddPoint( cursorPos ) )
++        {
++            if( !started )
+             {
+-                if( !started )
+-                {
+-                    started = true;
++                started = true;
+ 
+-                    m_controls->SetAutoPan( true );
+-                    m_controls->CaptureCursor( true );
++                m_controls->SetAutoPan( true );
++                m_controls->CaptureCursor( true );
+ 
+-                    if( !m_view->IsLayerVisible( params.m_layer ) )
+-                    {
+-                        m_frame->GetAppearancePanel()->SetLayerVisible( params.m_layer, true );
+-                        m_frame->GetCanvas()->Refresh();
+-                    }
++                if( !m_view->IsLayerVisible( params.m_layer ) )
++                {
++                    showLayer( params.m_layer );
+                 }
+             }
+         }
+-        else if( started && (   evt->IsAction( &ACTIONS::deleteLastPoint )
+-                             || evt->IsAction( &ACTIONS::doDelete )
+-                             || evt->IsAction( &ACTIONS::undo ) ) )
+-        {
+-            // Snap guides persist in the grid helper until the tool exits, so dropping a corner
+-            // must clear them or they linger on screen.
+-            grid.FullReset();
++    }
++    else if( started && (   evt->IsAction( &ACTIONS::deleteLastPoint )
++                         || evt->IsAction( &ACTIONS::doDelete )
++                         || evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        // Snap guides persist in the grid helper until the tool exits, so dropping a corner
++        // must clear them or they linger on screen.
++        grid.FullReset();
+ 
+-            if( std::optional<VECTOR2I> last = polyGeomMgr.DeleteLastCorner() )
+-            {
+-                cursorPos = last.value();
+-                getViewControls()->WarpMouseCursor( cursorPos, true );
+-                m_controls->ForceCursorPosition( true, cursorPos );
+-                polyGeomMgr.SetCursorPosition( cursorPos );
+-            }
+-            else
+-            {
+-                cleanup();
+-            }
+-        }
+-        else if( started && (   evt->IsMotion()
+-                             || evt->IsAction( &ACTIONS::refreshPreview )
+-                             || evt->IsDrag( BUT_LEFT ) ) )
++        if( std::optional<VECTOR2I> last = polyGeomMgr.DeleteLastCorner() )
+         {
++            cursorPos = last.value();
++            getViewControls()->WarpMouseCursor( cursorPos, true );
++            m_controls->ForceCursorPosition( true, cursorPos );
+             polyGeomMgr.SetCursorPosition( cursorPos );
+         }
+-        else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                             || evt->IsAction( &ACTIONS::redo ) ) )
+-        {
+-            wxBell();
+-        }
+-        else if( started && evt->IsAction( &PCB_ACTIONS::properties ) )
+-        {
+-            frame()->OnEditItemRequest( zoneTool.GetZone() );
+-            zoneTool.OnGeometryChange( polyGeomMgr );
+-            frame()->SetMsgPanel( zoneTool.GetZone() );
+-        }
+-        /*else if( evt->IsAction( &ACTIONS::updateUnits ) )
+-        {
+-            // If we ever have an assistant here that reports dimensions, we'll want to
+-            // update its units here....
+-            // zoneAsst.SetUnits( frame()->GetUserUnits() );
+-            // m_view->Update( &zoneAsst );
+-            evt->SetPassEvent();
+-        }*/
+         else
+         {
+-            evt->SetPassEvent();
++            cleanup();
+         }
++    }
++    else if( started && (   evt->IsMotion()
++                         || evt->IsAction( &ACTIONS::refreshPreview )
++                         || evt->IsDrag( BUT_LEFT ) ) )
++    {
++        polyGeomMgr.SetCursorPosition( cursorPos );
++    }
++    else if( started && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                         || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_frame )
++            wxBell();
++    }
++    else if( started && m_frame && evt->IsAction( &PCB_ACTIONS::properties ) )
++    {
++        frame()->OnEditItemRequest( zoneTool.GetZone() );
++        zoneTool.OnGeometryChange( polyGeomMgr );
++        setMsgPanel( zoneTool.GetZone() );
++    }
++    /*else if( evt->IsAction( &ACTIONS::updateUnits ) )
++    {
++        // If we ever have an assistant here that reports dimensions, we'll want to
++        // update its units here....
++        // zoneAsst.SetUnits( frame()->GetUserUnits() );
++        // m_view->Update( &zoneAsst );
++        evt->SetPassEvent();
++    }*/
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-    }    // end while
+ 
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    return true;
++}
++
++
++void DRAWING_TOOL::drawZoneEnd( ZONE_LOOP& aLoop )
++{
++    setCursor( KICURSOR::ARROW );
+     m_controls->ForceCursorPosition( false );
+     controls()->SetAutoPan( false );
+     m_controls->CaptureCursor( false );
+-    return 0;
++}
++
++
++int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
+ }
+ 
+ 
+@@ -4933,72 +5660,14 @@ int DRAWING_TOOL::DrawVia( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-int DRAWING_TOOL::runSimpleShapeDraw( const TOOL_EVENT& aEvent, SHAPE_T aShapeType, MODE aMode,
+-                                      const wxString& aCommitLabel,
+-                                      std::function<bool( const TOOL_EVENT&, PCB_SHAPE**, std::optional<VECTOR2D> )> aDrawer )
+-{
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-
+-    BOARD_ITEM*             parent = m_frame->GetModel();
+-    BOARD_COMMIT            commit( m_frame );
+-    SCOPED_DRAW_MODE        scopedDrawMode( m_mode, aMode );
+-    std::optional<VECTOR2D> startingPoint;
+-
+-    auto makeShape =
+-            [&]()
+-            {
+-                PCB_SHAPE* s = new PCB_SHAPE( parent );
+-                s->SetShape( aShapeType );
+-                s->SetFilled( false );
+-                s->SetFlags( IS_NEW );
+-                return s;
+-            };
+-
+-    PCB_SHAPE* shape = makeShape();
+-
+-    if( aEvent.HasPosition() )
+-        startingPoint = getViewControls()->GetCursorPosition( !aEvent.DisableGridSnapping() );
+-
+-    TOOL_EVENT         originalEvent = aEvent;     // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
+-
+-    Activate();
+-
+-    while( aDrawer( originalEvent, &shape, startingPoint ) )
+-    {
+-        if( shape )
+-        {
+-            commit.Add( shape );
+-
+-            std::vector<PCB_CONSTRAINT*> snaps;
+-
+-            if( GetAutoConstraints() )
+-                snaps = stageAutoConstraints( m_board, shape, parent, commit, false );
+-
+-            commit.Push( aCommitLabel );
+-            snapAutoConstraints( m_frame, m_board, snaps );
+-            m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, shape );
+-        }
+-
+-        shape = makeShape();
+-        startingPoint = std::nullopt;
+-    }
+-
+-    return 0;
+-}
+-
+-
+ const unsigned int DRAWING_TOOL::WIDTH_STEP = pcbIUScale.mmToIU( 0.1 );
+ 
+ 
+ void DRAWING_TOOL::setTransitions()
+ {
++    // The web core drives the tool through HostStart() and HostEvent(); the other handlers open the
++    // editor's dialogs, which it does not have
++#ifndef KICAD_WEB_CORE
+     // clang-format off
+     Go( &DRAWING_TOOL::DrawLine,              PCB_ACTIONS::drawLine.MakeEvent() );
+     Go( &DRAWING_TOOL::DrawZone,              PCB_ACTIONS::drawPolygon.MakeEvent() );
+@@ -5043,4 +5712,5 @@ void DRAWING_TOOL::setTransitions()
+     Go( &DRAWING_TOOL::PlaceTuningPattern,    PCB_ACTIONS::tuneSkew.MakeEvent() );
+     Go( &DRAWING_TOOL::PlaceSubGrid,          PCB_ACTIONS::placeSubGrid.MakeEvent() );
+     // clang-format on
++#endif
+ }
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index e6e2fc4c75b14a4b25e2de1622069e134a7093d3..59c4ed8bce1744acbd134d1c3e47a84df64297f3 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -24,6 +24,7 @@
+ #define __DRAWING_TOOL_H
+ 
+ #include <functional>
++#include <memory>
+ #include <stack>
+ #include <optional>
+ #include <eda_shape.h>
+@@ -52,6 +53,12 @@ class PCB_VIA;
+ class POLYGON_GEOM_MANAGER;
+ class PCB_TUNING_PATTERN;
+ class STATUS_MIN_MAX_POPUP;
++class BOARD_COMMIT;
++class BOARD_ITEM_CONTAINER;
++class APP_SETTINGS_BASE;
++class PCB_CONSTRAINT;
++struct MAGNETIC_SETTINGS;
++enum class KICURSOR;
+ 
+ 
+ /**
+@@ -280,9 +287,72 @@ public:
+ 
+     void UpdateStatusBar() const;
+ 
++    /*
++     * The shape tools one event at a time, for a host with no frame and no event loop (the
++     * KiCadWeb core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
++     * arcs, Bezier curves and graphic polygons. HostStart() takes the tool's action event (with a
++     * position when it comes from a hotkey at the pointer), HostEvent() each event the tool's loop
++     * would wait for: mouse motion and clicks (the pointer is the view controls' mouse position
++     * too) and the tool's actions (cancelInteractive, finishInteractive, deleteLastPoint,
++     * closeOutline, arcPosture, the arc modes, incWidth, decWidth, layerChanged). The shapes are
++     * committed as the tools commit them, on commits from the host's factory; the line tool's
++     * Backspace after a pushed line asks the host to undo that push.
++     */
++    using HOST_COMMIT_FACTORY = std::function<std::unique_ptr<BOARD_COMMIT>()>;
++
++    void SetHostHandlers( HOST_COMMIT_FACTORY aCommits, std::function<void()> aUndoLastPush );
++
++    /// Start the tool of @a aAction (as setTransitions() maps the actions); false if it is not one
++    /// of the shape tools or a tool is running.
++    bool HostStart( const TOOL_EVENT& aAction );
++
++    /// One event for the running tool; false when the tool ended (a cancel with nothing in progress).
++    bool HostEvent( const TOOL_EVENT& aEvent );
++
++    /// End the running tool, dropping what is in progress (another tool, or the view goes).
++    void HostStop();
++
++    bool HostRunning() const { return m_hostRun != nullptr; }
++
++    /// A shape is being drawn (its first point is placed).
++    bool HostInProgress() const;
++
++    /// The shape being drawn (what the preview shows), or nullptr.
++    const PCB_SHAPE* HostShape() const;
++
++    /// The polygon being drawn (the graphic polygon tool), or nullptr.
++    const POLYGON_GEOM_MANAGER* HostPolygon() const;
++
+ private:
+-    /**
+-     * Start drawing a selected shape (i.e. PCB_SHAPE).
++    struct SHAPE_LOOP;
++    struct MANAGED_LOOP;
++    struct ZONE_LOOP;
++    class  RUN;
++    class  SHAPE_RUN;
++    class  LINE_RUN;
++    class  RECT_RUN;
++    class  SIMPLE_RUN;
++    class  MANAGED_RUN;
++    class  ARC_RUN;
++    class  ELLIPSE_ARC_RUN;
++    class  BEZIER_RUN;
++    class  ZONE_RUN;
++
++    /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
++    void runShapes( RUN& aRun );
++
++    /// The run for a drawing action (setTransitions()'s tools), or nullptr.
++    std::unique_ptr<RUN> makeRun( const TOOL_EVENT& aEvent );
++
++    /// A Draw*() action: its run on the tool's event loop.
++    int runDrawTool( const TOOL_EVENT& aEvent );
++
++    /// A host's run: start the next shape (a primed starting point is clicked at once).
++    void hostBegin();
++
++    /*
++     * Draw a shape (i.e. PCB_SHAPE): drawShapeBegin() sets the loop up, drawShapeEvent() handles
++     * one event (false when the loop ends), drawShapeEnd() cleans up.
+      *
+      * @param aTool  the tool event to draw the shape.
+      * @param aGraphic is an object that is going to be used by the tool for drawing. Must be
+@@ -291,14 +361,15 @@ private:
+      *                       item has its start point set to aStartingPoint, and its settings
+      *                       (width, layer) set to the current default values.
+      * @param aCommittedGraphics
+-     * @return False if the tool was canceled before the origin was set or origin and end are
+-     *         the same point.
++     * @return (drawShapeEnd()) False if the tool was canceled before the origin was set or origin
++     *         and end are the same point.
+      */
+-    bool drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic, std::optional<VECTOR2D> aStartingPoint,
+-                    std::stack<PCB_SHAPE*>* aCommittedGraphics );
+-
+-    int runSimpleShapeDraw( const TOOL_EVENT& aEvent, SHAPE_T aShapeType, MODE aMode, const wxString& aCommitLabel,
+-                            std::function<bool( const TOOL_EVENT&, PCB_SHAPE**, std::optional<VECTOR2D> )> aDrawer );
++    std::unique_ptr<SHAPE_LOOP> drawShapeBegin( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
++                                                std::optional<VECTOR2D>  aStartingPoint,
++                                                std::stack<PCB_SHAPE*>*  aCommittedGraphics );
++    bool drawShapeEvent( SHAPE_LOOP& aLoop, TOOL_EVENT* evt );
++    bool drawShapeEnd( SHAPE_LOOP& aLoop, bool aShutdown );
++    void drawShapeCleanup( SHAPE_LOOP& aLoop );
+ 
+     /**
+      * Snap a tool event's position the way a click is snapped.
+@@ -307,8 +378,10 @@ private:
+      */
+     VECTOR2I snapEventPosition( const TOOL_EVENT& aEvent );
+ 
+-    /**
+-     * Run the interactive drawing event loop for a shape, driven by a SHAPE_DRAW_BEHAVIOR.
++    /*
++     * The interactive drawing event loop for a shape, driven by a SHAPE_DRAW_BEHAVIOR:
++     * drawManagedShapeBegin() sets it up, drawManagedShapeEvent() handles one event (false when
++     * the loop ends), drawManagedShapeEnd() cleans up.
+      *
+      * @param aTool  the tool event to draw the managed shape.
+      * @param aGraphic  the shape being drawn; must already be created.  On cancel the unique_ptr is reset;
+@@ -319,12 +392,38 @@ private:
+      * @param aTangentSeed  start point and direction that begin a tangent arc, applied to the behavior before
+      *                      any initial point.  A seeded draw counts as started.
+      * @param aLastClick  if not null, receives the position of the last click taken by the loop.
+-     * @return the outcome of the drawing loop: see @ref SHAPE_DRAW_RESULT.
++     * @return (drawManagedShapeEnd()) the outcome of the drawing loop: see @ref SHAPE_DRAW_RESULT.
+      */
+-    SHAPE_DRAW_RESULT drawManagedShape( const TOOL_EVENT& aTool, std::unique_ptr<PCB_SHAPE>& aGraphic,
+-                                        SHAPE_DRAW_BEHAVIOR& aBehavior, const std::vector<VECTOR2D>& aInitialPts,
+-                                        const std::optional<ARC_TANGENT_SEED>& aTangentSeed = std::nullopt,
+-                                        VECTOR2I* aLastClick = nullptr );
++    std::unique_ptr<MANAGED_LOOP> drawManagedShapeBegin( const TOOL_EVENT& aTool, std::unique_ptr<PCB_SHAPE>& aGraphic,
++                                                         SHAPE_DRAW_BEHAVIOR&                   aBehavior,
++                                                         const std::vector<VECTOR2D>&           aInitialPts,
++                                                         const std::optional<ARC_TANGENT_SEED>& aTangentSeed = std::nullopt,
++                                                         VECTOR2I* aLastClick = nullptr );
++    bool drawManagedShapeEvent( MANAGED_LOOP& aLoop, TOOL_EVENT* evt );
++    SHAPE_DRAW_RESULT drawManagedShapeEnd( MANAGED_LOOP& aLoop, bool aShutdown );
++
++    /// DrawZone()'s loop: set up (false: nothing to draw), one event (false when it ends), the end.
++    std::unique_ptr<ZONE_LOOP> drawZoneBegin( const TOOL_EVENT& aEvent );
++    bool drawZoneEvent( ZONE_LOOP& aLoop, TOOL_EVENT* evt );
++    void drawZoneEnd( ZONE_LOOP& aLoop );
++
++    /// Without a frame: the host's commit, the view's active layer, pcbnew's settings, the selection
++    /// tool called directly (no event loop runs the actions).
++    std::unique_ptr<BOARD_COMMIT> makeCommit();
++    PCB_LAYER_ID                  activeLayer() const;
++    BOARD_ITEM_CONTAINER*         model() const;
++    MAGNETIC_SETTINGS*            magneticSettings() const;
++    APP_SETTINGS_BASE*            drawSettings() const;
++    EDA_UNITS                     userUnits() const;
++    void                          clearSelection();
++    void                          selectItem( EDA_ITEM* aItem );
++    void                          showLayer( PCB_LAYER_ID aLayer );
++    void                          setMsgPanel( EDA_ITEM* aItem );
++    void                          setCursor( KICURSOR aCursor );
++    void                          undoLastPush();
++
++    /// Solve the new auto constraints after their push, on a commit appended to the drawing's undo.
++    void snapAutoConstraints( const std::vector<PCB_CONSTRAINT*>& aConstraints );
+ 
+     /**
+      * Get a source zone item for an action that takes an existing zone into account (for
+@@ -427,6 +526,11 @@ private:
+     PCB_LAYER_ID m_viaStackSeedStart = UNDEFINED_LAYER;
+     PCB_LAYER_ID m_viaStackSeedEnd = UNDEFINED_LAYER;
+ 
++    // A host's run (HostStart() .. its end) and its handlers
++    std::unique_ptr<RUN>      m_hostRun;
++    HOST_COMMIT_FACTORY       m_hostCommits;
++    std::function<void()>     m_hostUndo;
++
+     static const unsigned int WIDTH_STEP;          // Amount of width change for one -/+ key press
+     static const unsigned int COORDS_PADDING;      // Padding from coordinates limits for this tool
+ 
+diff --git a/pcbnew/tools/pcb_tool_base.cpp b/pcbnew/tools/pcb_tool_base.cpp
+index bf7baa2a9aa9be02ded3f2e6203f077a9c08cb3d..d3cffce0357178b6c3d889586a3bd41722b4f435 100644
+--- a/pcbnew/tools/pcb_tool_base.cpp
++++ b/pcbnew/tools/pcb_tool_base.cpp
+@@ -436,7 +436,10 @@ bool PCB_TOOL_BASE::Is90Limited() const
+ 
+ LEADER_MODE PCB_TOOL_BASE::GetAngleSnapMode() const
+ {
+-    if( frame<PCB_BASE_FRAME>()->IsType( FRAME_PCB_EDITOR ) )
++    // Without a frame (a host's board editor tools), the board editor's settings
++    PCB_BASE_FRAME* editFrame = frame<PCB_BASE_FRAME>();
++
++    if( editFrame ? editFrame->IsType( FRAME_PCB_EDITOR ) : !m_isFootprintEditor )
+         return GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" )->m_AngleSnapMode;
+     else
+         return GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" )->m_AngleSnapMode;
+@@ -445,7 +448,10 @@ LEADER_MODE PCB_TOOL_BASE::GetAngleSnapMode() const
+ 
+ bool PCB_TOOL_BASE::GetAutoConstraints() const
+ {
+-    if( frame<PCB_BASE_FRAME>()->IsType( FRAME_PCB_EDITOR ) )
++    // Without a frame (a host's board editor tools), the board editor's settings
++    PCB_BASE_FRAME* editFrame = frame<PCB_BASE_FRAME>();
++
++    if( editFrame ? editFrame->IsType( FRAME_PCB_EDITOR ) : !m_isFootprintEditor )
+         return GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" )->m_AutoConstraints;
+     else
+         return GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" )->m_AutoConstraints;
+diff --git a/pcbnew/tools/zone_create_helper.cpp b/pcbnew/tools/zone_create_helper.cpp
+index 95378557949417c44f1676535f8d96d2f2a816fe..aa24657d73b476d7291fe5f7e721d6039a300aee 100644
+--- a/pcbnew/tools/zone_create_helper.cpp
++++ b/pcbnew/tools/zone_create_helper.cpp
+@@ -54,8 +54,7 @@ ZONE_CREATE_HELPER::~ZONE_CREATE_HELPER()
+ 
+ void ZONE_CREATE_HELPER::setUniquePriority( ZONE_SETTINGS& aZoneInfo )
+ {
+-    PCB_BASE_EDIT_FRAME*  frame = m_tool.getEditFrame<PCB_BASE_EDIT_FRAME>();
+-    BOARD*                board = frame->GetBoard();
++    BOARD*                board = m_tool.board();
+ 
+     // By default, new zones get the first unused priority
+     std::set<unsigned> priorities;
+@@ -87,8 +86,8 @@ void ZONE_CREATE_HELPER::setUniquePriority( ZONE_SETTINGS& aZoneInfo )
+ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
+ {
+     PCB_BASE_EDIT_FRAME*  frame = m_tool.getEditFrame<PCB_BASE_EDIT_FRAME>();
+-    BOARD*                board = frame->GetBoard();
+-    BOARD_ITEM_CONTAINER* parent = m_tool.m_frame->GetModel();
++    BOARD*                board = m_tool.board();
++    BOARD_ITEM_CONTAINER* parent = m_tool.model();
+     KIGFX::VIEW_CONTROLS* controls = m_tool.GetManager()->GetViewControls();
+     std::set<int>         highlightedNets = board->GetHighLightNetCodes();
+ 
+@@ -126,7 +125,10 @@ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
+             zoneInfo.m_Netcode = bci->GetNetCode();
+     }
+ 
+-    if( m_params.m_mode != ZONE_MODE::GRAPHIC_POLYGON && m_params.m_mode != ZONE_MODE::STITCH && !m_params.m_thieving )
++    // Without a frame (a host's drawing tool) there is no dialog: the host gives the settings
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
++    if( frame && m_params.m_mode != ZONE_MODE::GRAPHIC_POLYGON && m_params.m_mode != ZONE_MODE::STITCH
++        && !m_params.m_thieving )
+     {
+         // When drawing a new zone, skip the pre-draw dialog for thieving copper and
+         // graphic polygons as it is more disruptive than useful
+@@ -145,6 +147,7 @@ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
+         controls->WarpMouseCursor( controls->GetCursorPosition(), true );
+         frame->GetCanvas()->SetFocus();
+     }
++#endif
+ 
+     wxASSERT( !m_tool.m_isFootprintEditor || ( parent->Type() == PCB_FOOTPRINT_T ) );
+ 
+@@ -175,12 +178,12 @@ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createZoneFromExisting( const ZONE& aS
+ 
+ void ZONE_CREATE_HELPER::performZoneCutout( ZONE& aZone, const ZONE& aCutout )
+ {
+-    BOARD_COMMIT commit( &m_tool );
+-    std::vector<ZONE*> newZones;
++    std::unique_ptr<BOARD_COMMIT> commitPtr = m_tool.makeCommit();
++    BOARD_COMMIT&                 commit = *commitPtr;
++    std::vector<ZONE*>            newZones;
+ 
+     // Clear the selection before removing the old zone
+-    TOOL_MANAGER* toolMgr = m_tool.GetManager();
+-    toolMgr->RunAction( ACTIONS::selectionClear );
++    m_tool.clearSelection();
+ 
+     SHAPE_POLY_SET originalOutline( *aZone.Outline() );
+     SHAPE_POLY_SET cutoutOutline( *aCutout.Outline() );
+@@ -226,7 +229,7 @@ void ZONE_CREATE_HELPER::performZoneCutout( ZONE& aZone, const ZONE& aCutout )
+     else
+     {
+         m_params.m_sourceZone = newZones[0];
+-        toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, newZones[0] );
++        m_tool.selectItem( newZones[0] );
+     }
+ }
+ 
+@@ -243,14 +246,14 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+         case ZONE_MODE::ADD:
+         case ZONE_MODE::SIMILAR:
+         {
+-            BOARD_COMMIT commit( &m_tool );
++            std::unique_ptr<BOARD_COMMIT> commit = m_tool.makeCommit();
+ 
+             aZone->HatchBorder();
+ 
+-            commit.Add( aZone.get() );
+-            commit.Push( _( "Draw Zone" ) );
++            commit->Add( aZone.get() );
++            commit->Push( _( "Draw Zone" ) );
+ 
+-            m_tool.GetManager()->RunAction<EDA_ITEM*>( ACTIONS::selectItem, aZone.release() );
++            m_tool.selectItem( aZone.release() );
+             break;
+         }
+ 
+@@ -270,6 +273,7 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+ 
+             // Pop the properties dialog up-front so the user picks net / pitch / pattern
+             // before any vias materialize.  Cancel discards the whole creation.
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+             PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_tool.GetManager()->GetToolHolder() );
+ 
+             if( editFrame )
+@@ -279,6 +283,7 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+                 if( dlg.ShowModal() != wxID_OK )
+                     break;
+             }
++#endif
+ 
+             BOARD_COMMIT    commit( &m_tool );
+             PCB_VIA_STITCH* released = stitcher.release();
+@@ -289,16 +294,17 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+ 
+             commit.Push( _( "Create Via Stitch" ) );
+ 
+-            m_tool.GetManager()->RunAction<EDA_ITEM*>( PCB_ACTIONS::selectItem, released );
++            m_tool.selectItem( released );
+             break;
+         }
+ 
+         case ZONE_MODE::GRAPHIC_POLYGON:
+         {
+-            BOARD_COMMIT  commit( &m_tool );
+-            BOARD*        board = m_tool.getModel<BOARD>();
+-            PCB_LAYER_ID  layer = m_params.m_layer;
+-            PCB_SHAPE*    poly = new PCB_SHAPE( m_tool.m_frame->GetModel() );
++            std::unique_ptr<BOARD_COMMIT> commitPtr = m_tool.makeCommit();
++            BOARD_COMMIT&                 commit = *commitPtr;
++            BOARD*                        board = m_tool.getModel<BOARD>();
++            PCB_LAYER_ID                  layer = m_params.m_layer;
++            PCB_SHAPE*                    poly = new PCB_SHAPE( m_tool.model() );
+ 
+             poly->SetShape( SHAPE_T::POLY );
+             poly->SetFilled( layer != Edge_Cuts && layer != F_CrtYd && layer != B_CrtYd );
+@@ -311,7 +317,7 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+             commit.Add( poly );
+             commit.Push( _( "Draw Polygon" ) );
+ 
+-            m_tool.GetManager()->RunAction<EDA_ITEM*>( ACTIONS::selectItem, poly );
++            m_tool.selectItem( poly );
+             break;
+         }
+     }
+@@ -330,7 +336,7 @@ bool ZONE_CREATE_HELPER::OnFirstPoint( POLYGON_GEOM_MANAGER& aMgr )
+ 
+         if( m_zone )
+         {
+-            m_tool.GetManager()->RunAction( ACTIONS::selectionClear );
++            m_tool.clearSelection();
+ 
+             // set up properties from zone
+             const RENDER_SETTINGS& settings = *m_parentView.GetPainter()->GetSettings();

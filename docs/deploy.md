@@ -299,6 +299,19 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   multiple times, and variables as `define-var=NAME=value` (for example,
   `/export/gerbers?board-plot-params=true` or `/export/drill?format=gerber&generate-map=true&map-format=pdf`).
   If `kicad-cli` rejects a request, the endpoint returns HTTP 422 with `kicad-cli`'s error message.
+- **Draw** (the board editor's toolbar, or pcbnew's shortcuts: **Ctrl+Shift+L** lines, **Ctrl+Shift+A** arcs,
+  **Ctrl+Shift+C** circles, **Ctrl+Shift+P** polygons, **Ctrl+Shift+B** Bézier curves; a shortcut starts the tool
+  with the first point at the pointer): pcbnew's drawing tools for lines, arcs, rectangles, circles, polygons,
+  Bézier curves, ellipses, and elliptical arcs, drawn on the layer chosen in the hint card at the bottom of the
+  canvas. Lines chain from the previous endpoint. Arcs follow the mode chosen in the hint card ("Center, Start,
+  End", "Start, End, Midpoint", "Start, End, Center", "Tangent", or "Start, Direction, End"; in Tangent mode, click
+  the end of a line or arc to continue from it). Shapes snap as in pcbnew: to the grid, to other items' points, and
+  (lines, arcs, polygons, and curves) to 45° angles. Hold **Shift** to turn off snapping to other items' points.
+  Hold **Ctrl** to leave the grid and free the angle of lines, arcs, polygons, and curves; rectangles, circles,
+  ellipses, and elliptical arcs are free by default, so for them **Ctrl** snaps to 45°. **Backspace** removes the
+  last point (on a line chain, the last committed segment), **End** finishes an arc or curve, **/** switches an
+  arc's direction, **Ctrl++** and **Ctrl+-** change the line width, and **Esc** cancels the shape, then the tool.
+  Each shape is one undo step, and collaborators see it as you draw.
 - **Properties** (in the board editor's Inspector): KiCad's Properties panel for the selected footprints,
   pads, tracks, vias, zones, and drawings. With multiple items selected, it lists their shared properties, shows
   "Mixed" where they differ, and applies each change to all of them as one undo step. Clear an override field to

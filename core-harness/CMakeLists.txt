@@ -150,6 +150,7 @@ add_library( core_harness_common STATIC
     src/headless_faces.cpp
     src/item_properties.cpp
     src/pad_properties.cpp
+    src/pcb_drawing.cpp
     src/pcb_exports.cpp
     src/placement.cpp
     src/project_sync.cpp

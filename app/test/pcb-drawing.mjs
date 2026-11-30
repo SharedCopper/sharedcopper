@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// M11 c1 end to end: pcbnew's drawing tools on the board (app/src/collab/drawing.ts, drawing-bar.ts;
+// core-harness/src/pcb_drawing.h), with the document server (data dir) and headless Chromium pages (Alice, Bob) on
+// KiCad's complex_hierarchy board alone. The mouse and keys are the page's own (Playwright's mouse on the canvas).
+//   D1 the toolbar's Draw menu lists pcbnew's tools with their keys; Draw Lines with the layer set to F.Silkscreen
+//      from the hint card: two clicks and a third, Esc and Esc: two lines (two groups), in Bob's save; the tool ends
+//   D2 while Alice's line is in progress Bob sees it (presence), and the hint card offers Delete Last Point
+//   D3 Backspace after a committed line takes it back (Bob's save without it; Alice's undo stack as before)
+//   D4 Ctrl+Shift+C with the pointer on the board: a circle from the pointer, one click; pcbnew selects it
+//   D5 Draw Arcs in the Start, End, Midpoint mode (the hint card's Mode menu): three clicks, one arc for Bob
+//   D6 Draw Polygons: four clicks and a double click: one polygon for Bob; the tool ends with it; undo removes it
+//   D7 phone width (390 px, touch): the Draw menu and the hint card fit; taps draw a rectangle
+//
+//   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
+//                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
+import { spawn } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const demos = opt("demos");
+const renderer = opt("renderer", "cairo");
+const port = Number(opt("port", "8793"));
+const serverPath = opt("server");
+const BOARD = "complex_hierarchy";
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+const server = spawn(
+  process.execPath,
+  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const t = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(t);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { renderer, steps: [] };
+const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
+const step = (s) => {
+  const ok = s.ok === true;
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 2000)}`);
+};
+const checked = (checks) => ({ ok: Object.values(checks).every((v) => v === true), failedChecks: Object.keys(checks).filter((k) => checks[k] !== true) });
+const logs = [];
+const live = new Set();
+
+async function open(name, path, viewport = { width: 1400, height: 900 }, touch = false) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
+  await page.goto(`${base}${path}?name=${name}&renderer=${renderer}`);
+  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.drawing, null, { timeout: 180000 });
+  await page.waitForTimeout(300);
+  live.add(page);
+  page.on("close", () => live.delete(page));
+  return { ctx, page, name };
+}
+
+const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
+const seqOf = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+async function settled(pages) {
+  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+  const t = Date.now();
+  while (Date.now() - t < 20000) {
+    const seqs = await Promise.all(pages.map(seqOf));
+    if (seqs.every((s) => s === seqs[0])) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+/** The page's drawing tool has handled everything sent so far. */
+const idle = (p) => ev(p, () => window.kicadweb.collab.drawing.idle());
+/** How many of each graphic the board's file has (gr_line, gr_arc, gr_circle, gr_poly, gr_rect). */
+const graphics = async (p) => {
+  const text = await ev(p, () => window.kicadweb.collab.boardText());
+  const count = (kind) => (text.match(new RegExp(`\\(${kind}\\b`, "g")) ?? []).length;
+  return { line: count("gr_line"), arc: count("gr_arc"), circle: count("gr_circle"), poly: count("gr_poly"), rect: count("gr_rect") };
+};
+/** The CSS point (page coordinates) of world point @a w on the canvas. */
+const at = (p, w) =>
+  ev(p, (q) => {
+    const v = window.kicadweb.collab.view;
+    const c = v.worldToCss(q.x, q.y);
+    const r = v.canvas.getBoundingClientRect();
+    return { x: r.left + c.x, y: r.top + c.y };
+  }, w);
+/**
+ * Shift held: pcbnew does not snap to the board's own items (the demo is dense), so each point is the one
+ * clicked, on the grid.
+ */
+async function shifted(p, fn) {
+  await p.page.keyboard.down("Shift");
+  try {
+    await fn();
+  } finally {
+    await p.page.keyboard.up("Shift");
+  }
+}
+async function clickAt(p, w) {
+  const q = await at(p, w);
+  await shifted(p, async () => {
+    await p.page.mouse.move(q.x, q.y);
+    await p.page.mouse.click(q.x, q.y);
+  });
+}
+async function moveTo(p, w) {
+  const q = await at(p, w);
+  await shifted(p, () => p.page.mouse.move(q.x, q.y, { steps: 3 }));
+}
+async function key(p, k) {
+  await p.page.keyboard.press(k);
+}
+/** Choose @a label (its start) in the open menu. */
+async function chooseMenu(p, label) {
+  await p.page.locator(`.popup-menu [role="menuitem"][data-label^="${label}"]`).first().click();
+}
+
+try {
+  const f = new FormData();
+  f.append("pcb", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pcb`))]), `${BOARD}.kicad_pcb`);
+  f.append("pro", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pro`))]), `${BOARD}.kicad_pro`);
+  f.append("title", "Drawing");
+  f.append("by", "Alice");
+  const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
+  const board = await r.json();
+  if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
+  const alice = await open("Alice", `/b/${board.id}`);
+  const bob = await open("Bob", `/b/${board.id}`);
+  // An area of the board near the middle of Alice's canvas, on the grid (1 mm)
+  const mid = await ev(alice, () => {
+    const v = window.kicadweb.collab.view;
+    const r = v.canvas.getBoundingClientRect();
+    const w = v.worldAt(r.width / 2, r.height / 2);
+    return { x: Math.round(w.x / 1e6) * 1e6, y: Math.round(w.y / 1e6) * 1e6 };
+  });
+  const pt = (dx, dy) => ({ x: mid.x + dx * 1e6, y: mid.y + dy * 1e6 });
+  const before = await graphics(bob);
+
+  // D1
+  {
+    await alice.page.locator("#tool-draw").click();
+    const labels = await ev(alice, () => window.kicadweb.collab.drawMenu.labels);
+    await chooseMenu(alice, "Draw Lines");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    await alice.page.locator(".board-draw-hint button", { hasText: "Layer:" }).click();
+    await chooseMenu(alice, "F.Silkscreen");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.layerName === "F.Silkscreen", null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    await clickAt(alice, pt(-10, -6));
+    await moveTo(alice, pt(-4, -6));
+    await clickAt(alice, pt(-4, -6));
+    await moveTo(alice, pt(-4, 0));
+    await clickAt(alice, pt(-4, 0));
+    await idle(alice);
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const s1 = await seqOf(alice);
+    const after = await graphics(bob);
+    const pressed = await alice.page.locator("#tool-select").getAttribute("aria-pressed");
+    await alice.page.screenshot({ path: join(out, "lines.png") });
+    step({
+      name: "D1 Draw menu: Draw Lines on F.Silkscreen, two segments, two groups in Bob's save; Esc twice ends the tool",
+      ...checked({
+        menu: ["Draw Lines", "Draw Arcs", "Draw Rectangles", "Draw Circles", "Draw Polygons", "Draw Bezier Curve"].every((l) => labels.some((x) => x.startsWith(l))),
+        groups: s1 - s0 === 2,
+        lines: after.line - before.line === 2,
+        selectTool: pressed === "true",
+      }),
+      labels,
+      before,
+      after,
+      groups: s1 - s0,
+    });
+  }
+
+  // D2, D3
+  {
+    await ev(alice, () => window.kicadweb.collab.startDrawing("line"));
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    const undoDepth = await ev(alice, () => window.kicadweb.collab.session.canUndo);
+    const g0 = await graphics(bob);
+    await clickAt(alice, pt(2, -6));
+    await moveTo(alice, pt(7, -6));
+    await clickAt(alice, pt(7, -6));
+    await moveTo(alice, pt(7, -2));
+    await idle(alice);
+    await settled([alice, bob]);
+    const mid1 = await graphics(bob);
+    // Bob sees Alice's next segment following her pointer
+    await bob.page.waitForFunction(
+      () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.presence?.shape?.lines?.length),
+      null,
+      { timeout: 30000 },
+    );
+    const undoShown = await alice.page.locator(".board-draw-hint button", { hasText: "Delete Last Point" }).isVisible();
+    step({
+      name: "D2 a line in progress: Bob sees it (presence); the hint card offers Delete Last Point",
+      ...checked({ committed: mid1.line - g0.line === 1, presence: true, undoShown }),
+      mid1,
+    });
+    await key(alice, "Backspace");
+    await idle(alice);
+    await settled([alice, bob]);
+    const mid2 = await graphics(bob);
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const presenceGone = await ev(bob, () => [...window.kicadweb.collab.session.peers.values()].every((p) => !p.presence?.shape));
+    step({
+      name: "D3 Backspace after a committed line takes it back for everyone; the undo stack is as before",
+      ...checked({
+        takenBack: mid2.line === g0.line,
+        undo: (await ev(alice, () => window.kicadweb.collab.session.canUndo)) === undoDepth,
+        presenceGone,
+      }),
+      mid2,
+    });
+  }
+
+  // D4
+  {
+    const g0 = await graphics(bob);
+    await moveTo(alice, pt(12, -4));
+    await alice.page.keyboard.press("Control+Shift+C");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await clickAt(alice, pt(15, -4));
+    await idle(alice);
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    const selected = await ev(alice, () => window.kicadweb.collab.tool.selection.length);
+    await key(alice, "Escape");
+    await alice.page.screenshot({ path: join(out, "circle.png") });
+    step({ name: "D4 Ctrl+Shift+C at the pointer: one click makes a circle there; pcbnew selects it", ...checked({ circle: g1.circle - g0.circle === 1, selected: selected === 1 }), g1 });
+  }
+
+  // D5
+  {
+    const g0 = await graphics(bob);
+    await ev(alice, () => window.kicadweb.collab.startDrawing("arc"));
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "arc", null, { timeout: 30000 });
+    await alice.page.locator(".board-draw-hint button", { hasText: "Mode:" }).click();
+    await chooseMenu(alice, "Start, End, Midpoint");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.arcMode === "startEndMid", null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    await clickAt(alice, pt(2, 4));
+    await clickAt(alice, pt(10, 4));
+    await moveTo(alice, pt(6, 7));
+    await clickAt(alice, pt(6, 7));
+    await idle(alice);
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    step({ name: "D5 Draw Arcs, Start, End, Midpoint (the Mode menu): three clicks, one arc in one group", ...checked({ arc: g1.arc - g0.arc === 1, one: (await seqOf(alice)) - s0 === 1 }), g1 });
+  }
+
+  // D6
+  {
+    const g0 = await graphics(bob);
+    await ev(alice, () => window.kicadweb.collab.startDrawing("polygon"));
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "polygon", null, { timeout: 30000 });
+    await clickAt(alice, pt(-10, 4));
+    await clickAt(alice, pt(-4, 4));
+    await clickAt(alice, pt(-4, 9));
+    const q = await at(alice, pt(-10, 9));
+    await shifted(alice, async () => {
+      await alice.page.mouse.move(q.x, q.y);
+      await alice.page.mouse.dblclick(q.x, q.y);
+    });
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    await alice.page.screenshot({ path: join(out, "polygon.png") });
+    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await settled([alice, bob]);
+    const g2 = await graphics(bob);
+    step({
+      name: "D6 Draw Polygons: four corners and a double click, one polygon for Bob; the tool ends; undo removes it",
+      ...checked({ poly: g1.poly - g0.poly === 1, undone: g2.poly === g0.poly }),
+      g1,
+      g2,
+    });
+  }
+
+  // D7 phone width
+  {
+    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    const g0 = await graphics(phone);
+    await phone.page.locator("#tool-draw").tap();
+    await phone.page.waitForTimeout(300);
+    const menuFit = await ev(phone, () => {
+      const m = document.querySelector(".popup-menu").getBoundingClientRect();
+      return { left: m.left, right: m.right, width: document.documentElement.clientWidth };
+    });
+    await phone.page.locator('.popup-menu [role="menuitem"][data-label^="Draw Rectangles"]').tap();
+    await phone.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "rectangle", null, { timeout: 30000 });
+    const center = await ev(phone, () => {
+      const v = window.kicadweb.collab.view;
+      const r = v.canvas.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await phone.page.touchscreen.tap(center.x - 40, center.y - 30);
+    await phone.page.waitForTimeout(400);
+    await phone.page.touchscreen.tap(center.x + 40, center.y + 30);
+    await phone.page.waitForTimeout(400);
+    await idle(phone);
+    await settled([phone, bob]);
+    const g1 = await graphics(bob);
+    const fit = await ev(phone, () => {
+      const d = document.documentElement;
+      const r = document.querySelector(".board-draw-hint").getBoundingClientRect();
+      return { client: d.clientWidth, scroll: d.scrollWidth, left: r.left, right: r.right };
+    });
+    await phone.page.screenshot({ path: join(out, "phone.png") });
+    step({
+      name: "D7 phone width (390 px): the Draw menu and the hint card fit; two taps draw a rectangle",
+      ...checked({
+        menu: menuFit.left >= 0 && menuFit.right <= menuFit.width + 1,
+        hint: fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1,
+        rect: g1.rect - g0.rect === 1,
+      }),
+      menuFit,
+      fit,
+      g1,
+    });
+    await phone.ctx.close();
+  }
+} catch (e) {
+  step({ name: "exception", ok: false, error: String(e?.stack || e) });
+  let i = 0;
+  for (const p of live) await p.screenshot({ path: join(out, `exception-${i++}.png`) }).catch(() => {});
+}
+
+result.logs = logs.slice(0, 200);
+result.serverLog = serverLog.join("").split("\n").slice(-80);
+await writeFile(join(out, `results-${renderer}.json`), JSON.stringify(result, null, 2));
+await browser.close();
+server.kill("SIGTERM");
+const failed = result.steps.filter((s) => !s.ok);
+console.error(`${result.steps.length - failed.length}/${result.steps.length} steps passed (${renderer})`);
+process.exit(failed.length ? 1 : 0);

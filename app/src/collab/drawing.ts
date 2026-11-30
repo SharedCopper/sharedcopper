@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pcbnew's drawing tools on the board: lines (Ctrl+Shift+L), arcs (Ctrl+Shift+A, in each of pcbnew's
+// arc modes), rectangles, circles (Ctrl+Shift+C), ellipses, elliptical arcs, Bézier curves
+// (Ctrl+Shift+B) and graphic polygons (Ctrl+Shift+P). The tools run in the core
+// (core-harness/src/pcb_drawing.h): what a click places, the angle snap (Ctrl frees it and leaves the
+// grid, or constrains a rectangle, circle or ellipse to 45°), magnetic snapping (Shift turns it off), line
+// chaining, tangent arcs, the auto constraints and each commit are pcbnew's. This side passes the
+// pointer, the clicks and the keys (Esc cancels the shape and then the tool, End finishes, Backspace
+// takes back the last point, / switches the arc's direction, Alt+/ cycles the arc mode, Ctrl++ and
+// Ctrl+- change the line width), and shows the hint card with the same actions as buttons.
+//
+// While a shape is in progress others' edits wait (the session's drag), as during a move: the shape
+// being drawn and the items it snaps to stay put. A line pushed mid-chain goes out at once, and
+// Backspace after it takes it back (pcbnew pops it from the undo list).
+
+import type { CoreClient } from "../client";
+import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName } from "../protocol";
+import type { ToolHandler } from "../view";
+import { PopupMenu, type MenuItem } from "./menu";
+import { modsOf, MoveQueue } from "./route";
+import type { CollabSession } from "./session";
+
+type Point = { x: number; y: number };
+
+/** pcbnew's names for the tools and their keys (pcb_actions.cpp). */
+export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string; key: string; icon: string }[] = [
+  { tool: "line", label: "Draw Lines", key: "Ctrl+Shift+L", icon: `<path d="M2.5 13.5 13.5 2.5"/>` },
+  { tool: "arc", label: "Draw Arcs", key: "Ctrl+Shift+A", icon: `<path d="M3 13A10 10 0 0 1 13 3"/>` },
+  { tool: "rectangle", label: "Draw Rectangles", key: "", icon: `<rect x="2.5" y="4" width="11" height="8"/>` },
+  { tool: "circle", label: "Draw Circles", key: "Ctrl+Shift+C", icon: `<circle cx="8" cy="8" r="5.5"/>` },
+  { tool: "polygon", label: "Draw Polygons", key: "Ctrl+Shift+P", icon: `<path d="M3 4.5 11 2.5l2.5 7-6 4-5-3z"/>` },
+  { tool: "bezier", label: "Draw Bezier Curve", key: "Ctrl+Shift+B", icon: `<path d="M2.5 12.5C4 3 12 13 13.5 3.5"/>` },
+  { tool: "ellipse", label: "Draw Ellipse", key: "", icon: `<ellipse cx="8" cy="8" rx="6" ry="3.8"/>` },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: `<path d="M2 8a6 3.8 0 0 1 12 0"/>` },
+];
+
+/** pcbnew's arc modes (the Draw Arc actions' names). */
+export const PCB_ARC_MODES: { mode: PcbArcMode; label: string }[] = [
+  { mode: "center", label: "Center, Start, End" },
+  { mode: "startEndMid", label: "Start, End, Midpoint" },
+  { mode: "startEndCenter", label: "Start, End, Center" },
+  { mode: "tangent", label: "Tangent" },
+  { mode: "startDirEnd", label: "Start, Direction, End" },
+];
+
+export interface PcbDrawingEvents {
+  /** The tool or what it is drawing changed. */
+  onState?(s: PcbDrawResult): void;
+  onMessage?(text: string): void;
+  /** pcbnew selects what it drew. */
+  onSelection?(kiids: string[]): void;
+}
+
+export class PcbDrawingTool implements ToolHandler {
+  state: PcbDrawResult = { ok: true, tool: "" };
+  /** The context menu while drawing (tests read its labels). */
+  readonly menu: PopupMenu;
+  private held = false;
+  private secondPress = false;
+  private pointer: Point = { x: 0, y: 0 };
+  private readonly motions: MoveQueue;
+  private queue: Promise<unknown> = Promise.resolve();
+  private lastPresence = 0;
+
+  constructor(
+    private readonly core: CoreClient,
+    private readonly session: CollabSession,
+    host: HTMLElement,
+    private readonly events: PcbDrawingEvents = {},
+  ) {
+    this.menu = new PopupMenu(host);
+    this.motions = new MoveQueue(async (p) => {
+      if (!this.active) return;
+      this.publish(await this.core.request("kicadweb.pcbdraw.v1.Event", { type: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 }));
+    });
+  }
+
+  get active() {
+    return this.state.tool !== "";
+  }
+
+  get inProgress() {
+    return !!this.state.inProgress;
+  }
+
+  /**
+   * Start @a tool (""; none): from the toolbar, or with @a at from its hotkey with the pointer there
+   * (pcbnew takes that as the first point). What was in progress is dropped.
+   */
+  setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point } = {}) {
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      const r = await this.call(() =>
+        this.core.request("kicadweb.pcbdraw.v1.Tool", {
+          tool,
+          arcMode: opts.arcMode,
+          at: opts.at ? [opts.at.x, opts.at.y] : undefined,
+        }),
+      );
+      if (tool && !r.ok) this.events.onMessage?.(r.error ?? "The tool did not start.");
+      return r;
+    });
+  }
+
+  /** Make @a layer the active layer (the shape in progress moves to it). */
+  setLayer(layer: number) {
+    return this.serial(() => this.call(() => this.core.request("kicadweb.pcbdraw.v1.Layer", { layer })));
+  }
+
+  /** One of the tool's actions (the keys, the hint card's buttons, the context menu). */
+  action(action: PcbDrawAction, arcMode?: PcbArcMode) {
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      const r = await this.call(() => this.core.request("kicadweb.pcbdraw.v1.Event", { type: "action", action, arcMode }));
+      // A mode or posture change shows at once (pcbnew posts a refresh)
+      if (r.tool && (action === "arcMode" || action === "cycleArcMode" || action === "arcPosture")) this.motions.push({ ...this.pointer, mods: 0 });
+      return r;
+    });
+  }
+
+  press(_world: Point, _css: Point, e: PointerEvent) {
+    // The second press of a double click is not a click of its own (wx reports a double click)
+    this.secondPress = e.detail >= 2;
+    return Promise.resolve(false);
+  }
+
+  dragMove() {}
+
+  dragEnd() {}
+
+  hover(world: Point, e: PointerEvent) {
+    this.pointer = world;
+    if (this.active) this.motions.push({ x: world.x, y: world.y, mods: modsOf(e) });
+  }
+
+  click(world: Point, _css: Point, e: PointerEvent) {
+    if (this.secondPress) return;
+    void this.pointerEvent("click", world, modsOf(e));
+  }
+
+  doubleClick(world: Point, e: MouseEvent) {
+    void this.pointerEvent("double", world, modsOf(e));
+  }
+
+  contextMenu(_world: Point, css: Point) {
+    const s = this.state;
+    const items: MenuItem[] = [{ id: "cancel", label: "Cancel", key: "Esc" }, "separator"];
+    if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
+    items.push({ id: "deleteLastPoint", label: "Delete Last Point", key: "Backspace", disabled: !s.inProgress });
+    if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", key: "End", disabled: !s.inProgress });
+    if (s.tool === "arc") {
+      items.push({ id: "arcPosture", label: "Switch Arc Posture", key: "/" });
+      items.push("separator");
+      for (const m of PCB_ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}${s.arcMode === m.mode ? " ✓" : ""}` });
+      items.push({ id: "cycleArcMode", label: "Cycle Arc Drawing Mode", key: "Alt+/" });
+    }
+    this.menu.open({
+      at: css,
+      label: "Drawing",
+      items,
+      onChoose: (id) => {
+        if (id.startsWith("arc:")) void this.action("arcMode", id.slice(4) as PcbArcMode);
+        else void this.action(id as PcbDrawAction);
+      },
+    });
+  }
+
+  /** pcbnew's keys while a drawing tool runs; true if the key was the tool's. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.active) return false;
+    const mod = e.ctrlKey || e.metaKey;
+    let action: PcbDrawAction | null = null;
+    if (e.key === "Escape") action = "cancel";
+    else if (e.key === "End") action = "finish";
+    else if (e.key === "Backspace" || e.key === "Delete") action = "deleteLastPoint";
+    else if (e.key === "/" && e.altKey) action = "cycleArcMode";
+    else if (e.key === "/" && !mod) action = "arcPosture";
+    else if (mod && (e.key === "+" || e.key === "=")) action = "incWidth";
+    else if (mod && e.key === "-") action = "decWidth";
+    if (!action) return false;
+    e.preventDefault();
+    void this.action(action);
+    return true;
+  }
+
+  /** Resolves once every pointer move and call made so far is done (tests). */
+  idle() {
+    return this.serial(async () => {
+      await this.motions.flush();
+      return this.state;
+    });
+  }
+
+  /** The tool ends (another tool, or the page leaves the board). */
+  stop() {
+    return this.active ? this.setTool("") : Promise.resolve(this.state);
+  }
+
+  private pointerEvent(type: "click" | "double", world: Point, mods: number) {
+    this.pointer = world;
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      if (!this.active) return this.state;
+      // Where the pointer is first (a tap has no hover), then the click there
+      await this.core.request("kicadweb.pcbdraw.v1.Event", { type: "motion", x: world.x, y: world.y, mods });
+      return this.call(() => this.core.request("kicadweb.pcbdraw.v1.Event", { type, x: world.x, y: world.y, mods }));
+    });
+  }
+
+  /**
+   * One call into the tool, in the session's order: while a shape is in progress others' edits
+   * wait; what the call committed goes out as one group (a retraction takes the last one back).
+   */
+  private async call(fn: () => Promise<PcbDrawResult>): Promise<PcbDrawResult> {
+    let r!: PcbDrawResult;
+    if (!this.held) {
+      await this.session.beginDrag(async () => {
+        r = await fn();
+        return r.inProgress && !r.ops?.length ? { ok: true } : { ok: false, error: "nothing in progress" };
+      });
+      if (r.inProgress && !r.ops?.length) this.held = true;
+      else if (r.ops?.length) {
+        const ops = r.ops;
+        await this.session.edit(async () => ({ ok: true, ops }));
+        if (r.inProgress) {
+          await this.session.beginDrag(async () => ({ ok: true }));
+          this.held = true;
+        }
+      }
+    } else {
+      r = await fn();
+      if (r.ops?.length) {
+        const ops = r.ops;
+        this.held = false;
+        await this.session.endDrag(async () => ({ ok: true, ops }), r.retract ? "retract" : "edit");
+        if (r.inProgress) {
+          await this.session.beginDrag(async () => ({ ok: true }));
+          this.held = true;
+        }
+      } else if (!r.inProgress) {
+        this.held = false;
+        await this.session.endDrag(async () => ({}) as Record<string, never>);
+      }
+    }
+    this.publish(r);
+    if (r.selection && r.ops?.length) this.events.onSelection?.(r.selection);
+    if (!r.ok && r.error && r.tool) this.events.onMessage?.(r.error);
+    return r;
+  }
+
+  private publish(r: PcbDrawResult) {
+    if (r.tool !== undefined) this.state = r;
+    this.events.onState?.(this.state);
+    const now = performance.now();
+    const shape = r.inProgress && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
+    if (!shape || now - this.lastPresence > 30) {
+      this.lastPresence = now;
+      this.session.presence({ shape });
+    }
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => undefined);
+    return p;
+  }
+}
+
+/** The layers a graphic can go on (the board's, not the object layers), for the layer menu. */
+export function drawableLayers(layers: LayerInfo[]) {
+  return layers.filter((l) => l.kind !== "object");
+}

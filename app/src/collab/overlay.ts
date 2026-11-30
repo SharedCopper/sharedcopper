@@ -141,6 +141,22 @@ export class Overlay {
         ctx.restore();
       }
 
+      // Their graphic shape in progress (pcbnew's drawing tools)
+      if (pr.shape?.lines?.length) {
+        ctx.save();
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        for (const pts of pr.shape.lines) {
+          ctx.beginPath();
+          pts.forEach(([x, y], i) => {
+            const p = this.view.worldToCss(x, y);
+            if (p) (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+          });
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Their route (or router drag) in progress: the router's preview, in their colour
       if (pr.route) {
         ctx.save();

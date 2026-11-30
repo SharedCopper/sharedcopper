@@ -1015,6 +1015,47 @@ export interface ZoneDrawState {
   kiid?: string;
 }
 
+/** pcbnew's drawing tools (core-harness/src/pcb_drawing.h). */
+export type PcbDrawToolName = "" | "line" | "rectangle" | "circle" | "ellipse" | "arc" | "ellipseArc" | "bezier" | "polygon";
+
+/** The Draw Arc actions' modes. */
+export type PcbArcMode = "center" | "startEndMid" | "startEndCenter" | "tangent" | "startDirEnd";
+
+export type PcbDrawAction =
+  | "cancel"
+  | "finish"
+  | "deleteLastPoint"
+  | "closeOutline"
+  | "arcPosture"
+  | "cycleArcMode"
+  | "arcMode"
+  | "incWidth"
+  | "decWidth";
+
+export type PcbDrawEvent =
+  | { type: "motion" | "click" | "double"; x: number; y: number; mods?: number }
+  | { type: "action"; action: PcbDrawAction; arcMode?: PcbArcMode };
+
+export interface PcbDrawResult {
+  ok: boolean;
+  error?: string;
+  tool: PcbDrawToolName;
+  /** A shape's first point is placed. */
+  inProgress?: boolean;
+  layer?: number;
+  layerName?: string;
+  /** The line width the shape gets, nm. */
+  width?: number;
+  arcMode?: PcbArcMode;
+  /** The shape or outline being drawn, as polylines (nm). */
+  preview?: { lines: Pt[][] };
+  /** What the call committed (one group). */
+  ops?: CapturedOp[];
+  /** The ops undo this person's last group (pcbnew's Backspace after a committed line). */
+  retract?: boolean;
+  selection?: string[];
+}
+
 /** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
 /** The symbol libraries' search index (scripts/symlib/bundle.mjs). */
 export interface SymIndex {
@@ -1967,7 +2008,11 @@ export interface Requests {
   "kicadweb.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
   "kicadweb.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
   "kicadweb.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
-  "kicadweb.zone.v1.DrawBegin": [{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
+  "kicadweb.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt }, PcbDrawResult];
+  "kicadweb.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
+  "kicadweb.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
+  "kicadweb.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
+  "kicadweb.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
   "kicadweb.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
   "kicadweb.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
   "kicadweb.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];

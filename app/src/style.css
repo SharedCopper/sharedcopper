@@ -1346,6 +1346,19 @@ body:not(.collab) .inspector {
   gap: 6px;
 }
 
+/* The board's drawing tools: the line width with its - and + */
+.draw-hint-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.draw-hint-width {
+  min-width: 4.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .draw-hint-actions [hidden] {
   display: none;
 }

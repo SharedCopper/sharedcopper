@@ -149,6 +149,10 @@ interface KiCadCore {
   listNets(board: number): string;
   zoneDefaults(board: number, layer: number): string;
   zoneInfo(board: number, kiid: string): string;
+  pcbDrawTool(board: number, json: string): string;
+  pcbDrawEvent(board: number, json: string): string;
+  pcbDrawLayer(board: number, layer: number): string;
+  pcbDrawState(board: number): string;
   zoneDrawBegin(board: number, x: number, y: number, settingsJson: string): string;
   zoneDrawMove(board: number, x: number, y: number, mods: number): string;
   zoneDrawClick(board: number, x: number, y: number, mods: number): string;
@@ -1266,6 +1270,18 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.zone.v1.Info"({ kiid }) {
     return { info: JSON.parse(need().zoneInfo(needBoard(), kiid)) };
+  },
+  "kicadweb.pcbdraw.v1.Tool"(req) {
+    return edit((c, b) => c.pcbDrawTool(b, JSON.stringify(req)));
+  },
+  "kicadweb.pcbdraw.v1.Event"(req) {
+    return edit((c, b) => c.pcbDrawEvent(b, JSON.stringify(req)));
+  },
+  "kicadweb.pcbdraw.v1.Layer"({ layer }) {
+    return edit((c, b) => c.pcbDrawLayer(b, layer));
+  },
+  "kicadweb.pcbdraw.v1.State"() {
+    return JSON.parse(need().pcbDrawState(needBoard()));
   },
   "kicadweb.zone.v1.DrawBegin"({ x, y, settings }) {
     return JSON.parse(need().zoneDrawBegin(needBoard(), x, y, JSON.stringify(settings)));

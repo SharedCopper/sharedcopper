@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 23:30:48 -0800
+Subject: [PATCH] constraints: no auto constraint to an item in another
+ footprint scope
+
+Drawing a board graphic whose end lands on a footprint's graphic (a
+silkscreen outline, say) gave it an auto constraint binding that
+footprint child. The board parser drops a member in another footprint
+scope than its constraint's, so the board did not load back as it was
+saved: the constraint came back with one member.
+
+SelectShapeAutoConstraints() leaves out constraints with a member outside
+the shape's own scope, as the parser would.
+
+Assisted-by: Claude Code
+---
+ pcbnew/constraints/constraint_builder.cpp | 24 +++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/pcbnew/constraints/constraint_builder.cpp b/pcbnew/constraints/constraint_builder.cpp
+index f0c78c69b3b13f74aa0d4a81a493abbf000a7495..8bc520f7ff8f1248e5d3dec2a8863ddfae657f22 100644
+--- a/pcbnew/constraints/constraint_builder.cpp
++++ b/pcbnew/constraints/constraint_builder.cpp
+@@ -1589,5 +1589,29 @@ std::vector<AUTO_CONSTRAINT> SelectShapeAutoConstraints( const BOARD* aBoard, co
+     if( aAxisConstraint )
+         selectAxisConstraint( aBoard, aShape, aParent, result );
+ 
++    // A member in another footprint scope than the constraint's is invalid: the board parser drops
++    // it, so the constraint would not load back as it was drawn.  Bind only items of the shape's own
++    // scope (a board shape: the board's graphics, not a footprint's).
++    const BOARD_ITEM* scope = aParent && aParent->Type() == PCB_FOOTPRINT_T ? aParent
++                              : aParent                                  ? aParent->GetParentFootprint()
++                                                                         : nullptr;
++
++    std::erase_if( result,
++                   [&]( const AUTO_CONSTRAINT& aEntry )
++                   {
++                       for( const CONSTRAINT_MEMBER& member : aEntry.constraint->GetMembers() )
++                       {
++                           if( member.m_item == aShape->m_Uuid )
++                               continue;
++
++                           BOARD_ITEM* item = aBoard->ResolveItem( member.m_item, true );
++
++                           if( item && item->GetParentFootprint() != scope )
++                               return true;
++                       }
++
++                       return false;
++                   } );
++
+     return result;
+ }

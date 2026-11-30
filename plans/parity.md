@@ -1192,6 +1192,54 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment c1 (pcbnew's drawing tools for graphic shapes) — in progress; worktree
+`.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `6352e10`), KiCad clone in
+its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 93 patches; c1 adds 0094), built and tested in
+`~/build/KiCadWeb-563fe3c3` through `~/build/m11-run.sh` (refs `refs/rbuild/a733be57/*`). Sentinel disk at the start:
+398G free.
+
+Decisions (increment c1, Claude, 2026-11-29):
+- **KiCad's DRAWING_TOOL itself, one event per call** (KiCad patch 0094): drawShape(), drawManagedShape() and
+  DrawZone()'s loops split into a set-up, a step per TOOL_EVENT and an end; the Draw*() loops' bodies into "runs"
+  (one class per tool: lines, rectangles, circles/ellipses, arcs, elliptical arcs, Béziers, DrawZone's outlines)
+  that the tool's own event loop drives through runShapes(), and a host through HostStart() / HostEvent() /
+  HostStop(). The host hands the tool KiCad's own events (motion, click, double click with the modifiers, and the
+  tool's actions), so what each event does stays KiCad's code; PrimeTool()'s click is the host's. Frameless: the
+  view's active layer, pcbnew's settings, the selection tool called directly, commits from the host's factory;
+  under KICAD_WEB_CORE no transitions (the other handlers open dialogs) and no dialog or appearance panel calls.
+  Text boxes, zones, rule areas and via stitching are refused frameless (their settings come from dialogs: c3, b).
+- **Core** `core-harness/src/pcb_drawing.h` (requests `kicadweb.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`):
+  each call's pushes are merged into one op group; the line tool's Backspace after a pushed line (KiCad pops that
+  undo entry) is the inverse of that group applied in the core, sent as a "retract" group that takes the line's
+  group off the page's undo stack.
+- **Geometric constraints**: pcbnew's auto constraints are on by default (`editing.auto_constraints`), so a chained
+  line gets coincident and horizontal/vertical constraints (PCB_CONSTRAINT items, solved after the push on an
+  appended commit). They are board items like any other: they travel in the op groups and the whole-board diff
+  lists them. Editing constraints and the solver on moves are not in c1 (logged below as a gap of M11).
+- **Page**: a Draw menu in the toolbar (pcbnew's tools and keys), pcbnew's Ctrl+Shift keys starting the tool at the
+  pointer, and a hint card over the canvas (what a click does, the layer menu, the line width with − and +, the arc
+  mode menu, Delete Last Point, Close Outline, Finish, Cancel/Done). While a shape is in progress others' edits wait
+  (the session's drag); the shape being drawn is presence (`shape`).
+
+Steps (increment c1):
+1. [x] KiCad patches 0094-0095, core (`pcb_drawing.cpp`), smoke `scripts/pcb-drawing/smoke.sh` (18 project-sync
+       "draw" steps on three projects: 18/18 converge, native == wasm, kicad-cli's re-save is ours)
+2. [x] Page (Draw menu, hint card, keys), e2e `app/test/pcb-drawing.mjs` D1-D7 (7/7 on Cairo and WebGPU)
+3. [x] Gemini 4 Neon review (took the docs' rewrite, the hints' wording, "/ switches direction" while drawing an
+       arc, the full aria-label, the status line's Ctrl rule; kept KiCad's action names), docs
+4. [ ] Every suite, merge
+
+Findings (increment c1):
+- An auto constraint could bind a footprint's graphic (a board line ending on a silkscreen outline): the board
+  parser drops a member in another footprint scope, so kicad-cli's re-save lost it (`(member "<fp_line>" end)`).
+  KiCad patch 0095 leaves such constraints out when they are made.
+- Ctrl is pcbnew's grid override too (`TOOL_EVENT::DisableGridSnapping()`), Shift its item snapping
+  (`PCB_GRID_HELPER::SetSnap()`); the smoke and the e2e hold Shift so each board draws the same shapes (on the
+  demos a point snaps to their items, and a line ending on another graphic's end closes the path: pcbnew commits
+  and selects it and the chain ends).
+- A Bézier's second control point is where the pointer was before the last click (pcbnew applies the geometry on
+  motion): the smoke sends a motion before each click, as the page does.
+
 Increment d3 (Pad Properties; copy, paste and push pad properties) — merged; worktree
 `.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `c50f95d`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in `~/build/KiCadWeb-563fe3c3`

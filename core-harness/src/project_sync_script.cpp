@@ -9,6 +9,8 @@
 #include "global_edit.h"
 #include "item_properties.h"
 #include "pad_properties.h"
+#include "pcb_drawing.h"
+#include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "harness.h"
@@ -400,6 +402,114 @@ json padKiids( int aBoard, const json& aSel )
         kiids.push_back( pads[i] );
 
     return kiids;
+}
+
+
+/// M11 c1: a "draw" step, {"tool", "arcMode"?, "at"?: [x, y] (the tool's hotkey with the pointer there),
+/// "layer"?: name, "grid"?: mm (0.1), "events": [["motion"|"click"|"double", x, y, mods?] |
+/// ["action", name, arcMode?] | ["layer", name]]}, points in mm from the board outline's top left
+/// corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
+/// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
+/// answers without their ops, "groups": each push's ops}.
+json drawStep( int aBoard, const json& aStep )
+{
+    using namespace KICADWEB;
+
+    BOARD* board = GetBoard( aBoard );
+    int    v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+    if( bb.GetWidth() == 0 )
+        bb = board->GetBoundingBox();
+
+    const VECTOR2I origin = bb.GetOrigin();
+    const double   grid = aStep.value( "grid", 0.1 ) * 1e6;
+
+    ViewerSetViewport( v, origin.x - 5e6, origin.y - 5e6, 20000 );
+    ViewerSetGrid( v, grid, grid, 0, 0, true, true );
+
+    json out = { { "ok", true }, { "calls", json::array() }, { "groups", json::array() } };
+
+    auto mm = [&]( const json& aX, const json& aY ) -> std::pair<double, double>
+    {
+        return { origin.x + aX.get<double>() * 1e6, origin.y + aY.get<double>() * 1e6 };
+    };
+
+    auto layerOf = [&]( const std::string& aName ) { return (int) board->GetLayerID( wxString::FromUTF8( aName ) ); };
+
+    auto take = [&]( const std::string& aAnswer )
+    {
+        json r = json::parse( aAnswer );
+
+        if( r.contains( "ops" ) )
+        {
+            out["groups"].push_back( r["ops"] );
+            r.erase( "ops" );
+        }
+
+        if( !r.value( "ok", false ) )
+            out["ok"] = false;
+
+        out["calls"].push_back( r );
+    };
+
+    if( aStep.contains( "layer" ) )
+        take( PcbDrawLayer( aBoard, layerOf( aStep.value( "layer", "" ) ) ) );
+
+    json tool = { { "tool", aStep.value( "tool", "" ) } };
+
+    if( aStep.contains( "arcMode" ) )
+        tool["arcMode"] = aStep["arcMode"];
+
+    if( aStep.contains( "at" ) )
+    {
+        auto [x, y] = mm( aStep["at"][0], aStep["at"][1] );
+        tool["at"] = { x, y };
+    }
+
+    take( PcbDrawTool( aBoard, tool.dump() ) );
+
+    for( const json& e : aStep.value( "events", json::array() ) )
+    {
+        const std::string type = e[0];
+
+        if( type == "action" )
+        {
+            json req = { { "type", "action" }, { "action", e[1] } };
+
+            if( e.size() > 2 )
+                req["arcMode"] = e[2];
+
+            take( PcbDrawEvent( aBoard, req.dump() ) );
+        }
+        else if( type == "layer" )
+        {
+            take( PcbDrawLayer( aBoard, layerOf( e[1] ) ) );
+        }
+        else
+        {
+            auto [x, y] = mm( e[1], e[2] );
+            json req = { { "type", type }, { "x", x }, { "y", y }, { "mods", e.size() > 3 ? e[3].get<int>() : 0 } };
+
+            // The pointer gets there first, as the page sends a motion before a click
+            if( type != "motion" )
+            {
+                json motion = req;
+                motion["type"] = "motion";
+                take( PcbDrawEvent( aBoard, motion.dump() ) );
+            }
+
+            take( PcbDrawEvent( aBoard, req.dump() ) );
+        }
+    }
+
+    // The tool ends with the step (another tool, as the page's toolbar)
+    take( PcbDrawTool( aBoard, R"({"tool":""})" ) );
+    return out;
 }
 
 } // namespace
@@ -1239,6 +1349,24 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             out["pieces"] = first;
             out["ok"] = same;
             stepOk = same;
+        }
+        else if( what == "draw" )
+        {
+            // M11 c1: pcbnew's drawing tools, one event at a time on the copy that draws (drawStep())
+            json r = drawStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+
+            if( step.contains( "expectGroups" ) && (int) r["groups"].size() != step.value( "expectGroups", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
+                stepOk = false;
+            }
         }
         else if( what == "undo" )
         {
