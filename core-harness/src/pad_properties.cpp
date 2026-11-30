@@ -809,7 +809,7 @@ bool transferDataToPad( PAD* aPad, const json& aC, const json& aLayer, PCB_LAYER
 
     if( !netName.IsEmpty() && !net )
     {
-        aError = "There is no net '" + utf8( netName ) + "'.";
+        aError = "Net '" + utf8( netName ) + "' does not exist.";
         return false;
     }
 
@@ -1026,7 +1026,7 @@ bool transferDataToPad( PAD* aPad, const json& aC, const json& aLayer, PCB_LAYER
     }
 
     if( error )
-        aError = "The trapezoid delta is larger than the pad.";
+        aError = "Trapezoid delta exceeds the pad size.";
 
     return !error;
 }

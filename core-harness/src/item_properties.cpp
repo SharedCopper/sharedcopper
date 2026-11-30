@@ -101,7 +101,7 @@ bool resolve( BOARD& aBoard, const json& aKiids, std::vector<BOARD_ITEM*>& aItem
 
     if( aItems.empty() )
     {
-        aError = "the selected items belong to a generator and cannot be edited here";
+        aError = "These items belong to a generator and cannot be edited here.";
         return false;
     }
 

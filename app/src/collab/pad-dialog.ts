@@ -117,7 +117,7 @@ export class PadDialog {
   async open(kiid: string) {
     const r = await this.deps.client.request("kicadweb.edit.v1.PadProperties", { kiid });
     if (!r.ok) {
-      this.deps.status(r.error ?? "Could not open Pad Properties.");
+      this.deps.status(r.error ? `Could not open Pad Properties: ${r.error}` : "Could not open Pad Properties.");
       return;
     }
     this.kiid = kiid;
@@ -176,7 +176,7 @@ export class PadDialog {
   private length(label: string, value: number | null, set: (v: number | null) => void, opts: { optional?: boolean; disabled?: boolean; key?: string } = {}) {
     const e = new Entry(label, "length", value ?? 0);
     if (value === null) e.input.value = "";
-    if (opts.optional) e.input.placeholder = "From parent";
+    if (opts.optional) e.input.placeholder = "Inherited";
     if (opts.key) e.input.dataset.control = opts.key;
     e.disabled = !!opts.disabled;
     e.input.addEventListener("change", () => {
@@ -194,7 +194,7 @@ export class PadDialog {
   private number(label: string, value: number | null, unit: string, set: (v: number | null) => void, opts: { optional?: boolean; kind?: "angle" | "number"; key?: string; disabled?: boolean } = {}) {
     const e = new Entry(label, opts.kind ?? "number", value ?? 0, { unit });
     if (value === null) e.input.value = "";
-    if (opts.optional) e.input.placeholder = "From parent";
+    if (opts.optional) e.input.placeholder = "Inherited";
     if (opts.key) e.input.dataset.control = opts.key;
     e.disabled = !!opts.disabled;
     e.input.addEventListener("change", () => {
@@ -414,7 +414,7 @@ export class PadDialog {
       shape.push(
         Object.assign(document.createElement("p"), {
           className: "pad-note",
-          textContent: `${l.primitives} custom shape primitive${l.primitives === 1 ? "" : "s"}. They are kept as they are; KiCad edits them in the footprint editor.`,
+          textContent: `${l.primitives} custom shape primitive${l.primitives === 1 ? "" : "s"}. Kept unchanged here; edit them in KiCad's footprint editor.`,
         }),
       );
     }
@@ -578,7 +578,7 @@ export class PadDialog {
   private clearances(c: PadControls): HTMLElement[] {
     const note = Object.assign(document.createElement("p"), {
       className: "pad-note",
-      textContent: "Leave values blank to use parent footprint or netclass values. Solder mask and paste values are used only for pads on copper layers.",
+      textContent: "Leave blank to inherit from the footprint, netclass, or board setup. Solder mask and paste values are used only for pads on copper layers.",
     });
     return [
       fieldset(
@@ -590,7 +590,7 @@ export class PadDialog {
         ),
         row(
           this.length("Solder paste clearance", c.pasteMargin, (v) => (c.pasteMargin = v), { optional: true, key: "pasteMargin" }),
-          this.number("Solder paste ratio", c.pasteRatio, "%", (v) => (c.pasteRatio = v), { optional: true, key: "pasteRatio" }),
+          this.number("Solder paste relative clearance", c.pasteRatio, "%", (v) => (c.pasteRatio = v), { optional: true, key: "pasteRatio" }),
         ),
       ),
     ];
@@ -743,10 +743,10 @@ export class PadDialog {
     });
     this.last = { ok: r.ok, error: r.error, errors, warnings };
     if (!r.ok) {
-      this.errors = errors.length ? errors : [r.error ?? "Could not change the pad."];
+      this.errors = errors.length ? errors : [r.error ? `Could not update pad properties: ${r.error}` : "Could not update pad properties."];
       this.warnings = warnings;
       this.render();
-      this.shell.error.textContent = "Pad Properties Errors: fix them, or Cancel.";
+      this.shell.error.textContent = "Fix the errors above before applying.";
       return false;
     }
     this.deps.status(warnings.length ? `Pad properties changed. ${warnings.join(" ")}` : "Pad properties changed.");
@@ -786,7 +786,7 @@ export class PadActions {
   async copy(kiid: string) {
     const r = await this.deps.client.request("kicadweb.edit.v1.PadSettings", { action: "copy", kiid });
     if (!r.ok || !r.buffer) {
-      this.deps.status(r.error ?? "Could not copy the pad's properties.");
+      this.deps.status(r.error ? `Could not copy pad properties: ${r.error}` : "Could not copy pad properties.");
       return;
     }
     this.buffer = r.buffer;
@@ -803,7 +803,15 @@ export class PadActions {
       return result;
     });
     this.last = { ok: r.ok, count, error: r.error };
-    this.deps.status(r.ok ? `Pad properties pasted to ${count} ${count === 1 ? "pad" : "pads"}.` : (r.error ?? "Could not paste the pad properties."));
+    this.deps.status(
+      !r.ok
+        ? r.error
+          ? `Could not paste pad properties: ${r.error}`
+          : "Could not paste pad properties."
+        : count
+          ? `Pad properties pasted to ${count} ${count === 1 ? "pad" : "pads"}.`
+          : "No matching pads to update.",
+    );
   }
 
   openPush(kiid: string) {
@@ -840,10 +848,10 @@ export class PadActions {
     });
     this.last = { ok: r.ok, count, error: r.error };
     if (!r.ok) {
-      this.shell.error.textContent = r.error ?? "Could not push the pad properties.";
+      this.shell.error.textContent = r.error ? `Could not push pad properties: ${r.error}` : "Could not push pad properties.";
       return false;
     }
-    this.deps.status(`Pad properties pushed to ${count} ${count === 1 ? "pad" : "pads"}.`);
+    this.deps.status(count ? `Pad properties pushed to ${count} ${count === 1 ? "pad" : "pads"}.` : "No matching pads to update.");
     return true;
   }
 }
