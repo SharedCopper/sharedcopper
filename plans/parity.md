@@ -1092,9 +1092,30 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-29, after M11 d2; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-11-29, after M11 d3; each increment's decisions and steps are below the list):
+- **d3 is done, and with it d** (but the footprint properties' 3D model list, which waits for M13): Pad Properties
+  (`core-harness/src/pad_properties.h`, `app/src/collab/pad-dialog.ts`, requests `kicadweb.edit.v1.PadProperties` /
+  `SetPadProperties` / `PadSettings`), the pad's Copy, Paste and Push Pad Properties, generator children left out of
+  the Properties panel. KiCad patches 0091-0093 (PAD_TOOL::PushPadProperties; the API carries a padstack's custom
+  shape zone mode and per-layer zone settings; the parser's padstack layer spoke angle). The sch-symbols G6 flake was
+  the test (fixed; ISSUES.md).
+- **Next: c (drawing)**, in pieces as d was. Proposed: **c1** pcbnew's DRAWING_TOOL for graphic shapes (line, arc,
+  rectangle, circle, Bézier, and graphic polygons through DrawZone's GRAPHIC_POLYGON mode) driven one UI event per
+  call, as eeschema's tools are (KiCad patch 0052's pattern: split `drawShape()`, `drawArc()`, `DrawBezier()`'s loops
+  into host steps on a commit the host pushes; the frame calls they make are listed by
+  `grep -o "m_frame->[A-Za-z]*" pcbnew/tools/drawing_tool.cpp`: SetMsgPanel, GetCanvas, GetActiveLayer,
+  GetAppearancePanel, GetDesignSettings, GetMagneticItemsSettings, ...), a `core-harness/src/pcb_drawing.h` like
+  `sch_drawing.h`, the page's tools in the toolbar and keys (Ctrl+Shift+L line, ... as pcbnew); **c2** PCB_POINT_EDITOR
+  for those shapes (handles dragged as the selection tool's drags are); **c3** text, text boxes and tables with their
+  properties dialogs' requests; **c4** dimensions (aligned, orthogonal, radial, leader, center); **c5** reference
+  images, Import Graphics (DXF/SVG: `pcbnew/import_gfx` is cut from the core, plans/core-size.md; it belongs with the
+  converter module or needs a recorded reason to come back) and board outline from footprint courtyards. Then f → a
+  → b → h.
+- Gate and flakes as below (d3 ran it under `~/build/m10-run.sh`; no other agent held `.m10-run.lock`).
+
+Earlier note (after M11 d2):
 - **d2 is done**: the Properties panel adds, renames and removes footprint fields and custom properties
   (`item_properties.cpp` `BoardItemPropertyKey`, request `kicadweb.edit.v1.PropertyKey`), and Edit Text and
   Graphics Properties is a dialog from the ⋯ menu (`core-harness/src/global_edit.h`,
@@ -1171,7 +1192,7 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment d3 (Pad Properties; copy, paste and push pad properties) — in progress; worktree
+Increment d3 (Pad Properties; copy, paste and push pad properties) — merged; worktree
 `.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `c50f95d`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in `~/build/KiCadWeb-563fe3c3`
 (refs `refs/rbuild/a65910b1/*`). Sentinel disk at the start: 403G free.
@@ -1190,14 +1211,26 @@ Decisions (increment d3, Claude, 2026-11-29):
 - **Copy, paste and push** as PAD_TOOL (`kicadweb.edit.v1.PadSettings`): Copy Pad Properties to Default keeps the
   pad's settings in the page (the pad's state, as `m_bufferPad`), Paste Default Pad Properties to Selected is
   ImportSettingsFrom() on each selected pad, Push Pad Properties to Other Pads… is `doPushPadProperties()` with the
-  dialog's five filters (all on, as KiCad's) and its two buttons. A KiCad patch exposes `doPushPadProperties()`.
+  dialog's five filters (all on, as KiCad's) and its two buttons. KiCad patch 0091 exposes it as
+  `PAD_TOOL::PushPadProperties()`. The buffer is the pad's KiCad API message (protobuf JSON).
 - Opened as pcbnew does: the pad's Properties… (E) is the Pad Properties dialog; the three pad actions in its context
-  menu. Generator children are left out of the Properties panel as `filterOutReadOnlyGenChildren()`.
+  menu (Paste also on several selected pads). Generator children are left out of the Properties panel as
+  `filterOutReadOnlyGenChildren()`.
+- **KiCad patch 0092**: the API message of a padstack carries its custom shape zone mode (`custom_shape_zone_mode =
+  14`, the enum the proto already declared) and each copper layer's zone settings (`PadStackLayer.zone_settings`, a
+  field the proto reserved): without them a dialog change of either did not reach the other copies. Field 14 is the
+  upstreamable choice; check it when KiCad is bumped (states in the server's journal use it).
+- **KiCad patch 0093**: the board parser puts a padstack layer's thermal spoke angle on that layer, and an omitted one
+  reads as the shape's default (not the 45° the layer inherited). The pristine kicad-cli keeps both bugs, so the
+  smoke's front/inner/back pad is round on every layer (a non-round inner or back layer makes kicad-cli's re-save
+  differ from ours).
 - Left for M13: the footprint properties' 3D model list.
 
 Steps (increment d3):
-1. [ ] Core, smoke steps (scripts/item-properties/steps.json), page dialog, e2e; Gemini 4 Neon review, docs
-2. [ ] Every suite, merge
+1. [x] Core, smoke steps (scripts/item-properties/steps.json: 22 more), page dialog, e2e I10-I14 (14/14 on Cairo and
+       WebGPU); Gemini 4 Neon review (took "Solder paste relative clearance", "Inherited", the notes', errors' and
+       docs' rewrites, error details in the status; kept periods in status messages, as the page's others), docs
+2. [x] Every suite (53/53 on the first full run), merge
 
 Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — merged; worktree
 `.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `659a40e`), KiCad clone in its `upstream/kicad`
@@ -2074,6 +2107,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment d3 (Pad Properties; copy, paste and push pad properties; generator children out of the
+      Properties panel; KiCad patches 0091-0093) and the sch-symbols G6 fix: merged into master after every suite
+      (53/53). Sentinel: 398G free; nothing removed.
 - [x] M11 increment d2 (fields and custom properties in the Properties panel; Edit Text and Graphics Properties;
       KiCad patch 0090) and the image's dated apt snapshots: merged into master after every suite. Sentinel: 424G
       free; nothing removed.

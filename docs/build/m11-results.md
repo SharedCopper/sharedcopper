@@ -381,3 +381,56 @@ sch-symbols G6 (ISSUES.md). On the final `287a446`: item-properties smoke and e2
 project green; sch-symbols G6 failed on WebGPU in 5 of 6 runs this session and passed on the sixth (Cairo green),
 d1's core 1 of 5: only its `lib_id` check fails, with the new symbol's pins and the alternate in place (ISSUES.md;
 d2 changes nothing in eeschema).
+
+## Increment d3: Pad Properties; copy, paste and push pad properties
+
+KiCad patches 0091-0093. Pad Properties (`core-harness/src/pad_properties.h`, `app/src/collab/pad-dialog.ts`) is
+`DIALOG_PAD_PROPERTIES` with its controls as a request: the core builds the dialog's preview pad as its constructor
+and initValues() do (a flipped footprint's pad seen from the front, the angle in its footprint), reports the
+controls per edit layer, and a set runs transferDataToPad() for each edit layer the person looked at,
+`PAD_UTILS::CheckPad()` as padValuesOK() (errors refuse, warnings come back) and TransferDataFromWindow()'s copy onto
+the pad as one commit; a set with `"check": true` commits nothing and gives the page its live warnings. The page does
+what the dialog's handlers do (a new type's default layers, hole, number and net; a new shape's IPC rounding and
+chamfer defaults; the spoke angle for circles; the padstack mode's edit layers). The pad's context menu has
+Properties… (E), Copy Pad Properties to Default (the page keeps the buffer pad as its KiCad API message), Paste
+Default Pad Properties to Selected and Push Pad Properties to Other Pads… (`PAD_TOOL::PushPadProperties()`, patch
+0091, with the dialog's five filters and two buttons). Generator children are left out of the Properties panel
+(`filterOutReadOnlyGenChildren()`). The Properties panel showed time values (Pad To Die Delay) in attoseconds
+labeled ps; fixed. Left for M13: the footprint properties' 3D model list.
+
+Findings: the KiCad API message of a padstack left out a custom pad's zone knockout (outline or convex hull) and each
+copper layer's zone connection and thermal relief, so a front/inner/back padstack's inner and back layers came back
+from an op with other thermal spoke angles than the copy that made it (patch 0092: `custom_shape_zone_mode` and
+`PadStackLayer.zone_settings`). KiCad's board parser put a padstack layer's `thermal_bridge_angle` on the front
+layer (the width and gap next to it use the layer), so a board whose padstack layers have their own angles did not
+load back as saved (patch 0093; the pristine kicad-cli still has it, so the smoke's padstack keeps default angles).
+The sch-symbols G6 flake was the test reading G5's Change Symbols report (ISSUES.md); fixed in the panel.
+
+### Core (`scripts/item-properties/smoke.sh`)
+
+d2's 45 steps and 22 more on pic_programmer, complex_hierarchy and video, three copies, native and wasm: the
+dialog's controls of a through-hole, an SMD and a flipped footprint's pad alike on every copy; a rounded rectangle
+with a clearance and teardrops; a chamfered rounded rectangle with mask, paste ratio and thermal overrides; a
+front/inner/back padstack with its own back and inner shapes; a trapezoid with an offset at 30°; refusals (a size of
+0, as a check and as a set; an unknown net); a check that commits nothing; a pad made NPTH and undone; the flipped
+pad as a rounded rectangle renumbered; a zone knockout and technical layers; Push Pad Properties to identical
+footprints; Copy and Paste onto three pads and undone; a push with the shape and size filters off. 67/67 steps
+converge on every project, native == wasm, and the pristine kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/item-properties-test.sh`, Cairo and WebGPU)
+
+I1-I14, 14/14 on both renderers: d2's nine, then a pad's Properties… opens Pad Properties (a rounded rectangle 2 mm
+wide: one group, in Bob's core), E on a pad and a size of 0 refused by KiCad's check in the dialog (no op), Copy and
+Paste Pad Properties onto another pad (one group; undo), Push Pad Properties to Other Pads… on the footprint with
+two filters off (one group, Bob's pads alike), and the dialog at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 43.15 MiB raw (45,249,277 bytes, +94,630).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on `134ca3a`, 2026-11-29 6:56-9:35 PM PST (2026-11-30 02:56Z-05:35Z), the image
+and its deploy test included: all 53 steps green on the first run, sch-symbols G6 among them. (An earlier run on
+`a66eadc` was stopped after the item-properties smoke showed kicad-cli's re-save of a front/inner/back padstack
+differing: patch 0093 and the smoke's round padstack.)
