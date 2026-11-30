@@ -41,10 +41,13 @@ export class PointEditor {
     return this.held;
   }
 
-  /** The selection changed: show its handles (graphic shapes only), or none. */
-  selectionChanged() {
+  /**
+   * The selection changed: show its handles (graphic shapes only), or none. @a shapes: it has a graphic
+   * shape (without one and no handles shown, there is nothing to ask the core).
+   */
+  selectionChanged(shapes: boolean) {
     return this.serial(async () => {
-      if (this.held) return this.state;
+      if (this.held || (!shapes && !this.state.active)) return this.state;
       this.publish(await this.core.request("kicadweb.pointedit.v1.Begin", {}));
       return this.state;
     });

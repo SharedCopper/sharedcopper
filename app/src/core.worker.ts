@@ -52,6 +52,7 @@ import type {
   BoardProperties,
   TextAndGraphicsInfo,
   PadProperties,
+  PointEditResult,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -324,6 +325,8 @@ const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
 
 let core: KiCadCore | null = null;
 let board = 0;
+/** The point editor shows handles on the board (point_edit.h). */
+let pointEditShown = false;
 /** The board the board surface draws: the live one, or a version from its history (B1). */
 let boardShown = 0;
 /** The open schematic (a project's sheet hierarchy), drawn on the "sch" surface. */
@@ -1287,14 +1290,21 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return JSON.parse(need().pcbDrawState(needBoard()));
   },
   "kicadweb.pointedit.v1.Begin"() {
-    return edit((c, b) => c.pointEditBegin(b));
+    // A frame only when handles show or go (a selection change of other items draws nothing new)
+    const r = JSON.parse(need().pointEditBegin(needBoard())) as PointEditResult;
+    if (r.active || pointEditShown) scheduleFrame(surfaces.board);
+    pointEditShown = r.active;
+    return r;
   },
   "kicadweb.pointedit.v1.Event"(req) {
-    return edit((c, b) => c.pointEditEvent(b, JSON.stringify(req)));
+    const r = edit<PointEditResult>((c, b) => c.pointEditEvent(b, JSON.stringify(req)));
+    pointEditShown = r.active;
+    return r;
   },
   "kicadweb.pointedit.v1.End"() {
     need().pointEditEnd(needBoard());
-    scheduleFrame(surfaces.board);
+    if (pointEditShown) scheduleFrame(surfaces.board);
+    pointEditShown = false;
     return {};
   },
   "kicadweb.zone.v1.DrawBegin"({ x, y, settings }) {

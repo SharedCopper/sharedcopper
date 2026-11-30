@@ -714,9 +714,10 @@ export class SelectMoveTool implements ToolHandler {
     if (this.zoneEditor && !this.zoneEditor.dragging) {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
     }
-    // The selected shapes' handles (the core shows them for graphic shapes only)
-    await this.pointEditor?.selectionChanged();
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
+    // The selected shapes' handles (the core shows them for graphic shapes only). Not awaited: the
+    // page's listeners (the schematic's cross-probe) take the selection as it is published
+    void this.pointEditor?.selectionChanged(alive.some((i) => i.class === "PCB_SHAPE"));
   }
 
   private cssOf(world: Point): Point {
