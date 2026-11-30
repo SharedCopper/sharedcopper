@@ -1108,8 +1108,10 @@ Where to resume (Claude, 2026-11-30, after M11 c2; each increment's decisions an
   `item_properties.h`. Then c4 (DrawDimension()), c5; then f → a → b → h.
 - The splitting scripts used for 0094 and 0096 (a loop body to a per-event function) must leave inner `switch`,
   `for` and `while` statements' `break` / `continue` alone (c2's finding).
-- CI run 46400579128 (c1's push) failed on snapshot.ubuntu.com errors: the image's apt steps now retry
-  (`54ad55f`); c2's push built and deployed both.
+- CI runs 46400579128 (c1's push) and 46445065217 (c2's) failed in the image's apt steps: snapshot.ubuntu.com
+  answered 503 for minutes at a time (2026-11-30 3:20-7:40 AM PST, 11:20Z-15:40Z), and apt's own retries
+  (`54ad55f`) were not enough. The three apt steps now try the whole update and install five times, a minute
+  apart (the commit after `cfeb9cb`); the build stays dated, and a sixth failure still fails the build.
 
 Earlier note (after M11 c1):
 - **c1 is done**: pcbnew's DRAWING_TOOL for lines, arcs (five modes), rectangles, circles, ellipses, elliptical
