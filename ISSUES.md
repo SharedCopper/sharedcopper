@@ -129,7 +129,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   G6 failed 5 of 6 WebGPU runs and 1 of 3 Cairo runs, d1's core (`16ee601`) 1 of 5 WebGPU runs; only
   `"changed"` fails (the `lib_id` read from C104's text), while its pins already have the new symbol's
   alternate functions and the alternate is set, so the change landed; `board-setup-test.sh` B10 on Cairo once
-  (Apply still disabled after a typed clearance), green on the rerun.
+  (Apply still disabled after a typed clearance), green on the rerun. **G6 fixed** (M11 d3, 2026-11-29, `ed1e8af`):
+  a test race, not the app's or the core's. The Change Symbols panel kept G5's report until its next run
+  finished, so G6's wait for a report returned at once and read C104 before Alice's change reached her copy
+  (pin 2 keeps its UUID through the change, so the pin loop still found the new symbol's functions). The panel
+  now empties its report as a run starts: 6 of 6 WebGPU runs green.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
