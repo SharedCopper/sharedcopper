@@ -5,21 +5,34 @@ Subject: [PATCH] pcb parser: a padstack layer's thermal spoke angle is that
  layer's
 
 The (padstack (layer ... (thermal_bridge_angle ...))) of an inner or back layer
-set the front layer's angle: a board saved with a front/inner/back padstack whose
-layers have their own spoke angles loaded with another one on the front layer and
-the default on the others, so a save and a load were not a fixed point. The width
-and gap next to it already use the layer.
+set the front layer's angle, and a layer without one (the formatter leaves out
+the shape's default) kept the angle the front layer had when the layer was made
+(the padstack's initial 45 degrees, not the pad's): a board with a front/inner/
+back padstack did not load back as saved. The angle is now the layer's, and
+unset when the file leaves it out. The width and gap next to it already use the
+layer.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp | 3 ++-
- 1 file changed, 2 insertions(+), 1 deletion(-)
+ pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
-index 680bb166b3ed964fd8014512b949fd7ee250f994..beb9a1ce80d4c978eec026eacb12a81b1b728eb0 100644
+index 680bb166b3ed964fd8014512b949fd7ee250f994..b31fa43b4c0203e79d743c6dd47c6935921c99da 100644
 --- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
 +++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
-@@ -8381,7 +8381,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
+@@ -8232,6 +8232,10 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
+             aPad->SetLibOffset( curLayer, VECTOR2I( 0, 0 ) );
+             aPad->SetDelta( curLayer, VECTOR2I( 0, 0 ) );
+ 
++            // The formatter leaves out a spoke angle that is the layer shape's default: unset, it reads as that
++            // default (it is not the angle another layer had when this one was made)
++            padstack.CopperLayer( curLayer ).thermal_spoke_angle = std::nullopt;
++
+             for( token = NextTok(); token != T_RIGHT; token = NextTok() )
+             {
+                 if( token != T_LEFT )
+@@ -8381,7 +8385,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                      break;
  
                  case T_thermal_bridge_angle:
