@@ -28,6 +28,7 @@ import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
+import { PointEditor } from "./point-edit";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
@@ -457,6 +458,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   const zoneEditor = new ZoneEditor(page.client, view, session, snapToGrid);
   tool.zoneEditor = zoneEditor;
+  // pcbnew's point editor on selected graphic shapes: the core draws the handles
+  const pointEditor = new PointEditor(page.client, session, (s) => {
+    if (!zoneEditor.zone) view.canvas.style.cursor = s.active && s.hovered ? "move" : "";
+  });
+  tool.pointEditor = pointEditor;
   const zoneTool = new ZoneDrawTool(page.client, view, session, {
     newZoneSettings: readZoneSettings,
     onState(s, message) {
@@ -1259,6 +1265,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     drawing,
     drawMenu,
     startDrawing,
+    pointEditor,
     fplib,
     placeTool,
     openChooser,

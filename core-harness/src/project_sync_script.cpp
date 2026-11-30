@@ -10,6 +10,8 @@
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
+#include "point_edit.h"
+#include "selection.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -509,6 +511,82 @@ json drawStep( int aBoard, const json& aStep )
 
     // The tool ends with the step (another tool, as the page's toolbar)
     take( PcbDrawTool( aBoard, R"({"tool":""})" ) );
+    return out;
+}
+
+
+/// M11 c2: a "pointEdit" step, {"select": [x, y] (a click there selects the shape), "grid"?: mm,
+/// "events": [["motion"|"down"|"drag"|"up", x, y, mods?] | ["cancel"]]}: the shape edited with
+/// pcbnew's point editor, points in mm from the board outline's top left corner, through the
+/// drawing copy's viewer (as drawStep()). {"ok", "selection", "calls", "groups"}.
+json pointEditStep( int aBoard, const json& aStep )
+{
+    using namespace KICADWEB;
+
+    BOARD* board = GetBoard( aBoard );
+    int    v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+    if( bb.GetWidth() == 0 )
+        bb = board->GetBoundingBox();
+
+    const VECTOR2I origin = bb.GetOrigin();
+    const double   grid = aStep.value( "grid", 0.1 ) * 1e6;
+
+    ViewerSetViewport( v, origin.x - 5e6, origin.y - 5e6, 20000 );
+    ViewerSetGrid( v, grid, grid, 0, 0, true, true );
+
+    json out = { { "ok", true }, { "calls", json::array() }, { "groups", json::array() } };
+
+    auto take = [&]( const std::string& aAnswer )
+    {
+        json r = json::parse( aAnswer );
+
+        if( r.contains( "ops" ) )
+        {
+            out["groups"].push_back( r["ops"] );
+            r.erase( "ops" );
+        }
+
+        if( !r.value( "ok", false ) )
+            out["ok"] = false;
+
+        out["calls"].push_back( r );
+    };
+
+    // The shape is selected as a click there selects it (pcbnew's selection tool)
+    SelectionSet( aBoard, "[]" );
+    json selected = json::parse( SelectionClick( aBoard, origin.x + aStep["select"][0].get<double>() * 1e6,
+                                                 origin.y + aStep["select"][1].get<double>() * 1e6, 0 ) );
+    out["selection"] = selected.value( "selection", json::array() );
+
+    if( selected.contains( "pending" ) )
+        out["ok"] = false;
+
+    take( PointEditBegin( aBoard ) );
+
+    for( const json& e : aStep.value( "events", json::array() ) )
+    {
+        const std::string type = e[0];
+        json              req = { { "type", type } };
+
+        if( e.size() > 2 )
+        {
+            req["x"] = origin.x + e[1].get<double>() * 1e6;
+            req["y"] = origin.y + e[2].get<double>() * 1e6;
+            req["mods"] = e.size() > 3 ? e[3].get<int>() : 0;
+        }
+
+        take( PointEditEvent( aBoard, req.dump() ) );
+    }
+
+    // The selection goes with the step (as the page's next click elsewhere)
+    PointEditEnd( aBoard );
+    SelectionSet( aBoard, "[]" );
     return out;
 }
 
@@ -1349,6 +1427,24 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             out["pieces"] = first;
             out["ok"] = same;
             stepOk = same;
+        }
+        else if( what == "pointEdit" )
+        {
+            // M11 c2: pcbnew's point editor on shapes of the copy that edits (pointEditStep())
+            json r = pointEditStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+
+            if( step.contains( "expectGroups" ) && (int) r["groups"].size() != step.value( "expectGroups", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
+                stepOk = false;
+            }
         }
         else if( what == "draw" )
         {

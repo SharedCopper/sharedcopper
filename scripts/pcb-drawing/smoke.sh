@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# M11 c1 core-level test: pcbnew's drawing tools (core-harness/src/pcb_drawing.h), one UI event per call.
+# M11 c1 and c2 core-level test: pcbnew's drawing tools (core-harness/src/pcb_drawing.h) and point editor, one UI
+# event per call.
 #  1. scripts/project-sync/smoke.sh with scripts/pcb-drawing/steps.json on three copies of each project, native
 #     and wasm: chained lines (with their auto constraints), a line taken back with Backspace, Ctrl's free angle
 #     from a hotkey start, a wider line moved to another layer mid-draw, a rectangle, a circle, an ellipse, arcs in
 #     three modes (a tangent arc from a line's end), a Bezier chain, an elliptical arc, graphic polygons (closed
-#     by a double click and on the first corner), a closed path of lines, and undos; every drawing's commits are
-#     op groups that converge on every copy, native == wasm.
+#     by a double click and on the first corner), a closed path of lines, and undos; then (M11 c2, pcbnew's point
+#     editor, core-harness/src/point_edit.h) a rectangle's corner, a chained line's shared end (its constraint
+#     drags the other line along), a line's end with Ctrl, an arc's start and a circle's radius dragged, a drag
+#     cancelled, and a press away from every handle; every commit is an op group that converges on every copy,
+#     native == wasm.
 #  2. KiCad reading the result: the pristine kicad-cli's own save (`pcb upgrade --force`) of the final board is
 #     ours (ids aside), and differs from the original.
 #

@@ -133,6 +133,8 @@
  *
  * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):
  *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawState(h)
+ * Point editing (point_edit.h; {ok, active, hovered, dragging, points, ops?}): pointEditBegin(h),
+ *   pointEditEvent(h, json), pointEditEnd(h)
  *
  * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
  *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
@@ -206,6 +208,7 @@
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
+#include "point_edit.h"
 #include "router.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
@@ -897,6 +900,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbDrawEvent", &KICADWEB::PcbDrawEvent );
     emscripten::function( "pcbDrawLayer", &KICADWEB::PcbDrawLayer );
     emscripten::function( "pcbDrawState", &KICADWEB::PcbDrawState );
+    emscripten::function( "pointEditBegin", &KICADWEB::PointEditBegin );
+    emscripten::function( "pointEditEvent", &KICADWEB::PointEditEvent );
+    emscripten::function( "pointEditEnd", &KICADWEB::PointEditEnd );
 
     emscripten::function( "listNets", &KICADWEB::ListNets );
     emscripten::function( "zoneDefaults", &KICADWEB::ZoneDefaults );

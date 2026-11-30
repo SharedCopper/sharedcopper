@@ -1056,6 +1056,25 @@ export interface PcbDrawResult {
   selection?: string[];
 }
 
+/** pcbnew's point editor on the selected graphic shapes (core-harness/src/point_edit.h). */
+export interface PointEditResult {
+  ok: boolean;
+  error?: string;
+  /** Handles are shown. */
+  active: boolean;
+  /** A handle is under the pointer. */
+  hovered: boolean;
+  dragging: boolean;
+  /** The handles (nm). */
+  points: Pt[];
+  /** A drag's commit (one group). */
+  ops?: CapturedOp[];
+}
+
+export type PointEditEvent =
+  | { type: "motion" | "down" | "drag" | "up"; x: number; y: number; mods?: number }
+  | { type: "cancel" };
+
 /** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
 /** The symbol libraries' search index (scripts/symlib/bundle.mjs). */
 export interface SymIndex {
@@ -2012,6 +2031,9 @@ export interface Requests {
   "kicadweb.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
   "kicadweb.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "kicadweb.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
+  "kicadweb.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
+  "kicadweb.pointedit.v1.Event": [PointEditEvent, PointEditResult];
+  "kicadweb.pointedit.v1.End": [Record<string, never>, Record<string, never>];
   "kicadweb.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
   "kicadweb.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
   "kicadweb.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];

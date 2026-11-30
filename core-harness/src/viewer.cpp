@@ -15,6 +15,7 @@
 #include "decoupling.h"
 #include "gpu_canvas.h"
 #include "harness.h"
+#include "point_edit.h"
 #include "selection.h"
 
 #include <board.h>
@@ -1290,6 +1291,9 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
 
     // Items replaced by a commit (a footprint is replaced as a whole) are selected again
     SelectionAfterCommit( aBoardHandle );
+
+    // The handles of the selected shapes follow them (point_edit.h)
+    PointEditAfterCommit( aBoardHandle );
 
     // The project's schematic draws the links the board resolves (sch_decoupling.h)
     SchDecouplingBoardChanged( aBoardHandle );

@@ -1,0 +1,267 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb point editing (see point_edit.h): pcbnew's PCB_POINT_EDITOR one UI event per call (KiCad
+ * patch 0096), its commits captured as ops (capture.h). Derived from KiCad sources (Copyright The
+ * KiCad Developers, GPL-3.0-or-later).
+ */
+
+#include "point_edit.h"
+#include "capture.h"
+#include "collab.h"
+#include "harness.h"
+#include "selection.h"
+#include "view_controls.h"
+#include "viewer.h"
+
+#include <board.h>
+#include <board_commit.h>
+#include <tool/edit_points.h>
+#include <tool/tool_manager.h>
+#include <tools/pcb_tool_base.h>
+#include <tools/pcb_point_editor.h>
+#include <tools/pcb_selection_tool.h>
+#include <view/view.h>
+
+#include <nlohmann/json.hpp>
+
+#include <map>
+
+using json = nlohmann::json;
+
+namespace
+{
+
+int kicadMods( int aMods )
+{
+    return ( aMods & 1 ? MD_SHIFT : 0 ) | ( aMods & 2 ? MD_CTRL : 0 ) | ( aMods & 4 ? MD_ALT : 0 );
+}
+
+
+struct STATE
+{
+    PCB_POINT_EDITOR*        editor = nullptr;
+    bool                     needsReset = true;
+    std::vector<json>        groups;
+    std::vector<BOARD_ITEM*> orphans;
+};
+
+std::map<int, STATE> g_states;
+
+
+PCB_POINT_EDITOR* editorOf( int aBoard, STATE& st )
+{
+    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+
+    if( !tools || !tools->GetView() || !KICADWEB::GetSessionControls( aBoard ) )
+        return nullptr;
+
+    // The editor edits the selection tool's selection
+    KICADWEB::SelectionGet( aBoard );
+
+    if( !st.editor )
+    {
+        st.editor = tools->GetTool<PCB_POINT_EDITOR>();
+
+        if( !st.editor )
+        {
+            st.editor = new PCB_POINT_EDITOR;
+            tools->RegisterTool( st.editor );
+        }
+
+        STATE* raw = &st;
+        st.editor->SetHostCommitFactory(
+                [tools, raw]()
+                {
+                    return KICADWEB::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
+                } );
+    }
+
+    if( st.needsReset )
+    {
+        st.editor->Reset( TOOL_BASE::MODEL_RELOAD );
+        st.needsReset = false;
+    }
+
+    return st.editor;
+}
+
+
+json stateJson( STATE& st )
+{
+    PCB_POINT_EDITOR* editor = st.editor;
+    json              j;
+
+    j["ok"] = true;
+    j["active"] = editor && editor->HostActive();
+    j["hovered"] = editor && editor->HostActive() && editor->HasPoint();
+    j["dragging"] = editor && editor->HostDragging();
+
+    json points = json::array();
+
+    if( editor && editor->HostActive() )
+    {
+        if( const EDIT_POINTS* p = editor->HostPoints() )
+        {
+            for( unsigned i = 0; i < p->PointsSize(); i++ )
+                points.push_back( { p->Point( i ).GetPosition().x, p->Point( i ).GetPosition().y } );
+
+            for( unsigned i = 0; i < p->LinesSize(); i++ )
+                points.push_back( { p->Line( i ).GetPosition().x, p->Line( i ).GetPosition().y } );
+        }
+    }
+
+    j["points"] = points;
+    return j;
+}
+
+
+/// After a call: the ops of what the editor pushed (one group)
+void collect( int aBoard, STATE& st, json& aOut )
+{
+    if( st.groups.empty() )
+        return;
+
+    json ops = KICADWEB::MergeOpGroups( aBoard, st.groups );
+    st.groups.clear();
+
+    for( BOARD_ITEM* item : st.orphans )
+        delete item;
+
+    st.orphans.clear();
+    KICADWEB::ViewerAfterCommit( aBoard );
+
+    if( !ops.empty() )
+        aOut["ops"] = ops;
+}
+
+
+std::string noViewer()
+{
+    return R"({"ok":false,"error":"point editing needs the board's viewer","active":false})";
+}
+
+} // namespace
+
+
+std::string KICADWEB::PointEditBegin( int aBoard )
+{
+    STATE&            st = g_states[aBoard];
+    PCB_POINT_EDITOR* editor = editorOf( aBoard, st );
+
+    if( !editor )
+        return noViewer();
+
+    editor->HostBegin();
+    json j = stateJson( st );
+    collect( aBoard, st, j );
+    return j.dump();
+}
+
+
+std::string KICADWEB::PointEditEvent( int aBoard, const std::string& aJson )
+{
+    STATE&            st = g_states[aBoard];
+    PCB_POINT_EDITOR* editor = editorOf( aBoard, st );
+
+    if( !editor )
+        return noViewer();
+
+    json req = json::parse( aJson, nullptr, false );
+
+    if( !req.is_object() )
+        return R"({"ok":false,"error":"bad request","active":false})";
+
+    if( !editor->HostActive() )
+    {
+        json j = stateJson( st );
+        j["ok"] = false;
+        j["error"] = "no points are being edited";
+        return j.dump();
+    }
+
+    const std::string type = req.value( "type", "" );
+    const int         mods = kicadMods( req.value( "mods", 0 ) );
+    const VECTOR2D    pos( req.value( "x", 0.0 ), req.value( "y", 0.0 ) );
+    TOOL_EVENT        evt;
+
+    if( type == "motion" )
+        evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_MOTION, BUT_NONE | mods );
+    else if( type == "down" )
+        evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DOWN, BUT_LEFT | mods );
+    else if( type == "drag" )
+        evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DRAG, BUT_LEFT | mods );
+    else if( type == "up" )
+        evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_UP, BUT_LEFT | mods );
+    else if( type == "cancel" )
+        evt = ACTIONS::cancelInteractive.MakeEvent();
+    else
+        return json{ { "ok", false }, { "error", "unknown event " + type }, { "active", true } }.dump();
+
+    if( type != "cancel" )
+    {
+        evt.SetMousePosition( pos );
+
+        if( WEB_VIEW_CONTROLS* c = GetSessionControls( aBoard ) )
+            c->SetMouse( pos );
+    }
+
+    editor->HostEvent( evt );
+
+    json j = stateJson( st );
+    collect( aBoard, st, j );
+    return j.dump();
+}
+
+
+void KICADWEB::PointEditEnd( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second.editor )
+        return;
+
+    it->second.editor->HostEnd();
+    it->second.groups.clear();
+
+    for( BOARD_ITEM* item : it->second.orphans )
+        delete item;
+
+    it->second.orphans.clear();
+}
+
+
+void KICADWEB::PointEditAfterCommit( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second.editor )
+        return;
+
+    PCB_POINT_EDITOR* editor = it->second.editor;
+
+    if( editor->HostActive() && !editor->HostDragging() )
+    {
+        editor->HostEnd();
+        editor->HostBegin();
+    }
+}
+
+
+void KICADWEB::PointEditViewChanged( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() )
+        return;
+
+    PointEditEnd( aBoard );
+    it->second.needsReset = true;
+}
+
+
+void KICADWEB::PointEditForget( int aBoard )
+{
+    PointEditEnd( aBoard );
+    g_states.erase( aBoard );
+}

@@ -153,6 +153,7 @@ add_library( core_harness_common STATIC
     src/pcb_drawing.cpp
     src/pcb_exports.cpp
     src/placement.cpp
+    src/point_edit.cpp
     src/project_sync.cpp
     src/project_sync_script.cpp
     src/router.cpp

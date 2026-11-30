@@ -153,6 +153,9 @@ interface KiCadCore {
   pcbDrawEvent(board: number, json: string): string;
   pcbDrawLayer(board: number, layer: number): string;
   pcbDrawState(board: number): string;
+  pointEditBegin(board: number): string;
+  pointEditEvent(board: number, json: string): string;
+  pointEditEnd(board: number): void;
   zoneDrawBegin(board: number, x: number, y: number, settingsJson: string): string;
   zoneDrawMove(board: number, x: number, y: number, mods: number): string;
   zoneDrawClick(board: number, x: number, y: number, mods: number): string;
@@ -1282,6 +1285,17 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "kicadweb.pcbdraw.v1.State"() {
     return JSON.parse(need().pcbDrawState(needBoard()));
+  },
+  "kicadweb.pointedit.v1.Begin"() {
+    return edit((c, b) => c.pointEditBegin(b));
+  },
+  "kicadweb.pointedit.v1.Event"(req) {
+    return edit((c, b) => c.pointEditEvent(b, JSON.stringify(req)));
+  },
+  "kicadweb.pointedit.v1.End"() {
+    need().pointEditEnd(needBoard());
+    scheduleFrame(surfaces.board);
+    return {};
   },
   "kicadweb.zone.v1.DrawBegin"({ x, y, settings }) {
     return JSON.parse(need().zoneDrawBegin(needBoard(), x, y, JSON.stringify(settings)));

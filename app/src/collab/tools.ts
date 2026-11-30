@@ -24,6 +24,7 @@ import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 import { PopupMenu, type MenuItem } from "./menu";
 import { MoveQueue, routePresence } from "./route";
+import type { PointEditor } from "./point-edit";
 import type { ZoneEditor } from "./zone";
 
 type Point = { x: number; y: number };
@@ -101,6 +102,8 @@ export class SelectMoveTool implements ToolHandler {
   selectedItems: ItemInfo[] = [];
   /** Corner handles of a selected zone (set by the page). */
   zoneEditor: ZoneEditor | null = null;
+  /** pcbnew's point editor on selected graphic shapes (set by the page). */
+  pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
   box: SelectionBox | null = null;
   /**
@@ -120,6 +123,8 @@ export class SelectMoveTool implements ToolHandler {
   /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
   private heldMods = 0;
   private handleDrag: { index: number; insert: boolean } | null = null;
+  /** A press on a shape's handle: the point editor drags it. */
+  private pointDrag = false;
   private drag: MoveDrag | null = null;
   private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
   private areaMoves: MoveQueue | null = null;
@@ -154,6 +159,12 @@ export class SelectMoveTool implements ToolHandler {
     // The second press of a double click is not a click of its own (wx reports a double click)
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
     if (this.handleDrag) return Promise.resolve(true);
+    // pcbnew's point editor takes a press on the handle under the pointer
+    if (this.pointEditor?.hovered && !this.pressAt.second) {
+      this.pointDrag = true;
+      void this.pointEditor.down(world, modsOf(e));
+      return Promise.resolve(true);
+    }
     if (!this.pressAt.second) {
       const at = this.pressAt;
       this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
@@ -164,6 +175,7 @@ export class SelectMoveTool implements ToolHandler {
   hover(world: Point, e: PointerEvent) {
     this.pointer = world;
     this.heldMods = modsOf(e);
+    this.pointEditor?.hover(world, this.heldMods);
     if (!this.zoneEditor?.zone) return;
     // Relative to the stage (worldToCss's frame), not the canvas, which moves with pending zooms and pans
     const r = this.view.canvas.parentElement!.getBoundingClientRect();
@@ -181,6 +193,12 @@ export class SelectMoveTool implements ToolHandler {
     this.pressAt = null;
     if (this.handleDrag) {
       this.handleDrag = null;
+      return;
+    }
+    if (this.pointDrag) {
+      // Pressed and released on a handle without moving: nothing moved
+      this.pointDrag = false;
+      void this.pointEditor?.up(world, modsOf(e));
       return;
     }
     if (!at || at.consumed || at.second) return;
@@ -235,7 +253,7 @@ export class SelectMoveTool implements ToolHandler {
     this.stopLongPress();
     const at = this.pressAt;
     this.pressAt = null;
-    if (this.handleDrag) return "item";
+    if (this.handleDrag || this.pointDrag) return "item";
     if (!at || at.consumed) return "none";
     const start = at.world;
     const mods = modsOf(e);
@@ -266,6 +284,10 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   dragMove(world: Point) {
+    if (this.pointDrag) {
+      this.pointEditor?.drag(world, this.heldMods);
+      return;
+    }
     if (this.handleDrag && this.zoneEditor) {
       if (!this.zoneEditor.dragging) this.zoneEditor.begin(this.handleDrag);
       this.zoneEditor.move(world);
@@ -288,6 +310,11 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   async dragEnd(world: Point) {
+    if (this.pointDrag) {
+      this.pointDrag = false;
+      await this.pointEditor?.up(world, this.heldMods);
+      return;
+    }
     if (this.handleDrag && this.zoneEditor) {
       this.handleDrag = null;
       await this.zoneEditor.end(world);
@@ -351,6 +378,12 @@ export class SelectMoveTool implements ToolHandler {
   /** Esc: the selection, else the net highlight (pcbnew's default). */
   async cancel() {
     this.menu.cancel();
+    // Esc during a handle drag: the handle goes back (pcbnew reverts the drag)
+    if (this.pointDrag) {
+      this.pointDrag = false;
+      await this.pointEditor?.cancel();
+      return;
+    }
     this.lastArea = null;
     const r = await this.core.request("kicadweb.select.v1.Cancel", {});
     if (r.cleared === "highlight" && this.view.highlightedNet) await this.view.highlightNet(0);
@@ -681,6 +714,8 @@ export class SelectMoveTool implements ToolHandler {
     if (this.zoneEditor && !this.zoneEditor.dragging) {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
     }
+    // The selected shapes' handles (the core shows them for graphic shapes only)
+    await this.pointEditor?.selectionChanged();
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
   }
 

@@ -9,6 +9,7 @@
 #include "harness.h"
 #include "design_rules.h"
 #include "pcb_drawing.h"
+#include "point_edit.h"
 #include "project_file.h"
 #include "router.h"
 #include "schematic.h"
@@ -612,6 +613,7 @@ void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         // let go of the old one first
         RouterViewChanged( aHandle );
         PcbDrawViewChanged( aHandle );
+        PointEditViewChanged( aHandle );
         SelectionViewDetach( aHandle );
 
         s->view = aView;
@@ -636,6 +638,7 @@ KICADWEB::WEB_VIEW_CONTROLS* KICADWEB::GetSessionControls( int aHandle )
 void KICADWEB::FreeBoard( int aHandle )
 {
     PcbDrawForget( aHandle );
+    PointEditForget( aHandle );
     SelectionForget( aHandle );
     g_sessions.erase( aHandle );
 }

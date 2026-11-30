@@ -1207,6 +1207,27 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment c2 (pcbnew's point editor on graphic shapes) — in progress; same worktree and KiCad clone (c2 adds 0096),
+off `2f6fb51`. Sentinel disk at the start: 394G free.
+
+Decisions (increment c2, Claude, 2026-11-30):
+- **KiCad's PCB_POINT_EDITOR itself, one event per call** (KiCad patch 0096): OnSelectionChange() split as 0094
+  split the drawing tool (editCanBegin(), editBegin(), editEvent(), editEnd(); the loop's locals in EDIT_LOOP) and
+  HostBegin() / HostEvent() / HostEnd(). Frameless: graphic shapes only (the other items' edits run generator
+  actions or dialogs), the anchor point (block) handles off as without a frame, no undo block or reselect action.
+  A host's drag events carry no origin (only TOOL_DISPATCHER sets it): the editor takes the last press as it.
+- **Core** `core-harness/src/point_edit.h` (requests `kicadweb.pointedit.v1.Begin` / `Event` / `End`): the handles
+  follow every commit (ViewerAfterCommit() begins again, as pcbnew's editor restarts on the reselected item).
+- **Page**: the select tool asks the point editor first: a press on a hovered handle drags it (others' edits wait,
+  as during a move), Esc during the drag reverts it. The core draws the handles (the editor's view items).
+- Left for later: Add Corner / Remove Corner / Chamfer Corner (the context menu), the arc edit mode menu, zones
+  (the page's own ZoneEditor until b), text boxes and tables (c3), dimensions (c4).
+
+Steps (increment c2):
+1. [ ] KiCad patch 0096, core (`point_edit.cpp`), smoke steps (scripts/pcb-drawing/steps.json "pointEdit")
+2. [ ] Page (select tool, `app/src/collab/point-edit.ts`), e2e D8-D9
+3. [ ] Gemini 4 Neon review, docs, every suite, merge
+
 Increment c1 (pcbnew's drawing tools for graphic shapes) — merged; worktree
 `.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `6352e10`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 93 patches; c1 adds 0094), built and tested in

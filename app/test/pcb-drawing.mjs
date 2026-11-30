@@ -10,6 +10,9 @@
 //   D5 Draw Arcs in the Start, End, Midpoint mode (the hint card's Mode menu): three clicks, one arc for Bob
 //   D6 Draw Polygons: four clicks and a double click: one polygon for Bob; the tool ends with it; undo removes it
 //   D7 phone width (390 px, touch): the Draw menu and the hint card fit; taps draw a rectangle
+//   M11 c2 (pcbnew's point editor, app/src/collab/point-edit.ts; core-harness/src/point_edit.h):
+//   D8 a drawn line, clicked, shows its handles; its end dragged with the mouse is one group, as Bob sees it
+//   D9 Esc during a handle drag puts the handle back (no group)
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -303,6 +306,77 @@ try {
       ...checked({ poly: g1.poly - g0.poly === 1, undone: g2.poly === g0.poly }),
       g1,
       g2,
+    });
+  }
+
+  // D8, D9 (M11 c2): pcbnew's point editor on a drawn line
+  {
+    await ev(alice, () => window.kicadweb.collab.startDrawing("line"));
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    await clickAt(alice, pt(20, -6));
+    await clickAt(alice, pt(26, -6));
+    await idle(alice);
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await settled([alice, bob]);
+    // A click on the line selects it; its handles show
+    await clickAt(alice, pt(23, -6));
+    await alice.page.waitForFunction(() => window.kicadweb.collab.pointEditor.state.active, null, { timeout: 30000 });
+    const kiid = await ev(alice, () => window.kicadweb.collab.tool.selection[0]);
+    const handles = await ev(alice, () => window.kicadweb.collab.pointEditor.state.points.length);
+    await moveTo(alice, pt(26, -6));
+    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    const hovered = await ev(alice, () => window.kicadweb.collab.pointEditor.hovered);
+    const s0 = await seqOf(alice);
+    const from = await at(alice, pt(26, -6));
+    const to = await at(alice, pt(28, -3));
+    await shifted(alice, async () => {
+      await alice.page.mouse.down();
+      await alice.page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
+      await alice.page.mouse.move(to.x, to.y, { steps: 4 });
+      await alice.page.mouse.up();
+    });
+    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await settled([alice, bob]);
+    const info = await ev(bob, (k) => window.kicadweb.collab.info(k), kiid);
+    const [bx, by, bw, bh] = info?.bbox ?? [0, 0, 0, 0];
+    const end = { x: bx + bw, y: by + bh };
+    const near = (a, b) => Math.abs(a - b) < 0.2e6;
+    await alice.page.screenshot({ path: join(out, "point-edit.png") });
+    step({
+      name: "D8 a selected line shows pcbnew's handles; its end dragged to a new point is one group, as Bob sees it",
+      ...checked({
+        handles: handles >= 2,
+        hovered,
+        one: (await seqOf(alice)) - s0 === 1,
+        moved: near(end.x, pt(28, -3).x) && near(end.y, pt(28, -3).y),
+      }),
+      handles,
+      bbox: info?.bbox,
+    });
+
+    // D9: Esc during a drag puts the handle back
+    await moveTo(alice, pt(20, -6));
+    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    const s1 = await seqOf(alice);
+    const a0 = await at(alice, pt(20, -6));
+    const a1 = await at(alice, pt(18, -9));
+    await shifted(alice, async () => {
+      await alice.page.mouse.down();
+      await alice.page.mouse.move(a1.x, a1.y, { steps: 5 });
+    });
+    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await key(alice, "Escape");
+    await alice.page.mouse.up();
+    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await settled([alice, bob]);
+    const back = await ev(alice, (k) => window.kicadweb.collab.info(k), kiid);
+    step({
+      name: "D9 Esc during a handle drag puts it back: no group",
+      ...checked({ none: (await seqOf(alice)) === s1, back: near(back?.bbox?.[0] ?? 0, pt(20, -6).x) }),
+      bbox: back?.bbox,
+      a0,
     });
   }
 

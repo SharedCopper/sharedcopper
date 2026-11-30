@@ -1,0 +1,1859 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 23:56:45 -0800
+Subject: [PATCH] pcbnew tools: run the point editor's steps one event at a
+ time without a frame
+
+A host with no PCB edit frame and no coroutine event loop (a headless core
+whose UI runs elsewhere) could not edit a graphic shape's points with
+pcbnew's own PCB_POINT_EDITOR: OnSelectionChange()'s loop waits for
+events, reads the frame's magnetic settings, arc edit mode, lock override
+and units, blocks the frame's undo and pushes a commit on the frame.
+
+Split OnSelectionChange() into editCanBegin(), editBegin() (the loop's
+set-up), editEvent() (one event; false ends the loop) and editEnd(), with
+the loop's locals in EDIT_LOOP, and add HostBegin/HostEvent/HostEnd: the
+same steps one event at a time for the selection's graphic shapes, the
+drag's change pushed on a commit from the host's factory. A host's drag
+events have no origin (only TOOL_DISPATCHER sets one): its last press is
+the drag's origin.
+
+Without a frame the settings are pcbnew's, there is no lock override,
+bell, undo block or reselect action, and the anchor point (block) handles
+are off, as BlockDragAnchorEditingEnabled() has them without a frame.
+Under KICAD_WEB_CORE the editor registers no event handlers (Move Corner
+To opens a dialog).  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_point_editor.cpp | 1481 +++++++++++++++++------------
+ pcbnew/tools/pcb_point_editor.h   |   42 +
+ 2 files changed, 898 insertions(+), 625 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 8c80a44edee2251420402913063b0a43a165a6a1..868171a00c905e8a0f028dab6cb5e1afa5ed8b23 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -27,6 +27,8 @@
+ using namespace std::placeholders;
+ #include <advanced_config.h>
+ #include <kiplatform/ui.h>
++#include <pgm_base.h>
++#include <settings/settings_manager.h>
+ #include <view/view_controls.h>
+ #include <gal/graphics_abstraction_layer.h>
+ #include <geometry/corner_operations.h>
+@@ -2741,7 +2743,8 @@ void PCB_POINT_EDITOR::updateEditedPoint( const TOOL_EVENT& aEvent )
+     }
+     else if( aEvent.IsDrag( BUT_LEFT ) )
+     {
+-        point = m_editPoints->FindPoint( aEvent.DragOrigin(), getView() );
++        // A host's drag events have no origin (TOOL_DISPATCHER sets it): the press was there
++        point = m_editPoints->FindPoint( m_hostLoop ? m_hostPressAt : VECTOR2I( aEvent.DragOrigin() ), getView() );
+     }
+     else
+     {
+@@ -4608,6 +4611,33 @@ bool BLOCK_DRAG_SESSION::Cancel( TOOL_EVENT& aEvent )
+ }
+ 
+ 
++/// OnSelectionChange()'s loop state: editBegin() .. editEnd().
++struct PCB_POINT_EDITOR::EDIT_LOOP
++{
++    EDIT_LOOP( PCB_POINT_EDITOR& aEditor, PCB_BASE_EDIT_FRAME* aEditFrame, BOARD_ITEM* aItem ) :
++            editFrame( aEditFrame ),
++            item( aItem ),
++            grid( aEditor.m_toolMgr, aEditor.magneticSettings() ),
++            commit( aEditor.makeCommit() ),
++            block( aEditor, aEditFrame, grid, *commit )
++    {
++    }
++
++    PCB_BASE_EDIT_FRAME*          editFrame;
++    BOARD_ITEM*                   item;
++    PCB_GRID_HELPER               grid;
++
++    // Use the original object as a construction item
++    std::vector<std::unique_ptr<BOARD_ITEM>> clones;
++
++    bool                          inDrag = false;
++    bool                          isConstrained = false;
++    bool                          haveSnapLineDirections = false;
++    std::unique_ptr<BOARD_COMMIT> commit;
++    BLOCK_DRAG_SESSION            block;
++};
++
++
+ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+ {
+     if( !m_selectionTool || aEvent.Matches( EVENTS::InhibitSelectionEditing ) )
+@@ -4618,20 +4648,43 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+ 
+     REENTRANCY_GUARD guard( &m_inPointEditorTool );
+ 
++    if( !editCanBegin() )
++        return 0;
++
++    Activate();
++
++    std::unique_ptr<EDIT_LOOP> loop = editBegin( aEvent );
++
++    if( !loop )
++        return 0;
++
++    while( TOOL_EVENT* evt = Wait() )
++    {
++        if( !editEvent( *loop, evt ) )
++            break;
++    }
++
++    editEnd( *loop );
++    return 0;
++}
++
++
++bool PCB_POINT_EDITOR::editCanBegin()
++{
+     PCB_BASE_EDIT_FRAME* editFrame = getEditFrame<PCB_BASE_EDIT_FRAME>();
+     const PCB_SELECTION& selection = m_selectionTool->GetSelection();
+ 
+     if( selection.Size() == 0 )
+-        return 0;
++        return false;
+ 
+     for( EDA_ITEM* selItem : selection )
+     {
+         if( selItem->GetEditFlags() || !selItem->IsBOARD_ITEM() )
+-            return 0;
++            return false;
+     }
+ 
+     BOARD_ITEM* item = static_cast<BOARD_ITEM*>( selection.Front() );
+-    bool        overrideLocks = editFrame->GetOverrideLocks();
++    bool        overrideLocks = editFrame && editFrame->GetOverrideLocks();
+ 
+     // A locked item at the front of the selection would hide the handles of everything
+     // else. With block handles the per item test refuses the drag by name, which tells
+@@ -4639,18 +4692,28 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+     bool blockHandlesPossible = selection.Size() > 1 && blockAnchorEditingEnabled();
+ 
+     if( !item || ( item->IsLocked() && !overrideLocks && !blockHandlesPossible ) )
+-        return 0;
++        return false;
++
++    return true;
++}
++
++
++std::unique_ptr<PCB_POINT_EDITOR::EDIT_LOOP> PCB_POINT_EDITOR::editBegin( const TOOL_EVENT& aEvent )
++{
++    PCB_BASE_EDIT_FRAME* editFrame = getEditFrame<PCB_BASE_EDIT_FRAME>();
++    const PCB_SELECTION& selection = m_selectionTool->GetSelection();
++    BOARD_ITEM*          item = static_cast<BOARD_ITEM*>( selection.Front() );
++    bool                 overrideLocks = editFrame && editFrame->GetOverrideLocks();
++
++    std::unique_ptr<EDIT_LOOP> loop = std::make_unique<EDIT_LOOP>( *this, editFrame, item );
+ 
+-    Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+     getViewControls()->ShowCursor( true );
+ 
+-    PCB_GRID_HELPER grid( m_toolMgr, editFrame->GetMagneticItemsSettings() );
++    PCB_GRID_HELPER& grid = loop->grid;
+     grid.SetPointEditProfile( true );
+     m_constraintDragSession.reset();
+ 
+-    // Use the original object as a construction item
+-    std::vector<std::unique_ptr<BOARD_ITEM>> clones;
+ 
+     m_editorBehavior.reset();
+ 
+@@ -4711,7 +4774,7 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+         buildBlockHandles( selection );
+ 
+     if( !m_editPoints && m_blockHandles.empty() )
+-        return 0;
++        return nullptr;
+ 
+     PCB_SHAPE* graphicItem = dynamic_cast<PCB_SHAPE*>( item );
+ 
+@@ -4725,7 +4788,7 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+     m_radiusHelper = nullptr;
+     getView()->Add( &m_preview );
+ 
+-    m_radiusHelper = new RECT_RADIUS_TEXT_ITEM( pcbIUScale, editFrame->GetUserUnits() );
++    m_radiusHelper = new RECT_RADIUS_TEXT_ITEM( pcbIUScale, userUnits() );
+     m_preview.Add( m_radiusHelper );
+ 
+     if( m_editPoints )
+@@ -4736,671 +4799,744 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+ 
+     setEditedPoint( nullptr );
+     updateEditedPoint( aEvent );
+-    bool inDrag = false;
+-    bool isConstrained = false;
+-    bool haveSnapLineDirections = false;
+-
+-    auto updateSnapLineDirections = [&]()
+-    {
+-        std::vector<VECTOR2I> directions;
+ 
+-        if( inDrag && m_editedPoint )
+-        {
+-            EDIT_RELATION* relation = nullptr;
++    return loop;
++}
+ 
+-            if( m_altConstraint )
+-                relation = m_altConstraint.get();
+-            else if( m_editedPoint->IsConstrained() )
+-                relation = m_editedPoint->GetRelation();
+ 
+-            directions = getConstraintDirections( relation );
+-        }
++void PCB_POINT_EDITOR::updateSnapLineDirections( EDIT_LOOP& aLoop )
++{
++    PCB_GRID_HELPER&      grid = aLoop.grid;
++    std::vector<VECTOR2I> directions;
+ 
+-        if( directions.empty() )
+-        {
+-            grid.SetSnapLineDirections( {} );
+-            grid.SetSnapLineEnd( std::nullopt );
+-            haveSnapLineDirections = false;
+-        }
+-        else
+-        {
+-            VECTOR2I origin = m_altConstraint ? m_altConstrainer.GetPosition() : m_original.GetPosition();
++    if( aLoop.inDrag && m_editedPoint )
++    {
++        EDIT_RELATION* relation = nullptr;
+ 
+-            grid.SetSnapLineDirections( directions );
+-            grid.SetSnapLineOrigin( origin );
+-            grid.SetSnapLineEnd( std::nullopt );
+-            haveSnapLineDirections = true;
+-        }
+-    };
++        if( m_altConstraint )
++            relation = m_altConstraint.get();
++        else if( m_editedPoint->IsConstrained() )
++            relation = m_editedPoint->GetRelation();
+ 
+-    BOARD_COMMIT commit( editFrame );
++        directions = getConstraintDirections( relation );
++    }
+ 
+-    auto installFeasibilityCallback = [&]()
++    if( directions.empty() )
++    {
++        grid.SetSnapLineDirections( {} );
++        grid.SetSnapLineEnd( std::nullopt );
++        aLoop.haveSnapLineDirections = false;
++    }
++    else
+     {
+-        grid.SetFeasibilityCallback( {} );
++        VECTOR2I origin = m_altConstraint ? m_altConstrainer.GetPosition() : m_original.GetPosition();
+ 
+-        if( !m_constraintDragSession || dynamic_cast<EDIT_LINE*>( m_editedPoint ) )
+-            return;
++        grid.SetSnapLineDirections( directions );
++        grid.SetSnapLineOrigin( origin );
++        grid.SetSnapLineEnd( std::nullopt );
++        aLoop.haveSnapLineDirections = true;
++    }
++}
+ 
+-        std::shared_ptr<BOARD_CONSTRAINT_DRAG_SESSION> session = m_constraintDragSession;
+ 
+-        grid.SetFeasibilityCallback(
+-                [session]( const SNAP_SOURCE_CONTEXT& aContext, const std::vector<SNAP_CANDIDATE>& aCandidates )
+-                {
+-                    return session->ResolveCandidates( aContext, aCandidates );
+-                } );
+-    };
++void PCB_POINT_EDITOR::installFeasibilityCallback( EDIT_LOOP& aLoop )
++{
++    aLoop.grid.SetFeasibilityCallback( {} );
+ 
+-    BLOCK_DRAG_SESSION block( *this, editFrame, grid, commit );
++    if( !m_constraintDragSession || dynamic_cast<EDIT_LINE*>( m_editedPoint ) )
++        return;
+ 
++    std::shared_ptr<BOARD_CONSTRAINT_DRAG_SESSION> session = m_constraintDragSession;
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        installFeasibilityCallback();
++    aLoop.grid.SetFeasibilityCallback(
++            [session]( const SNAP_SOURCE_CONTEXT& aContext, const std::vector<SNAP_CANDIDATE>& aCandidates )
++            {
++                return session->ResolveCandidates( aContext, aCandidates );
++            } );
++}
+ 
+-        if( editFrame->IsType( FRAME_PCB_EDITOR ) )
+-            m_arcEditMode = editFrame->GetPcbNewSettings()->m_ArcEditMode;
+-        else
+-            m_arcEditMode = editFrame->GetFootprintEditorSettings()->m_ArcEditMode;
+ 
+-        if( ( !m_editPoints && m_blockHandles.empty() ) || evt->IsSelectionEvent()
+-            || evt->Matches( EVENTS::InhibitSelectionEditing ) )
+-        {
+-            break;
+-        }
++bool PCB_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
++{
++    PCB_BASE_EDIT_FRAME*                      editFrame = aLoop.editFrame;
++    BOARD_ITEM*                               item = aLoop.item;
++    PCB_GRID_HELPER&                          grid = aLoop.grid;
++    std::vector<std::unique_ptr<BOARD_ITEM>>& clones = aLoop.clones;
++    bool&                                     inDrag = aLoop.inDrag;
++    bool&                                     isConstrained = aLoop.isConstrained;
++    bool&                                     haveSnapLineDirections = aLoop.haveSnapLineDirections;
++    BOARD_COMMIT&                             commit = *aLoop.commit;
++    BLOCK_DRAG_SESSION&                       block = aLoop.block;
++
++    auto updateSnapLineDirections =
++            [&]()
++            {
++                this->updateSnapLineDirections( aLoop );
++            };
+ 
+-        EDIT_POINT* prevHover = m_hoveredPoint;
++    auto installFeasibilityCallback =
++            [&]()
++            {
++                this->installFeasibilityCallback( aLoop );
++            };
+ 
+-        if( !inDrag && !block.IsActive() )
+-            updateEditedPoint( *evt );
++    (void) editFrame;
+ 
+-        if( prevHover != m_hoveredPoint && m_editPoints )
+-        {
+-            getView()->Update( m_editPoints.get() );
++    grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    installFeasibilityCallback();
+ 
+-            if( m_angleItem )
+-                getView()->Update( m_angleItem.get() );
+-        }
++    m_arcEditMode = arcEditModeSetting();
+ 
+-        // A running gesture holds a staged commit, and with copper in it a live router
+-        // session. Refuse any command that could edit the board underneath it, because a
+-        // commit pushed now would record the gesture's half-dragged geometry as the state
+-        // its own undo returns to. Undo is already held off while the gesture runs
+-        if( block.IsActive() && evt->Category() == TC_COMMAND && !blockDragAllowsCommand( *evt ) )
+-        {
+-            wxBell();
+-            continue;
+-        }
++    if( ( !m_editPoints && m_blockHandles.empty() ) || evt->IsSelectionEvent()
++        || evt->Matches( EVENTS::InhibitSelectionEditing ) )
++    {
++        return false;
++    }
+ 
+-        // D over a picked handle starts the gesture from the keyboard, with the cursor
+-        // free instead of held down. Every other use of D belongs to the edit tool
+-        if( evt->IsAction( &PCB_ACTIONS::drag45Degree ) || evt->IsAction( &PCB_ACTIONS::dragFreeAngle ) )
+-        {
+-            // An edit already running owns D. Passing it on would start the edit tool's own
+-            // drag of the same selection on top of this one, and that tool refilters the
+-            // selection, which ends this gesture through its selection event. With the
+-            // feature off the key is not ours to swallow
+-            if( blockAnchorEditingEnabled() && ( inDrag || block.IsActive() ) )
+-                continue;
++    EDIT_POINT* prevHover = m_hoveredPoint;
+ 
+-            block.ClearRefused();
++    if( !inDrag && !block.IsActive() )
++        updateEditedPoint( *evt );
+ 
+-            if( blockAnchorEditingEnabled() && block.Begin( getViewControls()->GetCursorPosition( false ), false ) )
+-            {
+-                // Handled here, so the loop's catch-all does not pass it on as well
+-                continue;
+-            }
++    if( prevHover != m_hoveredPoint && m_editPoints )
++    {
++        getView()->Update( m_editPoints.get() );
+ 
+-            // The gesture already said why it refused, so keep the key here. Passed on, the
+-            // edit tool would replace that message with one of its own
+-            if( block.Refused() )
+-                continue;
++        if( m_angleItem )
++            getView()->Update( m_angleItem.get() );
++    }
+ 
+-            evt->SetPassEvent();
+-        }
++    // A running gesture holds a staged commit, and with copper in it a live router
++    // session. Refuse any command that could edit the board underneath it, because a
++    // commit pushed now would record the gesture's half-dragged geometry as the state
++    // its own undo returns to. Undo is already held off while the gesture runs
++    if( block.IsActive() && evt->Category() == TC_COMMAND && !blockDragAllowsCommand( *evt ) )
++    {
++        bell();
++        return true;
++    }
+ 
+-        if( evt->IsDrag( BUT_LEFT ) && !inDrag && !block.PressConsumed() && !block.IsActive()
+-            && blockAnchorEditingEnabled() )
+-        {
+-            block.Begin( evt->DragOrigin(), true );
+-        }
++    // D over a picked handle starts the gesture from the keyboard, with the cursor
++    // free instead of held down. Every other use of D belongs to the edit tool
++    if( evt->IsAction( &PCB_ACTIONS::drag45Degree ) || evt->IsAction( &PCB_ACTIONS::dragFreeAngle ) )
++    {
++        // An edit already running owns D. Passing it on would start the edit tool's own
++        // drag of the same selection on top of this one, and that tool refilters the
++        // selection, which ends this gesture through its selection event. With the
++        // feature off the key is not ours to swallow
++        if( blockAnchorEditingEnabled() && ( inDrag || block.IsActive() ) )
++            return true;
+ 
+-        if( ( ( evt->IsDrag( BUT_LEFT ) && !block.PressConsumed() ) || ( block.KeyboardDrag() && evt->IsMotion() ) )
+-            && !inDrag && block.IsActive() )
+-        {
+-            if( block.ApplyCursor( *evt ) )
+-                break;
+-        }
+-        else if( block.IsActive()
+-                 && ( evt->IsMouseUp( BUT_LEFT ) || ( block.KeyboardDrag() && evt->IsClick( BUT_LEFT ) ) ) )
++        block.ClearRefused();
++
++        if( blockAnchorEditingEnabled() && block.Begin( getViewControls()->GetCursorPosition( false ), false ) )
+         {
+-            if( block.Release( *evt ) )
+-                break;
++            // Handled here, so the loop's catch-all does not pass it on as well
++            return true;
+         }
+-        // Comes before the click pick and the catch-all, which do not test this flag
+-        else if( block.PressConsumed() && evt->IsDrag( BUT_LEFT ) )
++
++        // The gesture already said why it refused, so keep the key here. Passed on, the
++        // edit tool would replace that message with one of its own
++        if( block.Refused() )
++            return true;
++
++        evt->SetPassEvent();
++    }
++
++    if( evt->IsDrag( BUT_LEFT ) && !inDrag && !block.PressConsumed() && !block.IsActive()
++        && blockAnchorEditingEnabled() )
++    {
++        block.Begin( evt->DragOrigin(), true );
++    }
++
++    if( ( ( evt->IsDrag( BUT_LEFT ) && !block.PressConsumed() ) || ( block.KeyboardDrag() && evt->IsMotion() ) )
++        && !inDrag && block.IsActive() )
++    {
++        if( block.ApplyCursor( *evt ) )
++            return false;
++    }
++    else if( block.IsActive()
++             && ( evt->IsMouseUp( BUT_LEFT ) || ( block.KeyboardDrag() && evt->IsClick( BUT_LEFT ) ) ) )
++    {
++        if( block.Release( *evt ) )
++            return false;
++    }
++    // Comes before the click pick and the catch-all, which do not test this flag
++    else if( block.PressConsumed() && evt->IsDrag( BUT_LEFT ) )
++    {
++        // The press we swallowed keeps the pointer until the release
++    }
++    else if( block.PressConsumed() && ( evt->IsMouseUp( BUT_LEFT ) || evt->IsClick( BUT_LEFT ) ) )
++    {
++        // The swallowed press ends here, and a later drag may try again
++        block.ClearPressConsumed();
++    }
++    else if( evt->IsDrag( BUT_LEFT ) && !inDrag && !block.PressConsumed() && !m_editedPoint )
++    {
++        if( block.AreaPickStarts( *evt ) )
+         {
+-            // The press we swallowed keeps the pointer until the release
++            if( block.RunAreaPick( *evt ) )
++                return false;
+         }
+-        else if( block.PressConsumed() && ( evt->IsMouseUp( BUT_LEFT ) || evt->IsClick( BUT_LEFT ) ) )
++        else
+         {
+-            // The swallowed press ends here, and a later drag may try again
+-            block.ClearPressConsumed();
++            // A refused start goes to the selection tool, which selects as usual
++            evt->SetPassEvent();
+         }
+-        else if( evt->IsDrag( BUT_LEFT ) && !inDrag && !block.PressConsumed() && !m_editedPoint )
++    }
++    else if( evt->IsDrag( BUT_LEFT ) && m_editedPoint && !block.PressConsumed() )
++    {
++        if( !inDrag )
+         {
+-            if( block.AreaPickStarts( *evt ) )
+-            {
+-                if( block.RunAreaPick( *evt ) )
+-                    break;
+-            }
+-            else
++            undoRedoBlock( true );
++
++            if( item->Type() == PCB_GENERATOR_T )
+             {
+-                // A refused start goes to the selection tool, which selects as usual
+-                evt->SetPassEvent();
++                m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genStartEdit, &commit,
++                                                 static_cast<PCB_GENERATOR*>( item ) );
+             }
+-        }
+-        else if( evt->IsDrag( BUT_LEFT ) && m_editedPoint && !block.PressConsumed() )
+-        {
+-            if( !inDrag )
+-            {
+-                frame()->UndoRedoBlock( true );
+-
+-                if( item->Type() == PCB_GENERATOR_T )
+-                {
+-                    m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genStartEdit, &commit,
+-                                                     static_cast<PCB_GENERATOR*>( item ) );
+-                }
+-
+-                getViewControls()->ForceCursorPosition( false );
+-                m_original = *m_editedPoint;    // Save the original position
+-                getViewControls()->SetAutoPan( true );
+-                inDrag = true;
+-
+-                if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
+-                {
+-                    if( std::optional<CONSTRAINT_MEMBER> member =
+-                                constraintMemberForEditPoint( shape, m_editPoints.get(), m_editedPoint ) )
+-                    {
+-                        m_constraintDragSession = std::make_shared<BOARD_CONSTRAINT_DRAG_SESSION>();
+-
+-                        if( !m_constraintDragSession->Build( board(), *member ) )
+-                            m_constraintDragSession.reset();
+-
+-                        installFeasibilityCallback();
+-                    }
+-                }
+-
+-                if( m_editedPoint->GetGridConstraint() != SNAP_BY_GRID )
+-                    grid.SetAuxAxes( true, m_original.GetPosition() );
+ 
+-                m_editedPoint->SetActive();
++            getViewControls()->ForceCursorPosition( false );
++            m_original = *m_editedPoint;    // Save the original position
++            getViewControls()->SetAutoPan( true );
++            inDrag = true;
+ 
+-                for( size_t ii = 0; ii < m_editPoints->PointsSize(); ++ii )
++            if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
++            {
++                if( std::optional<CONSTRAINT_MEMBER> member =
++                            constraintMemberForEditPoint( shape, m_editPoints.get(), m_editedPoint ) )
+                 {
+-                    EDIT_POINT& point = m_editPoints->Point( ii );
++                    m_constraintDragSession = std::make_shared<BOARD_CONSTRAINT_DRAG_SESSION>();
+ 
+-                    if( &point != m_editedPoint )
+-                        point.SetActive( false );
+-                }
++                    if( !m_constraintDragSession->Build( board(), *member ) )
++                        m_constraintDragSession.reset();
+ 
+-                // When we start dragging, create a clone of the item to use as the original
+-                // reference geometry (e.g. for intersections and extensions)
+-                BOARD_ITEM* clone = static_cast<BOARD_ITEM*>( item->Clone() );
+-                clone->SetParent( nullptr );
+-
+-                if( PCB_SHAPE* shape= dynamic_cast<PCB_SHAPE*>( item ) )
+-                {
+-                    shape->SetFlags( IS_MOVING );
+-                    shape->UpdateHatching();
+-
+-                    static_cast<PCB_SHAPE*>( clone )->SetFillMode( FILL_T::NO_FILL );
++                    installFeasibilityCallback();
+                 }
+-
+-                clones.emplace_back( clone );
+-                grid.AddConstructionItems( { clone }, false, true );
+-
+-                updateSnapLineDirections();
+             }
+ 
+-            EDIT_LINE* line = dynamic_cast<EDIT_LINE*>( m_editedPoint );
+-            bool       ctrlHeld = evt->Modifier( MD_CTRL );
++            if( m_editedPoint->GetGridConstraint() != SNAP_BY_GRID )
++                grid.SetAuxAxes( true, m_original.GetPosition() );
+ 
+-            bool need_constraint = ( Is45Limited() || Is90Limited() ) && !ctrlHeld;
++            m_editedPoint->SetActive();
+ 
+-            if( isConstrained != need_constraint )
++            for( size_t ii = 0; ii < m_editPoints->PointsSize(); ++ii )
+             {
+-                setAltConstraint( need_constraint );
+-                isConstrained = need_constraint;
+-                updateSnapLineDirections();
+-            }
++                EDIT_POINT& point = m_editPoints->Point( ii );
+ 
+-            if( need_constraint )
+-            {
+-                VECTOR2I origin = m_altConstraint ? m_altConstrainer.GetPosition()
+-                                                  : m_original.GetPosition();
+-                grid.SetAngleRestriction( origin, Is45Limited() ? 45.0 : 90.0 );
+-            }
+-            else
+-            {
+-                grid.SetAngleRestriction( std::nullopt, 0.0 );
++                if( &point != m_editedPoint )
++                    point.SetActive( false );
+             }
+ 
+-            // For polygon lines, Ctrl temporarily toggles between CONVERGING and FIXED_LENGTH modes
++            // When we start dragging, create a clone of the item to use as the original
++            // reference geometry (e.g. for intersections and extensions)
++            BOARD_ITEM* clone = static_cast<BOARD_ITEM*>( item->Clone() );
++            clone->SetParent( nullptr );
+ 
+-            if( line )
++            if( PCB_SHAPE* shape= dynamic_cast<PCB_SHAPE*>( item ) )
+             {
+-                bool isPoly = false;
++                shape->SetFlags( IS_MOVING );
++                shape->UpdateHatching();
+ 
+-                switch( item->Type() )
+-                {
+-                case PCB_ZONE_T:
+-                    isPoly = true;
+-                    break;
++                static_cast<PCB_SHAPE*>( clone )->SetFillMode( FILL_T::NO_FILL );
++            }
+ 
+-                case PCB_SHAPE_T:
+-                    isPoly = static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY;
+-                    break;
++            clones.emplace_back( clone );
++            grid.AddConstructionItems( { clone }, false, true );
+ 
+-                default:
+-                    break;
+-                }
++            updateSnapLineDirections();
++        }
+ 
+-                if( isPoly )
+-                {
+-                    POLYGON_EDGE_DRAG_POLICY* policy = line->GetDragPolicy();
++        EDIT_LINE* line = dynamic_cast<EDIT_LINE*>( m_editedPoint );
++        bool       ctrlHeld = evt->Modifier( MD_CTRL );
+ 
+-                    if( policy )
+-                    {
+-                        POLYGON_LINE_MODE targetMode = ctrlHeld ? POLYGON_LINE_MODE::FIXED_LENGTH
+-                                                                : POLYGON_LINE_MODE::CONVERGING;
++        bool need_constraint = ( Is45Limited() || Is90Limited() ) && !ctrlHeld;
+ 
+-                        if( policy->GetMode() != targetMode )
+-                            policy->SetMode( targetMode );
+-                    }
+-                }
+-            }
+-
+-            // Keep point inside of limits with some padding
+-            VECTOR2I pos = GetClampedCoords<double, int>( evt->Position(), COORDS_PADDING );
+-            LSET     snapLayers;
++        if( isConstrained != need_constraint )
++        {
++            setAltConstraint( need_constraint );
++            isConstrained = need_constraint;
++            updateSnapLineDirections();
++        }
+ 
+-            switch( m_editedPoint->GetSnapConstraint() )
+-            {
+-            case IGNORE_SNAPS:                                      break;
+-            case OBJECT_LAYERS: snapLayers = item->GetLayerSet();   break;
+-            case ALL_LAYERS:    snapLayers = LSET::AllLayersMask(); break;
+-            }
++        if( need_constraint )
++        {
++            VECTOR2I origin = m_altConstraint ? m_altConstrainer.GetPosition()
++                                              : m_original.GetPosition();
++            grid.SetAngleRestriction( origin, Is45Limited() ? 45.0 : 90.0 );
++        }
++        else
++        {
++            grid.SetAngleRestriction( std::nullopt, 0.0 );
++        }
+ 
+-            if( m_editedPoint->GetGridConstraint() == SNAP_BY_GRID )
+-            {
+-                if( grid.GetUseGrid() )
+-                {
+-                    POLYGON_EDGE_DRAG_POLICY* dragPolicy =
+-                            line ? line->GetDragPolicy() : nullptr;
++        // For polygon lines, Ctrl temporarily toggles between CONVERGING and FIXED_LENGTH modes
+ 
+-                    bool snappedAlongPerp = false;
++        if( line )
++        {
++            bool isPoly = false;
+ 
+-                    if( dragPolicy )
+-                    {
+-                        // For a polygon edge, the line moves only perpendicular to itself.
+-                        // Snapping pos.x and pos.y independently to the axis-aligned grid
+-                        // produces inconsistent perpendicular displacements when the edge is
+-                        // tilted (different magnitudes depending on which axis crossed the
+-                        // half-grid threshold first), causing the rendered edge to flicker
+-                        // between two positions. Quantize the perpendicular displacement
+-                        // directly so each grid step produces one stable line position.
+-                        const VECTOR2I& origCenter = dragPolicy->GetOriginalCenter();
+-                        const VECTOR2I& perpVec = dragPolicy->GetPerpVector();
+-                        double perpLen = VECTOR2D( perpVec ).EuclideanNorm();
+-
+-                        if( perpLen > 0 )
+-                        {
+-                            VECTOR2D perpUnit = VECTOR2D( perpVec ) / perpLen;
+-                            VECTOR2D gridSize = grid.GetGridSize( grid.GetItemGrid( item ) );
+-
+-                            // Effective grid spacing along the perpendicular direction. For an
+-                            // axis-aligned edge this reduces to the grid pitch on that axis.
+-                            double step = std::hypot( gridSize.x * perpUnit.x,
+-                                                      gridSize.y * perpUnit.y );
+-
+-                            if( step > 0 )
+-                            {
+-                                double offset = VECTOR2D( pos - origCenter ).Dot( perpUnit );
+-                                double snapped = std::round( offset / step ) * step;
+-                                VECTOR2D snappedPt = VECTOR2D( origCenter ) + perpUnit * snapped;
+-                                pos = VECTOR2I( KiROUND( snappedPt.x ), KiROUND( snappedPt.y ) );
+-                                snappedAlongPerp = true;
+-                            }
+-                        }
+-                    }
++            switch( item->Type() )
++            {
++            case PCB_ZONE_T:
++                isPoly = true;
++                break;
+ 
+-                    if( !snappedAlongPerp )
+-                    {
+-                        VECTOR2I gridPt =
+-                                grid.ResolveSnap( pos, {}, grid.GetItemGrid( item ), { item } )
+-                                        .position;
++            case PCB_SHAPE_T:
++                isPoly = static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY;
++                break;
+ 
+-                        VECTOR2I last = m_editedPoint->GetPosition();
+-                        VECTOR2I delta = pos - last;
+-                        VECTOR2I deltaGrid =
+-                                gridPt
+-                                - grid.ResolveSnap( last, {}, grid.GetItemGrid( item ), { item } )
+-                                          .position;
+-
+-                        if( abs( delta.x ) > grid.GetGrid().x / 2 )
+-                            pos.x = last.x + deltaGrid.x;
+-                        else
+-                            pos.x = last.x;
+-
+-                        if( abs( delta.y ) > grid.GetGrid().y / 2 )
+-                            pos.y = last.y + deltaGrid.y;
+-                        else
+-                            pos.y = last.y;
+-                    }
+-                }
++            default:
++                break;
+             }
+ 
+-            if( m_angleSnapActive )
++            if( isPoly )
+             {
+-                m_stickyDisplacement = evt->Position() - m_angleSnapPos;
+-                int stickyLimit = KiROUND( getView()->ToWorld( 5 ) );
++                POLYGON_EDGE_DRAG_POLICY* policy = line->GetDragPolicy();
+ 
+-                if( m_stickyDisplacement.EuclideanNorm() > stickyLimit || evt->Modifier( MD_SHIFT ) )
+-                {
+-                    m_angleSnapActive = false;
+-                }
+-                else
++                if( policy )
+                 {
+-                    pos = m_angleSnapPos;
++                    POLYGON_LINE_MODE targetMode = ctrlHeld ? POLYGON_LINE_MODE::FIXED_LENGTH
++                                                            : POLYGON_LINE_MODE::CONVERGING;
++
++                    if( policy->GetMode() != targetMode )
++                        policy->SetMode( targetMode );
+                 }
+             }
++        }
+ 
+-            bool isFreePolygon =
+-                    item->Type() == PCB_ZONE_T
+-                    || ( item->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY );
++        // Keep point inside of limits with some padding
++        VECTOR2I pos = GetClampedCoords<double, int>( evt->Position(), COORDS_PADDING );
++        LSET     snapLayers;
++
++        switch( m_editedPoint->GetSnapConstraint() )
++        {
++        case IGNORE_SNAPS:                                      break;
++        case OBJECT_LAYERS: snapLayers = item->GetLayerSet();   break;
++        case ALL_LAYERS:    snapLayers = LSET::AllLayersMask(); break;
++        }
+ 
+-            if( isFreePolygon && !m_angleSnapActive && m_editPoints->PointsSize() > 2 && !evt->Modifier( MD_SHIFT ) )
++        if( m_editedPoint->GetGridConstraint() == SNAP_BY_GRID )
++        {
++            if( grid.GetUseGrid() )
+             {
+-                int idx = getEditedPointIndex();
++                POLYGON_EDGE_DRAG_POLICY* dragPolicy =
++                        line ? line->GetDragPolicy() : nullptr;
++
++                bool snappedAlongPerp = false;
+ 
+-                if( idx != wxNOT_FOUND )
++                if( dragPolicy )
+                 {
+-                    int prevIdx = ( idx + m_editPoints->PointsSize() - 1 ) % m_editPoints->PointsSize();
+-                    int nextIdx = ( idx + 1 ) % m_editPoints->PointsSize();
+-                    VECTOR2I prev = m_editPoints->Point( prevIdx ).GetPosition();
+-                    VECTOR2I next = m_editPoints->Point( nextIdx ).GetPosition();
+-                    SEG      segA( pos, prev );
+-                    SEG      segB( pos, next );
+-                    double   ang = segA.Angle( segB ).AsDegrees();
+-                    double   snapAng = 45.0 * std::round( ang / 45.0 );
+-
+-                    if( std::abs( ang - snapAng ) < 2.0 )
++                    // For a polygon edge, the line moves only perpendicular to itself.
++                    // Snapping pos.x and pos.y independently to the axis-aligned grid
++                    // produces inconsistent perpendicular displacements when the edge is
++                    // tilted (different magnitudes depending on which axis crossed the
++                    // half-grid threshold first), causing the rendered edge to flicker
++                    // between two positions. Quantize the perpendicular displacement
++                    // directly so each grid step produces one stable line position.
++                    const VECTOR2I& origCenter = dragPolicy->GetOriginalCenter();
++                    const VECTOR2I& perpVec = dragPolicy->GetPerpVector();
++                    double perpLen = VECTOR2D( perpVec ).EuclideanNorm();
++
++                    if( perpLen > 0 )
+                     {
+-                        VECTOR2I snapped = snapCorner( prev, next, pos, snapAng );
++                        VECTOR2D perpUnit = VECTOR2D( perpVec ) / perpLen;
++                        VECTOR2D gridSize = grid.GetGridSize( grid.GetItemGrid( item ) );
+ 
+-                        if( m_editedPoint->GetGridConstraint() == SNAP_TO_GRID && grid.GetSnap() )
+-                        {
+-                            VECTOR2I gridded =
+-                                    grid.ResolveSnap( snapped, {}, grid.GetItemGrid( item ), { item } )
+-                                            .position;
+-                            double   griddedAng = SEG( gridded, prev ).Angle( SEG( gridded, next ) ).AsDegrees();
++                        // Effective grid spacing along the perpendicular direction. For an
++                        // axis-aligned edge this reduces to the grid pitch on that axis.
++                        double step = std::hypot( gridSize.x * perpUnit.x,
++                                                  gridSize.y * perpUnit.y );
+ 
+-                            snapped = std::abs( griddedAng - snapAng ) < 2.0 ? gridded : pos;
+-                        }
+-
+-                        if( snapped != pos )
++                        if( step > 0 )
+                         {
+-                            m_angleSnapPos = snapped;
+-                            m_angleSnapActive = true;
+-                            m_stickyDisplacement = evt->Position() - m_angleSnapPos;
+-                            pos = m_angleSnapPos;
++                            double offset = VECTOR2D( pos - origCenter ).Dot( perpUnit );
++                            double snapped = std::round( offset / step ) * step;
++                            VECTOR2D snappedPt = VECTOR2D( origCenter ) + perpUnit * snapped;
++                            pos = VECTOR2I( KiROUND( snappedPt.x ), KiROUND( snappedPt.y ) );
++                            snappedAlongPerp = true;
+                         }
+                     }
+                 }
+-            }
+ 
+-            bool constraintSnapped = false;
+-            std::vector<VECTOR2I> stationarySelfPoints;
+-            std::vector<SEG>      stationarySelfSegments;
+-
+-            if( item->Type() == PCB_ZONE_T
+-                || ( item->Type() == PCB_SHAPE_T
+-                     && static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY ) )
+-            {
+-                const EDIT_LINE* editedLine = dynamic_cast<const EDIT_LINE*>( m_editedPoint );
+-
+-                for( unsigned i = 0; i < m_editPoints->PointsSize(); ++i )
++                if( !snappedAlongPerp )
+                 {
+-                    const EDIT_POINT& point = m_editPoints->Point( i );
++                    VECTOR2I gridPt =
++                            grid.ResolveSnap( pos, {}, grid.GetItemGrid( item ), { item } )
++                                    .position;
+ 
+-                    if( &point != m_editedPoint
+-                        && ( !editedLine
+-                             || ( &point != &editedLine->GetOrigin()
+-                                  && &point != &editedLine->GetEnd() ) ) )
+-                    {
+-                        stationarySelfPoints.push_back( point.GetPosition() );
+-                    }
++                    VECTOR2I last = m_editedPoint->GetPosition();
++                    VECTOR2I delta = pos - last;
++                    VECTOR2I deltaGrid =
++                            gridPt
++                            - grid.ResolveSnap( last, {}, grid.GetItemGrid( item ), { item } )
++                                      .position;
++
++                    if( abs( delta.x ) > grid.GetGrid().x / 2 )
++                        pos.x = last.x + deltaGrid.x;
++                    else
++                        pos.x = last.x;
++
++                    if( abs( delta.y ) > grid.GetGrid().y / 2 )
++                        pos.y = last.y + deltaGrid.y;
++                    else
++                        pos.y = last.y;
+                 }
++            }
++        }
+ 
+-                for( unsigned i = 0; i < m_editPoints->LinesSize(); ++i )
+-                {
+-                    const EDIT_LINE& stationaryLine = m_editPoints->Line( i );
+-
+-                    if( &stationaryLine != editedLine
+-                        && &stationaryLine.GetOrigin() != m_editedPoint
+-                        && &stationaryLine.GetEnd() != m_editedPoint
+-                        && ( !editedLine
+-                             || ( &stationaryLine.GetOrigin() != &editedLine->GetOrigin()
+-                                  && &stationaryLine.GetOrigin() != &editedLine->GetEnd()
+-                                  && &stationaryLine.GetEnd() != &editedLine->GetOrigin()
+-                                  && &stationaryLine.GetEnd() != &editedLine->GetEnd() ) ) )
+-                    {
+-                        stationarySelfSegments.emplace_back(
+-                                stationaryLine.GetOrigin().GetPosition(),
+-                                stationaryLine.GetEnd().GetPosition() );
+-                    }
+-                }
++        if( m_angleSnapActive )
++        {
++            m_stickyDisplacement = evt->Position() - m_angleSnapPos;
++            int stickyLimit = KiROUND( getView()->ToWorld( 5 ) );
++
++            if( m_stickyDisplacement.EuclideanNorm() > stickyLimit || evt->Modifier( MD_SHIFT ) )
++            {
++                m_angleSnapActive = false;
+             }
+-            else if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
++            else
+             {
+-                int editedIndex = getEditedPointIndex();
++                pos = m_angleSnapPos;
++            }
++        }
+ 
+-                if( shape->GetShape() == SHAPE_T::RECTANGLE && m_editPoints->PointsSize() >= RECT_MAX_POINTS
+-                    && editedIndex >= RECT_TOP_LEFT && editedIndex <= RECT_BOT_LEFT )
+-                {
+-                    int opposite = ( editedIndex + 2 ) % 4;
+-                    stationarySelfPoints.push_back( m_editPoints->Point( opposite ).GetPosition() );
+-                }
+-                else if( shape->GetShape() == SHAPE_T::RECTANGLE && m_editPoints->LinesSize() >= 4 )
+-                {
+-                    for( unsigned i = 0; i < m_editPoints->LinesSize() && i < 4; ++i )
+-                    {
+-                        if( m_editedPoint != &m_editPoints->Line( i ) )
+-                            continue;
+-
+-                        const EDIT_LINE& opposite = m_editPoints->Line( ( i + 2 ) % 4 );
+-                        stationarySelfPoints.push_back( opposite.GetOrigin().GetPosition() );
+-                        stationarySelfPoints.push_back( opposite.GetEnd().GetPosition() );
+-                        stationarySelfSegments.emplace_back( opposite.GetOrigin().GetPosition(),
+-                                                             opposite.GetEnd().GetPosition() );
+-                        break;
+-                    }
+-                }
+-                else if( shape->GetShape() == SHAPE_T::ARC )
++        bool isFreePolygon =
++                item->Type() == PCB_ZONE_T
++                || ( item->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY );
++
++        if( isFreePolygon && !m_angleSnapActive && m_editPoints->PointsSize() > 2 && !evt->Modifier( MD_SHIFT ) )
++        {
++            int idx = getEditedPointIndex();
++
++            if( idx != wxNOT_FOUND )
++            {
++                int prevIdx = ( idx + m_editPoints->PointsSize() - 1 ) % m_editPoints->PointsSize();
++                int nextIdx = ( idx + 1 ) % m_editPoints->PointsSize();
++                VECTOR2I prev = m_editPoints->Point( prevIdx ).GetPosition();
++                VECTOR2I next = m_editPoints->Point( nextIdx ).GetPosition();
++                SEG      segA( pos, prev );
++                SEG      segB( pos, next );
++                double   ang = segA.Angle( segB ).AsDegrees();
++                double   snapAng = 45.0 * std::round( ang / 45.0 );
++
++                if( std::abs( ang - snapAng ) < 2.0 )
+                 {
+-                    constexpr int arcStart = 0;
+-                    constexpr int arcMid = 1;
+-                    constexpr int arcEnd = 2;
+-                    constexpr int arcCenter = 3;
++                    VECTOR2I snapped = snapCorner( prev, next, pos, snapAng );
+ 
+-                    if( m_arcEditMode == ARC_EDIT_MODE::KEEP_ENDPOINTS_OR_START_DIRECTION )
++                    if( m_editedPoint->GetGridConstraint() == SNAP_TO_GRID && grid.GetSnap() )
+                     {
+-                        if( editedIndex != arcStart )
+-                            stationarySelfPoints.push_back( m_editPoints->Point( arcStart ).GetPosition() );
++                        VECTOR2I gridded =
++                                grid.ResolveSnap( snapped, {}, grid.GetItemGrid( item ), { item } )
++                                        .position;
++                        double   griddedAng = SEG( gridded, prev ).Angle( SEG( gridded, next ) ).AsDegrees();
+ 
+-                        if( editedIndex != arcEnd )
+-                            stationarySelfPoints.push_back( m_editPoints->Point( arcEnd ).GetPosition() );
++                        snapped = std::abs( griddedAng - snapAng ) < 2.0 ? gridded : pos;
+                     }
+-                    else if( editedIndex == arcStart || editedIndex == arcMid || editedIndex == arcEnd )
++
++                    if( snapped != pos )
+                     {
+-                        stationarySelfPoints.push_back( m_editPoints->Point( arcCenter ).GetPosition() );
++                        m_angleSnapPos = snapped;
++                        m_angleSnapActive = true;
++                        m_stickyDisplacement = evt->Position() - m_angleSnapPos;
++                        pos = m_angleSnapPos;
+                     }
+                 }
+             }
++        }
++
++        bool constraintSnapped = false;
++        std::vector<VECTOR2I> stationarySelfPoints;
++        std::vector<SEG>      stationarySelfSegments;
+ 
+-            grid.SetStationarySelfGeometry( std::move( stationarySelfPoints ),
+-                                            std::move( stationarySelfSegments ) );
++        if( item->Type() == PCB_ZONE_T
++            || ( item->Type() == PCB_SHAPE_T
++                 && static_cast<PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY ) )
++        {
++            const EDIT_LINE* editedLine = dynamic_cast<const EDIT_LINE*>( m_editedPoint );
+ 
+-            // Apply 45 degree or other constraints
+-            if( !m_angleSnapActive && m_altConstraint )
++            for( unsigned i = 0; i < m_editPoints->PointsSize(); ++i )
+             {
+-                m_editedPoint->SetPosition(
+-                        grid.ResolveSnap( pos, snapLayers, grid.GetItemGrid( item ), { item } )
+-                                .position );
+-                constraintSnapped = true;
++                const EDIT_POINT& point = m_editPoints->Point( i );
++
++                if( &point != m_editedPoint
++                    && ( !editedLine
++                         || ( &point != &editedLine->GetOrigin()
++                              && &point != &editedLine->GetEnd() ) ) )
++                {
++                    stationarySelfPoints.push_back( point.GetPosition() );
++                }
+             }
+-            else if( !m_angleSnapActive && m_editedPoint->IsConstrained() )
++
++            for( unsigned i = 0; i < m_editPoints->LinesSize(); ++i )
+             {
+-                m_editedPoint->SetPosition( pos );
+-                m_editedPoint->ApplyRelation( grid );
+-                constraintSnapped = true;
+-
+-                // For constrained lines (like zone edges), try to snap to nearby anchors
+-                // that lie on the constraint line. First get the constrained position, then
+-                // look for snap anchors and verify they're on the constraint line.
+-                if( grid.GetSnap() && !snapLayers.empty() )
++                const EDIT_LINE& stationaryLine = m_editPoints->Line( i );
++
++                if( &stationaryLine != editedLine
++                    && &stationaryLine.GetOrigin() != m_editedPoint
++                    && &stationaryLine.GetEnd() != m_editedPoint
++                    && ( !editedLine
++                         || ( &stationaryLine.GetOrigin() != &editedLine->GetOrigin()
++                              && &stationaryLine.GetOrigin() != &editedLine->GetEnd()
++                              && &stationaryLine.GetEnd() != &editedLine->GetOrigin()
++                              && &stationaryLine.GetEnd() != &editedLine->GetEnd() ) ) )
+                 {
+-                    VECTOR2I constrainedPos = m_editedPoint->GetPosition();
+-                    VECTOR2I snapPos =
+-                            grid.ResolveSnap( constrainedPos, snapLayers, grid.GetItemGrid( item ),
+-                                              { item } )
+-                                    .position;
+-
+-                    // Require the relation to preserve the discrete anchor exactly.
+-                    if( snapPos != constrainedPos )
+-                    {
+-                        m_editedPoint->SetPosition( snapPos );
+-                        m_editedPoint->ApplyRelation( grid );
+-                        VECTOR2I projectedPos = m_editedPoint->GetPosition();
+-
+-                        if( projectedPos != snapPos )
+-                            m_editedPoint->SetPosition( constrainedPos );
+-                    }
++                    stationarySelfSegments.emplace_back(
++                            stationaryLine.GetOrigin().GetPosition(),
++                            stationaryLine.GetEnd().GetPosition() );
+                 }
+             }
+-            else if( !m_angleSnapActive && m_editedPoint->GetGridConstraint() == SNAP_TO_GRID )
++        }
++        else if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
++        {
++            int editedIndex = getEditedPointIndex();
++
++            if( shape->GetShape() == SHAPE_T::RECTANGLE && m_editPoints->PointsSize() >= RECT_MAX_POINTS
++                && editedIndex >= RECT_TOP_LEFT && editedIndex <= RECT_BOT_LEFT )
+             {
+-                m_editedPoint->SetPosition(
+-                        grid.ResolveSnap( pos, snapLayers, grid.GetItemGrid( item ), { item } )
+-                                .position );
++                int opposite = ( editedIndex + 2 ) % 4;
++                stationarySelfPoints.push_back( m_editPoints->Point( opposite ).GetPosition() );
+             }
+-            else
++            else if( shape->GetShape() == SHAPE_T::RECTANGLE && m_editPoints->LinesSize() >= 4 )
+             {
+-                m_editedPoint->SetPosition( pos );
+-            }
++                for( unsigned i = 0; i < m_editPoints->LinesSize() && i < 4; ++i )
++                {
++                    if( m_editedPoint != &m_editPoints->Line( i ) )
++                        continue;
+ 
+-            if( haveSnapLineDirections )
++                    const EDIT_LINE& opposite = m_editPoints->Line( ( i + 2 ) % 4 );
++                    stationarySelfPoints.push_back( opposite.GetOrigin().GetPosition() );
++                    stationarySelfPoints.push_back( opposite.GetEnd().GetPosition() );
++                    stationarySelfSegments.emplace_back( opposite.GetOrigin().GetPosition(),
++                                                         opposite.GetEnd().GetPosition() );
++                    break;
++                }
++            }
++            else if( shape->GetShape() == SHAPE_T::ARC )
+             {
+-                VECTOR2I snapOrigin = m_altConstraint ? m_altConstrainer.GetPosition() : m_original.GetPosition();
+-                grid.SetSnapLineOrigin( snapOrigin );
++                constexpr int arcStart = 0;
++                constexpr int arcMid = 1;
++                constexpr int arcEnd = 2;
++                constexpr int arcCenter = 3;
+ 
+-                if( constraintSnapped )
+-                    grid.SetSnapLineEnd( m_editedPoint->GetPosition() );
+-                else
+-                    grid.SetSnapLineEnd( std::nullopt );
++                if( m_arcEditMode == ARC_EDIT_MODE::KEEP_ENDPOINTS_OR_START_DIRECTION )
++                {
++                    if( editedIndex != arcStart )
++                        stationarySelfPoints.push_back( m_editPoints->Point( arcStart ).GetPosition() );
++
++                    if( editedIndex != arcEnd )
++                        stationarySelfPoints.push_back( m_editPoints->Point( arcEnd ).GetPosition() );
++                }
++                else if( editedIndex == arcStart || editedIndex == arcMid || editedIndex == arcEnd )
++                {
++                    stationarySelfPoints.push_back( m_editPoints->Point( arcCenter ).GetPosition() );
++                }
+             }
++        }
++
++        grid.SetStationarySelfGeometry( std::move( stationarySelfPoints ),
++                                        std::move( stationarySelfSegments ) );
+ 
+-            updateItem( commit );
+-            getViewControls()->ForceCursorPosition( true, m_editedPoint->GetPosition() );
+-            updatePoints();
++        // Apply 45 degree or other constraints
++        if( !m_angleSnapActive && m_altConstraint )
++        {
++            m_editedPoint->SetPosition(
++                    grid.ResolveSnap( pos, snapLayers, grid.GetItemGrid( item ), { item } )
++                            .position );
++            constraintSnapped = true;
++        }
++        else if( !m_angleSnapActive && m_editedPoint->IsConstrained() )
++        {
++            m_editedPoint->SetPosition( pos );
++            m_editedPoint->ApplyRelation( grid );
++            constraintSnapped = true;
+ 
+-            if( m_radiusHelper )
++            // For constrained lines (like zone edges), try to snap to nearby anchors
++            // that lie on the constraint line. First get the constrained position, then
++            // look for snap anchors and verify they're on the constraint line.
++            if( grid.GetSnap() && !snapLayers.empty() )
+             {
+-                if( m_editPoints->PointsSize() > RECT_RADIUS
+-                    && m_editedPoint == &m_editPoints->Point( RECT_RADIUS ) )
++                VECTOR2I constrainedPos = m_editedPoint->GetPosition();
++                VECTOR2I snapPos =
++                        grid.ResolveSnap( constrainedPos, snapLayers, grid.GetItemGrid( item ),
++                                          { item } )
++                                .position;
++
++                // Require the relation to preserve the discrete anchor exactly.
++                if( snapPos != constrainedPos )
+                 {
+-                    if( PCB_SHAPE* rect = dynamic_cast<PCB_SHAPE*>( item ) )
+-                    {
+-                        int radius = rect->GetCornerRadius();
+-                        int offset = radius - M_SQRT1_2 * radius;
+-                        VECTOR2I topLeft = rect->GetTopLeft();
+-                        VECTOR2I botRight = rect->GetBotRight();
+-                        VECTOR2I topRight( botRight.x, topLeft.y );
+-                        VECTOR2I center( topRight.x - offset, topRight.y + offset );
+-                        m_radiusHelper->Set( radius, center, VECTOR2I( 1, -1 ), editFrame->GetUserUnits() );
+-                    }
++                    m_editedPoint->SetPosition( snapPos );
++                    m_editedPoint->ApplyRelation( grid );
++                    VECTOR2I projectedPos = m_editedPoint->GetPosition();
++
++                    if( projectedPos != snapPos )
++                        m_editedPoint->SetPosition( constrainedPos );
+                 }
+-                else
++            }
++        }
++        else if( !m_angleSnapActive && m_editedPoint->GetGridConstraint() == SNAP_TO_GRID )
++        {
++            m_editedPoint->SetPosition(
++                    grid.ResolveSnap( pos, snapLayers, grid.GetItemGrid( item ), { item } )
++                            .position );
++        }
++        else
++        {
++            m_editedPoint->SetPosition( pos );
++        }
++
++        if( haveSnapLineDirections )
++        {
++            VECTOR2I snapOrigin = m_altConstraint ? m_altConstrainer.GetPosition() : m_original.GetPosition();
++            grid.SetSnapLineOrigin( snapOrigin );
++
++            if( constraintSnapped )
++                grid.SetSnapLineEnd( m_editedPoint->GetPosition() );
++            else
++                grid.SetSnapLineEnd( std::nullopt );
++        }
++
++        updateItem( commit );
++        getViewControls()->ForceCursorPosition( true, m_editedPoint->GetPosition() );
++        updatePoints();
++
++        if( m_radiusHelper )
++        {
++            if( m_editPoints->PointsSize() > RECT_RADIUS
++                && m_editedPoint == &m_editPoints->Point( RECT_RADIUS ) )
++            {
++                if( PCB_SHAPE* rect = dynamic_cast<PCB_SHAPE*>( item ) )
+                 {
+-                    m_radiusHelper->Hide();
++                    int radius = rect->GetCornerRadius();
++                    int offset = radius - M_SQRT1_2 * radius;
++                    VECTOR2I topLeft = rect->GetTopLeft();
++                    VECTOR2I botRight = rect->GetBotRight();
++                    VECTOR2I topRight( botRight.x, topLeft.y );
++                    VECTOR2I center( topRight.x - offset, topRight.y + offset );
++                    m_radiusHelper->Set( radius, center, VECTOR2I( 1, -1 ), userUnits() );
+                 }
+             }
+-
+-            getView()->Update( &m_preview );
++            else
++            {
++                m_radiusHelper->Hide();
++            }
+         }
+-        else if( m_editedPoint && evt->Action() == TA_MOUSE_DOWN && evt->Buttons() == BUT_LEFT )
++
++        getView()->Update( &m_preview );
++    }
++    else if( m_editedPoint && evt->Action() == TA_MOUSE_DOWN && evt->Buttons() == BUT_LEFT )
++    {
++        m_editedPoint->SetActive();
++
++        for( size_t ii = 0; ii < m_editPoints->PointsSize(); ++ii )
+         {
+-            m_editedPoint->SetActive();
++            EDIT_POINT& point = m_editPoints->Point( ii );
+ 
+-            for( size_t ii = 0; ii < m_editPoints->PointsSize(); ++ii )
+-            {
+-                EDIT_POINT& point = m_editPoints->Point( ii );
++            if( &point != m_editedPoint )
++                point.SetActive( false );
++        }
+ 
+-                if( &point != m_editedPoint )
+-                    point.SetActive( false );
+-            }
++        getView()->Update( m_editPoints.get() );
+ 
++        if( m_angleItem )
++            getView()->Update( m_angleItem.get() );
++    }
++    else if( inDrag && evt->IsMouseUp( BUT_LEFT ) )
++    {
++        if( m_editedPoint )
++        {
++            m_editedPoint->SetActive( false );
+             getView()->Update( m_editPoints.get() );
+ 
+             if( m_angleItem )
+                 getView()->Update( m_angleItem.get() );
+         }
+-        else if( inDrag && evt->IsMouseUp( BUT_LEFT ) )
+-        {
+-            if( m_editedPoint )
+-            {
+-                m_editedPoint->SetActive( false );
+-                getView()->Update( m_editPoints.get() );
+ 
+-                if( m_angleItem )
+-                    getView()->Update( m_angleItem.get() );
+-            }
++        if( m_radiusHelper )
++            m_radiusHelper->Hide();
+ 
+-            if( m_radiusHelper )
+-                m_radiusHelper->Hide();
++        getView()->Update( &m_preview );
+ 
+-            getView()->Update( &m_preview );
++        getViewControls()->SetAutoPan( false );
++        setAltConstraint( false );
++        updateSnapLineDirections();
+ 
+-            getViewControls()->SetAutoPan( false );
+-            setAltConstraint( false );
+-            updateSnapLineDirections();
++        if( m_editorBehavior )
++            m_editorBehavior->FinalizeItem( *m_editPoints, commit );
+ 
+-            if( m_editorBehavior )
+-                m_editorBehavior->FinalizeItem( *m_editPoints, commit );
++        if( item->Type() == PCB_GENERATOR_T )
++        {
++            PCB_GENERATOR* generator = static_cast<PCB_GENERATOR*>( item );
+ 
+-            if( item->Type() == PCB_GENERATOR_T )
+-            {
+-                PCB_GENERATOR* generator = static_cast<PCB_GENERATOR*>( item );
++            m_preview.FreeItems();
++            m_radiusHelper = nullptr;
++            m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genFinishEdit, &commit, generator );
++
++            commit.Push( generator->GetCommitMessage() );
++        }
++        else if( item->Type() == PCB_TABLECELL_T )
++        {
++            commit.Push( _( "Resize Table Cells" ) );
++        }
++        else
++        {
++            commit.Push( _( "Move Point" ) );
++        }
++
++        if( PCB_SHAPE* shape= dynamic_cast<PCB_SHAPE*>( item ) )
++        {
++            shape->ClearFlags( IS_MOVING );
++            shape->UpdateHatching();
++        }
+ 
+-                m_preview.FreeItems();
+-                m_radiusHelper = nullptr;
+-                m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genFinishEdit, &commit, generator );
++        inDrag = false;
++        m_constraintDragSession.reset();
++        undoRedoBlock( false );
++        updateSnapLineDirections();
+ 
+-                commit.Push( generator->GetCommitMessage() );
+-            }
+-            else if( item->Type() == PCB_TABLECELL_T )
+-            {
+-                commit.Push( _( "Resize Table Cells" ) );
+-            }
+-            else
++        reselect( item ); // FIXME: Needed for generators
++    }
++    else if( !inDrag && !block.IsActive() && evt->IsClick( BUT_LEFT ) && blockAnchorEditingEnabled() )
++    {
++        bool accumulate = evt->Modifier( MD_SHIFT ) != 0;
++        bool consumed = pickHandleAt( evt->Position(), accumulate );
++
++        // A plain click on nothing just clears the picks. A Shift click on nothing
++        // keeps them and goes to the selection tool, which adds to the selection
++        if( !consumed && !accumulate && !m_pickedHandles.empty() )
++        {
++            clearPickedHandles();
++            consumed = true;
++        }
++
++        if( consumed )
++        {
++            // The selection tool never sees a click we swallow, so stop its long press
++            // timer here
++            m_selectionTool->StopDisambiguation();
++        }
++        else
++        {
++            evt->SetPassEvent();
++        }
++    }
++    else if( evt->IsCancelInteractive() || evt->IsActivate() )
++    {
++        if( block.IsActive() )
++        {
++            if( block.Cancel( *evt ) )
++                return false;
++        }
++        else if( inDrag ) // Restore the last change
++        {
++            if( item->Type() == PCB_GENERATOR_T )
+             {
+-                commit.Push( _( "Move Point" ) );
++                m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genCancelEdit, &commit,
++                                                 static_cast<PCB_GENERATOR*>( item ) );
+             }
+ 
++            commit.Revert();
++
+             if( PCB_SHAPE* shape= dynamic_cast<PCB_SHAPE*>( item ) )
+             {
+                 shape->ClearFlags( IS_MOVING );
+@@ -5409,113 +5545,69 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+ 
+             inDrag = false;
+             m_constraintDragSession.reset();
+-            frame()->UndoRedoBlock( false );
++            undoRedoBlock( false );
+             updateSnapLineDirections();
+-
+-            m_toolMgr->PostAction<EDA_ITEM*>( ACTIONS::reselectItem, item ); // FIXME: Needed for generators
+         }
+-        else if( !inDrag && !block.IsActive() && evt->IsClick( BUT_LEFT ) && blockAnchorEditingEnabled() )
++        else if( evt->IsCancelInteractive() && !m_pickedHandles.empty() )
+         {
+-            bool accumulate = evt->Modifier( MD_SHIFT ) != 0;
+-            bool consumed = pickHandleAt( evt->Position(), accumulate );
+-
+-            // A plain click on nothing just clears the picks. A Shift click on nothing
+-            // keeps them and goes to the selection tool, which adds to the selection
+-            if( !consumed && !accumulate && !m_pickedHandles.empty() )
+-            {
+-                clearPickedHandles();
+-                consumed = true;
+-            }
++            clearPickedHandles();
+ 
+-            if( consumed )
+-            {
+-                // The selection tool never sees a click we swallow, so stop its long press
+-                // timer here
+-                m_selectionTool->StopDisambiguation();
+-            }
+-            else
+-            {
+-                evt->SetPassEvent();
+-            }
++            // Cancel events go to every tool by default. The first Escape only drops
++            // the picks, so stop it before it clears the selection too. A tool switch
++            // and the other ways of cancelling keep their usual effect
++            if( evt->IsCancel() && evt->GetCommandId() == (int) WXK_ESCAPE )
++                evt->SetPassEvent( false );
+         }
+-        else if( evt->IsCancelInteractive() || evt->IsActivate() )
++
++        // Only cancel point editor when activating a new tool
++        // Otherwise, allow the points to persist when moving up the
++        // tool stack
++        if( evt->IsActivate() && !evt->IsMoveTool() )
++            return false;
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    {
++        // Re-create the points for items which can have different behavior on different layers
++        if( m_editPoints && item->Type() == PCB_PAD_T && m_isFootprintEditor )
+         {
+-            if( block.IsActive() )
+-            {
+-                if( block.Cancel( *evt ) )
+-                    break;
+-            }
+-            else if( inDrag ) // Restore the last change
+-            {
+-                if( item->Type() == PCB_GENERATOR_T )
+-                {
+-                    m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genCancelEdit, &commit,
+-                                                     static_cast<PCB_GENERATOR*>( item ) );
+-                }
++            if( getView()->HasItem( m_editPoints.get() ) )
++                getView()->Remove( m_editPoints.get() );
+ 
+-                commit.Revert();
++            if( m_angleItem && getView()->HasItem( m_angleItem.get() ) )
++                getView()->Remove( m_angleItem.get() );
+ 
+-                if( PCB_SHAPE* shape= dynamic_cast<PCB_SHAPE*>( item ) )
+-                {
+-                    shape->ClearFlags( IS_MOVING );
+-                    shape->UpdateHatching();
+-                }
++            m_editedPoint = nullptr;
++            m_hoveredPoint = nullptr;
++            m_editPoints = makePoints( item );
+ 
+-                inDrag = false;
+-                m_constraintDragSession.reset();
+-                frame()->UndoRedoBlock( false );
+-                updateSnapLineDirections();
+-            }
+-            else if( evt->IsCancelInteractive() && !m_pickedHandles.empty() )
++            if( m_angleItem )
+             {
+-                clearPickedHandles();
+-
+-                // Cancel events go to every tool by default. The first Escape only drops
+-                // the picks, so stop it before it clears the selection too. A tool switch
+-                // and the other ways of cancelling keep their usual effect
+-                if( evt->IsCancel() && evt->GetCommandId() == (int) WXK_ESCAPE )
+-                    evt->SetPassEvent( false );
++                m_angleItem->SetEditPoints( m_editPoints );
++                getView()->Add( m_angleItem.get() );
+             }
+ 
+-            // Only cancel point editor when activating a new tool
+-            // Otherwise, allow the points to persist when moving up the
+-            // tool stack
+-            if( evt->IsActivate() && !evt->IsMoveTool() )
+-                break;
++            getView()->Add( m_editPoints.get() );
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::layerChanged ) )
+-        {
+-            // Re-create the points for items which can have different behavior on different layers
+-            if( m_editPoints && item->Type() == PCB_PAD_T && m_isFootprintEditor )
+-            {
+-                if( getView()->HasItem( m_editPoints.get() ) )
+-                    getView()->Remove( m_editPoints.get() );
++    }
++    else if( evt->Action() == TA_UNDO_REDO_POST )
++    {
++        return false;
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-                if( m_angleItem && getView()->HasItem( m_angleItem.get() ) )
+-                    getView()->Remove( m_angleItem.get() );
++    return true;
++}
+ 
+-                m_editedPoint = nullptr;
+-                m_hoveredPoint = nullptr;
+-                m_editPoints = makePoints( item );
+ 
+-                if( m_angleItem )
+-                {
+-                    m_angleItem->SetEditPoints( m_editPoints );
+-                    getView()->Add( m_angleItem.get() );
+-                }
++void PCB_POINT_EDITOR::editEnd( EDIT_LOOP& aLoop )
++{
++    bool             inDrag = aLoop.inDrag;
++    BLOCK_DRAG_SESSION& block = aLoop.block;
++    PCB_GRID_HELPER& grid = aLoop.grid;
+ 
+-                getView()->Add( m_editPoints.get() );
+-            }
+-        }
+-        else if( evt->Action() == TA_UNDO_REDO_POST )
+-        {
+-            break;
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
+-    }
+ 
+     // IS_MOVING is only still set if the loop broke mid-drag, and a null m_editPoints means
+     // Reset() ran while we were suspended, so the board and item have already been destroyed
+@@ -5559,7 +5651,139 @@ int PCB_POINT_EDITOR::OnSelectionChange( const TOOL_EVENT& aEvent )
+     m_editedPoint = nullptr;
+     grid.SetSnapLineDirections( {} );
+ 
+-    return 0;
++}
++
++
++void PCB_POINT_EDITOR::SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits )
++{
++    m_hostCommits = std::move( aCommits );
++}
++
++
++bool PCB_POINT_EDITOR::HostBegin()
++{
++    HostEnd();
++
++    if( !m_selectionTool )
++        m_selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++
++    if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
++        return false;
++
++    // Graphic shapes only: the other items' edits run actions and dialogs that need a frame
++    for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
++    {
++        if( selItem->Type() != PCB_SHAPE_T )
++            return false;
++    }
++
++    TOOL_EVENT evt( TC_MOUSE, TA_MOUSE_MOTION, BUT_NONE );
++    evt.SetMousePosition( getViewControls()->GetMousePosition() );
++
++    m_inPointEditorTool = true;
++    m_hostLoop = editBegin( evt );
++    m_inPointEditorTool = m_hostLoop != nullptr;
++    return m_hostLoop != nullptr;
++}
++
++
++bool PCB_POINT_EDITOR::HostEvent( const TOOL_EVENT& aEvent )
++{
++    if( !m_hostLoop )
++        return false;
++
++    TOOL_EVENT evt = aEvent;
++
++    if( evt.Action() == TA_MOUSE_DOWN && evt.HasPosition() )
++        m_hostPressAt = evt.Position();
++
++    if( editEvent( *m_hostLoop, &evt ) )
++        return true;
++
++    HostEnd();
++    return false;
++}
++
++
++void PCB_POINT_EDITOR::HostEnd()
++{
++    if( !m_hostLoop )
++        return;
++
++    editEnd( *m_hostLoop );
++    m_hostLoop.reset();
++    m_inPointEditorTool = false;
++}
++
++
++bool PCB_POINT_EDITOR::HostDragging() const
++{
++    return m_hostLoop && m_hostLoop->inDrag;
++}
++
++
++std::unique_ptr<BOARD_COMMIT> PCB_POINT_EDITOR::makeCommit()
++{
++    if( m_hostCommits )
++        return m_hostCommits();
++
++    return std::make_unique<BOARD_COMMIT>( getEditFrame<PCB_BASE_EDIT_FRAME>() );
++}
++
++
++MAGNETIC_SETTINGS* PCB_POINT_EDITOR::magneticSettings() const
++{
++    if( PCB_BASE_EDIT_FRAME* editFrame = getEditFrame<PCB_BASE_EDIT_FRAME>() )
++        return editFrame->GetMagneticItemsSettings();
++
++    static MAGNETIC_SETTINGS fallback;
++
++    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() ) )
++        return &cfg->m_MagneticItems;
++
++    return &fallback;
++}
++
++
++ARC_EDIT_MODE PCB_POINT_EDITOR::arcEditModeSetting() const
++{
++    PCB_BASE_EDIT_FRAME* editFrame = getEditFrame<PCB_BASE_EDIT_FRAME>();
++
++    if( !editFrame )
++        return GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" )->m_ArcEditMode;
++
++    if( editFrame->IsType( FRAME_PCB_EDITOR ) )
++        return editFrame->GetPcbNewSettings()->m_ArcEditMode;
++    else
++        return editFrame->GetFootprintEditorSettings()->m_ArcEditMode;
++}
++
++
++EDA_UNITS PCB_POINT_EDITOR::userUnits() const
++{
++    return m_frame ? m_frame->GetUserUnits() : EDA_UNITS::MM;
++}
++
++
++void PCB_POINT_EDITOR::bell()
++{
++    if( m_frame )
++        wxBell();
++}
++
++
++void PCB_POINT_EDITOR::undoRedoBlock( bool aBlock )
++{
++    if( m_frame )
++        frame()->UndoRedoBlock( aBlock );
++}
++
++
++void PCB_POINT_EDITOR::reselect( EDA_ITEM* aItem )
++{
++    // Without a frame no event loop runs the action: the host selects the item again
++    if( m_frame )
++        m_toolMgr->PostAction<EDA_ITEM*>( ACTIONS::reselectItem, aItem );
+ }
+ 
+ 
+@@ -5848,7 +6072,8 @@ void PCB_POINT_EDITOR::updateItem( BOARD_COMMIT& aCommit )
+     for( EDA_ITEM* updatedItem : updatedItems )
+         getView()->Update( updatedItem );
+ 
+-    frame()->SetMsgPanel( item );
++    if( m_frame )
++        frame()->SetMsgPanel( item );
+ }
+ 
+ 
+@@ -5945,13 +6170,15 @@ void PCB_POINT_EDITOR::setEditedPoint( EDIT_POINT* aPoint )
+ 
+     if( aPoint )
+     {
+-        frame()->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++        if( m_frame )
++            frame()->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++
+         controls->ForceCursorPosition( true, aPoint->GetPosition() );
+         controls->ShowCursor( true );
+     }
+     else
+     {
+-        if( frame()->ToolStackIsEmpty() )
++        if( m_frame && frame()->ToolStackIsEmpty() )
+             controls->ShowCursor( false );
+ 
+         controls->ForceCursorPosition( false );
+@@ -6490,6 +6717,9 @@ int PCB_POINT_EDITOR::changeArcEditMode( const TOOL_EVENT& aEvent )
+ 
+ void PCB_POINT_EDITOR::setTransitions()
+ {
++    // The web core drives the editor through HostBegin() and HostEvent(); Move Corner To opens a
++    // dialog it does not have
++#ifndef KICAD_WEB_CORE
+     Go( &PCB_POINT_EDITOR::OnSelectionChange, ACTIONS::activatePointEditor.MakeEvent() );
+     Go( &PCB_POINT_EDITOR::movePoint,         PCB_ACTIONS::pointEditorMoveCorner.MakeEvent() );
+     Go( &PCB_POINT_EDITOR::movePoint,         PCB_ACTIONS::pointEditorMoveMidpoint.MakeEvent() );
+@@ -6507,4 +6737,5 @@ void PCB_POINT_EDITOR::setTransitions()
+     Go( &PCB_POINT_EDITOR::OnSelectionChange, EVENTS::UnselectedEvent );
+     Go( &PCB_POINT_EDITOR::OnSelectionChange, EVENTS::InhibitSelectionEditing );
+     Go( &PCB_POINT_EDITOR::OnSelectionChange, EVENTS::UninhibitSelectionEditing );
++#endif
+ }
+diff --git a/pcbnew/tools/pcb_point_editor.h b/pcbnew/tools/pcb_point_editor.h
+index 121d64b367078ce80e43ceac2ac170fae8833b47..bb86f927b2dd26dfffcf364c20e94b186986bb45 100644
+--- a/pcbnew/tools/pcb_point_editor.h
++++ b/pcbnew/tools/pcb_point_editor.h
+@@ -99,7 +99,44 @@ public:
+      */
+     bool CanRemoveCorner( const SELECTION& aSelection );
+ 
++    /*
++     * OnSelectionChange()'s loop one event at a time, for a host with no frame and no event loop
++     * (the KiCadWeb core): HostBegin() shows the selection's edit points (false: nothing to edit),
++     * HostEvent() takes each event the loop would wait for (motion, mouse down, drag, mouse up,
++     * click, cancel), until it returns false: the editing ended (the selection changed, an
++     * undo). A drag's change is pushed on a commit from the host's factory as the loop pushes it.
++     */
++    void SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits );
++    bool HostBegin();
++    bool HostEvent( const TOOL_EVENT& aEvent );
++    void HostEnd();
++    bool HostActive() const { return m_hostLoop != nullptr; }
++    bool HostDragging() const;
++
++    /// The points being edited (the handles), or nullptr.
++    const EDIT_POINTS* HostPoints() const { return m_editPoints.get(); }
++
+ private:
++    struct EDIT_LOOP;
++
++    /// OnSelectionChange(): whether the selection has points to edit, the loop's set-up (nullptr:
++    /// none to show), one event (false when the loop ends), the end.
++    bool                       editCanBegin();
++    std::unique_ptr<EDIT_LOOP> editBegin( const TOOL_EVENT& aEvent );
++    bool                       editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt );
++    void                       editEnd( EDIT_LOOP& aLoop );
++    void                       updateSnapLineDirections( EDIT_LOOP& aLoop );
++    void                       installFeasibilityCallback( EDIT_LOOP& aLoop );
++
++    /// Without a frame: the host's commit, pcbnew's settings, no bell, undo block or reselect action.
++    std::unique_ptr<BOARD_COMMIT> makeCommit();
++    MAGNETIC_SETTINGS*            magneticSettings() const;
++    ARC_EDIT_MODE                 arcEditModeSetting() const;
++    EDA_UNITS                     userUnits() const;
++    void                          bell();
++    void                          undoRedoBlock( bool aBlock );
++    void                          reselect( EDA_ITEM* aItem );
++
+     /// Set up handlers for various events.
+     void setTransitions() override;
+ 
+@@ -241,6 +278,11 @@ private:
+     // it clears any collection, so the drag is undone while the items still exist
+     std::function<void()> m_blockDragAbort;
+ 
++    // A host's editing (HostBegin() .. HostEnd()) and its commits
++    std::unique_ptr<EDIT_LOOP>                     m_hostLoop;
++    std::function<std::unique_ptr<BOARD_COMMIT>()> m_hostCommits;
++    VECTOR2I                                       m_hostPressAt;   ///< a drag's origin (its press)
++
+     static const unsigned int COORDS_PADDING; // Padding from coordinates limits for this tool
+ 
+     // Runs the block drag gesture. It works on the handle collections, the picked set and
