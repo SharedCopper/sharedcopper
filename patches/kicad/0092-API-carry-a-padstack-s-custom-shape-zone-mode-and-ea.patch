@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 17:59:47 -0800
+Subject: [PATCH] API: carry a padstack's custom shape zone mode and each
+ layer's zone settings
+
+PADSTACK::Serialize() left out m_customShapeInZoneMode (a custom-shape pad's
+zone clearance: its outline or its convex hull), though the proto already
+declares CustomPadShapeZoneFillStrategy for it, and each copper layer's zone
+connection and thermal relief, though PadStackLayer has zone_settings for them:
+a pad that went through the API came back with its outline, and the inner and
+back layers of a front/inner/back padstack with other thermal spoke angles.
+PadStack gains custom_shape_zone_mode = 14; each PadStackLayer carries its zone
+settings. A message without them keeps the old behavior.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto |  7 +++-
+ pcbnew/padstack.cpp               | 55 +++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index d5614d7073f1e702d26c78cda9ab69dd3f991524..1c93cdc5371cae4ec3f59b07d3d9ce183a2a9601 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -320,7 +320,8 @@ message PadStackLayer
+   // If shape == PSS_CUSTOM, defines the shape of the anchor (only PSS_CIRCLE and PSS_RECTANGLE supported at present)
+   PadStackShape custom_anchor_shape = 8;
+ 
+-  // Reserved for future use -- at the moment, zone connection settings are not per-layer
++  // This layer's zone connection and thermal relief settings (KiCad keeps them per copper layer; PadStack's
++  // zone_settings are the front layer's). Absent: the layer's are left as they are.
+   ZoneConnectionSettings zone_settings = 9;
+ 
+   // The difference in side length between the short and long pads in a trapezoid.  Only one of x or y may be nonzero.
+@@ -477,6 +478,10 @@ message PadStack
+ 
+   PostMachiningProperties front_post_machining = 12;
+   PostMachiningProperties back_post_machining = 13;
++
++  // How a custom-shape pad's clearance in a copper zone is shaped: the pad's outline or its convex hull.
++  // Only meaningful when a layer's shape is PSS_CUSTOM.
++  CustomPadShapeZoneFillStrategy custom_shape_zone_mode = 14;
+ }
+ 
+ enum ViaType
+diff --git a/pcbnew/padstack.cpp b/pcbnew/padstack.cpp
+index ac193265ea69317c8797339aebffa603223ca6f0..bbd55dd5a1a1e963b7bfaa086cde9356a0acb696 100644
+--- a/pcbnew/padstack.cpp
++++ b/pcbnew/padstack.cpp
+@@ -242,6 +242,32 @@ bool PADSTACK::unpackCopperLayer( const kiapi::board::types::PadStackLayer& aPro
+         }
+     }
+ 
++    // The layer's own zone connection and thermal relief, when the message has them
++    if( aProto.has_zone_settings() )
++    {
++        COPPER_LAYER_PROPS&           copper = CopperLayer( layer );
++        const ZoneConnectionSettings& zone = aProto.zone_settings();
++
++        if( zone.zone_connection() != ZCS_UNKNOWN )
++            copper.zone_connection = FromProtoEnum<ZONE_CONNECTION>( zone.zone_connection() );
++        else
++            copper.zone_connection = std::nullopt;
++
++        const ThermalSpokeSettings& thermals = zone.thermal_spokes();
++
++        copper.thermal_gap = zone.has_thermal_spokes() && thermals.has_gap()
++                                     ? std::optional<int>( thermals.gap().value_nm() )
++                                     : std::nullopt;
++        copper.thermal_spoke_width = zone.has_thermal_spokes() && thermals.has_width()
++                                             ? std::optional<int>( thermals.width().value_nm() )
++                                             : std::nullopt;
++
++        if( zone.has_thermal_spokes() && thermals.has_angle() )
++            copper.thermal_spoke_angle = EDA_ANGLE( thermals.angle().value_degrees(), DEGREES_T );
++        else
++            copper.thermal_spoke_angle = std::nullopt;
++    }
++
+     return true;
+ }
+ 
+@@ -467,6 +493,10 @@ bool PADSTACK::Deserialize( const kiapi::board::types::PadStack& padstack )
+         BackOuterLayers().solder_paste_margin_ratio = std::nullopt;
+     }
+ 
++    // A message without the field (CPSZ_UNKNOWN) keeps the default: the pad's outline
++    SetCustomShapeInZoneMode( padstack.custom_shape_zone_mode() == CPSZ_CONVEXHULL
++                                      ? CUSTOM_SHAPE_ZONE_MODE::CONVEXHULL
++                                      : CUSTOM_SHAPE_ZONE_MODE::OUTLINE );
+ 
+     return true;
+ }
+@@ -744,6 +774,28 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
+                     if( !a.UnpackTo( layer->add_custom_shapes() ) )
+                         wxFAIL_MSG( wxT( "Failed to unpack PADSTACK from internal serialization" ) );
+                 }
++
++                // The layer's own zone connection and thermal relief (each copper layer keeps them; the padstack's
++                // zone_settings below are the front layer's)
++                ZoneConnectionSettings* zone = layer->mutable_zone_settings();
++
++                if( props.zone_connection.has_value() )
++                {
++                    zone->set_zone_connection( ToProtoEnum<ZONE_CONNECTION, ZoneConnectionStyle>(
++                            props.zone_connection.value() ) );
++                }
++
++                if( props.thermal_gap.has_value() )
++                    zone->mutable_thermal_spokes()->mutable_gap()->set_value_nm( props.thermal_gap.value() );
++
++                if( props.thermal_spoke_width.has_value() )
++                    zone->mutable_thermal_spokes()->mutable_width()->set_value_nm( props.thermal_spoke_width.value() );
++
++                if( props.thermal_spoke_angle.has_value() )
++                {
++                    zone->mutable_thermal_spokes()->mutable_angle()->set_value_degrees(
++                            props.thermal_spoke_angle.value().GetAngle().AsDegrees() );
++                }
+             } );
+ 
+     if( CopperLayer( ALL_LAYERS ).zone_connection.has_value() )
+@@ -857,6 +909,9 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
+                 BackOuterLayers().solder_paste_margin_ratio.value() );
+     }
+ 
++    padstack.set_custom_shape_zone_mode( m_customShapeInZoneMode == CUSTOM_SHAPE_ZONE_MODE::CONVEXHULL
++                                                 ? CPSZ_CONVEXHULL
++                                                 : CPSZ_OUTLINE );
+ }
+ 
+ 
