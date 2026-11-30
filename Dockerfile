@@ -92,7 +92,7 @@ FROM ${TEMURIN_IMAGE} AS jre
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS fonts
 ARG APT_SNAPSHOT=20261115T000000Z
 COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
       "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -152,7 +152,7 @@ RUN bun install --frozen-lockfile --production
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS freerouting
 ARG APT_SNAPSHOT=20261115T000000Z
 COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
       "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
@@ -170,7 +170,7 @@ ARG FREEROUTING_VERSION
 # git: the projects' git remote (B3b) is git's own http-backend over a bare repository per project
 ARG APT_SNAPSHOT=20261115T000000Z
 COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
+RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
       "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
