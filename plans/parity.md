@@ -1092,9 +1092,26 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-30, after M11 c1; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-11-30, after M11 c2; each increment's decisions and steps are below the list):
+- **c2 is done**: PCB_POINT_EDITOR on graphic shapes one event per call (KiCad patch 0096,
+  `core-harness/src/point_edit.h`, `app/src/collab/point-edit.ts`, requests `kicadweb.pointedit.v1.*`); the select
+  tool hands a press on a hovered handle to it; constraint drags work (a chained line's shared end drags the other).
+  Left of c2: Add / Remove / Chamfer Corner (the editor's actions, its context menu), the arc edit mode menu,
+  zones on KiCad's editor (the page's ZoneEditor until b).
+- **Next: c3** (text, text boxes, tables): DRAWING_TOOL::PlaceText() (line ~1869 of the patched file) is one loop:
+  the first click makes the text and opens DIALOG_TEXT_PROPERTIES, the text follows the pointer, the next click
+  places it. Split it as 0094 did (a TEXT run) with the dialog's values from the host, as sch_drawing.h's labels do
+  (`needProps` then the properties); text boxes are RECT_RUN with ShowTextBoxPropertiesDialog() (HostStart()
+  refuses them frameless today), tables DrawTable(). The properties dialogs' requests may reuse
+  `item_properties.h`. Then c4 (DrawDimension()), c5; then f → a → b → h.
+- The splitting scripts used for 0094 and 0096 (a loop body to a per-event function) must leave inner `switch`,
+  `for` and `while` statements' `break` / `continue` alone (c2's finding).
+- CI run 46400579128 (c1's push) failed on snapshot.ubuntu.com errors: the image's apt steps now retry
+  (`54ad55f`); c2's push built and deployed both.
+
+Earlier note (after M11 c1):
 - **c1 is done**: pcbnew's DRAWING_TOOL for lines, arcs (five modes), rectangles, circles, ellipses, elliptical
   arcs, Béziers and graphic polygons, one event per call (KiCad patch 0094; 0095 keeps auto constraints off
   footprint items), `core-harness/src/pcb_drawing.h`, `app/src/collab/drawing.ts` / `drawing-bar.ts`, requests
@@ -1207,7 +1224,7 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
-Increment c2 (pcbnew's point editor on graphic shapes) — in progress; same worktree and KiCad clone (c2 adds 0096),
+Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `2f6fb51`. Sentinel disk at the start: 394G free.
 
 Decisions (increment c2, Claude, 2026-11-30):
@@ -1224,9 +1241,25 @@ Decisions (increment c2, Claude, 2026-11-30):
   (the page's own ZoneEditor until b), text boxes and tables (c3), dimensions (c4).
 
 Steps (increment c2):
-1. [ ] KiCad patch 0096, core (`point_edit.cpp`), smoke steps (scripts/pcb-drawing/steps.json "pointEdit")
-2. [ ] Page (select tool, `app/src/collab/point-edit.ts`), e2e D8-D9
-3. [ ] Gemini 4 Neon review, docs, every suite, merge
+1. [x] KiCad patch 0096, core (`point_edit.cpp`), smoke steps (scripts/pcb-drawing/steps.json: 12 more, 30/30
+       converge on three projects, native == wasm, kicad-cli's re-save is ours)
+2. [x] Page (select tool, `app/src/collab/point-edit.ts`), e2e D8-D9 (9/9 on Cairo and WebGPU)
+3. [x] Gemini 4 Neon review (took "edit handles", the Ctrl and constraint wording, collaborators' edits waiting,
+       the README's split sentence; elliptical arcs do get handles, so they are named), docs
+4. [x] Every suite (on `a563640`: 53/55; sch-collab and selection S3 failed on c2's page code, fixed in
+       `8fa985f` and green on it), merge
+
+Findings (increment c2):
+- The board's select tool must publish a selection before anything slow: the schematic's cross-probe guard
+  (`toBoardDepth`) ends when its `board.select()` returns, and a later callback is taken as the user's selection.
+- A core call that draws a frame on every selection change delays the next box selection on a large board.
+- The point editor's loop has inner `switch` and `for` statements: splitting a loop into a per-event function must
+  turn only the loop's own `break` / `continue` into returns (a first build ended the editing on the first drag
+  event: a `switch`'s `break` had become `return false`).
+- A host's drag events carry no origin (`TOOL_EVENT::setMouseDragOrigin()` is private, for TOOL_DISPATCHER), and
+  updateEditedPoint() finds the dragged handle at the drag's origin: patch 0096 takes the host's last press.
+- The smoke selects with a click where it draws left of the board outline: board text and hidden layers (F.Fab
+  on video) took clicks on the board.
 
 Increment c1 (pcbnew's drawing tools for graphic shapes) — merged; worktree
 `.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `6352e10`), KiCad clone in
@@ -2191,6 +2224,9 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
       layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
+- [x] M11 increment c2 (pcbnew's point editor on graphic shapes; KiCad patch 0096) and the image's apt retries:
+      merged into master after every suite (53/55 on `a563640`, the two c2 page failures fixed and green on
+      `8fa985f`). Sentinel: 389G free; nothing removed.
 - [x] M11 increment c1 (pcbnew's drawing tools for graphic shapes, one event per call; the Draw menu and hint card;
       KiCad patches 0094-0095): merged into master after every suite (55/55). Sentinel: 394G free; nothing removed.
 - [x] M11 increment d3 (Pad Properties; copy, paste and push pad properties; generator children out of the

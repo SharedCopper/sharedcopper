@@ -492,3 +492,49 @@ creation helper and the constraint builder are now linked.
 `scripts/compare/m10-all.sh` (now 55 steps, with `pcb-drawing-smoke` and `pcb-drawing`) on `ac33697`,
 2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
 all 55 steps green on the first run.
+
+## Increment c2: pcbnew's point editor on graphic shapes
+
+KiCad patch 0096. pcbnew's own PCB_POINT_EDITOR runs in the core one UI event per call
+(`core-harness/src/point_edit.h`, requests `kicadweb.pointedit.v1.Begin` / `Event` / `End`): the patch splits
+OnSelectionChange() as 0094 split the drawing tool (a set-up, a step per event, an end, the loop's locals in one
+state) and adds HostBegin(), HostEvent() and HostEnd(). The selected line, arc, rectangle, circle, ellipse,
+elliptical arc, polygon or Bézier curve gets pcbnew's handles (drawn by the editor in the view); the handle under
+the pointer, a drag of it (the grid, item snapping and Shift, the 45° constraint and Ctrl, the arc edit mode, the
+geometric constraints it drags along), Esc's revert and the commit when the button comes up are pcbnew's. After
+every commit the handles start again on the item, as pcbnew's editor restarts on the reselected item. In the page
+the select tool hands a press on a hovered handle to the editor; others' edits wait during the drag.
+
+Findings: splitting a loop body into a per-event function must turn only the loop's own `break` and `continue`
+into returns: the point editor's body has inner `switch` and `for` statements, and a first build ended the
+editing on the first drag event. A host's drag events carry no origin (only TOOL_DISPATCHER sets one), and the
+editor finds the dragged handle at the drag's origin: the patch takes the host's last press.
+
+### Core (`scripts/pcb-drawing/smoke.sh`)
+
+c1's 18 steps and 12 more on pic_programmer, complex_hierarchy and video: a rectangle's corner dragged; a chain of
+two lines, the shared end of the first dragged (its coincident constraint drags the second line's start along:
+two shapes in one group), the second's end dragged with Ctrl; an arc's start dragged; a circle's radius handle
+dragged and cancelled with Esc (no group), dragged again and undone; a press and drag away from every handle (no
+group). Each shape is selected by a click (pcbnew's selection tool) left of the board outline. 30/30 steps
+converge on every project, native == wasm, and the pristine kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/pcb-drawing-test.sh`, Cairo and WebGPU)
+
+D1-D9, 9/9 on both renderers: c1's seven, then a drawn line clicked shows its two handles, its end dragged with
+the mouse is one group in Bob's core (D8), and Esc during a drag puts the handle back with no group (D9).
+
+### Size
+
+`kicad-web-core.wasm` 44.00 MiB raw (46,138,940 bytes, +263,489): PCB_POINT_EDITOR and its behaviours.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (55 steps) on `a563640`, 2026-11-30 3:10-5:52 AM PST (11:10Z-13:52Z): 53 green.
+sch-collab failed T3-T9 on both renderers: the board's select tool awaited the point editor before its selection
+callbacks, so the schematic's cross-probe guard (`toBoardDepth`) had ended when they came and the board's
+selection was probed back into the schematic. selection failed S3 (the Shift box on its larger board) five runs
+in a row: every selection change asked the core and drew a frame. `8fa985f` publishes the selection first, asks
+the core only for a selection with graphic shapes and draws only when handles show or go; on it pcb-drawing,
+sch-collab and selection (twice) are green, and the deploy test passes. The image step could not be checked:
+snapshot.ubuntu.com answered 503 to the image's apt steps, with and without the new retries.

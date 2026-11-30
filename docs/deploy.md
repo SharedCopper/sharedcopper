@@ -312,10 +312,11 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   last point (on a line chain, the last committed segment), **End** finishes an arc or curve, **/** switches an
   arc's direction, **Ctrl++** and **Ctrl+-** change the line width, and **Esc** cancels the shape, then the tool.
   Each shape is one undo step, and collaborators see it as you draw.
-- **Edit points** (select a line, arc, rectangle, circle, ellipse, polygon, or Bézier curve): pcbnew's handles
-  appear on the shape; drag one to reshape it. Handles snap as when drawing (**Shift** turns off snapping to other
-  items' points; **Ctrl** leaves the grid and the 45° constraint), shapes joined by geometric constraints follow
-  the drag, and **Esc** during a drag puts the handle back. Each drag is one undo step.
+- **Edit points** (select a line, arc, rectangle, circle, ellipse, elliptical arc, polygon, or Bézier curve):
+  pcbnew's edit handles appear on the shape; drag one to reshape it. Handles snap as when drawing (**Shift** turns
+  off snapping to other items' points; **Ctrl** turns off grid snapping and the 45° angle constraint). Shapes
+  joined to the dragged point by geometric constraints move along, and **Esc** during a drag restores the handle.
+  Each drag is one undo step, and collaborators' edits wait until the drag ends.
 - **Properties** (in the board editor's Inspector): KiCad's Properties panel for the selected footprints,
   pads, tracks, vias, zones, and drawings. With multiple items selected, it lists their shared properties, shows
   "Mixed" where they differ, and applies each change to all of them as one undo step. Clear an override field to
