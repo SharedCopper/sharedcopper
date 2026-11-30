@@ -331,7 +331,8 @@ export class ItemProperties {
       case "ratio":
         return this.entry(p, shownNumber(0.01), "%", number(0.01, false));
       case "time":
-        return this.entry(p, shownNumber(1), "ps", number(1, true));
+        // (KiCad's time unit is the attosecond: pcbIUScale.IU_PER_PS)
+        return this.entry(p, shownNumber(1e6), "ps", number(1e6, true));
       case "int":
         return this.entry(p, value === undefined ? "" : String(value), "", number(1, true));
       case "double":
