@@ -351,6 +351,7 @@ try {
         oneGroup: (await schServer()).seq === seq0 + 1,
         bobHasIt: !!after && new RegExp(`\\(pin "${pin?.number}"\\s*\\(uuid "[^"]+"\\)\\s*\\(alternate "${after.fn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\)`).test(after.text),
       }),
+      libId: libIdOf(changed.text),
       pin,
       pins: pins.length,
     });

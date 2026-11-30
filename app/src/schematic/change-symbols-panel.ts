@@ -93,7 +93,7 @@ export class ChangeSymbolsPanel {
   readonly applyButton: HTMLButtonElement;
   /** The symbol the panel was opened on (KiCad's dialog's symbol). */
   private symbol: string | null = null;
-  /** The last run's report (tests read it). */
+  /** The last run's report (tests read it); emptied as a run starts, so a wait for a report sees this run's. */
   lastReport: ReportLine[] = [];
 
   constructor(
@@ -303,6 +303,7 @@ export class ChangeSymbolsPanel {
 
   /** The dialog's Update / Change button: one edit; KiCad's report under it. */
   async apply() {
+    this.lastReport = [];
     if (this.mode === "change" && !this.newId.value.includes(":")) {
       this.status.textContent = "Enter a library identifier (library:symbol) or choose a symbol.";
       this.newId.focus();
