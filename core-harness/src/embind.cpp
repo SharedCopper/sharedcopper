@@ -98,7 +98,9 @@
  *   The board's Properties panel (item_properties.h): boardItemProperties(h, kiidsJson),
  *   boardSetItemProperties(h, json) -> ops, boardItemPropertyKey(h, json) -> ops (fields and custom
  *   properties added, removed, renamed); Edit Text and Graphics Properties (global_edit.h):
- *   boardTextAndGraphicsInfo(h), boardEditTextAndGraphics(h, json) -> ops;
+ *   boardTextAndGraphicsInfo(h), boardEditTextAndGraphics(h, json) -> ops; Pad Properties (pad_properties.h):
+ *   boardPadProperties(h, kiid), boardSetPadProperties(h, json) -> ops, boardPadSettings(h, json) -> ops (copy,
+ *   paste and push pad properties);
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -199,6 +201,7 @@
 #include "headless_app.h"
 #include "global_edit.h"
 #include "item_properties.h"
+#include "pad_properties.h"
 #include "router.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
@@ -786,6 +789,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardItemPropertyKey", &KICADWEB::BoardItemPropertyKey );
     emscripten::function( "boardTextAndGraphicsInfo", &KICADWEB::BoardTextAndGraphicsInfo );
     emscripten::function( "boardEditTextAndGraphics", &KICADWEB::BoardEditTextAndGraphics );
+    emscripten::function( "boardPadProperties", &KICADWEB::BoardPadProperties );
+    emscripten::function( "boardSetPadProperties", &KICADWEB::BoardSetPadProperties );
+    emscripten::function( "boardPadSettings", &KICADWEB::BoardPadSettings );
     emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
     emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
     emscripten::function( "schDrawState", &KICADWEB::SchDrawState );

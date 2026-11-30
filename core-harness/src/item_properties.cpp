@@ -24,6 +24,7 @@
 #include <pad.h>
 #include <pcb_shape.h>
 #include <pcb_field.h>
+#include <pcb_generator.h>
 #include <pcb_track.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
@@ -85,7 +86,23 @@ bool resolve( BOARD& aBoard, const json& aKiids, std::vector<BOARD_ITEM*>& aItem
             return false;
         }
 
+        // PCB_PROPERTIES_PANEL::filterOutReadOnlyGenChildren(): a generator's read-only children (stitching vias)
+        // are left out
+        EDA_GROUP* parent = item->GetParentGroup();
+
+        if( parent && parent->AsEdaItem()->Type() == PCB_GENERATOR_T
+            && static_cast<PCB_GENERATOR*>( parent->AsEdaItem() )->ChildrenAreReadOnly() )
+        {
+            continue;
+        }
+
         aItems.push_back( item );
+    }
+
+    if( aItems.empty() )
+    {
+        aError = "the selected items belong to a generator and cannot be edited here";
+        return false;
     }
 
     return true;

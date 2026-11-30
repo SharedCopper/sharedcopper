@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 17:59:47 -0800
+Subject: [PATCH] API: carry a padstack's custom shape zone mode
+
+PADSTACK::Serialize() left out m_customShapeInZoneMode (a custom-shape pad's
+zone clearance: its outline or its convex hull), though the proto already
+declares CustomPadShapeZoneFillStrategy for it: a pad that went through the
+API came back with its outline. PadStack gains custom_shape_zone_mode = 14;
+a message without it keeps the outline, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto | 4 ++++
+ pcbnew/padstack.cpp               | 7 +++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index d5614d7073f1e702d26c78cda9ab69dd3f991524..78abdf91c5cd1f561a87252db0ae03602b4add35 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -477,6 +477,10 @@ message PadStack
+ 
+   PostMachiningProperties front_post_machining = 12;
+   PostMachiningProperties back_post_machining = 13;
++
++  // How a custom-shape pad's clearance in a copper zone is shaped: the pad's outline or its convex hull.
++  // Only meaningful when a layer's shape is PSS_CUSTOM.
++  CustomPadShapeZoneFillStrategy custom_shape_zone_mode = 14;
+ }
+ 
+ enum ViaType
+diff --git a/pcbnew/padstack.cpp b/pcbnew/padstack.cpp
+index ac193265ea69317c8797339aebffa603223ca6f0..cbf8fd3c5b3950d8812f380eff881e29d900f9ff 100644
+--- a/pcbnew/padstack.cpp
++++ b/pcbnew/padstack.cpp
+@@ -467,6 +467,10 @@ bool PADSTACK::Deserialize( const kiapi::board::types::PadStack& padstack )
+         BackOuterLayers().solder_paste_margin_ratio = std::nullopt;
+     }
+ 
++    // A message without the field (CPSZ_UNKNOWN) keeps the default: the pad's outline
++    SetCustomShapeInZoneMode( padstack.custom_shape_zone_mode() == CPSZ_CONVEXHULL
++                                      ? CUSTOM_SHAPE_ZONE_MODE::CONVEXHULL
++                                      : CUSTOM_SHAPE_ZONE_MODE::OUTLINE );
+ 
+     return true;
+ }
+@@ -857,6 +861,9 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
+                 BackOuterLayers().solder_paste_margin_ratio.value() );
+     }
+ 
++    padstack.set_custom_shape_zone_mode( m_customShapeInZoneMode == CUSTOM_SHAPE_ZONE_MODE::CONVEXHULL
++                                                 ? CPSZ_CONVEXHULL
++                                                 : CPSZ_OUTLINE );
+ }
+ 
+ 

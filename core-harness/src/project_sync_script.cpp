@@ -8,6 +8,7 @@
 #include "collab.h"
 #include "global_edit.h"
 #include "item_properties.h"
+#include "pad_properties.h"
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "harness.h"
@@ -347,6 +348,60 @@ json propertyItems( int aBoard, const json& aItems )
     return kiids;
 }
 
+
+/// The pads a pad step names, alike on every copy: the board's pads in footprint reference order (pads in their
+/// footprint's order), of a "kind" ("pth", "smd", "npth" or "any"), on flipped footprints only if "flipped"; from the
+/// "n"th, "count" of them (default 1)
+json padKiids( int aBoard, const json& aSel )
+{
+    std::vector<std::pair<std::string, FOOTPRINT*>> fps;
+
+    for( FOOTPRINT* fp : KICADWEB::GetBoard( aBoard )->Footprints() )
+    {
+        std::string ref = fp->GetReference().ToStdString( wxConvUTF8 );
+
+        if( !ref.empty() && ref[0] != '#' )
+            fps.push_back( { ref, fp } );
+    }
+
+    std::stable_sort( fps.begin(), fps.end(),
+                      []( const auto& a, const auto& b )
+                      {
+                          return a.first < b.first;
+                      } );
+
+    const std::string kind = aSel.value( "kind", "any" );
+    const bool        flippedOnly = aSel.value( "flipped", false );
+    std::vector<std::string> pads;
+
+    for( const auto& [ref, fp] : fps )
+    {
+        if( flippedOnly && !fp->IsFlipped() )
+            continue;
+
+        for( PAD* pad : fp->Pads() )
+        {
+            PAD_ATTRIB a = pad->GetAttribute();
+
+            if( ( kind == "pth" && a != PAD_ATTRIB::PTH ) || ( kind == "smd" && a != PAD_ATTRIB::SMD )
+                || ( kind == "npth" && a != PAD_ATTRIB::NPTH ) )
+            {
+                continue;
+            }
+
+            pads.push_back( pad->m_Uuid.AsString().ToStdString() );
+        }
+    }
+
+    json kiids = json::array();
+    int  n = aSel.value( "n", 0 ), count = aSel.value( "count", 1 );
+
+    for( int i = n; i < n + count && i < (int) pads.size(); i++ )
+        kiids.push_back( pads[i] );
+
+    return kiids;
+}
+
 } // namespace
 
 
@@ -629,6 +684,131 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             out["same"] = infos[0] == infos[1] && infos[1] == infos[2];
             out["ok"] = out["same"].get<bool>() && infos[me].value( "ok", false );
             stepOk = out["ok"];
+        }
+        else if( ( what == "padProperties" || what == "setPadProperties" || what == "padSettings" )
+                 && padKiids( aBoards[me], step.value( "pad", json::object() ) ).empty() )
+        {
+            // (a board without pads of the kind: no flipped footprint)
+            out["skipped"] = true;
+            out["ok"] = true;
+            stepOk = true;
+        }
+        else if( what == "padProperties" )
+        {
+            // M11 d3: what the Pad Properties dialog shows, the same on every copy
+            json infos[3];
+
+            for( int i = 0; i < 3; i++ )
+            {
+                std::string kiid = padKiids( aBoards[i], step["pad"] ).front().get<std::string>();
+                infos[i] = json::parse( BoardPadProperties( aBoards[i], kiid ) );
+            }
+
+            out["result"] = infos[me];
+            out["same"] = infos[0] == infos[1] && infos[1] == infos[2];
+            out["ok"] = out["same"].get<bool>() && infos[me].value( "ok", false );
+            stepOk = out["ok"];
+        }
+        else if( what == "setPadProperties" )
+        {
+            // M11 d3: the dialog's controls as the page sends them: what it showed, "controls" merged in, the F.Cu
+            // layer and the edit layers "layers" names (by layer id) with their changes merged in
+            std::string kiid = padKiids( aBoards[me], step["pad"] ).front().get<std::string>();
+            json        shown = json::parse( BoardPadProperties( aBoards[me], kiid ) );
+            json        controls = shown["controls"];
+
+            controls.merge_patch( step.value( "controls", json::object() ) );
+
+            json layers = json::array();
+            json edits = step.value( "layers", json::object() );
+            json front;
+
+            for( const json& l : shown["controls"]["layers"] )
+            {
+                if( l["layer"] == 0 )
+                    front = l;
+            }
+
+            auto layerWith = [&]( int aLayer )
+            {
+                for( const json& l : shown["controls"]["layers"] )
+                {
+                    if( l["layer"] == aLayer )
+                        return l;
+                }
+
+                json l = front;
+                l["layer"] = aLayer;
+                return l;
+            };
+
+            json f = layerWith( 0 );
+
+            if( edits.contains( "0" ) )
+                f.merge_patch( edits["0"] );
+
+            layers.push_back( f );
+
+            for( const auto& [id, change] : edits.items() )
+            {
+                if( id == "0" )
+                    continue;
+
+                json l = layerWith( std::stoi( id ) );
+                l.merge_patch( change );
+                layers.push_back( l );
+            }
+
+            controls["layers"] = layers;
+
+            json req = { { "kiid", kiid }, { "controls", controls }, { "check", step.value( "check", false ) } };
+            json r = json::parse( BoardSetPadProperties( aBoards[me], req.dump() ) );
+
+            out["result"] = { { "ok", r.value( "ok", false ) },
+                              { "error", r.value( "error", "" ) },
+                              { "errors", r.value( "errors", json::array() ) },
+                              { "warnings", r.value( "warnings", json::array() ) },
+                              { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false )
+                        && ( !step.value( "check", false ) || r.value( "ops", json::array() ).empty() );
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "padSettings" )
+        {
+            // M11 d3: Push Pad Properties ("push": "sameFootprints", "filters"), or Copy Pad Properties to Default
+            // and Paste Default Pad Properties to Selected ("paste": onto the pads "to" names) in one step
+            std::string kiid = padKiids( aBoards[me], step["pad"] ).front().get<std::string>();
+            json        r;
+
+            if( step.value( "action", "" ) == "push" )
+            {
+                json req = { { "action", "push" },
+                             { "kiid", kiid },
+                             { "sameFootprints", step.value( "sameFootprints", false ) },
+                             { "filters", step.value( "filters", json::object() ) } };
+                r = json::parse( BoardPadSettings( aBoards[me], req.dump() ) );
+            }
+            else
+            {
+                json copy = json::parse( BoardPadSettings( aBoards[me], json{ { "action", "copy" }, { "kiid", kiid } }.dump() ) );
+                json req = { { "action", "paste" },
+                             { "kiids", padKiids( aBoards[me], step.value( "to", json::object() ) ) },
+                             { "buffer", copy.value( "buffer", json::object() ) } };
+                r = json::parse( BoardPadSettings( aBoards[me], req.dump() ) );
+            }
+
+            out["result"] = { { "ok", r.value( "ok", false ) },
+                              { "error", r.value( "error", "" ) },
+                              { "count", r.value( "count", -1 ) },
+                              { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
         }
         else if( what == "decouplingLinks" )
         {

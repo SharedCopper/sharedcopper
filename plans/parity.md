@@ -1171,6 +1171,34 @@ Earlier note (after M11 e2):
 - h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
+Increment d3 (Pad Properties; copy, paste and push pad properties) — in progress; worktree
+`.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `c50f95d`), KiCad clone in
+its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in `~/build/KiCadWeb-563fe3c3`
+(refs `refs/rbuild/a65910b1/*`). Sentinel disk at the start: 403G free.
+
+Decisions (increment d3, Claude, 2026-11-29):
+- **Pad Properties is `DIALOG_PAD_PROPERTIES` with its controls as a request** (`core-harness/src/pad_properties.h`,
+  requests `kicadweb.edit.v1.PadProperties` / `SetPadProperties`): the core builds the dialog's preview pad as its
+  constructor and initValues() do (a flipped footprint's pad shown from the front, the orientation relative to the
+  footprint), reports the controls (per padstack layer as initPadstackLayerValues()), and a set runs
+  transferDataToPad() for every edit layer the page sends, `PAD_UTILS::CheckPad()` as padValuesOK() (errors refuse,
+  warnings come back) and TransferDataFromWindow()'s copy onto the pad: one commit. A set with `"check": true`
+  commits nothing (the page's live warnings). The page's dialog does what the dialog's event handlers do (a new pad
+  type's default layers, a new shape's default ratios, the spoke angle for circles); its window is not in the core
+  (wx GUI cut, plans/core-size.md). Custom pad primitives are kept, not edited (KiCad edits them in the footprint
+  editor's pad edit mode).
+- **Copy, paste and push** as PAD_TOOL (`kicadweb.edit.v1.PadSettings`): Copy Pad Properties to Default keeps the
+  pad's settings in the page (the pad's state, as `m_bufferPad`), Paste Default Pad Properties to Selected is
+  ImportSettingsFrom() on each selected pad, Push Pad Properties to Other Pads… is `doPushPadProperties()` with the
+  dialog's five filters (all on, as KiCad's) and its two buttons. A KiCad patch exposes `doPushPadProperties()`.
+- Opened as pcbnew does: the pad's Properties… (E) is the Pad Properties dialog; the three pad actions in its context
+  menu. Generator children are left out of the Properties panel as `filterOutReadOnlyGenChildren()`.
+- Left for M13: the footprint properties' 3D model list.
+
+Steps (increment d3):
+1. [ ] Core, smoke steps (scripts/item-properties/steps.json), page dialog, e2e; Gemini 4 Neon review, docs
+2. [ ] Every suite, merge
+
 Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — merged; worktree
 `.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `659a40e`), KiCad clone in its `upstream/kicad`
 (`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in `~/build/KiCadWeb-563fe3c3`

@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 29 Nov 2026 17:59:46 -0800
+Subject: [PATCH] pad_tool: Push Pad Properties as a static method without its
+ dialog
+
+doPushPadProperties() was file-local: a program without the editor's frame
+(no DIALOG_PUSH_PAD_PROPERTIES) could not push pad settings. It is now
+PAD_TOOL::PushPadProperties(), returning how many pads it changed;
+pushPadSettings() calls it as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/tools/pad_tool.cpp | 12 ++++++++----
+ pcbnew/tools/pad_tool.h   | 11 +++++++++++
+ 2 files changed, 19 insertions(+), 4 deletions(-)
+
+diff --git a/pcbnew/tools/pad_tool.cpp b/pcbnew/tools/pad_tool.cpp
+index aea20504d5fda26e53bf9696a8fe8e1a323241d7..5e9e5972e3a3a7cbb06c7549ccf9d3910d56f57b 100644
+--- a/pcbnew/tools/pad_tool.cpp
++++ b/pcbnew/tools/pad_tool.cpp
+@@ -559,11 +559,12 @@ static bool padSizesMatch( const PAD& aPad1, const PAD& aPad2 )
+ }
+ 
+ 
+-static void doPushPadProperties( BOARD& board, const PAD& aSrcPad, BOARD_COMMIT& commit, bool aSameFootprints,
++int PAD_TOOL::PushPadProperties( BOARD& board, const PAD& aSrcPad, BOARD_COMMIT& commit, bool aSameFootprints,
+                                  bool aPadShapeFilter, bool aPadSizeFilter, bool aPadOrientFilter, bool aPadLayerFilter,
+                                  bool aPadTypeFilter )
+ {
+     const FOOTPRINT* refFootprint = aSrcPad.GetParentFootprint();
++    int              count = 0;
+ 
+     EDA_ANGLE srcPadAngle = aSrcPad.GetOrientation() - refFootprint->GetOrientation();
+ 
+@@ -625,8 +626,11 @@ static void doPushPadProperties( BOARD& board, const PAD& aSrcPad, BOARD_COMMIT&
+ 
+             // Apply source pad settings to this pad
+             pad->ImportSettingsFrom( aSrcPad );
++            count++;
+         }
+     }
++
++    return count;
+ }
+ 
+ 
+@@ -653,9 +657,9 @@ int PAD_TOOL::pushPadSettings( const TOOL_EVENT& aEvent )
+ 
+             BOARD_COMMIT commit( frame() );
+ 
+-            doPushPadProperties( *getModel<BOARD>(), *srcPad, commit, edit_Same_Modules, dlg.GetPadShapeFilter(),
+-                                 dlg.GetPadSizeFilter(), dlg.GetPadOrientFilter(), dlg.GetPadLayerFilter(),
+-                                 dlg.GetPadTypeFilter() );
++            PushPadProperties( *getModel<BOARD>(), *srcPad, commit, edit_Same_Modules, dlg.GetPadShapeFilter(),
++                               dlg.GetPadSizeFilter(), dlg.GetPadOrientFilter(), dlg.GetPadLayerFilter(),
++                               dlg.GetPadTypeFilter() );
+ 
+             commit.Push( _( "Push Pad Settings" ) );
+ 
+diff --git a/pcbnew/tools/pad_tool.h b/pcbnew/tools/pad_tool.h
+index e7b461cd5f4dc8bf0648b9f5448854d93e84f7f7..4a77890de458924a382f1e4de26d30c6aa3d754c 100644
+--- a/pcbnew/tools/pad_tool.h
++++ b/pcbnew/tools/pad_tool.h
+@@ -24,6 +24,8 @@
+ #include <tools/pcb_tool_base.h>
+ 
+ class ACTION_MENU;
++class BOARD;
++class BOARD_COMMIT;
+ class PAD;
+ class PAD_MASTER_PROVIDER;
+ class PCB_SHAPE;
+@@ -79,6 +81,15 @@ public:
+      */
+     std::vector<PCB_SHAPE*> RecombinePad( PAD* aPad, bool aIsDryRun );
+ 
++    /**
++     * Push Pad Properties to Other Pads without its dialog: the source pad's settings onto the pads of its footprint
++     * (or of every footprint with the same library ID) that pass the filters, staged on @a aCommit.
++     * @return the number of pads changed.
++     */
++    static int PushPadProperties( BOARD& aBoard, const PAD& aSrcPad, BOARD_COMMIT& aCommit, bool aSameFootprints,
++                                  bool aPadShapeFilter, bool aPadSizeFilter, bool aPadOrientFilter,
++                                  bool aPadLayerFilter, bool aPadTypeFilter );
++
+ protected:
+     /// Bind handlers to corresponding TOOL_ACTIONs.
+     void setTransitions() override;
