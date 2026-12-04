@@ -80,5 +80,9 @@ The project card's lines, the API's status messages and the README sentence were
 
 - Commits made on GitHub's web editor are ordinary commits: they come back at the next daily sync (no
   webhook until public hosting) and must pass the same checks as a `git push` to SharedCopper.
-- A push from the App starts the mirror's GitHub Actions like any push.
+- SharedCopper's pushes don't run the mirror's GitHub Actions: GitHub runs a push's workflows from the
+  pushed commit, and SharedCopper's commits hold only the KiCad project (no `.github/workflows/`); a
+  mirror commit that adds a workflow is blocked like a README (2026-12-04; plan, "Findings").
+- Open until accounts: anyone on the LAN can point a project's mirror at any repository the App is
+  installed on (plan, "Left").
 - Not built: webhooks (hosting phase 3), mirror settings in the UI (with accounts).

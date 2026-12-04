@@ -124,6 +124,12 @@ migration.
        state replaces `BrowserViewStateStore`, project permissions.
        Namespaced URLs (`/<org-or-user>/<project>`, `.git` for the remote; `/git/<id>` and `/p/<id>` kept as
        permanent aliases; route prefixes reserved as slugs): https://github.com/cinderblock/SharedCopper/issues/2
+       - Open, to fix here (user, 2026-12-04: "make a note of this for later fixing"): B3c's mirror API has no
+         auth, so anyone on the LAN can point a project's mirror at any repository SharedCopper's GitHub App is
+         installed on. Setting a GitHub App mirror needs (a) the user's GitHub sign-in showing they can reach
+         that repository through the App's installation (`GET /user/installations/{id}/repositories` with
+         their user token) and (b) the project's permission to change its settings. Token mirrors need (b).
+         See [git-sync-b3c.md](git-sync-b3c.md).
 3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.
 4. [ ] Parts DB schema + LCSC/JLCPCB adapter + `.kicad_httplib` + chooser integration. Needs Q4.
 5. [ ] Quote: BOM/CPL/fab jobs (M10/M11) → JLCPCB quote → hand-off to the user's JLC account.

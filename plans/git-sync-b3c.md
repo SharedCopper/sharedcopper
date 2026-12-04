@@ -67,7 +67,25 @@ Claude, 2026-11-27 (this thread):
 7. [x] Merged to master (`eefe277`, `6c2fda2`), CI green: https://github.com/cinderblock/SharedCopper/actions/runs/46047317135
    (2026-11-27). Not deployed; the GitHub App is the user's to create (deploy.md "Mirrors").
 
+## Left
+
+- **Open (user, 2026-12-04: "make a note of this for later fixing"): anyone on the LAN can point a
+  project's mirror at any repository the GitHub App is installed on** (the mirror API has no auth until
+  accounts). Fix in accounts phase 2 ([accounts-hosting-parts.md](accounts-hosting-parts.md)): a GitHub App
+  mirror can be set only by someone whose GitHub sign-in reaches that repository through the App's
+  installation, with the project's permission.
+- Private-repo Actions billing warning (user, 2026-12-04): not built, see the finding below.
+
 ## Findings / gotchas
+
+- **SharedCopper's pushes never run the mirror's GitHub Actions** (2026-12-04). A `push` (or `create`)
+  run uses the workflow files in the pushed commit (GitHub's docs: `push` "includes workflows that are not
+  merged into the default branch"; only events like `delete` and `schedule` use the default branch's).
+  SharedCopper's commits hold only the KiCad project's files (`kindOf` in `projects.ts`), so `master`,
+  `sharedcopper/<date>` and the tags never contain `.github/workflows/`; and a mirror commit that adds one
+  is "blocked" (`.github/workflows/ci.yml: not part of the KiCad project`), so it can't come into ours.
+  A billing warning keyed on the mirror's workflows would be wrong. It becomes real only if mirrors one
+  day keep files SharedCopper doesn't (README, CI): then check the tree SharedCopper pushes.
 
 - A new rbuild checkout (`~/build/KiCadWeb-4ab2c52e`) has none of the ignored inputs: copied from
   `KiCadWeb-f5890f42` the wasm core (`build/wasm/kicad/extra/core-harness`), `.cache/testboards/

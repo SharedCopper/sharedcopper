@@ -1766,6 +1766,11 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       green (run 46047317135), not deployed yet.
     - Left: the user creates the GitHub App and sets its env (deploy.md); webhooks (hosting phase 3);
       config in the UI with accounts; a mirror can't add a board or rename a sheet (B3b's push limits).
+      **Open (user, 2026-12-04: "make a note of this for later fixing"): with no accounts, anyone on the LAN
+      can point a project's mirror at any repository SharedCopper's GitHub App is installed on** (and push
+      that project's files there, or pull the repository's commits in). Fix with accounts (accounts plan
+      phase 2): only someone with access to that repository on GitHub, checked through their GitHub sign-in
+      (the App's installation is visible to that user), and with the project's permission, can set it.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
