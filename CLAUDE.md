@@ -5,6 +5,7 @@
   `.github/workflows/build.yml`; the ops repo pins the image (Renovate bumps it) and deploys it
   (`docs/deploy.md`). Check the running revision on the service's `/healthz` after a deploy.
 - Heavy builds and browser tests run on `sentinel` through `rbuild` (`docs/build/README.md`).
-- Plans: `plans/` (`prototype.md` is the main one).
+- Plans: `plans/` (`prototype.md` is the main one). Anything that must stay private goes in
+  `plans/private/` (its own private repo, ignored here), never in this repo.
 - Upstream candidates: `docs/upstream/README.md`. A new or dropped patch in `patches/kicad/`, or a
   fix for another project, updates that list in the same commit.
