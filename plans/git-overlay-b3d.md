@@ -44,7 +44,7 @@ thread (an agent's brief, not typed by the user). Branch `t3/git-tree-overlay-re
 6. [x] Docs: `docs/deploy.md` (git, mirrors, `PUBLIC_URL`, storage), `docs/design/collab-protocol.md`.
 7. [x] `[skip ci]` on every SharedCopper commit; B3c finding superseded.
 8. [x] Copy review (Gemini), applied.
-9. [ ] **Current:** final sentinel run, commit.
+9. [x] Final sentinel run; `7f6b7ba` on master (CI off: nothing built or deployed); issue #3 closed.
 
 ## Findings / gotchas
 
@@ -68,6 +68,8 @@ thread (an agent's brief, not typed by the user). Branch `t3/git-tree-overlay-re
 - Sentinel (`rbuild`, checkout `~/build/KiCadWeb-708b5134`), before the `[skip ci]` change: overlay 31/31,
   git-test 44/44 (+ kicad-cli 10.0.8 ERC/DRC exit 0 on the clone), mirror-test 35/35.
 - Windows, after it and the copy review: overlay 31/31; server and app typecheck clean.
+- Sentinel, final (same checkout, `7f6b7ba`'s tree): overlay 31/31, git-test 44/44, mirror-test 35/35;
+  kicad-cli 10.0.8 on the clone: ERC exit 0 (247 violations), DRC exit 0 (68 violations, 142 unconnected).
 
 ## Open questions
 
