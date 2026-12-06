@@ -1603,12 +1603,15 @@ attribute inspection (X2), measure, export to `.kicad_pcb`.
 ### M15: simulator  [PCBJam: not stated]
 ngspice compiled to wasm in its own Worker (prior art: EEcircuit, `wokwi/ngspice-wasm`), eeschema's
 `SIM_*` model code in the core, simulation commands, the plot panel, probes and tuners, SPICE model
-libraries per project.
+libraries per project. **Built as a first-party plugin on M18's API** (user, 2026-12-06): the model
+fields on symbols and SPICE netlist export stay in the core; the engine, analyses and plot UI are the
+plugin. Needs M18's UI contributions first.
 
 ### M16: utilities  [PCBJam: not stated]
 PCB Calculator (regulators, track width, via, impedance, E-series, colour code, fusing: its
 computations are GUI-free), Image Converter (bitmap2component), drawing sheet editor (pl_editor),
-new project from template, project archive/unarchive.
+new project from template, project archive/unarchive. The PCB Calculator is **a first-party plugin
+on M18's API** (user, 2026-12-06); the rest stays in the core.
 
 ### M17: imports  [PCBJam: not stated]
 Open Altium, Eagle, EasyEDA (Std/Pro), CADSTAR, Fabmaster, PADS, gEDA/Lepton, LTspice (schematic)
@@ -1621,6 +1624,22 @@ KiCad's IPC API (protobuf) served by our core over `postMessage` (browser) and t
 plugins (transport shim for `pynng`, protobuf pin relaxed; prior-art §5.7), server-side sandboxes for
 the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a named collaborator (as
 `scripts/exchange/` already does). Sandbox and resource limits: **needs yes** on the design.
+
+Extension points beyond the IPC API (user, 2026-12-06), so optional features ship as plugins, ours
+included (M15, M16's calculator, autorouting, panelization, drawings, multi-board and harness, ...).
+In order:
+1. Read the design and write ops as a named collaborator (the IPC API above).
+2. Web UI contributions: commands, panels and dialogs in our UI, not forwarded wx windows.
+3. Canvas and 3D overlays: heatmaps, analysis results, check markers, routing previews.
+4. Server jobs: long compute on workers, results back as ops (B9).
+5. Check providers: DRC/ERC checks that land in the violations panel and in continuous checks (B6).
+6. Output types: new jobs in jobsets.
+7. Data providers: parts and pricing through `.kicad_httplib` plus a supplier interface (B4).
+8. File handlers: importers and exporters.
+9. Plugin-owned documents (drawings, harnesses, multi-board projects) with history, sync and sharing.
+   Starts with the first plugin that needs it.
+10. Tool hooks into the interactive tool loop for assisted routing and placement (until then, such
+    plugins propose ops for review). Starts with the first plugin that needs it.
 
 ### P track: product (accounts, sharing, hosting, browsers)
 - P1. Accounts and orgs: [accounts-hosting-parts.md](accounts-hosting-parts.md) phases 1–2.
