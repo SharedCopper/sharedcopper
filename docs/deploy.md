@@ -593,8 +593,8 @@ Then every tag is pushed; a tag the mirror already has on another commit is refu
 - **Limits**: no accounts yet, so anyone who passes the Host check can set a project's mirror, including
   to any repository the GitHub App is installed on: install the App only on repositories meant for it, and
   keep the server on the LAN. No webhooks yet (they need a public URL): commits made on the mirror come in
-  at the next sync. A push from the App or a token starts the mirror's GitHub Actions workflows like any
-  push (billed on private repositories).
+  at the next sync. A push from SharedCopper starts no GitHub Actions: GitHub runs a
+  push's workflows from the pushed commit, and SharedCopper's commits hold only the KiCad project.
 - **Startup**: a server with a project mirrored through the App refuses to start without
   `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_FILE`, and one with a token mirror without
   `MIRROR_KEY_FILE` (a changed key can't read the stored tokens: set those mirrors again).
