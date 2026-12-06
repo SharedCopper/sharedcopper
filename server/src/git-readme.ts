@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The files SharedCopper itself writes into a project's git repository (B3d, plans/repo-model.md
+// "Renders and README"): pictures of the PCB and the schematic in .sharedcopper/renders/, with an
+// index of what they show, and a section of the root README.md that embeds them.
+//
+// README.md convention:
+//  - no README.md: SharedCopper writes one (a title and its section);
+//  - a README.md with both markers (MARK_START ... MARK_END, in that order): only what is between them
+//    is SharedCopper's, replaced when it changes; everything else is the user's and kept as it is;
+//  - a README.md without them: the user's alone, never touched (the renders are still kept up to date,
+//    to embed by hand). Adding the two markers (an empty pair is enough) brings the section back.
+//
+// Everything here is a pure function of its inputs, so the same state makes the same bytes (the same
+// commits).
+
+import { createHash } from "node:crypto";
+
+/** Where the renders live, and the index that says what they show. */
+export const RENDER_DIR = ".sharedcopper/renders";
+export const RENDER_INDEX = `${RENDER_DIR}/index.json`;
+export const README = "README.md";
+/** Bump to redraw every project's renders on its next sync (new views or options). */
+export const RENDER_VERSION = 1;
+export const MARK_START = "<!-- sharedcopper:start -->";
+export const MARK_END = "<!-- sharedcopper:end -->";
+
+/** The renders' file names in RENDER_DIR. */
+export const RENDER_FILES = { front: "pcb-front.svg", back: "pcb-back.svg", schematic: "schematic.svg" } as const;
+
+/** A path SharedCopper generates (the renders and their index); README.md is shared with the user. */
+export const isGenerated = (path: string) => path === ".sharedcopper" || path.startsWith(".sharedcopper/");
+
+export interface BoardSummary {
+  copperLayers: number | null;
+  /** Of the board outline's bounding box, mm (null: no outline). */
+  widthMm: number | null;
+  heightMm: number | null;
+  thicknessMm: number | null;
+  footprints: { front: number; back: number; total: number } | null;
+}
+
+export interface RenderSummary {
+  board: BoardSummary | null;
+  /** Schematic sheet files. */
+  sheets: number;
+}
+
+/** .sharedcopper/renders/index.json: which state the renders show, and each one's git blob id (so a
+ *  render changed or removed by hand is drawn again). */
+export interface RenderIndex {
+  version: number;
+  schematic: number;
+  board: number | null;
+  summary: RenderSummary;
+  /** File name in RENDER_DIR -> git blob id. */
+  files: Record<string, string>;
+  /** Why a render is missing (the README says so). */
+  errors?: string[];
+}
+
+/** git's id of a blob with these bytes. */
+export function gitBlobSha(bytes: Uint8Array) {
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+/** The index's JSON, or null when it is missing or not one of ours. */
+export function parseIndex(text: string | null): RenderIndex | null {
+  if (text === null) return null;
+  try {
+    const v = JSON.parse(text) as RenderIndex;
+    if (typeof v !== "object" || v === null || typeof v.version !== "number" || typeof v.schematic !== "number" || typeof v.files !== "object" || !v.summary) return null;
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+export const formatIndex = (index: RenderIndex) => `${JSON.stringify(index, null, 2)}\n`;
+
+/** What the README section shows besides the renders. */
+export interface ReadmeInfo {
+  /** The project's title, for a new README's heading. */
+  title: string;
+  /** The project's page on SharedCopper (null: the server has no PUBLIC_URL). */
+  url: string | null;
+  index: RenderIndex;
+}
+
+/** "50", "50.5", "1.6": at most two decimals, no trailing zeros. */
+const mm = (v: number) => String(Math.round(v * 100) / 100);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The section between the markers (markers included). */
+export function managedBlock(info: ReadmeInfo): string {
+  const { index } = info;
+  const img = (name: string, alt: string) => `<img src="${RENDER_DIR}/${name}" alt="${alt}">`;
+  const lines = [MARK_START, "<!-- Managed by SharedCopper. Edits between these markers are overwritten; remove both markers to stop updates. -->", ""];
+  if (info.url) lines.push(`[Open in SharedCopper](${info.url})`, "");
+  const b = index.summary.board;
+  // Front and back side by side, labelled: a table renders the same on GitHub, GitLab and Forgejo
+  const sides = [
+    ...(index.files[RENDER_FILES.front] ? [["Front", img(RENDER_FILES.front, "Front view of the PCB")]] : []),
+    ...(index.files[RENDER_FILES.back] ? [["Back", img(RENDER_FILES.back, "Back view of the PCB")]] : []),
+  ];
+  if (sides.length) {
+    const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+    lines.push("## PCB", "", row(sides.map((s) => s[0])), row(sides.map(() => "---")), row(sides.map((s) => s[1])), "");
+  }
+  if (b) {
+    const facts: string[] = [];
+    if (b.copperLayers !== null) facts.push(plural(b.copperLayers, "copper layer"));
+    if (b.widthMm !== null && b.heightMm !== null) facts.push(`${mm(b.widthMm)} × ${mm(b.heightMm)} mm`);
+    if (b.thicknessMm !== null) facts.push(`${mm(b.thicknessMm)} mm thick`);
+    if (b.footprints) facts.push(`${plural(b.footprints.total, "footprint")} (${b.footprints.front} front, ${b.footprints.back} back)`);
+    if (facts.length) lines.push(facts.join(" · "), "");
+  }
+  const multi = index.summary.sheets > 1;
+  if (index.files[RENDER_FILES.schematic]) lines.push("## Schematic", "", img(RENDER_FILES.schematic, multi ? "Root schematic sheet" : "Schematic"), "");
+  if (multi) lines.push(`Root sheet shown (${index.summary.sheets} sheets total).`, "");
+  for (const e of index.errors ?? []) lines.push(`> Couldn't render ${e}`, "");
+  lines.push(MARK_END);
+  return lines.join("\n");
+}
+
+/** Where the section is: [start, end) offsets, or null (no section, or the markers are out of order). */
+function sectionOf(text: string) {
+  const start = text.indexOf(MARK_START);
+  if (start < 0) return null;
+  const end = text.indexOf(MARK_END, start + MARK_START.length);
+  return end < 0 ? null : { start, end: end + MARK_END.length };
+}
+
+/** README.md as it should be: a new one when there is none, the section replaced when it has both
+ *  markers; null when it has no section (the user's alone). */
+export function readmeWith(current: string | null, info: ReadmeInfo): string | null {
+  const block = managedBlock(info);
+  if (current === null) return `# ${info.title.replace(/\s+/g, " ").trim()}\n\n${block}\n`;
+  const at = sectionOf(current);
+  if (!at) return null;
+  // Keep the file's line endings
+  const eol = /\r\n/.test(current) ? "\r\n" : "\n";
+  return current.slice(0, at.start) + block.split("\n").join(eol) + current.slice(at.end);
+}
+
+/** README.md without SharedCopper's section's contents (the user's part), to compare two versions. */
+export function userPart(text: string) {
+  const at = sectionOf(text);
+  return (at ? text.slice(0, at.start) + MARK_START + MARK_END + text.slice(at.end) : text).replace(/\r\n/g, "\n");
+}
+
+/** A KiCad SVG plot without what makes two plots of the same thing differ (the date in its title). */
+export function stableSvg(svg: string) {
+  return svg.replace(/<title>SVG Image created as [^<]*<\/title>/, "<title>SharedCopper render</title>");
+}
+
+/** The PCB's copper layer count from its file's layer table. */
+export function copperLayersOf(pcb: string) {
+  const layers = /\n\s*\(layers\b([\s\S]*?)\n\s*\)/.exec(pcb)?.[1];
+  if (!layers) return null;
+  return (layers.match(/\(\s*\d+\s+"[^"]*\.Cu"\s+(signal|power|mixed|jumper)\b/g) ?? []).length || null;
+}
+
+/** A length of kicad-cli's board statistics ("50.0000 mm") in mm, or null. */
+export function statMm(v: unknown) {
+  if (typeof v !== "string") return null;
+  const m = /^(-?[\d.]+)\s*(mm|in)?/.exec(v.trim());
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2] === "in" ? 25.4 : 1);
+  return Number.isFinite(n) ? n : null;
+}

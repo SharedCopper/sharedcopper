@@ -9,11 +9,12 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
-import { GitError, type GitName, type GitProjectSource, type PushInput, type PushOutcome } from "./git.ts";
+import { GitError, type GitName, type GitProjectSource, type GitRenders, type PushInput, type PushOutcome } from "./git.ts";
+import { copperLayersOf, RENDER_FILES, stableSvg, statMm, type BoardSummary } from "./git-readme.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
-import { isLeftover, kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
+import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
 import type { DocSession } from "./session.ts";
 
@@ -64,6 +65,61 @@ export class ProjectGitSource implements GitProjectSource {
 
   dir(id: string) {
     return this.projects.dirOf(id);
+  }
+
+  title(id: string) {
+    const meta = this.projects.meta(id);
+    return meta.title || meta.name;
+  }
+
+  /**
+   * B3d's renders (git-readme.ts) of a state, from its files as a commit has them (@a tree, KiCad 10.0):
+   * the PCB's front and back (`pcb export svg`, the board's area only) and its statistics (`pcb export
+   * stats`), and the schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that
+   * fails is left out, with why.
+   */
+  async render(id: string, state: GitState, tree: Map<string, Uint8Array>): Promise<GitRenders> {
+    const meta = this.projects.meta(id);
+    const files = new Map<string, Uint8Array>();
+    const errors: string[] = [];
+    const reason = (r: { error?: string; report: { severity: string; text: string }[] }) =>
+      r.error ?? (r.report.filter((l) => l.severity === "error").map((l) => l.text.trim()).join(" ") || "no file");
+    const svg = (data: string) => utf8.encode(stableSvg(Buffer.from(data, "base64").toString("utf8")));
+    let board: BoardSummary | null = null;
+    const pcb = tree.get(`${meta.name}.kicad_pcb`);
+    if (state.board !== null && pcb) {
+      const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
+      const view = { "mode-single": true, "fit-page-to-board": true, "exclude-drawing-sheet": true };
+      for (const [name, side, options] of [
+        [RENDER_FILES.front, "front", { ...view, layers: "Edge.Cuts,F.SilkS,F.Mask,F.Cu" }],
+        [RENDER_FILES.back, "back", { ...view, layers: "Edge.Cuts,B.SilkS,B.Mask,B.Cu", mirror: true }],
+      ] as const) {
+        const r = await job("svg", options);
+        if (r.ok && r.files.length) files.set(name, svg(r.files[0].data));
+        else errors.push(`the PCB's ${side}: ${reason(r)}`);
+      }
+      board = { copperLayers: copperLayersOf(Buffer.from(pcb).toString("utf8")), widthMm: null, heightMm: null, thicknessMm: null, footprints: null };
+      const stats = await job("stats", { format: "json", units: "mm" });
+      if (stats.ok && stats.files.length) {
+        const s = JSON.parse(Buffer.from(stats.files[0].data, "base64").toString("utf8")) as {
+          board?: Record<string, unknown>;
+          components?: { total?: { front: number; back: number; total: number } };
+        };
+        board.widthMm = statMm(s.board?.width);
+        board.heightMm = statMm(s.board?.height);
+        board.thicknessMm = statMm(s.board?.board_thickness);
+        const t = s.components?.total;
+        board.footprints = t ? { front: t.front, back: t.back, total: t.total } : null;
+      } else errors.push(`the board summary: ${reason(stats)}`);
+    }
+    const sheets = [...tree.keys()].filter((p) => kindOf(p) === "schematic");
+    const schFiles: Record<string, Uint8Array> = {};
+    for (const [p, d] of tree) if (kindOf(p) === "schematic" || p === `${meta.name}.kicad_pro`) schFiles[p] = d;
+    const sch = await this.jobs.schExport({ files: schFiles, root: meta.root, exportKind: "plot", options: { format: "svg", pages: "1" } });
+    const page = sch.ok ? sch.files?.[0] : undefined;
+    if (page) files.set(RENDER_FILES.schematic, svg(page.data));
+    else errors.push(`the schematic: ${reason(sch)}`);
+    return { files, summary: { board, sheets: sheets.length }, errors };
   }
 
   /** Run @a f with the project's documents open. */
@@ -191,21 +247,23 @@ export class ProjectGitSource implements GitProjectSource {
       );
     };
 
-    // The push must start from the live state: anything newer is the pusher's to pull first
+    // A push that changes the project must start from the live state: anything newer is the pusher's
+    // to pull first. One that changes only other files (README.md, docs/: B3d) is taken whatever the
+    // live state, as a commit of the state it builds on (the live edits become a commit on top of it)
     const live = this.stateOf(id, d);
-    if (!sameState(live, push.base)) return pullFirst();
+    const projectChanged = push.changed.size > 0 || push.removed.length > 0;
+    if (projectChanged && !sameState(live, push.base)) return pullFirst();
+    const others = push.opaque.length
+      ? [`  kept as they are: ${push.opaque.slice(0, 5).join(", ")}${push.opaque.length > 5 ? `, and ${push.opaque.length - 5} more` : ""}`]
+      : [];
 
-    // Every changed path must be a file of the project that B3a keeps at that path
+    // Every changed project path must be a file of the project that B3a keeps at that path
     const problems: string[] = [];
-    let foreign = false;
     const removedFiles: string[] = [];
     for (const path of [...push.changed.keys(), ...push.removed]) {
       const kind = kindOf(path);
       const removed = !push.changed.has(path);
-      if (!kind || isLeftover(path)) {
-        problems.push(`${path}: not part of the KiCad project.`);
-        foreign = true;
-      } else if (kind === "project" && path !== `${meta.name}.kicad_pro`) problems.push(`${path}: wrong project file; this project uses ${meta.name}.kicad_pro.`);
+      if (kind === "project" && path !== `${meta.name}.kicad_pro`) problems.push(`${path}: wrong project file; this project uses ${meta.name}.kicad_pro.`);
       else if (kind === "board" && (path !== `${meta.name}.kicad_pcb` || !meta.board))
         problems.push(meta.board ? `${path}: wrong PCB file; this project uses ${meta.name}.kicad_pcb.` : `${path}: this project has no PCB, and a push can't add one yet.`);
       else if (removed && (kind === "project" || kind === "board")) problems.push(`${path}: required project file; can't be deleted.`);
@@ -215,7 +273,6 @@ export class ProjectGitSource implements GitProjectSource {
       return reject(
         "SharedCopper can't accept this push:",
         ...problems.map((p) => `  ${p}`),
-        ...(foreign ? ["SharedCopper keeps only the project file, schematic sheets, PCB, libraries, library tables, and settings."] : []),
         FIX,
       );
 
@@ -257,7 +314,11 @@ export class ProjectGitSource implements GitProjectSource {
       } catch (e) {
         return reject(...(e as ImportError).message.split("\n"));
       }
-      return { ok: true, state: live, lines: [`SharedCopper: ${sha} has no file changes; nothing to import.`] };
+      return {
+        ok: true,
+        state: push.base,
+        lines: push.opaque.length ? [`SharedCopper: ${sha} changes only files outside the KiCad project; nothing to import.`, ...others] : [`SharedCopper: ${sha} has no file changes; nothing to import.`],
+      };
     }
 
     let result: ImportResult;
@@ -295,7 +356,7 @@ export class ProjectGitSource implements GitProjectSource {
     return {
       ok: true,
       state: this.stateOf(id, d),
-      lines: [`SharedCopper: imported ${sha}: ${listText(made)}.`, ...result.warnings.map((w) => `  warning: ${w}`)],
+      lines: [`SharedCopper: imported ${sha}: ${listText(made)}.`, ...result.warnings.map((w) => `  warning: ${w}`), ...others],
     };
   }
 }

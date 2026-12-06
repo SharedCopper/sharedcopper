@@ -86,6 +86,10 @@ Claude, 2026-11-27 (this thread):
   is "blocked" (`.github/workflows/ci.yml: not part of the KiCad project`), so it can't come into ours.
   A billing warning keyed on the mirror's workflows would be wrong. It becomes real only if mirrors one
   day keep files SharedCopper doesn't (README, CI): then check the tree SharedCopper pushes.
+  **Superseded by B3d-1 (2026-12-06, [git-overlay-b3d.md](git-overlay-b3d.md)):** other files now pass
+  through, `.github/workflows/` included, so SharedCopper's commits can carry them. Every message
+  SharedCopper writes now says `[skip ci]` (`git-plan.ts` `SKIP_CI`); GitHub, GitLab and Forgejo skip a
+  push whose head commit says it, so the rule "SharedCopper's pushes start no CI" still holds.
 
 - A new rbuild checkout (`~/build/KiCadWeb-4ab2c52e`) has none of the ignored inputs: copied from
   `KiCadWeb-f5890f42` the wasm core (`build/wasm/kicad/extra/core-harness`), `.cache/testboards/

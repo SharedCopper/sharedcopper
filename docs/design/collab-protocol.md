@@ -409,20 +409,32 @@ The documents stay the truth: commits are made from their history, and a push is
   `Update files (<source>)`); a named version ends a commit and names it; 30 minutes without an edit
   starts a new one; the live tip at fetch time ends the last. A commit's author is its most frequent
   author, the others `Co-authored-by` trailers; the committer is `SharedCopper`; author and commit times
-  are the last version's, in UTC; emails are empty until accounts. The message lists every version and
-  ends with `SharedCopper-Schematic`, `SharedCopper-PCB` and `SharedCopper-Imports` trailers (the state).
-  No clock or random input: the same history makes the same commits.
+  are the last version's, in UTC; emails are empty until accounts. The message lists every version, says
+  `[skip ci]` (so a mirror's CI never runs for SharedCopper's pushes), and ends with
+  `SharedCopper-Schematic`, `SharedCopper-PCB` and `SharedCopper-Imports` trailers (the state). No clock or
+  random input: the same history makes the same commits.
+- **Other files** (B3d, [repo-model.md](../../plans/repo-model.md)): every path `isProjectPath` says no to
+  (README, `docs/`, `firmware/`, `.github/`, ...) lives only in `repo.git`. A commit is an overlay of its
+  parent (`fast-import` `from <parent>`, then `M` for the state's project files, `D` for project paths it
+  no longer has), so those files ride along untouched; they never enter `BlobStore` or `import_files`.
+  The tip commit also carries `.sharedcopper/renders/` (front and back PCB, root sheet, drawn by the core
+  as jobs, `index.json` naming the state they show, redrawn only when it changes) and SharedCopper's
+  section of `README.md` (between `<!-- sharedcopper:start -->` and `<!-- sharedcopper:end -->`; a README
+  without them is never touched; `git-readme.ts`).
 - **The mapping** (`GitCommitStore`; the metadata database since hosting phase 1, `commits.jsonl` before): each commit's SHA and state, appended once, the
-  truth about the branch. Before every ref advertisement the server makes the commits from the mapping's
-  newest up to the live state (`git fast-import` to a hidden ref, then the mapping, then `master`), so
-  fetches and restarts see the same SHAs. A name given after its version was fetched doesn't change that
+  truth about the branch. Before every fetch's ref advertisement the server makes the commits from the
+  mapping's newest up to the live state (`git fast-import` to a hidden ref, then the mapping, then
+  `master`), so fetches and restarts see the same SHAs. A push's advertisement makes none (only the upload's
+  commit for a new repository), so live edits don't turn a push that changes only other files into a
+  non-fast-forward; they follow in the next fetch's commits. A name given after its version was fetched doesn't change that
   commit.
 - **A push** runs git's own `receive-pack`, whose `pre-receive` hook asks the server (a private socket,
   a per-push token) while the pushed objects are still in quarantine. Taken only if: it updates `master`
-  alone; it builds on the mapping's newest commit, **and that commit is still the live state** (else
-  "pull first", naming the versions since); it is a fast-forward; every changed file is one B3a keeps at
-  that path (not a README, a link or a submodule; not a sheet no sheet uses; not a deleted file the
-  project still needs). Then it is imported through B3a (`importFiles`, `base` = the commit's seqs,
+  alone; it is a fast-forward; and, when it changes any project path, it builds on the mapping's newest
+  commit **and that commit is still the live state** (else "pull first", naming the versions since), and
+  every changed project file is one B3a keeps at that path (not a link or a submodule; not a sheet no
+  sheet uses; not a second board; not a deleted file the project still needs). A push that changes only
+  other files is taken without an import, live edits or not; its state is its parent's. Then it is imported through B3a (`importFiles`, `base` = the commit's seqs,
   `source: "git push <sha>"`, author = the pushed commit's author) as one version per document, the last
   checks running in `importFiles`'s `accept` right before anything changes. The check against the live
   state and the import run in one synchronous call, so no live edit can land between them; one that lands
@@ -431,9 +443,10 @@ The documents stay the truth: commits are made from their history, and a push is
   live edit's commit has the pushed one as its parent. A push that changes no file is taken without an
   import; one whose files B3a refuses (KiCad can't read them, an item moved to another sheet file) is
   refused with B3a's reason.
-- **Races**: one lock per project around syncs and receive-packs. A live edit between the push's fetch and
-  the push makes the next advertisement's tip newer, so git itself refuses ("fetch first"); one between the
-  advertisement and the hook fails the live-state check ("pull first"). Crash safety: the mapping is written
+- **Races**: one lock per project around syncs and receive-packs. A live edit any time after the pusher's
+  fetch (before the push, or between its advertisement and the hook) fails the live-state check ("pull
+  first") for a push that changes the project; git itself refuses ("fetch first") once a fetch has made
+  that edit a commit. Crash safety: the mapping is written
   before `master` moves, and `master` is reset to the mapping's newest commit when they differ; a push
   imported before receive-pack moved `master` is kept in `push-pending.json` until it settles. If `master`
   ever moves without the hook taking the push (a hook git could not run), the server moves it back; it

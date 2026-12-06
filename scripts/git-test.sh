@@ -3,11 +3,15 @@
 #  - git (server/test/git-test.ts: a server of this checkout, the git command line, live collaborators
 #    over the WebSocket): clone, pull after live edits, named versions, an import's commit, a pushed
 #    schematic change, a library push, the same SHAs after a restart and from scratch, non-fast-forward
-#    and racing pushes, unsupported files
+#    and racing pushes, files outside the project (B3d: README.md, firmware/) and refused files; the
+#    renders and README.md SharedCopper keeps (PCB front/back, root sheet)
+#  - overlay (server/test/git-overlay-test.ts, no core: a fake project behind the same bridge): B3d's
+#    tree overlay, opaque-only and mixed pushes, the README's section, renders without churn, and
+#    mirrors (opaque commits fast-forwarded or merged, a dated branch for project conflicts)
 #  - kicad (KiCad 10.0.8's kicad-cli, docker/kicad10.Dockerfile, on the test's last clone): `sch erc`
 #    and `pcb drc` run on the cloned project
 #
-#   scripts/git-test.sh [git] [kicad]     (default: both; kicad needs git's clone)
+#   scripts/git-test.sh [overlay] [git] [kicad]     (default: all three; kicad needs git's clone)
 # Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git) and the
 # wasm core in build/wasm/kicad/extra/core-harness (a build, or scripts/core-image.sh).
 # Output: build/git-test/ (results.json, git.log, server.log, the clones; kicad/: ERC and DRC reports)
@@ -19,7 +23,7 @@ fixture=${GIT_FIXTURE:-$ROOT/.cache/testboards/esp-xb2-import}
 core=$BUILD/wasm/kicad/extra/core-harness
 [ -f "$core/kicad-web-core.wasm" ] || die "missing the wasm core in $core"
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(git kicad)
+[ ${#steps[@]} -gt 0 ] || steps=(overlay git kicad)
 OUT=$BUILD/git-test
 mkdir -p "$OUT"
 
@@ -29,6 +33,10 @@ FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 status=0
 for step in "${steps[@]}"; do
   case $step in
+    overlay)
+      log "git overlay test (B3d)"
+      in_image playwright node "$ROOT/server/test/git-overlay-test.ts" --out "$OUT/overlay" || status=1
+      ;;
     git)
       rm -rf "$OUT/git"
       log "git remote test"
@@ -76,7 +84,7 @@ except Exception as x:
 sys.exit(0 if ok and erc == 0 and drc == 0 else 1)
 PY
       ;;
-    *) die "unknown step $step (git, kicad)" ;;
+    *) die "unknown step $step (overlay, git, kicad)" ;;
   esac
 done
 exit "$status"

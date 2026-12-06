@@ -34,6 +34,22 @@
 // (refs/sharedcopper/mirror/), master and the tags pushed as fast-forwards, the mirror's new commits
 // imported as a push is (importCommit), a diverged mirror given master on a dated branch, never forced.
 //
+// B3d (plans/repo-model.md, Option C): the repository also keeps files outside the KiCad project
+// (README.md, docs/, firmware/, ...: everything projects.ts isProjectPath says no to). repo.git is
+// their only home: SharedCopper's commits are tree overlays of their parent (`from <parent>`, the
+// project's paths written or deleted, every other path left as it is), a push or a mirror's commit
+// that changes only such files is taken without an import (even while the project is being edited
+// live: its state stays the one it builds on), and one that changes both imports the project's part.
+// The receive-pack advertisement doesn't commit live edits, so such a push stays a fast-forward. A
+// mirror whose new commits change only such files, while SharedCopper's change only the project, is
+// merged (git merge-tree) instead of diverging. Each sync also keeps SharedCopper's renders of the
+// PCB and schematic in .sharedcopper/renders/ and its section of README.md (git-readme.ts) up to date
+// with the tip's state: in the tip commit SharedCopper makes, or, on a mirror sync, a commit of their
+// own after a push or a mirror's commit changed the project (not on a fetch from /git/<id>: the pusher's
+// next push would need a pull first; they come with SharedCopper's next commit there). Every message
+// SharedCopper writes says `[skip ci]` (git-plan.ts SKIP_CI): the files passing through can include
+// the mirror's workflows, and SharedCopper's pushes start no CI.
+//
 // In the cloud design (plans/accounts-hosting-parts.md) the same bridge runs in the project's
 // container; the mapping is a table in the project's Durable Object and repo.git packs in R2.
 
@@ -46,7 +62,9 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MetaDb } from "./db.ts";
-import { COMMITTER, gitName, planCommits, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
+import { COMMITTER, gitName, mergeCommit, planCommits, renderCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
+import { formatIndex, gitBlobSha, isGenerated, parseIndex, README, readmeWith, RENDER_DIR, RENDER_INDEX, RENDER_VERSION, userPart, type RenderIndex, type RenderSummary } from "./git-readme.ts";
+import { isProjectPath } from "./projects.ts";
 
 // ---- The seam
 
@@ -62,7 +80,9 @@ export interface GitBridge {
 export interface GitCommitRecord {
   sha: string;
   state: GitState;
-  kind: CommitKind | "push" | "mirror";
+  /** render: SharedCopper's renders and README.md brought up to date (B3d); merge: a mirror's commits
+   *  that change only files outside the project, merged. */
+  kind: CommitKind | "push" | "mirror" | "render" | "merge";
   /** ms since the epoch: the commit's time (made), or when it was pushed. */
   at: number;
 }
@@ -87,13 +107,15 @@ export interface PushInput {
   sha: string;
   /** The pushed tip's author name. */
   author: string;
-  /** Files added or changed since the base commit, by path. */
+  /** The project's files (projects.ts isProjectPath) added or changed since the base commit, by path. */
   changed: Map<string, Uint8Array>;
-  /** Files deleted since the base commit. */
+  /** The project's files deleted since the base commit. */
   removed: string[];
-  /** Every path of the base commit's tree and of the pushed tree. */
+  /** The project's paths in the base commit's tree and in the pushed tree. */
   oldPaths: string[];
   paths: string[];
+  /** Other paths added, changed or deleted (README.md, docs/, ...): kept in git, never imported. */
+  opaque: string[];
   /** Where it came from, for the import's source (`<via> <sha12>`): "git push", or a mirror's. */
   via: string;
 }
@@ -109,11 +131,22 @@ export interface GitName {
 
 export type PushOutcome = { ok: true; state: GitState; lines: string[] } | { ok: false; lines: string[] };
 
+/** Pictures of a state (git-readme.ts RENDER_FILES names -> bytes), its summary, and what couldn't be drawn. */
+export interface GitRenders {
+  files: Map<string, Uint8Array>;
+  summary: RenderSummary;
+  errors: string[];
+}
+
 /** A project as the bridge sees it (git-source.ts ProjectGitSource). */
 export interface GitProjectSource {
   has(project: string): boolean;
   /** Where the file backend keeps the project's repository (`<dir>/git`). */
   dir(project: string): string;
+  /** The project's title (a new README.md's heading). */
+  title(project: string): string;
+  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them). */
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -217,16 +250,16 @@ interface Run {
   stderr: string;
 }
 
-/** Git's version as [major, minor]; throws when git is missing or older than SharedCopper needs. */
+/** Git's version; throws when git is missing or older than SharedCopper needs (2.38: `merge-tree --write-tree`). */
 export async function checkGit(git = "git") {
   let r: Run;
   try {
     r = await run(git, ["version"]);
   } catch (e) {
-    throw new Error(`the git remote needs git 2.31 or later on the PATH: ${(e as Error).message}`);
+    throw new Error(`the git remote needs git 2.38 or later on the PATH: ${(e as Error).message}`);
   }
   const m = /git version (\d+)\.(\d+)/.exec(r.stdout.toString());
-  if (!m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 31)) throw new Error(`the git remote needs git 2.31 or later (found ${r.stdout.toString().trim() || "none"})`);
+  if (!m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 38)) throw new Error(`the git remote needs git 2.38 or later (found ${r.stdout.toString().trim() || "none"})`);
   return r.stdout.toString().trim();
 }
 
@@ -282,9 +315,11 @@ export interface MirrorRemote {
 /** What a mirror sync did. */
 export interface MirrorOutcome {
   /** pushed: master went to the mirror's branch; up-to-date: nothing to push; imported: the mirror's
-   *  new commits came in; diverged: master went to `branch`; blocked: the mirror is ahead, with
+   *  new commits came in (and SharedCopper's newer ones, if any, went to its branch); merged: both
+   *  sides had new commits, the mirror's changing only files outside the project, and a merge of the
+   *  two went to its branch; diverged: master went to `branch`; blocked: the mirror is ahead, with
    *  commits that can't be imported (`lines` say why). */
-  result: "pushed" | "up-to-date" | "imported" | "diverged" | "blocked";
+  result: "pushed" | "up-to-date" | "imported" | "merged" | "diverged" | "blocked";
   /** SharedCopper's master after the sync. */
   ours: string;
   /** The mirror's branch before the sync (null: it had none). */
@@ -347,12 +382,34 @@ interface PushContext {
   accepted: { sha: string; state: GitState } | null;
 }
 
+/** A tree entry (`git ls-tree -r`). */
+interface TreeEntry {
+  path: string;
+  mode: string;
+  blob: string;
+}
+
+/** A change in a commit fast-import makes: a file's bytes, an existing object, or a deletion. */
+type FiOp = { path: string; data: Uint8Array } | { path: string; delete: true };
+
+/** A commit for fast-import: on @a from (a commit; null: the first one, or the previous one in the
+ *  same run), its changes made when it is written (a project's files are big: one at a time). */
+interface FiCommit {
+  plan: CommitPlan;
+  kind: GitCommitRecord["kind"];
+  ops: () => Promise<FiOp[]>;
+}
+
+const utf8 = new TextEncoder();
+
 export class FileGitBridge implements GitBridge {
   private readonly source: GitProjectSource;
   private readonly commits: GitCommitStore;
   private readonly maxBytes: number;
   private readonly log: (msg: string) => void;
   private readonly git: string;
+  /** The server's public origin (PUBLIC_URL), for README.md's link to the project; null: no link. */
+  private readonly publicUrl: string | null;
   private readonly locks = new Map<string, Promise<unknown>>();
   /** One mirror sync at a time per project (its network steps run outside `locks`). */
   private readonly mirrorLocks = new Map<string, Promise<unknown>>();
@@ -361,10 +418,11 @@ export class FileGitBridge implements GitBridge {
   private readonly hookServer: Server;
   private readonly listening: Promise<void>;
 
-  constructor(opts: { source: GitProjectSource; commits: GitCommitStore; maxBytes: number; log?: (msg: string) => void; git?: string }) {
+  constructor(opts: { source: GitProjectSource; commits: GitCommitStore; maxBytes: number; publicUrl?: string | null; log?: (msg: string) => void; git?: string }) {
     this.source = opts.source;
     this.commits = opts.commits;
     this.maxBytes = opts.maxBytes;
+    this.publicUrl = opts.publicUrl?.replace(/\/+$/, "") || null;
     this.log = opts.log ?? console.log;
     this.git = opts.git ?? "git";
     // git skips a hook it can't run (and takes the push): refuse to start without it
@@ -438,40 +496,104 @@ export class FileGitBridge implements GitBridge {
     for (const [k, v] of REPO_CONFIG) await this.inRepo(repo, ["config", k, v]);
   }
 
-  /**
-   * Make the commits from the newest one the mapping has up to the live state (none if it is that
-   * state), then point master at the newest. Holds the project's lock (the caller takes it).
-   */
-  private async sync(project: string) {
-    const p = this.paths(project);
-    await this.ensureRepo(project, p.repo);
-    await this.settlePending(project, p.repo);
+  /** The repository, a settled pending push, and master where the mapping says (a crash between the
+   *  two writes). */
+  private async prepare(project: string, repo: string) {
+    await this.ensureRepo(project, repo);
+    await this.settlePending(project, repo);
     const last = this.commits.last(project);
-    // master follows the mapping (a crash between the two writes)
-    const ref = await this.ref(p.repo);
+    const ref = await this.ref(repo);
     if (last && ref !== last.sha) {
       this.log(`git ${project}: master was ${ref ?? "missing"}, the mapping's newest commit is ${last.sha}: master moved there`);
-      await this.inRepo(p.repo, ["update-ref", "refs/heads/master", last.sha]);
+      await this.inRepo(repo, ["update-ref", "refs/heads/master", last.sha]);
     }
-    const live = await this.source.state(project);
-    if (last && sameState(last.state, live)) {
-      await this.makeTags(project, p.repo);
-      return last;
-    }
+    return last;
+  }
 
+  /**
+   * Make the commits from the newest one the mapping has up to the live state (none if it is that
+   * state), each an overlay of its parent (only the project's paths change), the last with the renders
+   * and README.md for its state; or, with @a renderCommit (a mirror sync), when the live state has its
+   * commit already, one bringing the renders and README.md up to date if they aren't (after a push or
+   * a mirror's commit). Then point master at the newest. @a live false: only the first commit (the
+   * upload) when there is none, the live edits and renders left for the next sync (a push's
+   * advertisement: B3d). Holds the project's lock (the caller takes it).
+   */
+  private async sync(project: string, opts: { live?: boolean; renderCommit?: boolean } = {}): Promise<GitCommitRecord> {
+    const p = this.paths(project);
+    const last = await this.prepare(project, p.repo);
+    if (last && opts.live === false) return last;
+    const live = await this.source.state(project);
     const t0 = performance.now();
+
     const plans: CommitPlan[] = [];
     if (!last) {
       const first = await this.source.initial(project);
       plans.push(first.plan);
       if (!sameState(first.state, live)) plans.push(...planCommits(await this.source.steps(project, first.state, live)));
-    } else plans.push(...planCommits(await this.source.steps(project, last.state, live)));
-    if (!plans.length) throw new Error(`git ${project}: the state moved (${JSON.stringify(last?.state)} -> ${JSON.stringify(live)}) without a version or import in between`);
+    } else if (!sameState(last.state, live)) {
+      plans.push(...planCommits(await this.source.steps(project, last.state, live)));
+      if (!plans.length) throw new Error(`git ${project}: the state moved (${JSON.stringify(last.state)} -> ${JSON.stringify(live)}) without a version or import in between`);
+    }
 
-    // The commits, through fast-import to the hidden staging ref
-    const marks = join(p.dir, "marks.tmp");
+    const commits: FiCommit[] = [];
+    if (plans.length) {
+      // The project's paths in the parent: the ones a commit that no longer has them deletes
+      let had = new Set(last ? (await this.lsTree(p.repo, last.sha)).map((e) => e.path).filter(isProjectPath) : []);
+      plans.forEach((plan, i) =>
+        commits.push({
+          plan,
+          kind: plan.kind,
+          ops: async () => {
+            const tree = await this.source.tree(project, plan.state);
+            const ops: FiOp[] = [...had].filter((path) => !tree.has(path)).sort().map((path) => ({ path, delete: true as const }));
+            for (const path of [...tree.keys()].sort()) ops.push({ path, data: tree.get(path)! });
+            had = new Set(tree.keys());
+            if (i === plans.length - 1) ops.push(...(await this.generatedOps(project, p.repo, last?.sha ?? null, plan.state, async () => tree)));
+            return ops;
+          },
+        }),
+      );
+    } else if (last && opts.renderCommit) {
+      const ops = await this.generatedOps(project, p.repo, last.sha, last.state, () => this.source.tree(project, last.state));
+      if (ops.length) commits.push({ plan: renderCommit(last.state, last.at), kind: "render", ops: async () => ops });
+    }
+    if (!commits.length) {
+      await this.makeTags(project, p.repo);
+      return last!;
+    }
+
+    // The commits through fast-import to the hidden staging ref; the mapping first (the truth), then master
+    const shas = await this.fastImport(p.repo, p.dir, last?.sha ?? null, commits);
+    commits.forEach((c, i) => this.commits.append(project, { sha: shas[i], state: c.plan.state, kind: c.kind, at: c.plan.at }));
+    const tip = this.commits.last(project)!;
+    await this.inRepo(p.repo, ["update-ref", "refs/heads/master", tip.sha, last?.sha ?? ZERO]);
+    await this.inRepo(p.repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
+    await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
+    this.log(`git ${project}: ${commits.length} commit(s) up to ${JSON.stringify(live)}${plans.length ? "" : " (renders)"} in ${(performance.now() - t0).toFixed(0)} ms, master ${tip.sha}`);
+    await this.makeTags(project, p.repo);
+    return tip;
+  }
+
+  /** Every file of a commit (`git ls-tree -r`; @a paths: only these, @a env: a push's quarantine). */
+  private async lsTree(repo: string, commit: string, paths: string[] = [], env?: NodeJS.ProcessEnv): Promise<TreeEntry[]> {
+    const out = (await this.inRepo(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, ...(paths.length ? ["--", ...paths] : [])], { env })).stdout.toString("utf8");
+    return out
+      .split("\0")
+      .filter(Boolean)
+      .map((l) => {
+        const tab = l.indexOf("\t");
+        const [mode, , blob] = l.slice(0, tab).split(" ");
+        return { mode, blob, path: l.slice(tab + 1) };
+      });
+  }
+
+  /** Write @a commits with `git fast-import` to the hidden staging ref, the first on @a from (null: a
+   *  root commit), each on the one before; their SHAs. */
+  private async fastImport(repo: string, dir: string, from: string | null, commits: FiCommit[]): Promise<string[]> {
+    const marks = join(dir, "marks.tmp");
     rmSync(marks, { force: true });
-    const fi = spawn(this.git, ["--git-dir", p.repo, "fast-import", "--quiet", "--done", `--export-marks=${marks}`], { env: baseEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const fi = spawn(this.git, ["--git-dir", repo, "fast-import", "--quiet", "--done", `--export-marks=${marks}`], { env: baseEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const err: Buffer[] = [];
     fi.stderr.on("data", (d: Buffer) => err.push(d));
     fi.stdout.resume();
@@ -494,18 +616,21 @@ export class FileGitBridge implements GitBridge {
       await write("\n");
     };
     try {
-      for (let i = 0; i < plans.length; i++) {
-        const plan = plans[i];
-        const tree = await this.source.tree(project, plan.state);
+      for (let i = 0; i < commits.length; i++) {
+        const { plan } = commits[i];
+        const ops = await commits[i].ops();
         const secs = Math.floor(plan.at / 1000);
         await write(`commit refs/sharedcopper/staging\nmark :${i + 1}\nauthor ${plan.author} <> ${secs} +0000\ncommitter ${COMMITTER} <> ${secs} +0000\n`);
         await data(Buffer.from(plan.message, "utf8"));
         if (i > 0) await write(`from :${i}\n`);
-        else if (last) await write(`from ${last.sha}\n`);
-        await write("deleteall\n");
-        for (const path of [...tree.keys()].sort()) {
-          await write(`M 100644 inline ${quotePath(path)}\n`);
-          await data(tree.get(path)!);
+        else if (from) await write(`from ${from}\n`);
+        // An overlay of the parent: only these paths change
+        for (const op of ops) {
+          if ("delete" in op) await write(`D ${quotePath(op.path)}\n`);
+          else {
+            await write(`M 100644 inline ${quotePath(op.path)}\n`);
+            await data(op.data);
+          }
         }
         await write("\n");
       }
@@ -525,20 +650,64 @@ export class FileGitBridge implements GitBridge {
         .map((l) => [Number(l.slice(1, l.indexOf(" "))), l.slice(l.indexOf(" ") + 1).trim()] as const),
     );
     rmSync(marks, { force: true });
-
-    // The mapping first (the truth), then master
-    for (let i = 0; i < plans.length; i++) {
+    return commits.map((_, i) => {
       const sha = shas.get(i + 1);
       if (!sha) throw new Error(`git fast-import gave no commit for mark ${i + 1}`);
-      this.commits.append(project, { sha, state: plans[i].state, kind: plans[i].kind, at: plans[i].at });
+      return sha;
+    });
+  }
+
+  /**
+   * What brings SharedCopper's files in @a base (a commit; null: none yet) up to date with @a state
+   * (git-readme.ts): the renders drawn again when their index says they show another state (or one was
+   * changed or removed by hand), and README.md made, or its section replaced, when it isn't what it
+   * should be. None when everything is up to date (no churn). @a tree gives the state's files, asked
+   * only when the renders are drawn.
+   */
+  private async generatedOps(project: string, repo: string, base: string | null, state: GitState, tree: () => Promise<Map<string, Uint8Array>>): Promise<FiOp[]> {
+    const have = new Map((base ? await this.lsTree(repo, base, [RENDER_DIR, README]) : []).map((e) => [e.path, e]));
+    const read = async (path: string) => {
+      const e = have.get(path);
+      return e && /^1006[0-7]{2}$/.test(e.mode) ? (await this.inRepo(repo, ["cat-file", "blob", e.blob])).stdout.toString("utf8") : null;
+    };
+    let index = parseIndex(await read(RENDER_INDEX));
+    const renders = [...have.keys()].filter((p) => p.startsWith(`${RENDER_DIR}/`) && p !== RENDER_INDEX);
+    const fresh =
+      !!index &&
+      index.version === RENDER_VERSION &&
+      index.schematic === state.schematic &&
+      index.board === state.board &&
+      renders.length === Object.keys(index.files).length &&
+      Object.entries(index.files).every(([name, sha]) => have.get(`${RENDER_DIR}/${name}`)?.blob === sha);
+    const ops: FiOp[] = [];
+    if (!fresh || !index) {
+      const t0 = performance.now();
+      let r: GitRenders;
+      try {
+        r = await this.source.render(project, state, await tree());
+      } catch (e) {
+        if (e instanceof GitError) throw e;
+        r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`] };
+      }
+      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}) };
+      for (const [name, data] of [...r.files].sort(([a], [b]) => a.localeCompare(b))) {
+        next.files[name] = gitBlobSha(data);
+        ops.push({ path: `${RENDER_DIR}/${name}`, data });
+      }
+      for (const p of renders) if (!r.files.has(p.slice(RENDER_DIR.length + 1))) ops.push({ path: p, delete: true });
+      ops.push({ path: RENDER_INDEX, data: utf8.encode(formatIndex(next)) });
+      index = next;
+      if (r.errors.length) this.log(`git ${project}: renders of ${JSON.stringify(state)}: couldn't render ${r.errors.join("; ")}`);
+      this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s) in ${(performance.now() - t0).toFixed(0)} ms`);
     }
-    const tip = this.commits.last(project)!;
-    await this.inRepo(p.repo, ["update-ref", "refs/heads/master", tip.sha, last?.sha ?? ZERO]);
-    await this.inRepo(p.repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
-    await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
-    this.log(`git ${project}: ${plans.length} commit(s) up to ${JSON.stringify(live)} in ${(performance.now() - t0).toFixed(0)} ms, master ${tip.sha}`);
-    await this.makeTags(project, p.repo);
-    return tip;
+    // README.md: SharedCopper's section, unless the file isn't a regular one (then it's the user's)
+    const rm = have.get(README);
+    if (!rm || /^1006[0-7]{2}$/.test(rm.mode)) {
+      const current = await read(README);
+      const want = readmeWith(current, { title: this.source.title(project), url: this.publicUrl ? `${this.publicUrl}/p/${encodeURIComponent(project)}` : null, index });
+      if (want !== null && want !== current) ops.push({ path: README, data: utf8.encode(want) });
+    }
+    return ops;
   }
 
   /**
@@ -620,7 +789,10 @@ export class FileGitBridge implements GitBridge {
       if (req.method !== "GET" || !SERVICES.has(service))
         return text(res, 403, "SharedCopper requires Git's smart HTTP protocol (Git 1.6.6 or later). Update Git and try again.\n");
       try {
-        await this.locked(project, () => this.sync(project));
+        // A push's advertisement leaves live edits out (B3d): a push that changes only files outside
+        // the project then stays a fast-forward while the project is being edited, and one that
+        // changes the project is told which versions to pull (git-source.ts importPush)
+        await this.locked(project, () => this.sync(project, { live: service !== "git-receive-pack" }));
       } catch (e) {
         if (!(e instanceof GitError)) this.log(`git ${project}: sync failed: ${(e as Error).stack ?? e}`);
         const msg = e instanceof GitError ? e.message : `SharedCopper couldn't build the git history: ${(e as Error).message}. Try again later.`;
@@ -736,23 +908,19 @@ export class FileGitBridge implements GitBridge {
     const old = base.sha;
     author = (await git(["log", "-1", "--format=%an", sha])).stdout.toString().trim() || "someone";
 
-    // What changed: the trees' paths, then the changed files' contents
-    const list = async (commit: string) => {
-      const out = (await git(["ls-tree", "-r", "-z", "--full-tree", commit])).stdout.toString("utf8").split("\0").filter(Boolean);
-      return out.map((l) => {
-        const tab = l.indexOf("\t");
-        const [mode, , blob] = l.slice(0, tab).split(" ");
-        return { mode, blob, path: l.slice(tab + 1) };
-      });
-    };
-    const before = await list(old);
-    const after = await list(sha);
-    const was = new Map(before.map((e) => [e.path, e.blob]));
-    const odd = after.filter((e) => e.mode !== "100644" && e.mode !== "100755").map((e) => e.path);
+    // What changed: the trees' paths, then the changed project files' contents. Other files (B3d:
+    // README.md, docs/, symlinks, submodules) stay in git as they are; only their paths are named
+    const before = await this.lsTree(repo, old, [], env);
+    const after = await this.lsTree(repo, sha, [], env);
+    const was = new Map(before.map((e) => [e.path, `${e.mode} ${e.blob}`]));
+    const odd = after.filter((e) => isProjectPath(e.path) && e.mode !== "100644" && e.mode !== "100755").map((e) => e.path);
     if (odd.length) return reject("SharedCopper can't accept this push:", ...odd.map((p) => `  ${p}: symlink or submodule, not a regular file.`), "Fix the files above, commit, and push again.");
-    const changedEntries = after.filter((e) => was.get(e.path) !== e.blob);
     const now = new Set(after.map((e) => e.path));
-    const removed = before.filter((e) => !now.has(e.path)).map((e) => e.path);
+    const touched = after.filter((e) => was.get(e.path) !== `${e.mode} ${e.blob}`);
+    const gone = before.filter((e) => !now.has(e.path));
+    const changedEntries = touched.filter((e) => isProjectPath(e.path) && e.blob !== was.get(e.path)?.slice(7));
+    const removed = gone.map((e) => e.path).filter(isProjectPath);
+    const opaque = [...touched, ...gone].map((e) => e.path).filter((p) => !isProjectPath(p)).sort();
     const changed = new Map<string, Uint8Array>();
     if (changedEntries.length) {
       const out = (await git(["cat-file", "--batch"], { input: changedEntries.map((e) => `${e.blob}\n`).join("") })).stdout;
@@ -776,8 +944,9 @@ export class FileGitBridge implements GitBridge {
       author,
       changed,
       removed,
-      oldPaths: before.map((e) => e.path),
-      paths: after.map((e) => e.path),
+      oldPaths: before.map((e) => e.path).filter(isProjectPath),
+      paths: after.map((e) => e.path).filter(isProjectPath),
+      opaque,
       via,
     });
     return { outcome, author };
@@ -812,7 +981,8 @@ export class FileGitBridge implements GitBridge {
 
   private async mirrorOnce(project: string, remote: MirrorRemote, now: Date, first: boolean): Promise<MirrorOutcome | "again"> {
     const { repo } = this.paths(project);
-    await this.locked(project, () => this.sync(project));
+    // A repository to fetch into (live edits wait: see below)
+    await this.locked(project, () => this.sync(project, { live: false }));
     const env = mirrorEnv(remote);
     const scrub = (text: string) => scrubSecret(text, remote);
     const net = (args: string[]) => run(this.git, ["--git-dir", repo, ...args], { env, timeoutMs: MIRROR_TIMEOUT_MS });
@@ -822,34 +992,46 @@ export class FileGitBridge implements GitBridge {
     if (f.code) throw new GitError(`Fetch failed: ${gitReason(scrub(f.stderr)) || `git exited ${f.code}`}`);
 
     const plan = await this.locked(project, async () => {
-      const tip = await this.sync(project);
+      let tip = await this.sync(project, { live: false });
       const theirs = await this.ref(repo, `${MIRROR_REFS}${remote.branch}`);
-      const base = { tip, theirs, lines: [] as string[] };
-      if (!theirs || theirs === tip.sha || (await this.isAncestor(repo, theirs, tip.sha))) return { ...base, result: "push" as const, target: theirs === tip.sha ? null : remote.branch };
-      if (await this.isAncestor(repo, tip.sha, theirs)) {
+      const lines: string[] = [];
+      let imported = false;
+      // The mirror is ahead: its new commits come in before the live edits become a commit, so one that
+      // changes only files outside the project (B3d) is a fast-forward even while the project is edited
+      if (theirs && theirs !== tip.sha && (await this.isAncestor(repo, tip.sha, theirs))) {
         const { outcome, author } = await this.importCommit(project, repo, baseEnv(), tip, theirs, `mirror ${remote.label}`);
-        if (!outcome.ok) {
+        if (outcome.ok) {
+          // The mapping first (the truth), then master, as a push
+          this.commits.append(project, { sha: theirs, state: outcome.state, kind: "mirror", at: Date.now() });
+          await this.inRepo(repo, ["update-ref", "refs/heads/master", theirs, tip.sha]);
+          this.log(`git ${project}: ${remote.label}'s ${theirs} by ${author} imported: ${JSON.stringify(outcome.state)}`);
+          imported = true;
+          lines.push(...outcome.lines);
+        } else {
           this.log(`git ${project}: ${remote.label}'s ${theirs} by ${author} not imported: ${outcome.lines.join(" | ")}`);
-          // A live edit came first: the next round makes its commit, and then they have diverged
-          if (first && outcome.lines[0]?.startsWith("SharedCopper has changes you don't have yet")) return "again" as const;
-          return { ...base, result: "blocked" as const, target: null, lines: outcome.lines };
+          // Live edits came first (they become a commit below, and then the two have diverged); else blocked
+          if (!outcome.lines[0]?.startsWith("SharedCopper has changes you don't have yet"))
+            return { tip: await this.sync(project, { renderCommit: true }), theirs, lines: outcome.lines, result: "blocked" as const, target: null };
         }
-        // The mapping first (the truth), then master, as a push
-        this.commits.append(project, { sha: theirs, state: outcome.state, kind: "mirror", at: Date.now() });
-        await this.inRepo(repo, ["update-ref", "refs/heads/master", theirs, tip.sha]);
-        await this.makeTags(project, repo);
-        this.log(`git ${project}: ${remote.label}'s ${theirs} by ${author} imported: ${JSON.stringify(outcome.state)}`);
-        return { ...base, tip: this.commits.last(project)!, result: "imported" as const, target: null, lines: outcome.lines };
+      }
+      // The live edits, the renders and README.md, on top
+      tip = await this.sync(project, { renderCommit: true });
+      if (!theirs || theirs === tip.sha || (await this.isAncestor(repo, theirs, tip.sha)))
+        return { tip, theirs, lines, result: imported ? ("imported" as const) : ("push" as const), target: theirs === tip.sha ? null : remote.branch };
+      // Diverged. The mirror's commits change only files outside the project: merged
+      const merged = await this.mergeOthers(project, repo, tip, theirs, remote);
+      if (merged) {
+        tip = await this.sync(project, { renderCommit: true });
+        return { tip, theirs, lines: [...lines, ...merged], result: "merged" as const, target: remote.branch };
       }
       const day = pacificDate(now);
       for (let i = 1; ; i++) {
         const name = `sharedcopper/${day}${i > 1 ? `-${i}` : ""}`;
         const there = await this.ref(repo, `${MIRROR_REFS}${name}`);
         if (!there || there === tip.sha || (await this.isAncestor(repo, there, tip.sha)))
-          return { ...base, result: "diverged" as const, target: there === tip.sha ? null : name, branch: name };
+          return { tip, theirs, lines, result: "diverged" as const, target: there === tip.sha ? null : name, branch: name };
       }
     });
-    if (plan === "again") return plan;
 
     // The push: master (or the dated branch) and the tags, never forced
     const refspecs = [...(plan.target ? [`${plan.tip.sha}:refs/heads/${plan.target}`] : []), "refs/tags/*:refs/tags/*"];
@@ -879,6 +1061,63 @@ export class FileGitBridge implements GitBridge {
     };
     this.log(`git ${project}: mirror ${remote.label}: ${outcome.result}${outcome.branch ? ` (${outcome.branch})` : ""}, master ${outcome.ours}, theirs ${outcome.theirs ?? "none"}, tags +${tags.pushed.length}${tags.refused.length ? `, refused ${tags.refused.join(", ")}` : ""}`);
     return outcome;
+  }
+
+  /**
+   * B3d: merge a mirror's branch that diverged from master when its commits since the two parted change
+   * only files outside the project (README.md, docs/, ...; SharedCopper's own commits change the
+   * project, its renders and its README.md section). git's own merge (`merge-tree`); a conflict is
+   * settled only in SharedCopper's files: the renders (ours: the next sync draws them anyway) and
+   * README.md when SharedCopper's side changed only its section there (theirs: the next sync puts the
+   * section back). Anything else: null (diverged). The merge commit goes to the mapping, then master;
+   * its lines for the status.
+   */
+  private async mergeOthers(project: string, repo: string, tip: GitCommitRecord, theirs: string, remote: MirrorRemote): Promise<string[] | null> {
+    const base = (await this.inRepo(repo, ["merge-base", tip.sha, theirs], { ok: [0, 1] })).stdout.toString().trim();
+    if (!base) return null;
+    const changes = (await this.inRepo(repo, ["diff", "--name-only", "-z", "--no-renames", base, theirs])).stdout.toString("utf8").split("\0").filter(Boolean);
+    if (!changes.length || changes.some(isProjectPath)) return null;
+    const m = await this.inRepo(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip.sha, theirs], { ok: [0, 1] });
+    const [tree, ...conflicts] = m.stdout.toString("utf8").split("\0").filter(Boolean);
+    let merged = tree;
+    const settled: string[] = [];
+    if (m.code === 1) {
+      const readme = async (commit: string) => {
+        const e = (await this.lsTree(repo, commit, [README]))[0];
+        return e && /^1006[0-7]{2}$/.test(e.mode) ? (await this.inRepo(repo, ["cat-file", "blob", e.blob])).stdout.toString("utf8") : null;
+      };
+      const paths = [...new Set(conflicts)];
+      for (const path of paths) {
+        if (isGenerated(path)) continue;
+        if (path !== README) return null;
+        const [was, ours] = [await readme(base), await readme(tip.sha)];
+        if (was === null || ours === null ? was !== ours : userPart(was) !== userPart(ours)) return null;
+      }
+      // The conflicted paths settled in a temporary index over the merged tree
+      const index = join(this.paths(project).dir, "merge.index");
+      const env = { ...baseEnv(), GIT_INDEX_FILE: index };
+      rmSync(index, { force: true });
+      try {
+        await this.inRepo(repo, ["read-tree", merged], { env });
+        for (const path of paths) {
+          const e = (await this.lsTree(repo, isGenerated(path) ? tip.sha : theirs, [path]))[0];
+          if (e) await this.inRepo(repo, ["update-index", "--add", "--cacheinfo", `${e.mode},${e.blob},${path}`], { env });
+          else await this.inRepo(repo, ["update-index", "--force-remove", "--", path], { env });
+        }
+        merged = (await this.inRepo(repo, ["write-tree"], { env })).stdout.toString().trim();
+        settled.push(...paths);
+      } finally {
+        rmSync(index, { force: true });
+      }
+    }
+    const plan = mergeCommit(tip.state, Date.now(), remote.label, remote.branch);
+    const when = `${Math.floor(plan.at / 1000)} +0000`;
+    const ident = { GIT_AUTHOR_NAME: COMMITTER, GIT_AUTHOR_EMAIL: "", GIT_AUTHOR_DATE: when, GIT_COMMITTER_NAME: COMMITTER, GIT_COMMITTER_EMAIL: "", GIT_COMMITTER_DATE: when };
+    const sha = (await this.inRepo(repo, ["commit-tree", merged, "-p", tip.sha, "-p", theirs], { env: { ...baseEnv(), ...ident }, input: plan.message })).stdout.toString().trim();
+    this.commits.append(project, { sha, state: tip.state, kind: "merge", at: plan.at });
+    await this.inRepo(repo, ["update-ref", "refs/heads/master", sha, tip.sha]);
+    this.log(`git ${project}: ${remote.label}'s ${theirs} merged as ${sha} (${changes.length} file(s) outside the project${settled.length ? `; conflicts settled: ${settled.join(", ")}` : ""})`);
+    return [`SharedCopper: merged ${theirs.slice(0, 12)}: it changes only files outside the KiCad project (${changes.slice(0, 5).join(", ")}${changes.length > 5 ? `, and ${changes.length - 5} more` : ""}).`];
   }
 
   /** One request through `git http-backend` (CGI), with @a extra in its environment. */

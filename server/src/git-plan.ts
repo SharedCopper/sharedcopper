@@ -141,7 +141,14 @@ function versionLines(versions: GitVersion[]) {
   return lines;
 }
 
-const message = (subject: string, body: string[], tail: string[]) => [oneLine(subject), "", ...(body.length ? [...body, ""] : []), ...tail, ""].join("\n");
+/** In every message SharedCopper writes. A mirror runs a push's workflows (GitHub Actions, GitLab CI,
+ *  Forgejo Actions) from the pushed commit, and now that a repository's other files pass through (B3d),
+ *  that commit can hold the mirror's workflows. These CIs skip a push whose head commit says `[skip ci]`,
+ *  so whatever SharedCopper pushes (a mirror sync, a dated branch, a tag) starts no CI, as in B3c. A
+ *  commit of the user's own on top runs CI as usual. */
+export const SKIP_CI = "[skip ci]";
+
+const message = (subject: string, body: string[], tail: string[]) => [oneLine(subject), "", ...(body.length ? [...body, ""] : []), SKIP_CI, "", ...tail, ""].join("\n");
 
 /** Who a commit of these versions is by: the most frequent author (the latest on a tie), and the others. */
 function authorsOf(versions: GitVersion[]) {
@@ -218,5 +225,22 @@ export function uploadCommit(opts: { state: GitState; at: number; by: string | n
     author: gitName(opts.by),
     at: opts.at,
     message: message(opts.name ?? `Uploaded ${opts.title}`, [], trailers(opts.state, [])),
+  };
+}
+
+/** B3d: the commit that brings the renders and README.md up to date with a state SharedCopper didn't
+ *  commit itself (a push's or a mirror's), and the merge of a mirror's commits that change only files
+ *  outside the KiCad project. Both by SharedCopper; the state is the one they build on. */
+export function renderCommit(state: GitState, at: number): CommitPlan {
+  return { state, kind: "edits", author: COMMITTER, at, message: message("Update renders and README", ["SharedCopper drew the PCB and the schematic for this commit's files."], trailers(state, [])) };
+}
+
+export function mergeCommit(state: GitState, at: number, label: string, branch: string): CommitPlan {
+  return {
+    state,
+    kind: "edits",
+    author: COMMITTER,
+    at,
+    message: message(`Merge ${branch} of ${label}`, [`The mirror's commits change only files outside the KiCad project; SharedCopper's change only the project.`], trailers(state, [])),
   };
 }

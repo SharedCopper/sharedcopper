@@ -55,7 +55,7 @@ interface MirrorInfo {
   webUrl: string;
   branch: string;
   lastOk: number | null;
-  status: { at: number; result: "pushed" | "up-to-date" | "imported" | "diverged" | "blocked" | "error"; message: string; branch?: string | null; lines?: string[] } | null;
+  status: { at: number; result: "pushed" | "up-to-date" | "imported" | "merged" | "diverged" | "blocked" | "error"; message: string; branch?: string | null; lines?: string[] } | null;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;

@@ -9,14 +9,15 @@
 //      token, a bad repo or branch); the token never comes back and isn't in the database in clear
 //   2. a new token mirror syncs at once: the host's master is SharedCopper's, commit for commit
 //   3. a commit made on the mirror (a fast-forward): imported through B3b's push path as a schematic
-//      version by its author; SharedCopper's master is that commit
+//      version by its author; SharedCopper's renders of it (B3d) a commit on top, pushed back
 //   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
 //      /git/<id>; a second version with the same name gets "-2"
 //   5. diverged (an import here, a commit there): the mirror's master untouched, SharedCopper's master
 //      on sharedcopper/<Pacific date>, the project list says so; the next sync fast-forwards that
 //      branch; a merge on the mirror then comes back in
-//   6. blocked (a README on the mirror): nothing imported, the reason in the status; removing it
-//      brings the mirror back in
+//   6. B3d: README prose on the mirror comes in without an import; blocked (a second PCB on the
+//      mirror): nothing imported, the reason in the status, removing it brings the mirror back in; docs
+//      on the mirror while SharedCopper has an import of its own: merged (both parents), not diverged
 //   7. a tag the mirror already has elsewhere: refused, never replaced
 //   8. the GitHub App: the installation token asked for that repository with contents:write, git
 //      authenticated with it; a repository without the App installed is an error that says so
@@ -263,7 +264,13 @@ try {
   sc = refsOf(scUrl);
   check("ahead: the mirror's commit is imported as a schematic version", st.result === "imported" && info3.schSeq === schSeq0 + 1 && /SharedCopper: imported [0-9a-f]{12}: schematic version/.test(st.lines?.join("\n") ?? ""), { st, schSeq: info3.schSeq });
   check("ahead: by its author, labelled with the mirror", hist.author === "Erin" && hist.summary.startsWith(`Update files (mirror 127.0.0.1:${hostPort}/gl/acme/board ${erin1.slice(0, 12)})`), hist);
-  check("ahead: SharedCopper's master is the mirror's commit", sc.get("refs/heads/master") === erin1);
+  const scTip3 = sc.get("refs/heads/master")!;
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  check(
+    "ahead: SharedCopper's master is its renders commit on the mirror's commit, pushed back",
+    gitOk(m1, ["rev-parse", "HEAD"]).trim() === scTip3 && gitOk(m1, ["rev-parse", "HEAD^"]).trim() === erin1 && gitOk(m1, ["log", "-1", "--format=%s|%an"]).trim() === "Update renders and README|SharedCopper" && gitOk(m1, ["diff", "--name-only", "HEAD^", "HEAD"]).includes(".sharedcopper/renders/schematic.svg"),
+    { scTip3, log: gitOk(m1, ["log", "-3", "--format=%h %an: %s"]) },
+  );
   const schNow = (await api<{ files: Record<string, string> }>("GET", `/api/projects/${id}/schematic`)).body.files["esp-xb2-head.kicad_sch"];
   check("ahead: the live schematic has the change", schNow.includes("FROM-MIRROR-1"));
 
@@ -316,21 +323,53 @@ try {
   const fpNow = await (await fetch(`${base}/api/projects/${id}/files/${fp1}`)).text();
   check("merged on the mirror: imported; SharedCopper's master is the merge", st.result === "imported" && sc.get("refs/heads/master") === merged && fpNow.includes("(there)"), { st, fp: fpNow.slice(0, 120) });
 
-  // ---- 6. blocked: a file SharedCopper doesn't keep
-  writeFileSync(join(m1, "README.md"), "# Board\n");
-  hostGit(m1, ["add", "README.md"]);
-  hostGit(m1, ["commit", "-qm", "A readme"], "Erin");
+  // ---- 6. B3d: README prose on the mirror comes in; a second PCB is blocked; docs while SharedCopper moved: merged
+  const readmePath = join(m1, "README.md");
+  writeFileSync(readmePath, `${readFileSync(readmePath, "utf8")}\n## Assembly\n\nHand-solder the USB connector first.\n`);
+  hostGit(m1, ["commit", "-qam", "Assembly notes"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const erinReadme = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  const imports6 = (await api<unknown[]>("GET", `/api/projects/${id}/imports`)).body.length;
+  st = await syncNow(id);
+  sc = refsOf(scUrl);
+  check(
+    "README on the mirror: comes in without an import; SharedCopper's master is that commit",
+    st.result === "imported" && sc.get("refs/heads/master") === erinReadme && (await api<unknown[]>("GET", `/api/projects/${id}/imports`)).body.length === imports6 && (st.lines ?? []).some((l) => /changes only files outside the KiCad project/.test(l)),
+    st,
+  );
+  writeFileSync(join(m1, "other.kicad_pcb"), "(kicad_pcb (version 20240108))\n");
+  hostGit(m1, ["add", "other.kicad_pcb"]);
+  hostGit(m1, ["commit", "-qm", "A second board"], "Erin");
   hostGit(m1, ["push", "-q"]);
   st = await syncNow(id);
   sc = refsOf(scUrl);
-  check("blocked: a README on the mirror isn't imported; the status says why", st.result === "blocked" && sc.get("refs/heads/master") === merged && (st.lines ?? []).some((l) => /README\.md: not part of the KiCad project/.test(l)) && /^Can't import commits from .*\. README\.md/.test(st.message), st);
-  hostGit(m1, ["rm", "-q", "README.md"]);
-  hostGit(m1, ["commit", "-qm", "No readme"], "Erin");
+  check("blocked: a second PCB on the mirror isn't imported; the status says why", st.result === "blocked" && sc.get("refs/heads/master") === erinReadme && (st.lines ?? []).some((l) => /other\.kicad_pcb: wrong PCB file/.test(l)) && /^Can't import commits from .*\. other\.kicad_pcb/.test(st.message), st);
+  hostGit(m1, ["rm", "-q", "other.kicad_pcb"]);
+  hostGit(m1, ["commit", "-qm", "One board"], "Erin");
   hostGit(m1, ["push", "-q"]);
-  const noReadme = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  const oneBoard = gitOk(m1, ["rev-parse", "HEAD"]).trim();
   st = await syncNow(id);
   sc = refsOf(scUrl);
-  check("blocked: removing it brings the mirror back in", st.result === "imported" && sc.get("refs/heads/master") === noReadme, st);
+  check("blocked: removing it brings the mirror back in", st.result === "imported" && sc.get("refs/heads/master") === oneBoard, st);
+  // docs on the mirror while SharedCopper takes an import of its own: both sides moved
+  mkdirSync(join(m1, "docs"), { recursive: true });
+  writeFileSync(join(m1, "docs/pinout.md"), "# Pinout\n");
+  hostGit(m1, ["add", "docs/pinout.md"]);
+  hostGit(m1, ["commit", "-qm", "Pinout"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const erinDocs = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "merged"), "Dana");
+  const ours6 = refsOf(scUrl).get("refs/heads/master")!;
+  st = await syncNow(id);
+  host = refsOf(glUrl, true);
+  sc = refsOf(scUrl);
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  const parents6 = gitOk(m1, ["log", "-1", "--format=%P", st.ours ?? "HEAD"]).trim().split(" ");
+  check(
+    "docs on the mirror, an import here: merged (never forced); both sides' files on the mirror's master",
+    st.result === "merged" && host.get("refs/heads/master") === sc.get("refs/heads/master") && parents6.length === 2 && parents6[1] === erinDocs && parents6[0] === ours6 && existsSync(join(m1, "docs/pinout.md")) && readFileSync(join(m1, fp0), "utf8").includes("(merged)") && readFileSync(readmePath, "utf8").includes("Hand-solder the USB connector first."),
+    { st, parents6, ours6, erinDocs },
+  );
 
   // ---- 7. a tag the mirror already has elsewhere
   hostGit(m1, ["tag", "Rev-B", upload]);

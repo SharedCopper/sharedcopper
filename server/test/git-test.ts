@@ -4,7 +4,9 @@
 // copy of the ESP-XB2 head project, the git command line as the client, and live collaborators over
 // the WebSocket (this process's own core, as a page's), on Linux and on Windows (Git for Windows):
 //
-//   1. clone: the project's files, one commit (the upload), the files equal to the project download
+//   1. clone: the project's files, one commit (the upload), the files equal to the project download;
+//      B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots, deterministic)
+//      with their index (the state, the board's summary), and a README.md embedding them
 //   2. pull after live edits by Alice (schematic) and Bob (PCB): a new commit, its author and co-author
 //   3. named versions: one commit per named version, then the edits after it
 //   4. an import over HTTP (B3a): its own commit, by its author, with its source
@@ -15,11 +17,13 @@
 //   7. deterministic SHAs: a restart (same refs, nothing new to fetch, a new clone has the same SHAs),
 //      and two servers making the same history from scratch make the same commits
 //   8. non-fast-forward pushes: git's own refusal, and a forced one refused by SharedCopper
-//   9. live edits after the fetch: git refuses (fetch first); pull --rebase, push again: taken
+//   9. live edits after the fetch: refused, pull first, naming the version (B3d: a push's
+//      advertisement doesn't commit live edits); pull --rebase, push again: taken
 //  10. a push racing a live edit (a proxy makes the edit between the advertisement and the push):
 //      refused with "pull first", naming the version, nothing imported, master unchanged
-//  11. unsupported files: a README (not a project file), a sheet KiCad can't read (B3a's 422), a
-//      deleted sheet the hierarchy still uses
+//  11. B3d: README prose and firmware pushed: taken, nothing imported, kept by the next live edit's
+//      commit (the README's section updated, the prose kept); refused: a second PCB, a sheet KiCad
+//      can't read (B3a's 422), a deleted sheet the hierarchy still uses
 //  12. a last clone in <out>/clone-final for scripts/git-test.sh to open in kicad-cli 10.0
 //
 //   node server/test/git-test.ts --core <dir> --fonts <dir> --fixture <dir> --out <dir> [--port 8791]
@@ -28,7 +32,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
@@ -284,10 +288,35 @@ try {
   const zip = unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${id}/download`)).arrayBuffer()));
   const download = Object.fromEntries(Object.entries(zip).map(([p, d]) => [p.replace(/^esp-xb2-head\//, ""), d]));
   const firstLog = logOf(c1);
-  check("clone: the project's files as KiCad lays them out", r.code === 0 && Object.keys(tree).sort().join() === Object.keys(live).sort().join(), { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
+  const generated = [".sharedcopper/renders/index.json", ".sharedcopper/renders/pcb-back.svg", ".sharedcopper/renders/pcb-front.svg", ".sharedcopper/renders/schematic.svg", "README.md"];
+  const projectPaths = Object.keys(tree).filter((p) => !generated.includes(p)).sort();
+  check("clone: the project's files as KiCad lays them out, with SharedCopper's renders and README.md", r.code === 0 && projectPaths.join() === Object.keys(live).sort().join() && generated.every((p) => p in tree), { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
+  // B3d: the renders (the core's `pcb export svg` / `sch export svg`) and the README's section
+  const svgOf = (p: string) => Buffer.from(tree[p] ?? new Uint8Array()).toString("utf8");
+  const renders = ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].map((n) => ({ n, svg: svgOf(`.sharedcopper/renders/${n}`) }));
+  results.renders = Object.fromEntries(renders.map((x) => [x.n, x.svg.length]));
+  check(
+    "renders: the PCB's front and back and the root sheet are KiCad SVG plots, without the plot's date",
+    renders.every((x) => x.svg.length > 10_000 && /<svg[\s>]/.test(x.svg) && x.svg.includes("<title>SharedCopper render</title>") && !/SVG Image created as/.test(x.svg)),
+    results.renders,
+  );
+  const index0 = JSON.parse(svgOf(".sharedcopper/renders/index.json")) as { schematic: number; board: number; summary: { board: { copperLayers: number; widthMm: number; heightMm: number; thicknessMm: number; footprints: { total: number } }; sheets: number }; errors?: string[] };
+  results.renderIndex = index0;
+  const b0 = index0.summary.board;
+  check(
+    "renders: the index names the state and the board's summary (layers, size, footprints)",
+    index0.schematic === 0 && index0.board === 0 && !index0.errors && b0.copperLayers >= 2 && b0.widthMm > 5 && b0.heightMm > 5 && b0.thicknessMm > 0 && b0.footprints.total >= footprints.length * 0.8 && index0.summary.sheets >= 1,
+    { index0, footprints: footprints.length },
+  );
+  const readme0 = svgOf("README.md");
+  check(
+    "README.md: made for the project, embedding the renders and the summary",
+    readme0.startsWith("# ") && readme0.includes("<!-- sharedcopper:start -->") && readme0.includes("<!-- sharedcopper:end -->") && ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].every((n) => readme0.includes(`<img src=".sharedcopper/renders/${n}"`)) && new RegExp(`${b0.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(readme0),
+    readme0,
+  );
   check(
     "clone: every file equals the project download (KiCad 10.0)",
-    Object.keys(download).length === Object.keys(tree).length && Object.entries(download).every(([p, d]) => same(d, tree[p])),
+    Object.keys(download).length === projectPaths.length && Object.entries(download).every(([p, d]) => same(d, tree[p])),
     Object.entries(download).filter(([p, d]) => !same(d, tree[p])).map(([p]) => p),
   );
   check("clone: one commit, the upload, by the uploader", firstLog.length === 1 && firstLog[0].author === "Uploader" && firstLog[0].subject === "Uploaded esp-xb2-head" && /SharedCopper-Schematic: 0\nSharedCopper-PCB: 0\nSharedCopper-Imports: 0/.test(firstLog[0].body), firstLog);
@@ -431,7 +460,7 @@ try {
   gitOk(c1, ["commit", "-am", "Carol again"], "Carol");
   const b3 = await bob2.set(footprints[2].kiid, { Value: "BOB-3" });
   r = git(c1, ["push"]);
-  check("live edit after the fetch: git refuses (fetch first)", r.code !== 0 && /fetch first|rejected/.test(r.err), r.err);
+  check("live edit after the fetch: refused, pull first, naming the version", r.code !== 0 && /SharedCopper has changes you don't have yet/.test(r.err) && r.err.includes(`PCB version ${b3} by Bob`), r.err);
   r = git(c1, ["pull", "--rebase"]);
   const rebased = r.code === 0;
   r = git(c1, ["push"]);
@@ -481,13 +510,35 @@ try {
   const r2 = git(c1, ["push"]);
   check("then pull --rebase and push: taken", r.code === 0 && r2.code === 0 && remoteTip(url) === head(c1), r2.err);
 
-  // ---- 11. unsupported files
-  const tipNow = remoteTip(url);
-  writeFileSync(join(c1, "README.md"), "# Notes\n");
-  gitOk(c1, ["add", "README.md"]);
-  gitOk(c1, ["commit", "-m", "A readme"], "Carol");
+  // ---- 11. files outside the project (B3d): kept in git, never imported; README prose kept
+  const readmeNow = readFileSync(join(c1, "README.md"), "utf8");
+  writeFileSync(join(c1, "README.md"), readmeNow.replace(/^(# [^\n]*\n)/, "$1\nCarol's intro.\n") + "\n## Firmware\n\nSee firmware/.\n");
+  mkdirSync(join(c1, "firmware"), { recursive: true });
+  writeFileSync(join(c1, "firmware/main.c"), "int main(void) { return 0; }\n");
+  gitOk(c1, ["add", "-A"]);
+  gitOk(c1, ["commit", "-m", "README and firmware"], "Carol");
+  const importsOther = (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length;
+  const otherPushed = head(c1);
   r = git(c1, ["push"]);
-  check("unsupported file: refused, with what SharedCopper keeps", r.code !== 0 && /SharedCopper can't accept this push:/.test(r.err) && /README\.md: not part of the KiCad project/.test(r.err) && /SharedCopper keeps only the project file, schematic sheets, PCB, libraries, library tables, and settings/.test(r.err) && remoteTip(url) === tipNow, r.err);
+  check(
+    "other files: taken, nothing imported, the tip is the pushed commit",
+    r.code === 0 && /changes only files outside the KiCad project; nothing to import/.test(r.err) && (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === importsOther && remoteTip(url) === otherPushed,
+    r.err,
+  );
+  const b4 = await bob2.set(footprints[4].kiid, { Value: "BOB-4" });
+  r = git(c1, ["pull", "--ff-only"]);
+  const readmeAfter = readFileSync(join(c1, "README.md"), "utf8");
+  check(
+    "other files: a live edit's commit keeps them; the README's prose kept, its section updated",
+    r.code === 0 && logOf(c1)[1].sha === otherPushed && new RegExp(`SharedCopper-PCB: ${b4}`).test(logOf(c1)[0].body) && existsSync(join(c1, "firmware/main.c")) && readmeAfter.includes("Carol's intro.") && readmeAfter.includes("See firmware/.") && readmeAfter.includes("<!-- sharedcopper:start -->"),
+    { log: logOf(c1).slice(0, 2).map((c) => c.subject), readmeAfter },
+  );
+  const tipNow = remoteTip(url);
+  writeFileSync(join(c1, "other.kicad_pcb"), "(kicad_pcb (version 20240108))\n");
+  gitOk(c1, ["add", "other.kicad_pcb"]);
+  gitOk(c1, ["commit", "-m", "A second board"], "Carol");
+  r = git(c1, ["push"]);
+  check("a second PCB: refused (one board per project)", r.code !== 0 && /SharedCopper can't accept this push:/.test(r.err) && /other\.kicad_pcb: wrong PCB file; this project uses esp-xb2-head\.kicad_pcb/.test(r.err) && remoteTip(url) === tipNow, r.err);
   gitOk(c1, ["reset", "--hard", "origin/master"]);
   writeFileSync(schPath, "(kicad_sch (version 20250114) (this is not a schematic\n");
   gitOk(c1, ["commit", "-am", "A broken sheet"], "Carol");

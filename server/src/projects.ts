@@ -128,6 +128,13 @@ export function isLeftover(path: string) {
   return /(^|\/)[^/]*-backups\//.test(path) || /(^|\/)(_autosave-|_saved_|~)[^/]*$/.test(path) || /(^|\/)\.history\//.test(path);
 }
 
+/** A path of the KiCad project in its git repository (B3b/B3d): what a push imports through B3a and
+ *  SharedCopper's commits write. Every other path (README.md, docs/, firmware/, editor leftovers,
+ *  SharedCopper's own .sharedcopper/) is kept in git as it is and never imported. */
+export function isProjectPath(path: string) {
+  return !!kindOf(path) && !isLeftover(path) && !path.startsWith(".sharedcopper/");
+}
+
 /** An uploaded path as a clean relative POSIX path, or null if it cannot be one. */
 export function cleanPath(raw: string) {
   const p = raw.replace(/\\/g, "/").replace(/^\/+/, "");

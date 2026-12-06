@@ -1771,6 +1771,20 @@ the rest. Plugin and Content Manager catalog. A plugin's edits are ops by a name
       that project's files there, or pull the repository's commits in). Fix with accounts (accounts plan
       phase 2): only someone with access to that repository on GitHub, checked through their GitHub sign-in
       (the App's installation is visible to that user), and with the project's permission, can set it.
+  - B3d. Multi-project repos & non-KiCad repo passthrough ([repo-model.md](repo-model.md), approved
+    2026-12-03): decouple `Repo` (`/<org>/<repo>`, `0..N` KiCad projects + arbitrary files) from
+    `KiCad Project`; hybrid Option C storage (`repo.git` tree-overlay authoritative for opaque
+    files like `README.md`, `firmware/`, `docs/`, `cad/`; `BlobStore` materialized cache for
+    KiCad-referenced assets, `tree.json`/`refs.json`, and staged web edits); `${KIPRJMOD}/../lib/`
+    mounted in core VFS; auto-detect `*.kicad_pro` + optional `sharedcopper.yaml` manifest;
+    disjoint-path pushes & atomic multi-project imports; per-repo `mirrorMergePolicy`
+    (`auto-disjoint` default, `ff-only` optional); "Import from GitHub" preserving history; future
+    R2-backed Git LFS for large STEP/CAD binaries.
+    - [x] B3d-1 built 2026-12-06 ([issue #3](https://github.com/cinderblock/SharedCopper/issues/3),
+      [git-overlay-b3d.md](git-overlay-b3d.md)), one project per repo: tree-overlay commits, other
+      files through pushes and mirror syncs, mirror merges of other-files-only commits, front/back PCB
+      and schematic renders in `.sharedcopper/renders/`, SharedCopper's marker-bounded `README.md`
+      section, `[skip ci]` on every SharedCopper commit.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI

@@ -154,6 +154,7 @@ const cfg = {
   mirrorKeyFile: env.MIRROR_KEY_FILE || null,
   revision: env.SHAREDCOPPER_REVISION || null,
   source: env.SHAREDCOPPER_SOURCE?.replace(/\/+$/, "") || null,
+  publicUrl: env.PUBLIC_URL?.replace(/\/+$/, "") || null,
 };
 
 if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
@@ -167,6 +168,8 @@ if (!cfg.githubAppId !== !cfg.githubAppKeyFile)
   throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE go together: set both (a GitHub App for mirrors) or neither");
 for (const [k, v] of [["GITHUB_API_URL", cfg.githubApiUrl], ["GITHUB_URL", cfg.githubUrl]] as const)
   if (!/^https?:\/\/[^/]/.test(v)) throw new Error(`${k} must be an http(s) URL (got ${JSON.stringify(v)})`);
+if (cfg.publicUrl && !/^https?:\/\/[^/]+$/.test(cfg.publicUrl))
+  throw new Error(`PUBLIC_URL must be the server's http(s) origin, without a path (got ${JSON.stringify(env.PUBLIC_URL)})`);
 if (!Number.isFinite(cfg.docIdleS) || cfg.docIdleS < 0)
   throw new Error(`DOC_IDLE_S must be a number of seconds, 0 or more (0: never close idle documents; got ${JSON.stringify(env.DOC_IDLE_S)})`);
 const coreOptions = {
@@ -210,8 +213,8 @@ const { host, db, boards: store, projects } = await openData({
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
-  console.log(`git remote: ${await checkGit()}`);
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes });
+  console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/p/<id>` : "nothing (PUBLIC_URL not set)"}`);
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl });
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here

@@ -240,6 +240,8 @@ function describe(o: MirrorOutcome, label: string) {
       return `Up to date with ${label}.`;
     case "imported":
       return `Imported new commits from ${label}.`;
+    case "merged":
+      return `Merged ${label}'s new commits (other files only) with SharedCopper's.`;
     case "diverged":
       return `Both sides have new commits: SharedCopper's are on branch ${o.branch} of ${label}.`;
     case "blocked":

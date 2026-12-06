@@ -46,15 +46,20 @@ The AGPL self-hosted container stays a first-class product.
 ## Proposed architecture
 
 ```
-Browser ──HTTPS/WS──> Worker (routing, sessions, static app; core .wasm from R2)
+Browser ──HTTPS/WS──> Worker (routing, slug/ref resolution, static app; core .wasm from R2)
                         │
-                        ├─ D1: users, orgs, members, projects, permissions, parts DB
-                        ├─ R2: board/project files, snapshots, exports
-                        └─ Durable Object per document (WebSocket hibernation, presence,
+                        ├─ D1: users, orgs, members, repos, kicad_projects, repo_refs,
+                        │      repo_slug_redirects, permissions, parts DB
+                        ├─ R2: materialized KiCad/UI assets, snapshots, exports, tree.json,
+                        │      repo.git packs, on-demand git blob cache, future Git LFS
+                        ├─ Durable Object per Repo (git lock, git_commits, mirror schedule)
+                        │      └─ Repo Git Container (on demand: git http-backend, mirror sync,
+                        │         tree-overlay, tree.json/refs.json; sleeps when idle)
+                        └─ Durable Object per KiCad document (WebSocket hibernation, presence,
                              op sequencing, journal in DO SQLite)
-                               └─ Container per document: today's server image running the
-                                  core (apply/validate ops, snapshot, DRC, fill, exports);
-                                  sleeps when the document is idle
+                               └─ KiCad Container per document: today's server image running
+                                  the core (apply/validate ops, snapshot, DRC, fill, exports);
+                                  sleeps when the document is idle; never loads repo.git
 ```
 
 - Seams (each with today's backend kept for self-hosting):
@@ -62,18 +67,19 @@ Browser ──HTTPS/WS──> Worker (routing, sessions, static app; core .wasm 
   - `Db` via Drizzle: SQLite (self-host) / D1 (cloud). Same schema, same migrations.
   - `Auth`: better-auth (current stack default) on both; Worker in the cloud, Node in the container.
   - `DocHost`: in-process `DocSession` (self-host) / DO + Container (cloud).
-  - `GitBridge` (B3b, `server/src/git.ts`; built 2026-11-27): `FileGitBridge`, git's own `git http-backend`
-    over a bare repository per project on the data volume, with `GitCommitStore` (`commits.jsonl`: each
-    commit's SHA and the document seqs it stands for) and `GitProjectSource` (state, history steps, trees,
-    the import of a push). In the cloud the Worker routes `/git/<id>/*` to the project's DO like any
-    document request; the bridge runs in the project's container (it needs git, and the core for the
-    trees: each commit's files are a rebuild saved for KiCad 10.0), the repository restored from R2 when
-    the container starts and its new packs and `refs/heads/master` written back to R2 after each sync or
-    accepted push; `GitCommitStore` becomes a DO SQLite table `git_commits (sha, sch_seq, board_seq,
-    imports, kind, at)` and `push-pending.json` a DO row; the per-project lock is the container's own
-    (one container per project). The pre-receive hook's socket stays inside the container. Auth: phase 2
-    adds per-user tokens (HTTP basic auth with a token as the password, as GitHub does), checked before
-    any git request; push needs the edit role.
+  - `GitBridge` (B3b, `server/src/git.ts`; built 2026-11-27; extended for multi-project repos in
+    [repo-model.md](repo-model.md)): `FileGitBridge`, git's own `git http-backend` over a bare
+    repository per repo on the data volume, with `GitCommitStore` and `GitProjectSource`. In the
+    cloud the Worker resolves `/<org>/<repo>.git/*` (via D1 + `repo_slug_redirects`) and routes git
+    requests to the repo's DO and on-demand Repo Git Container (isolated from live KiCad editing
+    containers, so editing never loads `repo.git` or wakes sibling boards). `repo.git` uses
+    tree-overlay for opaque non-KiCad files (`firmware/`, `docs/`, `cad/`), writes `tree.json` and
+    cached refs to R2/D1 for zero-wakeup file browsing and slashed-branch routing, and pulls KiCad
+    10.0 exports only for dirty KiCad projects (or from R2 export caches); its packs write back to
+    R2 after each sync or accepted push. `GitCommitStore` becomes a DO SQLite table `git_commits
+    (branch, sha, state, kind, at)` and `git_push_pending` a DO row; the per-repo lock lives in the
+    Repo DO/Container. Auth: phase 2 adds per-user tokens (HTTP basic auth with a token as the
+    password, as GitHub does), checked before any git request; push needs the edit role.
   - `SupplierAdapter`: `search`, `offers`, `cart/quote`, `account` (linked supplier account);
     first real backend LCSC/JLCPCB.
 - Cold start: a container takes seconds to boot. The DO serves the latest snapshot + journal to
@@ -120,17 +126,24 @@ migration.
          43–112 ms (ESP-XB2) and 1.4–1.5 s (vme-wren). D1 is asynchronous: the repository's synchronous methods (node:sqlite,
          a Durable Object's SQLite) become awaited Drizzle statements there (phase 3). An open board still keeps
          its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
-2. [ ] Accounts + orgs (better-auth, Drizzle; SQLite locally), peers carry user ids, server-side view
-       state replaces `BrowserViewStateStore`, project permissions.
-       Namespaced URLs (`/<org-or-user>/<project>`, `.git` for the remote; `/git/<id>` and `/p/<id>` kept as
-       permanent aliases; route prefixes reserved as slugs): https://github.com/cinderblock/SharedCopper/issues/2
+2. [ ] Accounts + orgs + repo/multi-project model ([repo-model.md](repo-model.md)): better-auth,
+       Drizzle (SQLite locally), peers carry user ids, server-side view state replaces
+       `BrowserViewStateStore`, repo permissions. Clean-slate DB cutover (back up the active XB2
+       project first; no legacy migration or `/git/<id>`/`/p/<id>` aliases). `Org → Repo → KiCad
+       Project (0..N) → Document` schema (with `branch` on `git_commits`, `repo_refs`, and
+       `repo_slug_redirects` for rename/transfer 301/308 redirects). Canonical URLs: `/<org>/<repo>`,
+       `/<org>/<repo>.git`, `/<org>/<repo>/<path/to/project>`, `/-/` repo chrome, and path-based
+       `/-/tree/<ref>/...`, `/-/blob/<ref>/...`, `/-/raw/<ref>/...` (route prefixes reserved as
+       slugs): https://github.com/cinderblock/SharedCopper/issues/2. Multi-board limits per repo can
+       be enforced as a hosted plan quota later without changing the schema or self-hosted server.
        - Open, to fix here (user, 2026-12-04: "make a note of this for later fixing"): B3c's mirror API has no
          auth, so anyone on the LAN can point a project's mirror at any repository SharedCopper's GitHub App is
          installed on. Setting a GitHub App mirror needs (a) the user's GitHub sign-in showing they can reach
          that repository through the App's installation (`GET /user/installations/{id}/repositories` with
          their user token) and (b) the project's permission to change its settings. Token mirrors need (b).
          See [git-sync-b3c.md](git-sync-b3c.md).
-3. [ ] Cloudflare: Worker + D1 + R2 + DO + Container on a staging hostname. Needs Q2, Q3.
+3. [ ] Cloudflare: Worker + D1 + R2 + Repo DO/Git Container + per-document KiCad DO/Container on a
+       staging hostname. Needs Q2, Q3.
 4. [ ] Parts DB schema + LCSC/JLCPCB adapter + `.kicad_httplib` + chooser integration. Needs Q4.
 5. [ ] Quote: BOM/CPL/fab jobs (M10/M11) → JLCPCB quote → hand-off to the user's JLC account.
 

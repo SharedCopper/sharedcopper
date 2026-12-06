@@ -30,6 +30,7 @@ Environment (all optional; the image sets the paths):
 | `CHECKPOINT_REPLAY_MS` | `1000` | ...and as soon as the edits since the last one take this many milliseconds to replay (each edit's apply time is measured and kept in `journal.cost`), so rebuilding an old version of a big board replays at most about this long after loading a save. Saves are gzipped: about 0.15 MB each for a 600 KB board (one every 200 edits), [about 23 MB each for 70 MB vme-wren](build/b1b-results.md#b1c-cost-based-checkpoints) (one every ~50 edits there: about 0.47 MB of disk per edit, against 0.35 MB for the plain saves every 200 edits before). `0` keeps them by count only; a negative or non-numeric value stops the server at startup |
 | `DOC_IDLE_S` | `600` | Close a document (a board, or a project's schematic) once no page, request or job has used it for this many seconds, its snapshot written first; it reopens on its next use (pages reconnect as after a restart; from its snapshot about 0.1 s for the ESP-XB2 head, 1.5 s for 70 MB vme-wren: [results](build/hosting-phase1-results.md)). Keeps the memory to the documents in use. `0`: never; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
+| `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://sharedcopper.tomsawyerlabs.com` (no path): the README section SharedCopper keeps in each project's repository links to `<PUBLIC_URL>/p/<id>` ([Git](#git-clone-pull-and-push-a-project-b3b)). Unset: no link. Anything but an http(s) origin stops the server at startup |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/healthz` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
@@ -515,7 +516,24 @@ git push                                          # your commits, imported as ed
 ```
 
 - **The files** are the project download's: the `.kicad_pro`, the sheets and the `.kicad_pcb` saved for
-  KiCad 10.0, and the project's libraries, library tables and settings, at the paths KiCad uses.
+  KiCad 10.0, and the project's libraries, library tables and settings, at the paths KiCad uses. Any
+  other file (a README, `docs/`, `firmware/`, `.github/`, ...) can be pushed too: the repository keeps it
+  as pushed (mode, links and all), SharedCopper's own commits carry it forward untouched, and it never
+  enters the project's files or downloads (B3d).
+- **Renders and README**: `.sharedcopper/renders/` holds SharedCopper's drawings of the board's front
+  (`pcb-front.svg`), its back (`pcb-back.svg`, mirrored) and the root sheet (`schematic.svg`), with
+  `index.json` saying which state they show. They are drawn again only when the board or schematic
+  changes, so they never churn. `README.md`:
+  - none in the repository: SharedCopper writes one, the project's title and its section;
+  - with `<!-- sharedcopper:start -->` and `<!-- sharedcopper:end -->` lines: only the text between them is
+    SharedCopper's (the renders, the copper layers, board size and thickness, the footprint count, and,
+    with `PUBLIC_URL` set, a link to the project's page), rewritten when it changes; the rest is yours;
+  - without them: yours alone, never touched (the renders are still kept current, to embed as you like).
+    Add an empty pair of the markers to have the section filled in again.
+
+  They ride in SharedCopper's next commit for live edits (and in its own commit, "Update renders and
+  README", at a mirror sync), never in a commit of their own on a plain fetch, so your next push doesn't
+  need a pull first.
 - **The commits** come from the history: the upload, then one commit per named version, one per import
   ("Update files (<source>)"), one per stretch of edits (a new one after 30 minutes without an edit), and
   one for the live state when you fetch. A commit's author is whoever made most of its versions (the
@@ -528,19 +546,21 @@ git push                                          # your commits, imported as ed
   tagged by `SharedCopper` at the time it was named (`SharedCopper-Version: schematic <seq>` in the
   message). Tags never move or disappear: renaming a version adds a tag for the new name, and a second
   version with a name already used gets `<name>-2`.
-- **A push** is taken only on `master`, as a fast-forward of the commit for the live state. SharedCopper
-  imports the pushed files (as `POST .../files` does) as one version of the schematic and one of the PCB,
-  by the pushed commit's author, labelled `Update files (git push <sha>)`, and `master` becomes your
-  commit, so your clone is clean. Everyone editing live sees the change at once (pages reload for library
-  changes).
+- **A push** is taken only on `master`, as a fast-forward. One that changes the KiCad project must build
+  on the commit for the live state: SharedCopper imports the project's pushed files (as `POST .../files`
+  does) as one version of the schematic and one of the PCB, by the pushed commit's author, labelled
+  `Update files (git push <sha>)`, and `master` becomes your commit, so your clone is clean. Everyone
+  editing live sees the change at once (pages reload for library changes). One that changes only other
+  files is taken as it is, even while others edit live (their edits come in SharedCopper's next commit,
+  on top of yours).
 - **Refused pushes** say why in git's output (`remote: ...`):
-  - SharedCopper has changes you don't have yet (an edit since your last pull, even one made while you
-    pushed): `git pull` (or `git pull --rebase`), then push again;
+  - it changes the project and SharedCopper has changes you don't have yet (an edit since your last
+    pull, even one made while you pushed): `git pull` (or `git pull --rebase`), then push again;
   - not a fast-forward (`git push --force`): pull, then push without `--force`;
-  - a file SharedCopper doesn't keep (a README, anything not part of the KiCad project, a symlink or a
-    submodule), a schematic file no sheet references, a deleted file the project still needs, or files
-    KiCad can't read or the import can't express as edits (B3a's 422): fix the files, commit, and push
-    again (only the pushed commit's files are checked, so a follow-up commit is enough);
+  - a symlink or submodule in the KiCad project's files, a schematic file no sheet references, a
+    second board, a deleted file the project still needs, or files KiCad can't read or the import can't
+    express as edits (B3a's 422): fix the files, commit, and push again (only the pushed commit's files
+    are checked, so a follow-up commit is enough);
   - another branch or a tag: SharedCopper only accepts pushes to `master`.
 - **Limits**: no accounts yet, so no authentication: anyone who passes the Host check can clone and push,
   as anyone can upload (LAN only, like the rest; per-user tokens come with accounts). Pushes and fetch
@@ -548,7 +568,7 @@ git push                                          # your commits, imported as ed
   (the fetch fails with what would be lost); download it with **Zip (Nightly)** on the project list instead. Projects only (a board
   uploaded alone has no repository yet). A push can't add a board to a project without one, rename a sheet
   file, or be merged with live edits (pull first).
-- **The server** needs git 2.31 or later (the image has it) and runs git's own `git http-backend`; it
+- **The server** needs git 2.38 or later (the image has it; `git merge-tree --write-tree` merges mirrors) and runs git's own `git http-backend`; it
   refuses to start without git or with a hook it can't execute (`server/git-hooks/pre-receive`).
 
 ### Mirrors: GitHub or another git host (B3c)
@@ -578,14 +598,20 @@ syncs at once; then each one syncs when its last sync is `GIT_MIRROR_EVERY_H` (2
 
 - the mirror's branch is behind SharedCopper's `master` (or missing): SharedCopper pushes `master` to it;
 - it is ahead (someone committed on the mirror, on top of SharedCopper's commits): its new commits are
-  imported as a `git push` to SharedCopper is (above), labelled `Update files (mirror <host/owner/name>
-  <sha>)`, by the commit's author, and SharedCopper's `master` becomes that commit;
-- they have **diverged** (commits on both sides): SharedCopper never force-pushes. Its `master` goes to a
-  branch `sharedcopper/<date>` (US Pacific date; `-2`, ... when that branch can't take it as a
-  fast-forward), the mirror's branch is left alone, and the project list says so. Merge that branch into
-  the mirror's branch there; the next sync imports the merge;
-- the mirror is ahead with files SharedCopper can't import (a README, say): nothing moves; the project
-  list shows the reason. Fix it on the mirror (one more commit is enough).
+  taken as a `git push` to SharedCopper is (above): the KiCad project's files imported, labelled `Update
+  files (mirror <host/owner/name> <sha>)`, by the commit's author, other files kept as they are, and
+  SharedCopper's `master` becomes that commit. Live edits since, and the renders and README section for
+  the new state, follow in SharedCopper's commits on top, pushed in the same sync;
+- they have **diverged** (commits on both sides) and the mirror's new commits change only files outside
+  the KiCad project (docs, firmware, the README): SharedCopper merges them with its own
+  (`Merge <branch> of <host/owner/name>`) and pushes the merge, a fast-forward for the mirror. Where both
+  sides changed the README, the mirror's text wins and SharedCopper's section is written again on top;
+- they have diverged otherwise: SharedCopper never force-pushes. Its `master` goes to a branch
+  `sharedcopper/<date>` (US Pacific date; `-2`, ... when that branch can't take it as a fast-forward), the
+  mirror's branch is left alone, and the project list says so. Merge that branch into the mirror's branch
+  there; the next sync imports the merge;
+- the mirror is ahead with project files SharedCopper can't import (a second board, say): nothing moves;
+  the project list shows the reason. Fix it on the mirror (one more commit is enough).
 
 Then every tag is pushed; a tag the mirror already has on another commit is refused and left as it is
 (`status.tags.refused`). The project list shows each mirror's last sync on the project's card.
@@ -593,8 +619,10 @@ Then every tag is pushed; a tag the mirror already has on another commit is refu
 - **Limits**: no accounts yet, so anyone who passes the Host check can set a project's mirror, including
   to any repository the GitHub App is installed on: install the App only on repositories meant for it, and
   keep the server on the LAN. No webhooks yet (they need a public URL): commits made on the mirror come in
-  at the next sync. A push from SharedCopper starts no GitHub Actions: GitHub runs a
-  push's workflows from the pushed commit, and SharedCopper's commits hold only the KiCad project.
+  at the next sync. A push from SharedCopper starts no CI (GitHub Actions, GitLab CI, Forgejo Actions):
+  the mirror's workflows now pass through SharedCopper's commits, but every commit SharedCopper writes
+  says `[skip ci]`, and these CIs skip a push whose newest commit says so. Your own commits run CI as
+  usual.
 - **Startup**: a server with a project mirrored through the App refuses to start without
   `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_FILE`, and one with a token mirror without
   `MIRROR_KEY_FILE` (a changed key can't read the stored tokens: set those mirrors again).
@@ -670,9 +698,10 @@ design rules), so an old version is rebuilt with the rules it had; keep it in ba
 
 The git remote (B3b) adds, per project, `git/repo.git/` (a bare repository: the commits SharedCopper made and the
 ones pushed to it); the database maps each commit to the document versions it stands for (`master` follows its
-newest). Keep both in backups: a pushed commit exists only there, and commits made again from the history would get
-new SHAs wherever a fetch had ended a stretch of edits. Removing `git/` (server stopped) makes the commits again from
-the history at the next fetch, with new SHAs where they differ. The repository appears the first time someone clones
+newest). Keep both in backups: a pushed commit exists only there, files outside the KiCad project (a README,
+firmware, docs) exist only there, and commits made again from the history would get new SHAs wherever a fetch had
+ended a stretch of edits. Removing `git/` (server stopped) makes the commits again from the history at the next
+fetch, with new SHAs where they differ, and loses those other files (a mirror keeps its own copy). The repository appears the first time someone clones
 or fetches the project.
 
 ### Data dirs from before the database
