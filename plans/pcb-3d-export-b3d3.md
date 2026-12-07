@@ -21,12 +21,14 @@ model we should export as well?", then "yes" to this plan). Not started.
 - Where: a ref outside `refs/heads` and `refs/tags` (default clones and fetches don't take it), pointing at a
   one-commit snapshot, replaced each update; not an orphan branch (every clone would carry it), not git notes
   (their ref keeps a history; GitHub doesn't show notes), not tags (`git clone` fetches every tag).
-- Engine: runs in both the browser and the server (user: "can we make the exporter run in browser or
-  backend?"). Proposed answer (Claude, not yet confirmed): one wasm build, the core with OCCT linked
+- Engine (user 2026-12-07, "1/2, sounds good. go."): one wasm build, the core with OCCT linked
   ("kicad-web-core-mcad"). The server's job worker runs it, and browsers load it lazily on "Export 3D", as they
   already do the board converter. Both get the same bytes, and the browser core stays without OCCT.
 - Model contents: an option to include copper, silkscreen, and solder mask (user: "add option to include the
-  prettier. I think it's valuable"). Its default is open question 2.
+  prettier. I think it's valuable"). Default on for STL and GLB, off for STEP, each settable per project
+  (user 2026-12-07).
+- Large files: the user asked for a better plan than "leave it out over 100 MB" (2026-12-07). See "Large files"
+  below, proposed and not yet approved.
 - Temporary private test repositories on the user's GitHub are allowed (user: "you may create temp private test
   repos").
 
@@ -56,14 +58,50 @@ model we should export as well?", then "yes" to this plan). Not started.
 - Models: the exporter reads STEP models itself (with `--subst-models` a VRML's STEP sibling); the files come
   from B3d-2's fetch (`Packages3D`, the project's tree).
 
+## Large files (proposed, Claude 2026-12-07; not yet the user's)
+
+Two uses, two answers: **viewing** (GitHub's STL viewer, SharedCopper's GLB viewer) needs a file that's small
+enough. **Download** (STEP for enclosure work) needs the full-fidelity file wherever it fits.
+
+1. **Make them small at the source.** STEP from KiCad's exporter already instances repeated models (one shape
+   per model file, placed many times). The copper, silkscreen, and mask option is what makes STEP big, so it's
+   off by default. GLB gets instancing plus meshopt quantization, typically several times smaller. STL can't
+   instance, so its size is set by the tessellation tolerance.
+2. **The viewing STL always fits.** Export it, and if it's over the host's file limit, export again with a
+   coarser tessellation until it fits. If that still doesn't fit, leave the copper, silkscreen, and mask out of
+   it. GitHub's viewer then always has something to show; the README says when it was coarsened.
+3. **Everything that fits goes on the model ref, in plain git.** The limit is per mirror host (GitHub 100 MB per
+   file, from the mirror's config); git already zlib-compresses blobs in packs, so a large text STEP costs less
+   to transfer and store than its size suggests.
+4. **What doesn't fit goes to a large-file store** (a seam, `LargeFileStore { put(sha256, bytes); url(sha256) }`):
+   - Real backend now: SharedCopper's own disk, content-addressed (`<data>/large/<sha256>`), served by
+     SharedCopper under the project's access rules. The model ref's `index.json` names the file, its sha256,
+     and its URL. The README links there.
+   - Later backends, each a yes from the user first: S3-compatible object storage (R2 or self-hosted MinIO, if
+     the server's disk becomes the limit), and per-mirror publishing: a GitHub release asset allows 2 GiB per
+     file, with no limit on a release's total size or bandwidth
+     ([About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)).
+     A release needs a tag. One fixed tag on the root commit, never moved, would hold the assets replaced on
+     each update. Clones would get that one tag but no extra objects.
+5. **No LFS** (Findings: GitHub never frees replaced snapshots' objects; each host needs its own upload).
+6. **Old snapshots:** older commits' READMEs link to the snapshot of their time. After a replacement, GitHub
+   still serves the old SHA (tested 2026-12-07) until it garbage-collects, with no promised timing. Release
+   tags could keep theirs (`refs/sharedcopper/model-tags/<tag>`, kept until the tag is deleted), so a released
+   revision's model never breaks. See open question 4.
+
 ## Plan / steps
 
 1. [x] Check GitHub takes a push to `refs/sharedcopper/model` and shows `blob/<sha>/pcb.stl` from it, and the
        README's relative link, on a scratch repository. Done 2026-12-06 on
        [tmp-sharedcopper-model-ref](https://github.com/cinderblock/tmp-sharedcopper-model-ref) (private, Actions
-       off). It stays until B3d-3 lands, then gets deleted. Findings below. Not yet tested: replacing the ref
-       with a forced push, which needs the user's approval for that push.
-2. [ ] The engine (open question 1), with `pcb export 3d` through PCB_EXPORT_JOBS as M11g did the others.
+       off). It stays until B3d-3 lands, then gets deleted. Findings below. The forced replacement was tested
+       2026-12-07 (approved: "you can test").
+2. [ ] **Current.** The engine: a KiCad patch moving `JobExportStep` into its own file
+       (`pcbnew/pcb_export_jobs_3d.cpp`, PCB_EXPORT_JOBS like 0097's render). OCCT's other toolkits are added to
+       deps.sh: STL, glTF, PLY, VRML, and the RWMesh toolkit glTF needs. New targets in core-harness/CMakeLists.txt:
+       `pcbnew_core_3d_export` (exporters/step + that file, real OCCT headers ahead of the stub) and
+       `kicad-web-core-mcad` (the core's embind plus a 3D export entry). Then `pcb export 3d` from the job worker
+       with the models written into its filesystem.
 3. [ ] ESP-XB2: sizes of STEP and STL (and GLB), time, determinism (STEP's header has a timestamp and the file
        name: make them fixed; check OCCT's output order). Record in Findings.
 4. [ ] Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
@@ -95,23 +133,20 @@ model we should export as well?", then "yes" to this plan). Not started.
   snapshots stay stored: github.com frees them only through support or by deleting the repository
   ([removing files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/removing-files-from-git-large-file-storage)).
   Every mirror host would also need an LFS upload.
+- Replacing the ref (2026-12-07): `+ a9817ac...1335647 … -> refs/sharedcopper/model (forced update)`, accepted.
+  Right after it, the old snapshot's commit and `pcb.stl` (2484 bytes) were still served by SHA.
+- Today's web core leaves `exporters/step` and `exporters/u3d` out of pcbnew (pcbnew/CMakeLists.txt, the
+  KICAD_WEB_CORE filter), and its OCCT is a version-header stub (web/cmake/FindOCC.cmake). The exporter's OCCT
+  packages: XCAFDoc, TDF, STEPCAFControl, IGESCAFControl, VrmlAPI, StlAPI, RWGltf, RWPly, BRepMesh, and more.
+  deps.sh builds only the STEP, IGES, XCAF, Mesh, BO, Prim and TObj toolkits on top of the defaults.
 - STL has no colour, so GitHub's viewer draws one grey. Silkscreen and mask add little there; copper shows as
   relief. The colours belong to GLB.
 
 ## Open questions
 
-1. Confirm the engine: one core+OCCT wasm build, run by the server and lazily by browsers (Decisions above).
-   The alternative, a second copy of the board code inside the models module, duplicates the core. Recommend
-   the core+OCCT build.
-2. The default for the copper, silkscreen, and mask option. Recommend on for GLB and STL (they're for viewing)
-   and off for STEP (enclosure work wants the plain bodies and the smaller file), each settable per project.
-3. Large files, after step 1:
-   - Recommend plain git on the ref for anything under GitHub's 100 MB limit (95 MB drew fine), and no LFS.
-   - Shrink first: STEPZ (gzipped STEP) for STEP, meshopt compression for GLB.
-   - A file still over 100 MB isn't pushed to mirrors. SharedCopper keeps it in its own copy of the ref,
-     which is the server's disk storage already, and the README links SharedCopper's page for it.
-   - Object storage (S3/R2) isn't needed unless the server's disk becomes the limit; that would be an infra
-     change, asked separately.
+3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
+4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
+   never break? Recommend yes: bounded by the number of releases.
 
 ## Things not to do
 
