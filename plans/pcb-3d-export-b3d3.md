@@ -221,6 +221,16 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
    `git gc --prune` when snapshots were replaced, at most daily). Cost: an old commit's README loses its images
    once GitHub garbage-collects that snapshot (release tags keep theirs with question 4); renders already on
    master stay (no history rewrite).
+   User 2026-12-07 on (a): "can it use a named ref? so that new versions can automatically get shown on latest
+   readme?" and, on master changing per edit, "this seems excessive". A custom ref can't be named in GitHub's web
+   URLs (404, above), but a branch can (tested 2026-12-07 on the temp repo: `<img src="../sharedcopper/renders/
+   pcb-iso-front.png">` loads from `raw/sharedcopper/renders/`, `../sharedcopper/renders/pcb.stl` opens the viewer,
+   `../../raw/sharedcopper/renders/pcb.stl` downloads). Revised recommendation: branch `sharedcopper/renders`, one
+   commit with no parent replaced on each change (the gh-pages pattern), holding every generated file plus a
+   README.md with the details (board facts, missing models, errors); master's section is then fixed text (images
+   and links by the branch's name) and changes only when its template does. Cost: every clone carries the current
+   snapshot (about 4 MB packed for ESP-XB2), never its history; the branch shows in the host's branch list, and
+   GitHub may offer "Compare & pull request" for it.
 
 3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
 4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
