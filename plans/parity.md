@@ -1600,6 +1600,9 @@ the raytracer on pthreads, 3D view per user, presence in 3D.
   seam (`core-harness/src/model_scenes.h`), and kicad-packages3D pinned (`models.lock`) and fetched one model at a
   time by the server (`server/src/models.ts`). The server's git renders use it; the browser's 3D canvas is still
   this milestone's.
+- **3D model exports with B3d-3** ([pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md), 2026-12-07): the core with
+  OCCT (`kicad-web-core-mcad`, KiCad patch 0099) runs kicad-cli's `pcb export step/stpz/stl/glb/brep/xao/ply` in the
+  server's job worker, for the git model ref. Left: the browser loading it lazily on "Export 3D" (M11g's 3D formats).
 
 ### M14: GerbView  [PCBJam: has]
 KiCad's gerbview engine in the core and `GERBVIEW_PAINTER` on the same GAL: open uploaded

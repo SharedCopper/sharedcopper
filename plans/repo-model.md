@@ -109,6 +109,12 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   `inputs["3d"]` hashes what the views are drawn from (the board, its project file, the project's model files it
   names, the library's commit, the views); a redraw whose hash is the base commit's (a schematic-only change)
   keeps the base commit's PNGs instead of drawing them again.
+- **3D model (B3d-3, [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md)):** `pcb.step` (the board and its parts'
+  bodies) and `pcb.stl` (with copper, silkscreen and mask), KiCad's STEP exporter in the job worker's core with
+  OCCT, on `refs/sharedcopper/model`: a commit with no parent (the files and `index.json`), replaced when the
+  board's model inputs change, never on a branch or tag, so clones don't carry it. It is advertised (fetch it by
+  name) and pushed to mirrors forced (the only forced ref). The render index's `model` names the snapshot; the
+  README links `../<sha>/pcb.stl` (hosts draw STL in 3D) and `../../raw/<sha>/pcb.step`. No LFS.
 - **README.md convention:** no README → SharedCopper writes one (title + its section). A README with
   both markers (`<!-- sharedcopper:start -->` … `<!-- sharedcopper:end -->`, in order) → only the text
   between them is SharedCopper's, rewritten when it changes; everything else is the user's. A README

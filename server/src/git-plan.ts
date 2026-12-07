@@ -235,6 +235,22 @@ export function renderCommit(state: GitState, at: number): CommitPlan {
   return { state, kind: "edits", author: COMMITTER, at, message: message("Update renders and README", ["SharedCopper drew the PCB and the schematic for this commit's files."], trailers(state, [])) };
 }
 
+/** The 3D model snapshot (git-readme.ts MODEL_REF): a commit with no parent, by SharedCopper, at the time of the
+ *  commit whose renders link it. */
+export function modelCommit(state: GitState, at: number): CommitPlan {
+  return {
+    state,
+    kind: "edits",
+    author: COMMITTER,
+    at,
+    message: message(
+      state.board !== null ? `3D model of PCB version ${state.board}` : "3D model",
+      ["SharedCopper exported the PCB's 3D model with KiCad. This commit is replaced when the PCB changes; it is on no branch."],
+      trailers(state, []),
+    ),
+  };
+}
+
 export function mergeCommit(state: GitState, at: number, label: string, branch: string): CommitPlan {
   return {
     state,

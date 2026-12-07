@@ -46,7 +46,10 @@
 // PCB and schematic in .sharedcopper/renders/ and its section of README.md (git-readme.ts) up to date
 // with the tip's state: in the tip commit SharedCopper makes, or, on a mirror sync, a commit of their
 // own after a push or a mirror's commit changed the project (not on a fetch from /git/<id>: the pusher's
-// next push would need a pull first; they come with SharedCopper's next commit there). Every message
+// next push would need a pull first; they come with SharedCopper's next commit there). The board's 3D
+// model files (B3d-3, plans/pcb-3d-export-b3d3.md) come with the renders, on a ref of their own
+// (git-readme.ts MODEL_REF: a commit with no parent, replaced when the board changes, advertised but
+// taken by no default fetch), pushed to mirrors forced (only that ref). Every message
 // SharedCopper writes says `[skip ci]` (git-plan.ts SKIP_CI): the files passing through can include
 // the mirror's workflows, and SharedCopper's pushes start no CI.
 //
@@ -62,8 +65,27 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MetaDb } from "./db.ts";
-import { COMMITTER, gitName, mergeCommit, planCommits, renderCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
-import { formatIndex, gitBlobSha, isGenerated, parseIndex, README, readmeWith, RENDER_DIR, RENDER_INDEX, RENDER_VERSION, userPart, type RenderIndex, type RenderSummary } from "./git-readme.ts";
+import { COMMITTER, gitName, mergeCommit, modelCommit, planCommits, renderCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
+import {
+  formatIndex,
+  gitBlobSha,
+  isGenerated,
+  MODEL_INDEX,
+  MODEL_MAX_BYTES,
+  MODEL_REF,
+  modelFileName,
+  parseIndex,
+  README,
+  readmeWith,
+  RENDER_DIR,
+  RENDER_INDEX,
+  RENDER_VERSION,
+  userPart,
+  type ModelSnapshot,
+  type ModelsSummary,
+  type RenderIndex,
+  type RenderSummary,
+} from "./git-readme.ts";
 import { isProjectPath } from "./projects.ts";
 
 // ---- The seam
@@ -142,6 +164,18 @@ export interface GitRenders {
   inputs?: Record<string, string>;
   /** The files kept from the previous renders rather than drawn again (for the log). */
   kept?: string[];
+  /** The board's 3D model files (git-readme.ts MODEL_FILES names -> bytes), or "kept": PreviousRenders.model's
+   *  inputs are the same. null: none (no board, or this server makes none). */
+  model: GitModelFiles | "kept" | null;
+}
+
+export interface GitModelFiles {
+  files: Map<string, Uint8Array>;
+  /** What they were made from (absent: made again on the next redraw). */
+  inputs?: string;
+  models: ModelsSummary;
+  /** File name -> why it wasn't exported. */
+  failed: Map<string, string>;
 }
 
 /** The renders the base commit has, for render() to keep those whose inputs haven't changed. */
@@ -150,6 +184,8 @@ export interface PreviousRenders {
   index: RenderIndex | null;
   /** A render's bytes, or null when it is missing or not what the index says (changed by hand). */
   file(name: string): Promise<Uint8Array | null>;
+  /** The 3D model the index names, when the model ref still has it. */
+  model: ModelSnapshot | null;
 }
 
 /** A project as the bridge sees it (git-source.ts ProjectGitSource). */
@@ -217,12 +253,15 @@ const ZERO = "0".repeat(40);
 const HOOKS_DIR = fileURLToPath(new URL("../git-hooks", import.meta.url));
 const HOOK_SCRIPT = fileURLToPath(new URL("./git-hook.ts", import.meta.url));
 const SERVICES = new Set(["git-upload-pack", "git-receive-pack"]);
-/** git's own settings for every SharedCopper repository. */
+/** git's own settings for every SharedCopper repository (a key listed twice has both values, in order), made so
+ *  in a repository from before a change (FileGitBridge.configure). */
 const REPO_CONFIG: [string, string][] = [
   ["receive.denyNonFastForwards", "true"],
   ["receive.denyDeletes", "true"],
   ["receive.fsckObjects", "true"],
+  // SharedCopper's refs hidden (staging, the mirror's branches), but the 3D model's (a later "!" entry un-hides)
   ["transfer.hideRefs", "refs/sharedcopper"],
+  ["transfer.hideRefs", `!${MODEL_REF}`],
   ["http.getanyfile", "false"],
   ["core.logAllRefUpdates", "true"],
 ];
@@ -435,6 +474,8 @@ export class FileGitBridge implements GitBridge {
   /** One mirror sync at a time per project (its network steps run outside `locks`). */
   private readonly mirrorLocks = new Map<string, Promise<unknown>>();
   private readonly pushes = new Map<string, PushContext>();
+  /** Repositories whose settings are REPO_CONFIG's (checked once per process). */
+  private readonly configured = new Set<string>();
   private readonly socket: string;
   private readonly hookServer: Server;
   private readonly listening: Promise<void>;
@@ -516,7 +557,7 @@ export class FileGitBridge implements GitBridge {
   /** The project's repository, made when there is none: then the mapping (commits of a repository
    *  that is gone) is forgotten, and the commits are made again from the upload. */
   private async ensureRepo(project: string, repo: string) {
-    if (existsSync(join(repo, "HEAD"))) return;
+    if (existsSync(join(repo, "HEAD"))) return this.configure(project, repo);
     if (this.commits.last(project) || this.commits.pending(project)) {
       this.log(`git ${project}: no repository, but a mapping of its commits: forgotten (its commits are made again from the history)`);
       this.commits.clear(project);
@@ -524,7 +565,23 @@ export class FileGitBridge implements GitBridge {
     mkdirSync(repo, { recursive: true });
     const r = await run(this.git, ["init", "--quiet", "--bare", "--initial-branch=master", repo], { env: baseEnv() });
     if (r.code) throw new Error(`git init ${repo}: ${r.stderr.trim()}`);
-    for (const [k, v] of REPO_CONFIG) await this.inRepo(repo, ["config", k, v]);
+    for (const [k, v] of REPO_CONFIG) await this.inRepo(repo, ["config", "--add", k, v]);
+    this.configured.add(repo);
+  }
+
+  /** A repository made before REPO_CONFIG changed: its settings made REPO_CONFIG's (once per process). */
+  private async configure(project: string, repo: string) {
+    if (this.configured.has(repo)) return;
+    for (const key of new Set(REPO_CONFIG.map(([k]) => k))) {
+      const want = REPO_CONFIG.filter(([k]) => k === key).map(([, v]) => v);
+      const r = await this.inRepo(repo, ["config", "--get-all", key], { ok: [0, 1] });
+      const have = r.code ? [] : r.stdout.toString("utf8").split("\n").filter(Boolean);
+      if (have.join("\n") === want.join("\n")) continue;
+      await this.inRepo(repo, ["config", "--unset-all", key], { ok: [0, 5] });
+      for (const v of want) await this.inRepo(repo, ["config", "--add", key, v]);
+      this.log(`git ${project}: ${key} was ${JSON.stringify(have)}, now ${JSON.stringify(want)}`);
+    }
+    this.configured.add(repo);
   }
 
   /** The repository, a settled pending push, and master where the mapping says (a crash between the
@@ -568,6 +625,8 @@ export class FileGitBridge implements GitBridge {
     }
 
     const commits: FiCommit[] = [];
+    // A new 3D model snapshot for the last commit's renders: MODEL_REF moves to it with master
+    let model: string | null = null;
     if (plans.length) {
       // The project's paths in the parent: the ones a commit that no longer has them deletes
       let had = new Set(last ? (await this.lsTree(p.repo, last.sha)).map((e) => e.path).filter(isProjectPath) : []);
@@ -580,14 +639,20 @@ export class FileGitBridge implements GitBridge {
             const ops: FiOp[] = [...had].filter((path) => !tree.has(path)).sort().map((path) => ({ path, delete: true as const }));
             for (const path of [...tree.keys()].sort()) ops.push({ path, data: tree.get(path)! });
             had = new Set(tree.keys());
-            if (i === plans.length - 1) ops.push(...(await this.generatedOps(project, p.repo, last?.sha ?? null, plan.state, async () => tree)));
+            if (i === plans.length - 1) {
+              const g = await this.generatedOps(project, p.repo, last?.sha ?? null, plan, async () => tree);
+              ops.push(...g.ops);
+              model = g.model;
+            }
             return ops;
           },
         }),
       );
     } else if (last && (opts.renderCommit || (opts.live !== false && (this.retryAt.get(project) ?? Infinity) <= Date.now()))) {
-      const ops = await this.generatedOps(project, p.repo, last.sha, last.state, () => this.source.tree(project, last.state));
-      if (ops.length) commits.push({ plan: renderCommit(last.state, last.at), kind: "render", ops: async () => ops });
+      const plan = renderCommit(last.state, last.at);
+      const g = await this.generatedOps(project, p.repo, last.sha, plan, () => this.source.tree(project, last.state));
+      if (g.ops.length) commits.push({ plan, kind: "render", ops: async () => g.ops });
+      model = g.model;
     }
     if (!commits.length) {
       await this.makeTags(project, p.repo);
@@ -600,6 +665,7 @@ export class FileGitBridge implements GitBridge {
     const tip = this.commits.last(project)!;
     await this.inRepo(p.repo, ["update-ref", "refs/heads/master", tip.sha, last?.sha ?? ZERO]);
     await this.inRepo(p.repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
+    if (model) await this.inRepo(p.repo, ["update-ref", MODEL_REF, model]);
     await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
     this.log(`git ${project}: ${commits.length} commit(s) up to ${JSON.stringify(live)}${plans.length ? "" : " (renders)"} in ${(performance.now() - t0).toFixed(0)} ms, master ${tip.sha}`);
     await this.makeTags(project, p.repo);
@@ -693,9 +759,14 @@ export class FileGitBridge implements GitBridge {
    * (git-readme.ts): the renders drawn again when their index says they show another state (or one was
    * changed or removed by hand), and README.md made, or its section replaced, when it isn't what it
    * should be. None when everything is up to date (no churn). @a tree gives the state's files, asked
-   * only when the renders are drawn.
+   * only when the renders are drawn. With them the board's 3D model: kept when made from the same inputs,
+   * else a new snapshot commit (modelSnapshot), `model` for the caller to point MODEL_REF at with master.
+   * @a plan: the commit the ops go into (its state and time).
    */
-  private async generatedOps(project: string, repo: string, base: string | null, state: GitState, tree: () => Promise<Map<string, Uint8Array>>): Promise<FiOp[]> {
+  private async generatedOps(project: string, repo: string, base: string | null, plan: CommitPlan, tree: () => Promise<Map<string, Uint8Array>>): Promise<{ ops: FiOp[]; model: string | null }> {
+    const { state } = plan;
+    const modelRef = await this.ref(repo, MODEL_REF);
+    let model: string | null = null;
     const have = new Map((base ? await this.lsTree(repo, base, [RENDER_DIR, README]) : []).map((e) => [e.path, e]));
     const read = async (path: string) => {
       const e = have.get(path);
@@ -709,6 +780,8 @@ export class FileGitBridge implements GitBridge {
       index.schematic === state.schematic &&
       index.board === state.board &&
       !index.retry &&
+      index.model !== undefined &&
+      (!index.model || index.model.commit === modelRef) &&
       renders.length === Object.keys(index.files).length &&
       Object.entries(index.files).every(([name, sha]) => have.get(`${RENDER_DIR}/${name}`)?.blob === sha);
     const ops: FiOp[] = [];
@@ -724,13 +797,37 @@ export class FileGitBridge implements GitBridge {
             if (!e || !old?.files[name] || e.blob !== old.files[name] || !/^1006[0-7]{2}$/.test(e.mode)) return null;
             return new Uint8Array((await this.inRepo(repo, ["cat-file", "blob", e.blob])).stdout);
           },
+          model: old?.model && old.model.commit === modelRef ? old.model : null,
         };
         r = await this.source.render(project, state, await tree(), previous);
       } catch (e) {
         if (e instanceof GitError) throw e;
-        r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`] };
+        r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`], model: null };
       }
-      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}), ...(r.retry ? { retry: true } : {}), ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}) };
+      // The 3D model: the snapshot kept, or a new one of the files that fit
+      let snapshot: ModelSnapshot | null = null;
+      const modelErrors: string[] = [];
+      if (r.model === "kept") {
+        snapshot = index?.model ?? null;
+        modelErrors.push(...(index?.modelErrors ?? []));
+      } else if (r.model) {
+        const { inputs, models } = r.model;
+        for (const [name, why] of r.model.failed) modelErrors.push(`Couldn't export ${modelFileName(name)}: ${why}`);
+        const files = new Map(
+          [...r.model.files].filter(([name, data]) => {
+            if (data.length <= MODEL_MAX_BYTES) return true;
+            modelErrors.push(`Left out ${modelFileName(name)}: ${(data.length / 1e6).toFixed(0)} MB, over GitHub's ${MODEL_MAX_BYTES / 1e6} MB file limit`);
+            return false;
+          }),
+        );
+        if (files.size) {
+          const sizes = Object.fromEntries([...files].map(([n, d]) => [n, d.length]));
+          const commit = await this.modelSnapshot(repo, plan, files, { board: state.board, ...(inputs ? { inputs } : {}), models, files: sizes });
+          snapshot = { commit, ...(inputs ? { inputs } : {}), files: sizes };
+          if (commit !== modelRef) model = commit;
+        }
+      }
+      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}), ...(r.retry ? { retry: true } : {}), ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}), model: snapshot, ...(modelErrors.length ? { modelErrors } : {}) };
       for (const [name, data] of [...r.files].sort(([a], [b]) => a.localeCompare(b))) {
         next.files[name] = gitBlobSha(data);
         ops.push({ path: `${RENDER_DIR}/${name}`, data });
@@ -741,7 +838,8 @@ export class FileGitBridge implements GitBridge {
       if (r.retry) this.retryAt.set(project, Date.now() + this.renderRetryMs);
       else this.retryAt.delete(project);
       if (r.errors.length) this.log(`git ${project}: renders of ${JSON.stringify(state)}: couldn't render ${r.errors.join("; ")}`);
-      this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s)${r.kept?.length ? ` (kept ${r.kept.join(", ")})` : ""} in ${(performance.now() - t0).toFixed(0)} ms`);
+      const made = r.model === "kept" ? "; 3D model kept" : snapshot ? `; 3D model ${snapshot.commit}` : "";
+      this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s)${r.kept?.length ? ` (kept ${r.kept.join(", ")})` : ""}${made} in ${(performance.now() - t0).toFixed(0)} ms`);
     }
     // README.md: SharedCopper's section, unless the file isn't a regular one (then it's the user's)
     const rm = have.get(README);
@@ -751,7 +849,22 @@ export class FileGitBridge implements GitBridge {
       if (want !== null && want !== current) ops.push({ path: README, data: utf8.encode(want) });
     }
     // Only what changes: a redraw that comes out the same (a retry that fails the same way) makes no commit
-    return ops.filter((op) => ("delete" in op ? have.has(op.path) : have.get(op.path)?.blob !== gitBlobSha(op.data)));
+    return { ops: ops.filter((op) => ("delete" in op ? have.has(op.path) : have.get(op.path)?.blob !== gitBlobSha(op.data))), model };
+  }
+
+  /** The 3D model's snapshot: a commit with no parent of @a files and MODEL_INDEX (@a info), by SharedCopper at
+   *  @a plan's time (the same files make the same commit). Its objects only: the caller moves MODEL_REF. */
+  private async modelSnapshot(repo: string, plan: CommitPlan, files: Map<string, Uint8Array>, info: object): Promise<string> {
+    const entries: string[] = [];
+    for (const [name, data] of [...files, [MODEL_INDEX, utf8.encode(`${JSON.stringify(info, null, 2)}\n`)] as const]) {
+      const blob = (await this.inRepo(repo, ["hash-object", "-w", "--stdin"], { input: Buffer.from(data) })).stdout.toString().trim();
+      entries.push(`100644 blob ${blob}\t${name}\n`);
+    }
+    const tree = (await this.inRepo(repo, ["mktree"], { input: entries.join("") })).stdout.toString().trim();
+    const m = modelCommit(plan.state, plan.at);
+    const when = `${Math.floor(m.at / 1000)} +0000`;
+    const ident = { GIT_AUTHOR_NAME: COMMITTER, GIT_AUTHOR_EMAIL: "", GIT_AUTHOR_DATE: when, GIT_COMMITTER_NAME: COMMITTER, GIT_COMMITTER_EMAIL: "", GIT_COMMITTER_DATE: when };
+    return (await this.inRepo(repo, ["commit-tree", tree], { env: { ...baseEnv(), ...ident }, input: m.message })).stdout.toString().trim();
   }
 
   /**
@@ -1077,8 +1190,10 @@ export class FileGitBridge implements GitBridge {
       }
     });
 
-    // The push: master (or the dated branch) and the tags, never forced
-    const refspecs = [...(plan.target ? [`${plan.tip.sha}:refs/heads/${plan.target}`] : []), "refs/tags/*:refs/tags/*"];
+    // The push: master (or the dated branch) and the tags, never forced; the 3D model's snapshot forced (it replaces
+    // the last one; SharedCopper's alone)
+    const model = await this.ref(repo, MODEL_REF);
+    const refspecs = [...(plan.target ? [`${plan.tip.sha}:refs/heads/${plan.target}`] : []), "refs/tags/*:refs/tags/*", ...(model ? [`+${model}:${MODEL_REF}`] : [])];
     const p = await net(["push", "--porcelain", remote.url, ...refspecs]);
     const lines = p.stdout.toString("utf8").split("\n");
     const refs = lines.map((l) => /^([ +\-*!=])\t([^\t]*)\t(.*)$/.exec(l)).filter((m) => m !== null);
@@ -1090,6 +1205,10 @@ export class FileGitBridge implements GitBridge {
         if (flag !== "!") continue;
         if (first) return "again"; // the mirror moved since the fetch
         throw new GitError(`Push of ${plan.target} refused: ${scrub(summary)}`);
+      }
+      if (to === MODEL_REF) {
+        if (flag === "!") this.log(`git ${project}: mirror ${remote.label}: the 3D model refused: ${scrub(summary)}`);
+        continue;
       }
       if (!to.startsWith("refs/tags/")) continue;
       if (flag === "*") tags.pushed.push(to.slice(10));

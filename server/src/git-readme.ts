@@ -35,6 +35,33 @@ export const RENDER_FILES = {
   schematic: "schematic.svg",
 } as const;
 
+/**
+ * The board's 3D model files (plans/pcb-3d-export-b3d3.md) are outside master: on this ref, a commit with no parent
+ * (the files and MODEL_INDEX), replaced when the board changes. Clones and fetches of branches and tags don't take
+ * it; hosts show its files by commit (GitHub draws an STL in 3D), and README.md links them there.
+ */
+export const MODEL_REF = "refs/sharedcopper/model";
+export const MODEL_INDEX = "index.json";
+/** The model's file names on MODEL_REF. */
+export const MODEL_FILES = {
+  /** For mechanical CAD (enclosures): the board and its parts' bodies. */
+  step: "pcb.step",
+  /** For viewing (hosts draw it in 3D): with the copper, silkscreen and solder mask. */
+  stl: "pcb.stl",
+} as const;
+/** The largest model file the ref takes: GitHub refuses a push with a file over 100 MB. */
+export const MODEL_MAX_BYTES = 100 * 1000 * 1000;
+
+/** The model snapshot the renders' README links (RenderIndex.model). */
+export interface ModelSnapshot {
+  /** Its commit, on MODEL_REF. */
+  commit: string;
+  /** What it was made from (models.ts PreparedModel.inputs): a later state with the same inputs keeps it. */
+  inputs?: string;
+  /** File name -> size in bytes. */
+  files: Record<string, number>;
+}
+
 /** A path SharedCopper generates (the renders and their index); README.md is shared with the user. */
 export const isGenerated = (path: string) => path === ".sharedcopper" || path.startsWith(".sharedcopper/");
 
@@ -78,7 +105,15 @@ export interface RenderIndex {
   /** What a group of renders was drawn from, as a hash (git-source.ts: "3d", the 3D views): a later state whose
    *  group hashes the same keeps those files instead of drawing them again. */
   inputs?: Record<string, string>;
+  /** The board's 3D model on MODEL_REF; null: none (no board, none made on this server, or every export failed).
+   *  An index without it is from before the model: drawn again. */
+  model?: ModelSnapshot | null;
+  /** Why a 3D model file is missing, as the README says it ("Couldn't export the STEP file: ..."). */
+  modelErrors?: string[];
 }
+
+/** "the STEP file", "the STL file" */
+export const modelFileName = (name: string) => `the ${name.slice(name.lastIndexOf(".") + 1).toUpperCase()} file`;
 
 /** git's id of a blob with these bytes. */
 export function gitBlobSha(bytes: Uint8Array) {
@@ -111,6 +146,8 @@ export interface ReadmeInfo {
 /** "50", "50.5", "1.6": at most two decimals, no trailing zeros. */
 const mm = (v: number) => String(Math.round(v * 100) / 100);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "1.7 MB", "0.2 MB" */
+const megabytes = (bytes: number) => `${Math.max(0.1, Math.round(bytes / 1e5) / 10)} MB`;
 
 /** The section between the markers (markers included). */
 export function managedBlock(info: ReadmeInfo): string {
@@ -132,6 +169,15 @@ export function managedBlock(info: ReadmeInfo): string {
     const head = ["Front", "Back"];
     lines.push("## PCB", "", row(columns.map((c) => head[c])), row(columns.map(() => "---")), ...rows.map((r) => row(columns.map((c) => r[c]))), "");
   }
+  // The 3D model's files on MODEL_REF, relative to blob/<branch>/README.md as GitHub and GitLab show it: blob/<commit>/
+  // (GitHub and GitLab draw an STL in 3D) and raw/<commit>/ (a download)
+  const model = index.model;
+  if (model) {
+    const links: string[] = [];
+    if (model.files[MODEL_FILES.stl] !== undefined) links.push(`[View STL](../${model.commit}/${MODEL_FILES.stl})`);
+    if (model.files[MODEL_FILES.step] !== undefined) links.push(`[Download STEP](../../raw/${model.commit}/${MODEL_FILES.step}) (${megabytes(model.files[MODEL_FILES.step])})`);
+    if (links.length) lines.push(`3D model: ${links.join(" · ")}`, "");
+  }
   const models = index.summary.models;
   const in3d = index.files[RENDER_FILES.isoFront] || index.files[RENDER_FILES.isoBack];
   if (in3d && models?.missing.length)
@@ -148,6 +194,7 @@ export function managedBlock(info: ReadmeInfo): string {
   if (index.files[RENDER_FILES.schematic]) lines.push("## Schematic", "", img(RENDER_FILES.schematic, multi ? "Root schematic sheet" : "Schematic"), "");
   if (multi) lines.push(`Root sheet shown (${index.summary.sheets} sheets total).`, "");
   for (const e of index.errors ?? []) lines.push(`> Couldn't render ${e}`, "");
+  for (const e of index.modelErrors ?? []) lines.push(`> ${e}`, "");
   lines.push(MARK_END);
   return lines.join("\n");
 }

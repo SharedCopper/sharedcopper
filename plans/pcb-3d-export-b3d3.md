@@ -12,7 +12,7 @@ model we should export as well?", then "yes" to this plan). Not started.
   viewer, `<model-viewer>` on a project's website).
 - In git without growing anyone's clone: one snapshot commit on a ref of SharedCopper's own, replaced on each
   board change, pushed to mirrors with the rest.
-- The README section links to them ("View in 3D" to GitHub's STL viewer, "Download STEP").
+- The README section links to them ("3D model: View STL · Download STEP", the STL in GitHub's viewer).
 - Deterministic (same board → same bytes → same snapshot commit), no churn, CI off, no deploy without asking.
 
 ## Decisions (user, 2026-12-06)
@@ -94,7 +94,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 ## Environment
 
 - Branch `t3/pcb-3d-export` (from master `5a7a745`). KiCad patch source: branch `web-3d` in `upstream/kicad`
-  (`web-iso` + 0099, 0100); regenerate with
+  (`web-iso` + 0099, 0100, 0101); regenerate with
   `git -C upstream/kicad format-patch -q --zero-commit --no-signature -N --full-index -o "$PWD/patches/kicad" 4cf93977..web-3d`.
 - Sentinel checkout: `~/build/KiCadWeb-b5cd05d4` (B3d-2's, rbuild). Build:
   `rbuild -- bash -c 'bash scripts/build-deps-wasm.sh occt && env KEEP_GOING=1 bash scripts/build-kicad-wasm.sh build kicad-web-core-mcad'`.
@@ -121,12 +121,20 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        - Test: `server/test/pcb-model-test.ts`.
 3. [x] ESP-XB2: sizes and times recorded (Findings). STL is deterministic; STEP isn't, accepted. GLB comes with
        M13's viewer.
-4. [ ] **Current.** Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
-5. [ ] Tests: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
+4. [x] Server (2026-12-07): `generatedOps` makes the snapshot with the renders (`modelSnapshot`: hash-object,
+       mktree, commit-tree; MODEL_REF moves with master), kept when `PreparedModel.inputs` match (the index's
+       `model`), un-hidden by a second `transfer.hideRefs` entry (`configure` fixes older repositories), pushed
+       `+<sha>:refs/sharedcopper/model` to mirrors, README links `../<sha>/pcb.stl` and `../../raw/<sha>/pcb.step`.
+       Files over 100 MB are left out with a README note (the large-file store waits on open question 3).
+       Per-project option settings are not built (defaults: STEP plain, STL with copper, silkscreen and mask).
+5. [x] Tests (2026-12-07): overlay 47/47 (Windows and sentinel), git-test 51/51 (from scratch: the tips differ, as
+       expected), mirror-test 36/36, KiCad ERC/DRC on the clone, pcb-model-test M1–M5: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
        mirror gets it forced and master not), git-test (real STEP/STL, the same snapshot after a restart; from scratch, the same STL),
        mirror-test, pcb-render-test-like check of the export (bytes the same twice and in a new core).
-6. [ ] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
-7. [ ] Copy review (Gemini 4 Neon) of the README lines; sentinel suites; commit; ask before merging.
+6. [x] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
+7. [ ] **Current.** Copy review done (Gemini 4 Neon: "3D model: [View STL] · [Download STEP] (1.7 MB)", "Couldn't
+       export the STEP file: …", "Left out the STL file: … over GitHub's 100 MB file limit"); committed; ask before
+       merging.
 
 ## Findings / gotchas
 
@@ -168,8 +176,10 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
   library or the repository, as in B3d-2):
   - `pcb.step` (bodies and components): 1.73 MB, 0.8 s.
   - `pcb-detail.step` (+ tracks, pads, zones, silkscreen, mask): 6.31 MB, 1.3 s.
-  - `pcb-plain.stl`: 5.02 MB, 0.5 s.
-  - `pcb.stl` (+ the detail): 17.69 MB, 1.6 s.
+  - `pcb-plain.stl`: 5.02 MB, 0.5 s (ASCII; 0.79 MB binary).
+  - `pcb.stl` (+ the detail): 17.69 MB, 1.6 s (ASCII; 2.78 MB, 1.1 s binary).
+  - KiCad writes ASCII STL (OCCT's `StlAPI_Writer` default), caught by git-test (`solid ` header): patch 0101
+    writes binary.
   - Whole job with the library fetch: 4.8 s cold, 3.6 s warm.
 - **STL is the same bytes every time** (again in the same core, and in a new core). **STEP isn't**, three ways:
   - The header's time stamp: fixed by patch 0100 (`FILE_NAME('esp-xb2-head.step','1970-01-01T00:00:00',…`).
@@ -185,6 +195,16 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
   - It doesn't cause churn: the snapshot is made only when its inputs hash changes, as with the 3D views.
     It means two servers, or a rebuild from scratch, can make different STEP bytes and a different
     snapshot SHA. Accepted (Decisions).
+- README links on GitHub (2026-12-07, temp repo, repo home page): `../<sha>/pcb.stl` becomes
+  `/blob/<sha>/pcb.stl`, `../../raw/<sha>/pcb.stl` becomes `/raw/<sha>/pcb.stl` (200, then raw.githubusercontent.com).
+  Web URLs don't take the ref's name: `/blob/refs/sharedcopper/model/pcb.stl` is a 404 (the API's `?ref=` takes
+  it). So the README links the snapshot by SHA.
+- Because the README links the snapshot by SHA and STEP isn't the same bytes in another core, two rebuilds of a
+  repository from scratch differ in their tip commit (README.md and the render index); the commits before it, the
+  tip's other files, and the STL are the same. git-test checks that. A rebuild never matched the original history
+  anyway (renders only on the last commit of a sync).
+- GitLab (`/-/blob/master/README.md` → `/-/blob/<sha>/…`, `/-/raw/<sha>/…`) and Forgejo (`src/branch/…`) links are
+  not verified.
 - STL has no colour, so GitHub's viewer draws one grey. Silkscreen and mask add little there; copper shows as
   relief. The colours belong to GLB.
 

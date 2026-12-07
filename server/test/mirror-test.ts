@@ -238,6 +238,7 @@ try {
   let host = refsOf(glUrl, true);
   let sc = refsOf(scUrl);
   check("token mirror: the first sync pushed master", st?.result === "pushed" && host.get("refs/heads/master") === sc.get("refs/heads/master") && !!sc.get("refs/heads/master"), { st, host: [...host], sc: [...sc] });
+  check("token mirror: and the 3D model's ref (B3d-3)", !!sc.get("refs/sharedcopper/model") && host.get("refs/sharedcopper/model") === sc.get("refs/sharedcopper/model"), { host: [...host], sc: [...sc] });
   const db = Buffer.concat([join(data, "sharedcopper.db"), join(data, "sharedcopper.db-wal")].filter(existsSync).map((p) => readFileSync(p)));
   check("token mirror: the token isn't in the database in clear", db.length > 0 && !db.includes(TOKEN));
   check("token mirror: git authenticated as the token's user", hostLog().some((e) => e.git === "gl/acme/board" && e.user === "sc-bot") && !hostLog().some((e) => e.git === "gl/acme/board" && e.user === "refused" && e.auth === "basic"));

@@ -222,16 +222,22 @@ export class BoardRenderer {
     return (await this.prepare(board, tree, views)).draw();
   }
 
-  /** The views' model files found (the library's by path only: fetched when drawn). */
-  async prepare(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<PreparedViews> {
+  /** The board's models found once (the library's by path only: fetched when drawn or exported), for its views and
+   *  its model files. */
+  async prepareBoard(board: BoardFiles, tree: Map<string, Uint8Array>): Promise<{ views(views: RenderViews): PreparedViews; model(exports: ModelExports): PreparedModel }> {
     const found = await this.find(board, tree);
-    return { inputs: this.inputs(found, board, views), draw: () => this.draw(board, views, found) };
+    return {
+      views: (views) => ({ inputs: this.inputs(found, board, views), draw: () => this.draw(board, views, found) }),
+      model: (exports) => ({ inputs: this.inputs(found, board, exports), make: () => this.make(board, exports, found) }),
+    };
   }
 
-  /** The model files' models found, as prepare(). */
+  async prepare(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<PreparedViews> {
+    return (await this.prepareBoard(board, tree)).views(views);
+  }
+
   async prepareModel(board: BoardFiles, tree: Map<string, Uint8Array>, exports: ModelExports): Promise<PreparedModel> {
-    const found = await this.find(board, tree);
-    return { inputs: this.inputs(found, board, exports), make: () => this.make(board, exports, found) };
+    return (await this.prepareBoard(board, tree)).model(exports);
   }
 
   private async find(board: BoardFiles, tree: Map<string, Uint8Array>): Promise<FoundModels> {

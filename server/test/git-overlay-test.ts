@@ -12,7 +12,9 @@
 // that keep other files; opaque-only pushes (also while the project is edited live), mixed pushes, the
 // README's section kept to SharedCopper while the user's prose stays; a README without markers left
 // alone; the renders redrawn only when the PCB or schematic changes (or one is edited by hand), the 3D
-// views kept from the base commit when the board hasn't changed; a
+// views kept from the base commit when the board hasn't changed; the 3D model on its own ref (advertised, not
+// cloned, linked from the README, kept or replaced with the board, refused to pushes, forced to the mirror, un-hidden
+// in an older repository); a
 // mirror's opaque-only commits imported as a fast-forward and, when both sides moved, merged (a README
 // conflict settled in SharedCopper's section); a mirror whose project files diverged still goes to a
 // dated branch.
@@ -54,6 +56,8 @@ class FakeSource implements GitProjectSource {
   renders = 0;
   /** 3D views drawn (not kept from the base commit). */
   isoDrawn = 0;
+  /** 3D models made (not kept from the model ref). */
+  modelsMade = 0;
   renderError: string | null = null;
   /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
   renderRetry = false;
@@ -121,12 +125,25 @@ class FakeSource implements GitProjectSource {
     }
     files.set("schematic.svg", Buffer.from(`<svg>schematic ${s.schematic}</svg>\n`));
     const models = { total: 3, missing: this.renderRetry ? [] : [{ reference: "J1", model: "${KIPRJMOD}/../lib/3d/J1.step", reason: "not in the repository" }] };
+    // The 3D model as git-source.ts makes it: kept when made from the same inputs (the board), none while the library
+    // is out of reach
+    let model: GitRenders["model"];
+    const modelInputs = `model of board ${s.board}`;
+    if (this.renderRetry) model = { files: new Map(), models, failed: new Map() };
+    else if (previous.model?.inputs === modelInputs) model = "kept";
+    else {
+      this.modelsMade++;
+      const files = new Map([["pcb.stl", Buffer.from(`STL board ${s.board}\n`)]]);
+      if (!this.renderError) files.set("pcb.step", Buffer.from(`STEP board ${s.board}\n`));
+      model = { files, inputs: modelInputs, models, failed: new Map(this.renderError ? [["pcb.step", "no board outline"]] : []) };
+    }
     return {
       files,
       summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, models, sheets: 1 },
       errors,
       ...(this.renderRetry ? { retry: true } : { inputs: { "3d": iso } }),
       kept,
+      model,
     };
   }
   async importPush(_id: string, push: PushInput): Promise<PushOutcome> {
@@ -273,6 +290,26 @@ try {
   const index1 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
   check("clone: the index names the state and each render's blob", index1.schematic === 0 && index1.board === 0 && index1.version === 2 && Object.keys(index1.files).length === 5 && index1.summary.models?.missing.length === 1, index1);
 
+  // ---- 1b. the 3D model: a commit of its own on refs/sharedcopper/model, advertised but not cloned; the README links it
+  const modelRef = async () => /^([0-9a-f]{40})\trefs\/sharedcopper\/model$/m.exec(await gitOk(c1, ["ls-remote", url]))?.[1] ?? null;
+  const lsRemote1 = await gitOk(c1, ["ls-remote", url]);
+  const model1 = await modelRef();
+  check("model: advertised on refs/sharedcopper/model; SharedCopper's other refs still hidden", !!model1 && !/refs\/sharedcopper\/(staging|mirror)/.test(lsRemote1) && index1.model?.commit === model1, { lsRemote1, model: index1.model });
+  check("model: not in the clone", !(await gitOk(c1, ["for-each-ref"])).includes("sharedcopper") && (await git(c1, ["cat-file", "-e", model1 ?? "0"])).code !== 0);
+  await gitOk(c1, ["fetch", "-q", "origin", "refs/sharedcopper/model:refs/model"]);
+  const modelFiles = (await gitOk(c1, ["ls-tree", "--name-only", "refs/model"])).trim().split("\n");
+  const modelParents = (await gitOk(c1, ["log", "-1", "--format=%P", "refs/model"])).trim();
+  const modelIndex = JSON.parse(await gitOk(c1, ["show", "refs/model:index.json"]));
+  check(
+    "model: fetched by name, a commit with no parent of pcb.step, pcb.stl and index.json, made once",
+    modelFiles.join() === "index.json,pcb.step,pcb.stl" && modelParents === "" && (await gitOk(c1, ["show", "refs/model:pcb.stl"])) === "STL board 0\n" && modelIndex.files["pcb.step"] === 13 && modelIndex.board === 0 && source.modelsMade === 1,
+    { modelFiles, modelParents, modelIndex, made: source.modelsMade },
+  );
+  check("model: the README links it on the host (blob/ for the STL, raw/ for the STEP)", readme1.includes(`3D model: [View STL](../${model1}/pcb.stl) · [Download STEP](../../raw/${model1}/pcb.step) (0.1 MB)`), readme1);
+  // (forced, or git itself stops it as a non-fast-forward before asking the server)
+  const r1b = await git(c1, ["push", "origin", "+HEAD:refs/sharedcopper/model"]);
+  check("model: a push to its ref is refused", r1b.code !== 0 && /only accepts pushes to master|non-fast-forward/.test(r1b.err) && (await modelRef()) === model1, r1b.err);
+
   // ---- 2. no churn: a fetch with nothing new makes nothing, draws nothing
   const tip1 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
@@ -320,6 +357,8 @@ try {
     source.renders === 2 && readme4.startsWith("# Fake Board\n\nMy own intro.\n\n" + MARK_START) && readme4.endsWith(`${MARK_END}\n\n## Notes\n\nKeep this.\n`) && readme4.includes("2 footprints (1 front, 1 back)") && read(c1, ".sharedcopper/renders/pcb-front.svg") === "<svg>front 1</svg>\n",
     { renders: source.renders, readme4 },
   );
+  const model4 = await modelRef();
+  check("model: a PCB edit makes a new snapshot, the ref replaced, the README links it", !!model4 && model4 !== model1 && source.modelsMade === 2 && readme4.includes(`(../${model4}/pcb.stl)`) && !readme4.includes(model1!), { model4, made: source.modelsMade });
   const editCommitFiles = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n").sort();
   check("live edits: the commit changes only the project, the renders and README.md", editCommitFiles.every((f) => /^(fake\.kicad_(sch|pcb)|\.sharedcopper\/renders\/|README\.md$)/.test(f)), editCommitFiles);
 
@@ -406,6 +445,11 @@ try {
   await gitOk(c1, ["pull", "-q"]);
   const readme10 = read(c1, "README.md")!;
   check("a failed render: left out, the README says why", !readme10.includes("pcb-front.svg") && readme10.includes("> Couldn't render the PCB's front: no outline") && read(c1, ".sharedcopper/renders/pcb-front.svg") === null, readme10);
+  check(
+    "a failed model export: the other file linked, the README says why",
+    readme10.includes("3D model: [View STL](../") && !readme10.includes("Download STEP") && readme10.includes("> Couldn't export the STEP file: no board outline"),
+    readme10,
+  );
   source.renderError = null;
   source.edit("board", "Bob");
   await gitOk(c1, ["pull", "-q"]);
@@ -422,7 +466,9 @@ try {
       read(c1, ".sharedcopper/renders/pcb-iso-front.png") === null &&
       readme10b.includes("> Couldn't render the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync") &&
       !readme10b.includes("pcb-iso-front.png") &&
-      !readme10b.includes("are missing"),
+      !readme10b.includes("are missing") &&
+      !readme10b.includes("View STL") &&
+      index10.model === null,
     { index10, readme10b },
   );
   source.renderRetry = false;
@@ -440,6 +486,8 @@ try {
 
   // ---- 10c. a schematic-only change keeps the 3D views (seconds each to draw); one changed by hand is drawn again
   const drawn10 = source.isoDrawn;
+  const made10 = source.modelsMade;
+  const model10 = await modelRef();
   source.edit("schematic", "Alice");
   await gitOk(c1, ["pull", "-q"]);
   const changed10c = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n");
@@ -447,6 +495,11 @@ try {
     "schematic only: the 3D views kept from the base commit, not drawn again",
     source.isoDrawn === drawn10 && changed10c.includes(".sharedcopper/renders/schematic.svg") && !changed10c.some((f) => f.includes("pcb-iso")) && JSON.parse(read(c1, ".sharedcopper/renders/index.json")!).inputs?.["3d"] !== undefined,
     { isoDrawn: source.isoDrawn, changed10c },
+  );
+  check(
+    "schematic only: the 3D model kept (the same snapshot, not made again)",
+    source.modelsMade === made10 && (await modelRef()) === model10 && JSON.parse(read(c1, ".sharedcopper/renders/index.json")!).model?.commit === model10,
+    { made: source.modelsMade, made10, model10 },
   );
   write(c1, ".sharedcopper/renders/pcb-iso-front.png", "not a PNG\n");
   await gitOk(c1, ["commit", "-q", "-am", "Hand-edited 3D view"]);
@@ -464,6 +517,8 @@ try {
   const m1 = join(out, "m1");
   await gitOk(out, [...adminArgs, "clone", "-q", mirrorUrl, m1]);
   check("mirror: pushed master, README and docs included", st.result === "pushed" && (await head(m1)) === (await head(c1, "origin/master")) && read(m1, "docs/notes.md") === "notes, v2\n" && read(m1, "README.md")!.includes(MARK_START), st);
+  const mirrorModel = async () => /^([0-9a-f]{40})\trefs\/sharedcopper\/model$/m.exec(await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl]))?.[1] ?? null;
+  check("mirror: the 3D model's ref pushed too", (await mirrorModel()) === (await modelRef()) && !!(await modelRef()));
 
   // ---- 12. a README edit on the mirror while SharedCopper has live edits: a fast-forward, then ours on top
   write(m1, "README.md", read(m1, "README.md")!.replace("After.", "After, edited on GitHub."));
@@ -499,6 +554,8 @@ try {
     st.result === "merged" && (await head(m1)) === st.ours && mergeParents.join() === [ours13, erin2].join() && read(m1, "docs/from-github.md") === "hello\n" && read(m1, "fake.kicad_pcb")!.includes(`(version ${source.live().board})`),
     { st, parents, mergeParents, ours13, erin2 },
   );
+  const model13 = await modelRef();
+  check("mirror: a PCB edit's new 3D model replaces the mirror's (only that ref forced)", !!model13 && model13 !== model10 && (await mirrorModel()) === model13, { model13, model10, mirror: await mirrorModel() });
 
   // ---- 14. diverged, both sides changed the README's section: the conflict settled in SharedCopper's section
   const r14 = read(m1, "README.md")!;
@@ -544,8 +601,21 @@ try {
   st = await bridge.syncMirror("p1", remote);
   check("diverged with a project file on the mirror: SharedCopper's master on a dated branch, the mirror's left alone", st.result === "diverged" && !!st.branch?.startsWith("sharedcopper/") && (await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl, "refs/heads/master"])).startsWith(erin3), st);
 
+  // ---- 15b. a repository from before the model ref (its transfer.hideRefs hid it): set as REPO_CONFIG says
+  const repoDir = join(out, "p1/git/repo.git");
+  await gitOk(repoDir, ["config", "--unset-all", "transfer.hideRefs"]);
+  await gitOk(repoDir, ["config", "transfer.hideRefs", "refs/sharedcopper"]);
+  const bridge2 = new FileGitBridge({ source, commits, maxBytes: 50 << 20, log: (m) => serverLog.push(m) });
+  try {
+    await bridge2.syncMirror("p1", remote);
+  } finally {
+    await bridge2.close();
+  }
+  const hide = (await gitOk(repoDir, ["config", "--get-all", "transfer.hideRefs"])).trim().split("\n");
+  check("an older repository: the model ref un-hidden on the next sync", hide.join() === "refs/sharedcopper,!refs/sharedcopper/model", hide);
+
   // ---- 16. the history is linear where SharedCopper made it, and git fsck is happy
-  const fsck = await git(join(out, "p1/git/repo.git"), ["fsck", "--strict", "--no-progress"]);
+  const fsck = await git(repoDir, ["fsck", "--strict", "--no-progress"]);
   check("git fsck --strict on SharedCopper's repository", fsck.code === 0, fsck.err);
 } catch (e) {
   failed = true;

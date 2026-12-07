@@ -532,6 +532,12 @@ git push                                          # your commits, imported as ed
   - without them: yours alone, never touched (the renders are still kept current, to embed as you like).
     Add an empty pair of the markers to have the section filled in again.
 
+  The board's 3D model (`pcb.step` for mechanical CAD, `pcb.stl` with copper, silkscreen and mask for viewing)
+  isn't on any branch: it's a commit of its own on `refs/sharedcopper/model`, replaced when the board changes, so
+  clones stay small. Get it with `git fetch origin refs/sharedcopper/model` (then `git show FETCH_HEAD:pcb.step`);
+  mirrors get it too, and the README section links it there ("View STL", "Download STEP"). The ESP-XB2 head board
+  makes 1.7 MB of STEP and 2.8 MB of STL in about 2 s (the job worker's core with OCCT, `kicad-web-core-mcad`).
+
   They ride in SharedCopper's next commit for live edits (and in its own commit, "Update renders and
   README", at a mirror sync), never in a commit of their own on a plain fetch, so your next push doesn't
   need a pull first.
