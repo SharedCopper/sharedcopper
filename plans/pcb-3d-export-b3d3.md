@@ -29,6 +29,8 @@ model we should export as well?", then "yes" to this plan). Not started.
   (user 2026-12-07).
 - Large files: the user asked for a better plan than "leave it out over 100 MB" (2026-12-07). See "Large files"
   below, proposed and not yet approved.
+- STEP needn't be the same bytes every time (user 2026-12-07: "byte identical is nice... not required"). The
+  inputs hash keeps snapshots from churning; a rebuild from scratch may make a different snapshot SHA.
 - Temporary private test repositories on the user's GitHub are allowed (user: "you may create temp private test
   repos").
 
@@ -113,15 +115,15 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        - deps.sh: OCCT's STL, VRML, glTF, PLY and RWMesh toolkits, and RapidJSON for glTF.
        - core-harness: `core_harness_3d_export` (the exporter's sources against the real OCCT headers) and
          `kicad-web-core-mcad`, which is embind.cpp plus `pcb_exports_3d.cpp`. That file registers kicad-cli's
-         step, stpz, stl, glb, brep, xao, ply and vrml commands through `KICADWEB::AddPcbExport`.
+         step, stpz, stl, glb, brep, xao and ply commands through `KICADWEB::AddPcbExport`.
        - Server: the job worker loads `kicad-web-core-mcad`; there's a `pcbModel` job, and
          `BoardRenderer.prepareModel()`, which shares the model lookup and the inputs hash with the views.
        - Test: `server/test/pcb-model-test.ts`.
-3. [ ] **Current.** ESP-XB2: sizes and times recorded (Findings); GLB not tried yet. STL is deterministic; STEP
-       isn't yet (open question 5).
-4. [ ] Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
+3. [x] ESP-XB2: sizes and times recorded (Findings). STL is deterministic; STEP isn't, accepted. GLB comes with
+       M13's viewer.
+4. [ ] **Current.** Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
 5. [ ] Tests: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
-       mirror gets it forced and master not), git-test (real STEP/STL, same SHAs after restart and from scratch),
+       mirror gets it forced and master not), git-test (real STEP/STL, the same snapshot after a restart; from scratch, the same STL),
        mirror-test, pcb-render-test-like check of the export (bytes the same twice and in a new core).
 6. [ ] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
 7. [ ] Copy review (Gemini 4 Neon) of the README lines; sentinel suites; commit; ask before merging.
@@ -182,7 +184,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
     styled shapes, likely from thread timing or addresses.
   - It doesn't cause churn: the snapshot is made only when its inputs hash changes, as with the 3D views.
     It means two servers, or a rebuild from scratch, can make different STEP bytes and a different
-    snapshot SHA. See open question 5.
+    snapshot SHA. Accepted (Decisions).
 - STL has no colour, so GitHub's viewer draws one grey. Silkscreen and mask add little there; copper shows as
   relief. The colours belong to GLB.
 
@@ -191,10 +193,6 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
 4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
    never break? Recommend yes: bounded by the number of releases.
-
-5. Make STEP the same bytes: reset OCCT's two counters per write (a patch to OCCT in deps.sh, and an upstream
-   report) and trace the colour-style order. Recommend doing it before the snapshot lands, so snapshot SHAs are
-   reproducible like the renders'. Alternatively accept it, since the inputs hash already prevents churn.
 
 ## Things not to do
 
