@@ -33,6 +33,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0100** STEP export writes the time of writing into the header, so the same board exports to a different
   file each time; it honours `SOURCE_DATE_EPOCH` now (reproducible-builds.org), for exports kept in version
   control or compared.
+- **0101** STL export writes ASCII (OCCT's default): a board with its copper, silkscreen and mask is 17.7 MB where
+  binary STL is about 3.5 MB, which every viewer and slicer reads too.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find

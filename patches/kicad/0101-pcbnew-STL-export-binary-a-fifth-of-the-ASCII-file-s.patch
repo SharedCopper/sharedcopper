@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 7 Dec 2026 12:40:27 -0800
+Subject: [PATCH] pcbnew: STL export: binary, a fifth of the ASCII file's size
+
+OCCT's StlAPI_Writer writes ASCII unless told otherwise. A board with its
+copper, silkscreen and mask is 17.7 MB as ASCII and about 3.5 MB as binary.
+3D viewers and slicers read both. Binary keeps vertices as 32-bit floats,
+which is finer than the tessellation tolerance.
+---
+ pcbnew/exporters/step/step_pcb_model.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/exporters/step/step_pcb_model.cpp b/pcbnew/exporters/step/step_pcb_model.cpp
+index ac03f0568aafb445fd152ed23951f1abb15065f8..aee8a08f04d243b1fe0898a1d9420b04229f6dfe 100644
+--- a/pcbnew/exporters/step/step_pcb_model.cpp
++++ b/pcbnew/exporters/step/step_pcb_model.cpp
+@@ -4326,7 +4326,11 @@ bool STEP_PCB_MODEL::WriteSTL( const wxString& aFileName )
+     if( !workCWD.IsEmpty() )
+         wxSetWorkingDirectory( workCWD );
+ 
+-    bool success = StlAPI_Writer().Write( getOneShape( m_assy ), tmpFname );
++    // Binary STL: a fifth of the ASCII file's size, with the same single-precision vertices viewers read
++    StlAPI_Writer writer;
++    writer.ASCIIMode() = false;
++
++    bool success = writer.Write( getOneShape( m_assy ), tmpFname );
+ 
+     if( success )
+     {
