@@ -61,7 +61,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **Deterministic results across peers:** 0050 (drag item sets in KIID order), 0063 (write teardrop
   zones' UUIDs so every load names them alike), 0078 (a schematic plot's items of one type and layer in
   KIID order, not R-tree order), 0079 (DXF block handles in one evaluation order, PDF bookmarks with a
-  stable sort), 0080 (a SPICE model port's name from its first hierarchical label in KIID order).
+  stable sort), 0080 (a SPICE model port's name from its first hierarchical label in KIID order), 0098 (the
+  raytracer's random numbers per thread, seeded by block and SSAO row: the same `pcb render` image every time).
 - **Frameless tools and headless hosts:** 0021, 0045 (layer order outside the canvas), 0028
   (router), 0029, 0030, 0047, 0049 (selection), 0031 (exchange), 0034 (align), 0035 (placement),
   0048, 0052, 0053, 0056 (schematic edit, wire, place, sheet tools), 0054 (annotate), 0055
@@ -73,7 +74,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   a function of its own, for a headless navigator), 0077 (the schematic plot and netlist jobs out of the
   jobs handler, so a host runs them without `kicad-cli`), 0081 (the board export jobs, BOM to ODB++, out of
   the jobs handler as `PCB_EXPORT_JOBS`, on whatever board the host names, so a host runs `kicad-cli`'s own
-  `pcb export` commands against a board it has).
+  `pcb export` commands against a board it has), 0097 (`pcb render`'s 3D render job joins them in
+  `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in
@@ -83,8 +85,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 
 ## 4. Applies only to SharedCopper
 
-- **Our build target:** 0003, 0014, 0015, 0017, 0018, 0036, 0075 (`KICAD_WEB_CORE` source sets and
-  archives), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
+- **Our build target:** 0003, 0014, 0015, 0017, 0018 (the 3D model math, `S3D_CACHE` and the 3D viewer
+  settings in; its model loaders stay out), 0036, 0075 (`KICAD_WEB_CORE` source sets and archives), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
   EMF/WMF and database libraries from our core).
 - **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
 

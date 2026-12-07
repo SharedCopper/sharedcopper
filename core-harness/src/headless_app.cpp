@@ -5,8 +5,8 @@
  *
  * Mirrors what kicad-cli does before running a PCB job (kicad/kicad_cli.cpp PGM_KICAD::OnPgmInit
  * and pcbnew/pcbnew.cpp IFACE::OnKifaceStart), minus the parts that belong to the desktop
- * application: the job handler (the board export jobs run through pcb_exports.h instead), API handlers,
- * git merge drivers and the 3D viewer settings. The other faces and the jobs pcbnew's face runs are the
+ * application: the job handler (the board export jobs run through pcb_exports.h instead), API handlers and
+ * git merge drivers. The other faces and the jobs pcbnew's face runs are the
  * program's (HeadlessFaces()).
  * The program/kiface shape follows KiCad's qa/qa_utils/test_app_main.cpp.
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
@@ -16,6 +16,7 @@
 
 #include <clocale>
 
+#include <3d_viewer/eda_3d_viewer_settings.h>
 #include <footprint_editor_settings.h>
 #include <kiface_base.h>
 #include <kiplatform/app.h>
@@ -50,6 +51,7 @@ struct HEADLESS_KIFACE : public KIFACE_BASE
 
         SETTINGS_MANAGER& mgr = aProgram->GetSettingsManager();
         mgr.RegisterSettings( new FOOTPRINT_EDITOR_SETTINGS );
+        mgr.RegisterSettings( new EDA_3D_VIEWER_SETTINGS );    // pcb render's defaults
         mgr.RegisterSettings( KifaceSettings() );
 
         return start_common( aCtlBits );

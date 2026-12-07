@@ -29,6 +29,7 @@
 #include <cli/command_pcb_export_stackup.h>
 #include <cli/command_pcb_export_stats.h>
 #include <cli/command_pcb_export_svg.h>
+#include <cli/command_pcb_render.h>
 #include <cli/exit_codes.h>
 
 #include <board.h>
@@ -136,7 +137,7 @@ private:
 };
 
 
-/// kicad-cli's `pcb export` commands this core runs, as kicad_cli.cpp makes them
+/// kicad-cli's `pcb export` commands this core runs, and `pcb render`, as kicad_cli.cpp makes them
 std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
 {
     static const std::map<std::string, std::function<std::unique_ptr<CLI::COMMAND>()>> commands = {
@@ -154,6 +155,7 @@ std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
         { "png", [] { return std::make_unique<CLI::PCB_EXPORT_PNG_COMMAND>(); } },
         { "pos", [] { return std::make_unique<CLI::PCB_EXPORT_POS_COMMAND>(); } },
         { "ps", [] { return std::make_unique<CLI::PCB_EXPORT_PS_COMMAND>(); } },
+        { "render", [] { return std::make_unique<CLI::PCB_RENDER_COMMAND>(); } },
         { "stackup", [] { return std::make_unique<CLI::PCB_EXPORT_STACKUP_COMMAND>(); } },
         { "stats", [] { return std::make_unique<CLI::PCB_EXPORT_STATS_COMMAND>(); } },
         { "svg", [] { return std::make_unique<CLI::PCB_EXPORT_SVG_COMMAND>(); } },
@@ -239,6 +241,11 @@ bool arguments( const std::string& aCommand, const std::string& aJson, const std
         }
     }
 
+    // `pcb render` takes its image format from the output file's extension (and refuses without one): a PNG in
+    // the call's folder (a relative output is the job's temp output directory's)
+    if( aCommand == "render" )
+        aArgs->insert( aArgs->end(), { "--output", "render.png" } );
+
     aArgs->push_back( aInput );
     return true;
 }
@@ -289,6 +296,7 @@ int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aPro
         { "ipc2581", &PCB_EXPORT_JOBS::JobExportIpc2581 },
         { "ipcd356", &PCB_EXPORT_JOBS::JobExportIpcD356 },
         { "odb", &PCB_EXPORT_JOBS::JobExportOdb },
+        { "render", &PCB_EXPORT_JOBS::JobExportRender },
     };
 
     auto it = run.find( aJob->GetType() );

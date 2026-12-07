@@ -6,6 +6,7 @@
 #   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
 #   kicad-web-import  wasm only: the importers of other tools' boards, apart from the core
+#   kicad-web-models  wasm only: KiCad's 3D model loaders and OCCT, scenes for the core (model_scenes.h)
 
 add_compile_definitions( PCBNEW )
 
@@ -57,6 +58,98 @@ if( NOT EMSCRIPTEN )
     # Cairo compositor, which libkigal.so keeps hidden (no GAL_API), so build it in.
     target_sources( core_harness_view PRIVATE ${CMAKE_SOURCE_DIR}/common/gal/cairo/cairo_compositor.cpp )
 endif()
+
+# KiCad's 3D view without OpenGL (plans/pcb-iso-renders.md, M13's foundation): the board adapter, the raytracer
+# `pcb render` draws with, the 3D model cache and KiCad's scene library (kicad_3dsg). Models are loaded from the
+# host's scenes (model_scenes.cpp, built in place of the plugin manager that opens loader plugins as shared
+# libraries): the loaders and OCCT are in kicad-web-models, not here.
+set( KICADWEB_3D_DIR ${CMAKE_SOURCE_DIR}/3d-viewer )
+set( KICADWEB_RAY_DIR ${KICADWEB_3D_DIR}/3d_rendering/raytracing )
+set( KICADWEB_SG_SRCS
+    sg_base.cpp sg_node.cpp sg_helpers.cpp scenegraph.cpp sg_appearance.cpp sg_faceset.cpp sg_shape.cpp
+    sg_colors.cpp sg_coords.cpp sg_normals.cpp sg_index.cpp sg_coordindex.cpp ifsg_node.cpp ifsg_transform.cpp
+    ifsg_appearance.cpp ifsg_index.cpp ifsg_coordindex.cpp ifsg_colors.cpp ifsg_coords.cpp ifsg_faceset.cpp
+    ifsg_normals.cpp ifsg_shape.cpp ifsg_api.cpp
+    )
+list( TRANSFORM KICADWEB_SG_SRCS PREPEND ${KICADWEB_3D_DIR}/3d_cache/sg/ )
+
+# kicad_3dsg, for the core and the models module alike
+add_library( core_harness_sg STATIC ${KICADWEB_SG_SRCS} )
+target_compile_definitions( core_harness_sg PRIVATE COMPILE_SGLIB )
+target_include_directories( core_harness_sg PRIVATE ${CMAKE_SOURCE_DIR}/include ${KICADWEB_3D_DIR} )
+target_link_libraries( core_harness_sg PUBLIC ${wxWidgets_LIBRARIES} )
+
+add_library( core_harness_3d STATIC
+    src/model_scenes.cpp
+    src/model_scene_name.cpp
+    ${KICADWEB_3D_DIR}/3d_cache/3d_cache.cpp
+    ${KICADWEB_3D_DIR}/3d_cache/model_substitution_helpers.cpp
+    ${KICADWEB_3D_DIR}/3d_canvas/board_adapter.cpp
+    ${KICADWEB_3D_DIR}/3d_canvas/create_layer_items.cpp
+    ${KICADWEB_3D_DIR}/3d_canvas/create_3Dgraphic_brd_items.cpp
+    ${KICADWEB_RAY_DIR}/accelerators/accelerator_3d.cpp
+    ${KICADWEB_RAY_DIR}/accelerators/bvh_packet_traversal.cpp
+    ${KICADWEB_RAY_DIR}/accelerators/bvh_pbrt.cpp
+    ${KICADWEB_RAY_DIR}/accelerators/container_3d.cpp
+    ${KICADWEB_RAY_DIR}/accelerators/container_2d.cpp
+    ${KICADWEB_RAY_DIR}/PerlinNoise.cpp
+    ${KICADWEB_RAY_DIR}/create_scene.cpp
+    ${KICADWEB_RAY_DIR}/render_3d_raytrace_base.cpp
+    ${KICADWEB_RAY_DIR}/render_3d_raytrace_ram.cpp
+    ${KICADWEB_RAY_DIR}/frustum.cpp
+    ${KICADWEB_RAY_DIR}/material.cpp
+    ${KICADWEB_RAY_DIR}/mortoncodes.cpp
+    ${KICADWEB_RAY_DIR}/ray.cpp
+    ${KICADWEB_RAY_DIR}/raypacket.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/bbox_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/filled_circle_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/layer_item_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/object_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/polygon_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/4pt_polygon_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/ring_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/round_segment_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes2D/triangle_2d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/bbox_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/bbox_3d_ray.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/cylinder_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/dummy_block_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/frustum_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/layer_item_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/object_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/plane_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/round_segment_3d.cpp
+    ${KICADWEB_RAY_DIR}/shapes3D/triangle_3d.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/buffers_debug.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/3d_placeholder_utils.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/render_3d_base.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/color_rgba.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/image.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/post_shader.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/post_shader_ssao.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/track_ball.cpp
+    ${KICADWEB_3D_DIR}/3d_rendering/trackball.cpp
+    ${KICADWEB_3D_DIR}/3d_viewer/eda_3d_viewer_settings.cpp
+    ${KICADWEB_3D_DIR}/3d_fastmath.cpp
+    )
+
+target_include_directories( core_harness_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/pcbnew
+    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/common/dialogs
+    ${CMAKE_SOURCE_DIR}/include/gal/opengl
+    ${CMAKE_SOURCE_DIR}
+    ${KICADWEB_3D_DIR}
+    ${KICADWEB_3D_DIR}/3d_canvas
+    ${KICADWEB_3D_DIR}/3d_cache
+    ${KICADWEB_3D_DIR}/3d_rendering
+    ${KICADWEB_3D_DIR}/3d_viewer
+    ${CMAKE_BINARY_DIR}
+    $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
+    )
+
+target_link_libraries( core_harness_3d PUBLIC core_harness_sg ${KICADWEB_HARNESS_LIBS} )
 
 # kicad-cli's own command objects for the board exports (pcb_exports.cpp): they read the options as kicad-cli
 # does and send the job through the headless KIWAY.
@@ -183,6 +276,7 @@ add_library( core_harness_common STATIC
     ${KICADWEB_CLI_DIR}/command_pcb_export_stackup.cpp
     ${KICADWEB_CLI_DIR}/command_pcb_export_stats.cpp
     ${KICADWEB_CLI_DIR}/command_pcb_export_svg.cpp
+    ${KICADWEB_CLI_DIR}/command_pcb_render.cpp
     )
 
 foreach( lib core_harness_base core_harness_import core_harness_common )
@@ -200,7 +294,8 @@ foreach( lib core_harness_base core_harness_import core_harness_common )
         )
 endforeach()
 
-target_link_libraries( core_harness_base PUBLIC argparse::argparse ${KICADWEB_HARNESS_LIBS} )
+# (with the 3D subset: the headless app registers the 3D viewer's settings, pcb render's defaults)
+target_link_libraries( core_harness_base PUBLIC argparse::argparse core_harness_3d ${KICADWEB_HARNESS_LIBS} )
 target_link_libraries( core_harness_import PUBLIC core_harness_base )
 target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 
@@ -282,4 +377,60 @@ if( EMSCRIPTEN )
     set_target_properties( kicad-web-import PROPERTIES SUFFIX ".mjs" )
     # the core and the importer ship together: building the core builds both
     add_dependencies( kicad-web-core kicad-web-import )
+
+    # The models module (models_embind.cpp): KiCad's 3D model loaders and OCCT, which the core leaves out. The
+    # server loads it to turn a board's models into scenes for the core's renders; M13's 3D viewer will, lazily,
+    # in the browser. OCCT is the sysroot's (scripts/wasm/deps.sh occt), not the core's version-header stub.
+    find_path( KICADWEB_OCCT_INCLUDE_DIR Standard_Version.hxx PATH_SUFFIXES opencascade REQUIRED )
+    set( KICADWEB_OCCT_LIBRARIES )
+    foreach( tk TKDESTEP TKDEIGES TKDE TKXCAF TKVCAF TKV3d TKService TKXSBase TKCAF TKLCAF TKCDF TKTObj
+                TKMesh TKShHealing TKBool TKBO TKPrim TKTopAlgo TKGeomAlgo TKHLR TKBRep TKGeomBase TKG3d TKG2d
+                TKMath TKernel )
+        find_library( KICADWEB_OCCT_${tk} NAMES ${tk} REQUIRED )
+        list( APPEND KICADWEB_OCCT_LIBRARIES ${KICADWEB_OCCT_${tk}} )
+    endforeach()
+
+    # kicad_3d_import's loaders (plugins/3d/CMakeLists.txt), without its preview queue
+    set( KICADWEB_3D_IMPORT_DIR ${CMAKE_SOURCE_DIR}/plugins/3d )
+    set( KICADWEB_3D_IMPORT_SRCS
+        model_import.cpp oce/loadmodel.cpp
+        vrml/vrml.cpp vrml/vrml_line_reader.cpp vrml/x3d.cpp vrml/wrlproc.cpp vrml/wrlfacet.cpp
+        vrml/v2/vrml2_node.cpp vrml/v2/vrml2_base.cpp vrml/v2/vrml2_transform.cpp vrml/v2/vrml2_shape.cpp
+        vrml/v2/vrml2_appearance.cpp vrml/v2/vrml2_material.cpp vrml/v2/vrml2_faceset.cpp
+        vrml/v2/vrml2_lineset.cpp vrml/v2/vrml2_pointset.cpp vrml/v2/vrml2_coords.cpp vrml/v2/vrml2_norms.cpp
+        vrml/v2/vrml2_color.cpp vrml/v2/vrml2_box.cpp vrml/v2/vrml2_switch.cpp vrml/v2/vrml2_inline.cpp
+        vrml/v1/vrml1_node.cpp vrml/v1/vrml1_base.cpp vrml/v1/vrml1_group.cpp vrml/v1/vrml1_separator.cpp
+        vrml/v1/vrml1_material.cpp vrml/v1/vrml1_matbinding.cpp vrml/v1/vrml1_coords.cpp
+        vrml/v1/vrml1_switch.cpp vrml/v1/vrml1_faceset.cpp vrml/v1/vrml1_transform.cpp
+        vrml/v1/vrml1_shapehints.cpp
+        vrml/x3d/x3d_appearance.cpp vrml/x3d/x3d_base.cpp vrml/x3d/x3d_coords.cpp vrml/x3d/x3d_ifaceset.cpp
+        vrml/x3d/x3d_ops.cpp vrml/x3d/x3d_shape.cpp vrml/x3d/x3d_transform.cpp
+        )
+    list( TRANSFORM KICADWEB_3D_IMPORT_SRCS PREPEND ${KICADWEB_3D_IMPORT_DIR}/ )
+
+    add_executable( kicad-web-models src/models_embind.cpp src/model_scene_name.cpp ${KICADWEB_3D_IMPORT_SRCS} )
+    target_compile_definitions( kicad-web-models PRIVATE COMPILE_3D_IMPORT )
+    # The real OCCT headers ahead of the core's stub (web/include/occ, on every target's path)
+    target_include_directories( kicad-web-models SYSTEM BEFORE PRIVATE ${KICADWEB_OCCT_INCLUDE_DIR} )
+    target_include_directories( kicad-web-models PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}
+        ${KICADWEB_3D_IMPORT_DIR}/vrml
+        ${KICADWEB_3D_IMPORT_DIR}/vrml/v1
+        ${KICADWEB_3D_IMPORT_DIR}/vrml/v2
+        ${KICADWEB_3D_IMPORT_DIR}/vrml/x3d
+        $<TARGET_PROPERTY:gzip-hpp,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
+        )
+    target_link_libraries( kicad-web-models PRIVATE core_harness_sg nlohmann_json ${KICADWEB_OCCT_LIBRARIES}
+                           ${wxWidgets_LIBRARIES} ZLIB::ZLIB )
+    target_link_options( kicad-web-models PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -sINITIAL_MEMORY=128MB
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadModels
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        )
+    set_target_properties( kicad-web-models PROPERTIES SUFFIX ".mjs" )
+    add_dependencies( kicad-web-core kicad-web-models )
 endif()

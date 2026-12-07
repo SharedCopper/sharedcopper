@@ -44,6 +44,12 @@ GLM_VERSION=0.9.9.8
 GLM_URL=https://github.com/g-truc/glm/releases/download/0.9.9.8/glm-0.9.9.8.zip
 GLM_SHA256=37e2a3d62ea3322e43593c34bae29f57e3e251ea89f4067506c94043769ade4c
 
+# TOFU (2026-12-06). Open CASCADE for the 3D model loaders (kicad-web-models, not the core): KiCad's
+# STEP/IGES reader. GitHub's tag archive; if its bytes ever change, check the new one and update the sum.
+OCCT_VERSION=8.0.2
+OCCT_URL=https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_2.tar.gz
+OCCT_SHA256=4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c
+
 # Headers only (the library is our stub in web/stubs).
 CURL_VERSION=8.5.0
 CURL_URL=https://curl.se/download/curl-8.5.0.tar.gz

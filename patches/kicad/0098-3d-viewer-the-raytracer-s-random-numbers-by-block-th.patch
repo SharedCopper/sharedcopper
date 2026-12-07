@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 6 Dec 2026 18:50:16 -0800
+Subject: [PATCH] 3d-viewer: the raytracer's random numbers by block, the same
+ image every time
+
+Fast_RandFloat() and Fast_rand() kept one seed for the whole process, shared by
+the render threads without synchronization: which thread drew a block, and in
+what order, changed the random numbers its rays got (soft shadows, reflections,
+SSAO), so two renders of the same board differed by thousands of pixels, and a
+render depended on every render before it in the process.
+
+The seeds are per thread now, and the raytracer seeds each block (and each SSAO
+row) from its index: a render is the same image every time, at any thread count.
+---
+ 3d-viewer/3d_fastmath.cpp                            | 12 ++++++++++--
+ 3d-viewer/3d_fastmath.h                              | 10 +++++++++-
+ .../raytracing/render_3d_raytrace_base.cpp           |  6 ++++++
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/3d-viewer/3d_fastmath.cpp b/3d-viewer/3d_fastmath.cpp
+index ed2dc99d4eeb0ef5646c0340fa3f3d7d34088540..24b72d83a923ecb23b4ee20d888e585e832643ac 100644
+--- a/3d-viewer/3d_fastmath.cpp
++++ b/3d-viewer/3d_fastmath.cpp
+@@ -34,7 +34,7 @@
+ 
+ 
+ // set the initial seed to whatever you like
+-static int s_randSeed = 1;
++static thread_local int s_randSeed = 1;
+ 
+ // fast rand float, using full 32bit precision
+ // returns in the range [-1, 1] (not confirmed)
+@@ -49,7 +49,7 @@ float Fast_RandFloat()
+ // Fast rand, as described here:
+ // http://wiki.osdev.org/Random_Number_Generator
+ 
+-static unsigned long int s_nextRandSeed = 1;
++static thread_local unsigned long int s_nextRandSeed = 1;
+ 
+ int Fast_rand( void ) // RAND_MAX assumed to be 32767
+ {
+@@ -62,3 +62,11 @@ void Fast_srand( unsigned int seed )
+ {
+     s_nextRandSeed = seed;
+ }
++
++
++void Fast_RandSeed( unsigned int aSeed )
++{
++    // The multiplicative generator stays at 0 once there: keep its seed odd
++    s_randSeed = static_cast<int>( aSeed * 2 + 1 );
++    s_nextRandSeed = aSeed;
++}
+diff --git a/3d-viewer/3d_fastmath.h b/3d-viewer/3d_fastmath.h
+index 2f049d7ec5d5237b4770f7b3e794efa53b895b91..a32487cb628ab66541f7033dcc5c4eb6a5b742aa 100644
+--- a/3d-viewer/3d_fastmath.h
++++ b/3d-viewer/3d_fastmath.h
+@@ -45,12 +45,20 @@
+ 
+ // Fast Float Random Numbers
+ // a small and fast implementation for random float numbers in the range [-1,1]
+-// This is not thread safe
++// Each thread has its own sequence (Fast_RandSeed() starts it again)
+ float Fast_RandFloat();
+ 
+ int Fast_rand( void );
+ void Fast_srand( unsigned int seed );
+ 
++/**
++ * Restart this thread's Fast_RandFloat() and Fast_rand() sequences from @a aSeed.
++ *
++ * The raytracer seeds each block (and each post-processing row) from its index, so a render draws the same
++ * random numbers for the same pixels whichever thread renders them: the same image every time.
++ */
++void Fast_RandSeed( unsigned int aSeed );
++
+ /**
+  * This part contains some functions from the PBRT 3 source code.
+  * https://github.com/mmp/pbrt-v3/blob/master/src/core/pbrt.h
+diff --git a/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp b/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
+index 1e9394b0c0caefb198b72db504bd05fb47b96c1b..19c770dbd48e711be89b9cd81f9cc51c8946ba50 100644
+--- a/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
++++ b/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
+@@ -468,6 +468,9 @@ void RENDER_3D_RAYTRACE_BASE::renderAntiAliasPackets( const SFVEC4F* aBgColorY,
+ 
+ void RENDER_3D_RAYTRACE_BASE::renderBlockTracing( uint8_t* ptrPBO, signed int iBlock )
+ {
++    // The block's random numbers by its index, not by which thread got it before: the same image every time
++    Fast_RandSeed( static_cast<unsigned int>( iBlock ) );
++
+     // Initialize ray packets
+     const SFVEC2UI& blockPos = m_blockPositions[iBlock];
+     const SFVEC2I blockPosI = SFVEC2I( blockPos.x + m_xoffset, blockPos.y + m_yoffset );
+@@ -703,6 +706,9 @@ void RENDER_3D_RAYTRACE_BASE::postProcessShading( uint8_t* /* ptrPBO */ )
+                 {
+                     SFVEC3F* ptr = &m_shaderBuffer[ y * m_realBufferSize.x ];
+ 
++                    // As for the blocks: the row's random numbers by its index
++                    Fast_RandSeed( static_cast<unsigned int>( y ) );
++
+                     for( signed int x = 0; x < (int)m_realBufferSize.x; ++x )
+                     {
+                         *ptr = m_postShaderSsao.Shade( SFVEC2I( x, y ) );

@@ -1,0 +1,142 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * KiCadWeb: the core's 3D model plugin manager and the board's model list (model_scenes.h). Built in place of
+ * KiCad's 3d-viewer/3d_cache/3d_plugin_manager.cpp, which finds loader plugins as shared libraries: the core
+ * links none, and reads each model's scene, made by the models module, from the host's folder instead.
+ * Compiled against pcbnew's and the 3D viewer's headers.
+ */
+
+#include "model_scenes.h"
+#include "harness.h"
+
+#include <3d_cache/3d_cache.h>
+#include <3d_cache/3d_plugin_manager.h>
+#include <3d_canvas/board_adapter.h>
+#include <board.h>
+#include <common.h>
+#include <filename_resolver.h>
+#include <footprint.h>
+#include <plugins/3dapi/ifsg_api.h>
+#include <project_pcb.h>
+
+#include <nlohmann/json.hpp>
+#include <wx/filename.h>
+#include <wx/utils.h>
+
+#include <cstring>
+
+
+namespace
+{
+
+bool checkTag( const char* aTag, void* aPluginMgr )
+{
+    return aPluginMgr && static_cast<S3D_PLUGIN_MANAGER*>( aPluginMgr )->CheckTag( aTag );
+}
+
+} // namespace
+
+
+S3D_PLUGIN_MANAGER::S3D_PLUGIN_MANAGER()
+{
+    m_FileFilters.emplace_back( _( "All Files" ) + wxT( " (*.*)|*.*" ) );
+}
+
+
+S3D_PLUGIN_MANAGER::~S3D_PLUGIN_MANAGER() = default;
+
+
+std::list<wxString> const* S3D_PLUGIN_MANAGER::GetFileFilters( void ) const noexcept
+{
+    return &m_FileFilters;
+}
+
+
+SCENEGRAPH* S3D_PLUGIN_MANAGER::Load3DModel( const wxString& aFileName, std::string& aPluginInfo )
+{
+    wxString dir;
+
+    if( !wxGetEnv( wxString::FromUTF8( KICADWEB::MODEL_SCENES_ENV ), &dir ) || dir.empty() )
+        return nullptr;
+
+    std::string name = KICADWEB::ModelSceneName( std::string( aFileName.utf8_str() ) );
+
+    if( name.empty() )
+        return nullptr;
+
+    wxFileName scene( dir, wxString::FromUTF8( name ) );
+
+    if( !scene.FileExists() )
+        return nullptr;
+
+    SGNODE* node = S3D::ReadCache( scene.GetFullPath().utf8_str(), this, checkTag );
+
+    if( !node )
+        return nullptr;
+
+    aPluginInfo = KICADWEB::MODEL_SCENE_TAG;
+    // A scene file's root is a SCENEGRAPH; SGNODE is its opaque handle here (3d_cache.cpp casts the same way)
+    return reinterpret_cast<SCENEGRAPH*>( node );
+}
+
+
+void S3D_PLUGIN_MANAGER::ClosePlugins( void )
+{
+}
+
+
+bool S3D_PLUGIN_MANAGER::CheckTag( const char* aTag )
+{
+    return aTag && strcmp( aTag, KICADWEB::MODEL_SCENE_TAG ) == 0;
+}
+
+
+std::string KICADWEB::PcbModels( int aBoard )
+{
+    using json = nlohmann::json;
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !board->GetProject() )
+        return json{ { "ok", false }, { "error", "bad board handle" }, { "models", json::array() } }.dump();
+
+    S3D_CACHE*    cache = PROJECT_PCB::Get3DCacheManager( board->GetProject() );
+    BOARD_ADAPTER adapter;
+    adapter.SetBoard( board );
+    adapter.Set3dCacheManager( cache );
+
+    json models = json::array();
+
+    for( FOOTPRINT* fp : board->Footprints() )
+    {
+        const wxString basePath = adapter.GetFootprintLibraryPath( fp );
+
+        for( const FP_3DMODEL& model : fp->Models() )
+        {
+            if( !model.m_Show || model.m_Filename.empty() )
+                continue;
+
+            std::vector<const EMBEDDED_FILES*> embedded{ fp->GetEmbeddedFiles(), board->GetEmbeddedFiles() };
+            wxString path = cache->GetResolver()->ResolvePath( model.m_Filename, basePath, std::move( embedded ) );
+            std::string pathUtf8( path.utf8_str() );
+
+            // Where the file would be: its variables expanded (an absolute path in the virtual filesystem, or one
+            // relative to the project), for the host to put a missing file there
+            wxFileName expanded( ExpandEnvVarSubstitutions( model.m_Filename, board->GetProject() ) );
+
+            if( expanded.IsAbsolute() )
+                expanded.Normalize( wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE );
+
+            models.push_back( { { "reference", std::string( fp->GetReference().utf8_str() ) },
+                                { "model", std::string( model.m_Filename.utf8_str() ) },
+                                { "expanded", std::string( expanded.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
+                                { "path", pathUtf8 },
+                                { "scene", path.empty() ? std::string() : ModelSceneName( pathUtf8 ) } } );
+        }
+    }
+
+    return json{ { "ok", true },
+                 { "projectDir", std::string( board->GetProject()->GetProjectPath().utf8_str() ) },
+                 { "models", models } }
+            .dump();
+}

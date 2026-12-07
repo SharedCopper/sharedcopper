@@ -18,7 +18,12 @@
  *                                 file in the target's format (null for a dry run or a refusal)
  *   pcbExportJob(h, command, optsJson) -> JSON {"ok", "exitCode", "report", "error"?, "files": [{"name",
  *                                 "data" (base64)}]}: `kicad-cli pcb export <command>` with its options
- *                                 (pcb_exports.h; the job may change the board: run it on a copy)
+ *                                 (pcb_exports.h; the job may change the board: run it on a copy); "render"
+ *                                 is `kicad-cli pcb render`
+ *   pcbModels(h)                  -> JSON {"ok", "projectDir", "models": [{"reference", "model", "expanded",
+ *                                 "path", "scene"}]}: the
+ *                                 footprints' 3D models as the raytracer resolves them, and the scene file
+ *                                 each needs in the folder named by KICADWEB_3D_SCENES (model_scenes.h)
  *   stats(h), selfCheck(), version()
  *   freeBoard(h)                  also frees the board's viewers, and removes its files from the
  *                                 virtual filesystem (the upload and saves under /work/<n>)
@@ -218,6 +223,7 @@
 #include "sch_properties.h"
 #include "sch_symbols.h"
 #include "sch_exports.h"
+#include "model_scenes.h"
 #include "pcb_exports.h"
 #include "sch_find.h"
 #include "sch_setup.h"
@@ -710,6 +716,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "exportOlder", &exportOlder );
     emscripten::function( "pcbExportJob", &KICADWEB::PcbExportJob );
+    emscripten::function( "pcbModels", &KICADWEB::PcbModels );
     emscripten::function( "stats", &stats );
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );

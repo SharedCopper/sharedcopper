@@ -24,7 +24,7 @@ export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
 unset PKG_CONFIG_PATH
 
 ALL=(zlib libpng zstd protobuf boost freetype harfbuzz pixman cairo glm curl_headers libgit2_headers
-     nng_headers sqlite webstubs wx)
+     nng_headers sqlite webstubs wx occt)
 
 # --- helpers -------------------------------------------------------------------------------
 
@@ -274,6 +274,38 @@ build_sqlite() {
     -DSQLITE_ENABLE_COLUMN_METADATA=1 -c "$s/sqlite3.c" -o "$o/sqlite3.o"
   emar rcs "$SYSROOT/lib/libsqlite3.a" "$o/sqlite3.o"
   cp "$s/sqlite3.h" "$s/sqlite3ext.h" "$SYSROOT/include/"
+}
+
+# Open CASCADE, static, for KiCad's STEP/IGES model loader (plugins/3d/oce) in kicad-web-models only:
+# no module switched on, just the toolkits the loader names (KiCad's KICAD_3D_IMPORT_OCC_NAMES) and
+# what they pull in. No Tcl/Tk, FreeType, OpenGL/GLES or Draw: TKV3d/TKService come in through XCAF's
+# colours but never draw.
+build_occt() {
+  local s=$SRCS/occt m
+  unpack OCCT "$s"
+  local off=()
+  for m in FoundationClasses ModelingData ModelingAlgorithms Visualization ApplicationFramework DataExchange Draw DETools; do
+    off+=(-DBUILD_MODULE_$m=OFF)
+  done
+  # -UOCC_CONVERT_SIGNALS: OCCT defines it on every non-MSVC build, turning OCC_CATCH_SIGNALS into setjmp inside
+  # try blocks; wasm has no signals to convert, and wasm setjmp in a legacy-EH try makes LLVM emit a br_table with
+  # an invalid depth (ShapeUpgrade_ShapeDivide::Perform: wasm-opt "popping from empty stack" at link). KiCad's
+  # loaders include OCCT's headers without it too, so Standard_ErrorHandler is the same class on both sides.
+  em_cmake occt "$s" \
+    -DCMAKE_CXX_FLAGS="$EMFLAGS -UOCC_CONVERT_SIGNALS" \
+    "${off[@]}" \
+    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP TKDEIGES TKXCAF TKMesh TKBO TKPrim TKTObj" \
+    -DBUILD_LIBRARY_TYPE=Static \
+    -DBUILD_DOC_Overview=OFF -DBUILD_SAMPLES_QT=OFF -DBUILD_Inspector=OFF -DBUILD_GTEST=OFF \
+    -DUSE_TK=OFF -DUSE_FREETYPE=OFF -DUSE_FREEIMAGE=OFF -DUSE_OPENGL=OFF -DUSE_GLES2=OFF \
+    -DUSE_RAPIDJSON=OFF -DUSE_DRACO=OFF -DUSE_TBB=OFF -DUSE_VTK=OFF -DUSE_XLIB=OFF \
+    -DUSE_FFMPEG=OFF -DUSE_OPENVR=OFF -DUSE_EIGEN=OFF \
+    -DINSTALL_DIR="$SYSROOT" -DINSTALL_DIR_INCLUDE=include/opencascade -DINSTALL_DIR_LIB=lib \
+    -DINSTALL_DIR_RESOURCE=share/opencascade/resources -DINSTALL_DIR_DATA=share/opencascade/data \
+    -DINSTALL_DIR_SAMPLES=share/opencascade/samples -DINSTALL_DIR_DOC=share/doc/opencascade \
+    -DINSTALL_DIR_CMAKE=lib/cmake/opencascade -DINSTALL_DIR_SCRIPT=share/opencascade/scripts \
+    -DINSTALL_DIR_BIN=bin
+  ls -l "$SYSROOT"/lib/libTK*.a
 }
 
 # Our C stubs for libraries the core links but must not use in the browser (curl, libgit2, nng).

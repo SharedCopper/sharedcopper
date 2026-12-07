@@ -24,7 +24,9 @@ class REPORTER;
 namespace KICADWEB
 {
 /// The `kicad-cli pcb export` commands the core runs: gerbers, gerber, drill, pos, ipc2581, odb, ipcd356, gencad,
-/// hyperlynx, svg, dxf, pdf, ps, png, stats, stackup (and hpgl, refused as kicad-cli refuses it).
+/// hyperlynx, svg, dxf, pdf, ps, png, stats, stackup (and hpgl, refused as kicad-cli refuses it), and `kicad-cli
+/// pcb render` as "render" (the 3D raytracer, writing render.png; its models come from the host's scenes:
+/// model_scenes.h). kicad-cli's parser takes a value starting with "-" for an option: give angles as 0-360.
 /// @param aOptionsJson kicad-cli's options by their long names, without the dashes: a switch as true (false or
 ///        absent: off), a value as a string or number, a repeated option (variant) as an array of strings,
 ///        define-var as an object {"NAME": "value"}. The board is the input and the output is a scratch folder,

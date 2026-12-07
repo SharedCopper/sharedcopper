@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 21 Nov 2026 15:23:05 -0800
+Subject: [PATCH] Headless core: 3D model math in
+
+The ODB++ exporter (linked through the board IO plugin registry) uses
+CalcModelMatrix() from 3d-viewer/3d_math.cpp, a small math file with no
+3D-viewer dependencies: build it into the headless core.
+
+This is KiCadWeb-specific and not meant for upstream.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index ce6eff799b3b5c40ddbc6959da6e4fcfe189c53a..bb99184a5a4841793026b2d1d4e006b5efe4bb7b 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -779,6 +779,9 @@ if( KICAD_WEB_CORE )
+     list( FILTER PCBNEW_SRCS EXCLUDE REGEX
+           "^(dialogs|widgets|autorouter|microwave|import_gfx|zone_manager|specctra_import_export|git|navlib|footprint_wizard|diff_merge|drc/rule_editor|exporters/step|exporters/u3d)/" )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
++
++    # Model-matrix math the ODB++ exporter shares with the 3D viewer (which is not built).
++    list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/3d-viewer/3d_math.cpp )
+     list( FILTER PCBNEW_SRCS EXCLUDE REGEX "^api/api_handler" )
+     list( REMOVE_ITEM PCBNEW_SRCS
+           cross-probing.cpp files.cpp initpcb.cpp load_select_footprint.cpp
