@@ -4,6 +4,8 @@ Parent: [git-overlay-b3d.md](git-overlay-b3d.md) (B3d-1), [repo-model.md](repo-m
 [parity.md](parity.md) M13 (3D viewer) and M11g (`pcb render` deferred to M13). Asked 2026-12-06 by the main
 SharedCopper thread (an agent's brief, not typed by the user). Branch `t3/pcb-iso-renders`.
 
+Next: [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) (B3d-3: the board's STEP/STL/GLB on a ref of its own).
+
 ## Goal
 
 - The server draws the board in 3D, isometric, front and back (`pcb-iso-front.png`, `pcb-iso-back.png`) into
