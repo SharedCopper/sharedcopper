@@ -137,6 +137,24 @@ private:
 };
 
 
+using MAKE_COMMAND = std::function<std::unique_ptr<CLI::COMMAND>()>;
+using RUN_JOB = int ( PCB_EXPORT_JOBS::* )( JOB* );
+
+/// The exports a build added (AddPcbExport): commands by name, jobs by type
+std::map<std::string, MAKE_COMMAND>& addedCommands()
+{
+    static std::map<std::string, MAKE_COMMAND> commands;
+    return commands;
+}
+
+
+std::map<std::string, RUN_JOB>& addedJobs()
+{
+    static std::map<std::string, RUN_JOB> jobs;
+    return jobs;
+}
+
+
 /// kicad-cli's `pcb export` commands this core runs, and `pcb render`, as kicad_cli.cpp makes them
 std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
 {
@@ -161,8 +179,11 @@ std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
         { "svg", [] { return std::make_unique<CLI::PCB_EXPORT_SVG_COMMAND>(); } },
     };
 
-    auto it = commands.find( aName );
-    return it == commands.end() ? nullptr : it->second();
+    if( auto it = commands.find( aName ); it != commands.end() )
+        return it->second();
+
+    auto added = addedCommands().find( aName );
+    return added == addedCommands().end() ? nullptr : added->second();
 }
 
 
@@ -278,7 +299,7 @@ int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aPro
             } );
 
     // PCBNEW_JOBS_HANDLER's registrations for these jobs
-    static const std::map<std::string, int ( PCB_EXPORT_JOBS::* )( JOB* )> run = {
+    static const std::map<std::string, RUN_JOB> run = {
         { "bom", &PCB_EXPORT_JOBS::JobExportBom },
         { "svg", &PCB_EXPORT_JOBS::JobExportSvg },
         { "gencad", &PCB_EXPORT_JOBS::JobExportGencad },
@@ -299,21 +320,34 @@ int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aPro
         { "render", &PCB_EXPORT_JOBS::JobExportRender },
     };
 
-    auto it = run.find( aJob->GetType() );
+    RUN_JOB fn = nullptr;
 
-    if( it == run.end() )
+    if( auto it = run.find( aJob->GetType() ); it != run.end() )
+        fn = it->second;
+    else if( auto added = addedJobs().find( aJob->GetType() ); added != addedJobs().end() )
+        fn = added->second;
+
+    if( !fn )
     {
         call.reporter.Report( wxString::Format( wxS( "The '%s' job does not run here\n" ), aJob->GetType() ),
                               RPT_SEVERITY_ERROR );
         return CLI::EXIT_CODES::ERR_UNKNOWN;
     }
 
-    int code = ( jobs.*it->second )( aJob );
+    int code = ( jobs.*fn )( aJob );
 
     for( const JOB_OUTPUT& output : aJob->GetOutputs() )
         call.outputs.push_back( output.m_outputPath );
 
     return code;
+}
+
+
+void KICADWEB::AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
+                             const std::string& aJobType, int ( PCB_EXPORT_JOBS::*aRun )( JOB* ) )
+{
+    addedCommands()[aCommand] = std::move( aMake );
+    addedJobs()[aJobType] = aRun;
 }
 
 

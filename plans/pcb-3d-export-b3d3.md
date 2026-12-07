@@ -89,6 +89,15 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
    tags could keep theirs (`refs/sharedcopper/model-tags/<tag>`, kept until the tag is deleted), so a released
    revision's model never breaks. See open question 4.
 
+## Environment
+
+- Branch `t3/pcb-3d-export` (from master `5a7a745`). KiCad patch source: branch `web-3d` in `upstream/kicad`
+  (`web-iso` + 0099, 0100); regenerate with
+  `git -C upstream/kicad format-patch -q --zero-commit --no-signature -N --full-index -o "$PWD/patches/kicad" 4cf93977..web-3d`.
+- Sentinel checkout: `~/build/KiCadWeb-b5cd05d4` (B3d-2's, rbuild). Build:
+  `rbuild -- bash -c 'bash scripts/build-deps-wasm.sh occt && env KEEP_GOING=1 bash scripts/build-kicad-wasm.sh build kicad-web-core-mcad'`.
+- Engine test: `rbuild -- bash scripts/pcb-model-test.sh` (ESP-XB2 head board; `MODEL_EXPORTS` to try options).
+
 ## Plan / steps
 
 1. [x] Check GitHub takes a push to `refs/sharedcopper/model` and shows `blob/<sha>/pcb.stl` from it, and the
@@ -96,14 +105,20 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        [tmp-sharedcopper-model-ref](https://github.com/cinderblock/tmp-sharedcopper-model-ref) (private, Actions
        off). It stays until B3d-3 lands, then gets deleted. Findings below. The forced replacement was tested
        2026-12-07 (approved: "you can test").
-2. [ ] **Current.** The engine: a KiCad patch moving `JobExportStep` into its own file
-       (`pcbnew/pcb_export_jobs_3d.cpp`, PCB_EXPORT_JOBS like 0097's render). OCCT's other toolkits are added to
-       deps.sh: STL, glTF, PLY, VRML, and the RWMesh toolkit glTF needs. New targets in core-harness/CMakeLists.txt:
-       `pcbnew_core_3d_export` (exporters/step + that file, real OCCT headers ahead of the stub) and
-       `kicad-web-core-mcad` (the core's embind plus a 3D export entry). Then `pcb export 3d` from the job worker
-       with the models written into its filesystem.
-3. [ ] ESP-XB2: sizes of STEP and STL (and GLB), time, determinism (STEP's header has a timestamp and the file
-       name: make them fixed; check OCCT's output order). Record in Findings.
+2. [x] The engine (2026-12-07; sentinel: pcb-model-test M1–M5, and render, git, mirror and pcb-exports suites pass
+       on the job worker's new core):
+       - KiCad patch 0099: `JobExportStep` into PCB_EXPORT_JOBS, in `pcbnew/exporters/step/pcb_export_jobs_3d.cpp`,
+         so the web core's existing `exporters/step` filter leaves it out.
+       - Patch 0100: the STEP header's time stamp from `SOURCE_DATE_EPOCH`; the server sets it to 0.
+       - deps.sh: OCCT's STL, VRML, glTF, PLY and RWMesh toolkits, and RapidJSON for glTF.
+       - core-harness: `core_harness_3d_export` (the exporter's sources against the real OCCT headers) and
+         `kicad-web-core-mcad`, which is embind.cpp plus `pcb_exports_3d.cpp`. That file registers kicad-cli's
+         step, stpz, stl, glb, brep, xao, ply and vrml commands through `KICADWEB::AddPcbExport`.
+       - Server: the job worker loads `kicad-web-core-mcad`; there's a `pcbModel` job, and
+         `BoardRenderer.prepareModel()`, which shares the model lookup and the inputs hash with the views.
+       - Test: `server/test/pcb-model-test.ts`.
+3. [ ] **Current.** ESP-XB2: sizes and times recorded (Findings); GLB not tried yet. STL is deterministic; STEP
+       isn't yet (open question 5).
 4. [ ] Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
 5. [ ] Tests: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
        mirror gets it forced and master not), git-test (real STEP/STL, same SHAs after restart and from scratch),
@@ -139,6 +154,35 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
   KICAD_WEB_CORE filter), and its OCCT is a version-header stub (web/cmake/FindOCC.cmake). The exporter's OCCT
   packages: XCAFDoc, TDF, STEPCAFControl, IGESCAFControl, VrmlAPI, StlAPI, RWGltf, RWPly, BRepMesh, and more.
   deps.sh builds only the STEP, IGES, XCAF, Mesh, BO, Prim and TObj toolkits on top of the defaults.
+- OCCT leaves TKDEGLTF out without RapidJSON (`-- Info: TKDEGLTF and TKXSDRAWGLTF toolkits excluded due to RapidJSON
+  usage is disabled`), and KiCad's exporter links `RWGltf_CafWriter` from it, so the core with OCCT needs it even
+  before GLB is used: `Could not find KICADWEB_OCCT_TKDEGLTF`. RapidJSON (header-only) is in deps.sh now, pinned to
+  master `297637bc` (its last release, 1.1.0 from 2016, doesn't build with current compilers).
+- Link (2026-12-07): `libTKernel.a(OSD_MemInfo.cxx.o): undefined symbol: mallinfo` (the cores use mimalloc;
+  Emscripten's mallinfo comes with dlmalloc only: `web/stubs/mallinfo_stub.c`, zeros), and
+  `libcommon.a(vrml_layer.cpp.o): undefined symbol: gluTessNormal` / `gluErrorString` (KiCad's VRML exporter
+  tessellates with GLU: two more entries in `web/stubs/GLU_stub.c`, which abort; the VRML command isn't offered).
+- **ESP-XB2 head board, sentinel (2026-12-07), first run in a core** (54 of 65 models found; 11 are not in the
+  library or the repository, as in B3d-2):
+  - `pcb.step` (bodies and components): 1.73 MB, 0.8 s.
+  - `pcb-detail.step` (+ tracks, pads, zones, silkscreen, mask): 6.31 MB, 1.3 s.
+  - `pcb-plain.stl`: 5.02 MB, 0.5 s.
+  - `pcb.stl` (+ the detail): 17.69 MB, 1.6 s.
+  - Whole job with the library fetch: 4.8 s cold, 3.6 s warm.
+- **STL is the same bytes every time** (again in the same core, and in a new core). **STEP isn't**, three ways:
+  - The header's time stamp: fixed by patch 0100 (`FILE_NAME('esp-xb2-head.step','1970-01-01T00:00:00',…`).
+  - OCCT keeps counters across writes in one process. `STEPConstruct_Assembly::MakeRelationship` has
+    `static int id` for the NEXT_ASSEMBLY_USAGE_OCCURRENCE ids (`'2','R5'` then `'143','R5'`), and the shared
+    actor's `STEPConstruct_ContextTool::myLevel` numbers the products (`PRODUCT('esp-xb2-head 1'…` then
+    `'esp-xb2-head 3'`).
+  - In a fresh core, everything up to the colour styles is the same (line 32580 of 44k). The
+    MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION's styled items differ in order and content: the
+    first item is `STYLED_ITEM('color',(#31518),#10772)` with a surface and a curve style in one run, and
+    `#1121` with only a surface style in the other. Not traced yet; it looks like the order KiCad or OCCT adds
+    styled shapes, likely from thread timing or addresses.
+  - It doesn't cause churn: the snapshot is made only when its inputs hash changes, as with the 3D views.
+    It means two servers, or a rebuild from scratch, can make different STEP bytes and a different
+    snapshot SHA. See open question 5.
 - STL has no colour, so GitHub's viewer draws one grey. Silkscreen and mask add little there; copper shows as
   relief. The colours belong to GLB.
 
@@ -147,6 +191,10 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
 4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
    never break? Recommend yes: bounded by the number of releases.
+
+5. Make STEP the same bytes: reset OCCT's two counters per write (a patch to OCCT in deps.sh, and an upstream
+   report) and trace the colour-style order. Recommend doing it before the snapshot lands, so snapshot SHAs are
+   reproducible like the renders'. Alternatively accept it, since the inputs hash already prevents churn.
 
 ## Things not to do
 

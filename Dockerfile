@@ -74,12 +74,13 @@ RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
  && rm -rf build/logs
 
 # ---- core: the harness on top, then the module the browsers and the server load, the importer, and the
-# 3D models module (KiCad's model loaders and OCCT: the git renders' 3D views, server/src/models.ts)
+# 3D models module (KiCad's model loaders and OCCT: the git renders' 3D views, server/src/models.ts), and the
+# core with OCCT (kicad-web-core-mcad: the 3D model exports, plans/pcb-3d-export-b3d3.md)
 FROM kicad-libs AS core
 COPY core-harness core-harness
-RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import kicad-web-models \
+RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import kicad-web-models kicad-web-core-mcad \
  && mkdir -p /out/core \
- && for m in kicad-web-core kicad-web-import kicad-web-models; do \
+ && for m in kicad-web-core kicad-web-import kicad-web-models kicad-web-core-mcad; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 

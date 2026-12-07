@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Stand-in for the GLU tessellator that KiCad's OpenGL GAL (common/gal/opengl/opengl_gal.cpp)
-// calls. Emscripten ships no GLU. The headless core never creates an OpenGL canvas, so each entry
-// point aborts with its name; the browser viewer (M1) renders through the RHI/WebGPU path instead.
+// and its VRML exporter (common/io/idf/vrml_layer.cpp) call. Emscripten ships no GLU. The headless
+// core never creates an OpenGL canvas and doesn't offer the VRML export (core-harness/src/
+// pcb_exports_3d.cpp), so each entry point aborts with its name; the browser viewer (M1) renders
+// through the RHI/WebGPU path instead.
 // Built into build/wasm/sysroot/lib/libGLU.a by scripts/wasm/deps.sh.
 
 #include <GL/glu.h>
@@ -44,4 +46,16 @@ void gluTessVertex( GLUtesselator* tess, GLdouble* location, GLvoid* data )
 void gluTessCallback( GLUtesselator* tess, GLenum which, _GLUfuncptr CallBackFunc )
 {
     (void) tess; (void) which; (void) CallBackFunc; unavailable( "gluTessCallback" );
+}
+
+void gluTessNormal( GLUtesselator* tess, GLdouble valueX, GLdouble valueY, GLdouble valueZ )
+{
+    (void) tess; (void) valueX; (void) valueY; (void) valueZ; unavailable( "gluTessNormal" );
+}
+
+const GLubyte* gluErrorString( GLenum error )
+{
+    (void) error;
+    unavailable( "gluErrorString" );
+    return NULL;
 }

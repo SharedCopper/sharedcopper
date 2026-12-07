@@ -9,7 +9,15 @@ import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
-import { jobFailure, type BoardFiles, type PcbModelsResult, type PcbRenderJob, type PcbRenderResult } from "./jobs.ts";
+import {
+  jobFailure,
+  type BoardFiles,
+  type PcbModelJob,
+  type PcbModelResult,
+  type PcbModelsResult,
+  type PcbRenderJob,
+  type PcbRenderResult,
+} from "./jobs.ts";
 import { LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 
@@ -225,6 +233,46 @@ function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderRe
   }
 }
 
+/** A board's 3D model files (kicad-cli's `pcb export step`, `stl`, ...: KiCad's STEP exporter, in this core with OCCT):
+ *  the job's model files put where KiCad's path resolver finds them, as kicad-cli reads them, then each export.
+ *  Every file it wrote is removed after. */
+function pcbModel(c: KiCadCore, job: PcbModelJob): PcbModelResult {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  const written: string[] = [];
+  const write = (path: string, data: Uint8Array) => {
+    put(c.FS, path, data);
+    written.push(path);
+  };
+  try {
+    const { projectDir } = boardModels(c, h);
+    for (const [rel, data] of Object.entries(job.projectFiles)) write(projectDir + rel, data);
+    for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
+
+    const result: PcbModelResult = { files: {}, report: {}, ms: {} };
+    for (const [name, { command, options }] of Object.entries(job.exports)) {
+      const t = performance.now();
+      const r = JSON.parse(c.pcbExportJob(h, command, JSON.stringify(options))) as {
+        ok: boolean;
+        error?: string;
+        files: { name: string; data: string }[];
+        report: { severity: string; text: string }[];
+      };
+      result.ms[name] = performance.now() - t;
+      result.report[name] = r.report;
+      // One file per export (kicad-cli's 3D commands write the board's name with the format's extension)
+      if (r.ok && r.files.length === 1) result.files[name] = { data: new Uint8Array(Buffer.from(r.files[0].data, "base64")) };
+      else
+        result.files[name] = {
+          error: r.error ?? r.report.find((l) => l.severity === "error")?.text ?? (r.ok ? `${r.files.length} files written` : "no file"),
+        };
+    }
+    return result;
+  } finally {
+    c.freeBoard(h);
+    for (const path of written) c.FS.unlink(path);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -274,6 +322,11 @@ parentPort!.on("message", async (msg: JobMessage) => {
       return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbRender(c, m, msg as unknown as PcbRenderJob) });
     }
     if (msg.kind === "pcbExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbExport(c, msg) });
+    if (msg.kind === "pcbModel") {
+      const result = pcbModel(c, msg as unknown as PcbModelJob);
+      const transfer = Object.values(result.files).flatMap((f) => (f.data ? [f.data.buffer as ArrayBuffer] : []));
+      return parentPort!.postMessage({ id: msg.id, ok: true, result }, transfer);
+    }
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);

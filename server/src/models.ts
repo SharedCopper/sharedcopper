@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// 3D models for the core's renders (plans/pcb-iso-renders.md, M13's foundation). The core draws a board with KiCad's
-// raytracer (`kicad-cli pcb render`) but has no model loaders: each model file becomes KiCad's own scene (`.3dc`) in
-// the models module (kicad-web-models: KiCad's loaders and OCCT, core-harness/src/models_embind.cpp), and the core
-// reads the scenes (core-harness/src/model_scenes.h). This file finds the files a board names: the project's own
-// from its git tree, KiCad's library models from a ModelLibrary (kicad-packages3D at models.lock's commit, fetched one
-// file at a time and kept), and keeps each scene by its file's SHA-256 so a model is converted once.
+// 3D models for the core's renders and the board's 3D model files (plans/pcb-iso-renders.md, M13's foundation;
+// plans/pcb-3d-export-b3d3.md). The core draws a board with KiCad's raytracer (`kicad-cli pcb render`) but has no
+// model loaders: each model file becomes KiCad's own scene (`.3dc`) in the models module (kicad-web-models: KiCad's
+// loaders and OCCT, core-harness/src/models_embind.cpp), and the core reads the scenes (core-harness/src/
+// model_scenes.h). The job worker's core has OCCT too (kicad-web-core-mcad), and its 3D model exports (STEP, STL,
+// ...) read the model files themselves. This file finds the files a board names: the project's own from its git
+// tree, KiCad's library models from a ModelLibrary (kicad-packages3D at models.lock's commit, fetched one file at a
+// time and kept), and keeps each scene by its file's SHA-256 so a model is converted once.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import type { ModelsSummary } from "./git-readme.ts";
-import type { JobRunner, PcbModel } from "./jobs.ts";
+import type { JobRunner, PcbExportOptions, PcbModel } from "./jobs.ts";
 
 /** Where KiCad's library models are in the core's filesystem: every KICAD<n>_3DMODEL_DIR points here. */
 export const LIBRARY_MODELS_DIR = "/models3d";
@@ -159,11 +161,48 @@ export interface PreparedViews {
   draw(): Promise<RenderedViews>;
 }
 
+/** The board's 3D model files to write: output name ("pcb.step") -> kicad-cli's `pcb export` command (step, stl,
+ *  glb, ...) and its options. */
+export type ModelExports = Record<string, { command: string; options: PcbExportOptions }>;
+
+export interface ExportedModel {
+  /** Output name -> the file, for the exports that wrote one. */
+  files: Map<string, Uint8Array>;
+  /** Output name -> why it didn't. */
+  failed: Map<string, string>;
+  models: ModelsSummary;
+  /** Not made for a reason that may pass (the model library couldn't be reached): try again later. */
+  retry: boolean;
+  /** Output name -> its export's time, ms. */
+  ms: Record<string, number>;
+}
+
+/** A board's 3D model files, ready to export. */
+export interface PreparedModel {
+  /** A hash of what the files are made from, as PreparedViews.inputs, with the exports in place of the views. */
+  inputs: string;
+  make(): Promise<ExportedModel>;
+}
+
 type BoardFiles = { pcb: Uint8Array; pro: Uint8Array | null; stem: string };
 type Missing = Map<string, { reference: string; model: string; reason: string }>;
 
+/** The files a board's models are in, as found before anything is fetched. */
+interface FoundModels {
+  listed: PcbModel[];
+  /** The project's model files by their path in the project. */
+  projectFiles: Record<string, Uint8Array>;
+  /** Library path -> the models that name it. */
+  libraryWanted: Map<string, PcbModel[]>;
+  missing: Missing;
+}
+
+const byReference = (a: { reference: string; model: string }, b: { reference: string; model: string }) =>
+  a.reference.localeCompare(b.reference, "en", { numeric: true }) || a.model.localeCompare(b.model);
+
 /**
- * The board's 3D views: its models found and turned into scenes (here and in the job worker), then KiCad's raytracer.
+ * The board's 3D views and model files: its models found (here) and given to the job worker, which turns them into
+ * scenes for KiCad's raytracer, or reads them itself in KiCad's STEP exporter.
  * @a tree is the project's files by their path in the repository (the project folder is its root).
  */
 export class BoardRenderer {
@@ -183,11 +222,21 @@ export class BoardRenderer {
     return (await this.prepare(board, tree, views)).draw();
   }
 
-  /** The files the board's models are in, found (the library's by path only: fetched when drawn). */
+  /** The views' model files found (the library's by path only: fetched when drawn). */
   async prepare(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<PreparedViews> {
+    const found = await this.find(board, tree);
+    return { inputs: this.inputs(found, board, views), draw: () => this.draw(board, views, found) };
+  }
+
+  /** The model files' models found, as prepare(). */
+  async prepareModel(board: BoardFiles, tree: Map<string, Uint8Array>, exports: ModelExports): Promise<PreparedModel> {
+    const found = await this.find(board, tree);
+    return { inputs: this.inputs(found, board, exports), make: () => this.make(board, exports, found) };
+  }
+
+  private async find(board: BoardFiles, tree: Map<string, Uint8Array>): Promise<FoundModels> {
     const listed = await this.jobs.pcbModels(board);
     const projectFiles: Record<string, Uint8Array> = {};
-    /** Library path -> the models that name it. */
     const libraryWanted = new Map<string, PcbModel[]>();
     const missing: Missing = new Map();
     const libraryDir = `${LIBRARY_MODELS_DIR}/`;
@@ -212,27 +261,31 @@ export class BoardRenderer {
       if (rel === null || rel.startsWith("../") || !tree.has(rel)) miss("not in the repository");
       else projectFiles[rel] = tree.get(rel)!;
     }
+    return { listed: listed.models, projectFiles, libraryWanted, missing };
+  }
 
+  /** The hash of @a what (the views, or the exports) made from @a board and its models' files. */
+  private inputs(found: FoundModels, board: BoardFiles, what: RenderViews | ModelExports): string {
     const h = createHash("sha256");
     const part = (s: string | Uint8Array) => h.update(`${s.length}:`).update(s);
-    part(JSON.stringify(views));
+    part(JSON.stringify(what));
     part(board.stem);
     part(board.pcb);
     part(board.pro ?? "");
     part(this.library?.id ?? "");
-    for (const [rel, data] of Object.entries(projectFiles).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    for (const [rel, data] of Object.entries(found.projectFiles).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       part(rel);
       part(createHash("sha256").update(data).digest("hex"));
     }
-    return { inputs: h.digest("hex"), draw: () => this.draw(board, views, listed.models, projectFiles, libraryWanted, missing) };
+    return h.digest("hex");
   }
 
-  private async draw(board: BoardFiles, views: RenderViews, listed: PcbModel[], projectFiles: Record<string, Uint8Array>, libraryWanted: Map<string, PcbModel[]>, missingFound: Missing): Promise<RenderedViews> {
-    const missing: Missing = new Map(missingFound);
+  /** The library's files the board names; @a missing gets those it doesn't have. "unreachable": it couldn't be asked. */
+  private async fetchLibrary(found: FoundModels, missing: Missing): Promise<{ libraryFiles: Record<string, Uint8Array>; unreachable: boolean }> {
     const libraryFiles: Record<string, Uint8Array> = {};
     let unreachable = false;
     await Promise.all(
-      [...libraryWanted].map(async ([p, uses]) => {
+      [...found.libraryWanted].map(async ([p, uses]) => {
         try {
           const data = await this.library!.get(p);
           if (data) libraryFiles[p] = data;
@@ -243,23 +296,29 @@ export class BoardRenderer {
         }
       }),
     );
+    return { libraryFiles, unreachable };
+  }
+
+  private async draw(board: BoardFiles, views: RenderViews, found: FoundModels): Promise<RenderedViews> {
+    const missing: Missing = new Map(found.missing);
+    const { libraryFiles, unreachable } = await this.fetchLibrary(found, missing);
 
     // Views without models that are only out of reach now would stay in the repository until the board changes
     if (unreachable) {
       const why = `${this.library!.name} was unreachable; will retry on the next sync`;
-      return { images: new Map(), failed: new Map(Object.keys(views).map((v) => [v, why])), models: { total: listed.length, missing: [] }, retry: true };
+      return { images: new Map(), failed: new Map(Object.keys(views).map((v) => [v, why])), models: { total: found.listed.length, missing: [] }, retry: true };
     }
 
     // The scenes kept for the files the core finds now, and the files it will find with these
     const scenes: Record<string, Uint8Array> = {};
-    const want = new Set<string>(listed.map((m) => m.scene).filter(Boolean));
-    for (const data of [...Object.values(projectFiles), ...Object.values(libraryFiles)]) want.add(`${createHash("sha256").update(data).digest("hex")}.3dc`);
+    const want = new Set<string>(found.listed.map((m) => m.scene).filter(Boolean));
+    for (const data of [...Object.values(found.projectFiles), ...Object.values(libraryFiles)]) want.add(`${createHash("sha256").update(data).digest("hex")}.3dc`);
     for (const name of want) {
       const s = this.scenes.get(name);
       if (s) scenes[name] = s;
     }
 
-    const r = await this.jobs.pcbRender({ ...board, projectFiles, libraryFiles, scenes, views });
+    const r = await this.jobs.pcbRender({ ...board, projectFiles: found.projectFiles, libraryFiles, scenes, views });
     for (const [name, data] of Object.entries(r.newScenes)) this.scenes.put(name, data);
     for (const m of r.models) if (!m.loaded) missing.set(`${m.reference}\0${m.model}`, { reference: m.reference, model: m.model, reason: missing.get(`${m.reference}\0${m.model}`)?.reason ?? m.reason ?? "couldn't be read" });
     const images = new Map<string, Uint8Array>();
@@ -268,10 +327,26 @@ export class BoardRenderer {
       if (v.png) images.set(view, v.png);
       else failed.set(view, v.error ?? "no image");
     }
-    const report: ModelsSummary = {
-      total: r.models.length,
-      missing: [...missing.values()].sort((a, b) => a.reference.localeCompare(b.reference, "en", { numeric: true }) || a.model.localeCompare(b.model)),
-    };
-    return { images, failed, models: report, retry: false };
+    return { images, failed, models: { total: r.models.length, missing: [...missing.values()].sort(byReference) }, retry: false };
+  }
+
+  private async make(board: BoardFiles, exports: ModelExports, found: FoundModels): Promise<ExportedModel> {
+    const missing: Missing = new Map(found.missing);
+    const { libraryFiles, unreachable } = await this.fetchLibrary(found, missing);
+
+    // A model without the parts that are only out of reach now would stay until the board changes
+    if (unreachable) {
+      const why = `${this.library!.name} was unreachable; will retry on the next sync`;
+      return { files: new Map(), failed: new Map(Object.keys(exports).map((n) => [n, why])), models: { total: found.listed.length, missing: [] }, retry: true, ms: {} };
+    }
+
+    const r = await this.jobs.pcbModel({ ...board, projectFiles: found.projectFiles, libraryFiles, exports });
+    const files = new Map<string, Uint8Array>();
+    const failed = new Map<string, string>();
+    for (const [name, f] of Object.entries(r.files)) {
+      if (f.data) files.set(name, f.data);
+      else failed.set(name, f.error ?? "no file");
+    }
+    return { files, failed, models: { total: found.listed.length, missing: [...missing.values()].sort(byReference) }, retry: false, ms: r.ms };
   }
 }

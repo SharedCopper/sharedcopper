@@ -99,15 +99,18 @@ export interface ExportReport {
 }
 
 export interface CoreOptions {
-  /** Directory holding kicad-web-core.mjs and .wasm. */
+  /** Directory holding the core's .mjs and .wasm (kicad-web-core, kicad-web-core-mcad). */
   coreDir: string;
   /** Directory of .ttf/.otf files (the pinned font set), optional. */
   fontsDir?: string;
   threads?: number;
+  /** Which build: kicad-web-core (the browsers'), or kicad-web-core-mcad (the same with OCCT and the 3D model
+   *  exports: the job worker's). */
+  build?: "kicad-web-core" | "kicad-web-core-mcad";
 }
 
 export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
-  const mod = (await import(pathToFileURL(join(opts.coreDir, "kicad-web-core.mjs")).href)) as {
+  const mod = (await import(pathToFileURL(join(opts.coreDir, `${opts.build ?? "kicad-web-core"}.mjs`)).href)) as {
     default: (arg?: object) => Promise<KiCadCore>;
   };
   // KiCad's own asserts and wx log lines go to stderr; keep them out of the server's log unless asked.
@@ -133,6 +136,9 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
   // by, and the models' scenes in another
   for (const v of LIBRARY_MODEL_VARS) core.setEnv(v, LIBRARY_MODELS_DIR);
   core.setEnv("KICADWEB_3D_SCENES", MODEL_SCENES_DIR);
+  // A fixed time in what KiCad writes the time of writing into (the STEP header: KiCad patch 0100), so the same board
+  // makes the same file
+  core.setEnv("SOURCE_DATE_EPOCH", "0");
 
   core.init("{}");
   return core;

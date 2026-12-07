@@ -7,6 +7,7 @@
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
 #   kicad-web-import  wasm only: the importers of other tools' boards, apart from the core
 #   kicad-web-models  wasm only: KiCad's 3D model loaders and OCCT, scenes for the core (model_scenes.h)
+#   kicad-web-core-mcad  wasm only: the core with OCCT and kicad-cli's 3D model exports (pcb_exports_3d.cpp)
 
 add_compile_definitions( PCBNEW )
 
@@ -433,4 +434,68 @@ if( EMSCRIPTEN )
         )
     set_target_properties( kicad-web-models PROPERTIES SUFFIX ".mjs" )
     add_dependencies( kicad-web-core kicad-web-models )
+
+    # The core with OpenCASCADE (plans/pcb-3d-export-b3d3.md): the same core plus kicad-cli's 3D model exports
+    # (STEP, STL, GLB and the others: pcb_exports_3d.cpp), with KiCad's STEP exporter, which the core's pcbnew
+    # leaves out (pcbnew/CMakeLists.txt, KICAD_WEB_CORE: exporters/step, exporters/u3d). The server's job worker
+    # runs it; a browser loads it only to export a 3D model. The exporter's sources are compiled against the real
+    # OCCT headers, ahead of the core's version-header stub; nothing else in the core sees them.
+    set( KICADWEB_OCCT_EXPORT_LIBRARIES ${KICADWEB_OCCT_LIBRARIES} )
+    foreach( tk TKDESTL TKDEVRML TKDEGLTF TKDEPLY TKRWMesh )
+        find_library( KICADWEB_OCCT_${tk} NAMES ${tk} REQUIRED )
+        list( APPEND KICADWEB_OCCT_EXPORT_LIBRARIES ${KICADWEB_OCCT_${tk}} )
+    endforeach()
+
+    set( KICADWEB_STEP_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/step )
+    set( KICADWEB_U3D_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/u3d )
+    add_library( core_harness_3d_export STATIC
+        ${KICADWEB_STEP_DIR}/exporter_step.cpp
+        ${KICADWEB_STEP_DIR}/glb_utils.cpp
+        ${KICADWEB_STEP_DIR}/kicad3d_info.cpp
+        ${KICADWEB_STEP_DIR}/pcb_export_jobs_3d.cpp
+        ${KICADWEB_STEP_DIR}/step_pcb_model.cpp
+        ${KICADWEB_STEP_DIR}/KI_XCAFDoc_AssemblyGraph.cxx
+        ${KICADWEB_U3D_DIR}/bit_stream_writer.cpp
+        ${KICADWEB_U3D_DIR}/constants.cpp
+        ${KICADWEB_U3D_DIR}/context_manager.cpp
+        ${KICADWEB_U3D_DIR}/data_block.cpp
+        ${KICADWEB_U3D_DIR}/writer.cpp
+        ${KICADWEB_CLI_DIR}/command_pcb_export_3d.cpp
+        )
+    target_include_directories( core_harness_3d_export SYSTEM BEFORE PRIVATE ${KICADWEB_OCCT_INCLUDE_DIR} )
+    target_include_directories( core_harness_3d_export PRIVATE
+        $<TARGET_PROPERTY:pcbnew_kiface_objects,INCLUDE_DIRECTORIES>
+        ${CMAKE_SOURCE_DIR}/3d-viewer
+        ${CMAKE_SOURCE_DIR}/kicad
+        $<TARGET_PROPERTY:gzip-hpp,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
+        )
+    target_compile_definitions( core_harness_3d_export PRIVATE
+        $<TARGET_PROPERTY:pcbnew_kiface_objects,COMPILE_DEFINITIONS> )
+    # (OCCT's memory report calls mallinfo(), which mimalloc lacks: web/stubs/mallinfo_stub.c)
+    find_library( KICADWEB_MALLINFO_LIBRARY NAMES mallinfo REQUIRED )
+    target_link_libraries( core_harness_3d_export PUBLIC core_harness_common ${KICADWEB_OCCT_EXPORT_LIBRARIES}
+                           ${KICADWEB_MALLINFO_LIBRARY} )
+    add_dependencies( core_harness_3d_export pcbnew_kiface_objects )
+
+    add_executable( kicad-web-core-mcad src/embind.cpp src/pcb_exports_3d.cpp )
+    target_include_directories( kicad-web-core-mcad PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/pcbnew
+        ${CMAKE_SOURCE_DIR}/common
+        ${CMAKE_SOURCE_DIR}/3d-viewer
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/pcbnew
+        ${CMAKE_SOURCE_DIR}/kicad
+        )
+    target_link_libraries( kicad-web-core-mcad PRIVATE core_harness_common core_harness_3d_export
+                           pcbnew_core_registrars )
+    target_link_options( kicad-web-core-mcad PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        )
+    set_target_properties( kicad-web-core-mcad PROPERTIES SUFFIX ".mjs" )
+    add_dependencies( kicad-web-core kicad-web-core-mcad )
 endif()

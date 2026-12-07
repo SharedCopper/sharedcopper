@@ -30,6 +30,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0069** The Symbol Fields Table (and `kicad-cli sch export bom`) leaves rows whose values compare
   equal but are written differently ("4.7K", "4K7") in the standard library's sort order: a BOM sorted
   by value lists them differently on different platforms.
+- **0100** STEP export writes the time of writing into the header, so the same board exports to a different
+  file each time; it honours `SOURCE_DATE_EPOCH` now (reproducible-builds.org), for exports kept in version
+  control or compared.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
@@ -75,7 +78,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   jobs handler, so a host runs them without `kicad-cli`), 0081 (the board export jobs, BOM to ODB++, out of
   the jobs handler as `PCB_EXPORT_JOBS`, on whatever board the host names, so a host runs `kicad-cli`'s own
   `pcb export` commands against a board it has), 0097 (`pcb render`'s 3D render job joins them in
-  `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer).
+  `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer), 0099 (the 3D model export job,
+  STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
+  OpenCASCADE leaves all of it out).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in
