@@ -1,0 +1,8 @@
+# KiCad's official 3D models (kicad-packages3D), which the server draws boards' library models with
+# (server/src/models.ts, plans/pcb-iso-renders.md): fetched one file at a time, only the files a board names,
+# at this commit, and kept under DATA_DIR. Same release as fplib.lock. Shell syntax: KEY=value.
+# CC-BY-SA 4.0 with the KiCad libraries exception (LICENSE.md in the release).
+MODELS3D_VERSION=10.0.8
+# The commit of tag 10.0.8 (git ls-remote ... 'refs/tags/10.0.8^{}'): a file there never changes.
+MODELS3D_COMMIT=8975715167d1a76f9b44be155ac02326f704cdbb
+MODELS3D_URL=https://gitlab.com/kicad/libraries/kicad-packages3D/-/raw

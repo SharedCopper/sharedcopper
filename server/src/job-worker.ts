@@ -4,10 +4,13 @@
 // document (the board as KiCad saved it at the job's seq) and replies with the result tagged with
 // that seq. A job that aborts the core is answered as fatal, and the runner moves on to a new worker.
 
+import { join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
-import { jobFailure } from "./jobs.ts";
+import { jobFailure, type BoardFiles, type PcbModelsResult, type PcbRenderJob, type PcbRenderResult } from "./jobs.ts";
+import { LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 
 interface DrcReport {
@@ -29,6 +32,23 @@ interface DrcReportItem {
 
 let core: Promise<KiCadCore> | null = null;
 const getCore = () => (core ??= loadCore(workerData as CoreOptions));
+
+/** The models module (kicad-web-models: KiCad's 3D model loaders and OCCT, core-harness/src/models_embind.cpp),
+ *  loaded with the first 3D render. */
+interface KiCadModels {
+  FS: KiCadCore["FS"];
+  /** JSON {ok, scene (the file name written in outDir), error?}. */
+  convert(modelPath: string, outDir: string): string;
+}
+
+let models: Promise<KiCadModels> | null = null;
+const getModels = () =>
+  (models ??= (async () => {
+    const mod = (await import(pathToFileURL(join((workerData as CoreOptions).coreDir, "kicad-web-models.mjs")).href)) as {
+      default: (arg?: object) => Promise<KiCadModels>;
+    };
+    return mod.default(process.env.KICADWEB_CORE_LOG ? {} : { printErr: () => {} });
+  })());
 
 function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }): DrcResult {
   const t = performance.now();
@@ -110,6 +130,101 @@ function pcbExport(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null;
   }
 }
 
+function boardModels(c: KiCadCore, h: number): PcbModelsResult {
+  const r = JSON.parse(c.pcbModels(h)) as PcbModelsResult & { ok: boolean; error?: string };
+  if (!r.ok) throw new Error(r.error ?? "pcbModels failed");
+  return { projectDir: r.projectDir, models: r.models };
+}
+
+function pcbModels(c: KiCadCore, job: BoardFiles): PcbModelsResult {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  try {
+    return boardModels(c, h);
+  } finally {
+    c.freeBoard(h);
+  }
+}
+
+/** A file written into a module's filesystem, its folders made. */
+function put(fs: KiCadCore["FS"], path: string, data: Uint8Array) {
+  fs.mkdirTree(posix.dirname(path));
+  fs.writeFile(path, data);
+}
+
+/** 3D views of the board (kicad-cli's `pcb render`): the job's model files and scenes put where the core looks, the
+ *  missing scenes made with the models module, then each view rendered. Synchronous on the core, so no other job
+ *  runs on it in between; every file it wrote is removed after. */
+function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderResult {
+  const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  const written: string[] = [];
+  const write = (path: string, data: Uint8Array) => {
+    put(c.FS, path, data);
+    written.push(path);
+  };
+  try {
+    const { projectDir } = boardModels(c, h);
+    for (const [rel, data] of Object.entries(job.projectFiles)) write(projectDir + rel, data);
+    for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
+    for (const [name, data] of Object.entries(job.scenes)) write(`${MODEL_SCENES_DIR}/${name}`, data);
+
+    // The models as the core finds them now, and a scene for each file that has none yet
+    const { models: listed } = boardModels(c, h);
+    const have = new Set(Object.keys(job.scenes));
+    const sceneErrors = new Map<string, string>();
+    const newScenes: Record<string, Uint8Array> = {};
+    const t0 = performance.now();
+    m.FS.mkdirTree("/out");
+    for (const model of listed) {
+      if (!model.path || !model.scene || have.has(model.scene) || sceneErrors.has(model.scene)) continue;
+      const src = `/in/${posix.basename(model.path)}`;
+      put(m.FS, src, c.FS.readFile(model.path));
+      try {
+        const r = JSON.parse(m.convert(src, "/out")) as { ok: boolean; scene?: string; error?: string };
+        if (!r.ok || !r.scene) {
+          sceneErrors.set(model.scene, r.error ?? "couldn't be read");
+          continue;
+        }
+        if (r.scene !== model.scene) throw new Error(`models module named ${model.path}'s scene ${r.scene}, the core ${model.scene}`);
+        const scene = m.FS.readFile(`/out/${r.scene}`);
+        m.FS.unlink(`/out/${r.scene}`);
+        write(`${MODEL_SCENES_DIR}/${r.scene}`, scene);
+        newScenes[r.scene] = scene;
+        have.add(r.scene);
+      } finally {
+        m.FS.unlink(src);
+      }
+    }
+    const t1 = performance.now();
+
+    const views: PcbRenderResult["views"] = {};
+    for (const [view, options] of Object.entries(job.views)) {
+      const r = JSON.parse(c.pcbExportJob(h, "render", JSON.stringify(options))) as {
+        ok: boolean;
+        error?: string;
+        files: { name: string; data: string }[];
+        report: { severity: string; text: string }[];
+      };
+      const png = r.files.find((f) => f.name.toLowerCase().endsWith(".png"));
+      if (r.ok && png) views[view] = { png: new Uint8Array(Buffer.from(png.data, "base64")) };
+      else views[view] = { error: r.error ?? r.report.find((l) => l.severity === "error")?.text ?? "no image" };
+    }
+
+    return {
+      views,
+      models: listed.map((model) => {
+        const loaded = !!model.path && have.has(model.scene);
+        const reason = loaded ? undefined : model.path ? (sceneErrors.get(model.scene) ?? "couldn't be read") : "not found";
+        return { reference: model.reference, model: model.model, loaded, ...(reason ? { reason } : {}) };
+      }),
+      newScenes,
+      ms: { convert: t1 - t0, render: performance.now() - t1 },
+    };
+  } finally {
+    c.freeBoard(h);
+    for (const path of written) c.FS.unlink(path);
+  }
+}
+
 function exportOlder(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; target: string; force: boolean }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
@@ -152,6 +267,12 @@ parentPort!.on("message", async (msg: JobMessage) => {
     }
     if (msg.kind === "schExport")
       return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
+    if (msg.kind === "pcbModels") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbModels(c, msg) });
+    if (msg.kind === "pcbRender") {
+      // The models module loads before the job touches the core: another job may run on it while this one waits
+      const m = await getModels();
+      return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbRender(c, m, msg as unknown as PcbRenderJob) });
+    }
     if (msg.kind === "pcbExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbExport(c, msg) });
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);

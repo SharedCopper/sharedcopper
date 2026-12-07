@@ -73,12 +73,13 @@ RUN bash scripts/fetch-kicad.sh && rm -rf build/src/kicad/.git
 RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
  && rm -rf build/logs
 
-# ---- core: the harness on top, then the module the browsers and the server load
+# ---- core: the harness on top, then the module the browsers and the server load, the importer, and the
+# 3D models module (KiCad's model loaders and OCCT: the git renders' 3D views, server/src/models.ts)
 FROM kicad-libs AS core
 COPY core-harness core-harness
-RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import \
+RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import kicad-web-models \
  && mkdir -p /out/core \
- && for m in kicad-web-core kicad-web-import; do \
+ && for m in kicad-web-core kicad-web-import kicad-web-models; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 
@@ -199,6 +200,8 @@ COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 COPY --from=freerouting /out/freerouting freerouting
 COPY --from=server-deps /src/server/node_modules server/node_modules
 COPY server/package.json server/package.json
+# KiCad's 3D model library the git renders fetch models from (server/src/models.ts), kept under /data
+COPY models.lock models.lock
 COPY server/src server/src
 COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks

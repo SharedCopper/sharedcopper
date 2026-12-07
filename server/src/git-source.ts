@@ -10,10 +10,11 @@ import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type GitRenders, type PushInput, type PushOutcome } from "./git.ts";
-import { copperLayersOf, RENDER_FILES, stableSvg, statMm, type BoardSummary } from "./git-readme.ts";
+import { copperLayersOf, RENDER_FILES, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
+import type { BoardRenderer, RenderViews } from "./models.ts";
 import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
 import type { DocSession } from "./session.ts";
@@ -26,6 +27,14 @@ const utf8 = new TextEncoder();
 /** Where a version KiCad 10.0 can't hold is still available (the project list's download links). */
 const NATIVE = `Download it with "Zip (Nightly)" on the project list instead.`;
 const PULL = "Run git pull, then push again.";
+
+/** The 3D views (kicad-cli's `pcb render`): from above each side, turned to show the board's corner, without
+ *  KiCad's floor and post-processing, on a transparent background. Angles are positive: kicad-cli's parser takes
+ *  a value starting with "-" for an option ("Unknown argument: -45,0,45"). */
+const ISO_VIEWS: RenderViews = {
+  [RENDER_FILES.isoFront]: { side: "top", rotate: "315,0,45", width: 1200, height: 900, quality: "basic", background: "transparent" },
+  [RENDER_FILES.isoBack]: { side: "bottom", rotate: "315,0,315", width: 1200, height: 900, quality: "basic", background: "transparent" },
+};
 const FIX = "Fix the files above, commit, and push again.";
 
 /** "a, b, and c" */
@@ -47,12 +56,15 @@ export class ProjectGitSource implements GitProjectSource {
   private readonly host: DocHost;
   private readonly jobs: JobRunner;
   private readonly core: KiCadCore;
+  /** The 3D views' renderer (null: this server draws none). */
+  private readonly renderer: BoardRenderer | null;
   /** The last export of each document (by its id), for consecutive commits of the same seq; dropped
    *  when the document closes. */
   private readonly exported = new Map<string, { seq: number; proKey: string; files: Map<string, Uint8Array> }>();
 
-  constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner; core: KiCadCore }) {
+  constructor(opts: { projects: ProjectStore; host: DocHost; jobs: JobRunner; core: KiCadCore; renderer?: BoardRenderer | null }) {
     this.core = opts.core;
+    this.renderer = opts.renderer ?? null;
     this.projects = opts.projects;
     this.host = opts.host;
     this.jobs = opts.jobs;
@@ -75,8 +87,8 @@ export class ProjectGitSource implements GitProjectSource {
   /**
    * B3d's renders (git-readme.ts) of a state, from its files as a commit has them (@a tree, KiCad 10.0):
    * the PCB's front and back (`pcb export svg`, the board's area only) and its statistics (`pcb export
-   * stats`), and the schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that
-   * fails is left out, with why.
+   * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
+   * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
    */
   async render(id: string, state: GitState, tree: Map<string, Uint8Array>): Promise<GitRenders> {
     const meta = this.projects.meta(id);
@@ -86,6 +98,8 @@ export class ProjectGitSource implements GitProjectSource {
       r.error ?? (r.report.filter((l) => l.severity === "error").map((l) => l.text.trim()).join(" ") || "no file");
     const svg = (data: string) => utf8.encode(stableSvg(Buffer.from(data, "base64").toString("utf8")));
     let board: BoardSummary | null = null;
+    let models: ModelsSummary | undefined;
+    let retry = false;
     const pcb = tree.get(`${meta.name}.kicad_pcb`);
     if (state.board !== null && pcb) {
       const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
@@ -111,6 +125,15 @@ export class ProjectGitSource implements GitProjectSource {
         const t = s.components?.total;
         board.footprints = t ? { front: t.front, back: t.back, total: t.total } : null;
       } else errors.push(`the board summary: ${reason(stats)}`);
+      if (this.renderer) {
+        const r = await this.renderer.render({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name }, tree, ISO_VIEWS);
+        for (const [name, png] of r.images) files.set(name, png);
+        const whys = new Set(r.failed.values());
+        if (r.failed.size > 1 && whys.size === 1) errors.push(`the PCB's 3D views: ${[...whys][0]}`);
+        else for (const [name, why] of r.failed) errors.push(`the PCB's ${name === RENDER_FILES.isoBack ? "back" : "front"} 3D view: ${why}`);
+        models = r.models;
+        retry = r.retry;
+      }
     }
     const sheets = [...tree.keys()].filter((p) => kindOf(p) === "schematic");
     const schFiles: Record<string, Uint8Array> = {};
@@ -119,7 +142,7 @@ export class ProjectGitSource implements GitProjectSource {
     const page = sch.ok ? sch.files?.[0] : undefined;
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
-    return { files, summary: { board, sheets: sheets.length }, errors };
+    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, ...(retry ? { retry } : {}) };
   }
 
   /** Run @a f with the project's documents open. */

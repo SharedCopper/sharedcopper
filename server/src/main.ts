@@ -23,6 +23,10 @@
 //                                              fp-info.json: server/scripts/fp-info.mjs)
 //   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
+//   MODELS_LOCK                 ../../models.lock  KiCad's 3D model library (kicad-packages3D) for the git
+//                                              renders' 3D views (models.ts), with kicad-web-models in
+//                                              CORE_DIR and a data dir: files fetched as boards name them
+//                                              and kept under DATA_DIR/models3d
 //   SNAPSHOT_EVERY (50), SNAPSHOT_INTERVAL_S (60), MAX_UPLOAD_MB (100), CORE_THREADS (8)
 //   CHECKPOINT_EVERY (200)                     a permanent save at most every N op groups per
 //                                              document: rebuilding an old version (history) starts there
@@ -85,6 +89,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { PlanRequest } from "../../app/src/collab/protocol.ts";
@@ -92,6 +97,7 @@ import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
+import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { autoroute } from "./router/router.ts";
 import { availableParallelism } from "node:os";
@@ -214,7 +220,16 @@ const { host, db, boards: store, projects } = await openData({
 let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/p/<id>` : "nothing (PUBLIC_URL not set)"}`);
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl });
+  // The renders' 3D views (models.ts), where the core's directory has the models module
+  let renderer: BoardRenderer | null = null;
+  if (existsSync(join(coreOptions.coreDir, "kicad-web-models.wasm"))) {
+    const lock = readModelsLock(env.MODELS_LOCK ? resolve(env.MODELS_LOCK) : fileURLToPath(new URL("../../models.lock", import.meta.url)));
+    const models3d = join(resolve(cfg.dataDir!), "models3d");
+    const library = new Packages3D(lock, join(models3d, "packages3D"));
+    renderer = new BoardRenderer(jobs, library, new SceneCache(join(models3d, "scenes", modelsBuildId(coreOptions.coreDir))));
+    console.log(`git renders: 3D views with ${library.name}`);
+  } else console.log("git renders: no 3D views (no kicad-web-models in CORE_DIR)");
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core, renderer }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl });
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here

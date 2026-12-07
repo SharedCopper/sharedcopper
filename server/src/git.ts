@@ -136,6 +136,8 @@ export interface GitRenders {
   files: Map<string, Uint8Array>;
   summary: RenderSummary;
   errors: string[];
+  /** A render is missing for a reason that may pass: draw them again on the next sync. */
+  retry?: boolean;
 }
 
 /** A project as the bridge sees it (git-source.ts ProjectGitSource). */
@@ -411,6 +413,12 @@ export class FileGitBridge implements GitBridge {
   /** The server's public origin (PUBLIC_URL), for README.md's link to the project; null: no link. */
   private readonly publicUrl: string | null;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Projects whose renders' index asks for a retry (git-readme.ts RenderIndex.retry), by when a fetch may draw
+   *  them again on its own (ms since the epoch): a render-only commit, as a mirror sync makes. Not kept over a
+   *  restart (the next edit or mirror sync retries then). */
+  private readonly retryAt = new Map<string, number>();
+  /** How long after a render that asked for a retry a fetch tries it again. */
+  private readonly renderRetryMs: number;
   /** One mirror sync at a time per project (its network steps run outside `locks`). */
   private readonly mirrorLocks = new Map<string, Promise<unknown>>();
   private readonly pushes = new Map<string, PushContext>();
@@ -418,8 +426,18 @@ export class FileGitBridge implements GitBridge {
   private readonly hookServer: Server;
   private readonly listening: Promise<void>;
 
-  constructor(opts: { source: GitProjectSource; commits: GitCommitStore; maxBytes: number; publicUrl?: string | null; log?: (msg: string) => void; git?: string }) {
+  constructor(opts: {
+    source: GitProjectSource;
+    commits: GitCommitStore;
+    maxBytes: number;
+    publicUrl?: string | null;
+    log?: (msg: string) => void;
+    git?: string;
+    /** Default 5 minutes. */
+    renderRetryMs?: number;
+  }) {
     this.source = opts.source;
+    this.renderRetryMs = opts.renderRetryMs ?? 5 * 60_000;
     this.commits = opts.commits;
     this.maxBytes = opts.maxBytes;
     this.publicUrl = opts.publicUrl?.replace(/\/+$/, "") || null;
@@ -515,7 +533,7 @@ export class FileGitBridge implements GitBridge {
    * state), each an overlay of its parent (only the project's paths change), the last with the renders
    * and README.md for its state; or, with @a renderCommit (a mirror sync), when the live state has its
    * commit already, one bringing the renders and README.md up to date if they aren't (after a push or
-   * a mirror's commit). Then point master at the newest. @a live false: only the first commit (the
+   * a mirror's commit); a fetch makes that commit too once a render that asked for a retry is due (retryAt). Then point master at the newest. @a live false: only the first commit (the
    * upload) when there is none, the live edits and renders left for the next sync (a push's
    * advertisement: B3d). Holds the project's lock (the caller takes it).
    */
@@ -554,7 +572,7 @@ export class FileGitBridge implements GitBridge {
           },
         }),
       );
-    } else if (last && opts.renderCommit) {
+    } else if (last && (opts.renderCommit || (opts.live !== false && (this.retryAt.get(project) ?? Infinity) <= Date.now()))) {
       const ops = await this.generatedOps(project, p.repo, last.sha, last.state, () => this.source.tree(project, last.state));
       if (ops.length) commits.push({ plan: renderCommit(last.state, last.at), kind: "render", ops: async () => ops });
     }
@@ -677,6 +695,7 @@ export class FileGitBridge implements GitBridge {
       index.version === RENDER_VERSION &&
       index.schematic === state.schematic &&
       index.board === state.board &&
+      !index.retry &&
       renders.length === Object.keys(index.files).length &&
       Object.entries(index.files).every(([name, sha]) => have.get(`${RENDER_DIR}/${name}`)?.blob === sha);
     const ops: FiOp[] = [];
@@ -689,7 +708,7 @@ export class FileGitBridge implements GitBridge {
         if (e instanceof GitError) throw e;
         r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`] };
       }
-      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}) };
+      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}), ...(r.retry ? { retry: true } : {}) };
       for (const [name, data] of [...r.files].sort(([a], [b]) => a.localeCompare(b))) {
         next.files[name] = gitBlobSha(data);
         ops.push({ path: `${RENDER_DIR}/${name}`, data });
@@ -697,6 +716,8 @@ export class FileGitBridge implements GitBridge {
       for (const p of renders) if (!r.files.has(p.slice(RENDER_DIR.length + 1))) ops.push({ path: p, delete: true });
       ops.push({ path: RENDER_INDEX, data: utf8.encode(formatIndex(next)) });
       index = next;
+      if (r.retry) this.retryAt.set(project, Date.now() + this.renderRetryMs);
+      else this.retryAt.delete(project);
       if (r.errors.length) this.log(`git ${project}: renders of ${JSON.stringify(state)}: couldn't render ${r.errors.join("; ")}`);
       this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s) in ${(performance.now() - t0).toFixed(0)} ms`);
     }
@@ -707,7 +728,8 @@ export class FileGitBridge implements GitBridge {
       const want = readmeWith(current, { title: this.source.title(project), url: this.publicUrl ? `${this.publicUrl}/p/${encodeURIComponent(project)}` : null, index });
       if (want !== null && want !== current) ops.push({ path: README, data: utf8.encode(want) });
     }
-    return ops;
+    // Only what changes: a redraw that comes out the same (a retry that fails the same way) makes no commit
+    return ops.filter((op) => ("delete" in op ? have.has(op.path) : have.get(op.path)?.blob !== gitBlobSha(op.data)));
   }
 
   /**

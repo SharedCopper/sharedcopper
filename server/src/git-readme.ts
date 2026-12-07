@@ -21,12 +21,19 @@ export const RENDER_DIR = ".sharedcopper/renders";
 export const RENDER_INDEX = `${RENDER_DIR}/index.json`;
 export const README = "README.md";
 /** Bump to redraw every project's renders on its next sync (new views or options). */
-export const RENDER_VERSION = 1;
+export const RENDER_VERSION = 2;
 export const MARK_START = "<!-- sharedcopper:start -->";
 export const MARK_END = "<!-- sharedcopper:end -->";
 
 /** The renders' file names in RENDER_DIR. */
-export const RENDER_FILES = { front: "pcb-front.svg", back: "pcb-back.svg", schematic: "schematic.svg" } as const;
+export const RENDER_FILES = {
+  front: "pcb-front.svg",
+  back: "pcb-back.svg",
+  /** 3D views from above the front and the back (KiCad's raytracer, with the footprints' 3D models). */
+  isoFront: "pcb-iso-front.png",
+  isoBack: "pcb-iso-back.png",
+  schematic: "schematic.svg",
+} as const;
 
 /** A path SharedCopper generates (the renders and their index); README.md is shared with the user. */
 export const isGenerated = (path: string) => path === ".sharedcopper" || path.startsWith(".sharedcopper/");
@@ -40,8 +47,16 @@ export interface BoardSummary {
   footprints: { front: number; back: number; total: number } | null;
 }
 
+/** The 3D views' models: how many the board shows, and the ones the views go without (and why). */
+export interface ModelsSummary {
+  total: number;
+  missing: { reference: string; model: string; reason: string }[];
+}
+
 export interface RenderSummary {
   board: BoardSummary | null;
+  /** Absent when the board has no 3D views. */
+  models?: ModelsSummary;
   /** Schematic sheet files. */
   sheets: number;
 }
@@ -57,6 +72,9 @@ export interface RenderIndex {
   files: Record<string, string>;
   /** Why a render is missing (the README says so). */
   errors?: string[];
+  /** A render is missing for a reason that may pass (a library that couldn't be reached): draw them again on the
+   *  next sync, though the state is the same. */
+  retry?: boolean;
 }
 
 /** git's id of a blob with these bytes. */
@@ -98,15 +116,23 @@ export function managedBlock(info: ReadmeInfo): string {
   const lines = [MARK_START, "<!-- Managed by SharedCopper. Edits between these markers are overwritten; remove both markers to stop updates. -->", ""];
   if (info.url) lines.push(`[Open in SharedCopper](${info.url})`, "");
   const b = index.summary.board;
-  // Front and back side by side, labelled: a table renders the same on GitHub, GitLab and Forgejo
-  const sides = [
-    ...(index.files[RENDER_FILES.front] ? [["Front", img(RENDER_FILES.front, "Front view of the PCB")]] : []),
-    ...(index.files[RENDER_FILES.back] ? [["Back", img(RENDER_FILES.back, "Back view of the PCB")]] : []),
-  ];
-  if (sides.length) {
+  // Front and back side by side, labelled, the 3D views above the flat ones: a table renders the same on GitHub,
+  // GitLab and Forgejo
+  const cell = (name: string, alt: string) => (index.files[name] ? img(name, alt) : "");
+  const rows = [
+    [cell(RENDER_FILES.isoFront, "Front 3D view of the PCB"), cell(RENDER_FILES.isoBack, "Back 3D view of the PCB")],
+    [cell(RENDER_FILES.front, "Front view of the PCB"), cell(RENDER_FILES.back, "Back view of the PCB")],
+  ].filter((r) => r.some(Boolean));
+  const columns = [0, 1].filter((c) => rows.some((r) => r[c]));
+  if (columns.length) {
     const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
-    lines.push("## PCB", "", row(sides.map((s) => s[0])), row(sides.map(() => "---")), row(sides.map((s) => s[1])), "");
+    const head = ["Front", "Back"];
+    lines.push("## PCB", "", row(columns.map((c) => head[c])), row(columns.map(() => "---")), ...rows.map((r) => row(columns.map((c) => r[c]))), "");
   }
+  const models = index.summary.models;
+  const in3d = index.files[RENDER_FILES.isoFront] || index.files[RENDER_FILES.isoBack];
+  if (in3d && models?.missing.length)
+    lines.push(`The 3D views are missing ${models.missing.length} of ${plural(models.total, "model")} (listed with reasons in [\`${RENDER_INDEX}\`](${RENDER_INDEX})).`, "");
   if (b) {
     const facts: string[] = [];
     if (b.copperLayers !== null) facts.push(plural(b.copperLayers, "copper layer"));

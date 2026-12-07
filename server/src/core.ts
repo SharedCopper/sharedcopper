@@ -6,12 +6,15 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { LIBRARY_MODEL_VARS, LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 
 /** The Embind surface of kicad-web-core.mjs the server uses (core-harness/src/embind.cpp). */
 export interface KiCadCore {
   FS: {
     mkdirTree(path: string): void;
     writeFile(path: string, data: string | Uint8Array): void;
+    readFile(path: string): Uint8Array;
+    unlink(path: string): void;
   };
   init(configJson: string): number;
   version(): string;
@@ -72,6 +75,9 @@ export interface KiCadCore {
   /** kicad-cli's `pcb export <command>` with its options (core-harness/src/pcb_exports.h): JSON {ok, exitCode, report,
    *  error?, files: [{name, data (base64)}]}. The job may change the board: run it on a copy. */
   pcbExportJob(h: number, command: string, optionsJson: string): string;
+  /** The models of a board's footprints as its 3D view finds them (core-harness/src/model_scenes.h): JSON {ok,
+   *  error?, projectDir, models: [{reference, model, expanded, path, scene}]}. */
+  pcbModels(h: number): string;
   /** kicad-cli's `sch export pdf|svg|dxf|ps|png` and `sch export netlist` (core-harness/src/sch_exports.h). */
   schPlotJob(sch: number, optionsJson: string): string;
   schNetlistJob(sch: number, optionsJson: string): string;
@@ -122,6 +128,11 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
       core.FS.writeFile(`/fonts/${f}`, readFileSync(join(opts.fontsDir, f)));
     core.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
   }
+
+  // 3D models (models.ts): KiCad's library models are in one folder, whatever version's variable a board names them
+  // by, and the models' scenes in another
+  for (const v of LIBRARY_MODEL_VARS) core.setEnv(v, LIBRARY_MODELS_DIR);
+  core.setEnv("KICADWEB_3D_SCENES", MODEL_SCENES_DIR);
 
   core.init("{}");
   return core;

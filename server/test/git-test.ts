@@ -5,8 +5,8 @@
 // the WebSocket (this process's own core, as a page's), on Linux and on Windows (Git for Windows):
 //
 //   1. clone: the project's files, one commit (the upload), the files equal to the project download;
-//      B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots, deterministic)
-//      with their index (the state, the board's summary), and a README.md embedding them
+//      B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots, deterministic;
+//      B3d-2: the 3D views, KiCad's raytracer with kicad-packages3D's models: PNGs) with their index (the state, the board's summary), and a README.md embedding them
 //   2. pull after live edits by Alice (schematic) and Bob (PCB): a new commit, its author and co-author
 //   3. named versions: one commit per named version, then the edits after it
 //   4. an import over HTTP (B3a): its own commit, by its author, with its source
@@ -92,6 +92,13 @@ function readTree(dir: string) {
 const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) => !!a && !!b && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 
 // ---- git, as a user runs it (no system or global config: the identity is per command)
+// The git calls below block this process (spawnSync) for as long as the server takes, renders included (seconds):
+// the server's keep-alive timeout (5 s) closes fetch's idle connection meanwhile, and fetch would reuse it before
+// this process has read the close ("fetch failed": "other side closed"). A turn of the event loop first reads it.
+const fetch: typeof globalThis.fetch = async (input, init) => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return globalThis.fetch(input, init);
+};
 // GIT_CEILING_DIRECTORIES: <out> may sit in a checkout (whose .git the test must not see)
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
 writeFileSync(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n[advice]\n\tdetachedHead = false\n");
@@ -288,7 +295,15 @@ try {
   const zip = unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${id}/download`)).arrayBuffer()));
   const download = Object.fromEntries(Object.entries(zip).map(([p, d]) => [p.replace(/^esp-xb2-head\//, ""), d]));
   const firstLog = logOf(c1);
-  const generated = [".sharedcopper/renders/index.json", ".sharedcopper/renders/pcb-back.svg", ".sharedcopper/renders/pcb-front.svg", ".sharedcopper/renders/schematic.svg", "README.md"];
+  const generated = [
+    ".sharedcopper/renders/index.json",
+    ".sharedcopper/renders/pcb-back.svg",
+    ".sharedcopper/renders/pcb-front.svg",
+    ".sharedcopper/renders/pcb-iso-back.png",
+    ".sharedcopper/renders/pcb-iso-front.png",
+    ".sharedcopper/renders/schematic.svg",
+    "README.md",
+  ];
   const projectPaths = Object.keys(tree).filter((p) => !generated.includes(p)).sort();
   check("clone: the project's files as KiCad lays them out, with SharedCopper's renders and README.md", r.code === 0 && projectPaths.join() === Object.keys(live).sort().join() && generated.every((p) => p in tree), { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
   // B3d: the renders (the core's `pcb export svg` / `sch export svg`) and the README's section
@@ -300,7 +315,27 @@ try {
     renders.every((x) => x.svg.length > 10_000 && /<svg[\s>]/.test(x.svg) && x.svg.includes("<title>SharedCopper render</title>") && !/SVG Image created as/.test(x.svg)),
     results.renders,
   );
-  const index0 = JSON.parse(svgOf(".sharedcopper/renders/index.json")) as { schematic: number; board: number; summary: { board: { copperLayers: number; widthMm: number; heightMm: number; thicknessMm: number; footprints: { total: number } }; sheets: number }; errors?: string[] };
+  // B3d-2: the 3D views (KiCad's raytracer with the footprints' models from kicad-packages3D; the head board's own
+  // models are in ../lib, outside the project's repository, so the views go without them)
+  const isos = ["pcb-iso-front.png", "pcb-iso-back.png"].map((n) => ({ n, png: Buffer.from(tree[`.sharedcopper/renders/${n}`] ?? new Uint8Array()) }));
+  results.isoRenders = Object.fromEntries(isos.map((x) => [x.n, x.png.length]));
+  check(
+    "renders: the 3D views from the front and the back are PNGs",
+    isos.every((x) => x.png.length > 50_000 && x.png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))),
+    results.isoRenders,
+  );
+  const index0 = JSON.parse(svgOf(".sharedcopper/renders/index.json")) as {
+    schematic: number;
+    board: number;
+    summary: { board: { copperLayers: number; widthMm: number; heightMm: number; thicknessMm: number; footprints: { total: number } }; models?: { total: number; missing: { model: string; reason: string }[] }; sheets: number };
+    errors?: string[];
+  };
+  const m0 = index0.summary.models;
+  check(
+    "renders: the 3D views have KiCad's library models; the index lists the project's own outside the repository",
+    !!m0 && m0.total >= 60 && m0.missing.length > 0 && m0.missing.every((m) => m.model.startsWith("${KIPRJMOD}/../") && m.reason === "not in the repository"),
+    m0,
+  );
   results.renderIndex = index0;
   const b0 = index0.summary.board;
   check(
@@ -311,7 +346,7 @@ try {
   const readme0 = svgOf("README.md");
   check(
     "README.md: made for the project, embedding the renders and the summary",
-    readme0.startsWith("# ") && readme0.includes("<!-- sharedcopper:start -->") && readme0.includes("<!-- sharedcopper:end -->") && ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].every((n) => readme0.includes(`<img src=".sharedcopper/renders/${n}"`)) && new RegExp(`${b0.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(readme0),
+    readme0.startsWith("# ") && readme0.includes("<!-- sharedcopper:start -->") && readme0.includes("<!-- sharedcopper:end -->") && ["pcb-iso-front.png", "pcb-iso-back.png", "pcb-front.svg", "pcb-back.svg", "schematic.svg"].every((n) => readme0.includes(`<img src=".sharedcopper/renders/${n}"`)) && new RegExp(`${b0.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(readme0),
     readme0,
   );
   check(
@@ -561,7 +596,10 @@ try {
   for (const c of [alice2, bob2]) c.close();
 } catch (e) {
   status = 1;
-  check("the test ran to the end", false, String((e as Error).stack ?? e));
+  // fetch's "fetch failed" says why only in its cause
+  const cause = (e as Error)?.cause;
+  check("the test ran to the end", false, `${String((e as Error).stack ?? e)}${cause ? `
+cause: ${String((cause as Error).stack ?? cause)}` : ""}`);
 } finally {
   if (server) await stopServer(server).catch(() => undefined);
   writeFileSync(join(out, "git.log"), gitLog.join("\n"));

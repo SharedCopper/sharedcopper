@@ -310,6 +310,12 @@ other-tool importers: patch 0087). The list page runs it in a Worker of its own 
 `app/src/convert.worker.ts`), the server in a worker thread per file (`server/src/convert.ts`, `POST /api/convert`).
 Building `kicad-web-core` builds it too.
 
+3D models (M13's foundation, [pcb-iso-renders.md](../../plans/pcb-iso-renders.md)): KiCad's model loaders and
+OCCT (`scripts/wasm/deps.sh`, built without `OCC_CONVERT_SIGNALS`) are a module of their own too
+(`kicad-web-models.mjs`, `core-harness/src/models_embind.cpp`), turning a STEP, IGES or VRML file into KiCad's `.3dc`
+scene; the core reads scenes (`core-harness/src/model_scenes.h`) and renders with KiCad's raytracer (`pcb render`).
+Building `kicad-web-core` builds it too. `scripts/pcb-render-test.sh` renders the ESP-XB2 head board with it.
+
 ```bash
 bash scripts/convert/suite.sh          # KiCad's own importer test files: kicad-cli `pcb import` (oracle), the native
                                        # and wasm harness (`core-harness import`) and the module, byte for byte (same

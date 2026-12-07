@@ -35,6 +35,7 @@ Environment (all optional; the image sets the paths):
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/healthz` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
 | `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), Freerouting's thread ceiling per run, and its Java heap (`-Xmx`) |
+| `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): kicad-packages3D at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: kicad-symbols 10.0.8), served at `/symlib/` |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both it answers `503` and the server logs a warning at startup |
@@ -675,6 +676,10 @@ leaves the lists and the `/healthz` counts.
   every sheet file at seq 0 and the `.kicad_pro` for its ERC exclusions, `journal.jsonl` and the newest snapshot,
   as a board's; projects from before M9 get their `sch/` the first time they open) and `git/` (below). The
   project's board is a board like any other.
+- `models3d/`: the git renders' 3D models (B3d-2): `packages3D/<commit>/` (KiCad's library models fetched so
+  far, as the library lays them out) and `scenes/<build>/` (each model turned into KiCad's `.3dc` scene by this
+  image's models module, by the model file's SHA-256). A cache: it can be deleted while the server is stopped, and
+  is fetched and made again as needed.
 - `trash/` (below).
 
 A document (a board, or a project's schematic) opens on its first use from its snapshot plus the journal entries

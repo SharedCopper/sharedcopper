@@ -1594,6 +1594,12 @@ OCCT as a lazily loaded wasm module (STEP/IGES models; PCBJam split it out the s
 kicad-packages3D pinned and fetched one model at a time (as footprints), KiCad's 3D canvas on
 WebGL2/WebGPU (decide in the milestone: port its OpenGL renderer onto our RHI or a WebGL2 path),
 the raytracer on pthreads, 3D view per user, presence in 3D.
+- **Foundation built with B3d-2** ([pcb-iso-renders.md](pcb-iso-renders.md), 2026-12-06): the models module
+  (`kicad-web-models`: OCCT 8.0.2 and KiCad's oce/VRML loaders, writing KiCad's `.3dc` scenes), the core's
+  `S3D_CACHE`/`BOARD_ADAPTER`/RAM raytracer and `pcb render` (patch 0097; M11g's deferred render job), the scene
+  seam (`core-harness/src/model_scenes.h`), and kicad-packages3D pinned (`models.lock`) and fetched one model at a
+  time by the server (`server/src/models.ts`). The server's git renders use it; the browser's 3D canvas is still
+  this milestone's.
 
 ### M14: GerbView  [PCBJam: has]
 KiCad's gerbview engine in the core and `GERBVIEW_PAINTER` on the same GAL: open uploaded

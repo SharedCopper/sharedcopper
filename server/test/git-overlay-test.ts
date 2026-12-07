@@ -50,6 +50,8 @@ class FakeSource implements GitProjectSource {
   versions: GitVersion[] = [];
   renders = 0;
   renderError: string | null = null;
+  /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
+  renderRetry = false;
   private clock = T0;
 
   live(): GitState {
@@ -99,8 +101,19 @@ class FakeSource implements GitProjectSource {
     const errors = this.renderError ? [this.renderError] : [];
     if (!this.renderError) files.set("pcb-front.svg", Buffer.from(`<svg>front ${s.board}</svg>\n`));
     files.set("pcb-back.svg", Buffer.from(`<svg>back ${s.board}</svg>\n`));
+    if (this.renderRetry) errors.push("the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync");
+    else {
+      files.set("pcb-iso-front.png", Buffer.from(`PNG iso front ${s.board}\n`));
+      files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
+    }
     files.set("schematic.svg", Buffer.from(`<svg>schematic ${s.schematic}</svg>\n`));
-    return { files, summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, sheets: 1 }, errors };
+    const models = { total: 3, missing: this.renderRetry ? [] : [{ reference: "J1", model: "${KIPRJMOD}/../lib/3d/J1.step", reason: "not in the repository" }] };
+    return {
+      files,
+      summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, models, sheets: 1 },
+      errors,
+      ...(this.renderRetry ? { retry: true } : {}),
+    };
   }
   async importPush(_id: string, push: PushInput): Promise<PushOutcome> {
     const live = this.live();
@@ -173,7 +186,7 @@ const write = (cwd: string, path: string, text: string) => {
 const source = new FakeSource();
 const commits = new MemCommits();
 const serverLog: string[] = [];
-const bridge = new FileGitBridge({ source, commits, maxBytes: 50 << 20, publicUrl: "https://sc.example/", log: (m) => serverLog.push(m) });
+const bridge = new FileGitBridge({ source, commits, maxBytes: 50 << 20, publicUrl: "https://sc.example/", log: (m) => serverLog.push(m), renderRetryMs: 0 });
 const server = createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   const m = /^\/git\/([^/]+)\/(.*)$/.exec(u.pathname);
@@ -211,7 +224,19 @@ try {
   const files = (await gitOk(c1, ["ls-files"])).trim().split("\n").sort();
   check(
     "clone: the project's files, the renders with their index, and README.md",
-    files.join() === [".sharedcopper/renders/index.json", ".sharedcopper/renders/pcb-back.svg", ".sharedcopper/renders/pcb-front.svg", ".sharedcopper/renders/schematic.svg", "README.md", "fake.kicad_pcb", "fake.kicad_pro", "fake.kicad_sch"].join(),
+    files.join() ===
+      [
+        ".sharedcopper/renders/index.json",
+        ".sharedcopper/renders/pcb-back.svg",
+        ".sharedcopper/renders/pcb-front.svg",
+        ".sharedcopper/renders/pcb-iso-back.png",
+        ".sharedcopper/renders/pcb-iso-front.png",
+        ".sharedcopper/renders/schematic.svg",
+        "README.md",
+        "fake.kicad_pcb",
+        "fake.kicad_pro",
+        "fake.kicad_sch",
+      ].join(),
     files,
   );
   const readme1 = read(c1, "README.md")!;
@@ -222,13 +247,17 @@ try {
       readme1.includes('<img src=".sharedcopper/renders/pcb-front.svg"') &&
       readme1.includes('<img src=".sharedcopper/renders/pcb-back.svg"') &&
       readme1.includes('<img src=".sharedcopper/renders/schematic.svg"') &&
+      readme1.includes(
+        `| <img src=".sharedcopper/renders/pcb-iso-front.png" alt="Front 3D view of the PCB"> | <img src=".sharedcopper/renders/pcb-iso-back.png" alt="Back 3D view of the PCB"> |\n| <img src=".sharedcopper/renders/pcb-front.svg"`,
+      ) &&
+      readme1.includes("The 3D views are missing 1 of 3 models (listed with reasons in [`.sharedcopper/renders/index.json`](.sharedcopper/renders/index.json)).") &&
       readme1.includes("2 copper layers · 50 × 30.5 mm · 1.6 mm thick · 1 footprint (0 front, 1 back)") &&
       readme1.includes("https://sc.example/p/p1"),
     readme1,
   );
   check("clone: one commit (the upload, renders included), rendered once", (await subjects(c1)).length === 1 && source.renders === 1, { log: await subjects(c1), renders: source.renders });
   const index1 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
-  check("clone: the index names the state and each render's blob", index1.schematic === 0 && index1.board === 0 && index1.version === 1 && Object.keys(index1.files).length === 3, index1);
+  check("clone: the index names the state and each render's blob", index1.schematic === 0 && index1.board === 0 && index1.version === 2 && Object.keys(index1.files).length === 5 && index1.summary.models?.missing.length === 1, index1);
 
   // ---- 2. no churn: a fetch with nothing new makes nothing, draws nothing
   const tip1 = await head(c1);
@@ -366,6 +395,34 @@ try {
   source.renderError = null;
   source.edit("board", "Bob");
   await gitOk(c1, ["pull", "-q"]);
+
+  // ---- 10b. the 3D views' library out of reach: no 3D views, and drawn again on the next sync though nothing changed
+  source.renderRetry = true;
+  source.edit("board", "Bob");
+  await gitOk(c1, ["pull", "-q"]);
+  const index10 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
+  const readme10b = read(c1, "README.md")!;
+  check(
+    "library out of reach: no 3D views, the README says why, the index asks for a retry",
+    index10.retry === true &&
+      read(c1, ".sharedcopper/renders/pcb-iso-front.png") === null &&
+      readme10b.includes("> Couldn't render the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync") &&
+      !readme10b.includes("pcb-iso-front.png") &&
+      !readme10b.includes("are missing"),
+    { index10, readme10b },
+  );
+  source.renderRetry = false;
+  const renders10 = source.renders;
+  await gitOk(c1, ["pull", "-q"]);
+  const index10c = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
+  check(
+    "library back: the next sync draws the 3D views, no state change needed",
+    source.renders === renders10 + 1 && index10c.retry === undefined && read(c1, ".sharedcopper/renders/pcb-iso-front.png") !== null,
+    { renders: source.renders, index10c },
+  );
+  const tip10 = await head(c1);
+  await gitOk(c1, ["pull", "-q"]);
+  check("and then nothing: no churn", (await head(c1)) === tip10 && source.renders === renders10 + 1, { renders: source.renders });
 
   // ---- 11. the mirror: pushed with everything
   let st = await bridge.syncMirror("p1", remote);

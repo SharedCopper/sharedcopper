@@ -4,7 +4,8 @@
 #    over the WebSocket): clone, pull after live edits, named versions, an import's commit, a pushed
 #    schematic change, a library push, the same SHAs after a restart and from scratch, non-fast-forward
 #    and racing pushes, files outside the project (B3d: README.md, firmware/) and refused files; the
-#    renders and README.md SharedCopper keeps (PCB front/back, root sheet)
+#    renders and README.md SharedCopper keeps (PCB front/back, its 3D views, root sheet; the 3D views fetch
+#    KiCad's 3D models from gitlab.com: models.lock)
 #  - overlay (server/test/git-overlay-test.ts, no core: a fake project behind the same bridge): B3d's
 #    tree overlay, opaque-only and mixed pushes, the README's section, renders without churn, and
 #    mirrors (opaque commits fast-forwarded or merged, a dated branch for project conflicts)

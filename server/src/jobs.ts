@@ -78,6 +78,54 @@ export interface PcbExportResult {
   error?: string;
 }
 
+/** A board's snapshot, as the jobs that load one take it. */
+export interface BoardFiles {
+  pcb: Uint8Array;
+  pro: Uint8Array | null;
+  stem: string;
+}
+
+/** A footprint's 3D model as the board's 3D view finds it (core-harness/src/model_scenes.h PcbModels). */
+export interface PcbModel {
+  reference: string;
+  /** As the footprint names it. */
+  model: string;
+  /** Its variables expanded: where the file would be (absolute in the core, or relative to the project). */
+  expanded: string;
+  /** The file the core found ("": none). */
+  path: string;
+  /** Its scene's name ("": no file). */
+  scene: string;
+}
+
+export interface PcbModelsResult {
+  /** The board's project folder in the core, with a trailing slash. */
+  projectDir: string;
+  models: PcbModel[];
+}
+
+/** 3D views of a board (kicad-cli's `pcb render`), with the files its models are in and the scenes made so far. */
+export interface PcbRenderJob extends BoardFiles {
+  /** The project's model files by their path in the project. */
+  projectFiles: Record<string, Uint8Array>;
+  /** KiCad's library models by their path in the library. */
+  libraryFiles: Record<string, Uint8Array>;
+  /** Scenes by name. */
+  scenes: Record<string, Uint8Array>;
+  /** View name -> `pcb render`'s options. */
+  views: Record<string, Record<string, string | boolean | number>>;
+}
+
+export interface PcbRenderResult {
+  /** View name -> its PNG, or why there is none. */
+  views: Record<string, { png?: Uint8Array; error?: string }>;
+  /** Each model the board shows, and whether the render has it. */
+  models: { reference: string; model: string; loaded: boolean; reason?: string }[];
+  /** The scenes this job made (from files the job was given), by name, for the host to keep. */
+  newScenes: Record<string, Uint8Array>;
+  ms: { convert: number; render: number };
+}
+
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
 export interface FillResult {
   seq: number;
@@ -222,6 +270,16 @@ export class JobRunner {
   /** A board export (Gerbers, drill files, plots, ...: kicad-cli's `pcb export`) on a snapshot of a board. */
   pcbExport(job: PcbExportJob): Promise<PcbExportResult> {
     return this.run<PcbExportResult>("pcbExport", job);
+  }
+
+  /** The models a board's 3D view shows, and where it looks for them. */
+  pcbModels(job: BoardFiles): Promise<PcbModelsResult> {
+    return this.run<PcbModelsResult>("pcbModels", job);
+  }
+
+  /** 3D views of a board (kicad-cli's `pcb render`): its models turned into scenes, then KiCad's raytracer. */
+  pcbRender(job: PcbRenderJob): Promise<PcbRenderResult> {
+    return this.run<PcbRenderResult>("pcbRender", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */

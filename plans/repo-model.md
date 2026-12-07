@@ -100,6 +100,12 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   file's git blob id, plus the board summary (copper layers, outline size, thickness, footprints front
   and back) and why a render is missing. A render is drawn again only when the state's seqs differ,
   a render was changed or removed by hand, or the render version is bumped: no churn.
+- **3D views (B3d-2, [pcb-iso-renders.md](pcb-iso-renders.md)):** `pcb-iso-front.png` and `pcb-iso-back.png`,
+  KiCad's `pcb render` (the raytracer) from above each side with the footprints' 3D models: KiCad's library
+  models from kicad-packages3D at `models.lock`'s commit, fetched as boards name them and kept under
+  `DATA_DIR/models3d`; the project's own from the commit's tree. `index.json`'s summary lists the models the views
+  go without (not in the library or the repository) and the README says how many. If the library can't be
+  reached, the views are left out and `index.json` says `retry`: the next sync draws them again.
 - **README.md convention:** no README → SharedCopper writes one (title + its section). A README with
   both markers (`<!-- sharedcopper:start -->` … `<!-- sharedcopper:end -->`, in order) → only the text
   between them is SharedCopper's, rewritten when it changes; everything else is the user's. A README
