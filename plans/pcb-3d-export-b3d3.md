@@ -210,12 +210,25 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 
 ## Open questions
 
+6. Repository growth (user 2026-12-07: "i just don't want to end up with a system that makes huge bloat in a repo
+   over time"). Measured on ESP-XB2: the model ref adds nothing to clones, but B3d-2's renders on master do: each
+   commit that changes the board adds two new 3D-view PNGs (174 KB and 180 KB) to every clone's history forever,
+   and each schematic change a new `schematic.svg` (1.9 MB of text; git stores it as a delta). And SharedCopper's own
+   `repo.git` keeps replaced model snapshots until `git gc` prunes them, which `gc --auto` rarely does (8.3 MB
+   after git-test, 2.9 MB rebuilt). Recommend: (a) every generated file (the renders and the model) on the snapshot
+   ref, master keeping only README.md, which embeds the images from it by SHA (tested on GitHub: `<img
+   src="../<sha>/pcb-iso-front.png">` loads from `raw/<sha>/`); (b) prune replaced snapshots on the server (a
+   `git gc --prune` when snapshots were replaced, at most daily). Cost: an old commit's README loses its images
+   once GitHub garbage-collects that snapshot (release tags keep theirs with question 4); renders already on
+   master stay (no history rewrite).
+
 3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
 4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
    never break? Recommend yes: bounded by the number of releases.
 
 ## Things not to do
 
+- Don't add binary files to master's history on every edit (question 6).
 - Don't put the model on master, a branch or a tag; don't keep old snapshots reachable.
 - Don't force any ref but `refs/sharedcopper/model`.
 - Don't link OCCT into the browsers' core; browsers load the core+OCCT build only on export.
