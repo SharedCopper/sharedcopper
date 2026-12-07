@@ -138,6 +138,18 @@ export interface GitRenders {
   errors: string[];
   /** A render is missing for a reason that may pass: draw them again on the next sync. */
   retry?: boolean;
+  /** What each group of renders was drawn from (RenderIndex.inputs). */
+  inputs?: Record<string, string>;
+  /** The files kept from the previous renders rather than drawn again (for the log). */
+  kept?: string[];
+}
+
+/** The renders the base commit has, for render() to keep those whose inputs haven't changed. */
+export interface PreviousRenders {
+  /** Its index (null: none, or not one of ours). */
+  index: RenderIndex | null;
+  /** A render's bytes, or null when it is missing or not what the index says (changed by hand). */
+  file(name: string): Promise<Uint8Array | null>;
 }
 
 /** A project as the bridge sees it (git-source.ts ProjectGitSource). */
@@ -147,8 +159,9 @@ export interface GitProjectSource {
   dir(project: string): string;
   /** The project's title (a new README.md's heading). */
   title(project: string): string;
-  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them). */
-  render(project: string, state: GitState, tree: Map<string, Uint8Array>): Promise<GitRenders>;
+  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them), keeping
+   *  @a previous ones whose inputs are the same. */
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -703,12 +716,21 @@ export class FileGitBridge implements GitBridge {
       const t0 = performance.now();
       let r: GitRenders;
       try {
-        r = await this.source.render(project, state, await tree());
+        const old = index;
+        const previous: PreviousRenders = {
+          index: old,
+          file: async (name) => {
+            const e = have.get(`${RENDER_DIR}/${name}`);
+            if (!e || !old?.files[name] || e.blob !== old.files[name] || !/^1006[0-7]{2}$/.test(e.mode)) return null;
+            return new Uint8Array((await this.inRepo(repo, ["cat-file", "blob", e.blob])).stdout);
+          },
+        };
+        r = await this.source.render(project, state, await tree(), previous);
       } catch (e) {
         if (e instanceof GitError) throw e;
         r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`] };
       }
-      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}), ...(r.retry ? { retry: true } : {}) };
+      const next: RenderIndex = { version: RENDER_VERSION, schematic: state.schematic, board: state.board, summary: r.summary, files: {}, ...(r.errors.length ? { errors: r.errors } : {}), ...(r.retry ? { retry: true } : {}), ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}) };
       for (const [name, data] of [...r.files].sort(([a], [b]) => a.localeCompare(b))) {
         next.files[name] = gitBlobSha(data);
         ops.push({ path: `${RENDER_DIR}/${name}`, data });
@@ -719,7 +741,7 @@ export class FileGitBridge implements GitBridge {
       if (r.retry) this.retryAt.set(project, Date.now() + this.renderRetryMs);
       else this.retryAt.delete(project);
       if (r.errors.length) this.log(`git ${project}: renders of ${JSON.stringify(state)}: couldn't render ${r.errors.join("; ")}`);
-      this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s) in ${(performance.now() - t0).toFixed(0)} ms`);
+      this.log(`git ${project}: renders of ${JSON.stringify(state)}: ${r.files.size} file(s)${r.kept?.length ? ` (kept ${r.kept.join(", ")})` : ""} in ${(performance.now() - t0).toFixed(0)} ms`);
     }
     // README.md: SharedCopper's section, unless the file isn't a regular one (then it's the user's)
     const rm = have.get(README);

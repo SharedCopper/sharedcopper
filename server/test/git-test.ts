@@ -12,7 +12,8 @@
 //   4. an import over HTTP (B3a): its own commit, by its author, with its source
 //   5. a push of a schematic change (fast-forward): imported as one version by the pusher (source
 //      "git push <sha>"), the remote's tip is the pushed commit (status clean), both live clients of
-//      the schematic converge, a live edit after it makes a commit on top of it
+//      the schematic converge, a live edit after it makes a commit on top of it (the 3D views kept, not
+//      drawn again: only the schematic changed)
 //   6. a library-only push: no document version, the tip is the pushed commit
 //   7. deterministic SHAs: a restart (same refs, nothing new to fetch, a new clone has the same SHAs),
 //      and two servers making the same history from scratch make the same commits
@@ -434,6 +435,10 @@ try {
   const afterPush = gitOk(c1, ["diff", "--stat", `${pushed}..HEAD`]);
   results.diffAfterPush = afterPush;
   check("push: the next commit changes only what was edited since (the sheet)", /esp-xb2-head\.kicad_sch/.test(afterPush) && !/kicad_pcb|kicad_pro|lib\//.test(afterPush), afterPush);
+  // The server's log line (its stdout is read only once the event loop runs again: git ran synchronously)
+  let keptLine: string | undefined;
+  for (let i = 0; i < 100 && !keptLine; i++, await sleep(50)) keptLine = serverLog.join("").split("\n").find((line) => line.includes(`renders of {"schematic":${s5},`));
+  check("schematic only: the 3D views kept from the base commit, not drawn again", /\(kept pcb-iso-front\.png, pcb-iso-back\.png\)/.test(keptLine ?? "") && !/pcb-iso/.test(afterPush), { keptLine, afterPush });
 
   // ---- 6. a library-only push
   const libPath = join(c1, "lib/ESP-XB2.pretty/Castellated_1x1.kicad_mod");

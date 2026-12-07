@@ -24,6 +24,8 @@ export const MODEL_SCENES_DIR = "/scenes";
 export interface ModelLibrary {
   /** What it is, for logs and the render index ("kicad-packages3D 10.0.8"). */
   readonly name: string;
+  /** Which files it holds: the same id, the same files ("kicad-packages3D@<commit>"). */
+  readonly id: string;
   /** The file, or null when the library has none there; throws when the library can't be reached. */
   get(path: string): Promise<Uint8Array | null>;
 }
@@ -58,6 +60,7 @@ export function libraryPath(path: string): string | null {
  */
 export class Packages3D implements ModelLibrary {
   readonly name: string;
+  readonly id: string;
   private readonly dir: string;
   private readonly inflight = new Map<string, Promise<Uint8Array | null>>();
   private readonly lock: ModelsLock;
@@ -71,6 +74,7 @@ export class Packages3D implements ModelLibrary {
     this.lock = lock;
     this.fetchImpl = fetchImpl;
     this.name = `kicad-packages3D ${lock.version}`;
+    this.id = `kicad-packages3D@${lock.commit}`;
     this.dir = join(cacheDir, lock.commit);
   }
 
@@ -147,6 +151,17 @@ export interface RenderedViews {
   retry: boolean;
 }
 
+/** A board's 3D views, ready to draw. */
+export interface PreparedViews {
+  /** A hash of what the views are drawn from: the board, its project file, the project's model files it names, the
+   *  model library and the views. The same inputs draw the same views (the renderer itself is RENDER_VERSION's). */
+  inputs: string;
+  draw(): Promise<RenderedViews>;
+}
+
+type BoardFiles = { pcb: Uint8Array; pro: Uint8Array | null; stem: string };
+type Missing = Map<string, { reference: string; model: string; reason: string }>;
+
 /**
  * The board's 3D views: its models found and turned into scenes (here and in the job worker), then KiCad's raytracer.
  * @a tree is the project's files by their path in the repository (the project folder is its root).
@@ -164,54 +179,80 @@ export class BoardRenderer {
     this.log = log;
   }
 
-  async render(board: { pcb: Uint8Array; pro: Uint8Array | null; stem: string }, tree: Map<string, Uint8Array>, views: RenderViews): Promise<RenderedViews> {
+  async render(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<RenderedViews> {
+    return (await this.prepare(board, tree, views)).draw();
+  }
+
+  /** The files the board's models are in, found (the library's by path only: fetched when drawn). */
+  async prepare(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<PreparedViews> {
     const listed = await this.jobs.pcbModels(board);
     const projectFiles: Record<string, Uint8Array> = {};
-    const libraryFiles: Record<string, Uint8Array> = {};
-    const missing = new Map<string, { reference: string; model: string; reason: string }>();
+    /** Library path -> the models that name it. */
+    const libraryWanted = new Map<string, PcbModel[]>();
+    const missing: Missing = new Map();
     const libraryDir = `${LIBRARY_MODELS_DIR}/`;
-    let unreachable = false;
     const wanted = new Map<string, PcbModel[]>();
     for (const m of listed.models) if (!m.path) wanted.set(m.expanded, [...(wanted.get(m.expanded) ?? []), m]);
+    for (const [expanded, uses] of wanted) {
+      const miss = (reason: string) => {
+        for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason });
+      };
+      if (expanded.startsWith(libraryDir)) {
+        const p = libraryPath(expanded.slice(libraryDir.length));
+        if (!p || !this.library) miss(this.library ? "not in KiCad's 3D model library" : "no 3D model library on this server");
+        else libraryWanted.set(p, [...(libraryWanted.get(p) ?? []), ...uses]);
+        continue;
+      }
+      // The project's own: a path in its folder (or relative to it), which is the repository's root
+      const rel = expanded.startsWith("/")
+        ? expanded.startsWith(listed.projectDir)
+          ? expanded.slice(listed.projectDir.length)
+          : null
+        : posix.normalize(expanded);
+      if (rel === null || rel.startsWith("../") || !tree.has(rel)) miss("not in the repository");
+      else projectFiles[rel] = tree.get(rel)!;
+    }
 
+    const h = createHash("sha256");
+    const part = (s: string | Uint8Array) => h.update(`${s.length}:`).update(s);
+    part(JSON.stringify(views));
+    part(board.stem);
+    part(board.pcb);
+    part(board.pro ?? "");
+    part(this.library?.id ?? "");
+    for (const [rel, data] of Object.entries(projectFiles).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      part(rel);
+      part(createHash("sha256").update(data).digest("hex"));
+    }
+    return { inputs: h.digest("hex"), draw: () => this.draw(board, views, listed.models, projectFiles, libraryWanted, missing) };
+  }
+
+  private async draw(board: BoardFiles, views: RenderViews, listed: PcbModel[], projectFiles: Record<string, Uint8Array>, libraryWanted: Map<string, PcbModel[]>, missingFound: Missing): Promise<RenderedViews> {
+    const missing: Missing = new Map(missingFound);
+    const libraryFiles: Record<string, Uint8Array> = {};
+    let unreachable = false;
     await Promise.all(
-      [...wanted].map(async ([expanded, uses]) => {
-        const miss = (reason: string) => {
-          for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason });
-        };
-        if (expanded.startsWith(libraryDir)) {
-          const p = libraryPath(expanded.slice(libraryDir.length));
-          if (!p || !this.library) return miss(this.library ? "not in KiCad's 3D model library" : "no 3D model library on this server");
-          try {
-            const data = await this.library.get(p);
-            if (data) libraryFiles[p] = data;
-            else miss(`not in ${this.library.name}`);
-          } catch (e) {
-            unreachable = true;
-            this.log(`3D models: ${p}: ${(e as Error).message}`);
-          }
-          return;
+      [...libraryWanted].map(async ([p, uses]) => {
+        try {
+          const data = await this.library!.get(p);
+          if (data) libraryFiles[p] = data;
+          else for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason: `not in ${this.library!.name}` });
+        } catch (e) {
+          unreachable = true;
+          this.log(`3D models: ${p}: ${(e as Error).message}`);
         }
-        // The project's own: a path in its folder (or relative to it), which is the repository's root
-        const rel = expanded.startsWith("/")
-          ? expanded.startsWith(listed.projectDir)
-            ? expanded.slice(listed.projectDir.length)
-            : null
-          : posix.normalize(expanded);
-        if (rel === null || rel.startsWith("../") || !tree.has(rel)) return miss("not in the repository");
-        projectFiles[rel] = tree.get(rel)!;
       }),
     );
 
     // Views without models that are only out of reach now would stay in the repository until the board changes
     if (unreachable) {
       const why = `${this.library!.name} was unreachable; will retry on the next sync`;
-      return { images: new Map(), failed: new Map(Object.keys(views).map((v) => [v, why])), models: { total: listed.models.length, missing: [] }, retry: true };
+      return { images: new Map(), failed: new Map(Object.keys(views).map((v) => [v, why])), models: { total: listed.length, missing: [] }, retry: true };
     }
 
     // The scenes kept for the files the core finds now, and the files it will find with these
     const scenes: Record<string, Uint8Array> = {};
-    const want = new Set<string>(listed.models.map((m) => m.scene).filter(Boolean));
+    const want = new Set<string>(listed.map((m) => m.scene).filter(Boolean));
     for (const data of [...Object.values(projectFiles), ...Object.values(libraryFiles)]) want.add(`${createHash("sha256").update(data).digest("hex")}.3dc`);
     for (const name of want) {
       const s = this.scenes.get(name);

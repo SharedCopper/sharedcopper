@@ -105,7 +105,10 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   models from kicad-packages3D at `models.lock`'s commit, fetched as boards name them and kept under
   `DATA_DIR/models3d`; the project's own from the commit's tree. `index.json`'s summary lists the models the views
   go without (not in the library or the repository) and the README says how many. If the library can't be
-  reached, the views are left out and `index.json` says `retry`: the next sync draws them again.
+  reached, the views are left out and `index.json` says `retry`: the next sync draws them again. `index.json`'s
+  `inputs["3d"]` hashes what the views are drawn from (the board, its project file, the project's model files it
+  names, the library's commit, the views); a redraw whose hash is the base commit's (a schematic-only change)
+  keeps the base commit's PNGs instead of drawing them again.
 - **README.md convention:** no README → SharedCopper writes one (title + its section). A README with
   both markers (`<!-- sharedcopper:start -->` … `<!-- sharedcopper:end -->`, in order) → only the text
   between them is SharedCopper's, rewritten when it changes; everything else is the user's. A README

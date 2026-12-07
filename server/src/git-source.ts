@@ -9,8 +9,8 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
-import { GitError, type GitName, type GitProjectSource, type GitRenders, type PushInput, type PushOutcome } from "./git.ts";
-import { copperLayersOf, RENDER_FILES, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
+import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
+import { copperLayersOf, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
@@ -35,6 +35,8 @@ const ISO_VIEWS: RenderViews = {
   [RENDER_FILES.isoFront]: { side: "top", rotate: "315,0,45", width: 1200, height: 900, quality: "basic", background: "transparent" },
   [RENDER_FILES.isoBack]: { side: "bottom", rotate: "315,0,315", width: 1200, height: 900, quality: "basic", background: "transparent" },
 };
+/** The 3D views' entry in the render index's inputs. */
+const ISO_INPUTS = "3d";
 const FIX = "Fix the files above, commit, and push again.";
 
 /** "a, b, and c" */
@@ -89,8 +91,9 @@ export class ProjectGitSource implements GitProjectSource {
    * the PCB's front and back (`pcb export svg`, the board's area only) and its statistics (`pcb export
    * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
    * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
+   * The 3D views (seconds each) are kept from @a previous when drawn from the same inputs; the rest is quick.
    */
-  async render(id: string, state: GitState, tree: Map<string, Uint8Array>): Promise<GitRenders> {
+  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
     const meta = this.projects.meta(id);
     const files = new Map<string, Uint8Array>();
     const errors: string[] = [];
@@ -100,6 +103,8 @@ export class ProjectGitSource implements GitProjectSource {
     let board: BoardSummary | null = null;
     let models: ModelsSummary | undefined;
     let retry = false;
+    const inputs: Record<string, string> = {};
+    const kept: string[] = [];
     const pcb = tree.get(`${meta.name}.kicad_pcb`);
     if (state.board !== null && pcb) {
       const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
@@ -126,13 +131,25 @@ export class ProjectGitSource implements GitProjectSource {
         board.footprints = t ? { front: t.front, back: t.back, total: t.total } : null;
       } else errors.push(`the board summary: ${reason(stats)}`);
       if (this.renderer) {
-        const r = await this.renderer.render({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name }, tree, ISO_VIEWS);
-        for (const [name, png] of r.images) files.set(name, png);
-        const whys = new Set(r.failed.values());
-        if (r.failed.size > 1 && whys.size === 1) errors.push(`the PCB's 3D views: ${[...whys][0]}`);
-        else for (const [name, why] of r.failed) errors.push(`the PCB's ${name === RENDER_FILES.isoBack ? "back" : "front"} 3D view: ${why}`);
-        models = r.models;
-        retry = r.retry;
+        const prepared = await this.renderer.prepare({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name }, tree, ISO_VIEWS);
+        // The base commit's views when they were drawn from the same inputs (a commit that changes only the schematic)
+        const old = previous.index;
+        const oldModels = old && old.version === RENDER_VERSION && !old.retry && old.inputs?.[ISO_INPUTS] === prepared.inputs ? old.summary.models : undefined;
+        const oldViews = oldModels ? await Promise.all(Object.keys(ISO_VIEWS).map(async (name) => [name, await previous.file(name)] as const)) : [];
+        if (oldModels && oldViews.every(([, png]) => png)) {
+          for (const [name, png] of oldViews) files.set(name, png!);
+          models = oldModels;
+          kept.push(...Object.keys(ISO_VIEWS));
+        } else {
+          const r = await prepared.draw();
+          for (const [name, png] of r.images) files.set(name, png);
+          const whys = new Set(r.failed.values());
+          if (r.failed.size > 1 && whys.size === 1) errors.push(`the PCB's 3D views: ${[...whys][0]}`);
+          else for (const [name, why] of r.failed) errors.push(`the PCB's ${name === RENDER_FILES.isoBack ? "back" : "front"} 3D view: ${why}`);
+          models = r.models;
+          retry = r.retry;
+        }
+        if (!retry) inputs[ISO_INPUTS] = prepared.inputs;
       }
     }
     const sheets = [...tree.keys()].filter((p) => kindOf(p) === "schematic");
@@ -142,7 +159,7 @@ export class ProjectGitSource implements GitProjectSource {
     const page = sch.ok ? sch.files?.[0] : undefined;
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
-    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, ...(retry ? { retry } : {}) };
+    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, ...(retry ? { retry } : {}), inputs, kept };
   }
 
   /** Run @a f with the project's documents open. */

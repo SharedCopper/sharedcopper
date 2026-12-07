@@ -75,6 +75,9 @@ export interface RenderIndex {
   /** A render is missing for a reason that may pass (a library that couldn't be reached): draw them again on the
    *  next sync, though the state is the same. */
   retry?: boolean;
+  /** What a group of renders was drawn from, as a hash (git-source.ts: "3d", the 3D views): a later state whose
+   *  group hashes the same keeps those files instead of drawing them again. */
+  inputs?: Record<string, string>;
 }
 
 /** git's id of a blob with these bytes. */

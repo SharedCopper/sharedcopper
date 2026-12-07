@@ -11,7 +11,8 @@
 // Covers: a clone's README.md and renders; no churn without changes; live edits as overlay commits
 // that keep other files; opaque-only pushes (also while the project is edited live), mixed pushes, the
 // README's section kept to SharedCopper while the user's prose stays; a README without markers left
-// alone; the renders redrawn only when the PCB or schematic changes (or one is edited by hand); a
+// alone; the renders redrawn only when the PCB or schematic changes (or one is edited by hand), the 3D
+// views kept from the base commit when the board hasn't changed; a
 // mirror's opaque-only commits imported as a fast-forward and, when both sides moved, merged (a README
 // conflict settled in SharedCopper's section); a mirror whose project files diverged still goes to a
 // dated branch.
@@ -23,7 +24,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { FileGitBridge, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PushInput, type PushOutcome } from "../src/git.ts";
+import { FileGitBridge, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
 import { MARK_END, MARK_START } from "../src/git-readme.ts";
 
@@ -42,6 +43,8 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : `\n     ${JSON.stringify(detail)?.slice(0, 1500)}`}`);
 };
 
+const ISO = ["pcb-iso-front.png", "pcb-iso-back.png"];
+
 // ---- the fake project: a schematic and a PCB whose files say their version
 const T0 = Date.UTC(2026, 10, 1, 12);
 class FakeSource implements GitProjectSource {
@@ -49,6 +52,8 @@ class FakeSource implements GitProjectSource {
   pcb = new Map<number, string>([[0, "(kicad_pcb (version 0))\n"]]);
   versions: GitVersion[] = [];
   renders = 0;
+  /** 3D views drawn (not kept from the base commit). */
+  isoDrawn = 0;
   renderError: string | null = null;
   /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
   renderRetry = false;
@@ -95,16 +100,24 @@ class FakeSource implements GitProjectSource {
     t.set("fake.kicad_pcb", Buffer.from(this.pcb.get(s.board!)!));
     return t;
   }
-  async render(_id: string, s: GitState): Promise<GitRenders> {
+  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
     this.renders++;
     const files = new Map<string, Uint8Array>();
     const errors = this.renderError ? [this.renderError] : [];
     if (!this.renderError) files.set("pcb-front.svg", Buffer.from(`<svg>front ${s.board}</svg>\n`));
     files.set("pcb-back.svg", Buffer.from(`<svg>back ${s.board}</svg>\n`));
+    // The 3D views as git-source.ts draws them: kept from the base commit when drawn from the same inputs (the board)
+    const iso = `board ${s.board}`;
+    const kept: string[] = [];
     if (this.renderRetry) errors.push("the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync");
     else {
-      files.set("pcb-iso-front.png", Buffer.from(`PNG iso front ${s.board}\n`));
-      files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
+      const old = previous.index?.inputs?.["3d"] === iso ? await Promise.all(ISO.map(async (n) => [n, await previous.file(n)] as const)) : [];
+      if (old.length && old.every(([, d]) => d)) for (const [n, d] of old) files.set(n, d!), kept.push(n);
+      else {
+        this.isoDrawn++;
+        files.set("pcb-iso-front.png", Buffer.from(`PNG iso front ${s.board}\n`));
+        files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
+      }
     }
     files.set("schematic.svg", Buffer.from(`<svg>schematic ${s.schematic}</svg>\n`));
     const models = { total: 3, missing: this.renderRetry ? [] : [{ reference: "J1", model: "${KIPRJMOD}/../lib/3d/J1.step", reason: "not in the repository" }] };
@@ -112,7 +125,8 @@ class FakeSource implements GitProjectSource {
       files,
       summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, models, sheets: 1 },
       errors,
-      ...(this.renderRetry ? { retry: true } : {}),
+      ...(this.renderRetry ? { retry: true } : { inputs: { "3d": iso } }),
+      kept,
     };
   }
   async importPush(_id: string, push: PushInput): Promise<PushOutcome> {
@@ -423,6 +437,27 @@ try {
   const tip10 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
   check("and then nothing: no churn", (await head(c1)) === tip10 && source.renders === renders10 + 1, { renders: source.renders });
+
+  // ---- 10c. a schematic-only change keeps the 3D views (seconds each to draw); one changed by hand is drawn again
+  const drawn10 = source.isoDrawn;
+  source.edit("schematic", "Alice");
+  await gitOk(c1, ["pull", "-q"]);
+  const changed10c = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n");
+  check(
+    "schematic only: the 3D views kept from the base commit, not drawn again",
+    source.isoDrawn === drawn10 && changed10c.includes(".sharedcopper/renders/schematic.svg") && !changed10c.some((f) => f.includes("pcb-iso")) && JSON.parse(read(c1, ".sharedcopper/renders/index.json")!).inputs?.["3d"] !== undefined,
+    { isoDrawn: source.isoDrawn, changed10c },
+  );
+  write(c1, ".sharedcopper/renders/pcb-iso-front.png", "not a PNG\n");
+  await gitOk(c1, ["commit", "-q", "-am", "Hand-edited 3D view"]);
+  await gitOk(c1, ["push", "-q", "origin", "HEAD:master"]);
+  source.edit("schematic", "Alice");
+  await gitOk(c1, ["pull", "-q"]);
+  check(
+    "a 3D view changed by hand: drawn again on the next commit",
+    source.isoDrawn === drawn10 + 1 && read(c1, ".sharedcopper/renders/pcb-iso-front.png")!.startsWith("PNG iso front"),
+    { isoDrawn: source.isoDrawn },
+  );
 
   // ---- 11. the mirror: pushed with everything
   let st = await bridge.syncMirror("p1", remote);

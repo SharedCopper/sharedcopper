@@ -71,6 +71,16 @@ SharedCopper thread (an agent's brief, not typed by the user). Branch `t3/pcb-is
 7. [x] Copy review (Gemini 4 Neon, 2026-12-06): all four suggestions taken ("are missing N of M models" with a
        link to index.json, "was unreachable; will retry on the next sync", "front 3D view", "Front 3D view of
        the PCB" alt text). [x] sentinel suites; [x] commit (branch `t3/pcb-iso-renders`, not pushed: CI off).
+8. [ ] **Keep the 3D views on a schematic-only change** (user, 2026-12-06): `BoardRenderer.prepare()` finds the
+       model files and hashes the views' inputs (board, project file, the project's model files it names,
+       library id = its commit, view options; the renderer itself is RENDER_VERSION's); `index.json`
+       `inputs["3d"]`; git.ts hands render() the base commit's index and files (`PreviousRenders`, a file only
+       when its blob is the index's); git-source keeps both PNGs and the models summary when the hash matches.
+       Log: "(kept pcb-iso-front.png, pcb-iso-back.png)". Tests: overlay 10c (kept; hand-edited one drawn
+       again), git-test (step 5's live edit keeps them), pcb-render-test R5 (hash follows the board, not a
+       sheet). [x] overlay on Windows. [x] Sentinel, 2026-12-06: render R1–R5, overlay 36/36, git 47/47 (the
+       schematic-only commit's renders: 274 ms with the views kept vs ~1.65 s drawn), kicad ERC/DRC, mirror 35/35.
+       [x] commit.
 
 ## Findings / gotchas
 
@@ -105,13 +115,14 @@ SharedCopper thread (an agent's brief, not typed by the user). Branch `t3/pcb-is
   drops ops whose blob is unchanged, and Packages3D fails fast for 5 min after a failed fetch (20 s timeout).
 - server: `erasableSyntaxOnly` (Node type stripping): no constructor parameter properties.
 - Worker jobs must stay synchronous on the core; `pcbRender` awaits the models module before touching it.
+- git-test reads the server's log after `git` ran with spawnSync: the child's stdout isn't read until the event loop
+  runs again, so a check right after finds nothing (`keptLine` undefined); it polls (50 ms, up to 5 s).
 
 ## Open questions
 
 1. Render time sits in `git fetch`'s path (generatedOps): ~3 s warm, ~7 s the first time for ESP-XB2, once
-   per board change. Recommend: keep it inline (it's the same path as the SVGs); revisit for big boards. A
-   schematic-only change redraws the 3D views too (as it does the PCB SVGs, B3d-1): reusing the base commit's
-   PNGs when `index.board` is unchanged would save ~3 s per such commit.
+   per board change. Recommend: keep it inline (it's the same path as the SVGs); revisit for big boards.
+   ~~Reuse on schematic-only changes~~: done (user, 2026-12-06: "yes, reuse"; step 8).
 2. ~~Native harness build with the 3D subset~~: done (step 3).
 
 ## Things not to do

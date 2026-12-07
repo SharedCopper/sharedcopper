@@ -3,7 +3,8 @@
 // The git renders' 3D views (server/src/models.ts, plans/pcb-iso-renders.md) on a real board: its footprints'
 // models fetched from KiCad's 3D model library (models.lock) and the project's files, turned into scenes by the
 // models module, and drawn by KiCad's raytracer in the job worker's core. Checks that the views come out the same
-// bytes every time: again in the same core, and in a new core with the scenes kept from the first run.
+// bytes every time: again in the same core, and in a new core with the scenes kept from the first run; and that the
+// hash of their inputs (what lets a commit keep them) follows the board, not the project's other files.
 //
 //   node server/test/pcb-render-test.ts --core <dir> [--fonts <dir>] --board <x.kicad_pcb> --out <dir>
 //     [--library <cache dir>]       exits 1 if a check fails
@@ -84,6 +85,19 @@ await jobs.close();
 const jobs2 = new JobRunner(coreOptions);
 const warm = await run("warm", jobs2);
 check("R4 the same views in a new core, from the kept scenes", same(cold, warm));
+const renderer = new BoardRenderer(jobs2, library, scenes);
+const inputs = async (b: Uint8Array, t: Map<string, Uint8Array>) => (await renderer.prepare({ pcb: b, pro, stem }, t, views)).inputs;
+const base = await inputs(pcb, tree);
+const sheet = [...tree.keys()].find((p) => p.endsWith(".kicad_sch"));
+const otherTree = new Map(tree);
+if (sheet) otherTree.set(sheet, new Uint8Array([...tree.get(sheet)!, 0x0a]));
+const inputsResult = { base, again: await inputs(pcb, tree), sheetChanged: await inputs(pcb, otherTree), boardChanged: await inputs(new Uint8Array([...pcb, 0x0a]), tree) };
+results.inputs = inputsResult;
+check(
+  "R5 the views' inputs: the same for the same board, a schematic edit, not for a board edit",
+  !!sheet && inputsResult.again === base && inputsResult.sheetChanged === base && inputsResult.boardChanged !== base,
+  inputsResult,
+);
 await jobs2.close();
 
 results.failed = failed;
