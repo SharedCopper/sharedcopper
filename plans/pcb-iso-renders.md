@@ -81,6 +81,8 @@ SharedCopper thread (an agent's brief, not typed by the user). Branch `t3/pcb-is
        sheet). [x] overlay on Windows. [x] Sentinel, 2026-12-06: render R1–R5, overlay 36/36, git 47/47 (the
        schematic-only commit's renders: 274 ms with the views kept vs ~1.65 s drawn), kicad ERC/DRC, mirror 35/35.
        [x] commit.
+9. [x] Merged (user, 2026-12-06: "merge"): `master` fast-forwarded to a437c7d, 2026-12-06. Actions off: no
+       image built, nothing deployed.
 
 ## Findings / gotchas
 
