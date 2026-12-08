@@ -70,6 +70,12 @@ export class MetaDb {
     this.client.close();
   }
 
+  /** The Drizzle database, for better-auth's adapter and the asynchronous repository of global rows
+   *  (accounts-db.ts), which D1 takes over in phase 4. */
+  get drizzle() {
+    return this.d;
+  }
+
   private count(table: typeof t.boards | typeof t.projects | typeof t.imports, where: SQL) {
     return this.d.select({ n: count() }).from(table).where(where).get()!.n;
   }

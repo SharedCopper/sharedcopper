@@ -10,6 +10,10 @@
 import { foreignKey, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 
+/** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
+ *  passkeys and API keys, generated (`bun run auth:schema`). */
+export * from "./auth-schema.ts";
+
 /** Boards (each also a document: its journal, checkpoints and snapshot are its storage, journal.ts). */
 export const boards = sqliteTable("boards", {
   id: text().primaryKey(),

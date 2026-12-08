@@ -39,13 +39,14 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
 ## Plan / steps
 
 1. [x] **Plan** (this file) and the parent plan's phases rewritten (3: launch on Jackson, 4: Cloudflare).
-2. [ ] **Auth core** (current): `server/src/auth.ts` (better-auth config, mounted at `/api/auth/*` with
-       `toNodeHandler`), its tables in `db/schema.ts` + a migration, a personal org created at sign-up, the
-       session read on every request (`req → { user, session } | null`). Social providers from env
-       (`GITHUB_CLIENT_ID`/`_SECRET`, `GOOGLE_CLIENT_ID`/`_SECRET`): a provider without both is off, said
-       loudly at start-up. `BETTER_AUTH_SECRET` required (server stops without it). `PUBLIC_URL` is the
-       base URL.
-3. [ ] **Repo model, clean slate**: `repos`, `repo_slug_redirects`, `kicad_projects`, `repo_refs`, boards under
+2. [x] **Auth core** (2026-12-08): `server/src/auth.ts` (better-auth at `/api/auth/*`, `toNodeHandler`;
+       organization with owner/editor/viewer + `repo` statements, passkey, api-key `scp_`), tables generated
+       (`bun run auth:schema` → `db/auth-schema.ts`) + migration `20261208122310_accounts`, personal org at
+       sign-up (`AccountsDb`, async), slugs (`slugs.ts`). Social providers from env, both-or-neither, off
+       loudly without `PUBLIC_URL`. Secret: `BETTER_AUTH_SECRET` (≥32 chars) or generated once into
+       `DATA_DIR/auth-secret`. `server/test/accounts-test.ts` 5/5 on Windows; server smoke on sentinel (in the
+       playwright image): starts, migrates, `/api/auth/get-session` → `null`, unknown provider → 404.
+3. [ ] **Repo model (current), clean slate**: `repos`, `repo_slug_redirects`, `kicad_projects`, `repo_refs`, boards under
        projects, git tables keyed by `repoId` + `branch`, mirrors by repo; async `RepoDb`. Upload creates a
        repo in an org (a lone `.kicad_pcb` wrapped in one).
 4. [ ] **Routing**: `/<org>/<repo>[/<path>]`, `/-/tree|blob|raw/<ref>/…`, `/<org>/<repo>.git/…`, reserved
@@ -66,6 +67,13 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
 - `@better-auth/cli` latest is 1.4.21; the current CLI is the `auth` package (1.7.30, "The CLI for Better Auth").
 - better-auth ships `testUtils` (`better-auth/plugins`): factories, `saveUser`, `login({ userId })` → cookies.
   Its docs say keep it in a test-only instance.
+- Drizzle 1.0 has no `relations` export; the `auth` CLI still writes 0.x relations. `auth-schema-post.mjs`
+  strips them (the server uses no relational queries).
+- Worktree files are CRLF (`core.autocrlf`): Python edits must keep `newline=''` and match `
+`.
+- Sentinel's host Node (22.22, distro build) has no TypeScript support (`ERR_NO_TYPESCRIPT`): run the server
+  inside an image (`in_image playwright …`, Node 26), as the test scripts do.
+- Step 3 replaces the schema (clean slate): squash `server/drizzle/` into one fresh migration then.
 - `MetaDb` is synchronous on purpose (hosting-phase1.md: an import checks and applies without a pause); keep
   per-document rows there.
 
@@ -79,7 +87,7 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
 
 ## Progress
 
-- 2026-12-08: worktree `accounts` from `495b463`; plan written.
+- 2026-12-08: worktree `accounts` from `495b463`; plan written; step 2 done.
 
 ## Things not to do
 

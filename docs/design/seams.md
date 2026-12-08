@@ -9,6 +9,7 @@ hosted service on Cloudflare. Nothing above a seam knows which backend it has.
 |---|---|---|---|
 | Blobs | `BlobStore` (`server/src/blobs.ts`) | `FsBlobStore`: files under the data dir | R2 |
 | Metadata | `MetaDb` over Drizzle (`server/src/db.ts`, `db/schema.ts`, `server/drizzle/`) | SQLite file `sharedcopper.db` (node:sqlite) | D1 (global rows), the document's Durable Object SQLite (per-document rows) |
+| Accounts (global rows) | `AccountsDb` (`server/src/accounts-db.ts`, asynchronous) and better-auth's Drizzle adapter (`server/src/auth.ts`), on `MetaDb`'s database | The same SQLite file | D1 |
 | Documents | `DocHost` (`server/src/doc-host.ts`) | `LocalDocHost`: a `DocSession` per open document, in-process | A Durable Object per document, driving a Container that runs this server |
 | A document's history | `DocStorage`: `JournalStore`, `CheckpointStore`, `ProjectFileStore`, `VersionNameStore` (`server/src/journal.ts`) | Files in the document's directory; names in the Db | The document's Durable Object SQLite (checkpoints over 2 MB in R2) |
 | Git remote | `GitBridge`, `GitProjectSource`, `GitCommitStore` (`server/src/git.ts`) | `FileGitBridge`: `git http-backend` over a bare repository on the volume; the commit mapping in the Db | The same bridge in the project's Container, the repository's packs in R2, the mapping in its Durable Object |

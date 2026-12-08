@@ -36,7 +36,11 @@
 //   DOC_IDLE_S (600)                           close a document (snapshot first) after this long
 //                                              with no clients, requests or jobs; it reopens on its
 //                                              next use (doc-host.ts; 0: never)
-//   GIT_MIRROR_EVERY_H (24)                    sync each project's mirror (B3c, git-mirror.ts) this often
+//   BETTER_AUTH_SECRET                         signs sessions and tokens (accounts, auth.ts); unset: a random one
+//                                              generated once into DATA_DIR/auth-secret and kept
+//   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET     sign in with GitHub (an OAuth app; needs PUBLIC_URL); both or neither
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     sign in with Google (an OAuth client; needs PUBLIC_URL); both or neither
+//   GIT_MIRROR_EVERY_H (24)                  sync each project's mirror (B3c, git-mirror.ts) this often
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
@@ -114,6 +118,8 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
+import { AccountsDb } from "./accounts-db.ts";
+import { Auth, authSecret, signInMethods } from "./auth.ts";
 import type { TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
@@ -220,6 +226,21 @@ const { host, db, boards: store, projects } = await openData({
   checkpointReplayMs: cfg.checkpointReplayMs,
   idleMs: cfg.docIdleS * 1000,
 });
+// Accounts (auth.ts), with a data dir: sign-in, sessions, organizations, git tokens, at /api/auth/*
+let auth: Auth | null = null;
+if (db) {
+  const oauth = (prefix: string) => {
+    const id = env[`${prefix}_CLIENT_ID`] || null;
+    const secret = env[`${prefix}_CLIENT_SECRET`] || null;
+    if (!id !== !secret) throw new Error(`${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET go together: set both or neither`);
+    return id && secret ? { clientId: id, clientSecret: secret } : null;
+  };
+  const settings = { secret: authSecret(resolve(cfg.dataDir!), env.BETTER_AUTH_SECRET), publicUrl: cfg.publicUrl, github: oauth("GITHUB"), google: oauth("GOOGLE") };
+  auth = new Auth(new AccountsDb(db), settings);
+  const methods = signInMethods(settings);
+  console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}`);
+  for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
+}
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
@@ -1107,6 +1128,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return res.end();
   }
 
+  // Accounts: better-auth's endpoints (sign-in, callbacks, session, organizations, passkeys, API keys)
+  if (parts[0] === "api" && parts[1] === "auth") {
+    if (!auth) return json(res, 400, { error: "this server has no data dir; accounts are off" });
+    return auth.handler(req, res);
+  }
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);

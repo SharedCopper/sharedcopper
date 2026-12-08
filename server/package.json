@@ -10,11 +10,15 @@
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit -p .",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "auth:schema": "auth generate --config scripts/auth-schema.ts --output src/db/auth-schema.ts --adapter drizzle --dialect sqlite -y && node scripts/auth-schema-post.mjs"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.30",
+    "@better-auth/passkey": "1.7.30",
     "@octokit/auth-app": "8.3.1",
     "@octokit/request": "10.0.16",
+    "better-auth": "1.7.30",
     "drizzle-orm": "1.0.0-rc.6",
     "fflate": "0.8.3",
     "ws": "8.18.3"
@@ -22,6 +26,7 @@
   "devDependencies": {
     "@types/node": "22.18.13",
     "@types/ws": "8.18.1",
+    "auth": "1.7.30",
     "drizzle-kit": "1.0.0-rc.6",
     "typescript": "^7.0.2"
   }
