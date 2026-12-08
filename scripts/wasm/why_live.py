@@ -95,7 +95,9 @@ def main():
             if sec is None:
                 continue
             starts = [s for s, _ in ranges]
-            for offset, _, symi, _ in o.relocs.get(sec, ()):
+            for offset, typ, symi, _ in o.relocs.get(sec, ()):
+                if typ == wo.R_TYPE_INDEX:  # a type number (call_indirect), not a symbol
+                    continue
                 i = bisect.bisect_right(starts, offset) - 1
                 target = resolve(oi, symi) if i >= 0 else None
                 if target:
