@@ -105,6 +105,10 @@
  *   autorouteExportDsn(h, optsJson) -> {dsn, ignoreClasses, routable}, autorouteImportSes(h, ses,
  *   optsJson) -> ops (one commit: the routes only)
  *
+ * ECAD-MCAD exchange, the board side (mcad.h; the formats live outside the core):
+ *   mcadExport(h, optsJson) -> the board's mechanical and copper geometry,
+ *   mcadApply(h, changesJson) -> ops (one commit) and each change's result
+ *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
@@ -133,6 +137,7 @@
  */
 
 #include "autoroute.h"
+#include "mcad.h"
 #include "basics.h"
 #include "placement.h"
 #include "collab.h"
@@ -598,6 +603,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "autorouteExportDsn", &KICADWEB::AutorouteExportDsn );
     emscripten::function( "autorouteImportSes", &KICADWEB::AutorouteImportSes );
+
+    emscripten::function( "mcadExport", &KICADWEB::McadExport );
+    emscripten::function( "mcadApply", &KICADWEB::McadApply );
 
     emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
     emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );

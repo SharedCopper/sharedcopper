@@ -26,6 +26,11 @@
  *   core-harness ses <in.kicad_pcb> <in.ses> <out.kicad_pcb> [<options.json>] [<result.json>]
  *       a router's session applied as one commit (AutorouteImportSes), the board saved as
  *       `pcb drc --save-board` saves it
+ *   core-harness mcad export <in.kicad_pcb> <out.json> [<options.json>]
+ *       the board's mechanical and copper geometry for an MCAD tool (mcad.h McadExport)
+ *   core-harness mcad apply <in.kicad_pcb> <changes.json> <out.kicad_pcb> [<result.json>]
+ *       an MCAD tool's changes applied as one commit (McadApply), the board saved as
+ *       `pcb drc --save-board` saves it
  *
  * Schematics (schematic.h; IN is the root .kicad_sch of a hierarchy, symbols from its lib_symbols):
  *   core-harness sch load <in.kicad_sch>                  sheets, symbols, nets, load time
@@ -50,6 +55,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "import_board.h"
+#include "mcad.h"
 #include "pcb_exports.h"
 #include "project_sync_script.h"
 #include "sch_collab.h"
@@ -571,6 +577,68 @@ int main( int argc, char** argv )
 
         r.erase( "routable" );
         result = r.dump();
+    }
+    else if( cmd == "mcad" && argc >= 5
+             && ( ( std::string( argv[2] ) == "export" && argc <= 6 )
+                  || ( std::string( argv[2] ) == "apply" && argc >= 6 && argc <= 7 ) ) )
+    {
+        const bool isExport = std::string( argv[2] ) == "export";
+        int        h = load( argv[3] );
+
+        if( !h )
+            return 1;
+
+        nlohmann::json r;
+
+        if( isExport )
+        {
+            std::string options = argc > 5 ? readText( argv[5] ) : std::string( "{}" );
+            std::string out = KICADWEB::McadExport( h, options );
+            r = nlohmann::json::parse( out );
+
+            if( r.value( "ok", false ) )
+                writeText( argv[4], out );
+
+            auto count = [&]( const char* aKey )
+            {
+                return r.contains( aKey ) ? r[aKey].size() : 0;
+            };
+
+            result = nlohmann::json{ { "ok", r.value( "ok", false ) },
+                                     { "components", count( "components" ) },
+                                     { "copper", count( "copper" ) },
+                                     { "holes", count( "holes" ) },
+                                     { "keepouts", count( "keepouts" ) },
+                                     { "outlineValid", r.contains( "board" ) && r["board"].value( "valid", false ) },
+                                     { "ms", r.value( "ms", 0.0 ) } }
+                             .dump();
+        }
+        else
+        {
+            r = nlohmann::json::parse( KICADWEB::McadApply( h, readText( argv[4] ) ) );
+
+            if( r.value( "ok", false ) && !KICADWEB::SaveBoard( h, wxString::FromUTF8( argv[5] ), &err ) )
+            {
+                fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
+                return 1;
+            }
+
+            if( r.contains( "ops" ) )
+            {
+                r["opCount"] = r["ops"].size();
+                r.erase( "ops" );
+            }
+
+            if( argc > 6 )
+                writeText( argv[6], r.dump( 1 ) );
+
+            result = r.dump();
+        }
+
+        rc = r.value( "ok", false ) ? 0 : 1;
+
+        if( !rc )
+            fprintf( stderr, "mcad %s failed: %s\n", argv[2], r.value( "error", std::string() ).c_str() );
     }
     else if( cmd == "export" && argc == 6 )
     {
