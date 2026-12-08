@@ -148,7 +148,11 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
    on our main instance, server config allows truly public repos. please make sure caching layers are working
    and appropriately designed"). Design: "Visibility and caching" below.
 4. ~~Self-hosted accounts~~ **Decided: always on**, the first user is the admin (user, 2026-12-08).
-5. Sign-in methods: **GitHub, Google, passkeys** (parent plan Q5); email magic link later.
+5. Sign-in methods: **no passwords, ever** (user, 2026-12-08: "can we support SSO/OIDC/passkeys only? no passwords
+   from day one"): better-auth's email/password stays off (a test asserts its endpoints 404). Proposed: passkeys
+   (passkey-first sign-up from an invite: `registration.requireSession: false` + `resolveUser`), GitHub, Google,
+   and generic OIDC providers from server config (`genericOAuth`, discovery; Authentik, Keycloak, Entra...) now;
+   per-org SSO (`@better-auth/sso`, OIDC + SAML, domain-verified) later. Awaiting the user's yes on the split.
 
 ## Progress
 
