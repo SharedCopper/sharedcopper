@@ -117,6 +117,8 @@ const step = (s) => {
 const checked = (checks) => ({ ok: Object.values(checks).every((v) => v === true), failedChecks: Object.keys(checks).filter((k) => checks[k] !== true) });
 const logs = [];
 let projectId = "";
+/** The project's page (the upload's url: /<org>/<repo>). */
+let projectUrl = "";
 /** The pages open now (screenshots when a step throws). */
 const live = new Set();
 
@@ -128,7 +130,7 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${path}${path.includes("?") ? "&" : "?"}name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup, null, { timeout: 180000 });
-  if (path.startsWith("/p/")) await page.waitForFunction(() => window.kicadweb?.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  if (path === projectUrl) await page.waitForFunction(() => window.kicadweb?.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   live.add(page);
   page.on("close", () => live.delete(page));
@@ -205,9 +207,10 @@ try {
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
   projectId = meta.id;
+  projectUrl = meta.url;
 
-  const alice = await open("Alice", `/p/${projectId}`);
-  const bob = await open("Bob", `/p/${projectId}`);
+  const alice = await open("Alice", projectUrl);
+  const bob = await open("Bob", projectUrl);
   for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("board"));
   // The hierarchical sheets' nets ("/…"), in the Default class only (the demo's power nets have a class of their own, which
   // comes first)
@@ -893,7 +896,7 @@ try {
     const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
     const board = await r.json();
     if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
-    const solo = await open("Erin", `/b/${board.id}`);
+    const solo = await open("Erin", board.url);
     const inner = async () => {
       const res = await fetch(`${base}/api/boards/${board.id}/download?format=native&force=1`);
       const t = await res.text();
@@ -953,13 +956,13 @@ try {
     const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
     const board = await r.json();
     if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
-    const solo = await open("Carol", `/b/${board.id}`);
+    const solo = await open("Carol", board.url);
     await openSetup(solo, "Net Classes");
     const note = await ev(solo, () => [...document.querySelectorAll("#board-setup .dlg-note")].map((n) => n.textContent).join(" "));
     await entry(li(solo, "data-netclass", "Default"), "Clearance (mm)").fill("0.3");
     await applyAndWait(solo);
     await settled([solo]);
-    const other = await open("Dave", `/b/${board.id}`);
+    const other = await open("Dave", board.url);
     const dave = await boardPieces(other);
     step({
       name: "B7 a board alone: Board Setup changes its project file (a second page opened later has it); no word of a schematic",
@@ -1041,7 +1044,7 @@ try {
 
     // B8 phone width
     await other.ctx.close();
-    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     await openSetup(phone, "Net Classes", true);
     const f1 = await fit(phone, "board-setup");
     await openSetup(phone, "Text Variables", true);

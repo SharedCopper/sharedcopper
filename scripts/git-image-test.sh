@@ -38,10 +38,12 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
             p = os.path.join(d, f)
             z.write(p, os.path.relpath(p, src))
 PY
-id=$(curl -fsS "$base/api/projects" -F "zip=@$OUT/project.zip" -F by=image-test -F org=test | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+created=$(curl -fsS "$base/api/projects" -F "zip=@$OUT/project.zip" -F by=image-test -F org=test)
+id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$created")
+remote=$base$(python3 -c 'import json,sys; print(json.load(sys.stdin)["gitUrl"])' <<<"$created")
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 g() { git -c user.name=Image -c user.email=image@example.com "$@"; }
-g clone -q "$base/git/$id" "$OUT/clone"
+g clone -q "$remote" "$OUT/clone"
 sch=$OUT/clone/esp-xb2-head.kicad_sch
 python3 - "$sch" <<'PY'
 import sys
@@ -54,7 +56,7 @@ PY
 g -C "$OUT/clone" commit -qam "A value from the image test"
 g -C "$OUT/clone" push 2>"$OUT/push.txt"
 pushed=$(g -C "$OUT/clone" rev-parse HEAD)
-g clone -q "$base/git/$id" "$OUT/clone2"
+g clone -q "$remote" "$OUT/clone2"
 tip=$(g -C "$OUT/clone2" rev-parse HEAD)
 summary=$(curl -fsS "$base/api/projects/$id/schematic/history?limit=1" | python3 -c 'import json,sys; v=json.load(sys.stdin)["versions"][0]; print(v["author"], "|", v["summary"])')
 {

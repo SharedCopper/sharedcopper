@@ -93,7 +93,7 @@ async function openClient(name) {
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-  await page.goto(`${base}/p/${id}?name=${name}&renderer=${renderer}`);
+  await page.goto(`${base}${project.url}?name=${name}&renderer=${renderer}`);
   const c = { name, page, logs };
   await ready(c);
   const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());

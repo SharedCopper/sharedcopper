@@ -99,13 +99,15 @@ const step = (s) => {
 const checked = (checks) => ({ ok: Object.values(checks).every((v) => v === true), failedChecks: Object.keys(checks).filter((k) => checks[k] !== true) });
 const logs = [];
 let projectId = "";
+/** The project's page (the upload's url: /<org>/<repo>). */
+let projectUrl = "";
 
 async function open(name, viewport = { width: 1400, height: 900 }, touch = false) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
-  await page.goto(`${base}/p/${projectId}?name=${name}&renderer=${renderer}`);
+  await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
@@ -186,6 +188,7 @@ try {
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
   projectId = meta.id;
+  projectUrl = meta.url;
 
   const alice = await open("Alice");
   const bob = await open("Bob");

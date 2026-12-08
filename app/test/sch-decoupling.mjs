@@ -87,6 +87,8 @@ const step = (s) => {
 };
 const logs = [];
 let projectId = "";
+/** The project's page (the upload's url: /<org>/<repo>). */
+let projectUrl = "";
 let boardId = "";
 
 async function open(name, viewport = { width: 1400, height: 900 }, touch = false) {
@@ -94,7 +96,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
-  await page.goto(`${base}/p/${projectId}?name=${name}&renderer=${renderer}`);
+  await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.collab?.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
@@ -208,6 +210,7 @@ try {
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
   projectId = meta.id;
+  projectUrl = meta.url;
   boardId = meta.board;
 
   const alice = await open("Alice");

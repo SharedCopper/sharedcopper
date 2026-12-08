@@ -46,7 +46,7 @@ bash scripts/compare/sch-oracle-probe.sh demos/video/video.kicad_sch   # kicad-c
 
 The schematic viewer and projects (M8, results: [m8-results.md](m8-results.md); KiCad patch 0045):
 eeschema's `SCH_VIEW` + `SCH_PAINTER` draw a project's sheets on the same two canvases as the board
-(`core-harness/src/sch_viewer.h`), next to the board on the project page (`/p/<id>`), with sheet
+(`core-harness/src/sch_viewer.h`), next to the board on the project page (`/<org>/<repo>`), with sheet
 navigation and cross-probing:
 
 ```bash
@@ -253,7 +253,7 @@ bash scripts/compare/b3a-all.sh        # the above, the browser suites around th
 ```
 
 SharedCopper as a git remote (B3b, results: [b3b-results.md](b3b-results.md); design: "Git remote" in
-[collab-protocol.md](../design/collab-protocol.md)): `/git/<project id>` over git's own `http-backend`:
+[collab-protocol.md](../design/collab-protocol.md)): `/<org>/<repo>.git` over git's own `http-backend`:
 
 ```bash
 bash scripts/git-test.sh               # server/test/git-test.ts: the git command line against a server of this
@@ -303,7 +303,7 @@ headless code needs with a `keep` line. The native harness links GTK wx unchange
 
 A board alone needs no schematic ([first-load.md](../../plans/first-load.md)): `kicad-web-board.mjs` is the core
 without eeschema, linked from the same objects with `core-harness/src/board_faces.cpp` in place of the full
-core's faces and without `src/embind_sch.cpp` (the schematic's Embind calls). The page loads it for `/b/<id>` when
+core's faces and without `src/embind_sch.cpp` (the schematic's Embind calls). The page loads it for a board's page when
 the board has no project, `/view` and `?board=`; projects and their boards load `kicad-web-core.mjs`, and
 `?core=full` forces it (the schematic tests' pages). Its link writes `kicad-web-board.why-extract.txt`, which should
 name no `libeeschema*` member. Building `kicad-web-core` builds it too.
@@ -440,7 +440,7 @@ bash scripts/exchange-test.sh          # server + two headless Chromium clients 
 bash scripts/exchange/scratch-check.sh <image> <board> <changes.json>
                                        # rehearsal on a scratch board in a given server image: the CLI,
                                        # the native harness on the same board, KiCad 10.0.8 re-save + DRC
-node scripts/exchange/exchange-footprints.ts --board https://host/b/<id> --core <dir> --changes c.json \
+node scripts/exchange/exchange-footprints.ts --board https://host/<org>/<repo> --core <dir> --changes c.json \
   [--expect-seq N] [--dry-run] [--options '{"resetTextLayers": false}'] [--out <dir>]
                                        # Node 22.15+; prints the new seq; exit 0 only if every check holds
 ```

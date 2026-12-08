@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The board and project list page (/): upload a board or a whole KiCad project (a folder, or its
-// zip), or another tool's board (converted to KiCad in this browser or on the server), open one (/b/<id>, /p/<id>), see a project's sheet hierarchy, download a board or a project,
+// zip), or another tool's board (converted to KiCad in this browser or on the server), open one (its repo's page, /<org>/<repo>: app/src/repo-urls.ts), see a project's sheet hierarchy, download a board or a project,
 // delete one (confirmed inline in its row; a project's board goes with its project).
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
@@ -20,6 +20,8 @@ interface BoardRow {
   lastChange: number | null;
   /** The project the board came with (listed there instead). */
   project?: string;
+  /** Its page (app/src/repo-urls.ts). */
+  url: string;
 }
 
 interface SheetRow {
@@ -43,6 +45,9 @@ interface ProjectRow {
   files: { path: string; kind: string }[];
   skipped: string[];
   board: string | null;
+  /** Its page, and its board's alone (app/src/repo-urls.ts). */
+  url: string;
+  boardUrl: string | null;
   seq: number | null;
   clients: { name: string; color: string }[];
   lastChange: number | null;
@@ -258,7 +263,7 @@ function renderProjects(projects: ProjectRow[]) {
       card.dataset.projectCard = p.id;
       const head = Object.assign(document.createElement("div"), { className: "project-head" });
       const title = Object.assign(document.createElement("h2"), { className: "project-title" });
-      title.append(plainLink(p.title || p.name, `/p/${p.id}`));
+      title.append(plainLink(p.title || p.name, p.url));
       const added = when(p.createdAt);
       const changed = when(p.lastChange);
       const meta = Object.assign(document.createElement("div"), {
@@ -274,8 +279,8 @@ function renderProjects(projects: ProjectRow[]) {
       });
       const actions = Object.assign(document.createElement("div"), { className: "actions" });
       const api = `/api/projects/${p.id}/download`;
-      actions.append(plainLink("Open", `/p/${p.id}`));
-      if (p.board) actions.append(plainLink("Board Only", `/b/${p.board}`));
+      actions.append(plainLink("Open", p.url));
+      if (p.boardUrl) actions.append(plainLink("Board Only", p.boardUrl));
       actions.append(
         plainLink("Zip (KiCad 10)", `${api}?format=kicad10`, true),
         plainLink("Zip (Nightly)", `${api}?format=native`, true),
@@ -298,7 +303,7 @@ function renderProjects(projects: ProjectRow[]) {
         const name = s.depth === 0 ? `${p.name} (root)` : s.name;
         li.append(
           Object.assign(document.createElement("span"), { className: "page-no", textContent: s.page }),
-          plainLink(name, `/p/${p.id}?sheet=${encodeURIComponent(s.path)}`),
+          plainLink(name, `${p.url}?sheet=${encodeURIComponent(s.path)}`),
           Object.assign(document.createElement("span"), { className: "muted small", textContent: ` ${s.file} · ${plural(s.symbols, "symbol")}` }),
         );
         list.append(li);
@@ -330,7 +335,7 @@ async function refresh() {
     ...alone.map((b) => {
       const tr = document.createElement("tr");
       const nameTd = document.createElement("td");
-      nameTd.append(link(b.title || b.name, `/b/${b.id}`, `Open ${b.name}.kicad_pcb`));
+      nameTd.append(link(b.title || b.name, b.url, `Open ${b.name}.kicad_pcb`));
       if (b.title) nameTd.append(Object.assign(document.createElement("div"), { className: "muted small", textContent: `${b.name}.kicad_pcb` }));
       const added = when(b.createdAt);
       const changed = when(b.lastChange);
@@ -339,7 +344,7 @@ async function refresh() {
       actionsTd.append(actions);
       const api = `/api/boards/${b.id}/download`;
       actions.append(
-        link("Open", `/b/${b.id}`, "Open the live board"),
+        link("Open", b.url, "Open the live board"),
         link("KiCad 10", `${api}?format=kicad10`, "Download for KiCad 10.0", true),
         link("Native", `${api}?format=native`, "Download in KiCad nightly's format", true),
       );

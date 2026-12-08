@@ -133,7 +133,7 @@ async function open(name) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
-  await page.goto(`${base}/p/${projectId}?name=${name}&renderer=${renderer}`);
+  await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
@@ -169,6 +169,8 @@ const stateOf = (p, kiid) =>
   p.page.evaluate((k) => window.kicadweb.project.stateOf(k), kiid);
 
 let projectId = "";
+/** The project's page (the upload's url: /<org>/<repo>). */
+let projectUrl = "";
 try {
   // Upload complex_hierarchy (its two sub-sheets share one file) as a zip
   const files = await walk(join(demos, "complex_hierarchy"));
@@ -180,6 +182,7 @@ try {
   const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
   const meta = await up.json();
   projectId = meta.id;
+  projectUrl = meta.url;
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
 
   const alice = await open("Alice");
@@ -1165,7 +1168,7 @@ try {
       const meta2 = await (await fetch(`${base}/api/projects`, { method: "POST", body: form2 })).json();
       const page2 = await alice.ctx.newPage();
       page2.on("pageerror", (e) => logs.push(`Alice/2 pageerror: ${e.message}`));
-      await page2.goto(`${base}/p/${meta2.id}?name=Alice&renderer=${renderer}`);
+      await page2.goto(`${base}${meta2.url}?name=Alice&renderer=${renderer}`);
       await page2.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
       await page2.evaluate(() => window.kicadweb.project.setMode("sch"));
       await page2.waitForTimeout(500);
@@ -1462,7 +1465,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
     page.on("pageerror", (e) => logs.push(`phone pageerror: ${e.message}`));
-    await page.goto(`${base}/p/${projectId}?name=Phone&renderer=${renderer}`);
+    await page.goto(`${base}${projectUrl}?name=Phone&renderer=${renderer}`);
     await page.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
     await page.waitForTimeout(500);
     await page.evaluate(() => window.kicadweb.project.setMode("sch"));

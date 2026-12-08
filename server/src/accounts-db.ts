@@ -10,7 +10,7 @@
 // server asks of them itself.
 
 import { generateId } from "better-auth";
-import { and, asc, count, eq, gt, isNull, like, lt, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, like, lt, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
@@ -287,6 +287,20 @@ export class AccountsDb {
       .get();
     const r = old && (await this.repo(old.repoId));
     return r && !r.trash ? { repo: r, redirect: true } : null;
+  }
+
+  /** The current /<org>/<repo> names of repos @a ids (a repo that's gone is left out). */
+  async repoNames(ids: readonly string[]): Promise<Map<string, { org: string; repo: string; orgId: string }>> {
+    const out = new Map<string, { org: string; repo: string; orgId: string }>();
+    if (!ids.length) return out;
+    const rows = await this.db.drizzle
+      .select({ id: t.repos.id, repo: t.repos.slug, org: t.organization.slug, orgId: t.organization.id })
+      .from(t.repos)
+      .innerJoin(t.organization, eq(t.organization.id, t.repos.orgId))
+      .where(inArray(t.repos.id, [...new Set(ids)]))
+      .all();
+    for (const r of rows) out.set(r.id, { org: r.org, repo: r.repo, orgId: r.orgId });
+    return out;
   }
 
   /** Org @a orgId's repos not in the trash, by slug. */

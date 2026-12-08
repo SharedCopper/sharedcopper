@@ -83,7 +83,7 @@ async function open(ctx, name, doc = "demo") {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => logs.push(`${name}: ${m.type()}: ${m.text()}`));
-  await page.goto(`${base}/b/${doc}?name=${encodeURIComponent(name)}`);
+  await page.goto(`${base}/?doc=${encodeURIComponent(doc)}&name=${encodeURIComponent(name)}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
   // The view state is applied at the end of the page's start
   await page.waitForFunction(() => window.kicadweb.collab.display, null, { timeout: 30000 });

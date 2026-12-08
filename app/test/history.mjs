@@ -68,7 +68,7 @@ form.set("by", "Alice");
 form.set("org", TEST_ORG);
 const up = await fetch(`${base}/api/boards`, { method: "POST", body: form });
 if (!up.ok) throw new Error(`upload failed: ${up.status} ${await up.text()}`);
-const { id } = await up.json();
+const { id, url: pageUrl } = await up.json();
 
 const result = { board: basename(boardPath), id, renderer, steps: [] };
 const browser = await chromium.launch({ headless: true, args: [...(renderer === "webgpu" ? WEBGPU_FLAGS : []), ...LOG_FLAGS] });
@@ -80,7 +80,7 @@ async function openClient(name) {
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-  await page.goto(`${base}/b/${id}?name=${name}&renderer=${renderer}`);
+  await page.goto(`${base}${pageUrl}?name=${name}&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
   const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
   if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
@@ -679,11 +679,11 @@ async function vmeTiming() {
   const vpro = opt("vme").replace(/\.kicad_pcb$/, ".kicad_pro");
   if (existsSync(vpro)) form.set("pro", new Blob([await readFile(vpro)]), "vme-wren.kicad_pro");
   form.set("org", TEST_ORG);
-  const { id: vid } = await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json();
+  const { url: vurl } = await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
   const page = await ctx.newPage();
   const C = { name: "Carol-vme", page, logs: [] };
-  await page.goto(`${base}/b/${vid}?name=Carol&renderer=${renderer}`);
+  await page.goto(`${base}${vurl}?name=Carol&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
   const vfps = (await ev(C, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
   for (let i = 0; i < 40; i++) await ev(C, ([k, d]) => window.kicadweb.collab.moveBy([k], d, d), [vfps[(i * 37) % vfps.length].kiid, (i % 2 ? 1 : -1) * 254000]);
@@ -725,14 +725,14 @@ async function schematicHistory() {
   zip.set("org", TEST_ORG);
   const res = await fetch(`${base}/api/projects`, { method: "POST", body: zip });
   if (!res.ok) throw new Error(`project upload: ${res.status} ${await res.text()}`);
-  const pid = (await res.json()).id;
+  const { id: pid, url: purl } = await res.json();
   const api = `${base}/api/projects/${pid}/schematic`;
   const sheets = async (seq) => (await (await fetch(`${api}${seq === undefined ? "" : `?seq=${seq}`}`)).json()).files;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
   const page = await ctx.newPage();
   const P = { name: "Alice-project", page, logs: [] };
   page.on("pageerror", (e) => P.logs.push(`pageerror: ${e.message}`));
-  await page.goto(`${base}/p/${pid}?name=Alice&renderer=${renderer}`);
+  await page.goto(`${base}${purl}?name=Alice&renderer=${renderer}`);
   await page.waitForFunction(() => window.kicadweb?.project?.session?.connected, null, { timeout: 180000 });
   // A symbol, as the page's core lists the schematic's items
   const kiid = (await ev(P, () => window.kicadweb.project.items())).find((i) => i.class === "SCH_SYMBOL")?.kiid;

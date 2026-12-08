@@ -150,8 +150,8 @@ try {
   const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
   const board = await r.json();
   if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
-  const alice = await open("Alice", `/b/${board.id}`);
-  const bob = await open("Bob", `/b/${board.id}`);
+  const alice = await open("Alice", board.url);
+  const bob = await open("Bob", board.url);
   // An area of the board near the middle of Alice's canvas, on the grid (1 mm)
   const mid = await ev(alice, () => {
     const v = window.kicadweb.collab.view;
@@ -384,7 +384,7 @@ try {
 
   // D7 phone width
   {
-    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     const g0 = await graphics(phone);
     await phone.page.locator("#tool-draw").tap();
     await phone.page.waitForTimeout(300);

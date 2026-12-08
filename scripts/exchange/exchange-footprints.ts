@@ -6,7 +6,7 @@
 // (kicadweb.edit.v1.ExchangeFootprints: one commit, so one op group, one undo step), sends it, waits
 // for the server's echo, then checks the result and prints the new seq.
 //
-//   node scripts/exchange/exchange-footprints.ts --board https://host/b/<id> --core <dir> \
+//   node scripts/exchange/exchange-footprints.ts --board https://host/<org>/<repo>[/-/board[/<project path>]] --core <dir> \
 //     --changes changes.json [--name "..."] [--options '{"resetTextLayers": false}'] \
 //     [--expect-seq N] [--dry-run] [--out <dir>]
 //
@@ -26,6 +26,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { CollabSession } from "../../app/src/collab/session.ts";
+import { documentAt } from "../../app/src/repo-urls.ts";
 import type { FootprintDetails, FootprintExchanged, FootprintExchangeOptions } from "../../app/src/protocol.ts";
 import { coreModuleUrl, nodeCoreClient } from "./node-core.ts";
 
@@ -57,10 +58,15 @@ function fail(msg: string): never {
 
 if (!values.board || !values.core || !values.changes) fail("--board, --core and --changes are required");
 const boardUrl = new URL(values.board);
-const match = boardUrl.pathname.match(/^\/b\/([^/]+)\/?$/);
-if (!match) fail(`not a board URL (https://host/b/<id>): ${values.board}`);
-const doc = match[1];
 const origin = boardUrl.origin;
+// A board's page: a board alone, a project's board alone (/-/board), or /?doc=<id>
+const target = await documentAt(boardUrl, async <T>(path: string) => {
+  const res = await fetch(new URL(path, origin));
+  if (!res.ok) fail(`GET ${path}: HTTP ${res.status} ${await res.text()}`);
+  return (await res.json()) as T;
+}).catch((e: Error) => fail(e.message));
+if (target.kind !== "board") fail(`not a board's page (a project's board alone is at /<org>/<repo>/-/board[/<project path>]): ${values.board}`);
+const doc = target.id;
 const changes = JSON.parse(readFileSync(values.changes, "utf8")) as Change[];
 if (!Array.isArray(changes) || !changes.length || changes.some((c) => !c.ref || !c.libId)) fail("--changes must be a list of {ref, libId}");
 const options = values.options ? (JSON.parse(values.options) as Partial<FootprintExchangeOptions>) : undefined;

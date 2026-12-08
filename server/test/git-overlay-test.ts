@@ -24,7 +24,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { FileGitBridge, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
+import { FileGitBridge, type GitRef, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
 import { MARK_END, MARK_START } from "../src/git-readme.ts";
 
@@ -200,15 +200,26 @@ const write = (cwd: string, path: string, text: string) => {
 const source = new FakeSource();
 const commits = new MemCommits();
 const serverLog: string[] = [];
-const bridge = new FileGitBridge({ source, commits, maxBytes: 50 << 20, publicUrl: "https://sc.example/", log: (m) => serverLog.push(m), renderRetryMs: 0 });
+/** The refs the bridge said the repository has, after each change (repo_refs, for the repo's URLs). */
+const published: GitRef[][] = [];
+const bridge = new FileGitBridge({
+  source,
+  commits,
+  maxBytes: 50 << 20,
+  projectUrl: async (p) => `https://sc.example/alice/${p}`,
+  onRefs: async (_p, refs) => void published.push(refs),
+  log: (m) => serverLog.push(m),
+  renderRetryMs: 0,
+});
+// (As the server mounts it: /<org>/<repo>.git, the repo's project; repo-http.ts)
 const server = createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
-  const m = /^\/git\/([^/]+)\/(.*)$/.exec(u.pathname);
+  const m = /^\/alice\/([^/]+)\.git\/(.*)$/.exec(u.pathname);
   if (!m) return void res.writeHead(404).end();
   void bridge.handle(req, res, m[1], m[2], u.searchParams);
 });
 await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
-const url = `http://127.0.0.1:${port}/git/p1`;
+const url = `http://127.0.0.1:${port}/alice/p1.git`;
 
 // ---- the mirror's host (server/test/mirror-host.ts)
 const TOKEN = `glpat-${randomBytes(12).toString("hex")}`;
@@ -266,8 +277,22 @@ try {
       ) &&
       readme1.includes("The 3D views are missing 1 of 3 models (listed with reasons in [`.sharedcopper/renders/index.json`](.sharedcopper/renders/index.json)).") &&
       readme1.includes("2 copper layers · 50 × 30.5 mm · 1.6 mm thick · 1 footprint (0 front, 1 back)") &&
-      readme1.includes("https://sc.example/p/p1"),
+      readme1.includes("https://sc.example/alice/p1"),
     readme1,
+  );
+  const master1 = await head(c1);
+  const refs1 = published.at(-1);
+  check("clone: the bridge published the repository's refs", refs1?.length === 1 && refs1[0].refName === "refs/heads/master" && refs1[0].sha === master1 && refs1[0].kind === "branch", published);
+  const raw1 = await bridge.file("p1", "refs/heads/master", "README.md");
+  const byId = await bridge.file("p1", master1, ".sharedcopper/renders/index.json");
+  check(
+    "file(): a file at a ref or a commit as git has it; none for a directory, a missing path or a missing ref",
+    raw1?.bytes.toString() === readme1 &&
+      byId?.bytes.toString() === read(c1, ".sharedcopper/renders/index.json") &&
+      (await bridge.file("p1", "refs/heads/master", ".sharedcopper")) === null &&
+      (await bridge.file("p1", "refs/heads/master", "nope.txt")) === null &&
+      (await bridge.file("p1", "refs/heads/nope", "README.md")) === null,
+    { raw1: raw1?.sha, byId: byId?.sha },
   );
   check("clone: one commit (the upload, renders included), rendered once", (await subjects(c1)).length === 1 && source.renders === 1, { log: await subjects(c1), renders: source.renders });
   const index1 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);

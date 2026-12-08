@@ -2,11 +2,11 @@
 // M8 projects end to end: the document server with a data dir + headless Chromium (Playwright image),
 // everything through the real pages, mouse and keyboard:
 //   P1  upload a project as a zip from the list page (complex_hierarchy: 3 sheets, one file used by two
-//       of them, and a board); the page goes to /p/<id>
+//       of them, and a board); the page goes to the project's repo page (/<org>/<repo>)
 //   P2  upload another project as a folder (pic_programmer) through "Choose folder…"
 //   P3  the list page shows both projects with their sheet hierarchy; a board alone is still listed
 //       on its own (P13)
-//   P4  /p/<id>: the schematic's root sheet is drawn next to the live board (Split), the Sheets panel
+//   P4  the project's page: the schematic's root sheet is drawn next to the live board (Split), the Sheets panel
 //       lists the hierarchy, the breadcrumbs say Root
 //   P5  sheet navigation: a click in the Sheets panel, Alt+Backspace (leave), a double click on a sheet
 //       symbol (enter), Page Down / Page Up (next / previous), Alt+Left (back); the shared sheet's two
@@ -181,6 +181,15 @@ async function findOnCanvas(page, want) {
 }
 
 let projectId = "";
+/** The project's page (/<org>/<repo>). */
+let projectUrl = "";
+/** After an upload, the list page goes to the repo's page. */
+const onRepoPage = (u) => u.pathname.startsWith(`/${TEST_ORG}/`);
+/** A repo page's path and what its repo holds (/api/repos). */
+const repoAt = async (page) => {
+  const path = new URL(page.url()).pathname;
+  return { path, info: await (await fetch(`${base}/api/repos${path}`)).json() };
+};
 try {
   // ---- P1 zip upload through the list page
   {
@@ -191,8 +200,10 @@ try {
     await page.setInputFiles("#files", zipPath);
     await page.fill("#title", "Complex hierarchy demo");
     const dropText = await page.textContent("#drop-text");
-    await Promise.all([page.waitForURL(/\/p\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
-    projectId = /\/p\/([a-z0-9]+)/.exec(page.url())[1];
+    await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
+    const at = await repoAt(page);
+    projectUrl = at.path;
+    projectId = at.info.projects[0].id;
     const meta = await (await fetch(`${base}/api/projects/${projectId}`)).json();
     step({
       name: "P1 zip upload",
@@ -207,14 +218,17 @@ try {
 
   // ---- P2 folder upload
   let folderId = "";
+  let folderUrl = "";
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
     await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#folder", folderPath);
     const dropText = await page.textContent("#drop-text");
-    await Promise.all([page.waitForURL(/\/p\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
-    folderId = /\/p\/([a-z0-9]+)/.exec(page.url())[1];
+    await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
+    const at = await repoAt(page);
+    folderUrl = at.path;
+    folderId = at.info.projects[0].id;
     const meta = await (await fetch(`${base}/api/projects/${folderId}`)).json();
     step({ name: "P2 folder upload", ok: /Project pic_programmer/.test(dropText) && meta.sheets.length === 2 && !!meta.board, dropText, sheets: meta.sheets.length });
     await page.close();
@@ -222,6 +236,7 @@ try {
 
   // ---- P13 (early, for the list) a board alone
   let boardAloneId = "";
+  let boardAloneUrl = "";
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
@@ -229,8 +244,10 @@ try {
     await page.fill("#name", "Bob");
     await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", [join(demos, "video", "video.kicad_pcb"), join(demos, "video", "video.kicad_pro")]);
-    await Promise.all([page.waitForURL(/\/b\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
-    boardAloneId = /\/b\/([a-z0-9]+)/.exec(page.url())[1];
+    await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
+    const at = await repoAt(page);
+    boardAloneUrl = at.path;
+    boardAloneId = at.info.boards[0].id;
     await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
     await page.waitForTimeout(1500);
     const s = await page.evaluate(() => ({
@@ -261,8 +278,8 @@ try {
     const stillOpen = await page.evaluate((id) => document.querySelector(`details[data-project="${id}"]`)?.open, projectId);
     step({
       name: "P3 list: projects with their sheets, boards alone",
-      ok: s.projects === 2 && s.sheets.length === 3 && s.sheetLinks.every((h) => h.startsWith(`/p/${projectId}?sheet=`)) &&
-        s.boards.includes(`/b/${boardAloneId}`) && stillOpen,
+      ok: s.projects === 2 && s.sheets.length === 3 && s.sheetLinks.every((h) => h.startsWith(`${projectUrl}?sheet=`)) &&
+        s.boards.includes(boardAloneUrl) && stillOpen,
       ...s,
       stillOpen,
     });
@@ -271,7 +288,7 @@ try {
   }
 
   // ---- P4 .. P10 the project page
-  const url = `${base}/p/${projectId}?name=Alice&renderer=${renderer}`;
+  const url = `${base}${projectUrl}?name=Alice&renderer=${renderer}`;
   let { ctx, page } = await newPage();
   await page.goto(url);
   await projectReady(page);
@@ -450,7 +467,7 @@ try {
   // P11 phone width
   {
     ({ ctx, page } = await newPage({ width: 390, height: 844 }));
-    await page.goto(`${base}/p/${folderId}?name=Phone&renderer=${renderer}`);
+    await page.goto(`${base}${folderUrl}?name=Phone&renderer=${renderer}`);
     await projectReady(page);
     const split = await page.locator('#view-switch [data-mode="split"]').isVisible();
     await page.click('#view-switch [data-mode="sch"]');
@@ -558,7 +575,7 @@ try {
 
   // P14 a board alone, deleted from the list page while a page has it open
   {
-    const { ctx, page, sockets } = await livePage(`/b/${boardAloneId}?name=Dora&renderer=${renderer}`, (p) =>
+    const { ctx, page, sockets } = await livePage(`${boardAloneUrl}?name=Dora&renderer=${renderer}`, (p) =>
       p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 }),
     );
     const { ctx: listCtx, page: list } = await newPage();
@@ -634,7 +651,7 @@ try {
 
   // P16 a project, deleted from the list page while its page is open: its board and schematic go with it
   {
-    const { ctx, page, sockets } = await livePage(`/p/${folderId}?name=Erin&renderer=${renderer}`, async (p) => {
+    const { ctx, page, sockets } = await livePage(`${folderUrl}?name=Erin&renderer=${renderer}`, async (p) => {
       await projectReady(p);
       await p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
     });
@@ -710,7 +727,8 @@ try {
       projectBoard: (await api("GET", `/api/boards/${folderBoard}`)).status,
       kept: (await api("GET", `/api/projects/${projectId}`)).status,
     };
-    const { ctx, page, sockets } = await livePage(`/b/${boardAloneId}?name=Dora&renderer=${renderer}`, (p) =>
+    // (Its repo has nothing to show now: a page that still has the board, as a stale tab does, by its id)
+    const { ctx, page, sockets } = await livePage(`/?doc=${boardAloneId}&name=Dora&renderer=${renderer}`, (p) =>
       p.waitForFunction(() => /deleted/.test(document.getElementById("status").textContent), null, { timeout: 180000 }),
     );
     const before = sockets.n;
@@ -732,7 +750,7 @@ try {
     });
   }
 
-  /** A board alone, uploaded through the API (the video demo); its id. */
+  /** A board alone, uploaded through the API (the video demo): its id and its page's url. */
   async function uploadBoard(title) {
     const form = new FormData();
     form.append("pcb", new Blob([await readFile(join(demos, "video", "video.kicad_pcb"))]), "video.kicad_pcb");
@@ -742,12 +760,12 @@ try {
     const res = await fetch(`${base}/api/boards`, { method: "POST", body: form });
     const body = await res.json();
     if (!res.ok) throw new Error(`upload: ${res.status} ${JSON.stringify(body)}`);
-    return body.id;
+    return body;
   }
 
   // P19 the list's Delete on a board someone deleted meanwhile: the server's 404 in the row
   {
-    const id = await uploadBoard("Gone meanwhile");
+    const { id } = await uploadBoard("Gone meanwhile");
     const { ctx, page: list } = await newPage();
     await list.goto(`${base}/`);
     const row = list.locator(`#boards tr[data-board="${id}"]`);
@@ -784,7 +802,7 @@ try {
         return d && { open: d.open, title: d.querySelector("h3")?.textContent, text: d.querySelector(".dlg-question")?.textContent, ok: d.querySelector("button.danger-btn")?.textContent, focused: document.activeElement?.textContent };
       });
     // A project's page offers the project (its board goes with it), and Esc closes the menu
-    const { ctx: pCtx, page: p } = await livePage(`/p/${projectId}?name=Alice&renderer=${renderer}`, async (pg) => {
+    const { ctx: pCtx, page: p } = await livePage(`${projectUrl}?name=Alice&renderer=${renderer}`, async (pg) => {
       await projectReady(pg);
       await pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
     });
@@ -794,10 +812,10 @@ try {
     const projectMenuClosed = (await menuLabels(p)).length === 0;
     await pCtx.close();
 
-    const id = await uploadBoard("Menu board");
+    const { id, url: menuBoardUrl } = await uploadBoard("Menu board");
     const connected = (pg) => pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
-    const a = await livePage(`/b/${id}?name=Alice&renderer=${renderer}`, connected);
-    const b = await livePage(`/b/${id}?name=Bob&renderer=${renderer}`, connected);
+    const a = await livePage(`${menuBoardUrl}?name=Alice&renderer=${renderer}`, connected);
+    const b = await livePage(`${menuBoardUrl}?name=Bob&renderer=${renderer}`, connected);
     await a.page.click("#doc-menu-btn");
     const boardMenu = await menuLabels(a.page);
     await a.page.click('.popup-menu [role=menuitem][data-label="Delete board…"]');

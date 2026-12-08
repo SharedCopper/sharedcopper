@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A KiCad project on the page (/p/<id>, or /b/<id> for a board that came with a project): its
+// A KiCad project on the page (its repo's page, or its board's alone at /<org>/<repo>/-/board: repo-urls.ts): its
 // schematic in the core Worker next to the board, the schematic canvas (pane.ts), the Board /
 // Schematic / Split switch, cross-probing as eeschema and pcbnew do it (with KiCad's defaults: on
 // selection, centre and zoom on the items, highlight nets), and this user's view of the schematic

@@ -11,7 +11,7 @@
 //   3. a commit made on the mirror (a fast-forward): imported through B3b's push path as a schematic
 //      version by its author; SharedCopper's renders of it (B3d) a commit on top, pushed back
 //   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
-//      /git/<id>; a second version with the same name gets "-2"
+//      /<org>/<repo>.git; a second version with the same name gets "-2"
 //   5. diverged (an import here, a commit there): the mirror's master untouched, SharedCopper's master
 //      on sharedcopper/<Pacific date>, the project list says so; the next sync fast-forwards that
 //      branch; a merge on the mirror then comes back in
@@ -209,9 +209,9 @@ try {
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
   up.set("by", "Uploader");
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; gitUrl: string };
   const id = created.id;
-  const scUrl = `${base}/git/${id}`;
+  const scUrl = `${base}${created.gitUrl}`;
   const glUrl = `${hostBase}/gl/acme/board.git`;
   const fps = Object.keys(live).filter((p) => p.startsWith("lib/ESP-XB2.pretty/") && p.endsWith(".kicad_mod")).sort();
   log(`project ${id}; footprints ${fps.slice(0, 3).join(", ")}`);
@@ -288,7 +288,7 @@ try {
   const upload = gitOk(m1, ["rev-list", "--max-parents=0", "HEAD"]).trim();
   check("tags: the names' sync pushed them, once for both names", !!st && st.tags?.pushed.sort().join() === "Rev-A,Rev-A-2", st);
   check("tags: Rev A (schematic) on the imported commit, Rev-A-2 (the PCB's upload) on the upload", tagged(host, "Rev-A") === erin1 && tagged(host, "Rev-A-2") === upload, [...host].filter(([r]) => r.startsWith("refs/tags")));
-  check("tags: clones of /git/<id> have them too", tagged(sc, "Rev-A") === erin1 && tagged(sc, "Rev-A-2") === upload);
+  check("tags: clones of /<org>/<repo>.git have them too", tagged(sc, "Rev-A") === erin1 && tagged(sc, "Rev-A-2") === upload);
   hostGit(m1, ["fetch", "-q", "--tags"]);
   const tagMsg = gitOk(m1, ["cat-file", "tag", "Rev-A"]);
   check("tags: annotated, by SharedCopper, naming the version", /^tagger SharedCopper <> \d+ \+0000$/m.test(tagMsg) && tagMsg.includes(`Schematic version ${info3.schSeq}, named by Alice.`) && tagMsg.includes(`SharedCopper-Version: schematic ${info3.schSeq}`), tagMsg);

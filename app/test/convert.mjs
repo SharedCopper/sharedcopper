@@ -87,7 +87,8 @@ async function submit(page) {
   const outcome = await page
     .waitForFunction(
       () => {
-        if (location.pathname.startsWith("/b/")) return { url: location.pathname };
+        // (The list is at /; a board's page is its repo's, /<org>/<repo>)
+        if (location.pathname !== "/") return { url: location.pathname };
         const result = document.getElementById("convert-result");
         if (result && !result.hidden) return { url: result.querySelector("a").getAttribute("href"), notes: result.innerText };
         const status = document.getElementById("upload-status")?.textContent ?? "";
@@ -110,7 +111,8 @@ async function convert(file, where) {
   const t0 = Date.now();
   const outcome = await submit(page);
   const ms = Date.now() - t0;
-  const id = outcome.url?.split("/").pop();
+  // A board alone: its repo's only document
+  const id = outcome.url ? (await (await fetch(`${base}/api/repos${outcome.url}`)).json()).boards?.[0]?.id : undefined;
   let board = null;
   if (id) {
     const res = await fetch(`${base}/api/boards/${id}/download?format=native`);
@@ -128,7 +130,7 @@ try {
     await page.setInputFiles("#files", join(data, "../../../../demos/ecc83/ecc83-pp.kicad_pcb"));
     check("C1 the choice is not shown for a KiCad board", await page.isHidden("#convert"));
     await page.click("#submit");
-    await page.waitForURL(/\/b\//, { timeout: 120000 });
+    await page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 });
     check("C1 no importer module for the list page or a KiCad upload", !moduleRequested(requests), requests.filter((r) => r.includes("core/")).join(", "));
     await page.close();
   }

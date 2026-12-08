@@ -354,7 +354,7 @@ try {
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; gitUrl: string };
   const sch = `sch:${created.id}`;
 
   // A page: hello, an edit, then its connection lost right after it sent another group
@@ -416,7 +416,7 @@ try {
   // Git: clone after a close, a push after another
   await allClosed();
   const clone = join(out, "clone");
-  await gitOk(out, ["clone", `${base}/git/${created.id}`, "clone"]);
+  await gitOk(out, ["clone", `${base}${created.gitUrl}`, "clone"]);
   await allClosed();
   const lib = join(clone, "lib/ESP-XB2.pretty/Castellated_1x1.kicad_mod");
   writeFileSync(lib, readFileSync(lib, "utf8").replace(/\(descr "/, '(descr "pushed '));

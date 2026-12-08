@@ -8,7 +8,7 @@
 // schematic's seq, as the page does), waits for the server's echo, then does the same for Update
 // Footprints, then asks the server for a DRC and prints what it found.
 //
-//   node scripts/project/update-pcb.ts --project https://host/p/<id> --core <dir> \
+//   node scripts/project/update-pcb.ts --project https://host/<org>/<repo>[/<project path>] --core <dir> \
 //     [--name "..."] [--dry-run] [--options '{"deleteExtraFootprints": false}'] \
 //     [--update-footprints J2,U1] [--drc] [--expect-board-seq N] [--expect-sch-seq N] [--out <dir>]
 //
@@ -28,6 +28,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { CollabSession } from "../../app/src/collab/session.ts";
+import { documentAt } from "../../app/src/repo-urls.ts";
 import type { FootprintExchangeResult, ListedItem, UpdatePcbOptions } from "../../app/src/protocol.ts";
 import { coreModuleUrl, nodeCoreClient } from "../exchange/node-core.ts";
 
@@ -55,10 +56,10 @@ function fail(msg: string): never {
 
 if (!values.project || !values.core) fail("--project and --core are required");
 const projectUrl = new URL(values.project);
-const match = projectUrl.pathname.match(/^\/p\/([^/]+)\/?$/);
-if (!match) fail(`not a project URL (https://host/p/<id>): ${values.project}`);
-const id = match[1];
 const origin = projectUrl.origin;
+const target = await documentAt(projectUrl, getJson).catch((e: Error) => fail(e.message));
+if (target.kind !== "project") fail(`not a project's page (https://host/<org>/<repo>[/<project path>]): ${values.project}`);
+const id = target.id;
 const dryRun = values["dry-run"];
 const out = values.out;
 if (out) mkdirSync(out, { recursive: true });

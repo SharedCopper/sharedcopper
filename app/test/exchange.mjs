@@ -125,7 +125,7 @@ try {
   {
     const t = Date.now();
     const cli = await run(process.execPath, [
-      opt("cli"), "--board", `${base}/b/demo`, "--core", opt("core"), "--changes", changesPath,
+      opt("cli"), "--board", `${base}/?doc=demo`, "--core", opt("core"), "--changes", changesPath,
       "--name", "Claude (CLI test)", "--expect-seq", String(start.seq), "--out", join(out, "cli"),
     ]);
     await writeFile(join(out, "cli.log"), `${cli.stdout}\n--- stderr\n${cli.stderr}`);

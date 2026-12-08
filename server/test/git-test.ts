@@ -279,9 +279,9 @@ try {
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
   up.set("by", "Uploader");
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; url: string; gitUrl: string };
   const id = created.id;
-  const url = `${base}/git/${id}`;
+  const url = `${base}${created.gitUrl}`;
   log(`project ${id}, board ${created.board}`);
   const alice = await Live.join(`sch:${id}`, "Alice");
   const dave = await Live.join(`sch:${id}`, "Dave");
@@ -310,6 +310,31 @@ try {
   ];
   const projectPaths = Object.keys(tree).filter((p) => !generated.includes(p)).sort();
   check("clone: the project's files as KiCad lays them out, with SharedCopper's renders and README.md", r.code === 0 && projectPaths.join() === Object.keys(live).sort().join() && generated.every((p) => p in tree), { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
+
+  // ---- the repo's URLs on the real server (repo-http.ts; plans/accounts-phase2.md step 4), and their caching classes
+  {
+    const probe = async (path: string, init: RequestInit = {}) => {
+      const res = await fetch(`${base}${path}`, { redirect: "manual", ...init });
+      return { status: res.status, cache: res.headers.get("cache-control"), location: res.headers.get("location"), type: res.headers.get("content-type"), body: await res.text() };
+    };
+    const PRIVATE = "private, no-store";
+    const rawReadme = await probe(`${created.url}/-/raw/master/README.md`);
+    const info = await probe(`/api/repos/${created.url.slice(1)}`);
+    const core = await probe("/core/kicad-web-core.mjs", { method: "HEAD" });
+    const page = await probe(created.url);
+    const gone = await Promise.all([`/p/${id}`, `/b/${created.board}`, `/git/${id}/info/refs?service=git-upload-pack`].map((path) => probe(path)));
+    const alias = await probe(`${created.url}/info/refs?service=git-upload-pack`);
+    check(
+      "URLs: raw README.md as git has it (private), the repo's API (private), the core (shared), the page (no app here), no /p/ /b/ /git/",
+      rawReadme.status === 200 && rawReadme.body === Buffer.from(tree["README.md"]).toString() && rawReadme.cache === PRIVATE && rawReadme.type === "text/plain; charset=utf-8" &&
+        info.status === 200 && JSON.parse(info.body).gitUrl === created.gitUrl && info.cache === PRIVATE &&
+        core.status === 200 && core.cache === "public, no-cache" &&
+        page.status === 404 && /no web app/.test(page.body) &&
+        gone.every((g) => g.status === 404 && g.location === null) &&
+        alias.status === 302 && alias.location === `${created.gitUrl}/info/refs?service=git-upload-pack`,
+      { rawReadme: { ...rawReadme, body: rawReadme.body.slice(0, 80) }, info: info.status, core: core.cache, page, gone: gone.map((g) => g.status), alias },
+    );
+  }
   // B3d: the renders (the core's `pcb export svg` / `sch export svg`) and the README's section
   const svgOf = (p: string) => Buffer.from(tree[p] ?? new Uint8Array()).toString("utf8");
   const renders = ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].map((n) => ({ n, svg: svgOf(`.sharedcopper/renders/${n}`) }));
@@ -388,6 +413,15 @@ try {
   check("named version: its commit ends at that version", new RegExp(`SharedCopper-Schematic: ${s3}\\n`).test(l[1].body) && new RegExp(`SharedCopper-Schematic: ${s4}\\nSharedCopper-PCB: ${b2}`).test(l[0].body), [l[1].body, l[0].body]);
   const rev = gitOk(c1, ["show", `${l[1].sha}:esp-xb2-head.kicad_sch`]);
   check("named version: its files are that version's", rev.includes("ALICE-3") && !rev.includes("ALICE-4"));
+  // Its tag reached repo_refs (git.ts onRefs), so the repo's URLs name it; and a commit by its id
+  const atTag = await fetch(`${base}${created.url}/-/raw/Rev-A/esp-xb2-head.kicad_sch`);
+  const atTagText = await atTag.text();
+  const atSha = await fetch(`${base}${created.url}/-/raw/${l[1].sha}/esp-xb2-head.kicad_sch`);
+  check(
+    "named version: /-/raw/<tag>/ and /-/raw/<commit>/ give its files (private: step 5)",
+    atTag.status === 200 && atTagText === rev && (await atSha.text()) === rev && atSha.headers.get("cache-control") === "private, no-store",
+    { tag: atTag.status, sha: atSha.status },
+  );
 
   // ---- 4. an import over HTTP (B3a): a commit of its own
   const incoming = readTree(join(opt.fixture!, "new"));
@@ -473,7 +507,7 @@ try {
     cpSync(data, copy, { recursive: true });
     rmSync(join(copy, "projects", id, "git"), { recursive: true, force: true });
     const s = await startServer(copy, port + n);
-    git(out, ["clone", `http://127.0.0.1:${port + n}/git/${id}`, `clone-copy${n}`]);
+    git(out, ["clone", `http://127.0.0.1:${port + n}${created.gitUrl}`, `clone-copy${n}`]);
     shas.push(gitOk(join(out, `clone-copy${n}`), ["log", "--format=%H %s"]).trim());
     await stopServer(s);
   }
@@ -534,7 +568,7 @@ try {
   gitOk(c1, ["commit", "-am", "Carol races Bob"], "Carol");
   const tipRace = remoteTip(url);
   const importsRace = (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length;
-  r = await gitAsync(c1, ["push", `http://127.0.0.1:${proxyPort}/git/${id}`, "HEAD:master"]);
+  r = await gitAsync(c1, ["push", `http://127.0.0.1:${proxyPort}${created.gitUrl}`, "HEAD:master"]);
   proxy.close();
   check(
     "push racing a live edit: refused, pull first, naming the version",

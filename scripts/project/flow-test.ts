@@ -89,7 +89,7 @@ try {
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
   up.set("by", "flow test");
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; url: string };
   const id = created.id;
   const info = (await (await fetch(`${base}/api/projects/${id}`)).json()) as { seq: number; schSeq: number };
   check("the copy is up", !!id && info.seq === 0 && info.schSeq === 0, info);
@@ -126,7 +126,7 @@ try {
   // (Asynchronously: the server's output must keep draining meanwhile)
   const cli = async (extra: string[], name: string) => {
     const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
-      const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}/p/${id}`, "--core", opt.core!, "--threads", "4", "--out", join(out, name), ...extra]);
+      const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}${created.url}`, "--core", opt.core!, "--threads", "4", "--out", join(out, name), ...extra]);
       let stdout = "";
       let stderr = "";
       p.stdout.on("data", (d) => (stdout += String(d)));

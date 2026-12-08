@@ -52,7 +52,9 @@ docker exec "$name" node server/src/admin.ts user add --email test@example.com -
 pro=${board%.kicad_pcb}.kicad_pro
 form=(-F "pcb=@$board" -F "title=scratch (exchange rehearsal)" -F "by=Claude (scratch)" -F org=test)
 [ -f "$pro" ] && form+=(-F "pro=@$pro")
-id=$(curl -fsS "${form[@]}" "$base/api/boards" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+created=$(curl -fsS "${form[@]}" "$base/api/boards")
+id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$created")
+page=$base$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' <<<"$created")
 seq=$(curl -fsS "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
 note "scratch board $id at seq $seq"
 curl -fsS -o "$OUT/before.kicad_pcb" "$base/api/boards/$id/download?format=native"
@@ -62,7 +64,7 @@ curl -fsS -o "$OUT/compat-before.json" "$base/api/boards/$id/compat?target=10.0"
 # 3. the CLI, as a collaborator (host network: the container's port is on the host's loopback)
 set +e
 DOCKER_EXTRA_ARGS="--network host" in_image playwright node "$ROOT/scripts/exchange/exchange-footprints.ts" \
-  --board "$base/b/$id" --core "$BUILD/wasm/kicad/extra/core-harness" --changes "$changes" \
+  --board "$page" --core "$BUILD/wasm/kicad/extra/core-harness" --changes "$changes" \
   --name "Claude (ESP-XB2 footprint swap)" --expect-seq "$seq" --out "$OUT/cli" ${options:+--options "$options"} \
   >"$OUT/cli.log" 2>&1
 cli=$?

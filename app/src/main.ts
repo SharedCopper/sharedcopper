@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SharedCopper board page: page wiring (file input, layer list, settings popover, status),
-// the core runs in a Worker. /b/<id> (or ?doc=<id>) is a live session with the document server;
-// /p/<id> is a project: its schematic (schematic/project.ts) next to its board's live session, and a
-// board that came with a project shows its schematic at /b/<id> too; /view and ?board=<url> view a
-// board locally.
+// the core runs in a Worker. A repo's page (/<org>/<repo>[/<path>], repo-urls.ts) is a project: its
+// schematic (schematic/project.ts) next to its board's live session; or a board alone, a live session
+// with the document server (a project's at /<org>/<repo>/-/board[/<path>], which shows its schematic too;
+// ?doc=<id> opens any board by id, as the M2 servers' documents from files); /view and ?board=<url> view
+// a board locally.
 
 import { CoreClient } from "./client";
 import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
@@ -20,6 +21,7 @@ import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
+import { parseRepoPage, resolvePage, type PageTarget, type RepoInfo } from "./repo-urls";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -41,13 +43,20 @@ let activeLayerId = 0;
 
 const params = new URLSearchParams(location.search);
 const boardParam = params.get("board");
-const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
-const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
-if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
+/** A repo's page (repo-urls.ts): what it opens, as the repo's record says. */
+const repoPage = parseRepoPage(location.pathname);
+const docParam = params.get("doc");
+const pageTarget: Promise<PageTarget | null> = repoPage
+  ? fetchJson<RepoInfo>(`/api/repos/${encodeURIComponent(repoPage.org)}/${encodeURIComponent(repoPage.repo)}`).then((info) => {
+      const target = resolvePage(info, repoPage.rest, repoPage.board);
+      if (!target) throw new Error("this repo has nothing to open at this address");
+      return target;
+    })
+  : Promise.resolve(docParam ? { kind: "board", id: docParam, project: null } : null);
 
 type BoardMeta = { project?: string; name?: string; title?: string; projectFile?: boolean };
-/** /b/<id> (?doc=<id>): the board's record, which says whether it belongs to a project. */
-const boardMeta = !projectPath && params.get("doc") ? fetchJson<BoardMeta>(`/api/boards/${encodeURIComponent(params.get("doc")!)}`) : null;
+/** A board's page: the board's record, which says whether it belongs to a project. */
+const boardMeta = pageTarget.then((t) => (t?.kind === "board" ? fetchJson<BoardMeta>(`/api/boards/${encodeURIComponent(t.id)}`) : null));
 
 /**
  * The core this page loads (core-harness/CMakeLists.txt): a board alone needs no schematic, so it
@@ -55,9 +64,11 @@ const boardMeta = !projectPath && params.get("doc") ? fetchJson<BoardMeta>(`/api
  * kicad-web-core. ?core=full loads the full core anyway (the schematic tests' pages, app/test/).
  */
 async function coreModule(): Promise<string> {
-  if (projectPath || params.get("core") === "full") return "kicad-web-core";
-  // (A board record that won't load fails the page on its own: startBoard reports it)
-  const meta = await boardMeta?.catch(() => null);
+  if (params.get("core") === "full") return "kicad-web-core";
+  // (A page or a board record that won't load fails the page on its own: the page's start reports it)
+  const target = await pageTarget.catch(() => null);
+  if (target?.kind === "project") return "kicad-web-core";
+  const meta = await boardMeta.catch(() => null);
   return meta?.project ? "kicad-web-core" : "kicad-web-board";
 }
 
@@ -544,9 +555,9 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   boardSetup = api.boardSetup;
   let info = projectInfo;
   if (!info) {
-    // /b/<id>: a board alone deletes on its own; a project's board only with its project
+    // A board's page: a board alone deletes on its own; a project's board only with its project
     const doc = params.get("doc")!;
-    const meta = await boardMeta!;
+    const meta = (await boardMeta)!;
     info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
     if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
@@ -643,27 +654,35 @@ docMenuBtn.addEventListener("keydown", (e) => {
   }
 });
 
-if (projectPath) {
-  void (async () => {
-    const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(decodeURIComponent(projectPath[1]))}`);
-    offerDelete(projectTarget(info));
-    updateFilesDialog = new UpdateFilesDialog({
-      project: { id: info.id, name: info.title || info.name, hasBoard: !!info.board },
-      user: () => pageUser,
-      updatePcb: info.board ? () => void project?.updatePcb.show() : null,
-    });
-    if (info.board) {
-      params.set("doc", info.board);
-      await startBoard(info);
-    } else {
-      await showProject(info, await resolveName(params), null);
-    }
-    // Back after the reload an import caused: its last step (Update PCB from Schematic)
-    const after = UpdateFilesDialog.afterReload();
-    if (after !== null) void updateFilesDialog.reopenAfterImport(after);
-  })().catch((err) => failed(err, "Failed to load project"));
-} else if (params.get("doc")) {
-  void startBoard(null).catch((err) => failed(err, "Collaboration failed"));
+/** A project's page: its schematic, and its board when it has one. */
+async function startProject(id: string) {
+  const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(id)}`);
+  offerDelete(projectTarget(info));
+  updateFilesDialog = new UpdateFilesDialog({
+    project: { id: info.id, name: info.title || info.name, hasBoard: !!info.board },
+    user: () => pageUser,
+    updatePcb: info.board ? () => void project?.updatePcb.show() : null,
+  });
+  if (info.board) {
+    params.set("doc", info.board);
+    await startBoard(info);
+  } else {
+    await showProject(info, await resolveName(params), null);
+  }
+  // Back after the reload an import caused: its last step (Update PCB from Schematic)
+  const after = UpdateFilesDialog.afterReload();
+  if (after !== null) void updateFilesDialog.reopenAfterImport(after);
+}
+
+if (repoPage || docParam) {
+  void pageTarget.then(
+    (target) => {
+      if (target?.kind === "project") return startProject(target.id).catch((err) => failed(err, "Failed to load project"));
+      params.set("doc", target!.id);
+      return startBoard(null).catch((err) => failed(err, "Collaboration failed"));
+    },
+    (err) => failed(err, "Failed to open this page"),
+  );
 } else if (boardParam) {
   void openUrl(boardParam).catch((err) => status(String(err)));
 }

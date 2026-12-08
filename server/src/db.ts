@@ -271,6 +271,27 @@ export class MetaDb {
     return this.d.select({ id: t.projects.id }).from(t.projects).where(eq(t.projects.repoId, repo)).orderBy(asc(t.projects.createdAt)).all().map((r) => r.id);
   }
 
+  /** What repo @a repo holds outside the trash (its pages' URLs come from it: app/src/repo-urls.ts): its
+   *  KiCad projects, oldest first, and a board uploaded alone. */
+  repoContent(repo: string): {
+    projects: { id: string; dirPath: string; name: string; title: string | null; board: string | null }[];
+    boards: { id: string; name: string; title: string | null }[];
+  } {
+    const projects = this.d
+      .select({ id: t.projects.id, dirPath: t.projects.dirPath, name: t.projects.name, title: t.projects.title, board: t.projects.board })
+      .from(t.projects)
+      .where(and(eq(t.projects.repoId, repo), isNull(t.projects.trash)))
+      .orderBy(asc(t.projects.createdAt))
+      .all();
+    const boards = this.d
+      .select({ id: t.boards.id, name: t.boards.name, title: t.boards.title })
+      .from(t.boards)
+      .where(and(eq(t.boards.repoId, repo), isNull(t.boards.project), isNull(t.boards.trash)))
+      .orderBy(asc(t.boards.createdAt))
+      .all();
+    return { projects, boards };
+  }
+
   /** A project's files, in its list's order, with their blobs. */
   projectFiles(id: string): StoredFile[] {
     return this.d

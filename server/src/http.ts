@@ -6,7 +6,8 @@
 // it is in, through cacheHeaders(): a response never picks its Cache-Control by hand.
 //
 // Classes (browser → Cloudflare edge → Caddy → this server):
-//   immutable  content-addressed or build-hashed (/assets/*): cached a year by browsers and the edge
+//   immutable  content-addressed or build-hashed (/assets/*; a public repo's file by commit): cached a year by
+//              browsers and the edge (a repo's, tagged as `public`'s are)
 //   shared     the same bytes for everyone, not versioned by URL (the core, footprint and symbol libraries,
 //              fonts, the app's other files): the edge keeps them and revalidates (ETag, a 304 each time)
 //   shell      the app's HTML: revalidated on every load
@@ -28,28 +29,34 @@ export const isolation = {
 
 export type CacheClass = "immutable" | "shared" | "shell" | "public" | "private";
 
-/** What a cache may do with a response of class @a c; @a tags (class `public` only): Cache-Tag values
- *  (repo-<id>, org-<id>) a visibility change purges. */
+/** What a cache may do with a response of class @a c; @a tags (classes `public` and `immutable`): Cache-Tag
+ *  values (repo-<id>, org-<id>) a visibility change purges. */
 export function cacheHeaders(c: CacheClass, tags: string[] = []): Record<string, string> {
+  const tagged: Record<string, string> = tags.length ? { "Cache-Tag": tags.join(",") } : {};
   switch (c) {
     case "immutable":
-      return { "Cache-Control": "public, max-age=31536000, immutable" };
+      return { "Cache-Control": "public, max-age=31536000, immutable", ...tagged };
     case "shared":
       return { "Cache-Control": "public, no-cache" };
     case "shell":
       return { "Cache-Control": "no-cache" };
     case "public":
       if (!tags.length) throw new Error("a public response needs cache tags (its repo and org), so a visibility change can purge it");
-      return { "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300", "Cache-Tag": tags.join(",") };
+      return { "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300", ...tagged };
     case "private":
       return { "Cache-Control": "private, no-store" };
   }
 }
 
-/** Which class a repo's data is in: `public` only when the repo can be read signed out (step 5 decides
- *  that from the server's, org's and repo's settings), `private` otherwise. */
-export function repoCacheClass(readableSignedOut: boolean): "public" | "private" {
-  return readableSignedOut ? "public" : "private";
+/**
+ * The caching headers of a repo's data (repo-http.ts readableSignedOut says which repos): `private` unless the
+ * repo can be read signed out; then `public`, or `immutable` for what its URL pins (a commit, a blob's hash),
+ * tagged with the repo and its org so a visibility change at either level purges it from the edge. The same
+ * bytes for every viewer: nothing per-user goes into such a response.
+ */
+export function repoCacheHeaders(r: { repoId: string; orgId: string; readableSignedOut: boolean; immutable?: boolean }): Record<string, string> {
+  if (!r.readableSignedOut) return cacheHeaders("private");
+  return cacheHeaders(r.immutable ? "immutable" : "public", [`repo-${r.repoId}`, `org-${r.orgId}`]);
 }
 
 const types: Record<string, string> = {

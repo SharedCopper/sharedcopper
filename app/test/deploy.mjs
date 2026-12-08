@@ -6,7 +6,7 @@
 //   node deploy.mjs --base <url> --out <dir> --phase verify      (after a restart; reads <out>/state.json)
 //
 // edit:   uploads the board through the list page's form, opens it in two browsers (Alice, Bob) at
-//         /b/<id>, Alice drags a footprint with the mouse, Bob changes another footprint's Value in
+//         its repo's page (/<org>/<repo>), Alice drags a footprint with the mouse, Bob changes another footprint's Value in
 //         the properties panel, both converge with the server; Bob runs DRC on the server; Alice
 //         downloads the board for KiCad 10.0 through the UI. Writes state.json and the download.
 // verify: the board is still there at the same seq with the same content (a fresh client's copy
@@ -140,8 +140,10 @@ try {
     await L.page.setInputFiles("#files", [board, board.replace(/\.kicad_pcb$/, ".kicad_pro")]);
     await L.page.fill("#title", "ESP-XB2 head (deploy test)");
     const t0 = Date.now();
-    await Promise.all([L.page.waitForURL(/\/b\/[a-z0-9]+$/, { timeout: 120000 }), L.page.click("#submit")]);
-    const id = /\/b\/([a-z0-9]+)$/.exec(L.page.url())[1];
+    // The board's page: its repo's (/<org>/<repo>)
+    await Promise.all([L.page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 }), L.page.click("#submit")]);
+    const page = new URL(L.page.url()).pathname;
+    const id = (await (await fetch(`${base}/api/repos${page}`)).json()).boards[0].id;
     await L.page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
     step({ name: "upload via the list page, editor opens", ok: true, id, ms: Date.now() - t0 });
     await shot(L, "uploaded");
@@ -150,8 +152,8 @@ try {
     const listing = await (await fetch(`${base}/api/boards`)).json();
     step({ name: "board listed", ok: listing.some((b) => b.id === id), meta: listing.find((b) => b.id === id) });
 
-    const A = await openClient("Alice", `/b/${id}`);
-    const B = await openClient("Bob", `/b/${id}`);
+    const A = await openClient("Alice", page);
+    const B = await openClient("Bob", page);
     result.openMs = { Alice: A.openMs, Bob: B.openMs };
     await shot(A, "open");
     const stats = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT").then((f) => f.length));
@@ -207,12 +209,12 @@ try {
     await writeFile(join(out, "native-1.kicad_pcb"), native);
     step({ name: "download native (HTTP)", ok: sha(native) === conv.hash, sha256: sha(native).slice(0, 16), version: Number(/\(version (\d+)\)/.exec(native.subarray(0, 200).toString())?.[1]) });
 
-    await writeFile(statePath, JSON.stringify({ id, seq: conv.seq, hash: conv.hash, moved: { ref: moveRef, kiid: F.kiid, x: after.x, y: after.y }, value: { ref: valueRef, kiid: G.kiid, value: newValue }, download: dl, board: basename(board) }, null, 2));
+    await writeFile(statePath, JSON.stringify({ id, page, seq: conv.seq, hash: conv.hash, moved: { ref: moveRef, kiid: F.kiid, x: after.x, y: after.y }, value: { ref: valueRef, kiid: G.kiid, value: newValue }, download: dl, board: basename(board) }, null, 2));
   } else {
     const state = JSON.parse(await readFile(statePath, "utf8"));
     const meta = await (await fetch(`${base}/api/boards/${state.id}`)).json();
     step({ name: "board still at the same seq after the restart", ok: meta.seq === state.seq, seq: meta.seq, expected: state.seq });
-    const C = await openClient("Carol", `/b/${state.id}`);
+    const C = await openClient("Carol", state.page);
     await shot(C, "reopened");
     const conv = await converged([C], "fresh client after the restart");
     step({ name: "same content as before the restart", ok: conv.hash === state.hash, hash: conv.hash.slice(0, 16), expected: state.hash.slice(0, 16) });

@@ -141,8 +141,8 @@ try {
   const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
   const board = await r.json();
   if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
-  const alice = await open("Alice", `/b/${board.id}`);
-  const bob = await open("Bob", `/b/${board.id}`);
+  const alice = await open("Alice", board.url);
+  const bob = await open("Bob", board.url);
   const footprints = (await list(alice, "FOOTPRINT")).sort((a, b) => String(a.ref).localeCompare(String(b.ref)));
 
   // I1
@@ -491,7 +491,7 @@ try {
 
   // I14 phone width
   {
-    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     await ev(phone, (k) => window.kicadweb.collab.padDialog.open(k), fpPads[0].kiid);
     await phone.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
     await phone.page.waitForTimeout(400);
@@ -507,7 +507,7 @@ try {
 
   // I5 phone width
   {
-    const phone = await open("Phone", `/b/${board.id}`, { width: 390, height: 844 }, true);
+    const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     await ev(phone, (k) => window.kicadweb.collab.tool.select([k]), footprints[0].kiid);
     const details = phone.page.locator("#all-props");
     await details.locator("summary").scrollIntoViewIfNeeded();

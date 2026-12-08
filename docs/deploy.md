@@ -30,7 +30,7 @@ Environment (all optional; the image sets the paths):
 | `CHECKPOINT_REPLAY_MS` | `1000` | ...and as soon as the edits since the last one take this many milliseconds to replay (each edit's apply time is measured and kept in `journal.cost`), so rebuilding an old version of a big board replays at most about this long after loading a save. Saves are gzipped: about 0.15 MB each for a 600 KB board (one every 200 edits), [about 23 MB each for 70 MB vme-wren](build/b1b-results.md#b1c-cost-based-checkpoints) (one every ~50 edits there: about 0.47 MB of disk per edit, against 0.35 MB for the plain saves every 200 edits before). `0` keeps them by count only; a negative or non-numeric value stops the server at startup |
 | `DOC_IDLE_S` | `600` | Close a document (a board, or a project's schematic) once no page, request or job has used it for this many seconds, its snapshot written first; it reopens on its next use (pages reconnect as after a restart; from its snapshot about 0.1 s for the ESP-XB2 head, 1.5 s for 70 MB vme-wren: [results](build/hosting-phase1-results.md)). Keeps the memory to the documents in use. `0`: never; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
-| `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://sharedcopper.tomsawyerlabs.com` (no path): the README section SharedCopper keeps in each project's repository links to `<PUBLIC_URL>/p/<id>` ([Git](#git-clone-pull-and-push-a-project-b3b)); accounts' OAuth callbacks and passkeys need it too. Unset: no link, and no sign-in with GitHub, Google or passkeys. Anything but an http(s) origin stops the server at startup |
+| `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://sharedcopper.tomsawyerlabs.com` (no path): the README section SharedCopper keeps in each project's repository links to the project's page, `<PUBLIC_URL>/<org>/<repo>` ([Git](#git-clone-pull-and-push-a-project-b3b)); accounts' OAuth callbacks and passkeys need it too. Unset: no link, and no sign-in with GitHub, Google or passkeys. Anything but an http(s) origin stops the server at startup |
 | `BETTER_AUTH_SECRET` | a random one, generated once into `/data/auth-secret` | Signs and encrypts accounts' sessions and tokens (`server/src/auth.ts`). At least 32 characters (`openssl rand -base64 32`). Keep it with the data: changing it signs everyone out |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | (none) | Sign in with GitHub: an OAuth app whose callback URL is `<PUBLIC_URL>/api/auth/callback/github`. Both or neither; needs `PUBLIC_URL` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (none) | Sign in with Google: an OAuth client whose redirect URI is `<PUBLIC_URL>/api/auth/callback/google`. Both or neither; needs `PUBLIC_URL` |
@@ -72,8 +72,11 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   (`.json`, `.epro`, and `.epro2`), KiCad legacy (`.brd`), P-CAD, gEDA, Protel Autotrax, Sprint
   Layout, DipTrace, Fabmaster, TARGET 3001!, and Easy-PC. A `.zip` is always treated as a KiCad
   project, not another tool's export.
-- `/p/<id>`: a project: its schematic next to its live board (the board's page at `/b/<id>` shows it
-  too). Board / Schematic / Split in the toolbar (Split from 900 px wide). The schematic is
+- `/<org>/<repo>`: a repo's page, the project in it: its schematic next to its live board (a repo with
+  several projects has one page each, `/<org>/<repo>/<project path>`; the board alone is at
+  `/<org>/<repo>/-/board[/<project path>]`, and shows the schematic too). A renamed or moved repo's old
+  address redirects to the new one. A repo's files as git has them: `/<org>/<repo>/-/raw/<branch, tag or
+  commit>/<path>`. Board / Schematic / Split in the toolbar (Split from 900 px wide). The schematic is
   eeschema's own drawing, and everyone on the project's link edits the same one live, each with
   their own undo. eeschema's own tools do the work: a click selects (Shift adds, Ctrl toggles, Ctrl+Shift removes), a
   drag from empty paper draws a selection box, a long press (or a click eeschema can't decide)
@@ -212,7 +215,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 - **Download a project** (the list page): a zip of the project's files, with the board and every sheet
   file as the live documents save them, for KiCad 10.0 (KiCad's own export of each) or in the
   nightly's format.
-- `/b/<id>`: the live board. Everyone with the link edits the same copy; the page asks for a name
+- A board uploaded alone is its repo's page, `/<org>/<repo>` (`/?doc=<id>` opens any board by its id): the
+  live board. Everyone with the link edits the same copy; the page asks for a name
   once. Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
   takes what pcbnew would take (a pad, a footprint's text, or the footprint; empty space clears),
   Shift+click adds, Ctrl+Shift+click removes, Ctrl+click toggles (Cmd for Ctrl on a Mac); where
@@ -498,8 +502,8 @@ Then **Update PCB from Schematic** (and Update Footprints, and DRC) from a termi
 own `/core/` files or a build):
 
 ```bash
-node scripts/project/update-pcb.ts --project https://host/p/<id> --core <dir> --dry-run
-node scripts/project/update-pcb.ts --project https://host/p/<id> --core <dir> \
+node scripts/project/update-pcb.ts --project https://host/<org>/<repo> --core <dir> --dry-run
+node scripts/project/update-pcb.ts --project https://host/<org>/<repo> --core <dir> \
   [--options '{"relink": true}'] [--update-footprints J2] [--drc] [--expect-board-seq N] [--out <dir>]
 ```
 
@@ -512,11 +516,11 @@ schematic's symbols (KiCad would add each again) is refused until `--options '{"
 
 ### Git: clone, pull and push a project (B3b)
 
-Every project is a git repository at `https://host/git/<project id>` (git's smart HTTP; the id is the one
-in the project's `/p/<id>` link):
+Every project is a git repository at its repo's address plus `.git`, `https://host/<org>/<repo>.git` (git's
+smart HTTP; a renamed repo's old address redirects, and git follows it):
 
 ```bash
-git clone https://host/git/<id> esp-xb2-head     # the project's files, as KiCad 10.0 opens them
+git clone https://host/<org>/<repo>.git          # the project's files, as KiCad 10.0 opens them
 git pull                                          # live edits since, as new commits
 git push                                          # your commits, imported as edits (one version per document)
 ```

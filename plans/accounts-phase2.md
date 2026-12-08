@@ -66,9 +66,19 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        migrations. Added: `server/src/admin.ts` (`user add`: a user and their personal org, for tests and a
        first self-hosted user), `server/test/test-org.ts`, `server/test/repos-test.ts`, the boards page's
        Organization field (localStorage; until step 6's pages).
-4. [ ] **Routing** (current): `/<org>/<repo>[/<path>]`, `/-/tree|blob|raw/<ref>/…`, `/<org>/<repo>.git/…`, reserved
-       slugs, 301/308 renames; `/p/`, `/b/`, `/git/<id>` removed.
-5. [ ] **Permissions** on every HTTP route, the WebSocket hello (peers carry user ids, names from the
+4. [x] **Routing** (2026-12-08): `server/src/repo-http.ts` + `app/src/repo-urls.ts` (the URL shapes, shared by
+       the server, the pages and the scripts). Pages `/<org>/<repo>[/<project path>]` and `/-/board[/<project path>]`
+       (the shell; the page asks `GET /api/repos/<org>/<repo>` what to open); `/-/raw/<ref>/<path>` (git's bytes,
+       text/plain unless an image, CSP sandbox, ETag), `/-/blob` (→ the project's page, the bytes for images and
+       `?raw=1`, else → `/-/raw`), `/-/tree` (→ the project's page on the default branch, else 404 until a file
+       browser); `/<org>/<repo>.git/…` (the repo's project). Renames: 301 (GET/HEAD) / 308; aliases 302 / 307
+       (`?ref=`, a file's path → `/-/blob/<default>/…`, git paths without `.git`). `/p/`, `/b/`, `/git/<id>` gone.
+       The bridge writes `repo_refs` (`onRefs`) after every sync, push and mirror sync; README.md links to
+       `PUBLIC_URL/<org>/<repo>`. APIs give `url`, `boardUrl`, `gitUrl`. Cache classes: `repoCacheHeaders` (public /
+       immutable, tagged `repo-<id>,org-<id>`, only when `readableSignedOut`, false for every repo until step 5).
+       Tests: `server/test/routes-test.ts` 10/10 (URL shapes, pages, redirects, raw, git, API, headers per class),
+       git-overlay 38/38 (refs, `file()`), real-server URL and header checks in git-test.
+5. [ ] **Permissions** (current) on every HTTP route, the WebSocket hello (peers carry user ids, names from the
        account), and git (token, push needs editor). Public repos readable signed out. View state per user
        on the server (replaces `BrowserViewStateStore`). B3c mirror API auth gap closed (parent plan step 2).
 6. [ ] **Pages**: sign in, account menu, org and repo lists, new repo / upload into an org, members and
@@ -132,6 +142,8 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - Drizzle 1.0 has no `relations` export; the `auth` CLI still writes 0.x relations. `auth-schema-post.mjs`
   strips them (the server uses no relational queries).
 - Worktree files are CRLF (`core.autocrlf`): Python edits must keep `newline=''` and match `\r\n`.
+- convert-test needs KiCad's importer test boards (`build/src/kicad/qa/data/pcbnew/plugins`, not in git): a new rbuild
+  tree copies them from an older one (`missing .../qa/data/pcbnew/plugins (scripts/fetch-kicad.sh)`).
 - Sentinel's host Node (22.22, distro build) has no TypeScript support (`ERR_NO_TYPESCRIPT`): run the server
   inside an image (`in_image playwright …`, Node 26), as the test scripts do.
 - Step 3 replaces the schema (clean slate): squash `server/drizzle/` into one fresh migration then.
@@ -161,6 +173,28 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - `project_files` stays; `repo_assets` is left to B3d.
 - A new repo is private by default.
 
+### Decisions in step 4 the plan didn't cover
+
+- A project's board alone (the editor without the schematic) is `/<org>/<repo>/-/board[/<project path>]`; a board
+  uploaded alone is its repo's page.
+- `/?doc=<id>` stays: the `--doc` documents (M2 tests, no data dir) and any board by id. It isn't one of the removed
+  aliases; step 5 checks the WebSocket hello, which covers it.
+- No file viewer or browser yet: `/-/blob/<ref>/<file>` answers 302 to `/-/raw/...`, and `/-/tree` outside a project
+  page 404s (B3d / step 6 build them).
+- Raw files are served as `text/plain` (or bytes, with a NUL) unless an image extension, with
+  `Content-Security-Policy: …; sandbox` and `nosniff`: a repo's HTML or SVG never runs on this origin.
+- A ref in a path is the longest branch or tag name in `repo_refs` (a branch wins over a tag), the default branch
+  before git has any, or a commit id; all 40 hex digits pin the bytes (`immutable` once readable).
+- `/<org>/<repo>.git` is the repo's one KiCad project; a board uploaded alone has no git remote (404), and a repo
+  with several projects waits for multi-project git.
+- `GET /api/repos/<org>/<repo>` finds a renamed repo by its old name without a redirect (its `url` is the new
+  one); the pages redirect.
+- The APIs stay keyed by id (`/api/projects/<id>`, `/api/boards/<id>`, mirrors).
+- Deleting a repo's last document leaves the repo row (repo trash: step 6); its page then 404s.
+- `immutable` may carry `Cache-Tag` (a public repo's pinned bytes must purge on a visibility change too);
+  redirects are `private` (they say the repo exists).
+- Slugs are lowercase; `/Alice/Repo` 404s rather than redirecting.
+
 ## Open questions (recommendation first)
 
 1. ~~Hostname~~ **Decided: `app.sharedcopper.com`** (user, 2026-12-08); the apex stays free for a landing page.
@@ -174,7 +208,8 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
    from day one"): better-auth's email/password stays off (a test asserts its endpoints 404). Proposed: passkeys
    (passkey-first sign-up from an invite: `registration.requireSession: false` + `resolveUser`), GitHub, Google,
    and generic OIDC providers from server config (`genericOAuth`, discovery; Authentik, Keycloak, Entra...) now;
-   per-org SSO (`@better-auth/sso`, OIDC + SAML, domain-verified) later. Awaiting the user's yes on the split.
+   per-org SSO (`@better-auth/sso`, OIDC + SAML, domain-verified) later. **Decided** (user, 2026-12-08: "yes"); built
+   in step 2b.
 
 ## Progress
 
@@ -182,6 +217,12 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - 2026-12-08: step 3 done. Sentinel: accounts + repos 10/10, git 47/47, mirror 35/35, import store 28/28 +
   flow + cairo 8/8, hosting unload 16/16, history bench + ops 65/65, project (cairo) 20/20. Not run: the
   image tests (git-image, deploy, exchange scratch), which build the Docker image.
+- 2026-12-08: step 2b done (`4ced58c`). Step 4 done: local accounts + repos + routes 28/28, git-overlay 38/38, app
+  unit 14/14; sentinel (cairo): git overlay 38/38 + git 49/49, mirror 35/35, import store + flow + cairo ok, hosting
+  unload 16/16, project 20/20, board-setup 23/23, cvpcb 8/8, convert 33/33, exchange ok, fields-table 10/10, history
+  (cairo) 40 ok, item-properties 15/15, pcb-drawing 9/9, project-sync 9/9, sch-collab 61/61, sch-decoupling 9/9,
+  sch-exports 6/6, sch-find 9/9, sch-setup 17/17, sch-symbols 9/9, viewstate ok. Not run: the image tests (deploy,
+  git-image, exchange scratch) and webgpu.
 
 ## Things not to do
 

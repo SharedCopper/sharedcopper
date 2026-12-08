@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // SharedCopper as a git remote (B3b, Overleaf's git-bridge model; plans/parity.md B3,
-// docs/design/collab-protocol.md "Git remote"): `git clone https://<host>/git/<project id>` gives the
+// docs/design/collab-protocol.md "Git remote"): `git clone https://<host>/<org>/<repo>.git` gives the
 // project's files as KiCad lays them out, `git pull` brings live edits as commits made from the
 // history (git-plan.ts), and `git push` of a fast-forward of the live tip imports the pushed files as
 // one version per document (B3a). The documents stay the truth; the repository is a view of them that
@@ -43,7 +43,7 @@
 // merged (git merge-tree) instead of diverging. Each sync also keeps SharedCopper's renders of the
 // PCB and schematic in .sharedcopper/renders/ and its section of README.md (git-readme.ts) up to date
 // with the tip's state: in the tip commit SharedCopper makes, or, on a mirror sync, a commit of their
-// own after a push or a mirror's commit changed the project (not on a fetch from /git/<id>: the pusher's
+// own after a push or a mirror's commit changed the project (not on a fetch: the pusher's
 // next push would need a pull first; they come with SharedCopper's next commit there). Every message
 // SharedCopper writes says `[skip ci]` (git-plan.ts SKIP_CI): the files passing through can include
 // the mirror's workflows, and SharedCopper's pushes start no CI.
@@ -67,12 +67,23 @@ import { isProjectPath } from "./projects.ts";
 
 // ---- The seam
 
-/** Serves a project's git repository over smart HTTP (`/git/<project>/...`). */
+/** Serves a project's git repository over smart HTTP (`/<org>/<repo>.git/...`, the repo's project: repo-http.ts). */
 export interface GitBridge {
-  /** One request: @a rest is the path after `/git/<project>/` (`info/refs`, `git-upload-pack`,
+  /** One request: @a rest is the path after `/<org>/<repo>.git/` (`info/refs`, `git-upload-pack`,
    *  `git-receive-pack`). */
   handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams): Promise<void>;
+  /** The file at @a path in commit @a rev (a full ref name, `refs/heads/...` or `refs/tags/...`, or a commit
+   *  id) of the project's repository, as git has it (the newest commit SharedCopper made or took: reading
+   *  never commits live edits); null when there is no repository yet, no such commit, or no file there. */
+  file(project: string, rev: string, path: string): Promise<{ sha: string; bytes: Buffer } | null>;
   close(): Promise<void>;
+}
+
+/** A ref of a project's repository (the branches and tags), as repo_refs keeps them for URL routing. */
+export interface GitRef {
+  refName: string;
+  sha: string;
+  kind: "branch" | "tag";
 }
 
 /** A commit SharedCopper made (from history) or took (a push), and the state it is. */
@@ -433,8 +444,10 @@ export class FileGitBridge implements GitBridge {
   private readonly maxBytes: number;
   private readonly log: (msg: string) => void;
   private readonly git: string;
-  /** The server's public origin (PUBLIC_URL), for README.md's link to the project; null: no link. */
-  private readonly publicUrl: string | null;
+  /** The project's page (PUBLIC_URL and its /<org>/<repo> path), for README.md's link to it; null: no link. */
+  private readonly projectUrl: ((project: string) => Promise<string | null>) | null;
+  /** Told the repository's branches and tags after every change to them (repo_refs: URL routing reads them). */
+  private readonly onRefs: ((project: string, refs: GitRef[]) => Promise<void>) | null;
   private readonly locks = new Map<string, Promise<unknown>>();
   /** Projects whose renders' index asks for a retry (git-readme.ts RenderIndex.retry), by when a fetch may draw
    *  them again on its own (ms since the epoch): a render-only commit, as a mirror sync makes. Not kept over a
@@ -453,7 +466,8 @@ export class FileGitBridge implements GitBridge {
     source: GitProjectSource;
     commits: GitCommitStore;
     maxBytes: number;
-    publicUrl?: string | null;
+    projectUrl?: ((project: string) => Promise<string | null>) | null;
+    onRefs?: ((project: string, refs: GitRef[]) => Promise<void>) | null;
     log?: (msg: string) => void;
     git?: string;
     /** Default 5 minutes. */
@@ -463,7 +477,8 @@ export class FileGitBridge implements GitBridge {
     this.renderRetryMs = opts.renderRetryMs ?? 5 * 60_000;
     this.commits = opts.commits;
     this.maxBytes = opts.maxBytes;
-    this.publicUrl = opts.publicUrl?.replace(/\/+$/, "") || null;
+    this.projectUrl = opts.projectUrl ?? null;
+    this.onRefs = opts.onRefs ?? null;
     this.log = opts.log ?? console.log;
     this.git = opts.git ?? "git";
     // git skips a hook it can't run (and takes the push): refuse to start without it
@@ -601,6 +616,7 @@ export class FileGitBridge implements GitBridge {
     }
     if (!commits.length) {
       await this.makeTags(project, p.repo);
+      await this.publishRefs(project, p.repo);
       return last!;
     }
 
@@ -613,7 +629,34 @@ export class FileGitBridge implements GitBridge {
     await this.inRepo(p.repo, ["gc", "--auto", "--quiet"]);
     this.log(`git ${project}: ${commits.length} commit(s) up to ${JSON.stringify(live)}${plans.length ? "" : " (renders)"} in ${(performance.now() - t0).toFixed(0)} ms, master ${tip.sha}`);
     await this.makeTags(project, p.repo);
+    await this.publishRefs(project, p.repo);
     return tip;
+  }
+
+  /** The repository's branches and tags to onRefs (a tag as the commit it names). */
+  private async publishRefs(project: string, repo: string) {
+    if (!this.onRefs) return;
+    const r = await this.inRepo(repo, ["for-each-ref", "--format=%(objectname) %(*objectname) %(refname)", "refs/heads", "refs/tags"]);
+    const refs: GitRef[] = [];
+    for (const line of r.stdout.toString().split("\n")) {
+      const m = /^([0-9a-f]+) ([0-9a-f]*) (refs\/(heads|tags)\/.+)$/.exec(line.trim());
+      if (m) refs.push({ refName: m[3], sha: m[2] || m[1], kind: m[4] === "heads" ? "branch" : "tag" });
+    }
+    await this.onRefs(project, refs);
+  }
+
+  async file(project: string, rev: string, path: string): Promise<{ sha: string; bytes: Buffer } | null> {
+    // (Only refs SharedCopper listed and commit ids reach here: never an option)
+    if (!/^(refs\/(heads|tags)\/[^:]+|[0-9a-f]{7,64})$/.test(rev)) throw new Error(`not a ref or commit id: ${rev}`);
+    const { repo } = this.paths(project);
+    if (!existsSync(join(repo, "HEAD"))) return null;
+    const obj = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], { ok: [0, 1, 128] });
+    if (obj.code) return null;
+    const sha = obj.stdout.toString().trim();
+    if ((await this.inRepo(repo, ["cat-file", "-t", sha])).stdout.toString().trim() !== "blob") return null;
+    const size = Number((await this.inRepo(repo, ["cat-file", "-s", sha])).stdout.toString().trim());
+    if (size > this.maxBytes) throw Object.assign(new Error(`${path} is larger than ${this.maxBytes >> 20} MB`), { status: 413 });
+    return { sha, bytes: (await this.inRepo(repo, ["cat-file", "blob", sha])).stdout };
   }
 
   /** Every file of a commit (`git ls-tree -r`; @a paths: only these, @a env: a push's quarantine). */
@@ -757,7 +800,7 @@ export class FileGitBridge implements GitBridge {
     const rm = have.get(README);
     if (!rm || /^1006[0-7]{2}$/.test(rm.mode)) {
       const current = await read(README);
-      const want = readmeWith(current, { title: this.source.title(project), url: this.publicUrl ? `${this.publicUrl}/p/${encodeURIComponent(project)}` : null, index });
+      const want = readmeWith(current, { title: this.source.title(project), url: (await this.projectUrl?.(project)) ?? null, index });
       if (want !== null && want !== current) ops.push({ path: README, data: utf8.encode(want) });
     }
     // Only what changes: a redraw that comes out the same (a retry that fails the same way) makes no commit
@@ -890,6 +933,7 @@ export class FileGitBridge implements GitBridge {
         this.log(`git ${project}: master moved to ${ref} without SharedCopper's hook taking the push: moved back to ${ctx.base.sha}`);
         await this.inRepo(p.repo, ["update-ref", "refs/heads/master", ctx.base.sha]);
       }
+      await this.publishRefs(project, p.repo);
     }
   }
 
@@ -1026,7 +1070,9 @@ export class FileGitBridge implements GitBridge {
       async () => {
         for (let attempt = 1; ; attempt++) {
           const r = await this.mirrorOnce(project, remote, now, attempt === 1);
-          if (r !== "again") return r;
+          if (r === "again") continue;
+          await this.locked(project, () => this.publishRefs(project, this.paths(project).repo));
+          return r;
         }
       },
       this.mirrorLocks,

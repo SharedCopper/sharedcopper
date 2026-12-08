@@ -114,7 +114,7 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   between them is SharedCopper's, rewritten when it changes; everything else is the user's. A README
   without the markers is the user's alone, never touched (renders still kept current, to embed by
   hand); an empty pair of markers opts back in. The section embeds the renders, the summary, and a
-  link to the project (`PUBLIC_URL`/p/<id>, when the server has `PUBLIC_URL`).
+  link to the project's page (`PUBLIC_URL`/<org>/<repo>, when the server has `PUBLIC_URL`).
 - **When:** the renders and README ride in the tip commit SharedCopper makes for live edits. A push
   or mirror commit that changes the PCB or schematic gets its renders in SharedCopper's next commit;
   on a mirror sync (where the README is read), a commit of their own ("Update renders and README", by

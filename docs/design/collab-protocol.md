@@ -394,7 +394,7 @@ database since hosting phase 1; `imports.jsonl` before), and every open page get
 
 ## Git remote (B3b)
 
-`/git/<project id>` is the project as a git repository over git's smart HTTP protocol (Overleaf's
+`/<org>/<repo>.git` is the repo's project as a git repository over git's smart HTTP protocol (Overleaf's
 git-bridge model; `server/src/git.ts`, `git-plan.ts`, `git-source.ts`; usage in [deploy.md](../deploy.md)).
 The documents stay the truth: commits are made from their history, and a push is an import (B3a).
 

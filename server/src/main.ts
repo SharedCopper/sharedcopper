@@ -62,7 +62,9 @@
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
 // with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
 // refusal a 422 {error, report, messages};
-// GET /api/boards; POST /api/boards (multipart: pcb, pro?, dru? (custom rules, kept with the board), title?, by?); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
+// An upload goes into a new repo of the organization its `org` field names, and answers with the page's URL
+// (repo-urls.ts); the lists and each document's info give theirs (url; a project's board alone: boardUrl).
+// GET /api/boards; POST /api/boards (multipart: pcb, pro?, dru? (custom rules, kept with the board), title?, by?, org); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
 // DELETE /api/boards/<id> (409 for a project's board: delete the project).
 // GET /api/boards/<id>/export/<command>?<options> (M11 g: `kicad-cli pcb export <command>` on the board at the current
@@ -79,7 +81,7 @@
 // (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
-// list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
+// list of each file's path in a dropped folder); title?, by?, org); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
@@ -87,12 +89,14 @@
 // GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document);
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
-// Git (B3b, git.ts): /git/<project id> is the project as a git repository over smart HTTP (clone, fetch,
+// Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
+// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos/<org>/<repo>; a renamed repo's old name redirects.
+// Git (B3b, git.ts): /<org>/<repo>.git is the repo's project as a git repository over smart HTTP (clone, fetch,
 // pull; push of a fast-forward of the live tip, imported as with POST .../files); named versions are tags.
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
 // or {kind: "token", url, token, username?}, branch?, by?); POST /api/projects/<id>/mirror/sync (sync now,
 // answers the outcome). Synced daily and after each named version; see docs/deploy.md "Mirrors".
-// Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
+// Pages: / (board and project list), a repo's pages (above), /?doc=<id> (a board by id: the --doc documents),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
@@ -127,7 +131,8 @@ import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb } from "./accounts-db.ts";
 import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
-import { bad, cacheHeaders, isolation, json, readJson, repoCacheClass, sendFile } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readJson, sendFile } from "./http.ts";
+import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import type { TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
@@ -262,7 +267,7 @@ if (db) {
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
 if (projects && db) {
-  console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/p/<id>` : "nothing (PUBLIC_URL not set)"}`);
+  console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/<org>/<repo>` : "nothing (PUBLIC_URL not set)"}`);
   // The renders' 3D views (models.ts), where the core's directory has the models module
   let renderer: BoardRenderer | null = null;
   if (existsSync(join(coreOptions.coreDir, "kicad-web-models.wasm"))) {
@@ -272,7 +277,27 @@ if (projects && db) {
     renderer = new BoardRenderer(jobs, library, new SceneCache(join(models3d, "scenes", modelsBuildId(coreOptions.coreDir))));
     console.log(`git renders: 3D views with ${library.name}`);
   } else console.log("git renders: no 3D views (no kicad-web-models in CORE_DIR)");
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core, renderer }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl });
+  const meta = db;
+  const acc = accounts!;
+  const publicUrl = cfg.publicUrl;
+  gitBridge = new FileGitBridge({
+    source: new ProjectGitSource({ projects, host, jobs, core, renderer }),
+    commits: new DbGitCommitStore(db),
+    maxBytes: cfg.maxUploadBytes,
+    // README.md links to the project's page
+    projectUrl: publicUrl
+      ? async (id) => {
+          const repo = meta.projectRepo(id);
+          const page = repo ? (await repoUrls({ accounts: acc, db: meta }, [repo])).get(repo)?.projects.get(id) : undefined;
+          return page ? `${publicUrl}${page.url}` : null;
+        }
+      : null,
+    // The repo's branches and tags, for its URLs' refs (repo-http.ts)
+    onRefs: async (id, refs) => {
+      const repo = meta.projectRepo(id);
+      if (repo) await acc.setRefs(repo, refs);
+    },
+  });
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
@@ -310,6 +335,39 @@ for (const spec of values.doc) {
 }
 
 const deletedBody = (e: TrashEntry) => ({ deleted: e.deleted, trash: e.folder });
+
+// Repos' routes and pages (repo-http.ts), with a data dir
+const repoHttp: RepoHttp | null =
+  accounts && db ? { accounts, db, git: gitBridge, shell: (req, res) => !!appDir && sendFile(req, res, appDir, "index.html", "shell") } : null;
+
+/** Projects with their page's URL, their board's alone, and their git remote (repo-urls.ts). */
+async function projectsWithUrls<T extends { id: string; repo: string }>(list: T[]) {
+  const urls = repoHttp ? await repoUrls(repoHttp, list.map((p) => p.repo)) : new Map<string, never>();
+  return list.map((p) => {
+    const repo = urls.get(p.repo);
+    const page = repo?.projects.get(p.id);
+    if (!repo || !page) throw new Error(`project ${p.id} has no page: its repo ${p.repo} is gone`);
+    return { ...p, url: page.url, boardUrl: page.boardUrl, gitUrl: repo.gitUrl };
+  });
+}
+
+/** Boards with their page's URL (a project's board: its page alone). */
+async function boardsWithUrls<T extends { id: string; repo: string; project?: string }>(list: T[]) {
+  const urls = repoHttp ? await repoUrls(repoHttp, list.map((b) => b.repo)) : new Map<string, never>();
+  return list.map((b) => {
+    const repo = urls.get(b.repo);
+    const url = b.project ? repo?.projects.get(b.project)?.boardUrl : repo?.boards.get(b.id);
+    if (!url) throw new Error(`board ${b.id} has no page: its repo ${b.repo} is gone`);
+    return { ...b, url };
+  });
+}
+
+/** The caching headers of a project's repo's data (repo-http.ts repoHeaders). */
+async function projectRepoHeaders(repoId: string, immutable = false) {
+  const repo = await accounts!.repo(repoId);
+  if (!repo) throw new Error(`no repo ${repoId}`);
+  return repoHeaders(repo, immutable);
+}
 console.log(
   `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
     (store ? `data ${resolve(cfg.dataDir!)}` : "no data dir") +
@@ -558,7 +616,7 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
         }),
       ),
     );
-    return json(res, 201, { ...meta, url: `/b/${meta.id}`, report: reply.report });
+    return json(res, 201, { ...(await boardsWithUrls([meta]))[0], report: reply.report });
   } catch (e) {
     const status = (e as { status?: number }).status;
     if (status) return json(res, status, { error: (e as Error).message, report: reply.report });
@@ -569,8 +627,8 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
 async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (parts.length === 2) {
     if (req.method === "GET") {
-      const boards = store ? store.list() : [];
-      const docs = [...fileDocs.values()].map((d) => ({ ...d.info(), open: true }));
+      const boards = store ? await boardsWithUrls(store.list()) : [];
+      const docs = [...fileDocs.values()].map((d) => ({ ...d.info(), open: true, url: `/?doc=${encodeURIComponent(d.id)}` }));
       return json(res, 200, [...docs, ...boards]);
     }
     if (req.method === "POST") {
@@ -578,7 +636,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       const { org, ...upload } = await readUpload(req);
       try {
         const meta = await inNewRepo(org, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, repo })));
-        return json(res, 201, { ...meta, url: `/b/${meta.id}` });
+        return json(res, 201, (await boardsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
       }
@@ -609,7 +667,10 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
 async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, doc: DocSession, parts: string[], query: URLSearchParams) {
   const what = parts[3] ?? "";
 
-  if (what === "") return json(res, 200, { ...(store?.has(id) ? store.meta(id) : {}), ...doc.info(), projectFile: doc.pro !== null });
+  if (what === "") {
+    const meta = store?.has(id) ? (await boardsWithUrls([store.meta(id)]))[0] : { url: `/?doc=${encodeURIComponent(id)}` };
+    return json(res, 200, { ...meta, ...doc.info(), projectFile: doc.pro !== null });
+  }
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
 
@@ -888,13 +949,13 @@ const PLOT_TYPES: Record<string, string> = {
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
-    if (req.method === "GET") return json(res, 200, projects.list().map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null })));
+    if (req.method === "GET") return json(res, 200, await projectsWithUrls(projects.list().map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null }))));
     if (req.method === "POST") {
       const { org, ...upload } = await readProjectUpload(req);
       try {
         // (selectProject throws for an upload that isn't one project, before a repo is made)
         const meta = await inNewRepo(org, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, repo }));
-        return json(res, 201, { ...meta, url: `/p/${meta.id}` });
+        return json(res, 201, (await projectsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
       }
@@ -920,7 +981,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     // The documents' seqs without opening them
     const board = meta.board ? host.peek(meta.board) : undefined;
     return json(res, 200, {
-      ...meta,
+      ...(await projectsWithUrls([meta]))[0],
       seq: meta.board ? store.lastSeq(meta.board) : null,
       clients: board?.info().clients ?? [],
       schSeq: projects.schLastSeq(id) ?? null,
@@ -992,7 +1053,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (parts.length === 6 && parts[4] === "blobs") {
       const data = await projects.blob(id, parts[5]);
       if (!data) return json(res, 404, { error: "no such file version" });
-      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...cacheHeaders(repoCacheClass(false)) });
+      // (By its hash: `immutable` once the repo can be read signed out)
+      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...(await projectRepoHeaders(meta.repo, true)) });
       return res.end(data);
     }
     return json(res, 404, { error: "unknown endpoint" });
@@ -1006,7 +1068,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       "Content-Type": "application/octet-stream",
       "Content-Length": String(data.length),
       // A repo's data: class `public` once step 5 knows the repo can be read signed out
-      ...cacheHeaders(repoCacheClass(false)),
+      ...(await projectRepoHeaders(meta.repo)),
     });
     return res.end(data);
   }
@@ -1119,18 +1181,14 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
 
-  // A project as a git repository (B3b): /git/<id>[.git]/info/refs, git-upload-pack, git-receive-pack
-  if (parts[0] === "git" && parts.length >= 2) {
-    if (!gitBridge) return json(res, 400, { error: "this server has no data dir; projects are off" });
-    return gitBridge.handle(req, res, parts[1].replace(/\.git$/, ""), parts.slice(2).join("/"), url.searchParams);
-  }
-
   // The M2 endpoints (/api/doc/<id>/save|info) are the same as /api/boards/<id>/...
   if (parts[0] === "api" && (parts[1] === "boards" || parts[1] === "doc" || parts[1] === "docs")) {
     if (parts[1] === "docs") return boardsApi(req, res, ["api", "boards"], url.searchParams);
     if (parts[1] === "doc" && parts[3] === "info") return boardsApi(req, res, ["api", "boards", parts[2] ?? ""], url.searchParams);
     return boardsApi(req, res, ["api", "boards", ...parts.slice(2)], url.searchParams);
   }
+  // Repos (repo-http.ts): /api/repos/<org>/<repo>, /<org>/<repo>/..., /<org>/<repo>.git/...
+  if (repoHttp && (await repoRoute(repoHttp, req, res, parts, url))) return;
   if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });
 
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
@@ -1145,14 +1203,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   if (parts[0] === "fonts" && coreOptions.fontsDir && sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"), "shared")) return;
   if (appDir) {
-    // Pages: the board and project list at /, the editor at /b/<id> (and /?doc=), a project at
-    // /p/<id>, the local viewer at /view
+    // Pages: the board and project list at /, a board by id at /?doc=<id>, the local viewer at /view (a
+    // repo's pages: repoRoute)
     if (parts.length === 0) {
       const page = store && !url.searchParams.has("doc") && !url.searchParams.has("board") ? "boards.html" : "index.html";
       if (sendFile(req, res, appDir, page, "shell")) return;
     }
-    if (((parts[0] === "b" || parts[0] === "p") && parts.length === 2) || (parts[0] === "view" && parts.length === 1))
-      if (sendFile(req, res, appDir, "index.html", "shell")) return;
+    if (parts[0] === "view" && parts.length === 1 && sendFile(req, res, appDir, "index.html", "shell")) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
   }
