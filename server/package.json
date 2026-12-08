@@ -28,6 +28,7 @@
     "@types/ws": "8.18.1",
     "auth": "1.7.30",
     "drizzle-kit": "1.0.0-rc.6",
+    "oauth2-mock-server": "9.3.0",
     "typescript": "^7.0.2"
   }
 }

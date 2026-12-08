@@ -2,12 +2,16 @@
 //
 // The server's admin commands, run beside it on the same data dir (its database is safe to share: WAL):
 //
-//   node server/src/admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>]
+//   node server/src/admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]
 //       A user (as sign-up makes one: their personal org from the login, email or name), or the one with
-//       that email already. Prints {"user": <id>, "org": <personal org's slug>}.
+//       that email already; --admin makes them a server admin (invites). Prints {"user": <id>, "org": <slug>}.
 //
-// For a self-hosted server's first account before sign-in is set up, and for the tests' uploads (an upload
-// names the org it goes into).
+//   node server/src/admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]
+//       A sign-up invite (SIGNUP=invite) for n sign-ups (1) within d days (14). Prints its /join URL when
+//       PUBLIC_URL is set, else its code (open /join/<code> on the server). The code is shown only now.
+//
+// For a self-hosted server's first account and invites before the pages exist, and for the tests' uploads
+// (an upload names the org it goes into).
 
 import { betterAuth } from "better-auth";
 import { mkdirSync } from "node:fs";
@@ -24,28 +28,52 @@ const { values, positionals } = parseArgs({
     email: { type: "string" },
     name: { type: "string" },
     login: { type: "string" },
+    admin: { type: "boolean", default: false },
+    uses: { type: "string" },
+    days: { type: "string" },
+    note: { type: "string" },
   },
 });
-const usage = "usage: admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>]";
+const usage = [
+  "usage: admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]",
+  "       admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]",
+].join("\n");
 const dataDir = values.data ?? process.env.DATA_DIR;
 if (!dataDir) throw new Error(`--data <dir> (or DATA_DIR) is required\n${usage}`);
-if (positionals.join(" ") !== "user add") throw new Error(usage);
-if (!values.email || !values.name) throw new Error(`--email and --name are required\n${usage}`);
+const command = positionals.join(" ");
+if (command !== "user add" && command !== "invite create") throw new Error(usage);
 
 mkdirSync(resolve(dataDir), { recursive: true });
 const meta = new MetaDb(join(resolve(dataDir), DB_FILE));
 try {
   const accounts = new AccountsDb(meta);
-  const auth = betterAuth(
-    authOptions(accounts, { secret: authSecret(resolve(dataDir), process.env.BETTER_AUTH_SECRET), publicUrl: null, github: null, google: null }),
-  );
-  const ctx = await auth.$context;
-  const user =
-    (await ctx.internalAdapter.findUserByEmail(values.email))?.user ??
-    (await ctx.internalAdapter.createUser({ email: values.email, name: values.name, ...(values.login ? { login: values.login } : {}) }, { method: "admin" }));
-  const org = await accounts.personalOrg(user.id);
-  if (!org) throw new Error(`user ${user.id} (${values.email}) has no personal org`);
-  console.log(JSON.stringify({ user: user.id, org: org.slug }));
+  if (command === "user add") {
+    if (!values.email || !values.name) throw new Error(`--email and --name are required\n${usage}`);
+    const auth = betterAuth(
+      authOptions(accounts, {
+        secret: authSecret(resolve(dataDir), process.env.BETTER_AUTH_SECRET),
+        publicUrl: null,
+        github: null,
+        google: null,
+        oidc: [],
+        signup: "invite",
+      }),
+    );
+    const ctx = await auth.$context;
+    let user =
+      (await ctx.internalAdapter.findUserByEmail(values.email))?.user ??
+      (await ctx.internalAdapter.createUser({ email: values.email, name: values.name, ...(values.login ? { login: values.login } : {}) }, { method: "admin" }));
+    if (values.admin && (user as { role?: string | null }).role !== "admin") user = await ctx.internalAdapter.updateUser(user.id, { role: "admin" });
+    const org = await accounts.personalOrg(user.id);
+    if (!org) throw new Error(`user ${user.id} (${values.email}) has no personal org`);
+    console.log(JSON.stringify({ user: user.id, org: org.slug, admin: (user as { role?: string | null }).role === "admin" }));
+  } else {
+    const uses = values.uses === undefined ? 1 : Number(values.uses);
+    const days = values.days === undefined ? 14 : Number(values.days);
+    const { invite, code } = await accounts.createInvite({ createdBy: null, uses, days, note: values.note ?? null });
+    const publicUrl = process.env.PUBLIC_URL?.replace(/\/+$/, "");
+    console.log(JSON.stringify({ invite: invite.id, code, url: publicUrl ? `${publicUrl}/join/${code}` : null, expires: new Date(invite.expiresAt).toISOString(), uses }));
+  }
 } finally {
   meta.close();
 }

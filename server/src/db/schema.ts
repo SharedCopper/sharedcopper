@@ -47,6 +47,20 @@ export const repos = sqliteTable(
   (t) => [uniqueIndex("repos_org_slug").on(t.orgId, t.slug)],
 );
 
+/** Sign-up invites (SIGNUP=invite, auth.ts): a code opens /join/<code>, and a sign-up through an HTTP endpoint
+ *  (an OAuth/OIDC callback, a passkey sign-up) needs one with uses left. Only the code's SHA-256 is kept. */
+export const signupInvites = sqliteTable("signup_invites", {
+  id: text().primaryKey(),
+  /** SHA-256 of the code, hex. */
+  codeHash: text("code_hash").notNull().unique(),
+  createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+  /** ms since the epoch */
+  createdAt: real("created_at").notNull(),
+  expiresAt: real("expires_at").notNull(),
+  usesLeft: integer("uses_left").notNull(),
+  note: text(),
+});
+
 /** An org's or repo's old names (a rename or transfer): /<orgSlug>/<repoSlug> redirects (301/308) to the repo. */
 export const repoSlugRedirects = sqliteTable(
   "repo_slug_redirects",

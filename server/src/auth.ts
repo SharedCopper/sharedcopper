@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Accounts (plans/accounts-phase2.md step 2): better-auth on the server's own database (db.ts), mounted at
-// /api/auth/*. Users sign in with GitHub, Google or a passkey; each user gets a personal organization at
-// sign-up (its slug is their /<handle>); organizations have members with a role (owner, editor, viewer).
-// Git clients authenticate with an API key as the password (HTTP basic auth, as GitHub's tokens).
+// Accounts (plans/accounts-phase2.md steps 2 and 2b): better-auth on the server's own database (db.ts), mounted
+// at /api/auth/*. No passwords, ever: users sign in with a passkey, GitHub, Google, or an OIDC provider the
+// server is configured with (OIDC_PROVIDERS). Each user gets a personal organization at sign-up (its slug is
+// their /<handle>); organizations have members with a role (owner, editor, viewer). Server admins (better-auth's
+// admin plugin) make sign-up invites. Git clients authenticate with an API key as the password (HTTP basic auth,
+// as GitHub's tokens).
+//
+// Sign-up (SIGNUP): `invite` (the default) lets a new account be made through an HTTP endpoint (an OAuth/OIDC
+// callback, a passkey sign-up) only from a browser holding an invite's cookie (GET /join/<code>, main.ts), and
+// uses one of the invite's sign-ups; `open` lets anyone. The first account on a server with none needs no
+// invite and is its admin. Accounts made on the server itself (admin.ts, tests) aren't gated.
 //
 // The sessions, accounts and organizations are rows in the same database as everything else, so a move of
 // the data (to D1, phase 4) keeps everyone signed in. better-auth's queries are asynchronous; the rest of
-// the server reaches these rows only through `Auth` below.
+// the server reaches these rows only through `Auth` below and AccountsDb.
 
 import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
-import { APIError, betterAuth, type BetterAuthOptions } from "better-auth";
+import { APIError, betterAuth, generateId, type BetterAuthOptions } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
-import { organization } from "better-auth/plugins";
+import { admin, genericOAuth, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, ownerAc } from "better-auth/plugins/organization/access";
 import { randomBytes } from "node:crypto";
@@ -37,11 +44,49 @@ export const roles = {
 };
 export type OrgRole = keyof typeof roles;
 
+/** better-auth's password endpoints (its own and the admin plugin's): never served, so they answer 404. */
+export const PASSWORD_PATHS = [
+  "/sign-up/email",
+  "/sign-in/email",
+  "/change-password",
+  "/verify-password",
+  "/request-password-reset",
+  "/reset-password",
+  "/reset-password/:token",
+  "/admin/set-user-password",
+];
+
+/** The error a sign-up without a usable invite gets (a callback's redirect: /?error=<it>; a request's 403 code). */
+export const INVITE_REQUIRED = "invite_required";
+
+/** The cookie /join/<code> sets: the invite a sign-up from this browser uses. */
+export const INVITE_COOKIE = "sc_invite";
+
+/** The email domain of accounts made with a passkey alone: reserved (RFC 2606), never deliverable, so such an
+ *  account can't be confused with, or linked to, anyone's real address. */
+export const PASSKEY_EMAIL_DOMAIN = "passkey.invalid";
+
+/** A passkey account no passkey was stored for (its sign-up failed after making it) is removed after this long. */
+const PASSKEY_ORPHAN_MS = 10 * 60_000;
+
 /** A sign-in provider's OAuth app. */
 export interface OAuthClient {
   clientId: string;
   clientSecret: string;
 }
+
+/** An OIDC provider from OIDC_PROVIDERS. */
+export interface OidcProvider extends OAuthClient {
+  /** better-auth's provider id: sign-in is POST /api/auth/sign-in/social {provider: <id>}, the callback
+   *  /api/auth/callback/<id> (better-auth 1.7 adds generic OAuth providers to the social ones). */
+  id: string;
+  /** Shown on the sign-in button. */
+  name: string;
+  /** The provider's /.well-known/openid-configuration. */
+  discoveryUrl: string;
+}
+
+export type SignupPolicy = "invite" | "open";
 
 export interface AuthSettings {
   /** Signs and encrypts sessions and tokens (BETTER_AUTH_SECRET, or the data dir's generated one). */
@@ -50,24 +95,57 @@ export interface AuthSettings {
   publicUrl: string | null;
   github: OAuthClient | null;
   google: OAuthClient | null;
+  oidc: OidcProvider[];
+  signup: SignupPolicy;
+}
+
+/** SIGNUP: invite (unset) or open; anything else is an error. */
+export function signupPolicy(value: string | undefined): SignupPolicy {
+  if (value === undefined || value === "" || value === "invite") return "invite";
+  if (value === "open") return "open";
+  throw new Error(`SIGNUP must be "invite" or "open" (got ${JSON.stringify(value)})`);
+}
+
+/** OIDC_PROVIDERS=<id>[,<id>...], each with OIDC_<ID>_DISCOVERY_URL, _CLIENT_ID, _CLIENT_SECRET and _NAME. */
+export function oidcProviders(env: Record<string, string | undefined>): OidcProvider[] {
+  const ids = (env.OIDC_PROVIDERS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  return ids.map((id) => {
+    if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) throw new Error(`OIDC_PROVIDERS: "${id}" must be 1–32 lowercase letters, digits and hyphens`);
+    if (["github", "google", "passkey", "credential"].includes(id)) throw new Error(`OIDC_PROVIDERS: "${id}" is taken by a built-in sign-in method`);
+    if (seen.has(id)) throw new Error(`OIDC_PROVIDERS: "${id}" is listed twice`);
+    seen.add(id);
+    const key = `OIDC_${id.toUpperCase().replace(/-/g, "_")}`;
+    const get = (k: string) => {
+      const v = env[`${key}_${k}`];
+      if (!v) throw new Error(`${key}_${k} is required (OIDC_PROVIDERS lists "${id}")`);
+      return v;
+    };
+    const discoveryUrl = get("DISCOVERY_URL");
+    if (!/^https?:\/\/[^/]/.test(discoveryUrl)) throw new Error(`${key}_DISCOVERY_URL must be an http(s) URL (got ${JSON.stringify(discoveryUrl)})`);
+    return { id, name: get("NAME"), discoveryUrl, clientId: get("CLIENT_ID"), clientSecret: get("CLIENT_SECRET") };
+  });
 }
 
 /** Which sign-in methods @a s turns on, and why the others are off (main.ts logs both). */
 export function signInMethods(s: AuthSettings) {
   const on: string[] = [];
   const off: string[] = [];
-  const needUrl = "PUBLIC_URL is not set";
-  if (!s.publicUrl) off.push(`GitHub, Google and passkeys (${needUrl})`);
+  if (!s.publicUrl) off.push("passkeys, GitHub, Google and OIDC (PUBLIC_URL is not set)");
   else {
+    on.push("passkeys");
     (s.github ? on : off).push(s.github ? "GitHub" : "GitHub (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are not set)");
     (s.google ? on : off).push(s.google ? "Google" : "Google (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set)");
-    on.push("passkeys");
+    for (const p of s.oidc) on.push(`${p.name} (OIDC: ${p.id})`);
   }
   return { on, off };
 }
 
-/** better-auth's options for this server: main.ts's instance and the tests' (with testUtils); without @a db,
- *  the schema generator's (scripts/auth-schema.ts). */
+/** better-auth's options for this server: main.ts's instance, admin.ts's and the tests' (with testUtils);
+ *  without @a db, the schema generator's (scripts/auth-schema.ts). */
 export function authOptions(db: AccountsDb | null, s: AuthSettings) {
   const social: NonNullable<BetterAuthOptions["socialProviders"]> = {};
   if (s.publicUrl && s.github)
@@ -77,6 +155,10 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
       mapProfileToUser: (p) => ({ login: p.login }),
     };
   if (s.publicUrl && s.google) social.google = { ...s.google, prompt: "select_account" };
+  const need = () => {
+    if (!db) throw new Error("no database");
+    return db;
+  };
 
   return {
     appName: "SharedCopper",
@@ -85,21 +167,46 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
     trustedOrigins: s.publicUrl ? [s.publicUrl] : [],
     database: db ? drizzleAdapter(db.drizzle, { provider: "sqlite", schema }) : undefined,
     telemetry: { enabled: false },
+    // No passwords: better-auth's email and password sign-in stays off, and its endpoints aren't served
+    emailAndPassword: { enabled: false },
+    disabledPaths: PASSWORD_PATHS,
     socialProviders: social,
-    account: { accountLinking: { enabled: true, trustedProviders: ["github", "google"] } },
+    account: {
+      // A sign-in joins an existing account with the same email only when the provider says the email is
+      // verified and the account's own email is verified too (better-auth's default since 1.6, which
+      // stops a pre-registered unverified account from capturing the real owner's sign-in). No provider is
+      // trusted past that check.
+      accountLinking: { enabled: true },
+    },
     user: {
       additionalFields: {
-        /** The sign-in provider's handle at sign-up (a GitHub login), the personal org's first slug. */
-        login: { type: "string", required: false, input: false },
+        /** The sign-in provider's handle at sign-up (a GitHub login, an OIDC preferred_username), read once:
+         *  the personal org's first slug. `input` must be on for a provider's mapProfileToUser to set it
+         *  (better-auth drops server-owned fields from provider profiles); a user changing it later changes
+         *  nothing, as the org is made at sign-up. */
+        login: { type: "string", required: false, input: true },
       },
     },
     databaseHooks: {
       user: {
         create: {
+          // Sign-up's gate (SIGNUP); the first account is the server's admin
+          before: async (user, ctx) => {
+            const d = need();
+            if ((await d.userCount()) === 0) return { data: { ...user, role: "admin" } };
+            if (!ctx || s.signup === "open") return;
+            const code = ctx.getCookie(INVITE_COOKIE);
+            if (!code || !(await d.consumeInvite(code))) {
+              // A provider's callback is a page load: back to the sign-in page, which says why; a passkey
+              // sign-up is a request from the page: a 403 it shows
+              if (ctx.path.startsWith("/callback/")) throw ctx.redirect(`/?error=${INVITE_REQUIRED}`);
+              throw new APIError("FORBIDDEN", { code: INVITE_REQUIRED, message: "SharedCopper is invite-only here: open your invite link, then sign up" });
+            }
+            ctx.setCookie(INVITE_COOKIE, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: s.publicUrl?.startsWith("https:") ?? false });
+          },
           // Every user owns a personal org: /<its slug> is their handle
           after: async (user) => {
-            if (!db) throw new Error("no database");
-            await personalOrg(db, user as { id: string; name: string; email: string; login?: string | null });
+            await personalOrg(need(), user as { id: string; name: string; email: string; login?: string | null });
           },
         },
       },
@@ -129,7 +236,54 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
           },
         },
       }),
-      passkey({ rpName: "SharedCopper", rpID: s.publicUrl ? new URL(s.publicUrl).hostname : undefined }),
+      // Server admins (user.role "admin"): invites, and later the admin pages
+      admin(),
+      passkey({
+        rpName: "SharedCopper",
+        rpID: s.publicUrl ? new URL(s.publicUrl).hostname : undefined,
+        registration: {
+          // Passkey-first sign-up: no session needed. A signed-in user adding a passkey still gets their own
+          // (the plugin uses the session when there is one, and refuses a mismatch).
+          requireSession: false,
+          // A new account's WebAuthn user handle; the account itself is made only once the passkey verifies
+          // (afterVerification), so an abandoned ceremony leaves nothing behind. `context` is the name asked for.
+          resolveUser: ({ context }) => {
+            const name = (context ?? "").trim().slice(0, 100);
+            if (!name) throw new APIError("BAD_REQUEST", { message: "a passkey sign-up needs a name (the `context` parameter)" });
+            return { id: generateId(), name, displayName: name };
+          },
+          afterVerification: async ({ ctx, user }) => {
+            const d = need();
+            // Adding a passkey to an existing account: nothing to make
+            if (await ctx.context.internalAdapter.findUserById(user.id)) return;
+            await d.sweepPasskeyOrphans(PASSKEY_ORPHAN_MS);
+            // The account (gated by the user create hook above), then the plugin stores the passkey for it
+            const made = await ctx.context.internalAdapter.createUser({
+              name: user.name,
+              email: `${user.id.toLowerCase()}@${PASSKEY_EMAIL_DOMAIN}`,
+              emailVerified: false,
+              login: user.name,
+            }, { method: "passkey" });
+            return { userId: made.id };
+          },
+        },
+      }),
+      ...(s.publicUrl && s.oidc.length
+        ? [
+            genericOAuth({
+              config: s.oidc.map((p) => ({
+                providerId: p.id,
+                discoveryUrl: p.discoveryUrl,
+                clientId: p.clientId,
+                clientSecret: p.clientSecret,
+                scopes: ["openid", "email", "profile"],
+                pkce: true,
+                // The login (preferred_username) seeds the personal org's slug
+                mapProfileToUser: (profile) => ({ login: typeof profile.preferred_username === "string" ? profile.preferred_username : null }),
+              })),
+            }),
+          ]
+        : []),
       // Tokens for git over HTTPS (and later the API): owned by a user, sent as basic auth's password
       apiKey({ defaultPrefix: "scp_", requireName: true, enableMetadata: false }),
     ],
@@ -138,7 +292,8 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
 
 /** Create @a user's personal org: its slug from their GitHub login, email or name, made unique with a number. */
 export async function personalOrg(db: AccountsDb, user: { id: string; name: string; email: string; login?: string | null }) {
-  const seeds = [user.login ?? "", user.email.split("@")[0], user.name].map(toSlug).filter((x) => x && !slugProblem(x));
+  const local = user.email.endsWith(`@${PASSKEY_EMAIL_DOMAIN}`) ? "" : user.email.split("@")[0];
+  const seeds = [user.login ?? "", local, user.name].map(toSlug).filter((x) => x && !slugProblem(x));
   const base = seeds[0] ?? "user";
   let slug = base;
   for (let n = 2; (await db.orgSlugTaken(slug)) || slugProblem(slug); n++) slug = `${base.slice(0, 39 - String(n).length - 1)}-${n}`;
@@ -170,8 +325,10 @@ export function createAuth(db: AccountsDb, s: AuthSettings) {
 export class Auth {
   readonly instance: ReturnType<typeof createAuth>;
   readonly handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  readonly settings: AuthSettings;
 
   constructor(db: AccountsDb, s: AuthSettings) {
+    this.settings = s;
     this.instance = createAuth(db, s);
     this.handler = toNodeHandler(this.instance);
   }

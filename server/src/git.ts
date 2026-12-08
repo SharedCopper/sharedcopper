@@ -60,6 +60,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MetaDb } from "./db.ts";
+import { cacheHeaders } from "./http.ts";
 import { COMMITTER, gitName, mergeCommit, planCommits, renderCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
 import { formatIndex, gitBlobSha, isGenerated, parseIndex, README, readmeWith, RENDER_DIR, RENDER_INDEX, RENDER_VERSION, userPart, type RenderIndex, type RenderSummary } from "./git-readme.ts";
 import { isProjectPath } from "./projects.ts";
@@ -849,7 +850,7 @@ export class FileGitBridge implements GitBridge {
       } catch (e) {
         if (!(e instanceof GitError)) this.log(`git ${project}: sync failed: ${(e as Error).stack ?? e}`);
         const msg = e instanceof GitError ? e.message : `SharedCopper couldn't build the git history: ${(e as Error).message}. Try again later.`;
-        res.writeHead(200, { "Content-Type": `application/x-${service}-advertisement`, "Cache-Control": "no-cache" });
+        res.writeHead(200, { "Content-Type": `application/x-${service}-advertisement`, ...cacheHeaders("private") });
         return void res.end(`${pkt(`# service=${service}\n`)}0000${pkt(`ERR ${msg}`)}`);
       }
       return this.backend(req, res, project, rest, query, {});
@@ -1219,7 +1220,9 @@ export class FileGitBridge implements GitBridge {
           else headers[k] = v;
         }
         started = true;
-        res.writeHead(status, headers);
+        // git's own caching headers are replaced: a repository's refs and packs are class `private` (http.ts)
+        for (const k of Object.keys(headers)) if (/^(cache-control|expires|pragma)$/i.test(k)) delete headers[k];
+        res.writeHead(status, { ...headers, ...cacheHeaders("private") });
         if (end < head.length) res.write(head.subarray(end));
       });
       cgi.on("error", (e) => {
@@ -1256,6 +1259,6 @@ export class FileGitBridge implements GitBridge {
 
 function text(res: ServerResponse, status: number, body: string) {
   if (res.headersSent) return void res.end();
-  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", ...cacheHeaders("private") });
   res.end(body);
 }

@@ -46,6 +46,17 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        loudly without `PUBLIC_URL`. Secret: `BETTER_AUTH_SECRET` (≥32 chars) or generated once into
        `DATA_DIR/auth-secret`. `server/test/accounts-test.ts` 5/5 on Windows; server smoke on sentinel (in the
        playwright image): starts, migrates, `/api/auth/get-session` → `null`, unknown provider → 404.
+2b. [x] **Sign-in methods and invites** (2026-12-08, user: "yes" to passkeys, GitHub, Google and generic OIDC now,
+       per-org SSO later, no passwords): password endpoints not served (`disabledPaths`, 404); generic OIDC
+       (`genericOAuth`, `OIDC_PROVIDERS` + `OIDC_<ID>_*`, PKCE; callback `/api/auth/callback/<id>`); passkey-first
+       sign-up (`registration.requireSession: false`; the account is made in `afterVerification` only once the
+       passkey verified, email `<id>@passkey.invalid`, unverified; orphans swept after 10 min); server admins
+       (better-auth `admin`), first account = admin with no invite; `SIGNUP` (`invite` default | `open`);
+       `signup_invites` (code hash only) with `/join/<code>` (HttpOnly cookie) and `/api/invites` (admins);
+       `admin.ts user add --admin`, `invite create`. No provider is trusted for linking (better-auth's
+       local-email-verified gate on). `server/src/http.ts` (shared helpers + cache classes) and
+       `accounts-http.ts` split out of main.ts. accounts-test 13/13 (mock OIDC issuer, software passkey
+       authenticator); sentinel smoke: bad `SIGNUP`/OIDC config stop the server, `/join`, `/api/invites`, 404s.
 3. [x] **Repo model, clean slate** (2026-12-08): `repos`, `repo_slug_redirects`, `repo_refs` (global rows, async
        in `AccountsDb`), `kicad_projects` (was `projects`: + `repoId`, `dirPath`), boards with `repoId`; git
        tables keyed by `repoId` + `branch` (`GIT_BRANCH`), mirrors by repo; one migration
@@ -107,6 +118,17 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - `@better-auth/cli` latest is 1.4.21; the current CLI is the `auth` package (1.7.30, "The CLI for Better Auth").
 - better-auth ships `testUtils` (`better-auth/plugins`): factories, `saveUser`, `login({ userId })` → cookies.
   Its docs say keep it in a test-only instance.
+- better-auth 1.7 adds generic OAuth providers to the social ones: sign-in is `POST /api/auth/sign-in/social
+  {provider}` and the callback `/api/auth/callback/<id>`; `/sign-in/oauth2` answered 404.
+- `emailAndPassword: { enabled: false }` alone leaves `/sign-up/email` answering 400 ("not enabled"); 404 needs
+  `disabledPaths` (`PASSWORD_PATHS` in auth.ts).
+- A user field with `input: false` is dropped from a provider's `mapProfileToUser` (`parseAdditionalUserInputFromProviderProfile`):
+  the GitHub login never reached the personal org ("first" instead of "firstadmin"). `login` is `input: true` (a hint
+  read once at sign-up).
+- An `APIError` thrown from `user.create.before` during an OAuth callback comes back as the raw JSON 403; the gate
+  throws `ctx.redirect("/?error=invite_required")` there instead (a 403 with that code for passkey sign-ups).
+- genericOAuth runs discovery at start-up; a failure logs `Discovery fetch failed` + `Provider skipped` and is
+  retried on the next sign-in with that provider (not silent; the server stays up if an IdP is down).
 - Drizzle 1.0 has no `relations` export; the `auth` CLI still writes 0.x relations. `auth-schema-post.mjs`
   strips them (the server uses no relational queries).
 - Worktree files are CRLF (`core.autocrlf`): Python edits must keep `newline=''` and match `\r\n`.

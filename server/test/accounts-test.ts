@@ -1,59 +1,383 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Accounts (server/src/auth.ts, accounts-db.ts; plans/accounts-phase2.md step 2), on a fresh database, without
-// the core: a new user gets a personal org named from their GitHub login (else their email, else their name),
-// made unique with a number and never a reserved name; a session made for them is the server's session
-// (Auth, and GET /api/auth/get-session through the Node handler main.ts mounts); organization slugs are
-// checked (reserved and malformed ones refused); the creator of an org is its owner; API keys (git tokens)
-// carry the scp_ prefix and verify.
+// Accounts (server/src/auth.ts, accounts-db.ts, accounts-http.ts; plans/accounts-phase2.md steps 2 and 2b), on a
+// fresh database, without the core, through the same Node handlers main.ts mounts:
 //
-// Sessions come from better-auth's testUtils in a test-only instance on the same database (its docs: keep
-// it out of the production config), as the server has no test route.
+//  - no passwords: better-auth's email and password endpoints answer 404
+//  - the first account (here an OIDC sign-up, no invite) is the server's admin; later ones need an invite
+//  - OIDC sign-in end to end against a mock issuer (oauth2-mock-server: discovery, PKCE, nonce, ID token)
+//  - the invite gate: no invite cookie → refused; /join/<code> → allowed once, the use consumed; used up or
+//    expired → refused, and /join says so; /api/invites is for admins only
+//  - account linking: a sign-in never joins an existing account whose own email isn't verified (pre-hijacking),
+//    and does join a verified one when the provider verified the email
+//  - passkey-first sign-up from an invite with a software authenticator (WebAuthn "none" attestation, ES256),
+//    then a passkey sign-in; without an invite, nothing is made; orphaned passkey accounts are swept
+//  - personal orgs (login, email, name; numbered; never reserved), sessions over HTTP, org slugs, API keys
+//
+// Sessions for users made on the server come from better-auth's testUtils in a test-only instance on the same
+// database (its docs: keep it out of the production config), as the server has no test route.
 //
 //   node --test server/test/accounts-test.ts
 
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
+import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { OAuth2Server } from "oauth2-mock-server";
 import { AccountsDb } from "../src/accounts-db.ts";
-import { Auth, authOptions, authSecret, type AuthSettings } from "../src/auth.ts";
+import { accountsRoute } from "../src/accounts-http.ts";
+import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, oidcProviders, PASSKEY_EMAIL_DOMAIN, signupPolicy, type AuthSettings } from "../src/auth.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
+import * as t from "../src/db/schema.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-accounts-"));
 const meta = new MetaDb(join(dir, DB_FILE));
 const accounts = new AccountsDb(meta);
-const settings: AuthSettings = { secret: authSecret(dir, undefined), publicUrl: "http://localhost:8080", github: null, google: null };
-const options = authOptions(accounts, settings);
-const testAuth = betterAuth({ ...options, plugins: [...options.plugins, testUtils()] });
-const server = new Auth(accounts, settings);
-const ctx = await testAuth.$context;
 
-/** A user as sign-up makes one (better-auth's internal adapter, so the create hooks run). */
-async function signUp(email: string, name: string, login?: string) {
-  return ctx.internalAdapter.createUser({ email, name, ...(login ? { login } : {}) }, { method: "admin" });
+// The mock OIDC issuer: each sign-in's claims come from `nextProfile`
+const issuer = new OAuth2Server();
+let nextProfile: Record<string, unknown> = {};
+issuer.service.on("beforeTokenSigning", (token: { payload: Record<string, unknown> }) => Object.assign(token.payload, nextProfile));
+issuer.service.on("beforeUserinfo", (r: { body: Record<string, unknown> }) => {
+  r.body = { ...nextProfile };
+});
+
+// The server's handlers, made once the port (PUBLIC_URL) is known
+let server: Auth;
+let settings: AuthSettings;
+let ctx: Awaited<ReturnType<typeof betterAuth>["$context"]> & { test: { login(o: { userId: string }): Promise<{ headers: Headers }> } };
+const http = createServer((req, res) => {
+  const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
+  void (async () => {
+    if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
+    if (await accountsRoute({ auth: server, accounts, publicUrl: settings.publicUrl }, req, res, parts)) return;
+    res.writeHead(404).end();
+  })();
+});
+let base = "";
+
+before(async () => {
+  await issuer.issuer.keys.generate("RS256");
+  await issuer.start(0, "localhost");
+  await new Promise<void>((r) => http.listen(0, "localhost", r));
+  base = `http://localhost:${(http.address() as { port: number }).port}`;
+  settings = {
+    secret: authSecret(dir, undefined),
+    publicUrl: base,
+    github: null,
+    google: null,
+    oidc: [{ id: "mock", name: "Mock IdP", discoveryUrl: `${issuer.issuer.url}/.well-known/openid-configuration`, clientId: "sharedcopper", clientSecret: "s3cret" }],
+    signup: "invite",
+  };
+  server = new Auth(accounts, settings);
+  const options = authOptions(accounts, settings);
+  ctx = (await betterAuth({ ...options, plugins: [...options.plugins, testUtils()] }).$context) as unknown as typeof ctx;
+});
+after(async () => {
+  http.close();
+  await issuer.stop();
+  meta.close();
+});
+
+/** A user made on the server (no endpoint: not gated by invites), as admin.ts makes them. */
+async function signUp(email: string, name: string, login?: string, emailVerified = false) {
+  return ctx.internalAdapter.createUser({ email, name, emailVerified, ...(login ? { login } : {}) }, { method: "admin" });
 }
 
-let http: ReturnType<typeof createServer>;
-let base = "";
-before(async () => {
-  http = createServer((req, res) => void server.handler(req, res));
-  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
-});
-after(() => {
-  http.close();
-  meta.close();
+/** A browser's cookies. */
+class Jar {
+  readonly cookies = new Map<string, string>();
+  header() {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+  take(r: Response) {
+    for (const c of r.headers.getSetCookie()) {
+      const [kv, ...attrs] = c.split(";");
+      const i = kv.indexOf("=");
+      const k = kv.slice(0, i).trim();
+      const v = kv.slice(i + 1).trim();
+      if (!v || attrs.some((a) => /^\s*max-age=0\s*$/i.test(a))) this.cookies.delete(k);
+      else this.cookies.set(k, v);
+    }
+  }
+  async fetch(path: string, init: RequestInit = {}) {
+    const r = await fetch(path.startsWith("http") ? path : base + path, {
+      redirect: "manual",
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), cookie: this.header(), origin: base },
+    });
+    this.take(r);
+    return r;
+  }
+}
+
+/** Sign in through the mock issuer as @a profile: where the server sends the browser at the end. */
+async function oidcSignIn(jar: Jar, profile: Record<string, unknown>) {
+  nextProfile = profile;
+  const start = await jar.fetch("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "mock", callbackURL: "/done", errorCallbackURL: "/failed" }),
+  });
+  assert.equal(start.status, 200, await start.clone().text());
+  const { url } = (await start.json()) as { url: string };
+  const authorize = await fetch(url, { redirect: "manual" });
+  assert.equal(authorize.status, 302);
+  const callback = await jar.fetch(authorize.headers.get("location")!);
+  assert.equal(callback.status, 302, await callback.clone().text());
+  return callback.headers.get("location")!;
+}
+
+async function sessionOf(jar: Jar) {
+  return (await (await jar.fetch("/api/auth/get-session")).json()) as { user: { id: string; email: string; role?: string } } | null;
+}
+
+const userByEmail = async (email: string) => (await ctx.internalAdapter.findUserByEmail(email))?.user ?? null;
+
+// ---- WebAuthn: a software authenticator (ES256, "none" attestation)
+
+/** CBOR (RFC 8949) for the few types WebAuthn needs: maps, text and byte strings, integers. */
+function cbor(v: unknown): Buffer {
+  const head = (major: number, n: number) => {
+    if (n < 24) return Buffer.from([(major << 5) | n]);
+    if (n < 256) return Buffer.from([(major << 5) | 24, n]);
+    if (n < 65536) return Buffer.from([(major << 5) | 25, n >> 8, n & 255]);
+    throw new Error("cbor: too long");
+  };
+  if (typeof v === "number") return v >= 0 ? head(0, v) : head(1, -1 - v);
+  if (typeof v === "string") return Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]);
+  if (Buffer.isBuffer(v)) return Buffer.concat([head(2, v.length), v]);
+  if (v instanceof Map) return Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
+  throw new Error(`cbor: ${typeof v}`);
+}
+
+const b64u = (b: Buffer) => b.toString("base64url");
+const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest();
+
+class Authenticator {
+  readonly keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  readonly credentialId = randomBytes(16);
+  counter = 0;
+
+  /** navigator.credentials.create() for @a options (better-auth's registration options). */
+  create(options: { challenge: string; rp: { id: string } }) {
+    const jwk = this.keys.publicKey.export({ format: "jwk" });
+    const cose = cbor(new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x!, "base64url")], [-3, Buffer.from(jwk.y!, "base64url")]]));
+    const idLen = Buffer.from([this.credentialId.length >> 8, this.credentialId.length & 255]);
+    const authData = Buffer.concat([sha256(options.rp.id), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), idLen, this.credentialId, cose]);
+    const clientData = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge: options.challenge, origin: base, crossOrigin: false }));
+    return {
+      id: b64u(this.credentialId),
+      rawId: b64u(this.credentialId),
+      type: "public-key",
+      response: {
+        clientDataJSON: b64u(clientData),
+        attestationObject: b64u(cbor(new Map<string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", authData]]))),
+        transports: ["internal"],
+      },
+      clientExtensionResults: {},
+    };
+  }
+
+  /** navigator.credentials.get() for @a options. */
+  get(options: { challenge: string; rpId?: string }, rpId: string) {
+    this.counter++;
+    const authData = Buffer.concat([sha256(options.rpId ?? rpId), Buffer.from([0x05]), Buffer.from([0, 0, 0, this.counter])]);
+    const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: options.challenge, origin: base, crossOrigin: false }));
+    const signature = sign("sha256", Buffer.concat([authData, sha256(clientData)]), this.keys.privateKey);
+    return {
+      id: b64u(this.credentialId),
+      rawId: b64u(this.credentialId),
+      type: "public-key",
+      response: { authenticatorData: b64u(authData), clientDataJSON: b64u(clientData), signature: b64u(signature) },
+      clientExtensionResults: {},
+    };
+  }
+}
+
+/** A passkey sign-up as the page does it: the options, the authenticator, the verification (with a session). */
+async function passkeySignUp(jar: Jar, a: Authenticator, name: string) {
+  const o = await jar.fetch(`/api/auth/passkey/generate-register-options?context=${encodeURIComponent(name)}`);
+  assert.equal(o.status, 200, await o.clone().text());
+  const options = (await o.json()) as { challenge: string; rp: { id: string } };
+  return jar.fetch("/api/auth/passkey/verify-registration", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ response: a.create(options), createSession: true }),
+  });
+}
+
+// ---- Tests (in order: the first account is the admin)
+
+test("settings: SIGNUP and OIDC_PROVIDERS are checked", () => {
+  assert.equal(signupPolicy(undefined), "invite");
+  assert.equal(signupPolicy("open"), "open");
+  assert.throws(() => signupPolicy("yes"), /SIGNUP must be/);
+  assert.deepEqual(oidcProviders({}), []);
+  const env = { OIDC_PROVIDERS: "corp-sso", OIDC_CORP_SSO_NAME: "Corp", OIDC_CORP_SSO_DISCOVERY_URL: "https://id.example/.well-known/openid-configuration", OIDC_CORP_SSO_CLIENT_ID: "a", OIDC_CORP_SSO_CLIENT_SECRET: "b" };
+  assert.equal(oidcProviders(env)[0].id, "corp-sso");
+  assert.throws(() => oidcProviders({ ...env, OIDC_CORP_SSO_CLIENT_SECRET: "" }), /OIDC_CORP_SSO_CLIENT_SECRET is required/);
+  assert.throws(() => oidcProviders({ ...env, OIDC_PROVIDERS: "github" }), /built-in/);
+  assert.throws(() => oidcProviders({ ...env, OIDC_PROVIDERS: "Bad_Id" }), /lowercase/);
 });
 
 test("the secret is generated once and kept", () => {
   assert.equal(authSecret(dir, undefined), settings.secret);
   assert.ok(settings.secret.length >= 32);
   assert.throws(() => authSecret(dir, "short"), /at least 32/);
+});
+
+test("no passwords: email and password sign-up and sign-in are 404", async () => {
+  const jar = new Jar();
+  for (const path of ["/api/auth/sign-up/email", "/api/auth/sign-in/email", "/api/auth/request-password-reset", "/api/auth/change-password"]) {
+    const r = await jar.fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "p@example.com", password: "hunter2hunter2", name: "P" }) });
+    assert.equal(r.status, 404, path);
+  }
+  assert.equal(await userByEmail("p@example.com"), null);
+});
+
+let adminJar: Jar;
+test("the first account needs no invite and is the server's admin (OIDC end to end)", async () => {
+  assert.equal(await accounts.userCount(), 0);
+  adminJar = new Jar();
+  const to = await oidcSignIn(adminJar, { sub: "first", email: "first@corp.example", email_verified: true, name: "First Admin", preferred_username: "firstadmin" });
+  assert.equal(new URL(to, base).pathname, "/done");
+  const s = await sessionOf(adminJar);
+  assert.equal(s?.user.email, "first@corp.example");
+  assert.equal(s?.user.role, "admin");
+  assert.equal((await accounts.personalOrg(s!.user.id))?.slug, "firstadmin");
+});
+
+test("sign-up needs an invite: refused without, allowed once with, refused when used up or expired", async () => {
+  // No invite
+  const noInvite = new Jar();
+  const refused = await oidcSignIn(noInvite, { sub: "nobody", email: "nobody@corp.example", email_verified: true, name: "No Body" });
+  assert.equal(refused, `/?error=${INVITE_REQUIRED}`);
+  assert.equal(await userByEmail("nobody@corp.example"), null);
+  assert.equal(await sessionOf(noInvite), null);
+
+  // An invite for one sign-up, through its link
+  const { code } = await accounts.createInvite({ createdBy: null, uses: 1, days: 1 });
+  const jar = new Jar();
+  const join = await jar.fetch(`/join/${code}`);
+  assert.equal(join.status, 302);
+  assert.equal(join.headers.get("location"), "/");
+  assert.match(join.headers.get("cache-control") ?? "", /private, no-store/);
+  const cookie = join.headers.getSetCookie().find((c) => c.startsWith(`${INVITE_COOKIE}=`))!;
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /SameSite=Lax/);
+  assert.doesNotMatch(cookie, /Secure/); // PUBLIC_URL is http here
+  const to = await oidcSignIn(jar, { sub: "invited", email: "invited@corp.example", email_verified: true, name: "In Vited" });
+  assert.equal(new URL(to, base).pathname, "/done");
+  assert.equal((await sessionOf(jar))?.user.email, "invited@corp.example");
+  assert.equal(jar.cookies.has(INVITE_COOKIE), false, "the invite cookie is cleared once used");
+
+  // Used up: the link says so, and a browser still holding the code can't sign up with it
+  assert.equal((await new Jar().fetch(`/join/${code}`)).status, 404);
+  const stale = new Jar();
+  stale.cookies.set(INVITE_COOKIE, code);
+  assert.equal(await oidcSignIn(stale, { sub: "late", email: "late@corp.example", email_verified: true, name: "Late" }), `/?error=${INVITE_REQUIRED}`);
+  assert.equal(await userByEmail("late@corp.example"), null);
+
+  // Expired
+  const exp = await accounts.createInvite({ createdBy: null, uses: 5, days: 1 });
+  await meta.drizzle.update(t.signupInvites).set({ expiresAt: Date.now() - 1 }).where(eq(t.signupInvites.id, exp.invite.id)).run();
+  assert.equal((await new Jar().fetch(`/join/${exp.code}`)).status, 404);
+  const old = new Jar();
+  old.cookies.set(INVITE_COOKIE, exp.code);
+  assert.equal(await oidcSignIn(old, { sub: "old", email: "old@corp.example", email_verified: true, name: "Old" }), `/?error=${INVITE_REQUIRED}`);
+});
+
+test("invites API: admins only; codes shown once", async () => {
+  assert.equal((await new Jar().fetch("/api/invites")).status, 401);
+  const user = await signUp("plain@example.com", "Plain", "plain");
+  const plain = new Jar();
+  for (const c of (await ctx.test.login({ userId: user.id })).headers.get("cookie")!.split("; ")) plain.cookies.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1));
+  assert.equal((await plain.fetch("/api/invites")).status, 403);
+
+  const made = await adminJar.fetch("/api/invites", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uses: 2, days: 3, note: "beta" }) });
+  assert.equal(made.status, 201);
+  assert.match(made.headers.get("cache-control") ?? "", /private, no-store/);
+  const body = (await made.json()) as { invite: { id: string; usesLeft: number }; code: string; url: string };
+  assert.equal(body.url, `${base}/join/${body.code}`);
+  assert.equal(body.invite.usesLeft, 2);
+  const list = (await (await adminJar.fetch("/api/invites")).json()) as Record<string, unknown>[];
+  const listed = list.find((i) => i.id === body.invite.id)!;
+  assert.equal(listed.note, "beta");
+  assert.equal("code" in listed || "codeHash" in listed, false);
+  assert.equal((await adminJar.fetch(`/api/invites/${body.invite.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await new Jar().fetch(`/join/${body.code}`)).status, 404);
+  assert.equal((await adminJar.fetch("/api/invites", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uses: 0 }) })).status, 400);
+});
+
+test("a sign-in never joins an account whose own email isn't verified; it joins a verified one", async () => {
+  // Someone made an account at the victim's address without proving it (here: on the server, unverified)
+  const squatter = await signUp("victim@corp.example", "Squatter", "squatter", false);
+  const { code } = await accounts.createInvite({ createdBy: null, uses: 5, days: 1 });
+  const victim = new Jar();
+  await victim.fetch(`/join/${code}`);
+  const to = await oidcSignIn(victim, { sub: "victim", email: "victim@corp.example", email_verified: true, name: "Real Victim" });
+  assert.notEqual(new URL(to, base).pathname, "/done", to);
+  assert.equal(await sessionOf(victim), null);
+  const linked = await ctx.internalAdapter.findAccounts(squatter.id);
+  assert.equal(linked.some((a) => a.providerId === "mock"), false, "the squatter's account didn't get the victim's sign-in");
+
+  // A verified account at the same address as a verified IdP email: joined
+  const owner = await signUp("owner@corp.example", "Owner", "owner", true);
+  const ownerJar = new Jar();
+  assert.equal(new URL(await oidcSignIn(ownerJar, { sub: "owner", email: "owner@corp.example", email_verified: true, name: "Owner" }), base).pathname, "/done");
+  assert.equal((await sessionOf(ownerJar))?.user.id, owner.id);
+});
+
+test("passkey-first sign-up from an invite, then passkey sign-in; nothing is made without an invite", async () => {
+  // Without an invite: the ceremony runs, but no account or passkey is made
+  const lone = new Jar();
+  const usersBefore = await accounts.userCount();
+  const refused = await passkeySignUp(lone, new Authenticator(), "Lone Wolf");
+  assert.equal(refused.status, 403, await refused.clone().text());
+  assert.equal(((await refused.json()) as { code: string }).code, INVITE_REQUIRED);
+  assert.equal(await accounts.userCount(), usersBefore, "no account made");
+  const before = await accounts.userCount();
+
+  // With an invite
+  const { code } = await accounts.createInvite({ createdBy: null, uses: 1, days: 1 });
+  const jar = new Jar();
+  await jar.fetch(`/join/${code}`);
+  const key = new Authenticator();
+  const r = await passkeySignUp(jar, key, "Pat Keys");
+  assert.equal(r.status, 200, await r.clone().text());
+  const s = await sessionOf(jar);
+  assert.ok(s, "signed in after sign-up");
+  assert.match(s!.user.email, new RegExp(`^[a-z0-9]+@${PASSKEY_EMAIL_DOMAIN.replace(".", "\\.")}$`));
+  assert.equal(await accounts.userCount(), before + 1);
+  assert.equal((await accounts.personalOrg(s!.user.id))?.slug, "pat-keys");
+  assert.equal(await accounts.validInvite(code), null, "the invite was used");
+
+  // Signed out, then back in with the passkey
+  const again = new Jar();
+  const o = await again.fetch("/api/auth/passkey/generate-authenticate-options");
+  assert.equal(o.status, 200);
+  const v = await again.fetch("/api/auth/passkey/verify-authentication", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ response: key.get((await o.json()) as { challenge: string; rpId?: string }, "localhost") }),
+  });
+  assert.equal(v.status, 200, await v.clone().text());
+  assert.equal((await sessionOf(again))?.user.id, s!.user.id);
+});
+
+test("a passkey account no passkey was stored for is swept after a while", async () => {
+  const orphan = await signUp(`orphan@${PASSKEY_EMAIL_DOMAIN}`, "Orphan", "orphan");
+  assert.deepEqual(await accounts.sweepPasskeyOrphans(60_000), [], "too new to sweep");
+  await meta.drizzle.update(t.user).set({ createdAt: new Date(Date.now() - 3_600_000) }).where(eq(t.user.id, orphan.id)).run();
+  assert.deepEqual(await accounts.sweepPasskeyOrphans(60_000), [orphan.id]);
+  assert.equal(await accounts.personalOrg(orphan.id), null);
 });
 
 test("a new user gets a personal org from their login, email or name", async () => {

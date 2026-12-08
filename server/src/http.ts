@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// HTTP helpers shared by the server's routes (main.ts, accounts-http.ts): the cross-origin isolation headers
+// every response carries (the pages run KiCad's threads on SharedArrayBuffer), JSON in and out, static files,
+// and the caching classes (plans/accounts-phase2.md "Visibility and caching"). Every response says which class
+// it is in, through cacheHeaders(): a response never picks its Cache-Control by hand.
+//
+// Classes (browser → Cloudflare edge → Caddy → this server):
+//   immutable  content-addressed or build-hashed (/assets/*): cached a year by browsers and the edge
+//   shared     the same bytes for everyone, not versioned by URL (the core, footprint and symbol libraries,
+//              fonts, the app's other files): the edge keeps them and revalidates (ETag, a 304 each time)
+//   shell      the app's HTML: revalidated on every load
+//   public     a public repo's data, the same for every viewer: the edge keeps it 60 s, serves it stale while
+//              revalidating, and drops it when the repo's visibility changes (Cache-Tag purge)
+//   private    anything per-user, private, or about the session: never stored anywhere
+
+import { createReadStream, existsSync, statSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { extname, join, normalize, sep } from "node:path";
+
+export const isolation = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+};
+
+export type CacheClass = "immutable" | "shared" | "shell" | "public" | "private";
+
+/** What a cache may do with a response of class @a c; @a tags (class `public` only): Cache-Tag values
+ *  (repo-<id>, org-<id>) a visibility change purges. */
+export function cacheHeaders(c: CacheClass, tags: string[] = []): Record<string, string> {
+  switch (c) {
+    case "immutable":
+      return { "Cache-Control": "public, max-age=31536000, immutable" };
+    case "shared":
+      return { "Cache-Control": "public, no-cache" };
+    case "shell":
+      return { "Cache-Control": "no-cache" };
+    case "public":
+      if (!tags.length) throw new Error("a public response needs cache tags (its repo and org), so a visibility change can purge it");
+      return { "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300", "Cache-Tag": tags.join(",") };
+    case "private":
+      return { "Cache-Control": "private, no-store" };
+  }
+}
+
+/** Which class a repo's data is in: `public` only when the repo can be read signed out (step 5 decides
+ *  that from the server's, org's and repo's settings), `private` otherwise. */
+export function repoCacheClass(readableSignedOut: boolean): "public" | "private" {
+  return readableSignedOut ? "public" : "private";
+}
+
+const types: Record<string, string> = {
+  ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
+  ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+  ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
+  // The libraries' licence (fplib/ and symlib/LICENSE.md): shown in the browser as text, not downloaded
+  ".md": "text/plain; charset=utf-8",
+};
+
+/** An error with an HTTP status (route() answers with it). */
+export const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+/** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
+export function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "immutable" | "shared" | "shell") {
+  const file = normalize(join(root, rel));
+  if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
+  const accept = String(req.headers["accept-encoding"] ?? "");
+  let body = file;
+  let encoding: string | undefined;
+  for (const [enc, ext] of [["br", ".br"], ["gzip", ".gz"]] as const) {
+    if (new RegExp(`\\b${enc}\\b`).test(accept) && existsSync(file + ext)) {
+      body = file + ext;
+      encoding = enc;
+      break;
+    }
+  }
+  const st = statSync(body);
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${encoding ? `-${encoding}` : ""}"`;
+  const headers: Record<string, string> = {
+    ...isolation,
+    "Content-Type": types[extname(file)] ?? "application/octet-stream",
+    ...cacheHeaders(cache),
+    ETag: etag,
+    Vary: "Accept-Encoding",
+  };
+  if (encoding) headers["Content-Encoding"] = encoding;
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  headers["Content-Length"] = String(st.size);
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") res.end();
+  else createReadStream(body).pipe(res);
+  return true;
+}
+
+/** A JSON response; class `private` unless @a headers says otherwise (cacheHeaders()). */
+export function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(status, { ...isolation, "Content-Type": "application/json", ...cacheHeaders("private"), ...headers });
+  res.end(JSON.stringify(body));
+}
+
+/** A small JSON request body (at most @a maxKB, default 64 KB). */
+export async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > maxKB * 1024) throw bad(413, `request body larger than ${maxKB} KB`);
+    chunks.push(c as Buffer);
+  }
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
+    return v as Record<string, unknown>;
+  } catch (e) {
+    throw bad(400, `bad JSON body: ${(e as Error).message ?? e}`);
+  }
+}

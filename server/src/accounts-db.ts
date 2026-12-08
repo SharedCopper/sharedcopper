@@ -10,7 +10,8 @@
 // server asks of them itself.
 
 import { generateId } from "better-auth";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, like, lt, sql } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { OrgRole } from "./auth.ts";
@@ -23,6 +24,18 @@ export interface Org {
   /** The user whose personal org this is, or null for a shared org. */
   personalOf: string | null;
 }
+
+/** A sign-up invite, without its code. */
+export interface Invite {
+  id: string;
+  createdBy: string | null;
+  createdAt: number;
+  expiresAt: number;
+  usesLeft: number;
+  note: string | null;
+}
+
+const codeHash = (code: string) => createHash("sha256").update(code).digest("hex");
 
 export type RepoVisibility = "public" | "private";
 export type MirrorMergePolicy = "auto-disjoint" | "ff-only";
@@ -122,6 +135,83 @@ export class AccountsDb {
       tx.insert(t.member).values({ id: generateId(), organizationId: id, userId: o.userId, role: "owner", createdAt: now }).run();
     });
     return id;
+  }
+
+  // ---- Users
+
+  async userCount(): Promise<number> {
+    return (await this.db.drizzle.select({ n: count() }).from(t.user).get())!.n;
+  }
+
+  /** Remove user @a userId and their personal org (a sign-up that failed after making them). Their sessions,
+   *  accounts, passkeys and memberships go with them (foreign keys). */
+  async deleteUser(userId: string): Promise<void> {
+    // One transaction (on D1: one batch)
+    this.db.drizzle.transaction((tx) => {
+      tx.delete(t.organization).where(eq(t.organization.personalOf, userId)).run();
+      tx.delete(t.user).where(eq(t.user.id, userId)).run();
+    });
+  }
+
+  /** Remove passkey-only accounts (email @passkey.invalid, auth.ts) made over @a olderThanMs ago that have no
+   *  passkey: their sign-up failed after making them, so nobody can ever sign in to them. Their ids. */
+  async sweepPasskeyOrphans(olderThanMs: number): Promise<string[]> {
+    const orphans = await this.db.drizzle
+      .select({ id: t.user.id })
+      .from(t.user)
+      .leftJoin(t.passkey, eq(t.passkey.userId, t.user.id))
+      .where(and(like(t.user.email, "%@passkey.invalid"), isNull(t.passkey.id), lt(t.user.createdAt, new Date(Date.now() - olderThanMs))))
+      .all();
+    for (const o of orphans) await this.deleteUser(o.id);
+    return orphans.map((o) => o.id);
+  }
+
+  // ---- Sign-up invites (SIGNUP=invite)
+
+  /** A new invite for @a o.uses sign-ups within @a o.days days; its code (shown once: only its hash is kept). */
+  async createInvite(o: { createdBy: string | null; uses: number; days: number; note?: string | null }): Promise<{ invite: Invite; code: string }> {
+    if (!Number.isInteger(o.uses) || o.uses < 1 || o.uses > 1000) throw new Error("uses must be a whole number from 1 to 1000");
+    if (!Number.isFinite(o.days) || o.days <= 0 || o.days > 365) throw new Error("days must be more than 0 and at most 365");
+    const code = randomBytes(24).toString("base64url");
+    const now = Date.now();
+    const invite: Invite = { id: generateId(), createdBy: o.createdBy, createdAt: now, expiresAt: now + o.days * 86_400_000, usesLeft: o.uses, note: o.note ?? null };
+    await this.db.drizzle.insert(t.signupInvites).values({ ...invite, codeHash: codeHash(code) }).run();
+    return { invite, code };
+  }
+
+  async invites(): Promise<Invite[]> {
+    return this.db.drizzle
+      .select({ id: t.signupInvites.id, createdBy: t.signupInvites.createdBy, createdAt: t.signupInvites.createdAt, expiresAt: t.signupInvites.expiresAt, usesLeft: t.signupInvites.usesLeft, note: t.signupInvites.note })
+      .from(t.signupInvites)
+      .orderBy(asc(t.signupInvites.createdAt))
+      .all();
+  }
+
+  /** Delete invite @a id; whether there was one. */
+  async deleteInvite(id: string): Promise<boolean> {
+    return (await this.db.drizzle.delete(t.signupInvites).where(eq(t.signupInvites.id, id)).returning({ id: t.signupInvites.id }).all()).length > 0;
+  }
+
+  /** The invite @a code opens if it has uses left and hasn't expired, else null. */
+  async validInvite(code: string): Promise<Invite | null> {
+    const r = await this.db.drizzle
+      .select({ id: t.signupInvites.id, createdBy: t.signupInvites.createdBy, createdAt: t.signupInvites.createdAt, expiresAt: t.signupInvites.expiresAt, usesLeft: t.signupInvites.usesLeft, note: t.signupInvites.note })
+      .from(t.signupInvites)
+      .where(and(eq(t.signupInvites.codeHash, codeHash(code)), gt(t.signupInvites.usesLeft, 0), gt(t.signupInvites.expiresAt, Date.now())))
+      .get();
+    return r ?? null;
+  }
+
+  /** Use one sign-up of the invite @a code opens, in one statement (two sign-ups never share the last use);
+   *  whether it had one. */
+  async consumeInvite(code: string): Promise<boolean> {
+    const r = await this.db.drizzle
+      .update(t.signupInvites)
+      .set({ usesLeft: sql`${t.signupInvites.usesLeft} - 1` })
+      .where(and(eq(t.signupInvites.codeHash, codeHash(code)), gt(t.signupInvites.usesLeft, 0), gt(t.signupInvites.expiresAt, Date.now())))
+      .returning({ id: t.signupInvites.id })
+      .get();
+    return r !== undefined;
   }
 
   // ---- Repos

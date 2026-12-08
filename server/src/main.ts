@@ -40,6 +40,10 @@
 //                                              generated once into DATA_DIR/auth-secret and kept
 //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET     sign in with GitHub (an OAuth app; needs PUBLIC_URL); both or neither
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     sign in with Google (an OAuth client; needs PUBLIC_URL); both or neither
+//   OIDC_PROVIDERS                             sign in with OIDC providers: <id>[,<id>...], each with OIDC_<ID>_NAME,
+//                                              _DISCOVERY_URL, _CLIENT_ID, _CLIENT_SECRET (all required; needs PUBLIC_URL)
+//   SIGNUP (invite)                            invite: a new account needs an invite (/join/<code>; the first account
+//                                              is the admin and needs none); open: anyone may sign up
 //   GIT_MIRROR_EVERY_H (24)                  sync each project's mirror (B3c, git-mirror.ts) this often
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
@@ -53,6 +57,8 @@
 //   --doc <id>=<board.kicad_pcb> [--journal <dir> [--resume]]   documents from files (M2 tests)
 //
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
+// accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link),
+// /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>);
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
 // with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
 // refusal a 422 {error, report, messages};
@@ -91,8 +97,8 @@
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -119,7 +125,9 @@ import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts"
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb } from "./accounts-db.ts";
-import { Auth, authSecret, signInMethods } from "./auth.ts";
+import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
+import { accountsRoute } from "./accounts-http.ts";
+import { bad, cacheHeaders, isolation, json, readJson, repoCacheClass, sendFile } from "./http.ts";
 import type { TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
@@ -237,11 +245,18 @@ if (db) {
     if (!id !== !secret) throw new Error(`${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET go together: set both or neither`);
     return id && secret ? { clientId: id, clientSecret: secret } : null;
   };
-  const settings = { secret: authSecret(resolve(cfg.dataDir!), env.BETTER_AUTH_SECRET), publicUrl: cfg.publicUrl, github: oauth("GITHUB"), google: oauth("GOOGLE") };
+  const settings = {
+    secret: authSecret(resolve(cfg.dataDir!), env.BETTER_AUTH_SECRET),
+    publicUrl: cfg.publicUrl,
+    github: oauth("GITHUB"),
+    google: oauth("GOOGLE"),
+    oidc: oidcProviders(env),
+    signup: signupPolicy(env.SIGNUP),
+  };
   accounts = new AccountsDb(db);
   auth = new Auth(accounts, settings);
   const methods = signInMethods(settings);
-  console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}`);
+  console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}; sign-up ${settings.signup === "open" ? "open to anyone" : "by invite"} (SIGNUP)`);
   for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
 }
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
@@ -303,22 +318,7 @@ console.log(
 
 // ---- HTTP
 
-const isolation = {
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
-  "Cross-Origin-Resource-Policy": "same-origin",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "same-origin",
-};
-const types: Record<string, string> = {
-  ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
-  ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
-  ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
-  // The libraries' licence (fplib/ and symlib/LICENSE.md): shown in the browser as text, not downloaded
-  ".md": "text/plain; charset=utf-8",
-};
 
-const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Loopback names always pass the Host check (health checks, local tests). */
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -329,46 +329,7 @@ function hostAllowed(hostHeader: string | undefined) {
   return loopback.has(host) || cfg.allowedHosts.includes(host);
 }
 
-/** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
-function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "revalidate" | "immutable" = "revalidate") {
-  const file = normalize(join(root, rel));
-  if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
-  const accept = String(req.headers["accept-encoding"] ?? "");
-  let body = file;
-  let encoding: string | undefined;
-  for (const [enc, ext] of [["br", ".br"], ["gzip", ".gz"]] as const) {
-    if (new RegExp(`\\b${enc}\\b`).test(accept) && existsSync(file + ext)) {
-      body = file + ext;
-      encoding = enc;
-      break;
-    }
-  }
-  const st = statSync(body);
-  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${encoding ? `-${encoding}` : ""}"`;
-  const headers: Record<string, string> = {
-    ...isolation,
-    "Content-Type": types[extname(file)] ?? "application/octet-stream",
-    "Cache-Control": cache === "immutable" ? "public, max-age=31536000, immutable" : "no-cache",
-    ETag: etag,
-    Vary: "Accept-Encoding",
-  };
-  if (encoding) headers["Content-Encoding"] = encoding;
-  if (req.headers["if-none-match"] === etag) {
-    res.writeHead(304, headers);
-    res.end();
-    return true;
-  }
-  headers["Content-Length"] = String(st.size);
-  res.writeHead(200, headers);
-  if (req.method === "HEAD") res.end();
-  else createReadStream(body).pipe(res);
-  return true;
-}
 
-function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  res.writeHead(status, { ...isolation, "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
-  res.end(JSON.stringify(body));
-}
 
 function attachment(res: ServerResponse, name: string, data: Uint8Array, headers: Record<string, string> = {}) {
   const ascii = name.replace(/[^A-Za-z0-9._ -]/g, "_");
@@ -377,7 +338,7 @@ function attachment(res: ServerResponse, name: string, data: Uint8Array, headers
     "Content-Type": "application/octet-stream",
     "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     "Content-Length": String(data.length),
-    "Cache-Control": "no-store",
+    ...cacheHeaders("private"),
     ...headers,
   });
   res.end(data);
@@ -445,23 +406,6 @@ const stemOf = (fileName: string) => fileName.replace(/^.*[\\/]/, "").replace(/\
 /** An upload's failure: its status (400 unless it set one) and message. */
 const uploadError = (res: ServerResponse, e: unknown) => json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
 
-/** A small JSON request body (at most @a maxKB, default 64 KB). */
-async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const c of req) {
-    size += (c as Buffer).length;
-    if (size > maxKB * 1024) throw bad(413, `request body larger than ${maxKB} KB`);
-    chunks.push(c as Buffer);
-  }
-  try {
-    const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
-    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
-    return v as Record<string, unknown>;
-  } catch (e) {
-    throw bad(400, `bad JSON body: ${(e as Error).message ?? e}`);
-  }
-}
 
 /**
  * A document's history (B1): @a rest is the path after `.../history`. @a origin: seq 0 as the list
@@ -521,7 +465,7 @@ async function historyApi(
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     const data = doc.planBoard(rest[1]);
     if (!data) return json(res, 404, { error: "no such plan (plans are kept a few minutes): plan again" });
-    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, "Cache-Control": "no-store" });
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, ...cacheHeaders("private") });
     return void res.end(data);
   }
   return json(res, 404, { error: "unknown endpoint" });
@@ -552,7 +496,7 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   res.on("close", () => {
     if (!res.writableFinished) abort.abort();
   });
-  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", ...cacheHeaders("private"), "X-Accel-Buffering": "no" });
   const line = (o: unknown) => res.write(`${JSON.stringify(o)}\n`);
   const stem = upload.fileName.replace(/\.kicad_pcb$/i, "") || "board";
   const board = { pcb: upload.pcb, pro: upload.pro, stem, seq: 0 };
@@ -1048,7 +992,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (parts.length === 6 && parts[4] === "blobs") {
       const data = await projects.blob(id, parts[5]);
       if (!data) return json(res, 404, { error: "no such file version" });
-      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), "Cache-Control": "no-cache" });
+      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...cacheHeaders(repoCacheClass(false)) });
       return res.end(data);
     }
     return json(res, 404, { error: "unknown endpoint" });
@@ -1061,7 +1005,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       ...isolation,
       "Content-Type": "application/octet-stream",
       "Content-Length": String(data.length),
-      "Cache-Control": "no-cache",
+      // A repo's data: class `public` once step 5 knows the repo can be read signed out
+      ...cacheHeaders(repoCacheClass(false)),
     });
     return res.end(data);
   }
@@ -1168,6 +1113,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (!auth) return json(res, 400, { error: "this server has no data dir; accounts are off" });
     return auth.handler(req, res);
   }
+  // Invites (/join/<code>, /api/invites: accounts-http.ts)
+  if (auth && accounts && (await accountsRoute({ auth, accounts, publicUrl: cfg.publicUrl }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
@@ -1187,27 +1134,27 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });
 
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
-  if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
-  if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"))) return;
-  if (parts[0] === "symlib" && cfg.symlibDir && sendFile(req, res, resolve(cfg.symlibDir), parts.slice(1).join("/"))) return;
+  if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"), "shared")) return;
+  if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"), "shared")) return;
+  if (parts[0] === "symlib" && cfg.symlibDir && sendFile(req, res, resolve(cfg.symlibDir), parts.slice(1).join("/"), "shared")) return;
   // (empty without a font set: the pages' cores then have no fonts, as the server's)
   if (parts[0] === "fonts" && parts[1] === "index.tsv" && parts.length === 2) {
-    res.writeHead(200, { ...isolation, "Content-Type": "text/tab-separated-values; charset=utf-8", "Cache-Control": "no-cache" });
+    res.writeHead(200, { ...isolation, "Content-Type": "text/tab-separated-values; charset=utf-8", ...cacheHeaders("shared") });
     res.end(req.method === "HEAD" ? undefined : fontIndex);
     return;
   }
-  if (parts[0] === "fonts" && coreOptions.fontsDir && sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
+  if (parts[0] === "fonts" && coreOptions.fontsDir && sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"), "shared")) return;
   if (appDir) {
     // Pages: the board and project list at /, the editor at /b/<id> (and /?doc=), a project at
     // /p/<id>, the local viewer at /view
     if (parts.length === 0) {
       const page = store && !url.searchParams.has("doc") && !url.searchParams.has("board") ? "boards.html" : "index.html";
-      if (sendFile(req, res, appDir, page)) return;
+      if (sendFile(req, res, appDir, page, "shell")) return;
     }
     if (((parts[0] === "b" || parts[0] === "p") && parts.length === 2) || (parts[0] === "view" && parts.length === 1))
-      if (sendFile(req, res, appDir, "index.html")) return;
+      if (sendFile(req, res, appDir, "index.html", "shell")) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
-    if (sendFile(req, res, appDir, parts.join("/"))) return;
+    if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
   }
   res.writeHead(404, isolation);
   res.end();
