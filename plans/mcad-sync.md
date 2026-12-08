@@ -28,6 +28,14 @@ What syncs:
 
 - Build it (user, 2026-12-08: "get started on implementing").
 - Copper defined in SolidWorks syncs to the board (user, same message).
+- IDX is the add-in's wire format (user, 2026-12-08: "I have no problem with IDX").
+- SolidWorks versions: Quasar's plus the previous year's; more as needed or opportunistically (user, 2026-12-08).
+- The MCAD review panel on the board page: yes, designed with Neon's help for UI/UX (user, 2026-12-08:
+  "yes. get Neon's help for UI/UX design").
+- Merge to master (user, 2026-12-08: "yes").
+- Fix arcs lost in MCAD copper areas with holes (user, 2026-12-08: "can we fix this?").
+- The bottom-side angle mapping must be checked with an asymmetric part in SolidWorks (user, 2026-12-08: "make
+  sure we check this"): a required step of the add-in's tests, not optional.
 
 ## Design (Claude, 2026-12-08; not yet reviewed by the user)
 
@@ -107,8 +115,7 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
 
 ## Open questions
 
-1. IDX 4.5 as the add-in's wire format (recommended, above) vs a private JSON protocol. Recommend IDX.
-2. Which SolidWorks version(s) to support? Recommend what Quasar runs, plus the previous year's.
+(none open; 1 and 2 answered above)
 
 ## Things not to do
 
