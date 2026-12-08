@@ -3,7 +3,8 @@
 ## Goal
 
 Turn SharedCopper from a LAN, no-auth, single-container server into a public hosted service:
-user accounts (and organizations), hosted on Cloudflare with no always-on servers, plus one shared
+user accounts (and organizations), launched on Jackson behind Cloudflare and later moved onto Cloudflare
+(Workers + Containers, no always-on servers) behind the same hostname, plus one shared
 parts database linked to suppliers (LCSC/JLCPCB first) with stock tracking and one-click quotes.
 The AGPL self-hosted container stays a first-class product.
 
@@ -126,7 +127,8 @@ migration.
          43–112 ms (ESP-XB2) and 1.4–1.5 s (vme-wren). D1 is asynchronous: the repository's synchronous methods (node:sqlite,
          a Durable Object's SQLite) become awaited Drizzle statements there (phase 3). An open board still keeps
          its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
-2. [ ] Accounts + orgs + repo/multi-project model ([repo-model.md](repo-model.md)): better-auth,
+2. [ ] **In progress (2026-12-08, [accounts-phase2.md](accounts-phase2.md), branch `accounts`).**
+       Accounts + orgs + repo/multi-project model ([repo-model.md](repo-model.md)): better-auth,
        Drizzle (SQLite locally), peers carry user ids, server-side view state replaces
        `BrowserViewStateStore`, repo permissions. Clean-slate DB cutover (back up the active XB2
        project first; no legacy migration or `/git/<id>`/`/p/<id>` aliases). `Org → Repo → KiCad
@@ -142,8 +144,12 @@ migration.
          that repository through the App's installation (`GET /user/installations/{id}/repositories` with
          their user token) and (b) the project's permission to change its settings. Token mirrors need (b).
          See [git-sync-b3c.md](git-sync-b3c.md).
-3. [ ] Cloudflare: Worker + D1 + R2 + Repo DO/Git Container + per-document KiCad DO/Container on a
-       staging hostname. Needs Q2, Q3.
+3. [ ] Launch on Jackson (user, 2026-12-08: "deploy with jackson for now but seamlessly switch to cf
+       later"): today's container behind Cloudflare's proxy on the public hostname, Jackson's Caddy as origin.
+       Steps and the "seamless" rules (async global rows, one hostname, sessions in the Db):
+       [accounts-phase2.md](accounts-phase2.md).
+3b. [ ] Cloudflare (later): a Worker on the same hostname takes routes over one at a time (Jackson stays
+       origin for the rest), then D1 + R2 + Repo DO/Git Container + per-document KiCad DO/Container. Needs Q3.
 4. [ ] Parts DB schema + LCSC/JLCPCB adapter + `.kicad_httplib` + chooser integration. Needs Q4.
 5. [ ] Quote: BOM/CPL/fab jobs (M10/M11) → JLCPCB quote → hand-off to the user's JLC account.
 
