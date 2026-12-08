@@ -20,6 +20,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
+import { testOrg, TEST_ORG } from "../../server/test/test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -60,6 +61,7 @@ function readTree(dir: string) {
 const port = Number(opt.port);
 const base = `http://127.0.0.1:${port}`;
 const serverLog: string[] = [];
+testOrg(join(out, "data"));
 const server = spawn(
   process.execPath,
   [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", join(out, "data"), ...(opt.fonts ? ["--fonts", opt.fonts] : []), ...(opt.fplib ? ["--fplib", opt.fplib] : [])],
@@ -85,6 +87,7 @@ try {
   const live = readTree(join(opt.fixture!, "live"));
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
+  up.set("org", TEST_ORG);
   up.set("by", "flow test");
   const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
   const id = created.id;

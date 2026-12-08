@@ -15,12 +15,10 @@
 //
 //   <data>/projects/<id>/git/
 //     repo.git/          a bare repository; `master` is the newest commit of the mapping
-//     commits.jsonl, push-pending.json   the mapping before hosting phase 1 (read once into the
-//                        database by db-legacy.ts; kept, no longer written)
 //
-// with the mapping in the metadata database (db.ts: git_commits, one row per commit SharedCopper made
-// or took, {sha, state, kind, at}, the truth about which commit is which state, master following it;
-// git_push_pending), served by git's own `git http-backend` (the protocol, packs, protocol v2, gzip).
+// with the mapping in the metadata database (db.ts: git_commits, per repo and branch (the project's repo,
+// GIT_BRANCH), one row per commit SharedCopper made or took, {sha, state, kind, at}, the truth about which
+// commit is which state, master following it; git_push_pending), served by git's own `git http-backend` (the protocol, packs, protocol v2, gzip).
 // The mapping belongs to its repository: a sync that finds no repository (a new project, or git/
 // removed to make the commits again) forgets the project's mapping and starts from the upload. A sync before
 // every ref advertisement makes the commits up to the live state (`git fast-import`, to a hidden
@@ -180,7 +178,12 @@ export class GitError extends Error {}
 
 // ---- The backends
 
-/** The mapping in the metadata database. */
+/** The branch the bridge serves (refs/heads/master), the one SharedCopper's live edits are on. The
+ *  mapping is kept per repo and branch (plans/repo-model.md: live branches later). */
+export const GIT_BRANCH = "master";
+
+/** The mapping in the metadata database: per repo and branch, the project's repo (one project per repo
+ *  today: the bridge's unit is the project). */
 export class DbGitCommitStore implements GitCommitStore {
   private readonly db: MetaDb;
 
@@ -188,28 +191,34 @@ export class DbGitCommitStore implements GitCommitStore {
     this.db = db;
   }
 
+  private repo(project: string) {
+    const r = this.db.projectRepo(project);
+    if (!r) throw new Error(`no project ${project}`);
+    return r;
+  }
+
   last(project: string) {
-    return this.db.lastCommit(project);
+    return this.db.lastCommit(this.repo(project), GIT_BRANCH);
   }
 
   list(project: string) {
-    return this.db.commits(project);
+    return this.db.commits(this.repo(project), GIT_BRANCH);
   }
 
   append(project: string, r: GitCommitRecord) {
-    this.db.appendCommit(project, r);
+    this.db.appendCommit(this.repo(project), GIT_BRANCH, r);
   }
 
   clear(project: string) {
-    this.db.clearCommits(project);
+    this.db.clearCommits(this.repo(project), GIT_BRANCH);
   }
 
   pending(project: string) {
-    return this.db.pendingPush(project);
+    return this.db.pendingPush(this.repo(project), GIT_BRANCH);
   }
 
   setPending(project: string, r: GitCommitRecord | null) {
-    this.db.setPendingPush(project, r);
+    this.db.setPendingPush(this.repo(project), GIT_BRANCH, r);
   }
 }
 

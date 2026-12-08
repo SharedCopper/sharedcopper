@@ -12,7 +12,7 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 | | |
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
-| Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, the trash of deleted ones ([Storage](#storage-and-restarts); back it up before upgrading from a release without the database). Owned by the image's `node` user (uid 1000) |
+| Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, the trash of deleted ones ([Storage](#storage-and-restarts); a data dir from before accounts and repos is refused: [start a new one](#data-dirs-from-before-the-repo-model)). Owned by the image's `node` user (uid 1000) |
 | Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"convert":true}` (`open`: documents open now; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
@@ -712,19 +712,24 @@ ended a stretch of edits. Removing `git/` (server stopped) makes the commits aga
 fetch, with new SHAs where they differ, and loses those other files (a mirror keeps its own copy). The repository appears the first time someone clones
 or fetches the project.
 
-### Data dirs from before the database
+### Data dirs from before the repo model
 
-Before hosting phase 1 the metadata was in files: `meta.json` per board and project, `files/` (a project's files
-now), `imports.jsonl`, `names.json` per document, `git/commits.jsonl` and `git/push-pending.json`, and
-`deleted.json` per trash folder. The first start of a server with the database takes all of them in (each project's
-`files/` into its blobs), in one transaction, and checks every record against its file; the log says what it took
-in (`data dir: took in the metadata files ...`). If anything does not fit (a field the database has no column for, a
-line that doesn't parse, a file a `meta.json` lists that isn't there), the server stops at start-up saying what
-differs, and takes nothing in. The old files stay where they are, no longer read (a later release removes them).
+Accounts and repos (plans/accounts-phase2.md) started the database over: there is no migration from an older data
+dir. A server started on one stops at start-up (`... is from before the repo model ...`, or, for a data dir from
+before hosting phase 1, `... has boards/ but no sharedcopper.db ...`). Keep the old data dir as a backup (take each
+project out first: its git remote, or a download) and start with an empty `/data`.
 
-**Back up `/data` before the first start of a server with the database**, with the old server stopped: there is
-no way back to an older server afterwards except that backup (an older server would read the old files, which no
-longer change).
+### Organizations and uploads
+
+Every project and board belongs to a repo, and every repo to an organization: an upload names the org it goes into
+with an `org` field (its slug; `-F org=<slug>` with curl), and is refused without one (400) or for an org that
+doesn't exist (404). Each user's personal org is named after them at sign-up. Until sign-in is set up (or for
+scripts), an admin makes a user, and so their org, beside the running server:
+
+```bash
+docker exec sharedcopper node server/src/admin.ts user add --email you@example.com --name "Your Name" --login you
+# {"user":"...","org":"you"}
+```
 
 ### Backups
 

@@ -160,18 +160,18 @@ export class MirrorSecrets {
     return new MirrorSecrets(Buffer.from(text, "base64"));
   }
 
-  seal(project: string, secret: string) {
+  seal(repo: string, secret: string) {
     const iv = randomBytes(12);
     const c = createCipheriv("aes-256-gcm", this.key, iv);
-    c.setAAD(Buffer.from(project, "utf8"));
+    c.setAAD(Buffer.from(repo, "utf8"));
     const data = Buffer.concat([c.update(secret, "utf8"), c.final()]);
     return `v1:${Buffer.concat([iv, c.getAuthTag(), data]).toString("base64")}`;
   }
 
-  open(project: string, sealed: string) {
+  open(repo: string, sealed: string) {
     const raw = Buffer.from(sealed.replace(/^v1:/, ""), "base64");
     const d = createDecipheriv("aes-256-gcm", this.key, raw.subarray(0, 12));
-    d.setAAD(Buffer.from(project, "utf8"));
+    d.setAAD(Buffer.from(repo, "utf8"));
     d.setAuthTag(raw.subarray(12, 28));
     try {
       return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
@@ -287,10 +287,23 @@ export class MirrorService {
     // A mirror the server can't sync stops it at start-up, not silently each day
     for (const row of this.db.mirrors()) {
       if (row.kind === "github-app" && !this.app)
-        throw new Error(`project ${row.projectId} mirrors to ${row.repo} through the GitHub App, but GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE aren't set (docs/deploy.md, "Mirrors")`);
+        throw new Error(`repo ${row.repoId} mirrors to ${row.repo} through the GitHub App, but GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE aren't set (docs/deploy.md, "Mirrors")`);
       if (row.kind === "token" && !this.secrets)
-        throw new Error(`project ${row.projectId} mirrors to ${row.url} with a token, but MIRROR_KEY_FILE isn't set: its token can't be read (docs/deploy.md, "Mirrors")`);
+        throw new Error(`repo ${row.repoId} mirrors to ${row.url} with a token, but MIRROR_KEY_FILE isn't set: its token can't be read (docs/deploy.md, "Mirrors")`);
     }
+  }
+
+  /** A mirror belongs to its repo (the rows are per repo); the API and the bridge name the repo's project
+   *  (one per repo today). */
+  private repoOf(project: string): string {
+    const repo = this.db.projectRepo(project);
+    if (!repo) throw new MirrorConfigError(`There is no project ${project}.`);
+    return repo;
+  }
+
+  /** The project a mirror row's repo holds (the first, today's only one), or null. */
+  private projectOf(row: MirrorRow): string | null {
+    return this.db.repoProjects(row.repoId)[0] ?? null;
   }
 
   /** Start the schedule: every mirror whose last attempt is older than the interval syncs now. */
@@ -311,7 +324,7 @@ export class MirrorService {
       return new GitHubAppMirror(this.app, row.repo!, row.branch);
     }
     if (!this.secrets) throw new GitError("This server has no MIRROR_KEY_FILE: the mirror's token can't be read.");
-    return new TokenMirror(row.url!, row.username ?? "oauth2", this.secrets.open(row.projectId, row.secret!), row.branch);
+    return new TokenMirror(row.url!, row.username ?? "oauth2", this.secrets.open(row.repoId, row.secret!), row.branch);
   }
 
   private infoOf(row: MirrorRow): MirrorInfo {
@@ -334,7 +347,8 @@ export class MirrorService {
   }
 
   info(project: string): MirrorInfo | null {
-    const row = this.db.mirror(project);
+    const repo = this.db.projectRepo(project);
+    const row = repo ? this.db.mirror(repo) : undefined;
     return row ? this.infoOf(row) : null;
   }
 
@@ -346,7 +360,7 @@ export class MirrorService {
   set(project: string, body: Record<string, unknown>): MirrorInfo {
     const branch = branchOf(body.branch);
     const by = typeof body.by === "string" ? body.by.trim().slice(0, 64) || null : null;
-    const base = { projectId: project, branch, createdAt: Date.now(), createdBy: by, lastAttempt: null, lastOk: null, status: null };
+    const base = { repoId: this.repoOf(project), branch, createdAt: Date.now(), createdBy: by, lastAttempt: null, lastOk: null, status: null };
     let row: MirrorRow;
     if (body.kind === "github-app") {
       if (!this.app) throw new MirrorConfigError("This server has no GitHub App. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE (docs/deploy.md), or use kind \"token\".");
@@ -370,7 +384,7 @@ export class MirrorService {
       if (!token || token.length > 4096 || /\s/.test(token)) throw new MirrorConfigError("token is required: the host's access token with permission to push.");
       const username = body.username === undefined || body.username === null || body.username === "" ? "oauth2" : body.username;
       if (typeof username !== "string" || !/^[^\s:]{1,100}$/.test(username)) throw new MirrorConfigError("username must be one word without spaces or colons.");
-      row = { ...base, kind: "token", repo: null, url: u.href, username, secret: this.secrets.seal(project, token) };
+      row = { ...base, kind: "token", repo: null, url: u.href, username, secret: this.secrets.seal(base.repoId, token) };
     } else throw new MirrorConfigError(`kind must be "github-app" or "token" (got ${JSON.stringify(body.kind)})`);
     this.db.setMirror(row);
     this.log(`mirror ${project}: set to ${this.infoOf(row).label} (${row.kind}, branch ${branch})${by ? ` by ${by}` : ""}`);
@@ -379,14 +393,15 @@ export class MirrorService {
   }
 
   remove(project: string) {
-    const removed = this.db.removeMirror(project);
+    const removed = this.db.removeMirror(this.repoOf(project));
     if (removed) this.log(`mirror ${project}: removed`);
     return removed;
   }
 
   /** A version was named: sync the project's mirror in a moment (a burst of names syncs once). */
   soon(project: string) {
-    if (this.stopped || !this.db.mirror(project)) return;
+    const repo = this.db.projectRepo(project);
+    if (this.stopped || !repo || !this.db.mirror(repo)) return;
     clearTimeout(this.soonTimers.get(project));
     const t = setTimeout(() => {
       this.soonTimers.delete(project);
@@ -408,10 +423,11 @@ export class MirrorService {
   }
 
   private async syncNow(project: string, trigger: MirrorStatus["trigger"]): Promise<MirrorStatus> {
-    const row = this.db.mirror(project);
+    const repo = this.repoOf(project);
+    const row = this.db.mirror(repo);
     if (!row) throw new MirrorConfigError("This project has no mirror.");
     const started = Date.now();
-    this.db.setMirrorSync(project, { lastAttempt: started });
+    this.db.setMirrorSync(repo, { lastAttempt: started });
     let status: MirrorStatus;
     let label = this.infoOf(row).label;
     try {
@@ -425,9 +441,9 @@ export class MirrorService {
       status = { at: started, trigger, result: "error", message };
     }
     // The mirror may have been removed or replaced meanwhile: record only on the same one
-    const now = this.db.mirror(project);
+    const now = this.db.mirror(repo);
     if (now && now.createdAt === row.createdAt)
-      this.db.setMirrorSync(project, { status, ...(status.result === "error" || status.result === "blocked" ? {} : { lastOk: started }) });
+      this.db.setMirrorSync(repo, { status, ...(status.result === "error" || status.result === "blocked" ? {} : { lastOk: started }) });
     (status.result === "error" || status.result === "blocked" || status.result === "diverged" ? this.fail : this.log)(`mirror ${project} (${trigger}): ${status.result}: ${status.message}`);
     this.schedule();
     return status;
@@ -449,8 +465,9 @@ export class MirrorService {
     this.timer = null;
     for (const row of this.db.mirrors()) {
       if (this.stopped) return;
-      if ((row.lastAttempt ?? 0) + this.everyMs > Date.now() || !this.has(row.projectId)) continue;
-      await this.sync(row.projectId, "daily").catch(() => undefined);
+      const project = this.projectOf(row);
+      if ((row.lastAttempt ?? 0) + this.everyMs > Date.now() || !project || !this.has(project)) continue;
+      await this.sync(project, "daily").catch(() => undefined);
     }
     this.schedule();
   }

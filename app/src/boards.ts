@@ -60,6 +60,9 @@ interface MirrorInfo {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const NAME_KEY = "sharedcopper.name";
+/** The organization uploads go into (its slug), until uploads need a sign-in and take the signed-in user's
+ *  (plans/accounts-phase2.md step 5). */
+const ORG_KEY = "sharedcopper.org";
 
 const nameInput = $<HTMLInputElement>("name");
 try {
@@ -71,6 +74,21 @@ nameInput.addEventListener("input", () => {
   try {
     if (nameInput.value.trim()) localStorage.setItem(NAME_KEY, nameInput.value.trim());
     else localStorage.removeItem(NAME_KEY);
+  } catch {
+    // ignore
+  }
+});
+
+const orgInput = $<HTMLInputElement>("org");
+try {
+  orgInput.value = localStorage.getItem(ORG_KEY) ?? "";
+} catch {
+  // storage blocked: type it each time
+}
+orgInput.addEventListener("input", () => {
+  try {
+    if (orgInput.value.trim()) localStorage.setItem(ORG_KEY, orgInput.value.trim());
+    else localStorage.removeItem(ORG_KEY);
   } catch {
     // ignore
   }
@@ -548,6 +566,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   const form = new FormData();
   form.append("title", $<HTMLInputElement>("title").value);
   form.append("by", nameInput.value.trim());
+  form.append("org", orgInput.value.trim());
   submit.disabled = true;
   if (k.kind === "convert") {
     try {

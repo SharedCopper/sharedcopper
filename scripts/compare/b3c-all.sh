@@ -30,7 +30,7 @@ S=$ROOT/scripts
 step mirror bash "$S/mirror-test.sh"
 # B3b, hosting phase 1, B3a and the project pages
 step git bash "$S/git-test.sh" git kicad
-step hosting bash "$S/hosting-test.sh" migrate unload
+step hosting bash "$S/hosting-test.sh" unload
 step import bash "$S/import-test.sh" store flow
 step project bash "$S/project-test.sh"
 # the image, then its end-to-end test and its git remote

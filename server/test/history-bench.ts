@@ -28,9 +28,12 @@ import { parseArgs } from "node:util";
 import type { CapturedOp, ClientMessage, Peer } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import { openData } from "../src/data.ts";
+import { DB_FILE, MetaDb } from "../src/db.ts";
 import type { DocLease } from "../src/doc-host.ts";
 import type { JobRunner } from "../src/jobs.ts";
 import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
+import type { BoardMeta } from "../src/store.ts";
+import { testRepo } from "./test-org.ts";
 
 /** The board store of the server code before B1 (--legacy), as this test drives it. */
 interface LegacyStore {
@@ -219,6 +222,14 @@ const beforeDir = join(out, "before-data");
 const afterDir = join(out, "after-data");
 cpSync(legacyDir, beforeDir, { recursive: true });
 cpSync(legacyDir, afterDir, { recursive: true });
+// This code has no way in for an old data dir's metadata (the repo model's clean slate, plans/repo-model.md):
+// the board's meta.json goes into the database here, in a repo, and the journal is upgraded as before
+{
+  const db = new MetaDb(join(afterDir, DB_FILE));
+  const repo = await testRepo(db);
+  db.addBoard({ ...(JSON.parse(readFileSync(join(boardDir(afterDir), "meta.json"), "utf8")) as Omit<BoardMeta, "repo">), repo });
+  db.close();
+}
 
 const samples = [...new Set([1, Math.round(N * 0.1), Math.round(N * 0.25), Math.round(N * 0.5), Math.round(N * 0.75), Math.round(N * 0.9), N - 1])];
 const timed = <T>(fn: () => T): [T, number] => {
@@ -252,7 +263,7 @@ const what = { kind: "board" as const, id, name: meta.name, title: null };
 // ---- 2b. After: this code opens the same data (the upgrade: the journal indexed), rebuilds the
 // same versions (the first rebuild past a checkpoint's place keeps it: at most K apart, B1c), then again
 const storeOpts = { core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: K, idleMs: 0, log: quiet };
-/** This code's stores on @a dataDir (data.ts: the first open takes the old metadata files in). */
+/** This code's stores on @a dataDir (its database seeded above). */
 async function openStore(dataDir: string) {
   const d = await openData({ ...storeOpts, dataDir });
   const leases: DocLease[] = [];

@@ -42,6 +42,7 @@ import { parseArgs } from "node:util";
 import { WebSocket } from "ws";
 import type { CanonicalOp, CapturedOp } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
+import { testOrg, TEST_ORG } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -148,6 +149,7 @@ const logOf = (cwd: string, range = "HEAD") =>
 let server: ChildProcess | null = null;
 const serverLog: string[] = [];
 async function startServer(dataDir: string, p = port) {
+  testOrg(dataDir);
   const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(p), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, SHAREDCOPPER_REVISION: "git-test" },
@@ -275,6 +277,7 @@ try {
   const live = readTree(join(opt.fixture!, "live"));
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
+  up.set("org", TEST_ORG);
   up.set("by", "Uploader");
   const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
   const id = created.id;

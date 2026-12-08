@@ -12,8 +12,7 @@
 // directories) is in the metadata database (db.ts: trash, and the board's or project's `trash`
 // column), so a page still open on a deleted document is told so when it reconnects, instead of
 // retrying. At start-up, reconcile() takes in what an admin did by hand: an item whose directory is
-// back in place is restored, and a folder removed for good takes its items' records with it. (Before
-// hosting phase 1 each folder held a deleted.json; db-legacy.ts reads those once.)
+// back in place is restored, and a folder removed for good takes its items' records with it.
 //
 // In the hosted design a deletion is the same record (D1) with the document's objects left in place
 // (R2) until the trash is emptied: no move.

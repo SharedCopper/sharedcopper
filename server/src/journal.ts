@@ -25,7 +25,7 @@
 // offsets (8 bytes per group, also on disk as journal.idx) and the groups' costs (4 bytes each, on
 // disk as journal.cost), and reads ranges on demand.
 //
-// File layout (in the document's directory, next to its meta.json):
+// File layout (in the document's directory):
 //
 //   journal.jsonl              one JSON line per accepted op group, seq 1..n (the source of truth;
 //                              format unchanged since M2, so older data dirs open as they are)
@@ -40,8 +40,7 @@
 //   checkpoints/<seq>.<ext>    the same, uncompressed, as written before B1c
 //   snapshot.json + snapshot-<seq>.<ext>   the newest save (start-up shortcut; replaced each time)
 //
-// Version names are metadata: they are in the server's database (db.ts; DbNameStore below), and were
-// in names.json here before hosting phase 1 (db-legacy.ts reads that once into the database).
+// Version names are metadata: they are in the server's database (db.ts; DbNameStore below).
 
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";

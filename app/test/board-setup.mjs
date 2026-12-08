@@ -51,6 +51,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -87,7 +88,7 @@ async function walk(dir) {
 
 const server = spawn(
   process.execPath,
-  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  withTestOrg([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -199,6 +200,7 @@ try {
   const form = new FormData();
   form.append("zip", new Blob([zip]), `${PROJECT}.zip`);
   form.append("by", "Alice");
+  form.set("org", TEST_ORG);
   const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
@@ -887,6 +889,7 @@ try {
     f.append("pro", new Blob([await readFile(join(demos, "video", "video.kicad_pro"))]), "video.kicad_pro");
     f.append("title", "Layers");
     f.append("by", "Erin");
+    f.set("org", TEST_ORG);
     const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
     const board = await r.json();
     if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
@@ -946,6 +949,7 @@ try {
     f.append("pro", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pro`))]), `${BOARD}.kicad_pro`);
     f.append("title", "Board Setup");
     f.append("by", "Alice");
+    f.set("org", TEST_ORG);
     const r = await fetch(`${base}/api/boards`, { method: "POST", body: f });
     const board = await r.json();
     if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);

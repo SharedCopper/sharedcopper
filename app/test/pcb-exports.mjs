@@ -20,6 +20,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -42,7 +43,7 @@ const dataDir = join(out, "data");
 
 const server = spawn(
   process.execPath,
-  [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  withTestOrg([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -123,6 +124,7 @@ try {
   form.append("pro", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pro`))]), `${BOARD}.kicad_pro`);
   form.append("title", "Fab outputs");
   form.append("by", "Alice");
+  form.set("org", TEST_ORG);
   const up = await fetch(`${base}/api/boards`, { method: "POST", body: form });
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);

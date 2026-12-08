@@ -46,10 +46,16 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        loudly without `PUBLIC_URL`. Secret: `BETTER_AUTH_SECRET` (≥32 chars) or generated once into
        `DATA_DIR/auth-secret`. `server/test/accounts-test.ts` 5/5 on Windows; server smoke on sentinel (in the
        playwright image): starts, migrates, `/api/auth/get-session` → `null`, unknown provider → 404.
-3. [ ] **Repo model (current), clean slate**: `repos`, `repo_slug_redirects`, `kicad_projects`, `repo_refs`, boards under
-       projects, git tables keyed by `repoId` + `branch`, mirrors by repo; async `RepoDb`. Upload creates a
-       repo in an org (a lone `.kicad_pcb` wrapped in one).
-4. [ ] **Routing**: `/<org>/<repo>[/<path>]`, `/-/tree|blob|raw/<ref>/…`, `/<org>/<repo>.git/…`, reserved
+3. [x] **Repo model, clean slate** (2026-12-08): `repos`, `repo_slug_redirects`, `repo_refs` (global rows, async
+       in `AccountsDb`), `kicad_projects` (was `projects`: + `repoId`, `dirPath`), boards with `repoId`; git
+       tables keyed by `repoId` + `branch` (`GIT_BRANCH`), mirrors by repo; one migration
+       (`20261208125626_repo_model`). Upload takes an `org` slug (400 without, 404 unknown; no default org) and
+       makes a repo there (`inNewRepo`, deleted if the upload fails). Removed: `db-legacy.ts` (and the data
+       dir take-in), `server_state`, `migrate-test.ts`, hosting-test's `migrate` step, the three old
+       migrations. Added: `server/src/admin.ts` (`user add`: a user and their personal org, for tests and a
+       first self-hosted user), `server/test/test-org.ts`, `server/test/repos-test.ts`, the boards page's
+       Organization field (localStorage; until step 6's pages).
+4. [ ] **Routing** (current): `/<org>/<repo>[/<path>]`, `/-/tree|blob|raw/<ref>/…`, `/<org>/<repo>.git/…`, reserved
        slugs, 301/308 renames; `/p/`, `/b/`, `/git/<id>` removed.
 5. [ ] **Permissions** on every HTTP route, the WebSocket hello (peers carry user ids, names from the
        account), and git (token, push needs editor). Public repos readable signed out. View state per user
@@ -69,13 +75,35 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
   Its docs say keep it in a test-only instance.
 - Drizzle 1.0 has no `relations` export; the `auth` CLI still writes 0.x relations. `auth-schema-post.mjs`
   strips them (the server uses no relational queries).
-- Worktree files are CRLF (`core.autocrlf`): Python edits must keep `newline=''` and match `
-`.
+- Worktree files are CRLF (`core.autocrlf`): Python edits must keep `newline=''` and match `\r\n`.
 - Sentinel's host Node (22.22, distro build) has no TypeScript support (`ERR_NO_TYPESCRIPT`): run the server
   inside an image (`in_image playwright …`, Node 26), as the test scripts do.
 - Step 3 replaces the schema (clean slate): squash `server/drizzle/` into one fresh migration then.
 - `MetaDb` is synchronous on purpose (hosting-phase1.md: an import checks and applies without a pause); keep
   per-document rows there.
+- better-auth 1.7's `internalAdapter.createUser` takes a provisioning source:
+  `error TS2554: Expected 2 arguments, but got 1` without `{ method: "admin" }` (admin.ts, accounts-test).
+- Fixtures are not in git and `in_image` mounts only `$ROOT`: a new rbuild tree needs `.cache/testboards`,
+  `build/src/kicad/demos`, `build/compare/runs/pic_programmer` and `build/history/legacy-<rev>` copied in
+  from an older tree on sentinel (`missing .../pic_programmer/oracle/drc/pic_programmer.kicad_pcb (run
+  scripts/compare/m0-suite.sh first)`; history's legacy fetch is ISSUES.md's codeload 404).
+- unload-test ran git with `spawnSync`: a clone (renders first, ~3.7 s) blocked the test process past the
+  server's 5 s keep-alive, and the next healthz fetch got the closed pooled socket (`TypeError: fetch
+  failed` / `cause: SocketError: other side closed`). Git runs asynchronously there now.
+- history-bench's "after" opened the pre-B1 data dir through the take-in that went with the clean slate
+  (`has boards/ but no sharedcopper.db`): it now puts the board's `meta.json` into a fresh database itself,
+  in a test repo, and the journal upgrade is measured as before.
+
+### Decisions in step 3 the plan didn't cover
+
+- `kicad_projects` stays in the synchronous `MetaDb` (per-document); only repos, redirects and refs are async.
+- The project's `name` column stays (the stem); `urlPath` waits for step 4.
+- Deleting a project or board leaves its repo row; repo trash comes with step 4 or 6.
+- Mirror tokens are sealed with the repo id as AAD (was the project id).
+- The git and mirror APIs stay keyed by project id (`/git/<id>`), mapped to the repo inside.
+- `repo_refs` has its table and methods, not yet written by the git bridge (step 4, with branches).
+- `project_files` stays; `repo_assets` is left to B3d.
+- A new repo is private by default.
 
 ## Open questions (recommendation first)
 
@@ -88,6 +116,9 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
 ## Progress
 
 - 2026-12-08: worktree `accounts` from `495b463`; plan written; step 2 done.
+- 2026-12-08: step 3 done. Sentinel: accounts + repos 10/10, git 47/47, mirror 35/35, import store 28/28 +
+  flow + cairo 8/8, hosting unload 16/16, history bench + ops 65/65, project (cairo) 20/20. Not run: the
+  image tests (git-image, deploy, exchange scratch), which build the Docker image.
 
 ## Things not to do
 

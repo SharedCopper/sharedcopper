@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "5b0e32a6-4daf-4073-829b-a1cf617f559f",
+  "id": "e2c55869-96ff-487a-bdbd-ede0c3ea2866",
   "prevIds": [
-    "33ef4ff2-d758-4ab6-896e-c402d36429df"
+    "00000000-0000-0000-0000-000000000000"
   ],
   "ddl": [
     {
@@ -35,11 +35,19 @@
       "entityType": "tables"
     },
     {
-      "name": "projects",
+      "name": "kicad_projects",
       "entityType": "tables"
     },
     {
-      "name": "server_state",
+      "name": "repo_refs",
+      "entityType": "tables"
+    },
+    {
+      "name": "repo_slug_redirects",
+      "entityType": "tables"
+    },
+    {
+      "name": "repos",
       "entityType": "tables"
     },
     {
@@ -178,6 +186,16 @@
     },
     {
       "table": "boards",
+      "name": "repo_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "boards",
       "name": "project",
       "type": "text",
       "notNull": false,
@@ -198,7 +216,17 @@
     },
     {
       "table": "git_commits",
-      "name": "project_id",
+      "name": "repo_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "git_commits",
+      "name": "branch",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -278,7 +306,7 @@
     },
     {
       "table": "git_mirrors",
-      "name": "project_id",
+      "name": "repo_id",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -398,9 +426,19 @@
     },
     {
       "table": "git_push_pending",
-      "name": "project_id",
+      "name": "repo_id",
       "type": "text",
-      "notNull": false,
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "git_push_pending",
+      "name": "branch",
+      "type": "text",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -707,7 +745,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "id",
       "type": "text",
       "notNull": false,
@@ -717,7 +755,27 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
+      "name": "repo_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "kicad_projects",
+      "name": "dir_path",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "kicad_projects",
       "name": "name",
       "type": "text",
       "notNull": true,
@@ -727,7 +785,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "title",
       "type": "text",
       "notNull": false,
@@ -737,7 +795,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "created_at",
       "type": "real",
       "notNull": true,
@@ -747,7 +805,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "uploaded_by",
       "type": "text",
       "notNull": false,
@@ -757,7 +815,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "root",
       "type": "text",
       "notNull": true,
@@ -767,7 +825,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "skipped",
       "type": "text",
       "notNull": true,
@@ -777,7 +835,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "sheets",
       "type": "text",
       "notNull": true,
@@ -787,7 +845,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "file_version",
       "type": "integer",
       "notNull": false,
@@ -797,7 +855,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "generator_version",
       "type": "text",
       "notNull": false,
@@ -807,7 +865,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "board",
       "type": "text",
       "notNull": false,
@@ -817,7 +875,7 @@
       "entityType": "columns"
     },
     {
-      "table": "projects",
+      "table": "kicad_projects",
       "name": "trash",
       "type": "text",
       "notNull": false,
@@ -827,8 +885,88 @@
       "entityType": "columns"
     },
     {
-      "table": "server_state",
-      "name": "key",
+      "table": "repo_refs",
+      "name": "repo_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_refs",
+      "name": "ref_name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_refs",
+      "name": "sha",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_refs",
+      "name": "kind",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "org_slug",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "repo_slug",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "repo_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "created_at",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "id",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -837,10 +975,110 @@
       "entityType": "columns"
     },
     {
-      "table": "server_state",
-      "name": "value",
+      "table": "repos",
+      "name": "org_id",
       "type": "text",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "slug",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "description",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "visibility",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "default_branch",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "mirror_merge_policy",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "manifest",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "created_at",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "created_by",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "repos",
+      "name": "trash",
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -1831,7 +2069,7 @@
       "name": "git_commits_sha",
       "columns": [
         {
-          "value": "project_id",
+          "value": "repo_id",
           "isExpression": false
         },
         {
@@ -1840,6 +2078,24 @@
         }
       ],
       "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "repos",
+      "name": "repos_org_slug",
+      "columns": [
+        {
+          "value": "org_id",
+          "isExpression": false
+        },
+        {
+          "value": "slug",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
       "where": null,
       "origin": "manual",
       "entityType": "indexes"
@@ -2013,12 +2269,27 @@
       "entityType": "indexes"
     },
     {
-      "table": "git_commits",
-      "name": "fk_git_commits_project_id_projects_id_fk",
+      "table": "boards",
+      "name": "fk_boards_repo_id_repos_id_fk",
       "columns": [
-        "project_id"
+        "repo_id"
       ],
-      "tableTo": "projects",
+      "tableTo": "repos",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "git_commits",
+      "name": "fk_git_commits_repo_id_repos_id_fk",
+      "columns": [
+        "repo_id"
+      ],
+      "tableTo": "repos",
       "columnsTo": [
         "id"
       ],
@@ -2029,11 +2300,11 @@
     },
     {
       "table": "git_mirrors",
-      "name": "fk_git_mirrors_project_id_projects_id_fk",
+      "name": "fk_git_mirrors_repo_id_repos_id_fk",
       "columns": [
-        "project_id"
+        "repo_id"
       ],
-      "tableTo": "projects",
+      "tableTo": "repos",
       "columnsTo": [
         "id"
       ],
@@ -2044,11 +2315,11 @@
     },
     {
       "table": "git_push_pending",
-      "name": "fk_git_push_pending_project_id_projects_id_fk",
+      "name": "fk_git_push_pending_repo_id_repos_id_fk",
       "columns": [
-        "project_id"
+        "repo_id"
       ],
-      "tableTo": "projects",
+      "tableTo": "repos",
       "columnsTo": [
         "id"
       ],
@@ -2076,11 +2347,11 @@
     },
     {
       "table": "imports",
-      "name": "fk_imports_project_id_projects_id_fk",
+      "name": "fk_imports_project_id_kicad_projects_id_fk",
       "columns": [
         "project_id"
       ],
-      "tableTo": "projects",
+      "tableTo": "kicad_projects",
       "columnsTo": [
         "id"
       ],
@@ -2091,16 +2362,91 @@
     },
     {
       "table": "project_files",
-      "name": "fk_project_files_project_id_projects_id_fk",
+      "name": "fk_project_files_project_id_kicad_projects_id_fk",
       "columns": [
         "project_id"
       ],
-      "tableTo": "projects",
+      "tableTo": "kicad_projects",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "kicad_projects",
+      "name": "fk_kicad_projects_repo_id_repos_id_fk",
+      "columns": [
+        "repo_id"
+      ],
+      "tableTo": "repos",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "repo_refs",
+      "name": "fk_repo_refs_repo_id_repos_id_fk",
+      "columns": [
+        "repo_id"
+      ],
+      "tableTo": "repos",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "fk_repo_slug_redirects_repo_id_repos_id_fk",
+      "columns": [
+        "repo_id"
+      ],
+      "tableTo": "repos",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "repos",
+      "name": "fk_repos_org_id_organization_id_fk",
+      "columns": [
+        "org_id"
+      ],
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "RESTRICT",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "repos",
+      "name": "fk_repos_created_by_user_id_fk",
+      "columns": [
+        "created_by"
+      ],
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
       "nameExplicit": false,
       "entityType": "fks"
     },
@@ -2213,8 +2559,19 @@
       "table": "git_commits",
       "name": "git_commits_pk",
       "columns": [
-        "project_id",
+        "repo_id",
+        "branch",
         "n"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "git_push_pending",
+      "name": "git_push_pending_pk",
+      "columns": [
+        "repo_id",
+        "branch"
       ],
       "nameExplicit": false,
       "entityType": "pks"
@@ -2251,6 +2608,26 @@
       "entityType": "pks"
     },
     {
+      "table": "repo_refs",
+      "name": "repo_refs_pk",
+      "columns": [
+        "repo_id",
+        "ref_name"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "repo_slug_redirects",
+      "name": "repo_slug_redirects_pk",
+      "columns": [
+        "org_slug",
+        "repo_slug"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "version_names",
       "name": "version_names_pk",
       "columns": [
@@ -2273,23 +2650,14 @@
       "table": "git_mirrors",
       "name": "git_mirrors_pk",
       "columns": [
-        "project_id"
+        "repo_id"
       ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
-      "table": "git_push_pending",
-      "name": "git_push_pending_pk",
-      "columns": [
-        "project_id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "projects",
-      "name": "projects_pk",
+      "table": "kicad_projects",
+      "name": "kicad_projects_pk",
       "columns": [
         "id"
       ],
@@ -2297,10 +2665,10 @@
       "entityType": "pks"
     },
     {
-      "table": "server_state",
-      "name": "server_state_pk",
+      "table": "repos",
+      "name": "repos_pk",
       "columns": [
-        "key"
+        "id"
       ],
       "nameExplicit": false,
       "entityType": "pks"

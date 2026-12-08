@@ -35,6 +35,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { testOrg, TEST_ORG } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -146,6 +147,7 @@ const appEnv = { GITHUB_APP_ID: APP_ID, GITHUB_APP_PRIVATE_KEY_FILE: join(out, "
 async function startServer(dataDir: string, extra: Record<string, string>) {
   const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", MIRROR_KEY_FILE: join(out, "mirror.key"), ...extra };
   for (const k of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_FILE", "GITHUB_API_URL", "GITHUB_URL", "GIT_MIRROR_EVERY_H"]) if (!(k in extra)) delete env[k];
+  testOrg(dataDir);
   const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], { stdio: ["ignore", "pipe", "pipe"], env });
   const lines: string[] = [];
   s.stdout!.on("data", (d) => (lines.push(String(d)), serverLog.push(String(d))));
@@ -205,6 +207,7 @@ try {
   const live = readTree(join(opt.fixture!, "live"));
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
+  up.set("org", TEST_ORG);
   up.set("by", "Uploader");
   const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
   const id = created.id;

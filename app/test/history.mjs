@@ -23,6 +23,7 @@ import { existsSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -41,7 +42,7 @@ const dataDir = join(out, "data");
 const serverLog = [];
 const server = spawn(
   process.execPath,
-  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "history-test" } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -64,6 +65,7 @@ form.set("pcb", new Blob([await readFile(boardPath)]), basename(boardPath));
 const proPath = boardPath.replace(/\.kicad_pcb$/, ".kicad_pro");
 if (existsSync(proPath)) form.set("pro", new Blob([await readFile(proPath)]), basename(proPath));
 form.set("by", "Alice");
+form.set("org", TEST_ORG);
 const up = await fetch(`${base}/api/boards`, { method: "POST", body: form });
 if (!up.ok) throw new Error(`upload failed: ${up.status} ${await up.text()}`);
 const { id } = await up.json();
@@ -676,6 +678,7 @@ async function vmeTiming() {
   form.set("pcb", new Blob([await readFile(opt("vme"))]), "vme-wren.kicad_pcb");
   const vpro = opt("vme").replace(/\.kicad_pcb$/, ".kicad_pro");
   if (existsSync(vpro)) form.set("pro", new Blob([await readFile(vpro)]), "vme-wren.kicad_pro");
+  form.set("org", TEST_ORG);
   const { id: vid } = await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
   const page = await ctx.newPage();
@@ -719,6 +722,7 @@ async function schematicHistory() {
   const zip = new FormData();
   zip.set("zip", new Blob([zipSync(files)]), "complex_hierarchy.zip");
   zip.set("by", "Alice");
+  zip.set("org", TEST_ORG);
   const res = await fetch(`${base}/api/projects`, { method: "POST", body: zip });
   if (!res.ok) throw new Error(`project upload: ${res.status} ${await res.text()}`);
   const pid = (await res.json()).id;

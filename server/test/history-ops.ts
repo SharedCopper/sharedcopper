@@ -37,6 +37,7 @@ import { loadCore, type KiCadCore } from "../src/core.ts";
 import type { JobRunner } from "../src/jobs.ts";
 import { FileCheckpointStore } from "../src/journal.ts";
 import { openData } from "../src/data.ts";
+import { testRepo } from "./test-org.ts";
 import type { DocLease } from "../src/doc-host.ts";
 import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
 
@@ -83,7 +84,7 @@ async function openStore(dataDir: string, checkpointReplayMs?: number) {
   const d = await openData({ ...storeOpts, checkpointReplayMs, dataDir });
   const leases: DocLease[] = [];
   return {
-    create: (input: { pcb: Uint8Array; pro: Uint8Array | null; fileName: string }) => d.boards!.create(input),
+    create: async (input: { pcb: Uint8Array; pro: Uint8Array | null; fileName: string }) => d.boards!.create({ ...input, repo: await testRepo(d.db!) }),
     session: async (doc: string) => {
       const l = await d.host.acquire(doc);
       if (!l) throw new Error(`no document ${doc}`);

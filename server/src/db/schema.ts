@@ -4,15 +4,77 @@
 // schema, the same for the self-hosted server's SQLite file and for Cloudflare D1. Migrations are
 // generated from it into server/drizzle/ (`bun run db:generate`) and applied at start-up (db.ts).
 //
-// Times are milliseconds since the epoch (UTC), as the JSON files had them, except the trash's `at`
-// (an ISO string, as before). JSON columns hold what the files held, as written.
+// The repo model (plans/repo-model.md, accounts phase 2 step 3): Org (better-auth's organization) ->
+// Repo -> KiCad project (0..N; one today) -> documents (its schematic, its board). A board uploaded alone
+// is wrapped in a repo of its own. Started clean (no migration from the schema before it).
+//
+// Times are milliseconds since the epoch (UTC), except the trash's `at` (an ISO string) and better-auth's
+// columns (its own). JSON columns hold what the server wrote, as written.
 
-import { foreignKey, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 
 /** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
  *  passkeys and API keys, generated (`bun run auth:schema`). */
 export * from "./auth-schema.ts";
+import { organization, user } from "./auth-schema.ts";
+
+/** Repos (/<org>/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
+ *  asynchronous repository; D1 when hosted). */
+export const repos = sqliteTable(
+  "repos",
+  {
+    id: text().primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "restrict" }),
+    /** /<org>/<slug> (slugs.ts), unique in its org. */
+    slug: text().notNull(),
+    name: text().notNull(),
+    description: text(),
+    visibility: text().notNull().$type<"public" | "private">(),
+    defaultBranch: text("default_branch").notNull(),
+    /** How a mirror's commits that touch other paths than SharedCopper's are taken in (B3c). */
+    mirrorMergePolicy: text("mirror_merge_policy").notNull().$type<"auto-disjoint" | "ff-only">(),
+    /** The repo's parsed sharedcopper.yaml, if it has one. */
+    manifest: text({ mode: "json" }).$type<unknown>(),
+    createdAt: real("created_at").notNull(),
+    /** The user who made it (null: made before accounts were required). */
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    /** The trash folder holding it (null: not deleted). */
+    trash: text(),
+  },
+  (t) => [uniqueIndex("repos_org_slug").on(t.orgId, t.slug)],
+);
+
+/** An org's or repo's old names (a rename or transfer): /<orgSlug>/<repoSlug> redirects (301/308) to the repo. */
+export const repoSlugRedirects = sqliteTable(
+  "repo_slug_redirects",
+  {
+    orgSlug: text("org_slug").notNull(),
+    repoSlug: text("repo_slug").notNull(),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    createdAt: real("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgSlug, t.repoSlug] })],
+);
+
+/** A repo's branches and tags as git last had them: URL routing reads refs here, not from git. */
+export const repoRefs = sqliteTable(
+  "repo_refs",
+  {
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    /** The full ref name, e.g. refs/heads/master. */
+    refName: text("ref_name").notNull(),
+    sha: text().notNull(),
+    kind: text().notNull().$type<"branch" | "tag">(),
+  },
+  (t) => [primaryKey({ columns: [t.repoId, t.refName] })],
+);
 
 /** Boards (each also a document: its journal, checkpoints and snapshot are its storage, journal.ts). */
 export const boards = sqliteTable("boards", {
@@ -27,15 +89,25 @@ export const boards = sqliteTable("boards", {
   generatorVersion: text("generator_version"),
   hasPro: integer("has_pro", { mode: "boolean" }).notNull(),
   bytes: integer().notNull(),
-  /** The project it belongs to (projects.id), if any. */
+  /** Its repo: its project's, or its own when uploaded alone. */
+  repoId: text("repo_id")
+    .notNull()
+    .references(() => repos.id, { onDelete: "cascade" }),
+  /** The project it belongs to (kicad_projects.id), if any. */
   project: text(),
   /** The trash folder holding it (null: not deleted). */
   trash: text(),
 });
 
-/** Projects: a .kicad_pro, its sheet hierarchy, its board (boards.id) and files. */
-export const projects = sqliteTable("projects", {
+/** KiCad projects: a .kicad_pro in a repo, its sheet hierarchy, its board (boards.id) and files. */
+export const projects = sqliteTable("kicad_projects", {
   id: text().primaryKey(),
+  repoId: text("repo_id")
+    .notNull()
+    .references(() => repos.id, { onDelete: "cascade" }),
+  /** Its directory in the repo ("" for the root). */
+  dirPath: text("dir_path").notNull(),
+  /** The .kicad_pro's stem. */
   name: text().notNull(),
   title: text(),
   createdAt: real("created_at").notNull(),
@@ -121,14 +193,15 @@ export const versionNames = sqliteTable(
   (t) => [primaryKey({ columns: [t.doc, t.seq] })],
 );
 
-/** The git remote (B3b): each commit SharedCopper made or took, in order (n = 1, 2, ...), and the
- *  state it is; `master` follows the last. */
+/** The git remote (B3b): each commit SharedCopper made or took on a branch of a repo, in order
+ *  (n = 1, 2, ...), and the state it is; the branch follows the last. */
 export const gitCommits = sqliteTable(
   "git_commits",
   {
-    projectId: text("project_id")
+    repoId: text("repo_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => repos.id, { onDelete: "cascade" }),
+    branch: text().notNull(),
     n: integer().notNull(),
     sha: text().notNull(),
     schematic: integer().notNull(),
@@ -137,27 +210,32 @@ export const gitCommits = sqliteTable(
     kind: text().notNull(),
     at: real().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.n] }), index("git_commits_sha").on(t.projectId, t.sha)],
+  (t) => [primaryKey({ columns: [t.repoId, t.branch, t.n] }), index("git_commits_sha").on(t.repoId, t.sha)],
 );
 
-/** A push imported while receive-pack still had to move master (git.ts settlePending). */
-export const gitPushPending = sqliteTable("git_push_pending", {
-  projectId: text("project_id")
-    .primaryKey()
-    .references(() => projects.id, { onDelete: "cascade" }),
-  sha: text().notNull(),
-  schematic: integer().notNull(),
-  board: integer(),
-  imports: integer().notNull(),
-  kind: text().notNull(),
-  at: real().notNull(),
-});
+/** A push imported while receive-pack still had to move its branch (git.ts settlePending). */
+export const gitPushPending = sqliteTable(
+  "git_push_pending",
+  {
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    branch: text().notNull(),
+    sha: text().notNull(),
+    schematic: integer().notNull(),
+    board: integer(),
+    imports: integer().notNull(),
+    kind: text().notNull(),
+    at: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repoId, t.branch] })],
+);
 
-/** A project's mirror on GitHub or another git host (B3c, git-mirror.ts): where, and how its last sync went. */
+/** A repo's mirror on GitHub or another git host (B3c, git-mirror.ts): where, and how its last sync went. */
 export const gitMirrors = sqliteTable("git_mirrors", {
-  projectId: text("project_id")
+  repoId: text("repo_id")
     .primaryKey()
-    .references(() => projects.id, { onDelete: "cascade" }),
+    .references(() => repos.id, { onDelete: "cascade" }),
   /** "github-app" (repo) or "token" (url, username, secret). */
   kind: text().notNull().$type<"github-app" | "token">(),
   /** owner/name, for the GitHub App. */
@@ -187,10 +265,4 @@ export const trash = sqliteTable("trash", {
   deleted: text({ mode: "json" }).$type<DeletedDoc[]>().notNull(),
   /** The directories moved, relative to the data dir, one per deleted item. */
   dirs: text({ mode: "json" }).$type<string[]>().notNull(),
-});
-
-/** The server's own state: what the start-up migration of a data dir did, and when. */
-export const serverState = sqliteTable("server_state", {
-  key: text().primaryKey(),
-  value: text({ mode: "json" }).notNull(),
 });

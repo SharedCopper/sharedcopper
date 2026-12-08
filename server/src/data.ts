@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The server's documents and data, put together (main.ts, and the store-level tests): the document
-// host (doc-host.ts) and, with a data directory, the metadata database (db.ts; the directory's older
-// metadata files taken in on the first start, db-legacy.ts), the blobs (blobs.ts), the trash
-// (trash.ts, with what was done to it by hand taken in), and the boards and projects on them.
+// host (doc-host.ts) and, with a data directory, the metadata database (db.ts), the blobs (blobs.ts), the
+// trash (trash.ts, with what was done to it by hand taken in), and the boards and projects on them.
+//
+// The repo model started over (accounts phase 2, plans/repo-model.md "clean slate"): a data dir with
+// documents but no database (from before hosting phase 1) stops the server, as one with the old database
+// does (db.ts), instead of starting empty beside them.
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FsBlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
-import { importLegacy } from "./db-legacy.ts";
 import { LocalDocHost } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
@@ -53,9 +55,15 @@ export async function openData(opts: DataOptions) {
 
   const dataDir = resolve(opts.dataDir);
   mkdirSync(dataDir, { recursive: true });
+  if (!existsSync(join(dataDir, DB_FILE)))
+    for (const dir of ["boards", "projects"])
+      if (existsSync(join(dataDir, dir)) && readdirSync(join(dataDir, dir)).length)
+        throw new Error(
+          `${dataDir} has ${dir}/ but no ${DB_FILE}: it is from before hosting phase 1, and the repo model ` +
+            "(accounts phase 2) started over without a migration (plans/repo-model.md, \"clean slate\"): back it up, then start with an empty data dir",
+        );
   const db = new MetaDb(join(dataDir, DB_FILE));
   const blobs = new FsBlobStore(dataDir);
-  await importLegacy(dataDir, db, blobs, log);
   trash = new Trash(dataDir, db, log);
   trash.reconcile();
   const common = { dataDir, core: opts.core, jobs: opts.jobs, db, blobs, host, trash, checkpointEvery: opts.checkpointEvery, checkpointReplayMs: opts.checkpointReplayMs, log };

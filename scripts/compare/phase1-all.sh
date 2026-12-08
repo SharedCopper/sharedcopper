@@ -26,7 +26,7 @@ step() { # name command...
 
 S=$ROOT/scripts
 # Phase 1
-step hosting bash "$S/hosting-test.sh" migrate unload
+step hosting bash "$S/hosting-test.sh" unload
 # B3b, B3a, and the suites around the documents
 step git bash "$S/git-test.sh" git kicad
 step import bash "$S/import-test.sh" store flow cairo webgpu

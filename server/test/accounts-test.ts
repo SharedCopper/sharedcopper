@@ -35,7 +35,7 @@ const ctx = await testAuth.$context;
 
 /** A user as sign-up makes one (better-auth's internal adapter, so the create hooks run). */
 async function signUp(email: string, name: string, login?: string) {
-  return ctx.internalAdapter.createUser({ email, name, ...(login ? { login } : {}) });
+  return ctx.internalAdapter.createUser({ email, name, ...(login ? { login } : {}) }, { method: "admin" });
 }
 
 let http: ReturnType<typeof createServer>;

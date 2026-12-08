@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -35,7 +36,7 @@ await mkdir(out, { recursive: true });
 
 const server = spawn(
   process.execPath,
-  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")],
+  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -102,6 +103,7 @@ async function submit(page) {
 
 async function convert(file, where) {
   const { page, requests } = await listPage();
+  await page.fill("#org", TEST_ORG);
   await page.setInputFiles("#files", join(data, file));
   if (where === "server") await page.click('#convert-where button[data-where="server"]');
   else await page.click('#convert-where button[data-where="browser"]');
@@ -122,6 +124,7 @@ try {
   // C1
   {
     const { page, requests } = await listPage();
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", join(data, "../../../../demos/ecc83/ecc83-pp.kicad_pcb"));
     check("C1 the choice is not shown for a KiCad board", await page.isHidden("#convert"));
     await page.click("#submit");
@@ -141,6 +144,7 @@ try {
   // C2: the choice's default
   {
     const { page } = await listPage();
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", join(data, files[0][1]));
     check("C2 the choice is shown, In this browser checked",
       (await page.isVisible("#convert")) && (await page.getAttribute('#convert-where button[data-where="browser"]', "aria-checked")) === "true");
@@ -152,12 +156,14 @@ try {
   // C3: remembered, and by keyboard
   {
     const { page } = await listPage();
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", join(data, files[0][1]));
     await page.focus('#convert-where button[data-where="browser"]');
     await page.keyboard.press("ArrowRight");
     check("C3 the arrow keys choose On the server",
       (await page.getAttribute('#convert-where button[data-where="server"]', "aria-checked")) === "true");
     await page.reload();
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", join(data, files[0][1]));
     check("C3 the choice is remembered after a reload",
       (await page.getAttribute('#convert-where button[data-where="server"]', "aria-checked")) === "true");
@@ -201,6 +207,7 @@ try {
   // C6
   {
     const { page } = await listPage({ width: 390, height: 800 });
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", join(data, files[0][1]));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const box = await page.locator("#convert-where").boundingBox();

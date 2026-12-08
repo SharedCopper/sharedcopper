@@ -17,6 +17,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
+import { TEST_ORG } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -135,6 +136,7 @@ try {
     const L = await openClient("Lister");
     await L.page.goto(`${base}/`);
     await L.page.fill("#name", "Lister");
+    await L.page.fill("#org", TEST_ORG);
     await L.page.setInputFiles("#files", [board, board.replace(/\.kicad_pcb$/, ".kicad_pro")]);
     await L.page.fill("#title", "ESP-XB2 head (deploy test)");
     const t0 = Date.now();

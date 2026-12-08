@@ -269,10 +269,8 @@ Hosting phase 1 (results: [hosting-phase1-results.md](hosting-phase1-results.md)
 [seams.md](../design/seams.md)): the metadata database, blobs and the document host, idle documents closed:
 
 ```bash
-bash scripts/hosting-test.sh           # migrate (server/test/migrate-test.ts: the server code before phase 1 writes a data dir
-                                       # with every feature, this one takes it in, the API says the same) and unload
-                                       # (server/test/unload-test.ts: idle close and reopen on every path, memory, reopen time);
-                                       # .cache/testboards/esp-xb2-live/native.zip (the live project, optional) -> build/hosting/
+bash scripts/hosting-test.sh           # unload (server/test/unload-test.ts: idle close and reopen on every path, memory,
+                                       # reopen time) -> build/hosting/ (the migrate step went with the repo model's clean slate)
 bash scripts/compare/phase1-all.sh     # the above, the remote and import tests, the suites around the documents, the image, deploy-test
 ```
 

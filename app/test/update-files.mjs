@@ -20,6 +20,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -38,7 +39,7 @@ const { zipSync, unzipSync } = createRequire(opt("server"))("fflate");
 const serverLog = [];
 const server = spawn(
   process.execPath,
-  [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")],
+  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "update-files-test" } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -73,6 +74,7 @@ const live = await readTree(join(fixture, "live"));
 const up = new FormData();
 up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, new Uint8Array(d)])))]), "esp-xb2-head.zip");
 up.set("by", "Alice");
+up.set("org", TEST_ORG);
 const upRes = await fetch(`${base}/api/projects`, { method: "POST", body: up });
 if (!upRes.ok) throw new Error(`upload: ${upRes.status} ${await upRes.text()}`);
 const project = await upRes.json();

@@ -19,20 +19,21 @@
 //     project download and the BOM export; /healthz counts the open documents
 //
 //   node --expose-gc server/test/unload-test.ts --core <dir> --fonts <dir> --fixture <esp-xb2-import> \
-//     [--data <a data dir with the ESP-XB2 project, e.g. migrate-test's>] [--vme <vme-wren.kicad_pcb>] --out <dir>
+//     [--data <a data dir with the ESP-XB2 project>] [--vme <vme-wren.kicad_pcb>] --out <dir>
 // Writes <out>/results.json; exits 1 if any check fails.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { WebSocket } from "ws";
 import type { CanonicalOp, CapturedOp, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import { openData, type Data } from "../src/data.ts";
+import { testOrg, testRepo, TEST_ORG } from "./test-org.ts";
 import type { DocLease } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
 import type { DocSession } from "../src/session.ts";
@@ -207,7 +208,7 @@ try {
   // ---- 1. store level
   const dir1 = join(out, "store-data");
   let d: Data = await openData({ ...dataOpts(dir1), core, jobs });
-  const meta = await d.projects!.create({ files: new Map(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])), title: "Unload test" });
+  const meta = await d.projects!.create({ files: new Map(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])), title: "Unload test", repo: await testRepo(d.db!) });
   const schId = `sch:${meta.id}`;
   const boardId = meta.board!;
   {
@@ -281,12 +282,12 @@ try {
     if (opt.data) cpSync(opt.data, dir, { recursive: true });
     d = await openData({ ...dataOpts(dir), core, jobs });
     const projects = d.projects!.list();
-    const a = projects.find((p) => p.name === "esp-xb2-head")?.id ?? (await d.projects!.create({ files: new Map(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])) })).id;
+    const a = projects.find((p) => p.name === "esp-xb2-head")?.id ?? (await d.projects!.create({ files: new Map(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])), repo: await testRepo(d.db!) })).id;
     // A second project of the same files, as uploaded
     const copyFiles = new Map<string, Uint8Array>();
     for (const f of d.projects!.meta(a).files) copyFiles.set(`esp-xb2-head/${f.path}`, (await d.projects!.file(a, f.path))!);
     const copies: string[] = [];
-    for (let i = 1; i < 6; i++) copies.push((await d.projects!.create({ files: copyFiles, title: `Copy ${i}` })).id);
+    for (let i = 1; i < 6; i++) copies.push((await d.projects!.create({ files: copyFiles, title: `Copy ${i}`, repo: await testRepo(d.db!) })).id);
     d.host.close();
     d.db!.close();
     memory.esp = measure(dir, [a, ...copies]);
@@ -299,7 +300,7 @@ try {
     const proPath = opt.vme.replace(/\.kicad_pcb$/, ".kicad_pro");
     const pro = existsSync(proPath) ? readFileSync(proPath) : null;
     const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push((await d.boards!.create({ pcb, pro, fileName: "vme-wren.kicad_pcb", title: `Copy ${i}` })).id);
+    for (let i = 0; i < 5; i++) ids.push((await d.boards!.create({ pcb, pro, fileName: "vme-wren.kicad_pcb", title: `Copy ${i}`, repo: await testRepo(d.db!) })).id);
     d.host.close();
     d.db!.close();
     memory.vme = measure(dir, ids);
@@ -320,11 +321,18 @@ try {
   const dir3 = join(out, "server-data");
   const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
   writeFileSync(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n");
-  const gitOk = (cwd: string, args: string[]) => {
-    const r = spawnSync("git", ["-c", "user.name=Carol", "-c", "user.email=carol@example.com", ...args], { cwd, env: gitEnv, encoding: "utf8" });
-    if (r.status) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
-    return r.stdout + r.stderr;
+  // Asynchronous: a git command that blocked this process (spawnSync) for longer than the server's keep-alive
+  // timeout (5 s; a clone renders first) left fetch's pooled socket closed under it ("fetch failed": "other
+  // side closed")
+  const gitOk = async (cwd: string, args: string[]) => {
+    try {
+      const r = await promisify(execFile)("git", ["-c", "user.name=Carol", "-c", "user.email=carol@example.com", ...args], { cwd, env: gitEnv, encoding: "utf8" });
+      return r.stdout + r.stderr;
+    } catch (e) {
+      throw new Error(`git ${args.join(" ")}: ${(e as { stderr?: string }).stderr ?? e}`);
+    }
   };
+  testOrg(dir3);
   const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dir3, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, DOC_IDLE_S: "1", SHAREDCOPPER_REVISION: "unload-test" },
@@ -345,6 +353,7 @@ try {
   };
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(fixture).map(([p, x]) => [`esp-xb2-head/${p}`, x])))]), "esp-xb2-head.zip");
+  up.set("org", TEST_ORG);
   const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string };
   const sch = `sch:${created.id}`;
 
@@ -407,12 +416,12 @@ try {
   // Git: clone after a close, a push after another
   await allClosed();
   const clone = join(out, "clone");
-  gitOk(out, ["clone", `${base}/git/${created.id}`, "clone"]);
+  await gitOk(out, ["clone", `${base}/git/${created.id}`, "clone"]);
   await allClosed();
   const lib = join(clone, "lib/ESP-XB2.pretty/Castellated_1x1.kicad_mod");
   writeFileSync(lib, readFileSync(lib, "utf8").replace(/\(descr "/, '(descr "pushed '));
-  gitOk(clone, ["commit", "-am", "After a close"]);
-  const pushed = gitOk(clone, ["push"]);
+  await gitOk(clone, ["commit", "-am", "After a close"]);
+  const pushed = await gitOk(clone, ["push"]);
   check("git after a close: a clone with the edits, and a push", readFileSync(join(clone, "esp-xb2-head.kicad_sch"), "utf8").includes("RESUME-2") && /SharedCopper: imported/.test(pushed), pushed.split("\n")[0]);
 
   // An import, the project download and the BOM, each after a close
@@ -438,7 +447,8 @@ try {
   results.serverClosesLogged = closes;
 } catch (e) {
   status = 1;
-  check("the test ran to the end", false, String((e as Error).stack ?? e));
+  const cause = (e as Error).cause;
+  check("the test ran to the end", false, String((e as Error).stack ?? e) + (cause ? `\ncause: ${(cause as Error).stack ?? cause}` : ""));
 } finally {
   if (server && server.exitCode === null) {
     const exited = new Promise((r) => server!.once("exit", r));

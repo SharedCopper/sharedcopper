@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The server's metadata (hosting phase 1; docs/design/seams.md "Db"): boards and projects, a
-// project's files (path -> blob) and imports, version names, the git remote's commit mapping, the
-// projects' mirrors (B3c), and the trash's records, in SQL through Drizzle (schema: db/schema.ts, migrations: server/drizzle/).
+// The server's metadata (hosting phase 1; docs/design/seams.md "Db"): boards and KiCad projects, a
+// project's files (path -> blob) and imports, version names, the git remote's commit mapping per repo
+// and branch, the repos' mirrors (B3c), and the trash's records, in SQL through Drizzle (schema:
+// db/schema.ts, migrations: server/drizzle/). Repos themselves, and accounts, are global rows: the
+// asynchronous repository in accounts-db.ts.
 // One backend today, a SQLite file in the data directory (<data>/sharedcopper.db, node:sqlite);
 // Cloudflare D1 takes the same schema and migrations.
 //
@@ -10,8 +12,8 @@
 // node:sqlite (and a Durable Object's SQLite) are. Callers that must change several tables together
 // (an import) wrap the calls in transaction().
 //
-// The data directory's older metadata files (meta.json, imports.jsonl, names.json, commits.jsonl,
-// push-pending.json, trash/*/deleted.json) are read once, into these tables, by db-legacy.ts.
+// A database from before the repo model (accounts phase 2: a clean slate, plans/repo-model.md) stops the
+// server: see checkCleanSlate().
 
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -62,8 +64,22 @@ export class MetaDb {
     this.client = new DatabaseSync(path, { enableForeignKeyConstraints: true });
     // WAL: readers never wait for the writer; a crash loses no committed transaction
     this.client.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;");
+    this.checkCleanSlate();
     this.d = drizzle({ client: this.client });
     migrate(this.d, { migrationsFolder: MIGRATIONS });
+  }
+
+  /** The repo model started the schema over (no migration from what came before it): a database with the
+   *  old `projects` table is refused, rather than upgraded wrongly or half-read. */
+  private checkCleanSlate() {
+    const old = this.client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get();
+    if (old) {
+      this.client.close();
+      throw new Error(
+        `${this.path} is from before the repo model (accounts phase 2), which started over without a migration ` +
+          "(plans/repo-model.md, \"clean slate\"): back up the data dir, then start with an empty one",
+      );
+    }
   }
 
   close() {
@@ -114,16 +130,6 @@ export class MetaDb {
     this.client.prepare("VACUUM INTO ?").run(to);
   }
 
-  // ---- Server state
-
-  state<T>(key: string): T | undefined {
-    return this.d.select().from(t.serverState).where(eq(t.serverState.key, key)).get()?.value as T | undefined;
-  }
-
-  setState(key: string, value: unknown) {
-    this.d.insert(t.serverState).values({ key, value }).onConflictDoUpdate({ target: t.serverState.key, set: { value } }).run();
-  }
-
   // ---- Boards
 
   private boardMeta(r: Row<typeof t.boards>): BoardMeta {
@@ -137,6 +143,7 @@ export class MetaDb {
       generatorVersion: r.generatorVersion,
       hasPro: r.hasPro,
       bytes: r.bytes,
+      repo: r.repoId,
       ...opt("project", r.project),
     };
   }
@@ -154,6 +161,7 @@ export class MetaDb {
         generatorVersion: meta.generatorVersion,
         hasPro: meta.hasPro,
         bytes: meta.bytes,
+        repoId: meta.repo,
         project: meta.project ?? null,
         trash,
       })
@@ -180,6 +188,8 @@ export class MetaDb {
   private projectMeta(r: Row<typeof t.projects>, files: ProjectFile[]): ProjectMeta {
     return {
       id: r.id,
+      repo: r.repoId,
+      dirPath: r.dirPath,
       name: r.name,
       ...opt("title", r.title),
       createdAt: r.createdAt,
@@ -201,6 +211,8 @@ export class MetaDb {
         .insert(t.projects)
         .values({
           id: meta.id,
+          repoId: meta.repo,
+          dirPath: meta.dirPath,
           name: meta.name,
           title: meta.title ?? null,
           createdAt: meta.createdAt,
@@ -247,6 +259,16 @@ export class MetaDb {
 
   projectCount() {
     return this.count(t.projects, isNull(t.projects.trash));
+  }
+
+  /** The repo of project @a id (in the trash or not), or undefined if there is no such project. */
+  projectRepo(id: string): string | undefined {
+    return this.d.select({ repo: t.projects.repoId }).from(t.projects).where(eq(t.projects.id, id)).get()?.repo;
+  }
+
+  /** The KiCad projects of repo @a repo (in the trash or not), oldest first. */
+  repoProjects(repo: string): string[] {
+    return this.d.select({ id: t.projects.id }).from(t.projects).where(eq(t.projects.repoId, repo)).orderBy(asc(t.projects.createdAt)).all().map((r) => r.id);
   }
 
   /** A project's files, in its list's order, with their blobs. */
@@ -353,27 +375,32 @@ export class MetaDb {
     return this.d.delete(t.versionNames).where(and(eq(t.versionNames.doc, doc), eq(t.versionNames.seq, seq))).run().changes > 0;
   }
 
-  // ---- The git remote (B3b)
+  // ---- The git remote (B3b): per repo and branch
 
   private commitOf(r: Row<typeof t.gitCommits> | Row<typeof t.gitPushPending>): GitCommitRecord {
     return { sha: r.sha, state: { schematic: r.schematic, board: r.board, imports: r.imports }, kind: r.kind as GitCommitRecord["kind"], at: r.at };
   }
 
-  lastCommit(project: string): GitCommitRecord | null {
-    const r = this.d.select().from(t.gitCommits).where(eq(t.gitCommits.projectId, project)).orderBy(desc(t.gitCommits.n)).limit(1).get();
+  private onBranch(table: typeof t.gitCommits | typeof t.gitPushPending, repo: string, branch: string) {
+    return and(eq(table.repoId, repo), eq(table.branch, branch));
+  }
+
+  lastCommit(repo: string, branch: string): GitCommitRecord | null {
+    const r = this.d.select().from(t.gitCommits).where(this.onBranch(t.gitCommits, repo, branch)).orderBy(desc(t.gitCommits.n)).limit(1).get();
     return r ? this.commitOf(r) : null;
   }
 
-  commits(project: string): GitCommitRecord[] {
-    return this.d.select().from(t.gitCommits).where(eq(t.gitCommits.projectId, project)).orderBy(asc(t.gitCommits.n)).all().map((r) => this.commitOf(r));
+  commits(repo: string, branch: string): GitCommitRecord[] {
+    return this.d.select().from(t.gitCommits).where(this.onBranch(t.gitCommits, repo, branch)).orderBy(asc(t.gitCommits.n)).all().map((r) => this.commitOf(r));
   }
 
-  appendCommit(project: string, c: GitCommitRecord) {
+  appendCommit(repo: string, branch: string, c: GitCommitRecord) {
     this.d
       .insert(t.gitCommits)
       .values({
-        projectId: project,
-        n: sql`(SELECT COALESCE(MAX(${t.gitCommits.n}), 0) + 1 FROM ${t.gitCommits} WHERE ${t.gitCommits.projectId} = ${project})`,
+        repoId: repo,
+        branch,
+        n: sql`(SELECT COALESCE(MAX(${t.gitCommits.n}), 0) + 1 FROM ${t.gitCommits} WHERE ${t.gitCommits.repoId} = ${repo} AND ${t.gitCommits.branch} = ${branch})`,
         sha: c.sha,
         schematic: c.state.schematic,
         board: c.state.board,
@@ -384,46 +411,46 @@ export class MetaDb {
       .run();
   }
 
-  /** Forget a project's commits (its repository is gone: they name commits that no longer exist). */
-  clearCommits(project: string) {
+  /** Forget a branch's commits (the repository is gone: they name commits that no longer exist). */
+  clearCommits(repo: string, branch: string) {
     this.transaction(() => {
-      this.d.delete(t.gitCommits).where(eq(t.gitCommits.projectId, project)).run();
-      this.d.delete(t.gitPushPending).where(eq(t.gitPushPending.projectId, project)).run();
+      this.d.delete(t.gitCommits).where(this.onBranch(t.gitCommits, repo, branch)).run();
+      this.d.delete(t.gitPushPending).where(this.onBranch(t.gitPushPending, repo, branch)).run();
     });
   }
 
-  pendingPush(project: string): GitCommitRecord | null {
-    const r = this.d.select().from(t.gitPushPending).where(eq(t.gitPushPending.projectId, project)).get();
+  pendingPush(repo: string, branch: string): GitCommitRecord | null {
+    const r = this.d.select().from(t.gitPushPending).where(this.onBranch(t.gitPushPending, repo, branch)).get();
     return r ? this.commitOf(r) : null;
   }
 
-  setPendingPush(project: string, c: GitCommitRecord | null) {
-    if (!c) return void this.d.delete(t.gitPushPending).where(eq(t.gitPushPending.projectId, project)).run();
-    const row = { projectId: project, sha: c.sha, schematic: c.state.schematic, board: c.state.board, imports: c.state.imports, kind: c.kind, at: c.at };
-    this.d.insert(t.gitPushPending).values(row).onConflictDoUpdate({ target: t.gitPushPending.projectId, set: row }).run();
+  setPendingPush(repo: string, branch: string, c: GitCommitRecord | null) {
+    if (!c) return void this.d.delete(t.gitPushPending).where(this.onBranch(t.gitPushPending, repo, branch)).run();
+    const row = { repoId: repo, branch, sha: c.sha, schematic: c.state.schematic, board: c.state.board, imports: c.state.imports, kind: c.kind, at: c.at };
+    this.d.insert(t.gitPushPending).values(row).onConflictDoUpdate({ target: [t.gitPushPending.repoId, t.gitPushPending.branch], set: row }).run();
   }
 
-  // ---- Mirrors (B3c)
+  // ---- Mirrors (B3c): per repo
 
-  mirror(project: string): MirrorRow | undefined {
-    return this.d.select().from(t.gitMirrors).where(eq(t.gitMirrors.projectId, project)).get();
+  mirror(repo: string): MirrorRow | undefined {
+    return this.d.select().from(t.gitMirrors).where(eq(t.gitMirrors.repoId, repo)).get();
   }
 
   mirrors(): MirrorRow[] {
-    return this.d.select().from(t.gitMirrors).orderBy(asc(t.gitMirrors.projectId)).all();
+    return this.d.select().from(t.gitMirrors).orderBy(asc(t.gitMirrors.repoId)).all();
   }
 
-  /** Set a project's mirror (a new one: its sync history starts over). */
+  /** Set a repo's mirror (a new one: its sync history starts over). */
   setMirror(row: MirrorRow) {
-    this.d.insert(t.gitMirrors).values(row).onConflictDoUpdate({ target: t.gitMirrors.projectId, set: row }).run();
+    this.d.insert(t.gitMirrors).values(row).onConflictDoUpdate({ target: t.gitMirrors.repoId, set: row }).run();
   }
 
-  removeMirror(project: string) {
-    return this.d.delete(t.gitMirrors).where(eq(t.gitMirrors.projectId, project)).run().changes > 0;
+  removeMirror(repo: string) {
+    return this.d.delete(t.gitMirrors).where(eq(t.gitMirrors.repoId, repo)).run().changes > 0;
   }
 
-  setMirrorSync(project: string, fields: Partial<Pick<MirrorRow, "lastAttempt" | "lastOk" | "status">>) {
-    this.d.update(t.gitMirrors).set(fields).where(eq(t.gitMirrors.projectId, project)).run();
+  setMirrorSync(repo: string, fields: Partial<Pick<MirrorRow, "lastAttempt" | "lastOk" | "status">>) {
+    this.d.update(t.gitMirrors).set(fields).where(eq(t.gitMirrors.repoId, repo)).run();
   }
 
   // ---- The trash

@@ -32,6 +32,7 @@ import { ImportError, type ImportInput, type ImportResult } from "../src/import.
 import { JobRunner } from "../src/jobs.ts";
 import { decodeSheets, PROJECT_FILE_KIID } from "../src/model.ts";
 import { openData } from "../src/data.ts";
+import { testRepo } from "./test-org.ts";
 import type { DocHost } from "../src/doc-host.ts";
 import type { ProjectStore } from "../src/projects.ts";
 import type { DocSession } from "../src/session.ts";
@@ -89,7 +90,7 @@ async function openStores() {
     d.host.close();
     d.db!.close();
   };
-  return { boards: d.boards!, projects: d.projects!, host: d.host, close };
+  return { boards: d.boards!, projects: d.projects!, host: d.host, close, repo: () => testRepo(d.db!) };
 }
 /** A document, open (its lease is the test's for good). */
 const open = async (host: DocHost, id: string) => {
@@ -172,10 +173,10 @@ try {
     core.freeBoard(hb);
     core.schFree(hs);
   }
-  let { boards, projects, host, close } = await openStores();
+  let { boards, projects, host, close, repo } = await openStores();
 
   // ---- 1. the project as live, then the dry run
-  const meta = await projects.create({ files: live, title: "ESP-XB2 head (copy)", uploadedBy: "test" });
+  const meta = await projects.create({ files: live, title: "ESP-XB2 head (copy)", uploadedBy: "test", repo: await repo() });
   const id = meta.id;
   let sch = await open(host, `sch:${id}`);
   let board = await open(host, meta.board!);
@@ -248,7 +249,7 @@ try {
   results.drc = { before: { violations: drcOld.violations, unconnected: drcOld.unconnected }, after: { violations: drcNew.violations, unconnected: drcNew.unconnected } };
   check("DRC runs with the board's project file now", drcNew.seq === board.seq, results.drc);
   close();
-  ({ boards, projects, host, close } = await openStores());
+  ({ boards, projects, host, close, repo } = await openStores());
   sch = await open(host, `sch:${id}`);
   board = await open(host, meta.board!);
   check("restart: the board keeps the imported rules", proRules(board.pro!).min_clearance === 0.09);
@@ -293,7 +294,7 @@ try {
   // ---- 6. sheets: remove one from a hierarchy, add it back
   if (opt.demos) {
     const demo = readTree(join(opt.demos, "complex_hierarchy"), "complex_hierarchy/");
-    const pm = await projects.create({ files: demo, uploadedBy: "test" });
+    const pm = await projects.create({ files: demo, uploadedBy: "test", repo: await repo() });
     const ds = await open(host, `sch:${pm.id}`);
     const orig = decodeSheets(ds.save().data);
     const sheetsBefore = projects.meta(pm.id).sheets.length;

@@ -127,8 +127,8 @@ docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
 ```
 
 Behind a TLS reverse proxy that passes WebSockets. Settings, storage, backups and health check:
-[docs/deploy.md](docs/deploy.md) (upgrading a data volume from before the metadata database: back it up
-first, [Storage](docs/deploy.md#data-dirs-from-before-the-database)). Building from source: [docs/build/README.md](docs/build/README.md).
+[docs/deploy.md](docs/deploy.md) (a data volume from before accounts and repos is refused: keep it as a backup
+and start a new one, [Storage](docs/deploy.md#data-dirs-from-before-the-repo-model)). Building from source: [docs/build/README.md](docs/build/README.md).
 
 ## Licensing
 

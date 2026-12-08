@@ -45,10 +45,12 @@ until [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ]; d
   sleep 1
 done
 note "image $image: $(curl -fsS "$base/healthz")"
+# Uploads go into an org (accounts phase 2): the test user's, "test" (server/src/admin.ts)
+docker exec "$name" node server/src/admin.ts user add --email test@example.com --name Test --login test >/dev/null
 
 # 2. the scratch board
 pro=${board%.kicad_pcb}.kicad_pro
-form=(-F "pcb=@$board" -F "title=scratch (exchange rehearsal)" -F "by=Claude (scratch)")
+form=(-F "pcb=@$board" -F "title=scratch (exchange rehearsal)" -F "by=Claude (scratch)" -F org=test)
 [ -f "$pro" ] && form+=(-F "pro=@$pro")
 id=$(curl -fsS "${form[@]}" "$base/api/boards" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 seq=$(curl -fsS "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')

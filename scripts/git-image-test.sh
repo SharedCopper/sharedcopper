@@ -26,6 +26,8 @@ trap cleanup EXIT
 base=http://127.0.0.1:$port
 for _ in $(seq 120); do curl -fsS "$base/healthz" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "$base/healthz" >/dev/null || die "the container did not get healthy"
+# Uploads go into an org (accounts phase 2): the test user's, "test" (server/src/admin.ts)
+docker exec "$name" node server/src/admin.ts user add --email test@example.com --name Test --login test >/dev/null
 
 python3 - "$fixture" "$OUT/project.zip" <<'PY'
 import os, sys, zipfile
@@ -36,7 +38,7 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
             p = os.path.join(d, f)
             z.write(p, os.path.relpath(p, src))
 PY
-id=$(curl -fsS "$base/api/projects" -F "zip=@$OUT/project.zip" -F by=image-test | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+id=$(curl -fsS "$base/api/projects" -F "zip=@$OUT/project.zip" -F by=image-test -F org=test | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 g() { git -c user.name=Image -c user.email=image@example.com "$@"; }
 g clone -q "$base/git/$id" "$OUT/clone"

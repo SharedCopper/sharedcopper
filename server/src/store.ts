@@ -18,8 +18,6 @@
 //     project-files/<seq>.kicad_pro    its project file after each edit that changed it (B3a)
 //     snapshot.json             {seq, file}: the newest snapshot
 //     snapshot-<seq>.kicad_pcb  the canonical save at that seq (start-up shortcut only)
-//     meta.json, names.json     the metadata before hosting phase 1 (read once into the database by
-//                               db-legacy.ts; kept, no longer written)
 //
 // The document host (doc-host.ts) opens a board's document on first use (openSession()), writes its
 // snapshots and closes it when idle; this store makes, lists and deletes boards. A deleted board's
@@ -51,6 +49,8 @@ export interface BoardMeta {
   generatorVersion: string | null;
   hasPro: boolean;
   bytes: number;
+  /** Its repo (accounts-db.ts): its project's, or its own when uploaded alone. */
+  repo: string;
   /** The project this board belongs to (projects.ts), if it came with one. */
   project?: string;
 }
@@ -140,6 +140,7 @@ export class BoardStore {
     fileName: string;
     title?: string;
     uploadedBy?: string;
+    repo: string;
     project?: string;
   }): Promise<BoardMeta> {
     const header = fileVersionOf(input.pcb);
@@ -165,6 +166,7 @@ export class BoardStore {
       generatorVersion: header.generatorVersion,
       hasPro: !!input.pro,
       bytes: input.pcb.length,
+      repo: input.repo,
       project: input.project,
     };
     this.opts.db.addBoard(meta);

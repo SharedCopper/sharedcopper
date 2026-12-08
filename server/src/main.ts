@@ -117,7 +117,7 @@ import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
-import { SCH_DOC_PREFIX } from "./projects.ts";
+import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb } from "./accounts-db.ts";
 import { Auth, authSecret, signInMethods } from "./auth.ts";
 import type { TrashEntry } from "./trash.ts";
@@ -226,8 +226,10 @@ const { host, db, boards: store, projects } = await openData({
   checkpointReplayMs: cfg.checkpointReplayMs,
   idleMs: cfg.docIdleS * 1000,
 });
-// Accounts (auth.ts), with a data dir: sign-in, sessions, organizations, git tokens, at /api/auth/*
+// Accounts (auth.ts), with a data dir: sign-in, sessions, organizations, git tokens, at /api/auth/*;
+// organizations and repos (accounts-db.ts)
 let auth: Auth | null = null;
+let accounts: AccountsDb | null = null;
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -236,7 +238,8 @@ if (db) {
     return id && secret ? { clientId: id, clientSecret: secret } : null;
   };
   const settings = { secret: authSecret(resolve(cfg.dataDir!), env.BETTER_AUTH_SECRET), publicUrl: cfg.publicUrl, github: oauth("GITHUB"), google: oauth("GOOGLE") };
-  auth = new Auth(new AccountsDb(db), settings);
+  accounts = new AccountsDb(db);
+  auth = new Auth(accounts, settings);
   const methods = signInMethods(settings);
   console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}`);
   for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
@@ -413,8 +416,34 @@ async function uploadFrom(form: FormData) {
     fileName: pcb.name || "board.kicad_pcb",
     title: text("title"),
     uploadedBy: text("by"),
+    org: text("org"),
   };
 }
+
+/**
+ * Make a repo named @a name in the upload's organization (its `org` field: the slug of one that exists)
+ * and run @a create in it; an upload KiCad refuses removes the repo again. Until uploads need a sign-in
+ * (accounts phase 2 step 5, which takes the org from the session and checks the role), the form names it.
+ */
+async function inNewRepo<T>(org: string | undefined, name: string, create: (repo: string) => Promise<T>): Promise<T> {
+  if (!accounts) throw bad(400, "this server has no data dir; uploads are off");
+  if (!org) throw bad(400, "missing the org field: the slug of the organization the upload goes into");
+  const o = await accounts.orgBySlug(org);
+  if (!o) throw bad(404, `no organization "${org}"`);
+  const repo = await accounts.createRepo({ orgId: o.id, name });
+  try {
+    return await create(repo.id);
+  } catch (e) {
+    await accounts.deleteRepo(repo.id);
+    throw e;
+  }
+}
+
+/** A board file's stem, for its repo's name. */
+const stemOf = (fileName: string) => fileName.replace(/^.*[\\/]/, "").replace(/\.kicad_pcb$/i, "");
+
+/** An upload's failure: its status (400 unless it set one) and message. */
+const uploadError = (res: ServerResponse, e: unknown) => json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
 
 /** A small JSON request body (at most @a maxKB, default 64 KB). */
 async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
@@ -572,18 +601,23 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   try {
     const out = convertedBoard(reply);
     const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
-    const meta = await store.create(
-      withUploadedRules({
-        pcb: await bytes(out.pcb),
-        pro: out.pro ? await bytes(out.pro) : null,
-        rules: out.dru ? await out.dru.text() : null,
-        fileName: out.pcb.name,
-        title: text("title"),
-        uploadedBy: text("by"),
-      }),
+    const meta = await inNewRepo(text("org"), stemOf(out.pcb.name), async (repo) =>
+      store!.create(
+        withUploadedRules({
+          pcb: await bytes(out.pcb),
+          pro: out.pro ? await bytes(out.pro) : null,
+          rules: out.dru ? await out.dru.text() : null,
+          fileName: out.pcb.name,
+          title: text("title"),
+          uploadedBy: text("by"),
+          repo,
+        }),
+      ),
     );
     return json(res, 201, { ...meta, url: `/b/${meta.id}`, report: reply.report });
   } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status) return json(res, status, { error: (e as Error).message, report: reply.report });
     return json(res, 422, { error: `KiCad's output could not be loaded (${(e as Error).message ?? e})`, report: reply.report });
   }
 }
@@ -597,12 +631,12 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     }
     if (req.method === "POST") {
       if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
-      const upload = await readUpload(req);
+      const { org, ...upload } = await readUpload(req);
       try {
-        const meta = await store.create(withUploadedRules(upload));
+        const meta = await inNewRepo(org, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, repo })));
         return json(res, 201, { ...meta, url: `/b/${meta.id}` });
       } catch (e) {
-        return json(res, 400, { error: String((e as Error).message ?? e) });
+        return uploadError(res, e);
       }
     }
     return json(res, 405, { error: "method not allowed" });
@@ -793,7 +827,7 @@ async function readProjectUpload(req: IncomingMessage) {
   };
   const files = await readFormFiles(form, false);
   if (!files.size) throw bad(400, "the upload has no files");
-  return { files, title: text("title"), uploadedBy: text("by") };
+  return { files, title: text("title"), uploadedBy: text("by"), org: text("org") };
 }
 
 /**
@@ -912,12 +946,13 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   if (parts.length === 2) {
     if (req.method === "GET") return json(res, 200, projects.list().map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null })));
     if (req.method === "POST") {
-      const upload = await readProjectUpload(req);
+      const { org, ...upload } = await readProjectUpload(req);
       try {
-        const meta = await projects.create(upload);
+        // (selectProject throws for an upload that isn't one project, before a repo is made)
+        const meta = await inNewRepo(org, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, repo }));
         return json(res, 201, { ...meta, url: `/p/${meta.id}` });
       } catch (e) {
-        return json(res, 400, { error: String((e as Error).message ?? e) });
+        return uploadError(res, e);
       }
     }
     return json(res, 405, { error: "method not allowed" });

@@ -46,6 +46,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -89,7 +90,7 @@ const serverLog = [];
 async function startServer() {
   const proc = spawn(
     process.execPath,
-    [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+    withTestOrg([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   const from = serverLog.length;
@@ -186,6 +187,7 @@ try {
     const { page } = await newPage();
     await page.goto(`${base}/`);
     await page.fill("#name", "Alice");
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", zipPath);
     await page.fill("#title", "Complex hierarchy demo");
     const dropText = await page.textContent("#drop-text");
@@ -208,6 +210,7 @@ try {
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#folder", folderPath);
     const dropText = await page.textContent("#drop-text");
     await Promise.all([page.waitForURL(/\/p\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
@@ -224,6 +227,7 @@ try {
     await page.goto(`${base}/`);
     // The editor goes by the name given on the list page (else it asks)
     await page.fill("#name", "Bob");
+    await page.fill("#org", TEST_ORG);
     await page.setInputFiles("#files", [join(demos, "video", "video.kicad_pcb"), join(demos, "video", "video.kicad_pro")]);
     await Promise.all([page.waitForURL(/\/b\/[a-z0-9]+/, { timeout: 120000 }), page.click("#submit")]);
     boardAloneId = /\/b\/([a-z0-9]+)/.exec(page.url())[1];
@@ -499,7 +503,7 @@ try {
     try {
       const r = db.prepare("SELECT deleted FROM trash WHERE folder = ?").get(folder);
       if (!r) return false;
-      return JSON.parse(r.deleted).every((d) => db.prepare(`SELECT trash FROM ${d.kind === "board" ? "boards" : "projects"} WHERE id = ?`).get(d.id)?.trash === folder);
+      return JSON.parse(r.deleted).every((d) => db.prepare(`SELECT trash FROM ${d.kind === "board" ? "boards" : "kicad_projects"} WHERE id = ?`).get(d.id)?.trash === folder);
     } finally {
       db.close();
     }
@@ -734,6 +738,7 @@ try {
     form.append("pcb", new Blob([await readFile(join(demos, "video", "video.kicad_pcb"))]), "video.kicad_pcb");
     form.append("pro", new Blob([await readFile(join(demos, "video", "video.kicad_pro"))]), "video.kicad_pro");
     form.append("title", title);
+    form.set("org", TEST_ORG);
     const res = await fetch(`${base}/api/boards`, { method: "POST", body: form });
     const body = await res.json();
     if (!res.ok) throw new Error(`upload: ${res.status} ${JSON.stringify(body)}`);

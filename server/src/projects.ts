@@ -24,9 +24,6 @@
 //       checkpoints/<seq>.json.gz   permanent saves (B1 history; plain .json before B1c), placed as a
 //                        board's are (store.ts)
 //       snapshot.json, snapshot-<seq>.json   the newest snapshot (start-up shortcut)
-//     meta.json, files/, imports.jsonl, sch/names.json   the metadata and files before hosting phase 1
-//                        (read once into the database and the blobs by db-legacy.ts; kept, no longer
-//                        written)
 //
 // For the sheets, the .kicad_pro and the board the documents are what counts; the file list has their
 // last imported copy.
@@ -93,6 +90,10 @@ export interface ProjectFile {
 
 export interface ProjectMeta {
   id: string;
+  /** Its repo (accounts-db.ts). */
+  repo: string;
+  /** Its directory in the repo ("": the root; every upload today). */
+  dirPath: string;
   /** The .kicad_pro's stem: the project's name in KiCad and in downloads. */
   name: string;
   title?: string;
@@ -154,6 +155,8 @@ const fileVersionOf = (data: Uint8Array) => {
 };
 
 export interface ProjectUpload {
+  /** The repo it goes into (made for it: main.ts). */
+  repo: string;
   /** Every uploaded file by its path (inside a zip, or relative to a dropped folder). */
   files: Map<string, Uint8Array>;
   title?: string;
@@ -359,6 +362,7 @@ export class ProjectStore {
             fileName: `${p.name}.kicad_pcb`,
             title: upload.title,
             uploadedBy: upload.uploadedBy,
+            repo: upload.repo,
             project: id,
           })
         ).id
@@ -371,6 +375,9 @@ export class ProjectStore {
     const header = fileVersionOf(p.files.get(p.root)!);
     const meta: ProjectMeta = {
       id,
+      repo: upload.repo,
+      // The upload's files are relative to the .kicad_pro's directory (selectProject)
+      dirPath: "",
       name: p.name,
       title: upload.title?.trim().slice(0, 200) || undefined,
       createdAt: Date.now(),

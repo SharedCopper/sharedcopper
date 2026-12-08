@@ -49,14 +49,17 @@ for a schema change, and the server applies them at start-up. The same SQL runs 
 
 | Table | Rows |
 |---|---|
-| `boards` | A board's metadata (`BoardMeta`); `trash`: the trash folder holding it, if deleted |
-| `projects` | A project's metadata (`ProjectMeta` but its files); `trash` |
+| `user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`, `passkey`, `apikey` | Accounts: better-auth's (generated, `server/src/db/auth-schema.ts`) |
+| `repos` | Repos (`/<org>/<repo>`): org, slug, visibility, default branch, mirror merge policy, `trash` (global rows: `AccountsDb`) |
+| `repo_slug_redirects`, `repo_refs` | A repo's old names (renames, transfers) and its refs as git last had them (`AccountsDb`) |
+| `boards` | A board's metadata (`BoardMeta`), its repo; `trash`: the trash folder holding it, if deleted |
+| `kicad_projects` | A KiCad project's metadata (`ProjectMeta` but its files): its repo and directory in it; `trash` |
 | `project_files` | A project's files now: path, kind, bytes, SHA-256 (its blob), in the list's order |
 | `imports`, `import_files` | A project's imports (B3a) and each file each one added, replaced or removed |
 | `version_names` | Named versions, per document (a board's id, or `sch:<project>`) |
-| `git_commits`, `git_push_pending` | The git remote's commit mapping (SHA ↔ document seqs), a push imported before receive-pack moved master |
+| `git_commits`, `git_push_pending` | The git remote's commit mapping (SHA ↔ document seqs) per repo and branch, a push imported before receive-pack moved the branch |
+| `git_mirrors` | A repo's mirror (B3c) |
 | `trash` | Each deletion: its folder, when, what, which directories |
-| `server_state` | What the start-up migration of a data dir took in, and when |
 
 `MetaDb` is the repository: every statement is one of its methods, synchronous like node:sqlite and a Durable
 Object's SQLite; `transaction()` makes several one (an import: file list, sheets, record). On D1, which is
@@ -65,11 +68,9 @@ asynchronous, the same Drizzle statements are awaited.
 Driver: node:sqlite (built into Node, release candidate since Node 24.15; no native module), through Drizzle 1.0
 (the line with a node:sqlite driver), both pinned.
 
-**Data dirs from before** (`server/src/db-legacy.ts`): on the first start, every `meta.json`, `imports.jsonl`,
-`names.json`, `git/commits.jsonl`, `git/push-pending.json` and `trash/*/deleted.json` (the trash folders' boards and
-projects too) go into the database, and each project's `files/` into its blobs, in one transaction. Each record is
-read back and compared with its file; any difference stops the server with what differs, nothing taken in. The old
-files stay, no longer read (a later cleanup removes them).
+**The repo model started over** (accounts phase 2, [repo-model.md](../../plans/repo-model.md) "clean slate"): one
+migration makes the schema above, with no way in from what came before. A database with the old `projects` table,
+or a data dir with documents but no database (from before hosting phase 1), stops the server saying so.
 
 ## DocHost
 
