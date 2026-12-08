@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy the built core (kicad-web-core.mjs/.wasm) and the pinned fonts (+ index.tsv) into app/public/ so the
+# Copy the built cores (kicad-web-core and kicad-web-board, .mjs/.wasm) and the pinned fonts (+ index.tsv) into app/public/ so the
 # Vite dev server (`cd app && bun run dev`) and `vite build` serve them under /core/ and /fonts/.
 #   scripts/app-assets.sh [core-dir]   (default build/wasm/kicad/extra/core-harness)
 set -euo pipefail
@@ -8,6 +8,8 @@ core=${1:-$BUILD/wasm/kicad/extra/core-harness}
 pub=$ROOT/app/public
 mkdir -p "$pub/core" "$pub/fonts"
 cp "$core/kicad-web-core.mjs" "$core/kicad-web-core.wasm" "$pub/core/"
+# the board module (the full core without the schematic), which a page showing a board alone loads
+cp "$core/kicad-web-board.mjs" "$core/kicad-web-board.wasm" "$pub/core/"
 # the importer module (other tools' boards), which the list page loads only to convert one
 cp "$core/kicad-web-import.mjs" "$core/kicad-web-import.wasm" "$pub/core/"
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)

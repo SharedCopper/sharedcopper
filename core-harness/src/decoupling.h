@@ -151,6 +151,9 @@ std::string EditSetFields( int aBoard, const std::string& aChangesJson );
 /// schematic's claims (REFERENCE_DECOUPLING_SOURCE over the footprint field) as it resolves its own,
 /// so a claim without a pin ends at the pin the board's link ends at. @a aBoard 0 detaches.
 void ProjectDecouplingAttach( int aSch, int aBoard );
+
+/// How a link's pin was chosen, as the JSON names it: field, matched, nearest or part.
+const char* DecouplingPinName( DECOUPLING_PIN aPin );
 } // namespace KICADWEB
 
 #endif

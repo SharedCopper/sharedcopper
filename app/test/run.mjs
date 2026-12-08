@@ -89,9 +89,13 @@ async function route(path) {
 
 // Font files the page fetched, in order: the core fetches one only when a text uses it (app/src/fonts.ts)
 const fontRequests = [];
+// The core modules the page fetched: a board alone loads the board module (app/src/main.ts coreModule)
+const coreRequests = [];
 const server = createServer(async (req, res) => {
   const font = /^\/fonts\/(.+\.(?:ttf|otf))$/i.exec(new URL(req.url, "http://x").pathname);
   if (font) fontRequests.push(font[1]);
+  const core = /^\/core\/(.+)\.wasm$/.exec(new URL(req.url, "http://x").pathname);
+  if (core) coreRequests.push(core[1]);
   const headers = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
@@ -143,6 +147,11 @@ result.initWallMs = Date.now() - t0;
 result.initFontFiles = fontRequests.splice(0);
 if (result.initFontFiles.length) {
   console.error(`ERROR starting the core fetched font files: ${result.initFontFiles.join(", ")}`);
+  process.exitCode = 1;
+}
+result.coreModules = coreRequests.splice(0);
+if (result.coreModules.join() !== "kicad-web-board") {
+  console.error(`ERROR a board alone should load the board module only, loaded: ${result.coreModules.join(", ")}`);
   process.exitCode = 1;
 }
 

@@ -10,7 +10,7 @@
 #   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one;
 #               adds naga and the WebGPU bindings (emdawnwebgpu) as docker/emsdk.Dockerfile does,
 #               after deps so they do not rebuild the dependencies
-#   core        + core-harness: kicad-web-core and kicad-web-import (.mjs/.wasm), precompressed
+#   core        + core-harness: kicad-web-core, kicad-web-board and kicad-web-import (.mjs/.wasm), precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -73,13 +73,14 @@ RUN bash scripts/fetch-kicad.sh && rm -rf build/src/kicad/.git
 RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
  && rm -rf build/logs
 
-# ---- core: the harness on top, then the module the browsers and the server load, the importer, and the
+# ---- core: the harness on top, then the module the browsers and the server load, the board module (it
+# without the schematic, for a page that shows a board alone), the importer, and the
 # 3D models module (KiCad's model loaders and OCCT: the git renders' 3D views, server/src/models.ts)
 FROM kicad-libs AS core
 COPY core-harness core-harness
-RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-import kicad-web-models \
+RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-board kicad-web-import kicad-web-models \
  && mkdir -p /out/core \
- && for m in kicad-web-core kicad-web-import kicad-web-models; do \
+ && for m in kicad-web-core kicad-web-board kicad-web-import kicad-web-models; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 

@@ -247,6 +247,8 @@ add_library( core_harness_common STATIC
     src/pcb_exports.cpp
     src/placement.cpp
     src/point_edit.cpp
+    src/project_decoupling.cpp
+    src/project_libs.cpp
     src/project_sync.cpp
     src/project_sync_script.cpp
     src/router.cpp
@@ -352,7 +354,7 @@ if( EMSCRIPTEN )
         )
     # Plain .js: a .mjs output would be a module factory that never runs main().
 
-    add_executable( kicad-web-core src/embind.cpp )
+    add_executable( kicad-web-core src/embind.cpp src/embind_sch.cpp )
     target_link_libraries( kicad-web-core PRIVATE core_harness_common pcbnew_core_registrars )
     target_link_options( kicad-web-core PRIVATE
         ${KICADWEB_LINK_COMMON}
@@ -361,6 +363,21 @@ if( EMSCRIPTEN )
         -sEXPORTED_RUNTIME_METHODS=FS
         )
     set_target_properties( kicad-web-core PROPERTIES SUFFIX ".mjs" )
+
+    # The board module: the core without the schematic (no embind_sch.cpp; board_faces.cpp has no eeschema
+    # face), for a page that shows a board alone. The board's code reaches eeschema only through
+    # HeadlessFaces() (headless_app.h), so none of it is linked.
+    add_executable( kicad-web-board src/embind.cpp src/board_faces.cpp )
+    target_link_libraries( kicad-web-board PRIVATE core_harness_common pcbnew_core_registrars )
+    target_link_options( kicad-web-board PRIVATE
+        ${KICADWEB_LINK_COMMON}
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadBoard
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        "-Wl,--why-extract=${CMAKE_CURRENT_BINARY_DIR}/kicad-web-board.why-extract.txt"
+        )
+    set_target_properties( kicad-web-board PROPERTIES SUFFIX ".mjs" )
+    add_dependencies( kicad-web-core kicad-web-board )
 
     # The importer module: the browser loads it only to convert a file there, the server to convert
     # one for the browser.  Its memory starts smaller; one conversion per instance.

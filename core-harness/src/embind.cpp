@@ -5,6 +5,9 @@
  * and blocks on KiCad's thread pool, so the module must run on Node's main thread or in a Web
  * Worker, never on a browser's main thread.
  *
+ * The board and what every page uses. The schematic's calls are in embind_sch.cpp, which only
+ * kicad-web-core links: kicad-web-board, for a page that shows a board alone, leaves eeschema out.
+ *
  *   init(configJson)              -> 0 on success (idempotent)
  *   loadBoard(pcb, pro?)          -> handle > 0 (throws on error); pro may be null/undefined
  *   loadBoardNamed(pcb, pro, stem) the same, saved in the virtual filesystem as <stem>.kicad_pcb
@@ -32,17 +35,6 @@
  *   fontIndex() -> string         the fonts in KICAD_WEB_FONT_DIRS, one face per line, as
  *                                 KICAD_WEB_FONT_INDEX reads them (web/font/fontconfig_web.cpp)
  *
- * Schematics (schematic.h; eeschema's engine, kicad-cli's code paths):
- *   schLoad(files, root) -> handle   files: {"relative/path": Uint8Array} (the .kicad_sch hierarchy,
- *                                 the .kicad_pro); root: the root sheet's path among them
- *   schSave(h) -> Uint8Array      the root sheet, `kicad-cli sch upgrade --force` semantics
- *   schErc(h) -> JSON             {"summary", "report"}: `kicad-cli sch erc --format json --units mm
- *                                 --severity-all`
- *   schNetlist(h) -> string       `kicad-cli sch export netlist` (KiCad s-expression)
- *   schNets(h) -> JSON            the nets and their pins: [{"name", "nodes": ["REF-PIN"]}]
- *   schStats(h) -> JSON           sheets, screens, symbols, nets, timings
- *   schFree(h)
- *
  * Board viewer (viewer.h), drawing with KiCad's VIEW + PCB_PAINTER into a pixel buffer:
  *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
  *   viewerCreateGpu(h, w, h, canvasKey) -> v | 0   KiCad's GPU canvas on WebGPU, presenting into the
@@ -59,47 +51,14 @@
  *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
  *   viewerShowDiff(v, beforeBoard, json) -> JSON (the history's visual diff, viewer.h; beforeBoard 0 clears)
  *
- * Schematic viewer (sch_viewer.h), eeschema's SCH_VIEW + SCH_PAINTER on the same two canvases. Its
- * handles are in the same space as the board viewer's: the viewer* calls above that move the camera
- * and draw (Free, Resize, ZoomFit, Pan, Zoom, SetViewport, Camera, Render, Pixels, FrameStats,
- * Backend, HitTest, Highlight, Configure) take either; world units are nm for both.
- *   schViewerCreate(sch, w, h) -> v, schViewerCreateGpu(sch, w, h, canvasKey) -> v | 0,
- *   schViewerGpuError(); schSheets(sch) -> JSON (the hierarchy); schViewerShowSheet(v, path) -> bool;
- *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name);
- *   schFindSymbols(sch, refsJson) -> JSON; schNetSheets(sch, net) -> JSON
- *
- * Schematic collaboration (sch_collab.h; one document = the whole sheet hierarchy):
- *   schCollabApply(sch, opsJson, capture) -> {"ok","ops"|"error"}; schCollabStateOf(sch, kiid) -> JSON|"null"
- *   schCollabSave(sch) -> {"<sheet file>": text}; schCollabFingerprints(sch) -> {"<sheet file>": hash}
- *   schFidelity(sch, maxExamples) -> JSON; schListItems(sch, file, limit) -> JSON
- *   schExportOlder(sch, target, dryRun, force, boardProject) -> JSON (report + the sheet files for that
- *       KiCad; boardProject, the board's .kicad_pro or "", gives the board's sections)
+ * Project files (project_file.h, design_rules.h):
  *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
  *   projectFileDowngrade(projectFile, target) -> JSON (report + the .kicad_pro for that KiCad)
  *   projectFileSplitRules(projectFile) -> JSON {"text" (without SharedCopper's key), "rules" | null}
  *   projectFileWithRules(projectFile, rules) -> the project file holding them (design_rules.h)
  *   checkDesignRules(h, rules) -> JSON {"ok", "messages"}: KiCad's "Check rule syntax"
- *   schReplaceDuplicateKiids(sch) -> count (when a document is made)
- *   schEditSetProps(sch, kiid, json) -> ops
  *
- * Schematic tools (sch_selection.h; eeschema's selection, move, edit and wire tools, one UI event per
- * call, on the sheet the schematic's viewer shows; points in nm, mods 1 Shift 2 Ctrl 4 Alt):
- *   schSelectionConfigure(sch, json), schSelectionClick/Disambiguate/DoubleClick/DragStart(sch, x, y,
- *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
- *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch) -> JSON;
- *   schMoveBegin(sch, drag, x, y), schMoveChoose(sch, drag, x, y, choice, more) (after a "pending"),
- *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
- *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
- *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
- *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer
- *
- * Symbol edits (sch_symbol_edits.h): schChangeSymbolsInfo(sch, json), schChangeSymbols(sch, json) -> ops
- *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
- *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
- *
- * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
- *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
- *   schNetChainCreate(sch, json) -> ops; the board's share of the project file (project_pieces.h, collab.h):
+ * Board Setup: the board's share of the project file (project_pieces.h, collab.h):
  *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
  *   Board Setup's Embedded Files: boardEmbeddedFileAdd(h, json) -> ops, boardEmbeddedFileData(h, name);
  *   The board's Properties panel (item_properties.h): boardItemProperties(h, kiidsJson),
@@ -110,13 +69,6 @@
  *   paste and push pad properties);
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
- *
- * Find / Replace and the net navigator (sch_find.h): schFind(sch, json) -> matches, schReplace(sch, json),
- *   schReplaceAll(sch, json) -> ops, schNetNavigatorNets(sch), schNetNavigatorNet(sch, net),
- *   schSheetRename(sch, json), schSheetSetPage(sch, json) -> ops (the hierarchy navigator's)
- *
- * kicad-cli's plots and netlists (sch_exports.h, the server's export jobs): schPlotJob(sch, optionsJson),
- *   schNetlistJob(sch, optionsJson) -> {"ok", "exitCode", "report", "files": [{"name", "data"}]}
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
@@ -158,22 +110,6 @@
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid)
  *
- * Schematic <-> board (project_sync.h; pcbnew's Update PCB from Schematic and eeschema's Update
- * Schematic from PCB on a project's board and schematic): projectUpdatePcbDefaults(),
- *   projectFootprintLibs(sch, libRoot), projectUpdatePcb(h, sch, libRoot, optsJson, dryRun) -> ops on
- *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
- *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
- *
- * Assign Footprints (cvpcb.h; CvPcb's model): footprintInfoRows(libDir), cvpcbSetFootprintInfo(json),
- *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
- *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname)
- *
- * Symbol Fields Table and BOM (sch_fields_table.h; the dialog's model, kicad-cli's BOM jobs):
- *   schFieldsTableOpen(sch, requestJson), schFieldsTableView(sch), schFieldsTableDo(sch, actionsJson)
- *   -> the table, schFieldsTableApply(sch) -> ops, schFieldsTableExport(sch, formatJson),
- *   schFieldsTableClose(sch), schBomJob(sch, optionsJson), schBomXml(sch), schBomPresets(sch),
- *   schBomPresetSave(sch, json) -> ops on the presets item
- *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
  *
@@ -185,9 +121,7 @@
  *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
  *
  * Decoupling links (decoupling.h; the "Decouples" footprint field): listDecouplingLinks(h),
- *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops;
- *   on the schematic (sch_decoupling.h): schDecouplingLinks(sch) -> JSON, projectDecouplingAttach(sch, h)
- *   (the project's board resolves the schematic's links; h 0 detaches)
+ *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops
  *
  * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
  * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
@@ -202,11 +136,8 @@
 #include "basics.h"
 #include "placement.h"
 #include "collab.h"
-#include "cvpcb.h"
-#include "sch_fields_table.h"
 #include "decoupling.h"
 #include "footprints.h"
-#include "project_sync.h"
 #include "design_rules.h"
 #include "project_file.h"
 #include "harness.h"
@@ -217,25 +148,14 @@
 #include "pcb_drawing.h"
 #include "point_edit.h"
 #include "router.h"
-#include "sch_clipboard.h"
-#include "sch_collab.h"
-#include "sch_drawing.h"
-#include "sch_erc.h"
-#include "sch_hierarchy.h"
-#include "sch_properties.h"
-#include "sch_symbols.h"
-#include "sch_exports.h"
 #include "model_scenes.h"
 #include "pcb_exports.h"
-#include "sch_find.h"
-#include "sch_setup.h"
-#include "sch_symbol_edits.h"
-#include "sch_selection.h"
-#include "sch_viewer.h"
-#include "schematic.h"
 #include "selection.h"
 #include "viewer.h"
 #include "zones.h"
+
+#include "embind_util.h"
+#include "sch_viewer.h"
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -256,63 +176,10 @@
 std::string KICADWEB_FontIndex();
 
 using emscripten::val;
+using namespace KICADWEB::EMBIND;
 
 namespace
 {
-int g_nextDir = 1;
-
-
-void writeBytes( const std::string& aPath, const val& aBytes )
-{
-    std::vector<uint8_t> data = emscripten::convertJSArrayToNumberVector<uint8_t>( aBytes );
-    std::ofstream        out( aPath, std::ios::binary );
-    out.write( reinterpret_cast<const char*>( data.data() ), data.size() );
-}
-
-
-void writeText( const std::string& aPath, const std::string& aData )
-{
-    std::ofstream out( aPath, std::ios::binary );
-    out.write( aData.data(), aData.size() );
-}
-
-
-std::string readText( const std::string& aPath )
-{
-    std::ifstream      in( aPath, std::ios::binary );
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
-
-/// A file's contents, the file removed: a save read back is not kept in the virtual filesystem (its
-/// files are JS memory, and a big board's save is tens of MB).
-std::string takeText( const std::string& aPath )
-{
-    std::string data = readText( aPath );
-    unlink( aPath.c_str() );
-    return data;
-}
-
-
-/// Remove a handle's directory of the virtual filesystem and everything in it.
-void removeTree( const std::string& aDir )
-{
-    std::error_code ec;
-    std::filesystem::remove_all( aDir, ec );
-}
-
-
-val toUint8Array( const std::string& aData )
-{
-    val view = val( emscripten::typed_memory_view( aData.size(),
-                                                   reinterpret_cast<const uint8_t*>( aData.data() ) ) );
-    // Copy out of the wasm heap: the view dies with aData.
-    return val::global( "Uint8Array" ).new_( view );
-}
-
-
 std::map<int, std::string> g_paths;
 std::map<int, std::string> g_stems;
 
@@ -332,7 +199,7 @@ int init( std::string aConfigJson )
 
 int loadBoardNamed( val aPcb, val aPro, std::string aStem )
 {
-    std::string dir = "/work/" + std::to_string( g_nextDir++ );
+    std::string dir = "/work/" + std::to_string( NextWorkDir() );
     mkdir( "/work", 0755 );
     mkdir( dir.c_str(), 0755 );
 
@@ -341,10 +208,10 @@ int loadBoardNamed( val aPcb, val aPro, std::string aStem )
         aStem = "board";
 
     std::string pcb = dir + "/" + aStem + ".kicad_pcb";
-    writeBytes( pcb, aPcb );
+    WriteBytes( pcb, aPcb );
 
     if( !aPro.isNull() && !aPro.isUndefined() )
-        writeBytes( dir + "/" + aStem + ".kicad_pro", aPro );
+        WriteBytes( dir + "/" + aStem + ".kicad_pro", aPro );
 
     wxString err;
     int      h = KICADWEB::LoadBoard( wxString::FromUTF8( pcb ), &err );
@@ -372,7 +239,7 @@ val saveBoardWith( int aHandle, bool aReloadOrder )
     if( !KICADWEB::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err, aReloadOrder ) )
         throw std::runtime_error( "saveBoard: " + err.ToStdString() );
 
-    return toUint8Array( takeText( out ) );
+    return ToUint8Array( TakeText( out ) );
 }
 
 
@@ -388,7 +255,7 @@ std::string runDrc( int aHandle, std::string aOptsJson )
     bool        refill = aOptsJson.find( "\"refillZones\":true" ) != std::string::npos;
     std::string report = g_paths[aHandle] + "/drc.json";
     std::string summary = KICADWEB::RunDrc( aHandle, refill, wxString::FromUTF8( report ) );
-    return "{\"summary\":" + summary + ",\"report\":" + takeText( report ) + "}";
+    return "{\"summary\":" + summary + ",\"report\":" + TakeText( report ) + "}";
 }
 
 
@@ -416,7 +283,7 @@ val exportOlder( int aHandle, std::string aOptsJson )
         std::string proPath = dir + "/" + stem + ".kicad_pro";
 
         if( stat( proPath.c_str(), &pro ) == 0 )
-            writeText( src + "/" + stem + ".kicad_pro", readText( proPath ) );
+            WriteText( src + "/" + stem + ".kicad_pro", ReadText( proPath ) );
     }
 
     std::string out = dir + "/export-out.kicad_pcb";
@@ -433,7 +300,7 @@ val exportOlder( int aHandle, std::string aOptsJson )
 
     if( !dryRun && stat( out.c_str(), &st ) == 0
         && nlohmann::json::parse( report, nullptr, false ).value( "ok", false ) )
-        result.set( "data", toUint8Array( readText( out ) ) );
+        result.set( "data", ToUint8Array( ReadText( out ) ) );
     else
         result.set( "data", val::null() );
 
@@ -457,7 +324,7 @@ void freeBoard( int aHandle )
     // without this every board ever loaded stays there (a server reopening documents, rebuilding old
     // versions or checking imports would grow by each board's size every time)
     if( auto it = g_paths.find( aHandle ); it != g_paths.end() )
-        removeTree( it->second );
+        RemoveTree( it->second );
 
     g_paths.erase( aHandle );
     g_stems.erase( aHandle );
@@ -472,106 +339,6 @@ void setEnv( std::string aName, std::string aValue )
 std::string fontIndex()
 {
     return KICADWEB_FontIndex();
-}
-
-
-std::map<int, std::string> g_schDirs;
-std::map<int, std::string> g_schRoots;
-
-
-/// mkdir -p for the virtual filesystem.
-void makeDirs( const std::string& aDir )
-{
-    for( size_t i = 1; i <= aDir.size(); ++i )
-    {
-        if( i == aDir.size() || aDir[i] == '/' )
-            mkdir( aDir.substr( 0, i ).c_str(), 0755 );
-    }
-}
-
-
-/// Load a schematic project: aFiles maps relative paths to bytes (the .kicad_sch hierarchy, the
-/// .kicad_pro, ...), aRoot names the root sheet among them.
-int schLoad( val aFiles, std::string aRoot )
-{
-    std::string dir = "/work/sch" + std::to_string( g_nextDir++ );
-    makeDirs( dir );
-
-    val keys = val::global( "Object" ).call<val>( "keys", aFiles );
-    int n = keys["length"].as<int>();
-
-    for( int i = 0; i < n; ++i )
-    {
-        std::string rel = keys[i].as<std::string>();
-
-        if( rel.empty() || rel[0] == '/' || rel.find( ".." ) != std::string::npos )
-            throw std::runtime_error( "schLoad: bad file name '" + rel + "'" );
-
-        std::string path = dir + "/" + rel;
-        makeDirs( path.substr( 0, path.rfind( '/' ) ) );
-        writeBytes( path, aFiles[rel] );
-    }
-
-    wxString err;
-    int      h = KICADWEB::SchLoad( wxString::FromUTF8( dir + "/" + aRoot ), true, &err );
-
-    if( !h )
-        throw std::runtime_error( "schLoad: " + err.ToStdString() );
-
-    g_schDirs[h] = dir;
-    g_schRoots[h] = aRoot;
-    return h;
-}
-
-
-/// The root sheet saved as `kicad-cli sch upgrade --force` saves it.
-val schSave( int aHandle )
-{
-    std::string out = g_schDirs[aHandle] + "/saved.kicad_sch";
-    wxString    err;
-
-    if( !KICADWEB::SchUpgradeSave( aHandle, wxString::FromUTF8( out ), &err ) )
-        throw std::runtime_error( "schSave: " + err.ToStdString() );
-
-    val data = toUint8Array( readText( out ) );
-    unlink( out.c_str() );
-    return data;
-}
-
-
-/// ERC as `kicad-cli sch erc --format json --units mm --severity-all`: {"summary", "report"}.
-std::string schErc( int aHandle )
-{
-    std::string report = g_schDirs[aHandle] + "/erc.json";
-    std::string summary = KICADWEB::SchErc( aHandle, wxString::FromUTF8( report ) );
-    return "{\"summary\":" + summary + ",\"report\":" + takeText( report ) + "}";
-}
-
-
-/// The KiCad s-expression netlist (`kicad-cli sch export netlist`).
-std::string schNetlist( int aHandle )
-{
-    std::string out = g_schDirs[aHandle] + "/netlist.net";
-    std::string summary = KICADWEB::SchNetlist( aHandle, wxString::FromUTF8( out ) );
-
-    if( !nlohmann::json::parse( summary, nullptr, false ).value( "ok", false ) )
-        throw std::runtime_error( "schNetlist: " + summary );
-
-    return takeText( out );
-}
-
-
-void schFree( int aHandle )
-{
-    KICADWEB::SchMoveCancel( aHandle );
-    KICADWEB::SchFree( aHandle );
-
-    // The project's files, as for a board (freeBoard)
-    if( auto it = g_schDirs.find( aHandle ); it != g_schDirs.end() )
-        removeTree( it->second );
-
-    g_schDirs.erase( aHandle );
-    g_schRoots.erase( aHandle );
 }
 
 
@@ -593,76 +360,67 @@ int viewerCreateGpu( int aBoard, int aWidth, int aHeight, int aCanvasKey )
 }
 
 
-int schViewerCreate( int aSch, int aWidth, int aHeight )
-{
-    int v = KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, 0 );
-
-    if( !v )
-        throw std::runtime_error( "schViewerCreate: no such schematic or bad size" );
-
-    return v;
-}
-
-
-/// 0 when the GPU canvas cannot be made (schViewerGpuError says why).
-int schViewerCreateGpu( int aSch, int aWidth, int aHeight, int aCanvasKey )
-{
-    return aCanvasKey > 0 ? KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, aCanvasKey ) : 0;
-}
-
-
 // The viewer calls the page's frame loop makes take a board viewer's or a schematic viewer's handle
-// (sch_viewer.h: SCH_VIEWER_FIRST_HANDLE): one camera and frame path for both canvases.
+// (sch_viewer.h: SCH_VIEWER_FIRST_HANDLE): one camera and frame path for both canvases. The schematic's
+// side is embind_sch.cpp's (SchViewerCalls()), in the cores that have the schematic.
 using KICADWEB::IsSchViewer;
+
+const SCH_VIEWER_CALLS& sch( int v )
+{
+    if( !SchViewerCalls() )
+        throw std::runtime_error( "viewer " + std::to_string( v ) + ": this core has no schematic" );
+
+    return *SchViewerCalls();
+}
 
 std::string viewerBackend( int v )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerBackend( v ) : KICADWEB::ViewerBackend( v );
+    return IsSchViewer( v ) ? sch( v ).backend( v ) : KICADWEB::ViewerBackend( v );
 }
 
 void viewerFree( int v )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerFree( v ) : KICADWEB::ViewerFree( v );
+    IsSchViewer( v ) ? sch( v ).free( v ) : KICADWEB::ViewerFree( v );
 }
 
 void viewerResize( int v, int w, int h )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerResize( v, w, h ) : KICADWEB::ViewerResize( v, w, h );
+    IsSchViewer( v ) ? sch( v ).resize( v, w, h ) : KICADWEB::ViewerResize( v, w, h );
 }
 
 void viewerZoomFit( int v )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerZoomFit( v ) : KICADWEB::ViewerZoomFit( v );
+    IsSchViewer( v ) ? sch( v ).zoomFit( v ) : KICADWEB::ViewerZoomFit( v );
 }
 
 void viewerPan( int v, double dx, double dy )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerPan( v, dx, dy ) : KICADWEB::ViewerPan( v, dx, dy );
+    IsSchViewer( v ) ? sch( v ).pan( v, dx, dy ) : KICADWEB::ViewerPan( v, dx, dy );
 }
 
 void viewerZoom( int v, double f, double x, double y )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerZoom( v, f, x, y ) : KICADWEB::ViewerZoom( v, f, x, y );
+    IsSchViewer( v ) ? sch( v ).zoom( v, f, x, y ) : KICADWEB::ViewerZoom( v, f, x, y );
 }
 
 void viewerSetViewport( int v, double x0, double y0, double nmpp )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerSetViewport( v, x0, y0, nmpp ) : KICADWEB::ViewerSetViewport( v, x0, y0, nmpp );
+    IsSchViewer( v ) ? sch( v ).setViewport( v, x0, y0, nmpp ) : KICADWEB::ViewerSetViewport( v, x0, y0, nmpp );
 }
 
 std::string viewerCamera( int v )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerCamera( v ) : KICADWEB::ViewerCamera( v );
+    return IsSchViewer( v ) ? sch( v ).camera( v ) : KICADWEB::ViewerCamera( v );
 }
 
 bool viewerRender( int v, bool force )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerRender( v, force ) : KICADWEB::ViewerRender( v, force );
+    return IsSchViewer( v ) ? sch( v ).render( v, force ) : KICADWEB::ViewerRender( v, force );
 }
 
 std::string viewerFrameStats( int v )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerFrameStats( v ) : KICADWEB::ViewerFrameStats( v );
+    return IsSchViewer( v ) ? sch( v ).frameStats( v ) : KICADWEB::ViewerFrameStats( v );
 }
 
 /// A schematic viewer has no layer list (eeschema's canvas shows every layer)
@@ -685,25 +443,25 @@ void viewerPreviewLayer( int v, int layer )
 
 std::string viewerHitTest( int v, double x, double y )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerHitTest( v, x, y ) : KICADWEB::ViewerHitTest( v, x, y );
+    return IsSchViewer( v ) ? sch( v ).hitTest( v, x, y ) : KICADWEB::ViewerHitTest( v, x, y );
 }
 
 /// A board viewer's highlight is a net code (viewerHighlightNet); a schematic viewer's a name
 /// (schViewerHighlightNet)
 std::string viewerHighlight( int v )
 {
-    return IsSchViewer( v ) ? KICADWEB::SchViewerHighlight( v ) : KICADWEB::ViewerHighlight( v );
+    return IsSchViewer( v ) ? sch( v ).highlight( v ) : KICADWEB::ViewerHighlight( v );
 }
 
 void viewerConfigure( int v, const std::string& json )
 {
-    IsSchViewer( v ) ? KICADWEB::SchViewerConfigure( v, json ) : KICADWEB::ViewerConfigure( v, json );
+    IsSchViewer( v ) ? sch( v ).configure( v, json ) : KICADWEB::ViewerConfigure( v, json );
 }
 
 
 val viewerPixels( int aViewer )
 {
-    const uint8_t* px = IsSchViewer( aViewer ) ? KICADWEB::SchViewerPixels( aViewer ) : KICADWEB::ViewerPixels( aViewer );
+    const uint8_t* px = IsSchViewer( aViewer ) ? sch( aViewer ).pixels( aViewer ) : KICADWEB::ViewerPixels( aViewer );
 
     if( !px )
         return val::null();
@@ -735,75 +493,12 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "setEnv", &setEnv );
     emscripten::function( "fontIndex", &fontIndex );
 
-    emscripten::function( "schLoad", &schLoad );
-    emscripten::function( "schSave", &schSave );
-    emscripten::function( "schErc", &schErc );
-    emscripten::function( "schNetlist", &schNetlist );
-    emscripten::function( "schNets", &KICADWEB::SchNets );
-    emscripten::function( "schStats", &KICADWEB::SchStats );
-    emscripten::function( "schFree", &schFree );
-    emscripten::function( "schSheets", &KICADWEB::SchSheets );
-    emscripten::function( "schFindSymbols", &KICADWEB::SchFindSymbols );
-    emscripten::function( "schNetSheets", &KICADWEB::SchNetSheets );
-
-    emscripten::function( "schCollabApply", &KICADWEB::SchCollabApply );
-    emscripten::function( "schCollabStateOf", &KICADWEB::SchCollabStateOf );
-    emscripten::function( "schCollabSave", &KICADWEB::SchCollabSave );
-    emscripten::function( "schCollabFingerprints", &KICADWEB::SchCollabFingerprints );
-    emscripten::function( "schFidelity", &KICADWEB::SchFidelityReport );
-    emscripten::function( "schListItems", &KICADWEB::SchListItems );
-    emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
     emscripten::function( "projectFileWithBoard", &KICADWEB::ProjectFileWithBoard );
     emscripten::function( "projectFileDowngrade", &KICADWEB::ProjectFileDowngrade );
     emscripten::function( "projectFileSplitRules", &KICADWEB::ProjectFileSplitRules );
     emscripten::function( "projectFileWithRules", &KICADWEB::ProjectFileWithRules );
     emscripten::function( "checkDesignRules", &KICADWEB::CheckDesignRules );
-    emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
-    emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
 
-    emscripten::function( "schSelectionConfigure", &KICADWEB::SchSelectionConfigure );
-    emscripten::function( "schSelectionClick", &KICADWEB::SchSelectionClick );
-    emscripten::function( "schSelectionDisambiguate", &KICADWEB::SchSelectionDisambiguate );
-    emscripten::function( "schSelectionChoose", &KICADWEB::SchSelectionChoose );
-    emscripten::function( "schSelectionDoubleClick", &KICADWEB::SchSelectionDoubleClick );
-    emscripten::function( "schSelectionDragStart", &KICADWEB::SchSelectionDragStart );
-    emscripten::function( "schSelectionAreaMove", &KICADWEB::SchSelectionAreaMove );
-    emscripten::function( "schSelectionAreaEnd", &KICADWEB::SchSelectionAreaEnd );
-    emscripten::function( "schSelectionCancel", &KICADWEB::SchSelectionCancel );
-    emscripten::function( "schSelectionSet", &KICADWEB::SchSelectionSet );
-    emscripten::function( "schSelectionGet", &KICADWEB::SchSelectionGet );
-    emscripten::function( "schMoveBegin", &KICADWEB::SchMoveBegin );
-    emscripten::function( "schMoveChoose", &KICADWEB::SchMoveChoose );
-    emscripten::function( "schMoveTo", &KICADWEB::SchMoveTo );
-    emscripten::function( "schMoveEnd", &KICADWEB::SchMoveEnd );
-    emscripten::function( "schMoveCancel", &KICADWEB::SchMoveCancel );
-    emscripten::function( "schEditRotate", &KICADWEB::SchEditRotate );
-    emscripten::function( "schEditMirror", &KICADWEB::SchEditMirror );
-    emscripten::function( "schEditDeleteSelection", &KICADWEB::SchEditDeleteSelection );
-    emscripten::function( "schEditSwap", &KICADWEB::SchEditSwap );
-    emscripten::function( "schEditToggleAttribute", &KICADWEB::SchEditToggleAttribute );
-    emscripten::function( "schSelectionActions", &KICADWEB::SchSelectionActions );
-    emscripten::function( "schChangeSymbolsInfo", &KICADWEB::SchChangeSymbolsInfo );
-    emscripten::function( "schChangeSymbols", &KICADWEB::SchChangeSymbols );
-    emscripten::function( "schEditSetPinAlt", &KICADWEB::SchEditSetPinAlt );
-    emscripten::function( "schVariants", &KICADWEB::SchVariants );
-    emscripten::function( "schVariantEdit", &KICADWEB::SchVariantEdit );
-    emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
-    emscripten::function( "schSetup", &KICADWEB::SchSetup );
-    emscripten::function( "schSetupSet", &KICADWEB::SchSetupSet );
-    emscripten::function( "schFind", &KICADWEB::SchFind );
-    emscripten::function( "schReplace", &KICADWEB::SchReplace );
-    emscripten::function( "schReplaceAll", &KICADWEB::SchReplaceAll );
-    emscripten::function( "schNetNavigatorNets", &KICADWEB::SchNetNavigatorNets );
-    emscripten::function( "schNetNavigatorNet", &KICADWEB::SchNetNavigatorNet );
-    emscripten::function( "schPlotJob", &KICADWEB::SchPlotJob );
-    emscripten::function( "schNetlistJob", &KICADWEB::SchNetlistJob );
-    emscripten::function( "schSheetRename", &KICADWEB::SchSheetRename );
-    emscripten::function( "schSheetSetPage", &KICADWEB::SchSheetSetPage );
-    emscripten::function( "schEmbeddedFileAdd", &KICADWEB::SchEmbeddedFileAdd );
-    emscripten::function( "schEmbeddedFileData", &KICADWEB::SchEmbeddedFileData );
-    emscripten::function( "schNetChainPotentials", &KICADWEB::SchNetChainPotentials );
-    emscripten::function( "schNetChainCreate", &KICADWEB::SchNetChainCreate );
     emscripten::function( "boardProjectPieces", &KICADWEB::BoardProjectPieces );
     emscripten::function( "boardProjectPieceSet", &KICADWEB::BoardProjectPieceSet );
     emscripten::function( "boardSetupRemovals", &KICADWEB::BoardSetupRemovals );
@@ -818,42 +513,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardPadProperties", &KICADWEB::BoardPadProperties );
     emscripten::function( "boardSetPadProperties", &KICADWEB::BoardSetPadProperties );
     emscripten::function( "boardPadSettings", &KICADWEB::BoardPadSettings );
-    emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
-    emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
-    emscripten::function( "schDrawState", &KICADWEB::SchDrawState );
-    emscripten::function( "schDrawBegin", &KICADWEB::SchDrawBegin );
-    emscripten::function( "schDrawMotion", &KICADWEB::SchDrawMotion );
-    emscripten::function( "schDrawClick", &KICADWEB::SchDrawClick );
-    emscripten::function( "schDrawFinish", &KICADWEB::SchDrawFinish );
-    emscripten::function( "schDrawUndoSegment", &KICADWEB::SchDrawUndoSegment );
-    emscripten::function( "schDrawPosture", &KICADWEB::SchDrawPosture );
-    emscripten::function( "schDrawCancel", &KICADWEB::SchDrawCancel );
-    emscripten::function( "schDrawTransform", &KICADWEB::SchDrawTransform );
-    emscripten::function( "schLibSymbolPreview", &KICADWEB::SchLibSymbolPreview );
-    emscripten::function( "schItemProperties", &KICADWEB::SchItemProperties );
-    emscripten::function( "schEditSetField", &KICADWEB::SchEditSetField );
-    emscripten::function( "schDrawSheetPlace", &KICADWEB::SchDrawSheetPlace );
-    emscripten::function( "schClipboardCopy", &KICADWEB::SchClipboardCopy );
-    emscripten::function( "schClipboardCut", &KICADWEB::SchClipboardCut );
-    emscripten::function( "schClipboardPaste", &KICADWEB::SchClipboardPaste );
-    emscripten::function( "schClipboardDuplicate", &KICADWEB::SchClipboardDuplicate );
-    emscripten::function( "schAnnotateDefaults", &KICADWEB::SchAnnotateDefaults );
-    emscripten::function( "schAnnotate", &KICADWEB::SchAnnotate );
-    emscripten::function( "schClearAnnotation", &KICADWEB::SchClearAnnotation );
-    emscripten::function( "schSheetPins", &KICADWEB::SchSheetPins );
-    emscripten::function( "schSheetPinsSync", &KICADWEB::SchSheetPinsSync );
-    emscripten::function( "schErcRun", &KICADWEB::SchErcRun );
-    emscripten::function( "schErcReport", &KICADWEB::SchErcReport );
-    emscripten::function( "schErcShow", &KICADWEB::SchErcShow );
-    emscripten::function( "schErcClear", &KICADWEB::SchErcClear );
-    emscripten::function( "schErcExclude", &KICADWEB::SchErcExclude );
-
-    emscripten::function( "schViewerCreate", &schViewerCreate );
-    emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
-    emscripten::function( "schViewerGpuError", &KICADWEB::SchViewerGpuError );
-    emscripten::function( "schViewerShowSheet", &KICADWEB::SchViewerShowSheet );
-    emscripten::function( "schViewerSheet", &KICADWEB::SchViewerSheet );
-    emscripten::function( "schViewerHighlightNet", &KICADWEB::SchViewerHighlightNet );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
@@ -943,31 +602,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
     emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );
     emscripten::function( "editExchangeFootprints", &KICADWEB::EditExchangeFootprints );
-    // Update PCB from Schematic / Update Schematic from PCB (project_sync.h)
-    emscripten::function( "projectUpdatePcbDefaults", &KICADWEB::ProjectUpdatePcbDefaults );
-    emscripten::function( "projectFootprintLibs", &KICADWEB::ProjectFootprintLibs );
-    emscripten::function( "projectUpdatePcb", &KICADWEB::ProjectUpdatePcb );
-    emscripten::function( "projectUpdateSchematicDefaults", &KICADWEB::ProjectUpdateSchematicDefaults );
-    emscripten::function( "projectUpdateSchematic", &KICADWEB::ProjectUpdateSchematic );
-    emscripten::function( "projectRelinkFootprints", &KICADWEB::ProjectRelinkFootprints );
-    // Assign Footprints (cvpcb.h)
-    emscripten::function( "footprintInfoRows", &KICADWEB::FootprintInfoRows );
-    emscripten::function( "cvpcbSetFootprintInfo", &KICADWEB::CvpcbSetFootprintInfo );
-    emscripten::function( "cvpcbSymbols", &KICADWEB::CvpcbSymbols );
-    emscripten::function( "cvpcbFootprints", &KICADWEB::CvpcbFootprints );
-    emscripten::function( "cvpcbAssign", &KICADWEB::CvpcbAssign );
-    emscripten::function( "cvpcbLibraryDir", &KICADWEB::CvpcbLibraryDir );
-    // Symbol Fields Table and BOM (sch_fields_table.h)
-    emscripten::function( "schFieldsTableOpen", &KICADWEB::SchFieldsTableOpen );
-    emscripten::function( "schFieldsTableView", &KICADWEB::SchFieldsTableView );
-    emscripten::function( "schFieldsTableDo", &KICADWEB::SchFieldsTableDo );
-    emscripten::function( "schFieldsTableApply", &KICADWEB::SchFieldsTableApply );
-    emscripten::function( "schFieldsTableExport", &KICADWEB::SchFieldsTableExport );
-    emscripten::function( "schFieldsTableClose", &KICADWEB::SchFieldsTableClose );
-    emscripten::function( "schBomJob", &KICADWEB::SchBomJob );
-    emscripten::function( "schBomXml", &KICADWEB::SchBomXml );
-    emscripten::function( "schBomPresets", &KICADWEB::SchBomPresets );
-    emscripten::function( "schBomPresetSave", &KICADWEB::SchBomPresetSave );
     emscripten::function( "footprintInfo", &KICADWEB::FootprintInfo );
     emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
 
@@ -988,8 +622,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "listDecouplingLinks", &KICADWEB::ListDecouplingLinks );
     emscripten::function( "decouplingCandidates", &KICADWEB::DecouplingCandidates );
     emscripten::function( "editSetFields", &KICADWEB::EditSetFields );
-    emscripten::function( "schDecouplingLinks", &KICADWEB::SchListDecouplingLinks );
-    emscripten::function( "projectDecouplingAttach", &KICADWEB::ProjectDecouplingAttach );
 
     emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
     emscripten::function( "selectionClick", &KICADWEB::SelectionClick );

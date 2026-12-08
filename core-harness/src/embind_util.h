@@ -1,0 +1,127 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * What the Embind files share (embind.cpp: the board and everything common; embind_sch.cpp: the
+ * schematic, which only the full core links): files of the virtual filesystem, bytes to and from JS,
+ * and the schematic viewer's half of the viewer* calls.
+ */
+
+#ifndef KICADWEB_EMBIND_UTIL_H
+#define KICADWEB_EMBIND_UTIL_H
+
+#include <emscripten/bind.h>
+#include <emscripten/val.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace KICADWEB::EMBIND
+{
+using emscripten::val;
+
+/// The next /work/<n> directory number (boards and schematics share the sequence).
+inline int NextWorkDir()
+{
+    static int next = 1;
+    return next++;
+}
+
+
+inline void WriteBytes( const std::string& aPath, const val& aBytes )
+{
+    std::vector<uint8_t> data = emscripten::convertJSArrayToNumberVector<uint8_t>( aBytes );
+    std::ofstream        out( aPath, std::ios::binary );
+    out.write( reinterpret_cast<const char*>( data.data() ), data.size() );
+}
+
+
+inline void WriteText( const std::string& aPath, const std::string& aData )
+{
+    std::ofstream out( aPath, std::ios::binary );
+    out.write( aData.data(), aData.size() );
+}
+
+
+inline std::string ReadText( const std::string& aPath )
+{
+    std::ifstream      in( aPath, std::ios::binary );
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+
+/// A file's contents, the file removed: a save read back is not kept in the virtual filesystem (its
+/// files are JS memory, and a big board's save is tens of MB).
+inline std::string TakeText( const std::string& aPath )
+{
+    std::string data = ReadText( aPath );
+    unlink( aPath.c_str() );
+    return data;
+}
+
+
+/// Remove a handle's directory of the virtual filesystem and everything in it.
+inline void RemoveTree( const std::string& aDir )
+{
+    std::error_code ec;
+    std::filesystem::remove_all( aDir, ec );
+}
+
+
+/// mkdir -p for the virtual filesystem.
+inline void MakeDirs( const std::string& aDir )
+{
+    for( size_t i = 1; i <= aDir.size(); ++i )
+    {
+        if( i == aDir.size() || aDir[i] == '/' )
+            mkdir( aDir.substr( 0, i ).c_str(), 0755 );
+    }
+}
+
+
+inline val ToUint8Array( const std::string& aData )
+{
+    val view = val( emscripten::typed_memory_view( aData.size(),
+                                                   reinterpret_cast<const uint8_t*>( aData.data() ) ) );
+    // Copy out of the wasm heap: the view dies with aData.
+    return val::global( "Uint8Array" ).new_( view );
+}
+
+
+/// The schematic viewer's side of the viewer* calls (sch_viewer.h), which take a board viewer's or a
+/// schematic viewer's handle. embind_sch.cpp sets it; a core without the schematic has none.
+struct SCH_VIEWER_CALLS
+{
+    std::string ( *backend )( int );
+    void ( *free )( int );
+    void ( *resize )( int, int, int );
+    void ( *zoomFit )( int );
+    void ( *pan )( int, double, double );
+    void ( *zoom )( int, double, double, double );
+    void ( *setViewport )( int, double, double, double );
+    std::string ( *camera )( int );
+    bool ( *render )( int, bool );
+    std::string ( *frameStats )( int );
+    std::string ( *hitTest )( int, double, double );
+    std::string ( *highlight )( int );
+    void ( *configure )( int, const std::string& );
+    const uint8_t* ( *pixels )( int );
+};
+
+inline const SCH_VIEWER_CALLS*& SchViewerCalls()
+{
+    static const SCH_VIEWER_CALLS* calls = nullptr;
+    return calls;
+}
+
+} // namespace KICADWEB::EMBIND
+
+#endif

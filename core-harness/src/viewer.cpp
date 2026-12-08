@@ -15,6 +15,7 @@
 #include "decoupling.h"
 #include "gpu_canvas.h"
 #include "harness.h"
+#include "headless_app.h"
 #include "point_edit.h"
 #include "selection.h"
 
@@ -1295,8 +1296,10 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
     // The handles of the selected shapes follow them (point_edit.h)
     PointEditAfterCommit( aBoardHandle );
 
-    // The project's schematic draws the links the board resolves (sch_decoupling.h)
-    SchDecouplingBoardChanged( aBoardHandle );
+    // The project's schematic draws the links the board resolves (sch_decoupling.h), in a core that
+    // has the schematic
+    if( auto changed = HeadlessFaces().schBoardChanged )
+        changed( aBoardHandle );
 }
 
 

@@ -50,7 +50,11 @@ eeschema. How:
   shared helpers in `embind_util.h`. The `viewer*` calls reach the schematic viewer through
   `SchViewerCalls()`, which `embind_sch.cpp`'s bindings set; without it a schematic handle throws.
 - The remaining references to eeschema from board code go through `HEADLESS_FACES` (`headless_app.h`):
-  `schProject` (footprint exchange's project) and `schSelfCheck`. `board_faces.cpp` is the board
+  `schProject` (footprint exchange's project), `schSelfCheck` and `schBoardChanged` (the viewer's
+  commit hook redraws the schematic's decoupling links).
+- Objects of their own, so a board link doesn't pull the schematic in with them: `project_libs.cpp`
+  (`LIBRARY_SOURCE`, out of `project_sync.cpp`) and `project_decoupling.cpp` (`ProjectDecouplingAttach`,
+  out of `decoupling.cpp`). `board_faces.cpp` is the board
   module's faces: none, no jobs.
 - The page picks its module before Init (`app/src/main.ts` `coreModule()`): `/p/<id>` and a board with
   a project → full core; a board alone, `/view`, `?board=` → board module; `?core=full` forces the full
@@ -78,7 +82,8 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
 - [x] Font tests: `m0`, `plotrefs`, `app`, `app-webgpu` pass; merged to `master`
 - [x] Split: measurements
 - [x] Split: code (embind split, faces, page choice, shipping)
-- [ ] Split: build, why-extract, sizes, tests, gate, merge
+- [x] Split: build, why-extract (no `libeeschema` member), sizes
+- [ ] Split: gate (`m10-all`, running), merge
 
 ## Findings
 
@@ -95,6 +100,24 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
   `PCB_GROUP::GetLayer`), so none new.
 - Start fetches no font file (`initFontFiles` empty). Only `tinytapeout-demo` uses outline faces
   (Liberation Mono, FreeMono): it fetched `LiberationMono-Regular.ttf` and `FreeMonoBold.ttf`, nothing else.
+
+### Board module (sentinel, 2026-12-07)
+
+- First link: 37.8 MB, only −19%. `--why-extract` showed board code still pulling the schematic:
+  `decoupling.cpp` → `SchDecouplingSetBoard` (232 objects, 221 of them eeschema), `project_sync.cpp`
+  (for `LIBRARY_SOURCE`) → `SchNetlistForPcb`, then `viewer.cpp` → `SchDecouplingBoardChanged`. Listing
+  every undefined symbol of `libcore_harness_common.a` defined in `libcore_harness_sch.a` (`llvm-nm`)
+  finds them all at once; that's how the last one turned up.
+- After: no `libeeschema*` member. Still pulled from `libcore_harness_sch.a`, all board-side and small:
+  `decoupling_common.cpp`, `embedded_piece.cpp`, `project_pieces.cpp`, `command_export_bom.cpp` (the PCB BOM).
+
+| Module | Raw | gzip -9 | brotli q11 |
+|---|---|---|---|
+| `kicad-web-core.wasm` | 46,854,229 | 13,989,733 | 9,015,356 |
+| `kicad-web-board.wasm` | 31,309,066 | 10,165,257 | **6,711,835** (−26%) |
+
+- Brotli saves less than the live-code estimate (−41%): eeschema compresses better than the board
+  code that stays. Next cut, if wanted: the plotters and exporters the browser never calls (server-only).
 
 ### Split estimates (`scripts/wasm/why-live.sh --group .`, live code in object bytes, 2026-12-07)
 

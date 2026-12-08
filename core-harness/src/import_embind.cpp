@@ -45,6 +45,9 @@ const KICADWEB::HEADLESS_FACES& KICADWEB::HeadlessFaces()
         []( KIWAY::FACE_T ) -> KIFACE* { return nullptr; },
         []( PGM_BASE&, KIWAY& ) { return true; },
         []( JOB*, REPORTER*, PROGRESS_REPORTER* ) { return int( CLI::EXIT_CODES::ERR_UNKNOWN ); },
+        nullptr,
+        nullptr,
+        nullptr,
     };
 
     return faces;

@@ -106,7 +106,7 @@ const page = await (await browser.newContext({ viewport: { width: 1200, height: 
 const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-await page.goto(`${base}/?renderer=${renderer}`);
+await page.goto(`${base}/?renderer=${renderer}&core=full`);
 await page.waitForFunction(() => window.kicadweb);
 const result = { browser: `chromium ${browser.version()}`, renderer, dpi, init: await page.evaluate(() => window.kicadweb.ready), projects: [] };
 

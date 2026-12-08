@@ -276,20 +276,6 @@ void matchSmall( std::vector<PENDING*>& aCaps, const std::set<const PAD*>& aTake
 }
 
 
-const char* pinName( KICADWEB::DECOUPLING_PIN aPin )
-{
-    switch( aPin )
-    {
-    case KICADWEB::DECOUPLING_PIN::FIELD: return "field";
-    case KICADWEB::DECOUPLING_PIN::MATCHED: return "matched";
-    case KICADWEB::DECOUPLING_PIN::NEAREST: return "nearest";
-    case KICADWEB::DECOUPLING_PIN::PART: return "part";
-    }
-
-    return "part";
-}
-
-
 /// The fields a footprint always has, which only their own edits change.
 bool isMandatoryName( const wxString& aName )
 {
@@ -563,7 +549,7 @@ std::string KICADWEB::ListDecouplingLinks( int aBoard )
         j["partRef"] = link.part ? json( utf8( link.part->GetReference() ) ) : json();
         j["pad"] = link.pad ? json( utf8( link.pad->GetNumber() ) ) : json();
         j["net"] = link.pad ? json( utf8( UnescapeString( link.pad->GetNetname() ) ) ) : json();
-        j["pin"] = pinName( link.pin );
+        j["pin"] = DecouplingPinName( link.pin );
         j["from"] = { link.from.x, link.from.y };
         j["to"] = { link.to.x, link.to.y };
 
@@ -787,42 +773,15 @@ std::string KICADWEB::EditSetFields( int aBoard, const std::string& aChangesJson
 }
 
 
-void KICADWEB::ProjectDecouplingAttach( int aSch, int aBoard )
+const char* KICADWEB::DecouplingPinName( DECOUPLING_PIN aPin )
 {
-    if( !aBoard )
+    switch( aPin )
     {
-        SchDecouplingSetBoard( aSch, 0, nullptr );
-        return;
+    case DECOUPLING_PIN::FIELD: return "field";
+    case DECOUPLING_PIN::MATCHED: return "matched";
+    case DECOUPLING_PIN::NEAREST: return "nearest";
+    case DECOUPLING_PIN::PART: return "part";
     }
 
-    SchDecouplingSetBoard( aSch, aBoard,
-            [aBoard]( const std::map<wxString, wxString>& aSymbolClaims )
-                    -> std::optional<std::vector<SCH_DECOUPLING_BOARD_LINK>>
-            {
-                BOARD* board = GetBoard( aBoard );
-
-                if( !board )
-                    return std::nullopt;
-
-                FIELD_DECOUPLING_SOURCE     footprints;
-                REFERENCE_DECOUPLING_SOURCE source( aSymbolClaims, &footprints );
-
-                std::vector<SCH_DECOUPLING_BOARD_LINK> out;
-
-                for( const DECOUPLING_LINK& link : DecouplingLinks( *board, source ) )
-                {
-                    SCH_DECOUPLING_BOARD_LINK l;
-                    l.capRef = link.cap->GetReference();
-                    l.claim = link.claim;
-                    l.fromSymbol = source.Claims( l.capRef );
-                    l.partOnBoard = link.part != nullptr;
-                    l.partRef = link.part ? link.part->GetReference() : ParseDecouplingClaim( link.claim )->part;
-                    l.pin = link.pad ? link.pad->GetNumber() : wxString();
-                    l.how = pinName( link.pin );
-                    l.problem = link.problem;
-                    out.push_back( std::move( l ) );
-                }
-
-                return out;
-            } );
+    return "part";
 }

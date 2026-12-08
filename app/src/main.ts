@@ -39,14 +39,38 @@ const viewHooks: ViewCallbacks = {};
 let onActivateLayer: ((layerId: number) => void) | null = null;
 let activeLayerId = 0;
 
+const params = new URLSearchParams(location.search);
+const boardParam = params.get("board");
+const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
+const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
+if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
+
+type BoardMeta = { project?: string; name?: string; title?: string; projectFile?: boolean };
+/** /b/<id> (?doc=<id>): the board's record, which says whether it belongs to a project. */
+const boardMeta = !projectPath && params.get("doc") ? fetchJson<BoardMeta>(`/api/boards/${encodeURIComponent(params.get("doc")!)}`) : null;
+
+/**
+ * The core this page loads (core-harness/CMakeLists.txt): a board alone needs no schematic, so it
+ * gets kicad-web-board, about half the size; a project, or a board that belongs to one, gets
+ * kicad-web-core. ?core=full loads the full core anyway (the schematic tests' pages, app/test/).
+ */
+async function coreModule(): Promise<string> {
+  if (projectPath || params.get("core") === "full") return "kicad-web-core";
+  // (A board record that won't load fails the page on its own: startBoard reports it)
+  const meta = await boardMeta?.catch(() => null);
+  return meta?.project ? "kicad-web-core" : "kicad-web-board";
+}
+
 const base = new URL(import.meta.env.BASE_URL, location.href);
-const ready = client
-  .request("kicadweb.core.v1.Init", {
-    coreUrl: new URL("core/kicad-web-core.mjs", base).href,
-    fontsUrl: new URL("fonts/", base).href,
-    threads: Math.min(8, navigator.hardwareConcurrency || 4),
-    loseGpuAt: Number(new URLSearchParams(location.search).get("loseGpuAt")) || undefined,
-  })
+const ready = coreModule()
+  .then((module) =>
+    client.request("kicadweb.core.v1.Init", {
+      coreUrl: new URL(`core/${module}.mjs`, base).href,
+      fontsUrl: new URL("fonts/", base).href,
+      threads: Math.min(8, navigator.hardwareConcurrency || 4),
+      loseGpuAt: Number(params.get("loseGpuAt")) || undefined,
+    }),
+  )
   .then((info) => {
     status("Ready");
     return info;
@@ -489,12 +513,6 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   if (board) boardSetup?.setSchematic(project.session);
 }
 
-const params = new URLSearchParams(location.search);
-const boardParam = params.get("board");
-const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
-const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
-if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
-
 const collabPage: CollabPage = {
   client,
   ready,
@@ -528,7 +546,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   if (!info) {
     // /b/<id>: a board alone deletes on its own; a project's board only with its project
     const doc = params.get("doc")!;
-    const meta = await fetchJson<{ project?: string; name?: string; title?: string; projectFile?: boolean }>(`/api/boards/${encodeURIComponent(doc)}`);
+    const meta = await boardMeta!;
     info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
     if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });

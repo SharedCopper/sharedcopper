@@ -303,6 +303,13 @@ stub distinct:
 `DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
 headless code needs with a `keep` line. The native harness links GTK wx unchanged.
 
+A board alone needs no schematic ([first-load.md](../../plans/first-load.md)): `kicad-web-board.mjs` is the core
+without eeschema, linked from the same objects with `core-harness/src/board_faces.cpp` in place of the full
+core's faces and without `src/embind_sch.cpp` (the schematic's Embind calls). The page loads it for `/b/<id>` when
+the board has no project, `/view` and `?board=`; projects and their boards load `kicad-web-core.mjs`, and
+`?core=full` forces it (the schematic tests' pages). Its link writes `kicad-web-board.why-extract.txt`, which should
+name no `libeeschema*` member. Building `kicad-web-core` builds it too.
+
 Other tools' boards (Altium, Eagle, PADS, Allegro, CADSTAR, EasyEDA and more; [core-size.md](../../plans/core-size.md)):
 KiCad's importers, kicad-cli's `pcb import` job (KiCad patches 0085–0086), are a module of their own
 (`kicad-web-import.mjs`, `core-harness/src/import_board.cpp`), which the core does not carry (nor eeschema's
