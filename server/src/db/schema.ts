@@ -174,6 +174,71 @@ export const gitMirrors = sqliteTable("git_mirrors", {
   status: text({ mode: "json" }).$type<unknown>(),
 });
 
+/** An MCAD tool linked to a board (plans/mcad-sync.md, server/src/mcad/): a SolidWorks add-in, or any tool that
+ *  speaks the peer's format. */
+export const mcadPeers = sqliteTable(
+  "mcad_peers",
+  {
+    id: text().primaryKey(),
+    board: text()
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    /** What the user calls it ("SolidWorks on Quasar"). */
+    name: text().notNull(),
+    /** The exchange format (mcad/format.ts McadFormat.id): "idx-4.5". */
+    format: text().notNull(),
+    createdAt: real("created_at").notNull(),
+    createdBy: text("created_by"),
+    lastSeen: real("last_seen"),
+    /** The board seq of the model the peer holds (its last accepted baseline or change), null before any. */
+    syncedSeq: integer("synced_seq"),
+  },
+  (t) => [index("mcad_peers_board").on(t.board)],
+);
+
+/** Which object of the board an MCAD peer knows by which identifier (the format's, e.g. IDX's EDMDIdentifier), and
+ *  how many times it changed: IDX's Sequence. Objects are keyed as mcad/diff.ts objectsOf keys them. */
+export const mcadIds = sqliteTable(
+  "mcad_ids",
+  {
+    peer: text()
+      .notNull()
+      .references(() => mcadPeers.id, { onDelete: "cascade" }),
+    object: text().notNull(),
+    /** The format's identifier, as the format writes it (JSON for a structured one). */
+    external: text().notNull(),
+    sequence: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.peer, t.object] }), index("mcad_ids_external").on(t.peer, t.external)],
+);
+
+/** Every message exchanged with an MCAD peer, in order (n = 1, 2, ...): baselines and change proposals each way,
+ *  and the answers to proposals. The message itself is a blob (`boards/<id>/mcad/<peer>/<n>.<ext>`). */
+export const mcadMessages = sqliteTable(
+  "mcad_messages",
+  {
+    peer: text()
+      .notNull()
+      .references(() => mcadPeers.id, { onDelete: "cascade" }),
+    n: integer().notNull(),
+    /** "out": SharedCopper to the peer; "in": the peer to SharedCopper. */
+    direction: text().notNull().$type<"in" | "out">(),
+    kind: text().notNull().$type<"baseline" | "proposal" | "response">(),
+    /** A proposal: "pending" until answered, then "answered". Others: "done". */
+    status: text().notNull().$type<"pending" | "answered" | "done">(),
+    /** The board seq the message was made at (in: the seq its changes were checked against). */
+    seq: integer().notNull(),
+    at: real().notNull(),
+    by: text(),
+    /** A response: the proposal it answers. */
+    answers: integer(),
+    /** What the message holds, for lists and the review panel (mcad/exchange.ts MessageSummary). */
+    summary: text({ mode: "json" }).$type<unknown>().notNull(),
+    blob: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.peer, t.n] })],
+);
+
 /** Deletions (trash.ts): one per folder of <data>/trash. */
 export const trash = sqliteTable("trash", {
   folder: text().primaryKey(),

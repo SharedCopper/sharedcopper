@@ -447,6 +447,15 @@ node scripts/exchange/exchange-footprints.ts --board https://host/b/<id> --core 
                                        # Node 22.15+; prints the new seq; exit 0 only if every check holds
 ```
 
+ECAD-MCAD sync ([plans/mcad-sync.md](../../plans/mcad-sync.md); the board side
+`core-harness/src/mcad.h`, the exchange and its IDX format `server/src/mcad/`):
+
+```bash
+bash scripts/mcad/test.sh              # per KiCad demo: MCAD changes on three copies converge, native ==
+                                       # wasm export; the IDX format on the spec's samples and round trips
+                                       # (scripts/mcad/fetch-idx.sh); the exchange at the store level
+```
+
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked
 with a real KiCad 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
 

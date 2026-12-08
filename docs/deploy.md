@@ -416,6 +416,35 @@ Options: `--passes N` (default 100), `--time-limit <seconds>` (default 900), `--
 along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`, `pro`, `options` JSON),
 answering NDJSON progress lines and then the routed board.
 
+### MCAD sync (SolidWorks and other IDX tools)
+
+A board can be linked to MCAD tools ("peers"), each of which holds a copy of the board's mechanical
+model: outline, cutouts, holes, stackup, component placements and outlines, copper, and keepouts.
+Either side proposes changes, and the other side accepts or rejects each one
+([plans/mcad-sync.md](../plans/mcad-sync.md)). From the MCAD side, footprints can be moved, rotated,
+and flipped; the board outline changed; and copper areas (zones, filled copper shapes) and keepouts
+added, changed, or removed, on any net the board already has. Tracks, vias, pads, and holes go to MCAD
+read-only. Accepted MCAD changes go into the board as one change by whoever accepted them, which the
+history lists as "MCAD changes (<peer>)".
+
+Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks add-in and other IDX
+4.x tools, and `idx-3.0` for older ones such as CircuitWorks. The board side is
+`core-harness/src/mcad.h`, the format seam is `server/src/mcad/format.ts`, and the IDX backend is
+`server/src/mcad/idx.ts`. The API is under `/api/boards/<id>/mcad`
+([server/src/mcad/api.ts](../server/src/mcad/api.ts)):
+
+```text
+GET    /mcad                              the board's peers
+POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", by?}: link a peer
+DELETE /mcad/<peer>
+GET    /mcad/<peer>/messages[/<n>]        every message both ways, or one as the format wrote it
+POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
+POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
+POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
+POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
+POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
+```
+
 ### Importing files into a project (B3a)
 
 Files changed in desktop KiCad go into a live project as edits: `POST /api/projects/<id>/files`

@@ -1,0 +1,119 @@
+# MCAD sync: two-way ECAD-MCAD collaboration with SolidWorks
+
+## Goal
+
+Two-way sync between a SharedCopper board and SolidWorks, like Altium 365's MCAD CoDesigner, **plus copper shapes
+defined in SolidWorks** (user, 2026-12-08: "I want to be able to have copper shapes defined in solidworks too").
+Either side proposes changes; the other side reviews them and accepts or rejects each one.
+
+What syncs:
+
+- Board outline, cutouts, and round holes (Edge.Cuts), thickness and stackup (read-only from MCAD for now).
+- Component placement (move, rotate, flip) with each component's outline and 3D model.
+- Drilled holes (pads and vias), read-only from MCAD.
+- Copper: zones and copper regions are editable both ways (outline, layer, net); tracks, vias, and pads go to MCAD
+  as geometry and are read-only there, as IDX's guidelines say (§6.8).
+- Keepouts (KiCad rule areas): editable both ways.
+
+## Environment
+
+- Worktree `.claude/worktrees/mcad-sync`, branch `mcad-sync` (from master `495b463`).
+- Builds and core tests on sentinel through `rbuild` (`docs/build/README.md`).
+- SolidWorks runs only on Quasar: the add-in is built, run, and tested there (a T3 thread on Quasar).
+- IDX 4.5 spec: free download, unchanged redistribution only
+  (`https://www.prostep.org/fileadmin/prod-download/PSI5_IDXv4.5_release.zip`, linked from
+  https://www.ecad-mcad.org/). Recommendations, Implementation Guidelines, 13 XSDs, `EDMDService.wsdl`, samples.
+
+## Decisions already made (don't re-ask)
+
+- Build it (user, 2026-12-08: "get started on implementing").
+- Copper defined in SolidWorks syncs to the board (user, same message).
+
+## Design (Claude, 2026-12-08; not yet reviewed by the user)
+
+Three layers, each with a seam:
+
+1. **Board side, in the core** (`core-harness/src/mcad.{h,cpp}`, the autorouter's pattern): `McadExport` gives the
+   board's mechanical and copper geometry as one neutral JSON model (KiCad coordinates, arcs kept, each item's
+   KIID and fingerprint); `McadApply` takes changes (`place`, `outline`, `copper`, `keepout`, `remove`) and makes
+   them one capturing commit: one op group, one undo step, nothing format-specific.
+2. **Exchange, on the server** (`server/src/mcad/`): the format seam `McadFormat` (neutral model ↔ a tool's
+   messages) with one real backend, **IDX 4.5** (EDMD): baselines (`SendInformation`), change proposals
+   (`SendChanges`, `NewItem` + `PredecessorItem`), and accept/reject responses. The exchange state per board
+   (what each MCAD peer last saw: item fingerprints by KIID, IDX identifiers and sequences) is metadata in the
+   Db. MCAD proposals land as a plan the board's users review (accept/reject per change), then go in through
+   `McadApply` as one group, as autoroute's results do. ECAD changes go out as IDX change proposals computed by
+   diffing the model now against what the peer last accepted.
+3. **SolidWorks add-in** (`mcad/solidworks/`, C#, .NET Framework 4.8 as SolidWorks requires, xCAD.NET): talks to
+   the server over HTTPS (IDX messages), builds the board as a part (outline sketch extrude, cut extrudes, holes),
+   copper as bodies per layer, components as an assembly with their STEP models, keepouts as surfaces; review
+   panel in a task pane. The add-in also reads SolidWorks-drawn copper (a body or sketch region tagged with a
+   layer and net) and sends it as IDX copper areas.
+
+Why IDX on our own add-in's wire and not a private JSON protocol: it's the industry standard (ProSTEP), the spec
+covers every object we sync including copper areas (`COPPER_AREA`, `LAYER_OTHERSIGNAL`), and it makes the server
+speak to other IDX tools (NX, Creo, Cadence-side tools) and the add-in reusable. CircuitWorks reads IDX 3.0 only
+and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-drawn copper: the add-in is required.
+
+## Plan / steps
+
+1. [x] Core: `mcad.{h,cpp}`, CLI `core-harness mcad export|apply`, Embind `mcadExport|mcadApply`.
+       `scripts/mcad/test.sh` passes on sentinel (2026-12-08): three KiCad demos, every op kind, three copies
+       converge, native == wasm export.
+2. [x] Server: `server/src/mcad/` (`format.ts` seam, `diff.ts`, `exchange.ts`, `api.ts`, IDX backend `idx.ts`
+       with `idx-4.5` and `idx-3.0`), Db tables (migration `20261208222722_mcad_peers`), job-worker kinds.
+       Tests pass: `server/test/mcad-idx-test.ts` (69: spec samples, round trips, bottom side, answers,
+       determinism) and `server/test/mcad-test.ts` (18: baseline, pull, answers, a peer's proposal applied as
+       one group, restart). Reference for the add-in: `docs/design/idx-reference.md`.
+   Not yet: the HTTP API (`api.ts`) has no test of its own; no real IDX tool has read our files yet.
+3. [ ] **Next.** Page: an MCAD panel in the existing editor (incoming proposals with accept/reject per change, a diff on
+       the canvas like History's plans, and "send to MCAD"). Ask before adding a new panel.
+4. [ ] SolidWorks add-in on Quasar: project skeleton, connect, pull a baseline into a new assembly, push
+       placement and outline changes, then copper and keepouts, then in-place updates that keep mates.
+5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
+
+## Findings / gotchas
+
+- IDX 4.5 (2020-09-01) is current; XSD namespace still `http://www.prostep.org/ecad-mcad/edmd/4.0/...`.
+  Identifiers are SystemScope + Number + Version + Revision + Sequence; SystemScope is the creating system's and
+  never changes; Sequence goes up on each change.
+- IDX copper: `COPPER_AREA`, `COPPER_PAD`, `COPPER_TRACE`, `VIA`, `FILLED_VIA` shape types. Guidelines §6.8:
+  copper areas are collaborative ("closed polyline-arcs with cutouts, like the board"); traces "non-modifiable in
+  the MCAD system" by convention. A "copper baseline" may be sent apart from the design baseline (§3.1.2.1).
+- No MCAD tool exports MCAD-drawn copper: CircuitWorks (IDX ≤ 3.0; in every SolidWorks edition from 2025) imports
+  copper only; Altium CoDesigner's docs: "Copper regions cannot be defined in MCAD" (its protocol is not IDX).
+- Altium's in-place update ("Smart Sketch Update") redraws only changed sketch segments, but an outline change
+  regenerates every edge ID, so mates on edges can break: aim higher (match edges, keep their sketch entities).
+- SolidWorks add-ins: .NET Framework 4.8 + COM; no official .NET 8 support found (2025-09 forum request
+  unanswered). xCAD.NET (MIT) is maintained: 0.8.3 stable supports SolidWorks 2026. Interop DLLs from the
+  install's `api\redist`. WebView2 in a task pane needs an explicit `userDataFolder` (default is beside the host
+  exe, under Program Files).
+- KiCad has no IDX yet: MR !2341 (draft, baseline import only, `pcbnew/idx/kidx/` schema layer, GPL), milestone
+  11.0. JunctionEDA/junction (GPL-3.0) has IDX in TypeScript and Python without copper: study only.
+- Core: `GetBoardPolygonOutlines(…, aAllowUseArcsInPolygons=true)` keeps arcs; walk chains as the STEP exporter
+  does (`step_pcb_model.cpp`, `NextShape`/`IsArcStart`). Zone outlines hold corners only (`ClearArcs()`).
+  `ZONE::SetOutline` takes a raw pointer and leaks the old one: assign `*zone->Outline()` instead.
+- KiCad fractures a `PCB_SHAPE` polygon that has holes (`EDA_SHAPE::SetPolyShape` calls `Fracture()`), which
+  flattens its arcs: an MCAD copper area with holes comes back with its arcs as corners (a zone keeps them
+  better: corners only anyway). Don't `Unfracture()` a set with arcs: it was never fractured, and Unfracture's
+  `Simplify()` flattens them (smoke: "a region without holes keeps its arc").
+- Bottom-side footprints: KiCad mirrors a footprint's items about its local X axis and adds 180 degrees for a
+  left-right flip (`FOOTPRINT::Flip`), so the IDX matrix is `R(theta) * diag(1,-1)` with KiCad's angle as is.
+- A moved footprint's pads (copper) and holes change too: an ECAD move offers them all; MCAD may not edit them.
+- Rotated footprints' `fp_rect` corners come back swapped through ops (ISSUES.md "Protobuf round trip"): the
+  smoke compares with corners normalised.
+- `node:sqlite` returns `max()` as a BigInt: wrap raw `sql` aggregates in `Number()`.
+- `in_image` passes only listed env vars into the container: `in_image playwright env VAR=... node ...`.
+
+## Open questions
+
+1. IDX 4.5 as the add-in's wire format (recommended, above) vs a private JSON protocol. Recommend IDX.
+2. Which SolidWorks version(s) to support? Recommend what Quasar runs, plus the previous year's.
+
+## Things not to do
+
+- Don't let MCAD edit tracks, vias, or pads (IDX convention); don't create nets from MCAD (nets come from the
+  schematic).
+- Don't copy GPL IDX code from JunctionEDA or KiCad's MR; implement from the spec.
+- Don't commit modified ProSTEP XSDs (licence: unchanged redistribution only).
+- Don't enable Actions or deploy.

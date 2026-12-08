@@ -68,6 +68,7 @@
 // compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
 // (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
+// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers, IDX baselines, proposals both ways and their answers.
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
@@ -115,6 +116,9 @@ import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts"
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
 import type { TrashEntry } from "./trash.ts";
+import { mcadApi } from "./mcad/api.ts";
+import { McadExchange } from "./mcad/exchange.ts";
+import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
   options: {
@@ -209,7 +213,7 @@ const converter = importer ? new Converter({ ...coreOptions, module: importer })
 jobs.warm();
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
-const { host, db, boards: store, projects } = await openData({
+const { host, db, blobs, boards: store, projects } = await openData({
   dataDir: cfg.dataDir ?? null,
   core,
   jobs,
@@ -248,6 +252,9 @@ if (gitBridge && db && projects) {
   mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
   console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
+
+// MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
+const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad) : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -588,6 +595,11 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   }
 
   const id = parts[2] ?? "";
+  if (parts[3] === "mcad") {
+    // Outside withDoc: an exchange holds the board only while it takes a snapshot or applies a group
+    if (!mcad) return json(res, 400, { error: "this server has no data dir; MCAD sync is off" });
+    return mcadApi(mcad, json, req, res, id, parts.slice(4), query);
+  }
   if (req.method === "DELETE" && parts[3] !== "history") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     if (fileDocs.has(id)) return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
