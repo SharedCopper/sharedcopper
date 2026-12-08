@@ -41,7 +41,7 @@ Worktree `.claude/worktrees/first-load` (branch `first-load`), sentinel checkout
   fetches only that face's file, and draws as before; a font set mid-session (Edit Text and Graphics)
   fetches then; the importer converting in the browser. Then the usual gate.
 
-### 2. A smaller core per page (current)
+### 2. A smaller core per page (done)
 
 Chosen (the −41% below): **`kicad-web-board`**, a second link target from the same objects, without
 eeschema. How:
@@ -83,7 +83,7 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
 - [x] Split: measurements
 - [x] Split: code (embind split, faces, page choice, shipping)
 - [x] Split: build, why-extract (no `libeeschema` member), sizes
-- [ ] Split: gate (`m10-all`, running), merge
+- [x] Split: gate (`m10-all`) passes; merged to `master`
 
 ## Findings
 
@@ -116,6 +116,10 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
 | `kicad-web-core.wasm` | 46,854,229 | 13,989,733 | 9,015,356 |
 | `kicad-web-board.wasm` | 31,309,066 | 10,165,257 | **6,711,835** (−26%) |
 
+- Gate (`m10-all`, 2026-12-08): all 55 steps pass. The first run failed 15: 12 because the fresh
+  sentinel checkout lacked `.cache/testboards` (copied from `KiCadWeb-563fe3c3`; no script makes it),
+  and 3 single-renderer UI flakes (`project-sync` U4/U5 on WebGPU, `sch-find` E1 on Cairo), which passed
+  on the rerun. `app/test/run.mjs` now checks a board alone fetches only `kicad-web-board`: it did.
 - Brotli saves less than the live-code estimate (−41%): eeschema compresses better than the board
   code that stays. Next cut, if wanted: the plotters and exporters the browser never calls (server-only).
 
