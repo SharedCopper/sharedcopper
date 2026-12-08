@@ -24,7 +24,7 @@ Worktree `.claude/worktrees/first-load` (branch `first-load`), sentinel checkout
 
 ## Plan
 
-### 1. Fonts on demand (current)
+### 1. Fonts on demand (done)
 
 - `web/font/fontconfig_web.cpp`: with `$KICAD_WEB_FONT_INDEX`, the face list comes from an index file
   (one face per line: file, face index, family, style, as FreeType reports them) instead of opening
@@ -41,7 +41,25 @@ Worktree `.claude/worktrees/first-load` (branch `first-load`), sentinel checkout
   fetches only that face's file, and draws as before; a font set mid-session (Edit Text and Graphics)
   fetches then; the importer converting in the browser. Then the usual gate.
 
-### 2. A smaller core per page (next)
+### 2. A smaller core per page (current)
+
+Chosen (the −41% below): **`kicad-web-board`**, a second link target from the same objects, without
+eeschema. How:
+
+- `embind.cpp` split: the schematic's calls moved to `embind_sch.cpp` (only `kicad-web-core` links it);
+  shared helpers in `embind_util.h`. The `viewer*` calls reach the schematic viewer through
+  `SchViewerCalls()`, which `embind_sch.cpp`'s bindings set; without it a schematic handle throws.
+- The remaining references to eeschema from board code go through `HEADLESS_FACES` (`headless_app.h`):
+  `schProject` (footprint exchange's project) and `schSelfCheck`. `board_faces.cpp` is the board
+  module's faces: none, no jobs.
+- The page picks its module before Init (`app/src/main.ts` `coreModule()`): `/p/<id>` and a board with
+  a project → full core; a board alone, `/view`, `?board=` → board module; `?core=full` forces the full
+  one (`app/test/sch-compare.mjs`). The server keeps the full core.
+- Shipped by `scripts/app-assets.sh` and the Dockerfile's core stage (precompressed with the rest).
+- Check: `kicad-web-board.why-extract.txt` has no eeschema member; sizes; the browser tests (board pages
+  on the board module, project pages on the full one).
+
+Measurements that chose it:
 
 Project pages (`/p/<id>`) use the board and the schematic engines together, so a split saves bytes
 only where a page uses one of them, or where a feature is rare (exporters, plotters). Measure first:
@@ -55,12 +73,43 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
 ## Progress
 
 - [x] Font code: core (`fontconfig_web.cpp`, `fontIndex()`), server route, workers, test servers
-- [ ] Baseline core built on sentinel; sizes recorded
-- [ ] Font build + tests (browser: requests and pixels), gate, merge
-- [ ] Split: measurements
-- [ ] Split: build, tests, gate, merge
+- [x] Baseline core built on sentinel; sizes recorded
+- [x] Font build; `convert-test` and `item-properties` pass (browser and server identical; I9b fetches the font)
+- [x] Font tests: `m0`, `plotrefs`, `app`, `app-webgpu` pass; merged to `master`
+- [x] Split: measurements
+- [x] Split: code (embind split, faces, page choice, shipping)
+- [ ] Split: build, why-extract, sizes, tests, gate, merge
 
 ## Findings
+
+### Baseline (master `5a7a745`, built on sentinel 2026-12-07)
+
+- `kicad-web-core.wasm`: 46,842,552 raw, 13,982,658 gzip, **9,011,471 brotli** (q11). `.mjs`: 59,106
+  brotli. Importer module: 4,698,129 brotli.
+- Pinned fonts: 28 files, 17,249,428 raw (FreeSerif alone 3.3 MB, FreeSans 1.6 MB).
+
+### Fonts on demand (sentinel, 2026-12-07)
+
+- `app/test/run.mjs` on 10 boards: every layer's pixel counts, IoU and mismatches identical to the
+  2026-11-30 results; the same 30 console errors (KiCad asserts: `SyncWorld` on `PCB_DRILL_MAP`,
+  `PCB_GROUP::GetLayer`), so none new.
+- Start fetches no font file (`initFontFiles` empty). Only `tinytapeout-demo` uses outline faces
+  (Liberation Mono, FreeMono): it fetched `LiberationMono-Regular.ttf` and `FreeMonoBold.ttf`, nothing else.
+
+### Split estimates (`scripts/wasm/why-live.sh --group .`, live code in object bytes, 2026-12-07)
+
+| Cut | Live code | vs full |
+|---|---|---|
+| Full core | 51,660,586 | |
+| Browser: no server-only entry points (35 of 269: exports, plots, netlist and BOM jobs, DRC job, DSN/SES, save-for-older-KiCad) | 49,014,396 | −5% |
+| Board page: also no eeschema (`libeeschema_core`, `libcore_harness_sch`) | 30,337,818 | **−41%** |
+| Schematic only: no pcbnew, router, connectivity | 40,860,958 | −21% |
+
+- The server-only entry points barely matter: ODB++, IPC-2581, zint and the plotters stay live through
+  other roots (static registrations), so "exporters out" needs more than dropping their entry points.
+- eeschema is 18.5 MB of the 51.7: a page that shows only a board would save about 41%, roughly 9.0 to
+  5.3 MB brotli if compression scales. Project pages need both engines, so they save nothing from this.
+- `why_live.py` crashed on type-index relocations (call_indirect types); fixed (`R_TYPE_INDEX` skipped).
 
 ## Open questions
 
