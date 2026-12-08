@@ -16,7 +16,8 @@
 //   ALLOWED_HOSTS / --allowed-hosts  (any)     comma list of Host names to answer (DNS rebinding /
 //                                              cross-site WebSocket guard); loopback always allowed
 //   CORE_DIR / --core                          kicad-web-core.mjs/.wasm (+ precompressed .br/.gz)
-//   FONTS_DIR / --fonts                        the pinned font set
+//   FONTS_DIR / --fonts                        the pinned font set, served at /fonts/ with its index
+//                                              (index.tsv, from the core's fontIndex())
 //   APP_DIR / --app                            the built web app (app/dist)
 //   FPLIB_DIR / --fplib                        KiCad's footprint libraries, bundled (scripts/fplib/),
 //                                              served at /fplib/ (index.json, libs/<Library>.json,
@@ -86,7 +87,7 @@
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -192,6 +193,9 @@ if (appDir && !sourceUrl) console.warn(`warning: ${sourceMissing}; /source answe
 const started = Date.now();
 const t0 = performance.now();
 const core = await loadCore(coreOptions);
+// The pinned fonts' index (web/font/fontconfig_web.cpp): a page's core knows every face from it and
+// fetches a font file only when a text first uses it
+const fontIndex = coreOptions.fontsDir ? core.fontIndex() : "";
 // Autorouting (plans/autoroute.md): the router process, if configured; runs share AUTOROUTE_SLOTS
 const router = freeroutingFromEnv(env, availableParallelism(), existsSync);
 const routeSlots = Number(env.AUTOROUTE_SLOTS ?? 1);
@@ -1125,11 +1129,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
   if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"))) return;
   if (parts[0] === "symlib" && cfg.symlibDir && sendFile(req, res, resolve(cfg.symlibDir), parts.slice(1).join("/"))) return;
-  if (parts[0] === "fonts" && coreOptions.fontsDir) {
-    if (parts[1] === "manifest.json")
-      return json(res, 200, readdirSync(coreOptions.fontsDir).filter((f) => /\.(ttf|otf)$/i.test(f)));
-    if (sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
+  // (empty without a font set: the pages' cores then have no fonts, as the server's)
+  if (parts[0] === "fonts" && parts[1] === "index.tsv" && parts.length === 2) {
+    res.writeHead(200, { ...isolation, "Content-Type": "text/tab-separated-values; charset=utf-8", "Cache-Control": "no-cache" });
+    res.end(req.method === "HEAD" ? undefined : fontIndex);
+    return;
   }
+  if (parts[0] === "fonts" && coreOptions.fontsDir && sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
   if (appDir) {
     // Pages: the board and project list at /, the editor at /b/<id> (and /?doc=), a project at
     // /p/<id>, the local viewer at /view

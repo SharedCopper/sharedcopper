@@ -6,7 +6,10 @@
  * implements the same FONTCONFIG interface over a small font index:
  *
  *  - every font file in the directories listed in $KICAD_WEB_FONT_DIRS (colon-separated,
- *    default "/fonts"), which the host mounts into the virtual filesystem, and
+ *    default "/fonts"), which the host mounts into the virtual filesystem, or, when
+ *    $KICAD_WEB_FONT_INDEX names one, the index of such a directory that KICADWEB_FontIndex()
+ *    wrote (the browser: it fetches a font file only when a text first uses that font,
+ *    through the host's Module.kicadWebFetchFont), and
  *  - the embedded font files a document passes in (aEmbeddedFiles).
  *
  * Family and style names come from FreeType, and the bold/italic classification and the
@@ -21,16 +24,24 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include <dirent.h>
+#include <unistd.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
 #include <wx/intl.h>
+#include <wx/log.h>
 #include <wx/string.h>
 
 #include <reporter.h>
@@ -42,6 +53,7 @@ namespace
 struct FACE
 {
     std::string file;
+    std::string rel;           // file's path below the directory it was found in
     int         index = 0;
     wxString    family;
     wxString    style;
@@ -52,7 +64,7 @@ std::vector<FACE> g_faces;     // scanned directories
 bool              g_scanned = false;
 
 
-void addFile( std::vector<FACE>& aOut, const std::string& aPath )
+void addFile( std::vector<FACE>& aOut, const std::string& aPath, const std::string& aRel = {} )
 {
     static FT_Library lib = nullptr;
 
@@ -74,7 +86,7 @@ void addFile( std::vector<FACE>& aOut, const std::string& aPath )
 
         if( FT_IS_SCALABLE( face ) && face->family_name )
         {
-            aOut.push_back( { aPath, static_cast<int>( i ), wxString::FromUTF8( face->family_name ),
+            aOut.push_back( { aPath, aRel, static_cast<int>( i ), wxString::FromUTF8( face->family_name ),
                               wxString::FromUTF8( face->style_name ? face->style_name : "" ) } );
         }
 
@@ -83,7 +95,7 @@ void addFile( std::vector<FACE>& aOut, const std::string& aPath )
 }
 
 
-void scanDir( const std::string& aDir )
+void scanDir( const std::string& aDir, const std::string& aRel = {} )
 {
     DIR* dir = opendir( aDir.c_str() );
 
@@ -102,9 +114,9 @@ void scanDir( const std::string& aDir )
         std::string path = aDir + "/" + name;
 
         if( ent->d_type == DT_DIR )
-            scanDir( path );
+            scanDir( path, aRel + name + "/" );
         else
-            names.push_back( path );
+            names.push_back( name );
     }
 
     closedir( dir );
@@ -112,8 +124,76 @@ void scanDir( const std::string& aDir )
     // Directory order is not stable across filesystems; sort so results are deterministic.
     std::sort( names.begin(), names.end() );
 
-    for( const std::string& path : names )
-        addFile( g_faces, path );
+    for( const std::string& name : names )
+        addFile( g_faces, aDir + "/" + name, aRel + name );
+}
+
+
+/// The index KICADWEB_FontIndex() wrote: one face per line, "file\tindex\tfamily\tstyle", the
+/// files relative to the index's directory, in the order a scan of that directory finds them.
+void readIndex( const std::string& aPath )
+{
+    std::ifstream in( aPath );
+
+    if( !in )
+    {
+        wxLogError( wxS( "Font index %s could not be read." ), wxString::FromUTF8( aPath ) );
+        return;
+    }
+
+    const std::string dir = aPath.substr( 0, aPath.find_last_of( '/' ) );
+    std::string       line;
+
+    while( std::getline( in, line ) )
+    {
+        std::vector<std::string> cols;
+        std::stringstream        ss( line );
+        std::string              col;
+
+        while( std::getline( ss, col, '\t' ) )
+            cols.push_back( col );
+
+        if( cols.size() < 3 )
+            continue;
+
+        g_faces.push_back( { dir + "/" + cols[0], cols[0], std::atoi( cols[1].c_str() ),
+                             wxString::FromUTF8( cols[2] ),
+                             wxString::FromUTF8( cols.size() > 3 ? cols[3] : "" ) } );
+    }
+}
+
+
+/// Make sure a face's file is in the filesystem: an indexed font is fetched the first time a
+/// text uses it. False if it is missing and can't be fetched.
+bool ensurePresent( const FACE& aFace )
+{
+    if( access( aFace.file.c_str(), R_OK ) == 0 )
+        return true;
+
+#ifdef __EMSCRIPTEN__
+    // The filesystem lives on the main runtime thread, so the fetch runs there (a synchronous
+    // request: the core runs in a worker). Checked again there: another thread may have fetched it.
+    const std::string dir = aFace.file.substr( 0, aFace.file.find_last_of( '/' ) );
+    return MAIN_THREAD_EM_ASM_INT(
+                   {
+                       var path = UTF8ToString( $0 );
+                       if( FS.analyzePath( path ).exists )
+                           return 1;
+                       var fetchFont = Module["kicadWebFetchFont"];
+                       if( !fetchFont )
+                           return 0;
+                       var data = fetchFont( UTF8ToString( $1 ) );
+                       if( !data )
+                           return 0;
+                       FS.mkdirTree( UTF8ToString( $2 ) );
+                       FS.writeFile( path, data );
+                       return 1;
+                   },
+                   aFace.file.c_str(), aFace.rel.c_str(), dir.c_str() )
+           != 0;
+#else
+    return false;
+#endif
 }
 
 
@@ -123,6 +203,13 @@ void ensureScanned()
         return;
 
     g_scanned = true;
+
+    if( const char* index = std::getenv( "KICAD_WEB_FONT_INDEX" ); index && *index )
+    {
+        readIndex( index );
+        return;
+    }
+
     const char* env = std::getenv( "KICAD_WEB_FONT_DIRS" );
     std::string dirs = env && *env ? env : "/fonts";
     size_t      start = 0;
@@ -170,6 +257,24 @@ void styleFlags( const wxString& aStyle, bool aWantBold, bool& aHasBold, bool& a
                || lower.Contains( wxS( "slant" ) );
 }
 } // namespace
+
+
+/// The font index of the scanned directories, as readIndex() reads it (the server serves its
+/// own core's, so a browser knows every pinned face without downloading the files).
+std::string KICADWEB_FontIndex()
+{
+    std::lock_guard lock( g_mutex );
+    ensureScanned();
+    std::string out;
+
+    for( const FACE& face : g_faces )
+    {
+        out += face.rel + "\t" + std::to_string( face.index ) + "\t" + std::string( face.family.ToUTF8() )
+               + "\t" + std::string( face.style.ToUTF8() ) + "\n";
+    }
+
+    return out;
+}
 
 
 static FONTCONFIG* g_config = nullptr;
@@ -269,6 +374,16 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
             best = &face;
             bestScore = score;
         }
+    }
+
+    if( !ensurePresent( *best ) )
+    {
+        if( s_reporter )
+            s_reporter->Report( wxString::Format( _( "Error loading font '%s': %s could not be fetched." ),
+                                                  aFontName, wxString::FromUTF8( best->rel ) ) );
+
+        wxLogError( wxS( "Font file %s could not be fetched." ), wxString::FromUTF8( best->file ) );
+        return FF_RESULT::FF_ERROR;
     }
 
     aFontFile = wxString::FromUTF8( best->file );

@@ -36,10 +36,16 @@ export const OTHER_TOOL_EXTENSIONS = [
 
 export const isOtherToolBoard = (name: string) => OTHER_TOOL_EXTENSIONS.some((x) => name.toLowerCase().endsWith(x));
 
-/** Run one conversion in a fresh module. @a fonts: the pinned font set (texts are measured with them). */
+/** Run one conversion in a fresh module. @a fonts: the pinned font set (texts are measured with them):
+ *  its files (the server), or its index, the module fetching a file when a text uses it (a page: fonts.ts). */
 export function convertWith(
   importer: ImporterModule,
-  input: { name: string; data: Uint8Array; fonts: { name: string; data: Uint8Array }[]; threads: number },
+  input: {
+    name: string;
+    data: Uint8Array;
+    fonts: { name: string; data: Uint8Array }[] | { index: string };
+    threads: number;
+  },
 ): ImportReply {
   const cfg = "/home/web_user/.config/kicad";
   for (const dir of [cfg, `${cfg}/10.99`]) {
@@ -48,7 +54,12 @@ export function convertWith(
     importer.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
     importer.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
   }
-  if (input.fonts.length) {
+  if ("index" in input.fonts) {
+    // as fonts.ts's installFontIndex (this file is the server's too, so it imports nothing)
+    importer.FS.mkdirTree("/fonts");
+    importer.FS.writeFile("/fonts/index.tsv", input.fonts.index);
+    importer.setEnv("KICAD_WEB_FONT_INDEX", "/fonts/index.tsv");
+  } else if (input.fonts.length) {
     importer.FS.mkdirTree("/fonts");
     for (const f of input.fonts) importer.FS.writeFile(`/fonts/${f.name}`, f.data);
     importer.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");

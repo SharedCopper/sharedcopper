@@ -29,6 +29,8 @@
  *                                 virtual filesystem (the upload and saves under /work/<n>)
  *   setEnv(name, value)           process environment for the core (e.g. KICAD_WEB_FONT_DIRS),
  *                                 before init()
+ *   fontIndex() -> string         the fonts in KICAD_WEB_FONT_DIRS, one face per line, as
+ *                                 KICAD_WEB_FONT_INDEX reads them (web/font/fontconfig_web.cpp)
  *
  * Schematics (schematic.h; eeschema's engine, kicad-cli's code paths):
  *   schLoad(files, root) -> handle   files: {"relative/path": Uint8Array} (the .kicad_sch hierarchy,
@@ -250,6 +252,9 @@
 
 #include <wx/string.h>
 
+// web/font/fontconfig_web.cpp
+std::string KICADWEB_FontIndex();
+
 using emscripten::val;
 
 namespace
@@ -461,6 +466,12 @@ void freeBoard( int aHandle )
 void setEnv( std::string aName, std::string aValue )
 {
     setenv( aName.c_str(), aValue.c_str(), 1 );
+}
+
+
+std::string fontIndex()
+{
+    return KICADWEB_FontIndex();
 }
 
 
@@ -722,6 +733,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "version", &version );
     emscripten::function( "freeBoard", &freeBoard );
     emscripten::function( "setEnv", &setEnv );
+    emscripten::function( "fontIndex", &fontIndex );
 
     emscripten::function( "schLoad", &schLoad );
     emscripten::function( "schSave", &schSave );

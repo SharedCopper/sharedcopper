@@ -19,6 +19,8 @@ export interface KiCadCore {
   init(configJson: string): number;
   version(): string;
   setEnv(name: string, value: string): void;
+  /** The fonts in KICAD_WEB_FONT_DIRS, one face per line ("file	index	family	style"), as KICAD_WEB_FONT_INDEX reads them. */
+  fontIndex(): string;
   loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
   saveBoard(board: number): Uint8Array;
   /** saveBoard with the tracks in reload order: what every copy of the document saves. */

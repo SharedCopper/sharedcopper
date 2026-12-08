@@ -22,6 +22,7 @@
 /// <reference lib="webworker" />
 
 import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
+import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type {
   BoardStats,
   Camera,
@@ -596,27 +597,15 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   }
 }
 
-async function loadFonts(c: KiCadCore, fontsUrl: string): Promise<number> {
-  // Optional: a manifest.json listing font files next to it (scripts/app-assets.sh).
-  const res = await fetch(new URL("manifest.json", fontsUrl));
-  if (!res.ok) return 0;
-  const files = (await res.json()) as string[];
-  c.FS.mkdirTree("/fonts");
-  await Promise.all(
-    files.map(async (f) => {
-      const r = await fetch(new URL(f, fontsUrl));
-      if (r.ok) c.FS.writeFile(`/fonts/${f}`, new Uint8Array(await r.arrayBuffer()));
-    }),
-  );
-  c.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
-  return files.length;
-}
-
 const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
   async "kicadweb.core.v1.Init"({ coreUrl, fontsUrl, threads, loseGpuAt }) {
     let t = performance.now();
-    const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: () => Promise<KiCadCore> };
-    const c = await mod.default();
+    const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: (arg?: object) => Promise<KiCadCore> };
+    // The pinned fonts' files come only when a text first uses one (fonts.ts)
+    const [c, fontIndex] = await Promise.all([
+      mod.default(fontsUrl ? fontFetcher(fontsUrl) : {}),
+      fontsUrl ? fetchFontIndex(fontsUrl) : null,
+    ]);
     const moduleMs = performance.now() - t;
 
     // Same pinned configuration as the M0 comparisons: no global libraries, a thread cap.
@@ -627,7 +616,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
       c.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
       c.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
     }
-    const fonts = fontsUrl ? await loadFonts(c, fontsUrl).catch(() => 0) : 0;
+    const fonts = fontIndex === null ? 0 : installFontIndex(c, fontIndex);
 
     t = performance.now();
     // KiCad's render loop reads it at its first present
