@@ -330,13 +330,18 @@ The browser viewer (results: [m1-results.md](m1-results.md)):
 bash scripts/compare/plot-refs.sh      # kicad-cli PNG plots of 4 layers per board (DPI=200)
 bash scripts/app-test.sh               # build app/, open every board in headless Chromium: layer
                                        # diffs vs kicad-cli, real click -> net highlight, timings
-bash scripts/app-assets.sh             # copy the core + fonts into app/public for `bun run dev`
+bash scripts/app-assets.sh             # copy the core + fonts (+ their index.tsv) into app/public for `bun run dev`
 ```
 
 Local development of the app (`app/`, Vite + TypeScript, Bun): run `scripts/app-assets.sh` where
 the core was built (or copy `kicad-web-core.mjs/.wasm` into `app/public/core/`), then
 `cd app && bun install && bun run dev`; open `/?board=<url of a .kicad_pcb>` or drop a board
 on the page. The dev server sends the COOP/COEP headers the core's threads need.
+
+Fonts: a page's core gets only the pinned fonts' index (`/fonts/index.tsv`: the server's core's
+`fontIndex()`, `server/scripts/font-index.mjs` without the server) and fetches a font's file the first
+time a text uses it (`app/src/fonts.ts`, `web/font/fontconfig_web.cpp`). The server's cores read every
+font from disk.
 
 The WebGPU renderer (KiCad's GPU canvas; results: [m3-results.md](m3-results.md), design:
 [webgpu-rhi.md](../design/webgpu-rhi.md)) builds with the rest: the emsdk image carries naga (the

@@ -58,8 +58,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   settings and drawing sheets (backups and outputs are left out). Each project lists its sheet
   hierarchy, every sheet a link into the project.
 - **Other board formats**: choose a file on `/` and pick where to convert it: **In this browser**
-  (the original file is not uploaded, only the converted board; first use downloads the converter and
-  KiCad's fonts) or **On the server** (converted in memory; only the converted board is kept). Both
+  (the original file is not uploaded, only the converted board; first use downloads the converter, and
+  a font only if the board's text uses it) or **On the server** (converted in memory; only the converted board is kept). Both
   run KiCad's own importers, as `kicad-cli pcb import` does, and save the result as a KiCad board with
   the net classes and custom rules the importer reads. Any KiCad warnings are listed before the board
   opens. Formats: Altium (`.PcbDoc`, `.CSPcbDoc`, and `.CMPcbDoc`), SolidWorks (`.SWPcbDoc`), Eagle
