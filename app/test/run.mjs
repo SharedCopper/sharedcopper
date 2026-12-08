@@ -87,7 +87,11 @@ async function route(path) {
   return join(dist, parts.length ? parts.join("/") : "index.html");
 }
 
+// Font files the page fetched, in order: the core fetches one only when a text uses it (app/src/fonts.ts)
+const fontRequests = [];
 const server = createServer(async (req, res) => {
+  const font = /^\/fonts\/(.+\.(?:ttf|otf))$/i.exec(new URL(req.url, "http://x").pathname);
+  if (font) fontRequests.push(font[1]);
   const headers = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
@@ -135,6 +139,12 @@ if (renderer === "webgpu") {
   checkAdapter(result.adapter);
 }
 result.initWallMs = Date.now() - t0;
+// Starting the core fetches the fonts' index, no font file
+result.initFontFiles = fontRequests.splice(0);
+if (result.initFontFiles.length) {
+  console.error(`ERROR starting the core fetched font files: ${result.initFontFiles.join(", ")}`);
+  process.exitCode = 1;
+}
 
 /**
  * Layer list hover on one layer (canonical name, or an object toggle's name): hide it with its
@@ -216,6 +226,15 @@ for (const stem of boards) {
     let t = Date.now();
     await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
     r.openWallMs = Date.now() - t;
+    // A board with no outline-font text fetches no font file (one with some: only what it uses, and
+    // only the first time; its layers are compared with kicad-cli's below)
+    const boardText = await readFile(join(boardsDir, stem, "oracle", "drc", `${stem}.kicad_pcb`), "utf8");
+    r.fontFaces = [...new Set([...boardText.matchAll(/\(face "((?:[^"\\]|\\.)*)"\)/g)].map((m) => m[1]))];
+    r.fontFiles = fontRequests.splice(0);
+    if (!r.fontFaces.length && r.fontFiles.length) {
+      process.exitCode = 1;
+      throw new Error(`no outline-font text, yet the page fetched ${r.fontFiles.join(", ")}`);
+    }
     r.renderer = await page.evaluate(() => window.kicadweb.rendererInfo());
     if (r.renderer?.renderer !== renderer && !allowFallback) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
     if (loseGpuAt && r.renderer?.renderer === "webgpu") {

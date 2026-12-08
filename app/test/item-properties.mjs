@@ -319,6 +319,42 @@ try {
     });
   }
 
+  // I9b: an outline font set mid-session. The pages' cores have only the fonts' index and fetch a font's file
+  // when a text first uses it (app/src/fonts.ts): Bob's core lays out the references with the file it fetched,
+  // and its glyph outlines (render_cache) must equal those of the server's core, which reads the fonts from disk.
+  {
+    await alice.page.locator("#doc-menu-btn").click();
+    await alice.page.getByRole("menuitem", { name: "Edit Text and Graphics Properties…" }).click();
+    const dialog = alice.page.locator("#text-graphics");
+    await dialog.waitFor({ state: "visible", timeout: 10000 });
+    if (!(await dialog.locator('[data-scope="references"] [aria-checked="true"], [data-scope="references"][aria-checked="true"]').count()))
+      await dialog.locator('[data-scope="references"]').click();
+    await dialog.locator('button[aria-label^="Font:"]').click();
+    await alice.page.getByRole("menuitem", { name: "Liberation Sans", exact: true }).click();
+    const s0 = await seqOf(alice);
+    await dialog.getByRole("button", { name: "Apply and Close" }).click();
+    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await settled([alice, bob]);
+    const refsOf = (text) =>
+      text.split('(property "Reference"').slice(1).map((s) => s.slice(0, s.indexOf("(property ") > 0 ? s.indexOf("(property ") : 4000));
+    const bobText = new TextDecoder().decode(await ev(bob, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
+    const dl = await fetch(`${base}/api/boards/${board.id}/download?format=native`);
+    const serverText = dl.ok ? await dl.text() : "";
+    const bobRefs = refsOf(bobText);
+    const serverRefs = refsOf(serverText);
+    const outline = bobRefs.filter((s) => s.includes('(face "Liberation Sans")') && s.includes("(render_cache")).length;
+    step({
+      name: "I9b Edit Text and Graphics: every reference in Liberation Sans; Bob's core fetched the font and lays the texts out as the server's",
+      ...checked({
+        downloaded: dl.ok,
+        outline: bobRefs.length === footprints.length && outline === bobRefs.length,
+        same: JSON.stringify(bobRefs) === JSON.stringify(serverRefs),
+      }),
+      refs: bobRefs.length,
+      outline,
+    });
+  }
+
   // M11 d3: Pad Properties on the footprint with the most pads
   const allPads = await list(alice, "PAD");
   const padCount = new Map();
