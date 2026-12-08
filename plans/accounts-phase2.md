@@ -68,6 +68,40 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        secrets, `ALLOWED_HOSTS`/`PUBLIC_URL`, autoroute capped (`AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS≈3`).
 9. [ ] (Phase 4, later) Cloudflare: Worker on the same hostname, route by route.
 
+## Visibility and caching (design, user-ordered 2026-12-08)
+
+**Visibility** — a repo is readable signed out only if every level allows it:
+
+- Server: `PUBLIC_REPOS` (`allow` | `deny`; required, no default) — whether this server allows public repos at
+  all. The main instance: `allow`.
+- Org (shared orgs and each user's personal org): `allowPublicRepos` (owners set it) and
+  `defaultVisibility` for new repos.
+- Repo: `visibility` (`public` | `private`; new repos private, as built in step 3).
+- Effective: `server allows && org allows && repo public`. Turning a level off hides every repo under it at
+  once (no rewrite of repo rows) and purges the edge cache (below).
+- Sign-up stays invite-only regardless: public read never needs an account.
+
+**Caching layers** (browser → Cloudflare edge → Jackson's Caddy → server):
+
+1. Content-addressed and build-hashed files (`/assets/*`, `/core/*` under the build id, `/fplib`, `/symlib`,
+   `/fonts`, git blobs and renders by SHA): `public, max-age=31536000, immutable`, ETag, precompressed. Same
+   for every user, so the edge serves almost all bytes.
+2. The app shell (HTML): `no-cache` + ETag (revalidates each load, one 304).
+3. Public-repo data that is the same for every viewer (tree, file list, renders index by ref, raw files on a
+   branch): `public, max-age=0, s-maxage=60, stale-while-revalidate=300`, ETag, tagged
+   `Cache-Tag: repo-<id>` (and `org-<id>`). Nothing per-user in these responses: who-can-edit comes from a
+   separate per-user endpoint.
+4. Everything per-user or private (session, `/api/auth/*`, private repos, permissions, view state, WebSocket,
+   git smart HTTP): `private, no-store`. Private repo responses never carry `public`, whatever the URL.
+5. Cloudflare: cache rules that respect origin `Cache-Control` for the app hostname, and bypass the cache when
+   the request has a session cookie on routes of class 4. A visibility change (any level) purges by cache tag
+   through the API (one scoped token on Jackson, Zone › Cache Purge); verify tag purge on our plan before step
+   8, otherwise fall back to short `s-maxage` only.
+6. Tests: header assertions per class (a private repo never gets `public`; a visibility flip purges; a signed-in
+   request to class 3 gets the same bytes as signed out).
+
+The same rules map onto the Worker later (phase 4): class 1 from R2/static assets, class 3 through the Cache API.
+
 ## Findings / gotchas
 
 - `@better-auth/cli` latest is 1.4.21; the current CLI is the `auth` package (1.7.30, "The CLI for Better Auth").
@@ -107,10 +141,13 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
 
 ## Open questions (recommendation first)
 
-1. Hostname: **`app.sharedcopper.com` for the app**, the apex for a landing page later? (Cameron picks.)
-2. Sign-up at launch: **invite-only / allowlist** (closed beta on one box), or open to anyone?
-3. Public repos readable without signing in? **Yes**, view only (like GitHub).
-4. Self-hosted servers: accounts **always on** (one code path; the first user to sign up is the admin)?
+1. ~~Hostname~~ **Decided: `app.sharedcopper.com`** (user, 2026-12-08); the apex stays free for a landing page.
+2. ~~Sign-up~~ **Decided: invite-only at launch** (user, 2026-12-08).
+3. ~~Public repos~~ **Decided: configurable at server, org (incl. a user's personal org) and repo level;
+   the main instance allows truly public repos** (user, 2026-12-08: "user/group/repo/server configurable. Yes,
+   on our main instance, server config allows truly public repos. please make sure caching layers are working
+   and appropriately designed"). Design: "Visibility and caching" below.
+4. ~~Self-hosted accounts~~ **Decided: always on**, the first user is the admin (user, 2026-12-08).
 5. Sign-in methods: **GitHub, Google, passkeys** (parent plan Q5); email magic link later.
 
 ## Progress
