@@ -117,6 +117,33 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        - Decided (user, 2026-12-09): **the image is built on sentinel and pushed to ghcr** with sentinel's own
          write-scoped token; Jackson pulls with its own read token (CI stays off). **The open-WebSocket access gap
          (ISSUES.md) is fixed before launch**: step 7b.
+       Launch checklist (each ops/infra item staged in the ops repo, shown, and applied only on the user's yes):
+       a. **Source offer (blocker)**: the public instance ships KiCad's GPLv3 code to every browser (the core) and
+          runs AGPL server code; `/source` points at `cinderblock/SharedCopper`, which is private, so public users
+          can't get the Corresponding Source. Needs the repo public again (after the history sweep for business
+          content) or a public source mirror of each deployed commit. The user decides.
+       b. **First-user bootstrap is a race on a public host**: whoever signs up first becomes admin. Before DNS goes
+          live, create the admin from the CLI (`admin.ts user add --admin`) or require a one-time setup code the
+          server logs at start. Code change: setup code (recommended).
+       c. Image: `scripts/publish-image.sh` (build on sentinel, push `ghcr.io/cinderblock/sharedcopper:<commit>`,
+          print the digest). The ghcr package is public (anonymous pull, as sentinel's stack does), so Jackson
+          needs no pull token; sentinel needs a push token (GitHub Packages takes classic PATs only:
+          `write:packages`; check whether a package linked to a private repo also needs `repo`).
+       d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
+          loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
+          `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
+          `CACHE_PURGE=cloudflare`, `CLOUDFLARE_ZONE_ID`, `AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS=3`; secrets
+          (ops GitHub secrets → env.json): `BETTER_AUTH_SECRET`, `GITHUB_CLIENT_*`, `GOOGLE_CLIENT_*`,
+          `CLOUDFLARE_API_TOKEN`, a new GitHub App for Jackson's mirrors (own key; never copy sentinel's),
+          `MIRROR_KEY_FILE`.
+       e. ops: Caddy site `app.sharedcopper.com` on Jackson (as `forum.awesomeled.xyz`: `{client_ip}` from
+          trusted proxies), WebSocket on `/collab`, COOP/COEP/CORP headers passed through.
+       f. ops: Cloudflare `app.sharedcopper.com` proxied → Jackson, SSL Full (strict), the cache rule from
+          deploy.md, a purge token (account token, Zone › Cache Purge on sharedcopper.com).
+       g. ops: backups of the `sharedcopper_data` volume (Jackson has none today; restic → beelzebub as uberfall).
+       h. Cameron: GitHub App for Jackson (sign-in + mirrors; callback `https://app.sharedcopper.com/api/auth/callback/github`),
+          Google OAuth client (`…/callback/google`), the Cloudflare token.
+       i. Deploy, `/healthz` revision check, admin bootstrap, first invites.
 9. [ ] (Phase 4, later) Cloudflare: Worker on the same hostname, route by route.
 
 ## Visibility and caching (design, user-ordered 2026-12-08)
