@@ -24,8 +24,8 @@ cleanup() {
 }
 trap cleanup EXIT
 base=http://127.0.0.1:$port
-for _ in $(seq 120); do curl -fsS "$base/healthz" >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS "$base/healthz" >/dev/null || die "the container did not get healthy"
+for _ in $(seq 120); do curl -fsS "$base/health" >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS "$base/health" >/dev/null || die "the container did not get healthy"
 # Uploads go into an org (accounts phase 2): the test user's, "test", signed in; git sends their token
 signin=$(container_signin "$name")
 cookie=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["cookie"])' <<<"$signin")

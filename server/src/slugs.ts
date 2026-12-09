@@ -9,7 +9,7 @@ const SLUG = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 /** First path segments the server or the app own (main.ts routes, the app's pages), and names kept back. */
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   // the server's routes
-  "api", "assets", "collab", "core", "fonts", "fplib", "symlib", "source", "health", "healthz", "view",
+  "api", "assets", "collab", "core", "fonts", "fplib", "symlib", "source", "health", "view",
   // pages, now or planned
   "about", "account", "admin", "dashboard", "docs", "explore", "help", "join", "login", "logout", "new",
   "notifications", "org", "orgs", "organizations", "pricing", "search", "settings", "signin", "signout",

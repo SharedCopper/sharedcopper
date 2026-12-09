@@ -218,8 +218,8 @@ try {
     await page.close();
   }
 
-  const health = await (await fetch(`${base}/healthz`)).json();
-  check("healthz says the server converts", health.convert === true);
+  const health = await (await fetch(`${base}/health`)).json();
+  check("health says the server converts", health.convert === true);
   check("no page errors", pageErrors.length === 0, pageErrors.join("; "));
 } catch (e) {
   check("run", false, String(e?.stack ?? e));

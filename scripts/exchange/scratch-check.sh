@@ -44,7 +44,7 @@ until [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ]; d
   [ $((SECONDS - t0)) -lt 240 ] || die "container not healthy"
   sleep 1
 done
-note "image $image: $(curl -fsS "$base/healthz")"
+note "image $image: $(curl -fsS "$base/health")"
 # Uploads go into an org (accounts phase 2): the test user's, "test", signed in (the CLI with their token)
 signin=$(container_signin "$name")
 cookie=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["cookie"])' <<<"$signin")

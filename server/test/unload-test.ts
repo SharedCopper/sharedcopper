@@ -16,7 +16,7 @@
 //  3. the server (main.ts, DOC_IDLE_S=1), every path that reopens a closed document: a page reconnecting
 //     with resume (and a group it sent just before it lost the connection), git clone and push, an
 //     import, the history (a page, a name, an old version's download, the same bytes as before), the
-//     project download and the BOM export; /healthz counts the open documents
+//     project download and the BOM export; /health counts the open documents
 //
 //   node --expose-gc server/test/unload-test.ts --core <dir> --fonts <dir> --fixture <esp-xb2-import> \
 //     [--data <a data dir with the ESP-XB2 project>] [--vme <vme-wren.kicad_pcb>] --out <dir>
@@ -343,7 +343,7 @@ try {
   s.stdout!.on("data", (x) => server!.lines.push(String(x)));
   s.stderr!.on("data", (x) => server!.lines.push(String(x)));
   if (!(await until(() => server!.lines.join("").includes("listening on"), 120000))) throw new Error(`the server did not start: ${server.lines.join("")}`);
-  const health = async () => (await (await fetch(`${base}/healthz`)).json()) as { open: number };
+  const health = async () => (await (await fetch(`${base}/health`)).json()) as { open: number };
   /** Wait until every document is closed (DOC_IDLE_S=1: within a couple of seconds). */
   const allClosed = async () => {
     const t = Date.now();

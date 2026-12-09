@@ -55,7 +55,7 @@
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
 //   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
-//   SHAREDCOPPER_REVISION                      source commit, reported by /healthz
+//   SHAREDCOPPER_REVISION                      source commit, reported by /health
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
 //                                              AGPL/GPL source offer every page links to)
@@ -68,7 +68,7 @@
 // version names need write; deleting and mirrors need admin. Lists show what the viewer can read. Without a data
 // dir there are no accounts: only the --doc documents, which anyone who reaches the server may edit.
 //
-// HTTP: GET /healthz; GET /source (302 to the exact commit served);
+// HTTP: GET /health; GET /source (302 to the exact commit served);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
 // (the first account's setup link),
@@ -1405,7 +1405,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const path = decodeURIComponent(url.pathname);
   const parts = path.split("/").filter(Boolean);
 
-  if (path === "/healthz") {
+  if (path === "/health") {
     return json(res, 200, {
       status: "ok",
       core: core.version(),

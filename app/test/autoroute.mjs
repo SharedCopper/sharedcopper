@@ -67,8 +67,8 @@ await new Promise((resolve, reject) => {
   setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
 });
 const base = `http://127.0.0.1:${port}`;
-const health = await (await fetch(`${base}/healthz`)).json();
-check("healthz names the router", /^Freerouting \d/.test(health.autoroute ?? ""), health.autoroute);
+const health = await (await fetch(`${base}/health`)).json();
+check("health names the router", /^Freerouting \d/.test(health.autoroute ?? ""), health.autoroute);
 
 const browser = await chromium.launch({ headless: true });
 async function openClient(name) {

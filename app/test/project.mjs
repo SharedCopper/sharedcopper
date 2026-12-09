@@ -24,7 +24,7 @@
 //   P14 delete that board from the list page while a page has it open: the row's Delete asks inline
 //       ('Delete "video"? This removes it for everyone.'), which a list refresh keeps, Cancel and Esc
 //       back out; then Delete: the row goes, 'Deleted "video". …'; the open page says "This board was
-//       deleted. An admin can restore it." and opens no new socket, the board 404s and leaves /healthz, its directory is in
+//       deleted. An admin can restore it." and opens no new socket, the board 404s and leaves /health, its directory is in
 //       <data>/trash and the deletion in the metadata database. A project's board has no row (and no Delete) of its own
 //   P15 DELETE a project's board: 409 naming the project
 //   P16 delete a project (pic_programmer) from the list page while its page is open: its board and
@@ -505,7 +505,7 @@ try {
     const res = await fetch(`${base}${path}`, { method });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
-  const health = async () => (await api("GET", "/healthz")).body;
+  const health = async () => (await api("GET", "/health")).body;
   const listed = async () => ({
     boards: (await api("GET", "/api/boards")).body.map((b) => b.id),
     projects: (await api("GET", "/api/projects")).body.map((p) => p.id),

@@ -140,8 +140,8 @@ async function footprintByRef(c, ref) {
 
 let failed = false;
 try {
-  const health = await (await fetch(`${base}/healthz`)).json();
-  step({ name: "healthz", ok: health.status === "ok", health });
+  const health = await (await fetch(`${base}/health`)).json();
+  step({ name: "health", ok: health.status === "ok", health });
 
   if (phase === "edit") {
     // ---- upload through the board list page (the real form)

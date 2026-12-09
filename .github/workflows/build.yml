@@ -93,14 +93,14 @@ jobs:
             "$IMAGE@${{ steps.push.outputs.digest }}"
           for i in $(seq 1 120); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' sc)" = healthy ] && break
-            curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && break
+            curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break
             sleep 2
           done
-          curl -fsS http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8080/health | tee /dev/stderr | grep -q '"status":"ok"'
           # The autorouter: Freerouting on the image's JRE
-          curl -fsS http://127.0.0.1:8080/healthz | grep -q '"autoroute":"Freerouting '
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"autoroute":"Freerouting '
           # Other tools' boards: the importer module, and the server converting with it
-          curl -fsS http://127.0.0.1:8080/healthz | grep -q '"convert":true'
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"convert":true'
           curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-import.wasm | grep -qi '^content-encoding: br'
           docker exec sc /opt/java/openjdk/bin/java -version
           curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/

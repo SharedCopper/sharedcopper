@@ -13,7 +13,7 @@ the `cinderblock/ops` repo); this repo never deploys anything.
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
 | Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, the trash of deleted ones ([Storage](#storage-and-restarts); a data dir from before accounts and repos is refused: [start a new one](#data-dirs-from-before-the-repo-model)). Owned by the image's `node` user (uid 1000) |
-| Health | `GET /healthz` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"convert":true}` (`open`: documents open now; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
+| Health | `GET /health` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"convert":true}` (`open`: documents open now; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
 
@@ -41,7 +41,7 @@ Environment (all optional; the image sets the paths):
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID, the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by Cache-Tag. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for the tests |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
-| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/healthz` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
+| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/health` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
 | `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), Freerouting's thread ceiling per run, and its Java heap (`-Xmx`) |
 | `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): kicad-packages3D at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: kicad-footprints 10.0.8), served at `/fplib/` |
@@ -750,7 +750,7 @@ and `DELETE /api/projects/<id>` (the project's board and schematic go with it) a
 `200 {"deleted": [{"kind": "project"|"board", "id", "name", "title"}], "trash": "<folder>"}` (a project
 first, then its board). A board that belongs to a project answers `409` naming the project; an unknown id
 `404`. Pages open on it say "This board was deleted. An admin can restore it." (or project), with a link back to the list, and stop; the id then 404s everywhere and
-leaves the lists and the `/healthz` counts.
+leaves the lists and the `/health` counts.
 
 ## Storage and restarts
 

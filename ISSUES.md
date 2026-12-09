@@ -194,7 +194,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   left it unusable for later ones; what trapped is unknown (the server log would show it).
 - **Repro:** not yet outside production. The probes above, on the live server.
 - **Why it matters:** every project page's schematic and every project download is broken until
-  the server restarts, and nothing says so: the server keeps answering `/healthz` as healthy.
+  the server restarts, and nothing says so: the server keeps answering `/health` as healthy.
 - **Fixed (B3a, to confirm after the next deploy):** reproduced in one core by opening a schematic before
   the first board: `LoadBoard` made the first board's project active, which unloads the active project
   (`SETTINGS_MANAGER::LoadProject`, "No MDI yet"), the schematic's, and the next call into it traps in

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the SharedCopper image on the build host, as it will run behind Caddy:
 #   1. start the container on a fresh data volume (ALLOWED_HOSTS set), wait for the healthcheck
-#   2. HTTP checks: isolation headers, precompressed core, Host guard, healthz
+#   2. HTTP checks: isolation headers, precompressed core, Host guard, health
 #   3. two headless browsers (app/test/deploy.mjs, Playwright image): upload the board through the
 #      list page, edit it together, DRC on the server, download for KiCad 10.0 through the UI
 #   4. `docker restart` (SIGTERM: snapshots), then a fresh browser: same seq, same content, same
@@ -77,7 +77,7 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code -H "Host: evil.example" "$base/")" = 421 ] || die "Host guard did not refuse evil.example"
 [ "$(code -H "Host: $host" "$base/")" = 200 ] || die "allowed host refused"
 note "Host guard: evil.example -> 421, $host -> 200"
-note "healthz: $(curl -s "$base/healthz")"
+note "health: $(curl -s "$base/health")"
 # Uploads go into an org (accounts phase 2): the test user's, "test", signed in (private repos: no request is
 # answered signed out)
 signin=$(container_signin "$name")
