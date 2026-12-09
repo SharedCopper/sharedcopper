@@ -12,10 +12,11 @@
 //   node gpu.mjs --dist app/dist --core <dir> --fonts <dir> --out <dir> [--layers F.Cu,B.Cu,F.Silkscreen]
 //                [--max-mismatch 0.02] board.kicad_pcb...
 import { createServer } from "node:http";
-import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, extname, join, posix } from "node:path";
 import { createRequire } from "node:module";
+import { fontIndexOf } from "./font-index.mjs";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -40,7 +41,8 @@ const types = {
   ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html",
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".ttf": "font/ttf", ".otf": "font/otf",
 };
-const fontFiles = fontsDir && existsSync(fontsDir) ? (await readdir(fontsDir)).filter((f) => /\.(ttf|otf)$/i.test(f)) : [];
+// The fonts' index, as the server serves it (server/scripts/font-index.mjs)
+const fontIndex = fontsDir && existsSync(fontsDir) ? fontIndexOf(coreDir, fontsDir) : "";
 
 // /core/* the wasm build, /fonts/* the pinned fonts, /boards/<i>/<file> next to the i-th board, else the app
 async function route(path) {
@@ -48,7 +50,7 @@ async function route(path) {
   const parts = posix.normalize(decodeURIComponent(path)).split("/").filter(Boolean);
   const [top, ...rest] = parts;
   if (top === "core") return join(coreDir, rest.join("/"));
-  if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
+  if (top === "fonts") return rest[0] === "index.tsv" ? { tsv: fontIndex } : join(fontsDir, rest.join("/"));
   if (top === "boards") return join(dirname(boards[Number(rest[0])]), rest.slice(1).join("/"));
   return join(dist, parts.length ? parts.join("/") : "index.html");
 }
@@ -60,9 +62,9 @@ const server = createServer(async (req, res) => {
   };
   try {
     const file = await route(new URL(req.url, "http://x").pathname);
-    if (file && file.json) {
-      res.writeHead(200, { ...headers, "Content-Type": "application/json" });
-      return res.end(JSON.stringify(file.json));
+    if (file && typeof file.tsv === "string") {
+      res.writeHead(200, { ...headers, "Content-Type": "text/tab-separated-values; charset=utf-8" });
+      return res.end(file.tsv);
     }
     const body = await readFile(file);
     res.writeHead(200, { ...headers, "Content-Type": types[extname(file)] || "application/octet-stream" });

@@ -1,0 +1,1 @@
+ALTER TABLE `mcad_peers` ADD `token_hash` text;

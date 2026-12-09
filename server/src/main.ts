@@ -16,7 +16,8 @@
 //   ALLOWED_HOSTS / --allowed-hosts  (any)     comma list of Host names to answer (DNS rebinding /
 //                                              cross-site WebSocket guard); loopback always allowed
 //   CORE_DIR / --core                          kicad-web-core.mjs/.wasm (+ precompressed .br/.gz)
-//   FONTS_DIR / --fonts                        the pinned font set
+//   FONTS_DIR / --fonts                        the pinned font set, served at /fonts/ with its index
+//                                              (index.tsv, from the core's fontIndex())
 //   APP_DIR / --app                            the built web app (app/dist)
 //   FPLIB_DIR / --fplib                        KiCad's footprint libraries, bundled (scripts/fplib/),
 //                                              served at /fplib/ (index.json, libs/<Library>.json,
@@ -67,6 +68,9 @@
 // compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
 // (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
+// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers (an add-in's calls carry its link code), IDX baselines,
+// proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
+// History plan, answered as one group).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
@@ -86,7 +90,7 @@
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -114,6 +118,9 @@ import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts"
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
 import type { TrashEntry } from "./trash.ts";
+import { mcadApi } from "./mcad/api.ts";
+import { McadExchange } from "./mcad/exchange.ts";
+import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
   options: {
@@ -192,6 +199,9 @@ if (appDir && !sourceUrl) console.warn(`warning: ${sourceMissing}; /source answe
 const started = Date.now();
 const t0 = performance.now();
 const core = await loadCore(coreOptions);
+// The pinned fonts' index (web/font/fontconfig_web.cpp): a page's core knows every face from it and
+// fetches a font file only when a text first uses it
+const fontIndex = coreOptions.fontsDir ? core.fontIndex() : "";
 // Autorouting (plans/autoroute.md): the router process, if configured; runs share AUTOROUTE_SLOTS
 const router = freeroutingFromEnv(env, availableParallelism(), existsSync);
 const routeSlots = Number(env.AUTOROUTE_SLOTS ?? 1);
@@ -205,7 +215,7 @@ const converter = importer ? new Converter({ ...coreOptions, module: importer })
 jobs.warm();
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
-const { host, db, boards: store, projects } = await openData({
+const { host, db, blobs, boards: store, projects } = await openData({
   dataDir: cfg.dataDir ?? null,
   core,
   jobs,
@@ -244,6 +254,10 @@ if (gitBridge && db && projects) {
   mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
   console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
+
+// MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
+// pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
+const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -584,6 +598,11 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   }
 
   const id = parts[2] ?? "";
+  if (parts[3] === "mcad") {
+    // Outside withDoc: an exchange holds the board only while it takes a snapshot or applies a group
+    if (!mcad) return json(res, 400, { error: "this server has no data dir; MCAD sync is off" });
+    return mcadApi(mcad, json, req, res, id, parts.slice(4), query);
+  }
   if (req.method === "DELETE" && parts[3] !== "history") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     if (fileDocs.has(id)) return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
@@ -1125,11 +1144,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "core" && sendFile(req, res, coreOptions.coreDir, parts.slice(1).join("/"))) return;
   if (parts[0] === "fplib" && cfg.fplibDir && sendFile(req, res, resolve(cfg.fplibDir), parts.slice(1).join("/"))) return;
   if (parts[0] === "symlib" && cfg.symlibDir && sendFile(req, res, resolve(cfg.symlibDir), parts.slice(1).join("/"))) return;
-  if (parts[0] === "fonts" && coreOptions.fontsDir) {
-    if (parts[1] === "manifest.json")
-      return json(res, 200, readdirSync(coreOptions.fontsDir).filter((f) => /\.(ttf|otf)$/i.test(f)));
-    if (sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
+  // (empty without a font set: the pages' cores then have no fonts, as the server's)
+  if (parts[0] === "fonts" && parts[1] === "index.tsv" && parts.length === 2) {
+    res.writeHead(200, { ...isolation, "Content-Type": "text/tab-separated-values; charset=utf-8", "Cache-Control": "no-cache" });
+    res.end(req.method === "HEAD" ? undefined : fontIndex);
+    return;
   }
+  if (parts[0] === "fonts" && coreOptions.fontsDir && sendFile(req, res, coreOptions.fontsDir, parts.slice(1).join("/"))) return;
   if (appDir) {
     // Pages: the board and project list at /, the editor at /b/<id> (and /?doc=), a project at
     // /p/<id>, the local viewer at /view

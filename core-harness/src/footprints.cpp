@@ -12,7 +12,7 @@
 #include "capture.h"
 #include "harness.h"
 #include "project_libs.h"
-#include "sch_netlist.h"
+#include "headless_app.h"
 #include "viewer.h"
 
 #include <board.h>
@@ -546,8 +546,11 @@ std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLi
     std::optional<LIBRARY_SOURCE>   source;
     int                             schHandle = req.value( "sch", 0 );
 
-    if( schHandle && SchProject( schHandle ) )
-        source.emplace( SchProject( schHandle ), aLibRoot );
+    // (through headless_app.h: the board module has no schematic)
+    PROJECT* schProject = schHandle && HeadlessFaces().schProject ? HeadlessFaces().schProject( schHandle ) : nullptr;
+
+    if( schProject )
+        source.emplace( schProject, aLibRoot );
 
     auto loader = [&]( const LIB_ID& aId ) -> FOOTPRINT*
     {

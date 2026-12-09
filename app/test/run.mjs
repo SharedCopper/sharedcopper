@@ -23,6 +23,7 @@ import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, posix } from "node:path";
 import { createRequire } from "node:module";
+import { fontIndexOf } from "./font-index.mjs";
 import { WEBGPU_FLAGS, WEBGPU_CHANNEL, LOG_FLAGS, pageAdapter, checkAdapter } from "./webgpu-flags.mjs";
 
 const { chromium, firefox } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -62,8 +63,8 @@ const types = {
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".ttf": "font/ttf", ".otf": "font/otf",
 };
 
-const fontFiles = fontsDir && existsSync(fontsDir)
-  ? (await readdir(fontsDir)).filter((f) => /\.(ttf|otf)$/i.test(f)) : [];
+// The fonts' index, as the server serves it (server/scripts/font-index.mjs)
+const fontIndex = fontsDir && existsSync(fontsDir) ? fontIndexOf(coreDir, fontsDir) : "";
 
 async function refFile(stem, layer) {
   const dir = join(refsDir, stem, layer.replace(/\./g, "_"));
@@ -72,21 +73,29 @@ async function refFile(stem, layer) {
   return png ? join(dir, png) : null;
 }
 
-// /core/* the wasm build, /fonts/* the pinned fonts (+ manifest.json), /boards/<b>/* the board as
+// /core/* the wasm build, /fonts/* the pinned fonts (+ index.tsv), /boards/<b>/* the board as
 // given to kicad-cli, /ref/<b>/<layer>.png kicad-cli's plot of that layer, anything else the app.
 async function route(path) {
   // URL paths are POSIX on every OS (path.normalize would turn them into \ on Windows)
   const parts = posix.normalize(decodeURIComponent(path)).split("/").filter(Boolean);
   const [top, ...rest] = parts;
   if (top === "core") return join(coreDir, rest.join("/"));
-  if (top === "fonts") return rest[0] === "manifest.json" ? { json: fontFiles } : join(fontsDir, rest.join("/"));
+  if (top === "fonts") return rest[0] === "index.tsv" ? { tsv: fontIndex } : join(fontsDir, rest.join("/"));
   if (top === "boards") return join(boardsDir, rest[0], "oracle", "drc", rest.slice(1).join("/"));
   if (top === "ref") return refFile(rest[0], rest[1].replace(/\.png$/, ""));
   if (top === "vs" && vsDir) return join(vsDir, rest.join("/"));
   return join(dist, parts.length ? parts.join("/") : "index.html");
 }
 
+// Font files the page fetched, in order: the core fetches one only when a text uses it (app/src/fonts.ts)
+const fontRequests = [];
+// The core modules the page fetched: a board alone loads the board module (app/src/main.ts coreModule)
+const coreRequests = [];
 const server = createServer(async (req, res) => {
+  const font = /^\/fonts\/(.+\.(?:ttf|otf))$/i.exec(new URL(req.url, "http://x").pathname);
+  if (font) fontRequests.push(font[1]);
+  const core = /^\/core\/(.+)\.wasm$/.exec(new URL(req.url, "http://x").pathname);
+  if (core) coreRequests.push(core[1]);
   const headers = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
@@ -94,9 +103,9 @@ const server = createServer(async (req, res) => {
   };
   try {
     const file = await route(new URL(req.url, "http://x").pathname);
-    if (file && file.json) {
-      res.writeHead(200, { ...headers, "Content-Type": "application/json" });
-      return res.end(JSON.stringify(file.json));
+    if (file && typeof file.tsv === "string") {
+      res.writeHead(200, { ...headers, "Content-Type": "text/tab-separated-values; charset=utf-8" });
+      return res.end(file.tsv);
     }
     const body = await readFile(file);
     res.writeHead(200, { ...headers, "Content-Type": types[extname(file)] || "application/octet-stream" });
@@ -134,6 +143,17 @@ if (renderer === "webgpu") {
   checkAdapter(result.adapter);
 }
 result.initWallMs = Date.now() - t0;
+// Starting the core fetches the fonts' index, no font file
+result.initFontFiles = fontRequests.splice(0);
+if (result.initFontFiles.length) {
+  console.error(`ERROR starting the core fetched font files: ${result.initFontFiles.join(", ")}`);
+  process.exitCode = 1;
+}
+result.coreModules = coreRequests.splice(0);
+if (result.coreModules.join() !== "kicad-web-board") {
+  console.error(`ERROR a board alone should load the board module only, loaded: ${result.coreModules.join(", ")}`);
+  process.exitCode = 1;
+}
 
 /**
  * Layer list hover on one layer (canonical name, or an object toggle's name): hide it with its
@@ -215,6 +235,15 @@ for (const stem of boards) {
     let t = Date.now();
     await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
     r.openWallMs = Date.now() - t;
+    // A board with no outline-font text fetches no font file (one with some: only what it uses, and
+    // only the first time; its layers are compared with kicad-cli's below)
+    const boardText = await readFile(join(boardsDir, stem, "oracle", "drc", `${stem}.kicad_pcb`), "utf8");
+    r.fontFaces = [...new Set([...boardText.matchAll(/\(face "((?:[^"\\]|\\.)*)"\)/g)].map((m) => m[1]))];
+    r.fontFiles = fontRequests.splice(0);
+    if (!r.fontFaces.length && r.fontFiles.length) {
+      process.exitCode = 1;
+      throw new Error(`no outline-font text, yet the page fetched ${r.fontFiles.join(", ")}`);
+    }
     r.renderer = await page.evaluate(() => window.kicadweb.rendererInfo());
     if (r.renderer?.renderer !== renderer && !allowFallback) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
     if (loseGpuAt && r.renderer?.renderer === "webgpu") {

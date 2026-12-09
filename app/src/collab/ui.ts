@@ -3,7 +3,7 @@
 // Page wiring for a collaborative session (`/?doc=<id>&name=<you>`): connect, open the server's
 // snapshot of the board, wire the tools (Select, Route, Zone, Place Footprint), the universal
 // Properties Inspector, the Right-Click Context Menu, the Change Footprint dialog, presence
-// overlay, DRC, the History panel, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
+// overlay, DRC, the History and MCAD panels, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
 
 import type { CoreClient } from "../client";
 import type {
@@ -33,6 +33,7 @@ import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
+import { McadPanel } from "./mcad-panel";
 import { PropertiesInspector } from "./inspector";
 import { ItemProperties } from "./item-properties";
 import { PopupMenu } from "./menu";
@@ -1060,6 +1061,33 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
+  // ---- MCAD (plans/mcad-sync.md, docs/design/mcad-panel.md): the linked MCAD tools and their proposals, under
+  // History; its preview is History's
+  const mcad = new McadPanel({
+    session,
+    view,
+    history,
+    stage: page.stage,
+    section: $("mcad-panel"),
+    root: $("mcad-body"),
+    badge: $<HTMLButtonElement>("mcad"),
+    doc,
+    user: name,
+    status: page.status,
+    ring(box) {
+      overlay.ring = box;
+      overlay.draw();
+    },
+    focusMarkers(markers) {
+      overlay.focus = markers;
+      overlay.draw();
+    },
+    reveal() {
+      panels.set("mcad-panel", false);
+      viewState.patch({ collapsed: { ...viewState.state.collapsed, "mcad-panel": false } });
+    },
+  });
+
   // ---- Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1181,16 +1209,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => viewState.patch(s));
   await display.init();
   const panels = new CollapsiblePanels(
-    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel"].map((id) => $(id)),
+    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel"].map((id) => $(id)),
     (id, collapsed) => {
       viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
       if (id === "history-panel" && !collapsed) void history.open();
+      if (id === "mcad-panel" && !collapsed) void mcad.load();
     },
   );
   // The Display and History panels start collapsed (the layer list needs the room) until the user
   // opens them; the history loads when its panel opens
   const collapsed = { "display-panel": true, "history-panel": true, ...saved.collapsed };
   panels.apply(collapsed);
+  // (its heading's count goes in the disclosure button made just now)
+  mcad.render();
   if (!collapsed["history-panel"]) void history.open();
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
@@ -1278,6 +1309,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     display,
     panels,
     history,
+    mcad,
+    /** What the MCAD panel rings on the canvas (a box, nm), or null. */
+    mcadRing: () => overlay.ring,
     candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
     routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
     async boardHash() {

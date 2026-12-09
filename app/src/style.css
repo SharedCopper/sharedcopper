@@ -100,6 +100,25 @@ body {
   flex: 0 0 auto;
 }
 
+/* The tools keep their width: squeezed, their last buttons would slide under the right-hand ones */
+.collab-tools {
+  flex: 0 0 auto;
+}
+
+/* Not wide enough for every label: the right-hand buttons show their icon and badge (each has its name) */
+@media (max-width: 1440px) {
+  .toolbar-right .drc-btn > span:not(.drc-badge) {
+    display: none;
+  }
+}
+
+/* Narrower: the tools' labels go too */
+@media (max-width: 1180px) {
+  .tool-group button span {
+    display: none;
+  }
+}
+
 .toolbar-sep {
   width: 1px;
   height: 20px;

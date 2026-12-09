@@ -303,6 +303,13 @@ stub distinct:
 `DOCKER_EXTRA_ARGS="-e GUT_DISTINCT=1" bash scripts/build-kicad-wasm.sh build kicad-web-core`, and keep what
 headless code needs with a `keep` line. The native harness links GTK wx unchanged.
 
+A board alone needs no schematic ([first-load.md](../../plans/first-load.md)): `kicad-web-board.mjs` is the core
+without eeschema, linked from the same objects with `core-harness/src/board_faces.cpp` in place of the full
+core's faces and without `src/embind_sch.cpp` (the schematic's Embind calls). The page loads it for `/b/<id>` when
+the board has no project, `/view` and `?board=`; projects and their boards load `kicad-web-core.mjs`, and
+`?core=full` forces it (the schematic tests' pages). Its link writes `kicad-web-board.why-extract.txt`, which should
+name no `libeeschema*` member. Building `kicad-web-core` builds it too.
+
 Other tools' boards (Altium, Eagle, PADS, Allegro, CADSTAR, EasyEDA and more; [core-size.md](../../plans/core-size.md)):
 KiCad's importers, kicad-cli's `pcb import` job (KiCad patches 0085–0086), are a module of their own
 (`kicad-web-import.mjs`, `core-harness/src/import_board.cpp`), which the core does not carry (nor eeschema's
@@ -330,13 +337,18 @@ The browser viewer (results: [m1-results.md](m1-results.md)):
 bash scripts/compare/plot-refs.sh      # kicad-cli PNG plots of 4 layers per board (DPI=200)
 bash scripts/app-test.sh               # build app/, open every board in headless Chromium: layer
                                        # diffs vs kicad-cli, real click -> net highlight, timings
-bash scripts/app-assets.sh             # copy the core + fonts into app/public for `bun run dev`
+bash scripts/app-assets.sh             # copy the core + fonts (+ their index.tsv) into app/public for `bun run dev`
 ```
 
 Local development of the app (`app/`, Vite + TypeScript, Bun): run `scripts/app-assets.sh` where
 the core was built (or copy `kicad-web-core.mjs/.wasm` into `app/public/core/`), then
 `cd app && bun install && bun run dev`; open `/?board=<url of a .kicad_pcb>` or drop a board
 on the page. The dev server sends the COOP/COEP headers the core's threads need.
+
+Fonts: a page's core gets only the pinned fonts' index (`/fonts/index.tsv`: the server's core's
+`fontIndex()`, `server/scripts/font-index.mjs` without the server) and fetches a font's file the first
+time a text uses it (`app/src/fonts.ts`, `web/font/fontconfig_web.cpp`). The server's cores read every
+font from disk.
 
 The WebGPU renderer (KiCad's GPU canvas; results: [m3-results.md](m3-results.md), design:
 [webgpu-rhi.md](../design/webgpu-rhi.md)) builds with the rest: the emsdk image carries naga (the
@@ -433,6 +445,15 @@ bash scripts/exchange/scratch-check.sh <image> <board> <changes.json>
 node scripts/exchange/exchange-footprints.ts --board https://host/b/<id> --core <dir> --changes c.json \
   [--expect-seq N] [--dry-run] [--options '{"resetTextLayers": false}'] [--out <dir>]
                                        # Node 22.15+; prints the new seq; exit 0 only if every check holds
+```
+
+ECAD-MCAD sync ([plans/mcad-sync.md](../../plans/mcad-sync.md); the board side
+`core-harness/src/mcad.h`, the exchange and its IDX format `server/src/mcad/`):
+
+```bash
+bash scripts/mcad/test.sh              # per KiCad demo: MCAD changes on three copies converge, native ==
+                                       # wasm export; the IDX format on the spec's samples and round trips
+                                       # (scripts/mcad/fetch-idx.sh); the exchange at the store level
 ```
 
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked

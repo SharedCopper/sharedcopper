@@ -7,6 +7,8 @@
 import { Worker } from "node:worker_threads";
 import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
+import type { McadApplyResult } from "./mcad/board-side.ts";
+import type { McadChange, McadExportOptions, McadModel } from "./mcad/model.ts";
 import { AutorouteCancelled, type BoardSide, type BoardSnapshot, type DsnExport, type Router, type SesImport } from "./router/router.ts";
 
 export interface DrcJob {
@@ -317,6 +319,12 @@ export class JobRunner {
   readonly boardSide: BoardSide = {
     exportDsn: (board: BoardSnapshot, options) => this.run<DsnExport>("autorouteExport", { ...board, routeOptions: options }),
     importSes: (board: BoardSnapshot, ses: string, options) => this.run<SesImport>("autorouteImport", { ...board, ses, routeOptions: options }),
+  };
+
+  /** The ECAD-MCAD board side (mcad/board-side.ts) on the job worker's core. */
+  readonly mcad = {
+    export: (board: BoardSnapshot, options: McadExportOptions = {}) => this.run<McadModel>("mcadExport", { ...board, mcadOptions: options }),
+    apply: (board: BoardSnapshot, changes: McadChange[]) => this.run<McadApplyResult>("mcadApply", { ...board, changes }),
   };
 
   /** KiCad's export for an older version, on a snapshot of the document. */

@@ -7,12 +7,12 @@
  */
 
 #include "harness.h"
+#include "headless_app.h"
 #include "design_rules.h"
 #include "pcb_drawing.h"
 #include "point_edit.h"
 #include "project_file.h"
 #include "router.h"
-#include "schematic.h"
 #include "selection.h"
 #include "view_controls.h"
 
@@ -671,13 +671,13 @@ std::string KICADWEB::SelfCheck()
     const auto& plugins = PCB_IO_MGR::PLUGIN_REGISTRY::Instance()->AllPlugins();
     os << "},\"io_plugins\":" << plugins.size();
 
-    // The eeschema face (schematic.h).
-    std::string sch = SchSelfCheck();
+    // The eeschema face (schematic.h), in a program that has it (headless_app.h)
+    std::string sch = HeadlessFaces().schSelfCheck ? HeadlessFaces().schSelfCheck() : "null";
     os << ",\"schematic\":" << sch;
 
     // 31 providers on the pinned commit (drc/drc_test_provider_*.cpp).
     bool ok = providers.size() == 31 && allGenerators && plugins.size() > 1
-              && sch.find( "\"ok\":true" ) != std::string::npos;
+              && ( !HeadlessFaces().schSelfCheck || sch.find( "\"ok\":true" ) != std::string::npos );
     os << ",\"ok\":" << ( ok ? "true" : "false" ) << "}";
     return os.str();
 }

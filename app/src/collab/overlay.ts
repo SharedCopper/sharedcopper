@@ -20,6 +20,8 @@ export class Overlay {
   readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** DRC markers a history operation left (B1b), drawn ringed over the rest. */
   focus: DrcMarker[] = [];
+  /** What a panel points at (the MCAD panel's change under the pointer or focus), ringed: a box, nm. */
+  ring: [number, number, number, number] | null = null;
 
   /** Which peers' presence to draw (a schematic: only those on the sheet shown). */
   private readonly shows: (p: PresenceState) => boolean;
@@ -94,6 +96,22 @@ export class Overlay {
       ctx.strokeStyle = "#ffffffd0";
       ctx.lineWidth = 2;
       ctx.stroke();
+    }
+
+    if (this.ring) {
+      const q = box(this.ring);
+      if (q) {
+        const pad = 6;
+        ctx.setLineDash([]);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#00000070";
+        ctx.beginPath();
+        ctx.roundRect(q.x - pad, q.y - pad, q.w + 2 * pad, q.h + 2 * pad, 6);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
     }
 
     for (const peer of this.session.peers.values()) {

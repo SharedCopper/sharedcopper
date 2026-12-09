@@ -7,7 +7,9 @@
  */
 
 #include "headless_app.h"
+#include "decoupling_common.h"
 #include "pcb_exports.h"
+#include "sch_netlist.h"
 #include "schematic.h"
 
 #include <kiface_base.h>
@@ -36,6 +38,9 @@ const KICADWEB::HEADLESS_FACES& KICADWEB::HeadlessFaces()
         {
             return RunPcbJob( aJob, aReporter, aProgressReporter );
         },
+        &SchProject,
+        &SchSelfCheck,
+        &SchDecouplingBoardChanged,
     };
 
     return faces;

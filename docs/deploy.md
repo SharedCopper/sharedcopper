@@ -58,8 +58,8 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   settings and drawing sheets (backups and outputs are left out). Each project lists its sheet
   hierarchy, every sheet a link into the project.
 - **Other board formats**: choose a file on `/` and pick where to convert it: **In this browser**
-  (the original file is not uploaded, only the converted board; first use downloads the converter and
-  KiCad's fonts) or **On the server** (converted in memory; only the converted board is kept). Both
+  (the original file is not uploaded, only the converted board; first use downloads the converter, and
+  a font only if the board's text uses it) or **On the server** (converted in memory; only the converted board is kept). Both
   run KiCad's own importers, as `kicad-cli pcb import` does, and save the result as a KiCad board with
   the net classes and custom rules the importer reads. Any KiCad warnings are listed before the board
   opens. Formats: Altium (`.PcbDoc`, `.CSPcbDoc`, and `.CMPcbDoc`), SolidWorks (`.SWPcbDoc`), Eagle
@@ -415,6 +415,57 @@ Options: `--passes N` (default 100), `--time-limit <seconds>` (default 900), `--
 `--require-complete` (exit 3 if connections are left). The `.kicad_pro` next to the board is sent
 along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`, `pro`, `options` JSON),
 answering NDJSON progress lines and then the routed board.
+
+### MCAD sync (SolidWorks and other IDX tools)
+
+A board can be linked to MCAD tools ("peers"), each of which holds a copy of the board's mechanical
+model: outline, cutouts, holes, stackup, component placements and outlines, copper, and keepouts.
+Either side proposes changes, and the other side accepts or rejects each one
+([plans/mcad-sync.md](../plans/mcad-sync.md)). From the MCAD side, footprints can be moved, rotated,
+and flipped; the board outline changed; and copper areas (zones, filled copper shapes) and keepouts
+added, changed, or removed, on any net the board already has. Tracks, vias, pads, and holes go to MCAD
+read-only. Accepted MCAD changes go into the board as one change by whoever accepted them, which the
+history lists as "MCAD changes (<peer>)".
+
+On the board page, the **MCAD** section of the right dock (under History; the board menu's **Link MCAD
+tool…** opens it) lists the linked tools and their waiting proposals, merged per tool into one card: each
+change with its numbers (`+2.40, −1.10 mm · +90°`), checked unless it changed on the board since; Preview
+shows the checked changes with History's diff; **Apply** puts them in for everyone (one Ctrl+Z) and answers
+the rest no, then runs DRC. A toolbar badge shows while a proposal waits, on every page of the board
+([docs/design/mcad-panel.md](design/mcad-panel.md)).
+
+Linking the SolidWorks add-in gives a **link code**, shown once on the page: the add-in sends it on each of
+its calls as `Authorization: Bearer <code>` (no code: 401, a wrong one: 403); the server keeps only its
+SHA-256. An IDX 3.0 file tool (CircuitWorks) has no code and no program of its own: people download its
+files and upload its replies on the board page.
+
+Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks add-in and other IDX
+4.x tools, and `idx-3.0` for older ones such as CircuitWorks. The board side is
+`core-harness/src/mcad.h`, the format seam is `server/src/mcad/format.ts`, and the IDX backend is
+`server/src/mcad/idx.ts`. The API is under `/api/boards/<id>/mcad`
+([server/src/mcad/api.ts](../server/src/mcad/api.ts)):
+
+```text
+GET    /mcad                              the board's peers
+POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", link?: "api" | "file", by?}:
+                                          link a peer -> the peer, and an "api" peer's link code (`token`)
+GET    /mcad/status                       each peer against the board now (what it doesn't have yet)
+PATCH  /mcad/<peer>                       {name}: rename
+DELETE /mcad/<peer>
+GET    /mcad/<peer>/messages[/<n>]        every message both ways, or one as the format wrote it
+GET    /mcad/<peer>/review                its waiting proposals, merged, checked against the board now
+POST   /mcad/<peer>/review/plan           {accept: [keys], proposals: [n]}: a History plan of accepting them
+POST   /mcad/<peer>/review/answer         {accept, proposals, by, gid?}: apply them as one change, answer the
+                                          rest no (409: the proposals changed meanwhile)
+POST   /mcad/<peer>/upload                a file peer's file from the page (its proposal or answer)
+POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
+
+The peer's own calls (an "api" peer sends Authorization: Bearer <link code>):
+POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
+POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
+POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
+POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
+```
 
 ### Importing files into a project (B3a)
 

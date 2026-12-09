@@ -14,6 +14,7 @@ import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
+import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
@@ -39,14 +40,38 @@ const viewHooks: ViewCallbacks = {};
 let onActivateLayer: ((layerId: number) => void) | null = null;
 let activeLayerId = 0;
 
+const params = new URLSearchParams(location.search);
+const boardParam = params.get("board");
+const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
+const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
+if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
+
+type BoardMeta = { project?: string; name?: string; title?: string; projectFile?: boolean };
+/** /b/<id> (?doc=<id>): the board's record, which says whether it belongs to a project. */
+const boardMeta = !projectPath && params.get("doc") ? fetchJson<BoardMeta>(`/api/boards/${encodeURIComponent(params.get("doc")!)}`) : null;
+
+/**
+ * The core this page loads (core-harness/CMakeLists.txt): a board alone needs no schematic, so it
+ * gets kicad-web-board, about half the size; a project, or a board that belongs to one, gets
+ * kicad-web-core. ?core=full loads the full core anyway (the schematic tests' pages, app/test/).
+ */
+async function coreModule(): Promise<string> {
+  if (projectPath || params.get("core") === "full") return "kicad-web-core";
+  // (A board record that won't load fails the page on its own: startBoard reports it)
+  const meta = await boardMeta?.catch(() => null);
+  return meta?.project ? "kicad-web-core" : "kicad-web-board";
+}
+
 const base = new URL(import.meta.env.BASE_URL, location.href);
-const ready = client
-  .request("kicadweb.core.v1.Init", {
-    coreUrl: new URL("core/kicad-web-core.mjs", base).href,
-    fontsUrl: new URL("fonts/", base).href,
-    threads: Math.min(8, navigator.hardwareConcurrency || 4),
-    loseGpuAt: Number(new URLSearchParams(location.search).get("loseGpuAt")) || undefined,
-  })
+const ready = coreModule()
+  .then((module) =>
+    client.request("kicadweb.core.v1.Init", {
+      coreUrl: new URL(`core/${module}.mjs`, base).href,
+      fontsUrl: new URL("fonts/", base).href,
+      threads: Math.min(8, navigator.hardwareConcurrency || 4),
+      loseGpuAt: Number(params.get("loseGpuAt")) || undefined,
+    }),
+  )
   .then((info) => {
     status("Ready");
     return info;
@@ -489,12 +514,6 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   if (board) boardSetup?.setSchematic(project.session);
 }
 
-const params = new URLSearchParams(location.search);
-const boardParam = params.get("board");
-const docPath = /^\/b\/([^/]+)\/?$/.exec(location.pathname);
-const projectPath = /^\/p\/([^/]+)\/?$/.exec(location.pathname);
-if (docPath && !params.get("doc")) params.set("doc", decodeURIComponent(docPath[1]));
-
 const collabPage: CollabPage = {
   client,
   ready,
@@ -524,11 +543,12 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   fabOutputs = api.fabOutputs;
   textGraphics = api.textGraphics;
   boardSetup = api.boardSetup;
+  mcad = api.mcad;
   let info = projectInfo;
   if (!info) {
     // /b/<id>: a board alone deletes on its own; a project's board only with its project
     const doc = params.get("doc")!;
-    const meta = await fetchJson<{ project?: string; name?: string; title?: string; projectFile?: boolean }>(`/api/boards/${encodeURIComponent(doc)}`);
+    const meta = await boardMeta!;
     info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
     if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
@@ -561,8 +581,8 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Text and Graphics Properties… and
-// Fabrication Outputs… (a live board), Update Files… (a project), Delete board… or Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Text and Graphics Properties…,
+// Fabrication Outputs… and Link MCAD tool… (a live board), Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
@@ -570,6 +590,7 @@ let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
+let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
 
@@ -596,6 +617,7 @@ function openDocMenu() {
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
       ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
+      ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
       ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
@@ -605,6 +627,7 @@ function openDocMenu() {
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "mcad") mcad?.openLink();
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();

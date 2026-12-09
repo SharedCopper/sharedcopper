@@ -19,6 +19,8 @@ import {
   type PcbRenderResult,
 } from "./jobs.ts";
 import { LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
+import { mcadApplyOn, mcadExportOn } from "./mcad/board-side.ts";
+import type { McadChange, McadExportOptions } from "./mcad/model.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 
 interface DrcReport {
@@ -299,6 +301,8 @@ type JobMessage = {
   options: Record<string, unknown>;
   ses: string;
   routeOptions: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean; routable: string[]; save?: boolean };
+  mcadOptions: McadExportOptions;
+  changes: McadChange[];
 };
 
 parentPort!.on("message", async (msg: JobMessage) => {
@@ -313,6 +317,8 @@ parentPort!.on("message", async (msg: JobMessage) => {
       const result = importSesOn(c, msg, msg.ses, msg.routeOptions);
       return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.pcb ? [result.pcb.buffer as ArrayBuffer] : []);
     }
+    if (msg.kind === "mcadExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: mcadExportOn(c, msg, msg.mcadOptions) });
+    if (msg.kind === "mcadApply") return parentPort!.postMessage({ id: msg.id, ok: true, result: mcadApplyOn(c, msg, msg.changes) });
     if (msg.kind === "schExport")
       return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
     if (msg.kind === "pcbModels") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbModels(c, msg) });

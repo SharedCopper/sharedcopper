@@ -130,8 +130,10 @@ body.project:not(.showing-board) #history-panel {
 
 /* ---- B1b: row menus, choosing versions, a plan's changes, the DRC after it */
 
-/* KiCad's diff colours (KICAD_DIFF::DIFF_COLOR_THEME), brightened on dark as ForText(true) does */
+/* KiCad's diff colours (KICAD_DIFF::DIFF_COLOR_THEME), brightened on dark as ForText(true) does; the MCAD
+   panel's swatches too */
 .history-panel,
+.mcad-panel,
 .history-bar {
   --diff-added: #33a633;
   --diff-removed: #cc3333;
@@ -141,6 +143,7 @@ body.project:not(.showing-board) #history-panel {
 
 @media (prefers-color-scheme: dark) {
   .history-panel,
+  .mcad-panel,
   .history-bar {
     --diff-added: #85c985;
     --diff-removed: #e08585;
@@ -421,7 +424,8 @@ body.project:not(.showing-board) #history-panel {
   color: var(--accent-strong);
 }
 
-.history-bar-note {
+.history-bar-note,
+.history-bar-sep {
   color: var(--muted);
 }
 

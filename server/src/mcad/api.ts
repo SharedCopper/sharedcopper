@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The MCAD exchange over HTTP (plans/mcad-sync.md; exchange.ts), under /api/boards/<id>/mcad.
+//
+// The board's pages (the MCAD panel, docs/design/mcad-panel.md):
+//
+//   GET    /mcad                              the board's MCAD peers (McadPeerInfo[])
+//   POST   /mcad                              JSON {name, format?: "idx-4.5" | "idx-3.0", link?: "api" | "file", by?}:
+//                                             link a peer -> the peer, and for an "api" peer its link code
+//                                             (`token`), returned only here
+//   GET    /mcad/status                       each peer against the board now (McadPeerStatus[])
+//   GET    /mcad/<peer>
+//   PATCH  /mcad/<peer>                       JSON {name}: rename it
+//   DELETE /mcad/<peer>
+//   GET    /mcad/<peer>/messages              every message both ways (rows, summaries)
+//   GET    /mcad/<peer>/messages/<n>          one message, as the format writes it
+//   GET    /mcad/<peer>/review                its waiting proposals, merged and checked against the board now
+//   POST   /mcad/<peer>/review/plan           JSON {accept: [keys], proposals: [n]}: what accepting them does (a
+//                                             History plan: its result board is .../history/plans/<id>/board)
+//   POST   /mcad/<peer>/review/answer         JSON {accept: [keys], proposals: [n], by, gid?}: apply the accepted
+//                                             changes as one group (named gid), answer the rest no -> {seq,
+//                                             accepted, rejected, proposals}; 409 when the proposals changed
+//   POST   /mcad/<peer>/upload                a file peer's file from the page (the format's message): its answer
+//                                             to our proposal, or its proposal
+//   POST   /mcad/<peer>/proposals/<n>/answer  JSON {accept: [change ids], by}: one proposal (exchange.answer)
+//
+// The peer's own calls; a peer linked with a link code ("api") must send it, `Authorization: Bearer <code>`:
+//
+//   POST   /mcad/<peer>/baseline?by=          the whole board for the peer (it takes it as its model)
+//   POST   /mcad/<peer>/pull?by=              the board's changes since the peer's model, as a proposal (204: none)
+//   POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (body: the format's message)
+//   POST   /mcad/<peer>/proposals             the peer's proposal (body: the format's message) -> {n, summary}; the
+//                                             peer fetches our answer with GET /messages/<n>
+//
+// A file peer ("file", no link code) has no program of its own: people download its baseline and changes and
+// upload its files on the board's page, so its calls come from the page, like every page's call while the service
+// has no accounts (plans/accounts-hosting-parts.md).
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { McadError, type McadExchange } from "./exchange.ts";
+
+/** At most this much of a peer's message (a baseline with all copper can be large). */
+const MAX_MESSAGE_BYTES = 64 << 20;
+/** The longest peer name. */
+const MAX_NAME = 100;
+
+type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+async function readText(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_MESSAGE_BYTES) throw new McadError(413, `message larger than ${MAX_MESSAGE_BYTES >> 20} MB`);
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readObject(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const text = await readText(req);
+  try {
+    const v = JSON.parse(text || "{}") as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
+    return v as Record<string, unknown>;
+  } catch (e) {
+    throw new McadError(400, `bad JSON body: ${(e as Error).message ?? e}`);
+  }
+}
+
+function message(res: ServerResponse, n: number, seq: number | null, mime: string, text: string) {
+  res.writeHead(200, {
+    "Content-Type": `${mime}; charset=utf-8`,
+    "Cache-Control": "no-store",
+    "X-SharedCopper-Message": String(n),
+    ...(seq === null ? {} : { "X-SharedCopper-Seq": String(seq) }),
+  });
+  res.end(text);
+}
+
+/** A peer's name: trimmed, one line, not empty. */
+function nameOf(v: unknown) {
+  const name = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  if (!name) throw new McadError(400, "name the peer");
+  if (name.length > MAX_NAME) throw new McadError(400, `a peer's name has at most ${MAX_NAME} characters`);
+  return name;
+}
+
+const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
+const numbers = (v: unknown) => (Array.isArray(v) && v.every((x) => Number.isInteger(x)) ? (v as number[]) : null);
+
+/** The link code an "api" peer sends (Authorization: Bearer <code>). */
+function bearer(req: IncomingMessage) {
+  const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
+  return m ? m[1] : null;
+}
+
+/** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`. */
+export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingMessage, res: ServerResponse, board: string, rest: string[], query: URLSearchParams) {
+  try {
+    const method = req.method ?? "GET";
+    const by = query.get("by") ?? "MCAD";
+    if (rest.length === 0) {
+      if (method === "GET") return json(res, 200, exchange.peers(board));
+      if (method === "POST") {
+        const b = await readObject(req);
+        const format = typeof b.format === "string" ? b.format : "idx-4.5";
+        const link = b.link === "api" || b.link === "file" ? b.link : undefined;
+        if (b.link !== undefined && !link) throw new McadError(400, 'link is "api" or "file"');
+        return json(res, 201, exchange.addPeer(board, nameOf(b.name), format, typeof b.by === "string" ? b.by : null, link));
+      }
+      return json(res, 405, { error: "method not allowed" });
+    }
+    if (rest[0] === "status" && rest.length === 1) {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      return json(res, 200, await exchange.status(board));
+    }
+    const peer = rest[0];
+    const what = rest[1] ?? "";
+    if (what === "") {
+      if (method === "GET") return json(res, 200, exchange.peerInfo(board, peer));
+      if (method === "PATCH") return json(res, 200, exchange.rename(board, peer, nameOf((await readObject(req)).name)));
+      if (method === "DELETE") {
+        exchange.removePeer(board, peer);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 405, { error: "method not allowed" });
+    }
+    if (what === "messages" && method === "GET") {
+      if (rest.length === 2) return json(res, 200, exchange.messages(board, peer));
+      const n = Number(rest[2]);
+      if (!Number.isInteger(n)) throw new McadError(404, "no such message");
+      const m = await exchange.messageText(board, peer, n);
+      return message(res, m.row.n, m.row.seq, m.mime, m.text);
+    }
+    if (what === "review") {
+      if (rest.length === 2 && method === "GET") return json(res, 200, await exchange.review(board, peer));
+      if (rest.length === 3 && method === "POST" && (rest[2] === "plan" || rest[2] === "answer")) {
+        const b = await readObject(req);
+        const accept = strings(b.accept);
+        const proposals = numbers(b.proposals);
+        if (!accept || !proposals) throw new McadError(400, "expected {accept: [change keys], proposals: [message numbers]}");
+        if (rest[2] === "plan") return json(res, 200, await exchange.plan(board, peer, accept, proposals));
+        const gid = b.gid === undefined ? undefined : typeof b.gid === "string" ? b.gid : null;
+        if (gid === null) throw new McadError(400, "gid is a string");
+        return json(res, 200, await exchange.answerReview(board, peer, accept, proposals, typeof b.by === "string" && b.by.trim() ? b.by.trim() : by, gid));
+      }
+      return json(res, 405, { error: "method not allowed" });
+    }
+    if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (what === "upload") {
+      if (exchange.peer(board, peer).tokenHash) throw new McadError(409, "this MCAD tool sends its own files: upload is for file peers");
+      return json(res, 200, await exchange.receive(board, peer, await readText(req)));
+    }
+    if (what === "proposals" && rest.length === 4 && rest[3] === "answer") {
+      const n = Number(rest[2]);
+      const b = await readObject(req);
+      const accept = strings(b.accept);
+      if (!Number.isInteger(n) || !accept) throw new McadError(400, "expected {accept: [change ids], by}");
+      const r = await exchange.answer(board, peer, n, accept, typeof b.by === "string" ? b.by : by);
+      return json(res, 200, { n: r.n, seq: r.seq, accepted: r.accepted });
+    }
+    // The peer's own calls
+    exchange.authorize(board, peer, bearer(req));
+    if (what === "baseline") {
+      const r = await exchange.baseline(board, peer, by);
+      return message(res, r.n, r.seq, r.mime, r.text);
+    }
+    if (what === "pull") {
+      const r = await exchange.pull(board, peer, by);
+      if (!r) {
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        return res.end();
+      }
+      return message(res, r.n, r.seq, r.mime, r.text);
+    }
+    if (what === "answer") return json(res, 200, await exchange.peerAnswer(board, peer, await readText(req)));
+    if (what === "proposals" && rest.length === 2) return json(res, 201, await exchange.propose(board, peer, await readText(req)));
+    return json(res, 404, { error: "unknown endpoint" });
+  } catch (e) {
+    if (e instanceof McadError) return json(res, e.status, { error: e.message });
+    throw e;
+  }
+}
