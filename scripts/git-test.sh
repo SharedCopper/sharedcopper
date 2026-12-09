@@ -9,10 +9,13 @@
 #  - overlay (server/test/git-overlay-test.ts, no core: a fake project behind the same bridge): B3d's
 #    tree overlay, opaque-only and mixed pushes, the README's section, renders without churn, and
 #    mirrors (opaque commits fast-forwarded or merged, a dated branch for project conflicts)
+#  - access (server/test/access-test.ts: accounts phase 2's permissions on a real server: who reads, writes,
+#    administers, fetches, pushes and joins on the WebSocket; public repos, their cache headers and the edge
+#    purge against a fake Cloudflare API)
 #  - kicad (KiCad 10.0.8's kicad-cli, docker/kicad10.Dockerfile, on the test's last clone): `sch erc`
 #    and `pcb drc` run on the cloned project
 #
-#   scripts/git-test.sh [overlay] [git] [kicad]     (default: all three; kicad needs git's clone)
+#   scripts/git-test.sh [overlay] [git] [access] [kicad]     (default: all four; kicad needs git's clone)
 # Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git) and the
 # wasm core in build/wasm/kicad/extra/core-harness (a build, or scripts/core-image.sh).
 # Output: build/git-test/ (results.json, git.log, server.log, the clones; kicad/: ERC and DRC reports)
@@ -24,7 +27,7 @@ fixture=${GIT_FIXTURE:-$ROOT/.cache/testboards/esp-xb2-import}
 core=$BUILD/wasm/kicad/extra/core-harness
 [ -f "$core/kicad-web-core.wasm" ] || die "missing the wasm core in $core"
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(overlay git kicad)
+[ ${#steps[@]} -gt 0 ] || steps=(overlay git access kicad)
 OUT=$BUILD/git-test
 mkdir -p "$OUT"
 
@@ -43,6 +46,12 @@ for step in "${steps[@]}"; do
       log "git remote test"
       in_image playwright node "$ROOT/server/test/git-test.ts" --core "$core" --fonts "$FONTS" \
         --fixture "$fixture" --out "$OUT/git" || status=1
+      ;;
+    access)
+      rm -rf "$OUT/access"
+      log "access test (permissions, public repos, edge purge)"
+      in_image playwright node "$ROOT/server/test/access-test.ts" --core "$core" --fonts "$FONTS" \
+        --fixture "$fixture" --out "$OUT/access" || status=1
       ;;
     kicad)
       clone=$OUT/git/clone-final
@@ -85,7 +94,7 @@ except Exception as x:
 sys.exit(0 if ok and erc == 0 and drc == 0 else 1)
 PY
       ;;
-    *) die "unknown step $step (overlay, git, kicad)" ;;
+    *) die "unknown step $step (overlay, git, access, kicad)" ;;
   esac
 done
 exit "$status"

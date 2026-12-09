@@ -38,32 +38,35 @@ trap cleanup EXIT
 # 1. the server
 docker image inspect "$image" >/dev/null 2>&1 || DOCKER_CONFIG=$(mktemp -d) docker pull -q "$image" >/dev/null
 docker volume create "$vol" >/dev/null
-docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" --health-interval=2s "$image" >/dev/null
+docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" -e PUBLIC_REPOS=deny --health-interval=2s "$image" >/dev/null
 t0=$SECONDS
 until [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ]; do
   [ $((SECONDS - t0)) -lt 240 ] || die "container not healthy"
   sleep 1
 done
 note "image $image: $(curl -fsS "$base/healthz")"
-# Uploads go into an org (accounts phase 2): the test user's, "test" (server/src/admin.ts)
-docker exec "$name" node server/src/admin.ts user add --email test@example.com --name Test --login test >/dev/null
+# Uploads go into an org (accounts phase 2): the test user's, "test", signed in (the CLI with their token)
+signin=$(container_signin "$name")
+cookie=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["cookie"])' <<<"$signin")
+SHAREDCOPPER_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$signin")
+export SHAREDCOPPER_TOKEN
 
 # 2. the scratch board
 pro=${board%.kicad_pcb}.kicad_pro
-form=(-F "pcb=@$board" -F "title=scratch (exchange rehearsal)" -F "by=Claude (scratch)" -F org=test)
+form=(-F "pcb=@$board" -F "title=scratch (exchange rehearsal)" -F org=test)
 [ -f "$pro" ] && form+=(-F "pro=@$pro")
-created=$(curl -fsS "${form[@]}" "$base/api/boards")
+created=$(curl -fsS -H "Cookie: $cookie" "${form[@]}" "$base/api/boards")
 id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$created")
 page=$base$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' <<<"$created")
-seq=$(curl -fsS "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
+seq=$(curl -fsS -H "Cookie: $cookie" "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
 note "scratch board $id at seq $seq"
-curl -fsS -o "$OUT/before.kicad_pcb" "$base/api/boards/$id/download?format=native"
-curl -fsS -o "$OUT/before-v10.kicad_pcb" "$base/api/boards/$id/download?format=kicad10"
-curl -fsS -o "$OUT/compat-before.json" "$base/api/boards/$id/compat?target=10.0"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/before.kicad_pcb" "$base/api/boards/$id/download?format=native"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/before-v10.kicad_pcb" "$base/api/boards/$id/download?format=kicad10"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/compat-before.json" "$base/api/boards/$id/compat?target=10.0"
 
 # 3. the CLI, as a collaborator (host network: the container's port is on the host's loopback)
 set +e
-DOCKER_EXTRA_ARGS="--network host" in_image playwright node "$ROOT/scripts/exchange/exchange-footprints.ts" \
+DOCKER_EXTRA_ARGS="--network host -e SHAREDCOPPER_TOKEN" in_image playwright node "$ROOT/scripts/exchange/exchange-footprints.ts" \
   --board "$page" --core "$BUILD/wasm/kicad/extra/core-harness" --changes "$changes" \
   --name "Claude (ESP-XB2 footprint swap)" --expect-seq "$seq" --out "$OUT/cli" ${options:+--options "$options"} \
   >"$OUT/cli.log" 2>&1
@@ -71,9 +74,9 @@ cli=$?
 set -e
 grep -E '^\[|^\{|PROBLEM' "$OUT/cli.log" | tee -a "$summary" || true
 [ "$cli" = 0 ] || note "CLI exit $cli"
-curl -fsS -o "$OUT/after.kicad_pcb" "$base/api/boards/$id/download?format=native"
-curl -fsS -o "$OUT/after-v10.kicad_pcb" "$base/api/boards/$id/download?format=kicad10"
-curl -fsS -o "$OUT/compat-after.json" "$base/api/boards/$id/compat?target=10.0"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/after.kicad_pcb" "$base/api/boards/$id/download?format=native"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/after-v10.kicad_pcb" "$base/api/boards/$id/download?format=kicad10"
+curl -fsS -H "Cookie: $cookie" -o "$OUT/compat-after.json" "$base/api/boards/$id/compat?target=10.0"
 note "compat 10.0 before: $(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r.get("ok"), r.get("lossy"), [e["feature"] for e in r.get("entries",[]) if e["bucket"]!="keep"])' "$OUT/compat-before.json")"
 note "compat 10.0 after:  $(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r.get("ok"), r.get("lossy"), [e["feature"] for e in r.get("entries",[]) if e["bucket"]!="keep"])' "$OUT/compat-after.json")"
 

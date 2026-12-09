@@ -85,10 +85,14 @@ const cloudflareUrl = `http://127.0.0.1:${(cloudflare.address() as AddressInfo).
 
 // ---- The server
 const data = join(out, "data");
+// The app's shell: a stand-in page (the pages' access is the server's, not the app's)
+const app = join(out, "app");
+mkdirSync(app);
+writeFileSync(join(app, "index.html"), "<!doctype html><title>SharedCopper</title>");
 const serverLog: string[] = [];
 let server: ChildProcess | null = null;
 async function startServer() {
-  const args = withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", data, "--public-repos", "allow", ...(opt.fonts ? ["--fonts", opt.fonts] : [])]);
+  const args = withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", data, "--app", app, "--public-repos", "allow", ...(opt.fonts ? ["--fonts", opt.fonts] : [])]);
   const s = spawn(process.execPath, args, {
     stdio: ["ignore", "pipe", "pipe"],
     // (PUBLIC_URL: better-auth trusts the page's origin for the organization update)
@@ -185,6 +189,8 @@ try {
     "other org": { read: 404, write: 404, admin: 404, fetch: 404, push: 404, ws: "none" },
     admin: { read: 200, write: 403, admin: 403, fetch: 200, push: 403, ws: "read" },
   };
+  const privatePage = await as(people.viewer, created.url);
+  check("private: its page is never kept by a shared cache (private, no-store)", privatePage.status === 200 && privatePage.headers.get("cache-control") === "private, no-store", privatePage.headers.get("cache-control"));
   for (const [who, account] of Object.entries(people)) {
     const e = expected[who];
     const reads = await Promise.all([`/api/projects/${id}`, `/api/projects/${id}/files/${file}`, created.url, `/api/repos/${TEST_ORG}/${slug}`].map(async (p) => (await as(account, p)).status));
@@ -242,6 +248,8 @@ try {
     pub.status === 200 && purges.length === 1 && purges[0].path === `POST /client/v4/zones/${ZONE}/purge_cache` && purges[0].auth === "Bearer cf-test-token" && purges[0].tags.join(",") === tags && /^repo-/.test(repoTag) && /^org-/.test(orgTag),
     { status: pub.status, purges, tags },
   );
+  const pageRes = await as(null, created.url);
+  check("public: its page signed out (the shell, revalidated: class shell)", pageRes.status === 200 && pageRes.headers.get("cache-control") === "no-cache", { status: pageRes.status, cache: pageRes.headers.get("cache-control") });
   const fileRes = await as(null, `/api/projects/${id}/files/${file}`);
   check(
     "public: its data read signed out, class public, tagged, no cookie",

@@ -701,7 +701,7 @@ Apps → New GitHub App, or the organization's own settings for an org-owned App
 
 Deleting: in the app, each row of the board list has Delete (a project's board goes with its project, so
 it has none of its own), confirmed inline in the row; the editor has Delete board… or Delete project… in
-its ⋯ menu, confirmed in a dialog. No auth yet: the same Host check as the other routes. `DELETE /api/boards/<id>`
+its ⋯ menu, confirmed in a dialog. Deleting needs admin on the repo (an owner of its org). `DELETE /api/boards/<id>`
 and `DELETE /api/projects/<id>` (the project's board and schematic go with it) answer
 `200 {"deleted": [{"kind": "project"|"board", "id", "name", "title"}], "trash": "<folder>"}` (a project
 first, then its board). A board that belongs to a project answers `409` naming the project; an unknown id
