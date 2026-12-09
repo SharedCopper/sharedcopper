@@ -77,8 +77,10 @@ let base = "";
 
 before(async () => {
   await issuer.issuer.keys.generate("RS256");
-  await issuer.start(0, "localhost");
-  await new Promise<void>((r) => http.listen(0, "localhost", r));
+  // Bound to 127.0.0.1, named localhost (the passkey rpID): a container's localhost may resolve to ::1 first,
+  // so listening on "localhost" can leave 127.0.0.1 refused (ECONNREFUSED on sentinel's Playwright image)
+  await issuer.start(0, "127.0.0.1");
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   base = `http://localhost:${(http.address() as { port: number }).port}`;
   settings = {
     secret: authSecret(dir, undefined),

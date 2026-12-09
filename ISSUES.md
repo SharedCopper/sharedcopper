@@ -267,12 +267,3 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
 - **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails
   when the Ubuntu mirror is down. Fix it with the next change that rebuilds the toolchain anyway.
-
-## accounts-test fails in the Playwright image on sentinel: its server is unreachable
-
-- **What:** `server/test/accounts-test.ts` passes on Windows (16/16) but 10 of its 16 tests fail inside
-  `in_image playwright` on sentinel with `fetch failed` / `connect ECONNREFUSED 127.0.0.1:<port>`: every test
-  that fetches the test's own HTTP server (it listens on `localhost`, port 0); the in-process ones pass.
-- **Repro:** on sentinel, `. scripts/lib/common.sh; in_image playwright sh -c "cd server && node --test test/accounts-test.ts"`.
-- **Why it matters:** the accounts unit suite can't run on the build host, so its checks (the invite and setup-code
-  gates, the access-change hooks) are only run on Windows.
