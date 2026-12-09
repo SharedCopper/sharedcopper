@@ -159,7 +159,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 8. [x] Merged to master (user approved, 2026-12-08): `cfbbe0d`, then the merge `d621cdd`. Master's board module
        moved the schematic bindings to embind_sch.cpp, so kicad-web-core-mcad now lists it too (without it the
        worker's schLoad was missing). git-test, mirror-test and overlay pass on sentinel after the merge.
-9. [ ] **Current.** Delete the temp repo `cinderblock/tmp-sharedcopper-model-ref` (ask first).
+9. [x] The temp repo `cinderblock/tmp-sharedcopper-model-ref` deleted (by the user, 2026-12-08).
 
 ## Findings / gotchas
 
