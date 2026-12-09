@@ -427,6 +427,18 @@ added, changed, or removed, on any net the board already has. Tracks, vias, pads
 read-only. Accepted MCAD changes go into the board as one change by whoever accepted them, which the
 history lists as "MCAD changes (<peer>)".
 
+On the board page, the **MCAD** section of the right dock (under History; the board menu's **Link MCAD
+tool…** opens it) lists the linked tools and their waiting proposals, merged per tool into one card: each
+change with its numbers (`+2.40, −1.10 mm · +90°`), checked unless the board changed it since; Preview
+shows the checked changes with History's diff; **Apply** puts them in for everyone (one Ctrl+Z) and answers
+the rest no, then runs DRC. A toolbar badge shows while a proposal waits, on every page of the board
+([docs/design/mcad-panel.md](design/mcad-panel.md)).
+
+Linking the SolidWorks add-in gives a **link code**, shown once on the page: the add-in sends it on each of
+its calls as `Authorization: Bearer <code>` (no code: 401, a wrong one: 403); the server keeps only its
+SHA-256. An IDX 3.0 file tool (CircuitWorks) has no code and no program of its own: people download its
+files and upload its replies on the board page.
+
 Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks add-in and other IDX
 4.x tools, and `idx-3.0` for older ones such as CircuitWorks. The board side is
 `core-harness/src/mcad.h`, the format seam is `server/src/mcad/format.ts`, and the IDX backend is
@@ -435,14 +447,24 @@ Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks a
 
 ```text
 GET    /mcad                              the board's peers
-POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", by?}: link a peer
+POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", link?: "api" | "file", by?}:
+                                          link a peer -> the peer, and an "api" peer's link code (`token`)
+GET    /mcad/status                       each peer against the board now (what it doesn't have yet)
+PATCH  /mcad/<peer>                       {name}: rename
 DELETE /mcad/<peer>
 GET    /mcad/<peer>/messages[/<n>]        every message both ways, or one as the format wrote it
+GET    /mcad/<peer>/review                its waiting proposals, merged, checked against the board now
+POST   /mcad/<peer>/review/plan           {accept: [keys], proposals: [n]}: a History plan of accepting them
+POST   /mcad/<peer>/review/answer         {accept, proposals, by, gid?}: apply them as one change, answer the
+                                          rest no (409: the proposals changed meanwhile)
+POST   /mcad/<peer>/upload                a file peer's file from the page (its proposal or answer)
+POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
+
+The peer's own calls (an "api" peer sends Authorization: Bearer <link code>):
 POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
 POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
 POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
 POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
-POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
 ```
 
 ### Importing files into a project (B3a)

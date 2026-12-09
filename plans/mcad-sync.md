@@ -74,8 +74,16 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        determinism) and `server/test/mcad-test.ts` (18: baseline, pull, answers, a peer's proposal applied as
        one group, restart). Reference for the add-in: `docs/design/idx-reference.md`.
    Not yet: the HTTP API (`api.ts`) has no test of its own; no real IDX tool has read our files yet.
-3. [ ] **Next.** Page: an MCAD panel in the existing editor (incoming proposals with accept/reject per change, a diff on
-       the canvas like History's plans, and "send to MCAD"). Ask before adding a new panel.
+3. [~] Page: the MCAD panel (`docs/design/mcad-panel.md`, design approved): built on branch `mcad-panel`
+       (2026-12-08). Server: per-change deltas, KIIDs and box in the summary (`mcad/lines.ts`); merged review per peer
+       with "superseded" answers; preview plans through `DocSession.planOps` (History's plan machinery); the ME's
+       comment (IDX header Description); "mcad" notices to the board's pages; per-peer link codes (SHA-256 kept,
+       migration `20261208235227_mcad_peer_tokens`). Page: `app/src/collab/mcad-panel.ts`, toolbar badge, board
+       menu "Link MCAD tool…"; Apply is one group of the page's (it names the gid, `CollabSession.adopt` puts it on
+       its undo stack). Tests on sentinel: `server/test/mcad-test.ts` 38 pass; `scripts/mcad/panel-test.sh` 22
+       steps pass (link code, IDX proposals over HTTP, merged card on two pages, stale skip, Preview, Apply 1 ·
+       reject 1, the other page's notice, Ctrl+Z, Reject all, sync log, Unlink, phone width).
+       Left: the UI review of the screenshots (`build/mcad/panel/`), then polish.
 4. [ ] SolidWorks add-in on Quasar: project skeleton, connect, pull a baseline into a new assembly, push
        placement and outline changes, then copper and keepouts, then in-place updates that keep mates.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
@@ -112,6 +120,13 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   smoke compares with corners normalised.
 - `node:sqlite` returns `max()` as a BigInt: wrap raw `sql` aggregates in `Number()`.
 - `in_image` passes only listed env vars into the container: `in_image playwright env VAR=... node ...`.
+- Undo for a group the server applies (MCAD Apply): the client's undo stack holds only its own groups, and a
+  server group (clientId "server") arrives without capture. The page names the group id in the answer and
+  `CollabSession.adopt(gid)` applies that group with capture when it arrives.
+- Phone layout: the right dock is a 240px scrolling sheet; a dock section with `min-height: 0` and its own
+  scrolling body shrinks to its heading there (the card measured 0 high). On phones the section is `flex: 0 0 auto`
+  and the dock scrolls.
+- A peer change's id in IDX is JSON with ":" in it: review keys `"<n>:<id>"` split at the first colon only.
 
 ## Open questions
 

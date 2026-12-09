@@ -4,7 +4,10 @@ The board editor's panel for ECAD-MCAD sync ([plans/mcad-sync.md](../../plans/mc
 are linked to the board, what each one proposes, and accepting or rejecting it. The server side is
 `server/src/mcad/` (API: [deploy.md](../deploy.md#mcad-sync-solidworks-and-other-idx-tools)).
 
-Status: design reviewed by Gemini 4 Neon (2026-12-08; every suggestion taken); not built yet.
+Status: design reviewed by Gemini 4 Neon (2026-12-08; every suggestion taken); built 2026-12-08
+(`app/src/collab/mcad-panel.ts`; test `scripts/mcad/panel-test.sh`, 22 steps pass on sentinel); UI review pending.
+Where it differs: an IDX 3.0 file tool has no link code (the page carries its files); a superseded change takes the
+rest of its transaction with it; the DRC card after Apply shows in this section (History's card).
 
 ## Who and when
 
