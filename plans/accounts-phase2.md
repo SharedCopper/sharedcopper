@@ -109,8 +109,18 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        The LAN instance on sentinel still runs the old image (pinned in ops): moving it to this version is a
        clean-slate cutover (the database starts over) that needs the XB2 project backed up first (its git remote, or
        a download): an ops change for Cameron to approve, step by step, not done here.
-7b. [ ] **Re-check open connections on access changes** (current; ISSUES.md "open WebSockets keep their access"): role change,
-       removal, visibility flip, repo transfer or trash drop or downgrade affected connections at once.
+7b. [x] **Re-check open connections on access changes** (2026-12-09, **`5e0e53d`**): one function, main.ts
+       `accessChanged(scope)` (user, org, repo, or all) → `DocHost.recheck` → each covered connection's
+       `DocGate.recheck` (a fresh viewer from its upgrade's cookie or token, then the level): watch-only
+       (`access {readOnly}`, edits refused, its autoroute stopped), editing again, or closed (`revoked {reason}`,
+       4403; the page shows the reason and the link back, no reconnect). Called from better-auth's member hooks,
+       an after-middleware for `/organization/leave` and `/api-key/delete`, org update and delete, session delete
+       (sign-out, revoked sessions, bans), user update and delete, and the repo PATCH (visibility, transfer); the
+       trash keeps its 4410. Commit points: a zone fill asks its requester's authority before applying; a git push
+       is re-authorized just before import. The page: a "View only" badge, the board's and schematic's tools and
+       editing keys off and back on without a reload. ISSUES.md entry removed.
+       Also, the coordinator's addition (user decision 2026-12-09, checklist b): **the one-time setup code**
+       (**`0956b97`**).
 8. [ ] **Launch on Jackson** (ops: every change staged and approved one by one): stack + pin, Caddy site,
        Cloudflare DNS (proxied) + origin TLS, `/data` backups (restic → beelzebub), OAuth apps (Cameron),
        secrets, `ALLOWED_HOSTS`/`PUBLIC_URL`, autoroute capped (`AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS≈3`).
@@ -120,11 +130,13 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        Launch checklist (each ops/infra item staged in the ops repo, shown, and applied only on the user's yes):
        a. **Source offer (blocker)**: the public instance ships KiCad's GPLv3 code to every browser (the core) and
           runs AGPL server code; `/source` points at `cinderblock/SharedCopper`, which is private, so public users
-          can't get the Corresponding Source. Needs the repo public again (after the history sweep for business
-          content) or a public source mirror of each deployed commit. The user decides.
-       b. **First-user bootstrap is a race on a public host**: whoever signs up first becomes admin. Before DNS goes
-          live, create the admin from the CLI (`admin.ts user add --admin`) or require a one-time setup code the
-          server logs at start. Code change: setup code (recommended).
+          can't get the Corresponding Source. **Decided** (user, 2026-12-09): **make the repo public, after the
+          history sweep** for business content (the sweep runs in another agent).
+       b. **First-user bootstrap is a race on a public host**: whoever signs up first becomes admin. **Decided**
+          (user, 2026-12-09: "One-time setup code"); **done in `0956b97`**: while there are no users the server
+          logs a setup code (kept in `<data>/setup-code`) and its link `<PUBLIC_URL>/setup/<code>`; the first
+          sign-up (any method) needs it, as an invite's cookie; used once, then deleted; `admin.ts user add --admin`
+          needs none. At launch: open the link from `docker logs`, then sign up.
        c. Image: `scripts/publish-image.sh` (build on sentinel, push `ghcr.io/cinderblock/sharedcopper:<commit>`,
           print the digest). The ghcr package is public (anonymous pull, as sentinel's stack does), so Jackson
           needs no pull token; sentinel needs a push token (GitHub Packages takes classic PATs only:
@@ -340,6 +352,19 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   "New here?" card, the create-account card first when invited, passkey names unique.
 - No "new organization" page yet (better-auth's create endpoint works; not asked for).
 
+- 7b: better-auth's `/organization/leave` doesn't call `afterRemoveMember`; an after-middleware on that path reads
+  the returned member's `userId`. `deleteUserSessions` (sign-out, bans, revokes) runs `session.delete.after` per
+  row, so one hook covers them. `internalAdapter.deleteSessions` takes session tokens, not a user id (`Value must
+  be an array`).
+- 7b: a connection's viewer is resolved again from its upgrade's own headers (cookie or token), so signing out in
+  one browser closes that session's sockets and leaves the same user's other sessions open.
+- 7b: an org can't be deleted while it holds repos (`repos.org_id` is `restrict`), so `afterDeleteOrganization`'s
+  recheck (scope all) has nothing to close in practice; the trash already closes its documents (4410).
+- 7b: the page never read `welcome.readOnly` before: a viewer saw editing tools whose edits were rolled back. It
+  now shows "View only" from the welcome too.
+- `server/test/accounts-test.ts` can't reach its own HTTP server inside the Playwright image on sentinel
+  (`connect ECONNREFUSED 127.0.0.1:<port>`; ISSUES.md): it runs on Windows only for now.
+
 ## Open questions (recommendation first)
 
 1. ~~Hostname~~ **Decided: `app.sharedcopper.com`** (user, 2026-12-08); the apex stays free for a landing page.
@@ -405,6 +430,13 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   git-image ok (push imported, the tip of a new clone), deploy passed. Not run: `scripts/mcad/test.sh` (no native
   build on sentinel). Merged to master: `4e1fb77` (fast-forward; Actions are off, nothing built or deployed).
   ISSUES.md: open WebSockets keep their access after it changes (logged, not fixed).
+
+- 2026-12-09: step 7b done (`5e0e53d`), and checklist b's setup code (`0956b97`). Local (Windows): app and server
+  typechecks clean, app unit 14/14, accounts-test 16/16 + routes + repos 43/43, git overlay 56/56. Sentinel: accounts
+  pages 25/25 (A1–A10, and B1–B12: each trigger on raw WebSockets, the page's View only and closed states; again
+  after the setup code), git 39/39 (overlay, git, access; access again after the setup code), collab ok, sch-collab
+  61/61, project 20/20 cairo. Merged to master as a fast-forward (Actions are off, nothing built or deployed).
+  Checklist a decided: the repo goes public after the history sweep.
 
 ## Things not to do
 
