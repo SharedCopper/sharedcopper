@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 pcbnew/pcb_io/pcb_io_mgr_imports.cpp
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index e1e48fe925ba475067d5287c210a71dfb7da41b2..9f647a7406083e8c2255b534db98c60723f74fcc 100644
+index 288aeda4f12ad715c8ac644bb363a5b9a4068d8b..76a56b4c6018e6e192be2ac57d13c41a50c1ed00 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -881,6 +881,33 @@ if( KICAD_WEB_CORE )
@@ -389,7 +389,7 @@ index 0000000000000000000000000000000000000000..48b260d7a2882ed4819e33539caeab98
 +#endif
 diff --git a/pcbnew/pcb_io/pcb_io_mgr_imports.cpp b/pcbnew/pcb_io/pcb_io_mgr_imports.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c03e2bac3e5f96c445ac718f21bc32d66d9db426
+index 0000000000000000000000000000000000000000..db4134aefbe5d0e69e414f7a9d3cd8c798469ecc
 --- /dev/null
 +++ b/pcbnew/pcb_io/pcb_io_mgr_imports.cpp
 @@ -0,0 +1,24 @@
@@ -412,7 +412,7 @@ index 0000000000000000000000000000000000000000..c03e2bac3e5f96c445ac718f21bc32d6
 + * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 + */
 +
-+// KiCadWeb headless core: the importers' registrations, in an object library of their own
++// SharedCopper headless core: the importers' registrations, in an object library of their own
 +// (pcbnew_core_importers), so a program without it does not link the importers.
 +
 +#include <pcb_io/pcb_io_mgr.h>

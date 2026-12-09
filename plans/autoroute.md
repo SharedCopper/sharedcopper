@@ -19,12 +19,12 @@ Scope (from the brief):
 
 ## Environment
 
-- Worktree `C:\Users\camer\.t3\worktrees\KiCadWeb\autoroute-seam-b8ea8955f1fb61b5`, branch
+- T3 worktree `autoroute-seam-b8ea8955f1fb61b5`, branch
   `autoroute-seam` (from master 9e99773).
 - Builds and tests on sentinel via `rbuild`. Scratch outside rbuild trees:
   `sentinel:~/build/autoroute-scratch/` (test board copy, Freerouting jar, outputs).
-- Oracle kicad-cli at the pin (4cf93977): `sentinel:~/build/KiCadWeb-563fe3c3/build/native/oracle-install`
-  (pristine source verified at the pin), run in `kicadweb-native:e51e9dd4c67c`.
+- Oracle kicad-cli at the pin (4cf93977): `build/native/oracle-install` in sentinel tree `563fe3c3`
+  (pristine source verified at the pin), run in `sharedcopper-native:e51e9dd4c67c`.
 - Test board: `.cache/testboards/esp-xb2-head/` in the main checkout (git-ignored).
 - Repo is private; `build.yml` runs on `ubuntu-latest` on push to master → paid CI. Ask before pushing.
 

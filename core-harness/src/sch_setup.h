@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's Schematic Setup (DIALOG_SCHEMATIC_SETUP) as project-settings ops (M10 d).
+ * SharedCopper: eeschema's Schematic Setup (DIALOG_SCHEMATIC_SETUP) as project-settings ops (M10 d).
  *
  * Every page is a piece of the project file (.kicad_pro) or of the root sheet file, a project item of the
  * schematic's document (sch_project_items.h) whose state is KiCad's own JSON for the page's parameters,
@@ -33,8 +33,8 @@
  * only what the op changed.
  */
 
-#ifndef KICADWEB_SCH_SETUP_H
-#define KICADWEB_SCH_SETUP_H
+#ifndef SHAREDCOPPER_SCH_SETUP_H
+#define SHAREDCOPPER_SCH_SETUP_H
 
 #include <optional>
 #include <string>
@@ -44,7 +44,7 @@
 
 class SCHEMATIC;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 inline constexpr const char* FORMATTING_KIID = "sch-formatting";
 inline constexpr const char* FIELD_TEMPLATES_KIID = "field-templates";
@@ -97,6 +97,6 @@ std::vector<std::string> SchSettingsDiff( const nlohmann::json& aBefore, const n
 /// item is now: the per-property merge of a `props` op. Empty when the states are not JSON objects.
 std::optional<std::string> SchProjectItemMergeState( const std::string& aNow, const std::string& aState,
                                                      const std::vector<std::string>& aProps );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

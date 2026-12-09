@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the models module (kicad-web-models), M13's "OCCT as a lazily loaded wasm module". KiCad's own 3D model
+ * SharedCopper: the models module (kicad-web-models), M13's "OCCT as a lazily loaded wasm module". KiCad's own 3D model
  * loaders (plugins/3d: OCCT for STEP and IGES, KiCad's VRML/X3D parser) turn a model file into its scene, written
  * as KiCad's `.3dc` scene file under the name the core looks for (model_scenes.h). The loaders run as KiCad's
  * loader plugins do for S3D_CACHE (oce.cpp and vrml/plugin.cpp's Load(), with the default import options),
@@ -42,7 +42,7 @@ std::string convert( const std::string& aModel, const std::string& aOutDir )
 {
     static wxInitializer wx;    // wxString, wxFileName, wxLog: wx's base library, no GUI
 
-    std::string scene = KICADWEB::ModelSceneName( aModel );
+    std::string scene = SHAREDCOPPER::ModelSceneName( aModel );
 
     if( scene.empty() )
         return fail( "cannot read " + aModel ).dump();
@@ -76,7 +76,7 @@ std::string convert( const std::string& aModel, const std::string& aOutDir )
 
     std::string out = aOutDir + "/" + scene;
     bool        written = S3D::WriteCache( out.c_str(), true, reinterpret_cast<SGNODE*>( graph ),
-                                           KICADWEB::MODEL_SCENE_TAG );
+                                           SHAREDCOPPER::MODEL_SCENE_TAG );
     S3D::DestroyNode( reinterpret_cast<SGNODE*>( graph ) );
 
     if( !written )

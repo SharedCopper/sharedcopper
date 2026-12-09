@@ -696,7 +696,7 @@ index d743b0ea9c7e8ff38801f3454261d4c3589d936f..00952dee165134b81a093a71ac9bd38f
 +#endif
  }
 diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
-index 88f622f0b4c913d116d73609cc72f4de212827a5..153c6a8624511821098317af2fc6a5b9e185e78f 100644
+index 88f622f0b4c913d116d73609cc72f4de212827a5..0ee49856a522106db9fe93dc17a28c5092b22242 100644
 --- a/eeschema/tools/sch_drawing_tools.h
 +++ b/eeschema/tools/sch_drawing_tools.h
 @@ -27,6 +27,9 @@
@@ -715,7 +715,7 @@ index 88f622f0b4c913d116d73609cc72f4de212827a5..153c6a8624511821098317af2fc6a5b9
  
 +    /*
 +     * SingleClickPlace() and TwoClickPlace() one event at a time, for a host with no frame and no
-+     * event loop (the KiCadWeb core; call HostAttach() first). A placement stages into the commit
++     * event loop (the SharedCopper core; call HostAttach() first). A placement stages into the commit
 +     * the host gives the click, which the host then pushes.
 +     */
 +
@@ -1722,7 +1722,7 @@ index fcefa33f80939668d9fd44ad98d746897657ca46..c21c66280a3881ebab98002afea59482
  }
  
 diff --git a/eeschema/tools/sch_line_wire_bus_tool.h b/eeschema/tools/sch_line_wire_bus_tool.h
-index 129564e1f79956cac59d089d2355f3bf028e917d..0bd82da491523e1d3fb84ae90a3d875a9a5319fb 100644
+index 129564e1f79956cac59d089d2355f3bf028e917d..66b200a2fc47259d34d99993a0eb87cb56d3dd38 100644
 --- a/eeschema/tools/sch_line_wire_bus_tool.h
 +++ b/eeschema/tools/sch_line_wire_bus_tool.h
 @@ -30,6 +30,8 @@
@@ -1740,7 +1740,7 @@ index 129564e1f79956cac59d089d2355f3bf028e917d..0bd82da491523e1d3fb84ae90a3d875a
  
 +    /*
 +     * doDrawSegments()'s loop one event at a time, for a host with no frame and no event loop (the
-+     * KiCadWeb core; call HostAttach() first). The new lines, junctions and the clean-up go into
++     * SharedCopper core; call HostAttach() first). The new lines, junctions and the clean-up go into
 +     * the commit given to HostDrawBegin(), which the host pushes when a call says the drawing is
 +     * done, or reverts after HostDrawCancel(). The line mode is eeschema's setting.
 +     */
@@ -1853,7 +1853,7 @@ index 1d889d1c2e3850e6af8ec61d186f0d0b787f0fd4..ca1ad10e735f05ee698f987b2feb9aaf
  {
      if( !m_host )
 diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
-index cea47c57e60cf0e3da2da72335314dfcd7ff0159..96e8500b6cc6562bf59601c639ed1cb3b1da8b83 100644
+index ed195634c943024c922383f2ae49f2027661409b..0b3cca64194e1c3921fceee9eaa9e3612eddf03a 100644
 --- a/eeschema/tools/sch_move_tool.h
 +++ b/eeschema/tools/sch_move_tool.h
 @@ -111,6 +111,10 @@ public:
@@ -1899,7 +1899,7 @@ index c497e7299dab8249f8aba8ea8ce4372873246448..24c32875aa1251091cbbdb7ecc6aa530
  SCH_SCREEN* SCH_TOOL_BASE<T>::toolScreen() const
  {
 diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
-index db439f28281ff90e71c15cd27ab358ec531e759b..f5d0d3c6bd820d874e56cf92ceba3dce8a013e95 100644
+index 43b708de0e4d9f1156d5105616fa36fc8d10a97b..df08704bd79be5cd2b2ec2c4b02ec7f94cb08256 100644
 --- a/eeschema/tools/sch_tool_base.h
 +++ b/eeschema/tools/sch_tool_base.h
 @@ -118,6 +118,9 @@ protected:

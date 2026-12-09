@@ -18,9 +18,9 @@ Next: [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) (B3d-3: the board's STEP/ST
 
 ## Environment
 
-- Sentinel checkout of this worktree: `~/build/KiCadWeb-b5cd05d4` (rbuild). Seeded from `KiCadWeb-563fe3c3`
+- Sentinel checkout of this worktree: `b5cd05d4` (rbuild). Seeded from sentinel tree `563fe3c3`
   (build/wasm, build/src, build/host; absolute paths rewritten with a same-length perl replace) and
-  `KiCadWeb-708b5134` (`.cache/downloads`, `.cache/testboards/esp-xb2-import`).
+  sentinel tree `708b5134` (`.cache/downloads`, `.cache/testboards/esp-xb2-import`).
 - Build: `rbuild -- env KEEP_GOING=1 bash scripts/build-kicad-wasm.sh build kicad-web-core` (builds
   kicad-web-models too: the core target depends on it).
 - KiCad patch source: branch `web-iso` in `upstream/kicad` (pin `4cf93977` + `patches/kicad`); regenerate with
@@ -38,9 +38,9 @@ Next: [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) (B3d-3: the board's STEP/ST
     `TRACK_BALL`, `EDA_3D_VIEWER_SETTINGS`, `S3D_CACHE` and `kicad_3dsg`. No OpenGL, no model loaders.
   - **Models module** (`kicad-web-models`, new, M13's "OCCT as a lazily loaded wasm module"): OCCT + KiCad's
     oce and VRML loaders + `kicad_3dsg` (`core-harness/src/models_embind.cpp`); writes a model file's scene
-    as KiCad's `.3dc` file named `<sha256 of the file>.3dc`, tag `KICADWEB_MODELS:1`.
+    as KiCad's `.3dc` file named `<sha256 of the file>.3dc`, tag `SHAREDCOPPER_MODELS:1`.
   - **The seam** is KiCad's `S3D_PLUGIN_MANAGER`: the core's own (`core-harness/src/model_scenes.cpp`, in
-    place of the dlopen one) "loads" a model by reading its scene from the folder `KICADWEB_3D_SCENES` names.
+    place of the dlopen one) "loads" a model by reading its scene from the folder `SHAREDCOPPER_3D_SCENES` names.
     S3D_CACHE, the board adapter and the raytracer run unchanged. Own SHA-256 naming instead of S3D_CACHE's
     MurmurHash3 file cache (`Skip3DModelFileCache=1`), which hashes in whole 4096-byte blocks.
   - **kicad-packages3D** (`models.lock`: 10.0.8, its commit): fetched one model at a time by the server from

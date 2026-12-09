@@ -108,7 +108,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -121,11 +121,11 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.settled(20000))));
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.settled(20000))));
     const srv = await schServer();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.serverSeq)));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.serverSeq)));
     if (seqs.every((s) => s === srv.seq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
       const agree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       last = { seq: srv.seq, agree };
       if (agree) return { converged: true, ...last };
@@ -143,18 +143,18 @@ const fit = (p, id) => ev(p, (panel) => {
 const fits = (f) => f.scroll <= f.client && f.left >= 0 && f.right <= f.client + 1;
 
 const setupOf = (p) => ev(p, () => {
-  const s = window.kicadweb.project.setup;
+  const s = window.sharedcopper.project.setup;
   return { page: s.page, base: s.base, draft: s.draft, shown: s.shown };
 });
 const proOf = (srv) => JSON.parse(srv.files[`${PROJECT}.kicad_pro`] ?? "{}");
 const openSetup = async (p, label, tap = false) => {
   const btn = p.page.locator('#sch-draw [data-action="setup"]');
-  const opening = !(await ev(p, () => window.kicadweb.project.setup.shown));
+  const opening = !(await ev(p, () => window.sharedcopper.project.setup.shown));
   if (opening) await (tap ? btn.tap() : btn.click());
-  await p.page.waitForFunction(() => window.kicadweb.project.setup.shown && window.kicadweb.project.setup.setup, null, { timeout: 30000 });
+  await p.page.waitForFunction(() => window.sharedcopper.project.setup.shown && window.sharedcopper.project.setup.setup, null, { timeout: 30000 });
   // (the panel scrolls into view once it has its pages: let it settle before aiming at a chip)
   if (opening) await p.page.waitForTimeout(400);
-  const before = await ev(p, () => window.kicadweb.project.setup.page);
+  const before = await ev(p, () => window.sharedcopper.project.setup.page);
   const tab = p.page.locator("#sch-setup .segmented [role=radio]", { hasText: label });
   await (tap ? tab.first().tap() : tab.first().click());
   await p.page
@@ -164,13 +164,13 @@ const openSetup = async (p, label, tap = false) => {
         const r = b.getBoundingClientRect();
         return `${b.textContent}:${b.getAttribute("aria-checked")}@${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`;
       }));
-      throw new Error(`${e.message}: page before ${before}, after ${await ev(p, () => window.kicadweb.project.setup.page)}; the page chips ${JSON.stringify(pager)}`);
+      throw new Error(`${e.message}: page before ${before}, after ${await ev(p, () => window.sharedcopper.project.setup.page)}; the page chips ${JSON.stringify(pager)}`);
     });
 };
 const applySetup = async (p) => {
-  const seq0 = await ev(p, () => window.kicadweb.project.session.serverSeq);
+  const seq0 = await ev(p, () => window.sharedcopper.project.session.serverSeq);
   await p.page.locator("#sch-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
-  await p.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+  await p.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
 };
 const statusOf = (p) => ev(p, () => document.querySelector("#sch-setup [role=status]")?.textContent ?? "");
 const exact = (t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
@@ -192,7 +192,7 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
 
   // D1 Formatting: Alice's changes are one op on the page's item; Bob's copy and panel have them; the
   // project file holds them under KiCad's keys
@@ -204,7 +204,7 @@ try {
     await alice.page.locator('#sch-setup [data-ptr="/drawing/label_size_ratio"] input').fill("40");
     await applySetup(alice);
     const c = await converge([alice, bob]);
-    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props, complete: o.complete })) ?? []);
+    const ops = await ev(alice, () => window.sharedcopper.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props, complete: o.complete })) ?? []);
     await openSetup(bob, "Formatting");
     const sb = await setupOf(bob);
     const pro = proOf(await schServer());
@@ -251,7 +251,7 @@ try {
     await row(bob, "Input Power pin not driven by any Output Power pins").locator("[role=radio]", { hasText: "Ignore" }).click();
     await applySetup(bob);
     await converge([alice, bob]);
-    await alice.page.waitForFunction(() => window.kicadweb.project.setup.base["erc-severities"].rule_severities.power_pin_not_driven === "ignore", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.setup.base["erc-severities"].rule_severities.power_pin_not_driven === "ignore", null, { timeout: 30000 });
     const kept = (await setupOf(alice)).draft["erc-severities"].rule_severities;
     const note = await statusOf(alice);
     await applySetup(alice);
@@ -273,11 +273,11 @@ try {
   // D4 undo puts back only what the op changed: Bob's value stays
   {
     const seq0 = (await schServer()).seq;
-    await ev(alice, () => window.kicadweb.project.undo());
-    await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await ev(alice, () => window.sharedcopper.project.undo());
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     const c = await converge([alice, bob]);
     const pro = proOf(await schServer());
-    await alice.page.waitForFunction(() => window.kicadweb.project.setup.base["erc-severities"].rule_severities.pin_not_connected === "error", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.setup.base["erc-severities"].rule_severities.pin_not_connected === "error", null, { timeout: 30000 });
     step({
       name: "D4 undo of Alice's severity change puts back only her value; Bob's stays; her panel follows",
       ...checked({
@@ -301,7 +301,7 @@ try {
     const question = await bob.page.locator("#sch-setup .setup-confirm strong").textContent();
     const seq0 = (await schServer()).seq;
     await bob.page.locator("#sch-setup .setup-confirm button", { hasText: "Remove White Space" }).click();
-    await bob.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await bob.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     const c = await converge([alice, bob]);
     const pro = proOf(await schServer());
     await bob.page.locator("#sch-setup button", { hasText: "Add Field" }).click();
@@ -362,10 +362,10 @@ try {
     await alice.page.locator('#sch-draw [data-action="annotate"]').click();
     await alice.page.locator("#sch-annotate [role=radio]", { hasText: "Sort by Y" }).click();
     await alice.page.locator("#sch-annotate .primary-btn", { hasText: "Annotate" }).click();
-    await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     const c2 = await converge([alice, bob]);
-    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => o.kiid) ?? []);
-    await bob.page.waitForFunction(() => window.kicadweb.project.setup.base.annotation.annotation.sort_order === 1, null, { timeout: 30000 });
+    const ops = await ev(alice, () => window.sharedcopper.project.session.lastOps?.map((o) => o.kiid) ?? []);
+    await bob.page.waitForFunction(() => window.sharedcopper.project.setup.base.annotation.annotation.sort_order === 1, null, { timeout: 30000 });
     const pro = proOf(await schServer());
     step({
       name: "D7 Annotation: the unit notation is the project's (one op); Annotate's order joins its group as the project's; Bob's page follows",
@@ -383,8 +383,8 @@ try {
   // D8 a page opened again after a reload: the settings came from the server's copy
   {
     await bob.page.reload();
-    await bob.page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.setup, null, { timeout: 180000 });
-    await ev(bob, () => window.kicadweb.project.setMode("sch"));
+    await bob.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.setup, null, { timeout: 180000 });
+    await ev(bob, () => window.sharedcopper.project.setMode("sch"));
     await openSetup(bob, "Formatting");
     const sb = await setupOf(bob);
     step({
@@ -400,7 +400,7 @@ try {
   // D9 phone width: the panel and the pin map fit; a tap on a chip changes the page
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await openSetup(phone, "Pin Conflicts Map", true);
     const f1 = await fit(phone, "sch-setup");
     const table = await ev(phone, () => {
@@ -412,7 +412,7 @@ try {
     const f2 = await fit(phone, "sch-setup");
     const seq0 = (await schServer()).seq;
     await row(phone, "Hop-over size").locator("[role=radio]", { hasText: "Small" }).first().tap();
-    const dirty = await ev(phone, () => window.kicadweb.project.setup.dirty());
+    const dirty = await ev(phone, () => window.sharedcopper.project.setup.dirty());
     step({
       name: "D9 phone width (390 px): the Setup panel and the pin map fit; a tap on a chip changes the page (nothing sent before Apply)",
       ...checked({ pinMap: fits(f1) && table.right <= table.client, formatting: fits(f2), dirty: dirty === true, noOp: (await schServer()).seq === seq0 }),
@@ -424,9 +424,9 @@ try {
   }
 
   // ---- M10 d2: the Project and Schematic Data pages
-  const boardSeq = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+  const boardSeq = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
   const boardSettled = async (pages) => {
-    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.session.settled(20000))));
     const t = Date.now();
     while (Date.now() - t < 20000) {
       const seqs = await Promise.all(pages.map(boardSeq));
@@ -435,7 +435,7 @@ try {
     }
     return -1;
   };
-  const piecesOf = (p) => ev(p, () => window.kicadweb.project.boardPieces().then((r) => r.pieces));
+  const piecesOf = (p) => ev(p, () => window.sharedcopper.project.boardPieces().then((r) => r.pieces));
   const li = (p, attr, value) => p.page.locator(`#sch-setup li[${attr}="${value}"]`);
   const entry = (loc, label) => loc.locator(".entry", { has: loc.page().locator("label", { hasText: exact(label) }) }).locator("input");
 
@@ -454,13 +454,13 @@ try {
     await alice.page.locator("#sch-setup button", { hasText: "Add Assignment" }).click();
     await entry(li(alice, "data-pattern", "0"), "Pattern").fill("/VCC*");
     await ev(alice, () => {
-      const s = window.kicadweb.project.setup;
+      const s = window.sharedcopper.project.setup;
       s.set("/netclass_patterns", s.get("/netclass_patterns").map((p, i) => (i === 0 ? { ...p, netclass: "HighSpeed" } : p)));
     });
     await applySetup(alice);
     const c = await converge([alice, bob]);
     const bs = await boardSettled([alice, bob]);
-    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
+    const ops = await ev(alice, () => window.sharedcopper.project.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
     const [pa, pb] = [await piecesOf(alice), await piecesOf(bob)];
     await openSetup(bob, "Net Classes");
     const sb = await setupOf(bob);
@@ -497,7 +497,7 @@ try {
     await entry(li(bob, "data-netclass", "Default"), "Wire thickness (mils)").fill("8");
     await applySetup(bob);
     await converge([alice, bob]);
-    await alice.page.waitForFunction(() => window.kicadweb.project.setup.base["net-settings"].classes.Default.wire_width === 8, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.setup.base["net-settings"].classes.Default.wire_width === 8, null, { timeout: 30000 });
     await applySetup(alice);
     const c = await converge([alice, bob]);
     await boardSettled([alice, bob]);
@@ -578,7 +578,7 @@ try {
       { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(text) },
       { name: "spare.txt", mimeType: "text/plain", buffer: Buffer.from("spare\n") },
     ]);
-    await alice.page.waitForFunction(() => Object.keys(window.kicadweb.project.setup.base["embedded-files"].files).length === 2, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => Object.keys(window.sharedcopper.project.setup.base["embedded-files"].files).length === 2, null, { timeout: 30000 });
     let c = await converge([alice, bob]);
     await openSetup(bob, "Embedded Files");
     const [download] = await Promise.all([bob.page.waitForEvent("download"), li(bob, "data-file", "notes.txt").locator("button", { hasText: "Download" }).click()]);
@@ -603,7 +603,7 @@ try {
   // Bob, who renames it, gives it a chain class and a colour; one group of two ops (the chain, its class) and
   // the class on the board too; an invalid name is refused with KiCad's message
   {
-    const made = await ev(alice, () => window.kicadweb.project.createNetChain("CHAIN_A"));
+    const made = await ev(alice, () => window.sharedcopper.project.createNetChain("CHAIN_A"));
     let c = await converge([alice, bob]);
     await openSetup(bob, "Net Chains");
     const listed = (await setupOf(bob)).base["net-chains"].chains;
@@ -643,7 +643,7 @@ try {
   // D16 phone width: the Net Classes and Net Chains pages fit
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await openSetup(phone, "Net Classes", true);
     const f1 = await fit(phone, "sch-setup");
     await openSetup(phone, "Net Chains", true);

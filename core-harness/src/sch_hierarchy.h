@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic annotation and sheet pins: eeschema's Annotate Schematic (its annotation code,
+ * SharedCopper schematic annotation and sheet pins: eeschema's Annotate Schematic (its annotation code,
  * AnnotateSchematicSymbols() and DeleteSchematicAnnotation(): KiCad patch 0054 runs
  * SCH_EDIT_FRAME::AnnotateSymbols() and DeleteAnnotation() without the frame) with the Annotate
  * dialog's options, and the Sync Sheet Pins dialog's lists and actions (which sheet pins and
@@ -9,12 +9,12 @@
  * for labels with eeschema's AutoPlaceSheetPins()). Every change is one commit (sch_collab.h).
  */
 
-#ifndef KICADWEB_SCH_HIERARCHY_H
-#define KICADWEB_SCH_HIERARCHY_H
+#ifndef SHAREDCOPPER_SCH_HIERARCHY_H
+#define SHAREDCOPPER_SCH_HIERARCHY_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The Annotate dialog's settings as it opens: {"scope": "all"|"sheet"|"selection", "recursive",
 /// "order": "x"|"y", "method": "incremental"|"sheet100"|"sheet1000", "startNumber", "reset": false,
@@ -40,6 +40,6 @@ std::string SchSheetPins( int aSch, const std::string& aSheetPath );
 /// "addPins" (sheet pins for the labels, placed by eeschema's AutoPlaceSheetPins()), "label"?, "pin"?,
 /// "labels"?: [KIIDs]}: {"ok", "ops"} or {"ok": false, "error"}.
 std::string SchSheetPinsSync( int aSch, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

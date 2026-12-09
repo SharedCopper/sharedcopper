@@ -67,7 +67,7 @@ thread (an agent's brief, not typed by the user). Branch `t3/git-tree-overlay-re
 
 ## Results
 
-- Sentinel (`rbuild`, checkout `~/build/KiCadWeb-708b5134`), before the `[skip ci]` change: overlay 31/31,
+- Sentinel (`rbuild`, checkout `708b5134`), before the `[skip ci]` change: overlay 31/31,
   git-test 44/44 (+ kicad-cli 10.0.8 ERC/DRC exit 0 on the clone), mirror-test 35/35.
 - Windows, after it and the copy review: overlay 31/31; server and app typecheck clean.
 - Sentinel, final (same checkout, `7f6b7ba`'s tree): overlay 31/31, git-test 44/44, mirror-test 35/35;

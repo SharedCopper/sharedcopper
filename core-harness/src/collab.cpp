@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb collaboration layer in the core (see collab.h and docs/design/collab-protocol.md).
+ * SharedCopper collaboration layer in the core (see collab.h and docs/design/collab-protocol.md).
  * The apply path follows KiCad's IPC API handlers (pcbnew/api/api_handler_board.cpp:
  * handleCreateUpdateItemsInternal, deleteItemsInternal): deserialize, then apply inside a
  * BOARD_COMMIT; footprints are replaced as a whole (remove + add), other items by CopyFrom.
@@ -751,7 +751,7 @@ json pushCaptured( int aBoard, CAPTURE_COMMIT& aCommit, const wxString& aMessage
         delete orphan;
 
     aCommit.m_orphans.clear();
-    KICADWEB::ViewerAfterCommit( aBoard );
+    SHAREDCOPPER::ViewerAfterCommit( aBoard );
     return ops;
 }
 
@@ -859,13 +859,13 @@ void endDragFeedback( int aBoard, DRAG& aDrag )
 {
     if( aDrag.dynamic )
     {
-        if( BOARD* board = KICADWEB::GetBoard( aBoard ) )
+        if( BOARD* board = SHAREDCOPPER::GetBoard( aBoard ) )
             board->GetConnectivity()->ClearLocalRatsnest();
 
         aDrag.dynamic.reset();
     }
 
-    KICADWEB::ViewerMoveHighlight( aBoard, nullptr );
+    SHAREDCOPPER::ViewerMoveHighlight( aBoard, nullptr );
 }
 
 std::map<int, DRAG> g_drags;
@@ -884,8 +884,8 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
         return errorJson( "no drag in progress" );
 
     DRAG&         drag = it->second;
-    BOARD*        board = KICADWEB::GetBoard( aBoard );
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
     BOX2I         bbox;
 
     for( BOARD_ITEM* item : drag.items )
@@ -903,7 +903,7 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
     }
 
     drag.transformed = true;
-    KICADWEB::ViewerItemsMoved( aBoard );
+    SHAREDCOPPER::ViewerItemsMoved( aBoard );
 
     if( drag.dynamic && board )
     {
@@ -911,7 +911,7 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
         drag.dynamic = std::make_unique<CONNECTIVITY_DATA>( connectivity, drag.ratsnestItems, true );
         connectivity->BlockRatsnestItems( drag.ratsnestItems );
         connectivity->ComputeLocalRatsnest( drag.ratsnestItems, drag.dynamic.get() );
-        KICADWEB::ViewerLocalRatsnestChanged( aBoard );
+        SHAREDCOPPER::ViewerLocalRatsnestChanged( aBoard );
     }
 
     json j;
@@ -923,8 +923,8 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
 } // namespace
 
 
-std::unique_ptr<BOARD_COMMIT> KICADWEB::MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector<json>* aGroups,
-                                                           std::vector<BOARD_ITEM*>* aOrphans )
+std::unique_ptr<BOARD_COMMIT> SHAREDCOPPER::MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector<json>* aGroups,
+                                                               std::vector<BOARD_ITEM*>* aOrphans )
 {
     auto commit = std::make_unique<CAPTURE_COMMIT>( aMgr );
     commit->SetSinks( aGroups, aOrphans );
@@ -932,7 +932,7 @@ std::unique_ptr<BOARD_COMMIT> KICADWEB::MakeCaptureCommit( TOOL_MANAGER* aMgr, s
 }
 
 
-json KICADWEB::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
+json SHAREDCOPPER::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
 {
     std::vector<json>        groups;
     std::vector<BOARD_ITEM*> orphans;
@@ -955,7 +955,7 @@ json KICADWEB::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>&
 }
 
 
-json KICADWEB::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
+json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
 {
     if( aGroups.empty() )
         return json::array();
@@ -1062,7 +1062,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 }
 
 
-std::string KICADWEB::CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
+std::string SHAREDCOPPER::CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
 {
     // KiCad code that throws must not unwind into the caller (the server's or a page's session):
     // the group is refused with what went wrong
@@ -1085,7 +1085,7 @@ namespace
 {
 std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
 {
-    using namespace KICADWEB;
+    using namespace SHAREDCOPPER;
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
 
@@ -1132,7 +1132,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             return errorJson( "op without kiid", i );
 
         // The board's project file: one item, always there, set as a whole
-        if( kiid == KICADWEB::PROJECT_FILE_KIID )
+        if( kiid == SHAREDCOPPER::PROJECT_FILE_KIID )
         {
             if( p.kind != "modify" && p.kind != "props" )
                 return errorJson( "project-file can only be modified", i );
@@ -1151,7 +1151,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
         // Board Setup's pieces of the project file (board_setup.h): set after the whole file, a props op
         // (the server's per-property merge, undo) only on the values it names
-        if( KICADWEB::BoardPieceIs( kiid ) )
+        if( SHAREDCOPPER::BoardPieceIs( kiid ) )
         {
             if( p.kind != "modify" && p.kind != "props" )
                 return errorJson( kiid + " can only be modified", i );
@@ -1266,17 +1266,17 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
         // A project file KiCad wrote (an import) has no custom rules of ours: the board keeps its own
         // (an import of the .kicad_dru sets them with the "design-rules" piece)
-        if( !KICADWEB::ProjectFileRules( *projectFile ) )
+        if( !SHAREDCOPPER::ProjectFileRules( *projectFile ) )
         {
-            if( std::optional<std::string> rules = KICADWEB::ProjectFileRules( projectBefore ) )
-                projectFile = KICADWEB::ProjectFileWithRules( *projectFile, *rules );
+            if( std::optional<std::string> rules = SHAREDCOPPER::ProjectFileRules( projectBefore ) )
+                projectFile = SHAREDCOPPER::ProjectFileWithRules( *projectFile, *rules );
         }
 
-        if( !KICADWEB::ReloadProjectFile( *board->GetProject(), *projectFile, &err ) )
+        if( !SHAREDCOPPER::ReloadProjectFile( *board->GetProject(), *projectFile, &err ) )
             return errorJson( err );
 
-        if( std::optional<std::string> rules = KICADWEB::ProjectFileRules( *projectFile ) )
-            KICADWEB::SetBoardRules( *board, *rules );
+        if( std::optional<std::string> rules = SHAREDCOPPER::ProjectFileRules( *projectFile ) )
+            SHAREDCOPPER::SetBoardRules( *board, *rules );
 
         projectFileLoaded( board );
     }
@@ -1305,10 +1305,10 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         if( !pieceBefore.count( ps.kiid ) )
         {
             pieceKiids.push_back( ps.kiid );
-            pieceBefore[ps.kiid] = KICADWEB::BoardPieceJson( *board, ps.kiid );
+            pieceBefore[ps.kiid] = SHAREDCOPPER::BoardPieceJson( *board, ps.kiid );
         }
 
-        boardFile |= KICADWEB::BoardFilePieceIs( ps.kiid );
+        boardFile |= SHAREDCOPPER::BoardFilePieceIs( ps.kiid );
         layersInGroup |= ps.kiid == "board-layers";
     }
 
@@ -1317,8 +1317,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     if( boardFile )
     {
-        for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
-            filesBefore[kiid] = KICADWEB::BoardPieceJson( *board, kiid );
+        for( const std::string& kiid : SHAREDCOPPER::BoardFilePieceKiids() )
+            filesBefore[kiid] = SHAREDCOPPER::BoardPieceJson( *board, kiid );
     }
 
     if( layersInGroup )
@@ -1343,12 +1343,12 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     for( const PIECE_STATE& ps : pieceStates )
     {
-        json now = KICADWEB::BoardPieceJson( *board, ps.kiid );
+        json now = SHAREDCOPPER::BoardPieceJson( *board, ps.kiid );
         json state = ps.state;
 
         if( !ps.props.empty() )
         {
-            std::optional<json> merged = KICADWEB::MergeJsonProps( now, ps.state, ps.props );
+            std::optional<json> merged = SHAREDCOPPER::MergeJsonProps( now, ps.state, ps.props );
 
             if( !merged )
                 return errorJson( ps.kiid + ": a props op needs JSON states and pointers" );
@@ -1356,7 +1356,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             state = *merged;
         }
 
-        KICADWEB::BoardPieceSet( *board, ps.kiid, state );
+        SHAREDCOPPER::BoardPieceSet( *board, ps.kiid, state );
     }
 
     const LSET enabledAfter = board->GetEnabledLayers();
@@ -1370,16 +1370,16 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         {
             const PREPARED& p = prepared[i];
 
-            if( !p.item || p.kind == "props" || !KICADWEB::ItemOffBoardLayers( *board, *p.item ) )
+            if( !p.item || p.kind == "props" || !SHAREDCOPPER::ItemOffBoardLayers( *board, *p.item ) )
                 continue;
 
-            if( p.target && KICADWEB::ItemOffBoardLayers( *board, *p.target ) )
+            if( p.target && SHAREDCOPPER::ItemOffBoardLayers( *board, *p.target ) )
                 continue;
 
             std::string kiid = kiidStr( p.item->m_Uuid );
 
             for( const auto& [k, before] : filesBefore )
-                KICADWEB::BoardPieceSet( *board, k, before );
+                SHAREDCOPPER::BoardPieceSet( *board, k, before );
 
             return errorJson( p.kind + ": " + kiid + " is on a layer this board does not have" );
         }
@@ -1391,9 +1391,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     {
         pieceOps.push_back( { { "kind", "modify" },
                               { "kiid", aKiid },
-                              { "type", KICADWEB::BoardPieceType( aKiid ) },
+                              { "type", SHAREDCOPPER::BoardPieceType( aKiid ) },
                               { "before", b64encode( aBefore.dump() ) },
-                              { "after", b64encode( KICADWEB::BoardPieceJson( *board, aKiid ).dump() ) } } );
+                              { "after", b64encode( SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump() ) } } );
     };
 
     for( const std::string& kiid : pieceKiids )
@@ -1401,7 +1401,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     for( const auto& [kiid, before] : filesBefore )
     {
-        if( !pieceBefore.count( kiid ) && KICADWEB::BoardPieceJson( *board, kiid ) != before )
+        if( !pieceBefore.count( kiid ) && SHAREDCOPPER::BoardPieceJson( *board, kiid ) != before )
             report( kiid, before );
     }
 
@@ -1411,7 +1411,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             board->BuildConnectivity();
 
         projectFileLoaded( board );
-        KICADWEB::ViewerProjectSettingsChanged( aBoard );
+        SHAREDCOPPER::ViewerProjectSettingsChanged( aBoard );
     }
 
     // Apply in one commit. Remote ops are not the local user's edits: no undo entry, and none of a
@@ -1459,7 +1459,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             commit.Modify( p.target );
 
             if( size_t failed = applyProps( p.target, p.item.get(), p.props ) )
-                wxLogTrace( wxS( "KICADWEB_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
+                wxLogTrace( wxS( "SHAREDCOPPER_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
         }
     }
 
@@ -1472,7 +1472,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         for( const PREPARED& p : prepared )
             named.insert( p.target );
 
-        KICADWEB::RemoveItemsOffLayers( *board, commit, removedLayers, named );
+        SHAREDCOPPER::RemoveItemsOffLayers( *board, commit, removedLayers, named );
     }
 
     json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
@@ -1480,7 +1480,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     if( projectFile )
     {
         captured.push_back( { { "kind", "modify" },
-                              { "kiid", KICADWEB::PROJECT_FILE_KIID },
+                              { "kiid", SHAREDCOPPER::PROJECT_FILE_KIID },
                               { "type", "PROJECT_FILE" },
                               { "before", b64encode( projectBefore ) },
                               { "after", b64encode( projectFileText( board ) ) } } );
@@ -1494,14 +1494,14 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 } // namespace
 
 
-std::string KICADWEB::BoardProjectFileText( int aBoard )
+std::string SHAREDCOPPER::BoardProjectFileText( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
     return board && board->GetProject() ? projectFileText( board ) : std::string();
 }
 
 
-std::string KICADWEB::BoardProjectPieces( int aBoard )
+std::string SHAREDCOPPER::BoardProjectPieces( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -1552,7 +1552,7 @@ std::string applyChanges( const std::string& aKiid, const json& aChanges, json& 
 
         bool ours = false, inside = false;
 
-        for( const std::string& p : KICADWEB::BoardPiecePointers( aKiid ) )
+        for( const std::string& p : SHAREDCOPPER::BoardPiecePointers( aKiid ) )
         {
             ours |= pointer == p || pointer.rfind( p + "/", 0 ) == 0;
             inside |= pointer.rfind( p + "/", 0 ) == 0;
@@ -1612,7 +1612,7 @@ json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter 
     diff( aBefore, aAfter, json::json_pointer() );
     return { { "kind", "modify" },
              { "kiid", aKiid },
-             { "type", KICADWEB::BoardPieceType( aKiid ) },
+             { "type", SHAREDCOPPER::BoardPieceType( aKiid ) },
              { "before", b64encode( aBefore.dump() ) },
              { "after", b64encode( aAfter.dump() ) },
              { "props", props },
@@ -1624,26 +1624,26 @@ json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter 
 /// group, and every board-file piece that changed reported.
 json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
 {
-    BOARD* board = KICADWEB::GetBoard( aBoard );
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
     std::map<std::string, json> before;
 
-    for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
-        before[kiid] = KICADWEB::BoardPieceJson( *board, kiid );
+    for( const std::string& kiid : SHAREDCOPPER::BoardFilePieceKiids() )
+        before[kiid] = SHAREDCOPPER::BoardPieceJson( *board, kiid );
 
     // (Physical Stackup's OK makes the stackup the file's)
     if( aKiid == "board-stackup" && aWant != before[aKiid] )
         aWant["has_stackup"] = true;
 
     const LSET enabledBefore = board->GetEnabledLayers();
-    KICADWEB::BoardPieceSet( *board, aKiid, aWant );
+    SHAREDCOPPER::BoardPieceSet( *board, aKiid, aWant );
     const LSET enabledAfter = board->GetEnabledLayers();
 
     json ops = json::array();
 
-    for( const std::string& kiid : KICADWEB::BoardFilePieceKiids() )
+    for( const std::string& kiid : SHAREDCOPPER::BoardFilePieceKiids() )
     {
-        json after = KICADWEB::BoardPieceJson( *board, kiid );
+        json after = SHAREDCOPPER::BoardPieceJson( *board, kiid );
 
         if( after != before[kiid] )
             ops.push_back( pieceOp( kiid, before[kiid], after ) );
@@ -1651,12 +1651,12 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
 
     if( enabledAfter != enabledBefore )
     {
-        json items = KICADWEB::PushEdit(
+        json items = SHAREDCOPPER::PushEdit(
                 aBoard,
                 [&]( BOARD_COMMIT& aCommit )
                 {
-                    KICADWEB::RemoveItemsOffLayers( *board, aCommit, enabledBefore & ~enabledAfter, {} );
-                    KICADWEB::HolesOnInnerLayers( *board, aCommit );
+                    SHAREDCOPPER::RemoveItemsOffLayers( *board, aCommit, enabledBefore & ~enabledAfter, {} );
+                    SHAREDCOPPER::HolesOnInnerLayers( *board, aCommit );
                 },
                 wxS( "Board Setup" ) );
 
@@ -1669,16 +1669,16 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
     if( !ops.empty() )
     {
         projectFileLoaded( board );
-        KICADWEB::ViewerProjectSettingsChanged( aBoard );
+        SHAREDCOPPER::ViewerProjectSettingsChanged( aBoard );
     }
 
-    return { { "ok", true }, { "ops", ops }, { "state", KICADWEB::BoardPieceJson( *board, aKiid ) } };
+    return { { "ok", true }, { "ops", ops }, { "state", SHAREDCOPPER::BoardPieceJson( *board, aKiid ) } };
 }
 
 } // namespace
 
 
-std::string KICADWEB::BoardEmbeddedFileAdd( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardEmbeddedFileAdd( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );
@@ -1704,7 +1704,7 @@ std::string KICADWEB::BoardEmbeddedFileAdd( int aBoard, const std::string& aJson
 }
 
 
-std::string KICADWEB::BoardEmbeddedFileData( int aBoard, const std::string& aName )
+std::string SHAREDCOPPER::BoardEmbeddedFileData( int aBoard, const std::string& aName )
 {
     BOARD*      board = GetBoard( aBoard );
     std::string bytes;
@@ -1716,7 +1716,7 @@ std::string KICADWEB::BoardEmbeddedFileData( int aBoard, const std::string& aNam
 }
 
 
-std::string KICADWEB::BoardSetupRemovals( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardSetupRemovals( int aBoard, const std::string& aJson )
 {
     BOARD*      board = GetBoard( aBoard );
     json        in = json::parse( aJson, nullptr, false );
@@ -1745,7 +1745,7 @@ std::string KICADWEB::BoardSetupRemovals( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::BoardSetupStackup( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardSetupStackup( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );
@@ -1766,7 +1766,7 @@ std::string KICADWEB::BoardSetupStackup( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -1848,14 +1848,14 @@ std::string KICADWEB::BoardProjectPieceSet( int aBoard, const std::string& aJson
 }
 
 
-std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::CollabStateOf( int aBoard, const std::string& aKiid )
 {
     BOARD* board = GetBoard( aBoard );
 
     if( !board )
         return "null";
 
-    if( aKiid == KICADWEB::PROJECT_FILE_KIID )
+    if( aKiid == SHAREDCOPPER::PROJECT_FILE_KIID )
     {
         if( !board->GetProject() )
             return "null";
@@ -1865,13 +1865,13 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
                 .dump();
     }
 
-    if( KICADWEB::BoardPieceIs( aKiid ) )
+    if( SHAREDCOPPER::BoardPieceIs( aKiid ) )
     {
         if( !board->GetProject() )
             return "null";
 
-        std::string text = KICADWEB::BoardPieceJson( *board, aKiid ).dump();
-        return json{ { "kiid", aKiid }, { "type", KICADWEB::BoardPieceType( aKiid ) }, { "state", b64encode( text ) },
+        std::string text = SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump();
+        return json{ { "kiid", aKiid }, { "type", SHAREDCOPPER::BoardPieceType( aKiid ) }, { "state", b64encode( text ) },
                      { "fp", fingerprint( text ) } }
                 .dump();
     }
@@ -1890,22 +1890,22 @@ std::string KICADWEB::CollabStateOf( int aBoard, const std::string& aKiid )
 }
 
 
-std::string KICADWEB::CollabFingerprint( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::CollabFingerprint( int aBoard, const std::string& aKiid )
 {
     BOARD* board = GetBoard( aBoard );
 
-    if( board && board->GetProject() && aKiid == KICADWEB::PROJECT_FILE_KIID )
+    if( board && board->GetProject() && aKiid == SHAREDCOPPER::PROJECT_FILE_KIID )
         return fingerprint( projectFileText( board ) );
 
-    if( board && board->GetProject() && KICADWEB::BoardPieceIs( aKiid ) )
-        return fingerprint( KICADWEB::BoardPieceJson( *board, aKiid ).dump() );
+    if( board && board->GetProject() && SHAREDCOPPER::BoardPieceIs( aKiid ) )
+        return fingerprint( SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump() );
 
     BOARD_ITEM* item = board ? resolveTop( board, aKiid ) : nullptr;
     return item ? fingerprint( formatItem( item ) ) : "";
 }
 
 
-std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::EditDragBegin( int aBoard, const std::string& aKiidsJson )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -1971,7 +1971,7 @@ std::string KICADWEB::EditDragBegin( int aBoard, const std::string& aKiidsJson )
 }
 
 
-void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
+void SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
 {
     auto it = g_drags.find( aBoard );
 
@@ -2008,7 +2008,7 @@ void KICADWEB::EditDragMove( int aBoard, double aDx, double aDy )
 }
 
 
-std::string KICADWEB::EditDragRotate( int aBoard, double aDegrees, double aX, double aY )
+std::string SHAREDCOPPER::EditDragRotate( int aBoard, double aDegrees, double aX, double aY )
 {
     // EDIT_TOOL::Rotate while dragging: about the move's reference point, the cursor
     VECTOR2I  pivot( KiROUND( aX ), KiROUND( aY ) );
@@ -2022,7 +2022,7 @@ std::string KICADWEB::EditDragRotate( int aBoard, double aDegrees, double aX, do
 }
 
 
-std::string KICADWEB::EditDragFlip( int aBoard, double aX, double aY )
+std::string SHAREDCOPPER::EditDragFlip( int aBoard, double aX, double aY )
 {
     auto it = g_drags.find( aBoard );
 
@@ -2053,7 +2053,7 @@ std::string KICADWEB::EditDragFlip( int aBoard, double aX, double aY )
 }
 
 
-std::string KICADWEB::EditDragEnd( int aBoard )
+std::string SHAREDCOPPER::EditDragEnd( int aBoard )
 {
     auto it = g_drags.find( aBoard );
 
@@ -2075,7 +2075,7 @@ std::string KICADWEB::EditDragEnd( int aBoard )
 }
 
 
-void KICADWEB::EditDragCancel( int aBoard )
+void SHAREDCOPPER::EditDragCancel( int aBoard )
 {
     auto it = g_drags.find( aBoard );
 
@@ -2089,7 +2089,7 @@ void KICADWEB::EditDragCancel( int aBoard )
 }
 
 
-std::string KICADWEB::EditDelete( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::EditDelete( int aBoard, const std::string& aKiidsJson )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -2137,7 +2137,7 @@ std::string KICADWEB::EditDelete( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string KICADWEB::EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson )
+std::string SHAREDCOPPER::EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -2193,7 +2193,7 @@ std::string KICADWEB::EditSetProps( int aBoard, const std::string& aKiid, const 
 }
 
 
-std::string KICADWEB::ItemInfo( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
 {
     BOARD*      board = GetBoard( aBoard );
     BOARD_ITEM* item = board ? board->ResolveItem( kiidFrom( aKiid ), true ) : nullptr;
@@ -2249,7 +2249,7 @@ std::string KICADWEB::ItemInfo( int aBoard, const std::string& aKiid )
 }
 
 
-std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLimit )
+std::string SHAREDCOPPER::ListItems( int aBoard, const std::string& aClass, int aLimit )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -2322,7 +2322,7 @@ std::string KICADWEB::ListItems( int aBoard, const std::string& aClass, int aLim
 }
 
 
-std::string KICADWEB::FidelityReport( int aBoard, int aMaxExamples )
+std::string SHAREDCOPPER::FidelityReport( int aBoard, int aMaxExamples )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -2450,7 +2450,7 @@ std::string KICADWEB::FidelityReport( int aBoard, int aMaxExamples )
 }
 
 
-std::string KICADWEB::ListLocalRatsnest( int aBoard )
+std::string SHAREDCOPPER::ListLocalRatsnest( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
     json   lines = json::array();
@@ -2465,7 +2465,7 @@ std::string KICADWEB::ListLocalRatsnest( int aBoard )
 }
 
 
-std::string KICADWEB::ListRatsnest( int aBoard, int aLimit )
+std::string SHAREDCOPPER::ListRatsnest( int aBoard, int aLimit )
 {
     BOARD* board = GetBoard( aBoard );
     json   edges = json::array();

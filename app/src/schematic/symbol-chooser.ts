@@ -69,7 +69,7 @@ export class SymbolLibrary {
     let p = this.paths.get(lib);
     if (!p) {
       p = this.core
-        .request("kicadweb.symlib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib })
+        .request("sharedcopper.symlib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib })
         .then((r) => r.path);
       p.catch(() => this.paths.delete(lib));
       this.paths.set(lib, p);
@@ -79,7 +79,7 @@ export class SymbolLibrary {
 
   async preview(lib: string, name: string, unit = 1, bodyStyle = 1): Promise<SymbolPreview> {
     await this.ensure(lib);
-    return (await this.core.request("kicadweb.symlib.v1.Preview", { lib, name, unit, bodyStyle })).preview;
+    return (await this.core.request("sharedcopper.symlib.v1.Preview", { lib, name, unit, bodyStyle })).preview;
   }
 }
 

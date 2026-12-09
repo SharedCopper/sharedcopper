@@ -147,7 +147,7 @@ export class ErcPanel {
     this.status.textContent = "Running ERC…";
     this.runButton.disabled = true;
     try {
-      const r = await this.session.exclusive(() => this.core.request("kicadweb.scherc.v1.Run", {}));
+      const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Run", {}));
       if (!r.ok) throw new Error(r.error ?? "ERC failed");
       this.report = r;
       this.source = { seq, where: "page" };
@@ -175,7 +175,7 @@ export class ErcPanel {
   async showServer() {
     const erc = this.session.erc;
     if (!erc) return;
-    const r = await this.session.exclusive(() => this.core.request("kicadweb.scherc.v1.Show", { report: { violations: erc.violations } }));
+    const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }));
     this.waiting = false;
     this.report = r;
     this.source = { seq: erc.seq, where: "server" };
@@ -185,14 +185,14 @@ export class ErcPanel {
   /** The markers again (an exclusion changed, by anyone). */
   async refresh() {
     if (!this.report) return;
-    this.report = await this.core.request("kicadweb.scherc.v1.Report", {});
+    this.report = await this.core.request("sharedcopper.scherc.v1.Report", {});
     this.render();
   }
 
   /** Exclude a violation (with a comment) or include it again: one edit of the project's exclusions. */
   async exclude(key: string, exclude: boolean, comment = "") {
     const r = await this.session.edit(async () => {
-      const res = await this.core.request("kicadweb.scherc.v1.Exclude", { key, exclude, comment });
+      const res = await this.core.request("sharedcopper.scherc.v1.Exclude", { key, exclude, comment });
       if (res.ok) this.report = res;
       return res;
     });

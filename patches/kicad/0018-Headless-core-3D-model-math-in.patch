@@ -7,7 +7,7 @@ The ODB++ exporter (linked through the board IO plugin registry) uses
 CalcModelMatrix() from 3d-viewer/3d_math.cpp, a small math file with no
 3D-viewer dependencies: build it into the headless core.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -15,7 +15,7 @@ Assisted-by: Claude Code
  1 file changed, 3 insertions(+)
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index ce6eff799b3b5c40ddbc6959da6e4fcfe189c53a..bb99184a5a4841793026b2d1d4e006b5efe4bb7b 100644
+index 4792231295554ae312fdad85456ac27525366e52..0dcf5fd7627b2e9074b03b41e3c2d99731d9caaa 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -779,6 +779,9 @@ if( KICAD_WEB_CORE )

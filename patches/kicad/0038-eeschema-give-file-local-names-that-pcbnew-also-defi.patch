@@ -9,7 +9,7 @@ LOCK_CONTEXT_MENU, FOOTPRINT_INFO_GENERATOR and TEXT_DOWNGRADE_PLAN are
 each defined in one eeschema source file and, differently, in one pcbnew
 source file, all at namespace scope.  Their inline members and vtables
 are emitted as mergeable definitions, so a program that links both faces
-(a static build, or the KiCadWeb core) keeps one of each pair and the
+(a static build, or the SharedCopper core) keeps one of each pair and the
 other face silently runs the wrong code (One Definition Rule).  Put the
 eeschema copies in anonymous namespaces; nothing outside their files
 uses them.

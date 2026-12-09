@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: pcbnew's Properties panel (item_properties.h). The list follows
+ * SharedCopper: pcbnew's Properties panel (item_properties.h). The list follows
  * PROPERTIES_PANEL::rebuildProperties() and extractValueAndWritability() (the properties every item
  * has, available and shown in design editors, choices alike), the choices of layers and nets
  * PCB_PROPERTIES_PANEL::updateLists(), and a change PCB_PROPERTIES_PANEL::valueChanged(). Derived from
@@ -453,7 +453,7 @@ bool isKeyNameInUse( BOARD_ITEM* aFront, const wxString& aName )
 } // namespace
 
 
-std::string KICADWEB::BoardItemProperties( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::BoardItemProperties( int aBoard, const std::string& aKiidsJson )
 {
     BOARD*                   board = GetBoard( aBoard );
     std::vector<BOARD_ITEM*> items;
@@ -581,7 +581,7 @@ std::string KICADWEB::BoardItemProperties( int aBoard, const std::string& aKiids
 }
 
 
-std::string KICADWEB::BoardSetItemProperties( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );
@@ -627,7 +627,7 @@ std::string KICADWEB::BoardSetItemProperties( int aBoard, const std::string& aJs
     }
 
     std::string failed;
-    json        result = KICADWEB::PushEdit(
+    json        result = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& aCommit )
             {
@@ -675,7 +675,7 @@ std::string KICADWEB::BoardSetItemProperties( int aBoard, const std::string& aJs
 }
 
 
-std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardItemPropertyKey( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );
@@ -873,5 +873,5 @@ std::string KICADWEB::BoardItemPropertyKey( int aBoard, const std::string& aJson
         return err( "action: addField, addCustomProperty, removeField, removeCustomProperty or rename" );
     }
 
-    return KICADWEB::PushEdit( aBoard, edit, message ).dump();
+    return SHAREDCOPPER::PushEdit( aBoard, edit, message ).dump();
 }

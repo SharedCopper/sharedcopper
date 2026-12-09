@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic clipboard (see sch_clipboard.h): SCH_EDITOR_CONTROL's Copy, Cut, Paste and
+ * SharedCopper schematic clipboard (see sch_clipboard.h): SCH_EDITOR_CONTROL's Copy, Cut, Paste and
  * Duplicate through SCH_PASTE_OPS (KiCad patch 0055) with this core as the editor: the schematic's
  * current sheet, eeschema's settings, the selection tool and the move tool of sch_selection.h, the
  * schematic viewer's view. Derived from KiCad sources (Copyright The KiCad Developers,
@@ -79,9 +79,9 @@ std::map<int, CLIPBOARD> g_clipboards;
 
 
 /// doCopy(): the selection as the clipboard holds it, or "" with nothing to copy.
-std::string doCopy( int aSch, const KICADWEB::SCH_TOOL_SET& t, double aX, double aY, bool aDuplicate )
+std::string doCopy( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, double aX, double aY, bool aDuplicate )
 {
-    SCHEMATIC* sch = KICADWEB::GetSchematic( aSch );
+    SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aSch );
 
     // RequestSelection() takes the item under the pointer when nothing is selected
     t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
@@ -102,7 +102,7 @@ std::string doCopy( int aSch, const KICADWEB::SCH_TOOL_SET& t, double aX, double
     {
         if( item->Type() == SCH_SHEET_T )
         {
-            json sheetFiles = json::parse( KICADWEB::SchSheetFiles( aSch, static_cast<SCH_SHEET*>( item ) ) );
+            json sheetFiles = json::parse( SHAREDCOPPER::SchSheetFiles( aSch, static_cast<SCH_SHEET*>( item ) ) );
 
             for( const auto& [path, text] : sheetFiles.items() )
                 files[path] = text;
@@ -122,18 +122,18 @@ std::string doCopy( int aSch, const KICADWEB::SCH_TOOL_SET& t, double aX, double
 
 
 /// Paste(): the content loaded, then the move of what was pasted.
-std::string doPaste( int aSch, const KICADWEB::SCH_TOOL_SET& t, const std::string& aContent, bool aDuplicate,
+std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aContent, bool aDuplicate,
                      double aX, double aY )
 {
-    SCHEMATIC*         sch = KICADWEB::GetSchematic( aSch );
+    SCHEMATIC*         sch = SHAREDCOPPER::GetSchematic( aSch );
     EESCHEMA_SETTINGS* cfg = settings();
     CLIPBOARD&         clip = g_clipboards[aSch];
 
     if( aContent.empty() )
         return R"({"ok":false,"error":"nothing to paste","ops":[]})";
 
-    KICADWEB::SchMoveCancel( aSch );
-    KICADWEB::SchDrawTool( aSch, "" );
+    SHAREDCOPPER::SchMoveCancel( aSch );
+    SHAREDCOPPER::SchDrawTool( aSch, "" );
     t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
 
     // The copied sheets' screens that are still in the hierarchy (a sheet cut since has given its
@@ -151,7 +151,7 @@ std::string doPaste( int aSch, const KICADWEB::SCH_TOOL_SET& t, const std::strin
     }
 
     std::vector<std::string> messages;
-    KIGFX::VIEW*             view = KICADWEB::SchToolManager( aSch )->GetView();
+    KIGFX::VIEW*             view = SHAREDCOPPER::SchToolManager( aSch )->GetView();
     std::string              files = clip.files.dump();
 
     SCH_PASTE_HOST host;
@@ -164,7 +164,7 @@ std::string doPaste( int aSch, const KICADWEB::SCH_TOOL_SET& t, const std::strin
                              {
                                  // The sheet's file as it was copied here (the project's files are
                                  // the collaborative document's, never a disk's)
-                                 return KICADWEB::SchAttachSheetFile( aSch, aSheet, aParent->LastScreen(), files );
+                                 return SHAREDCOPPER::SchAttachSheetFile( aSch, aSheet, aParent->LastScreen(), files );
                              };
     host.initSheet = [&]( SCH_SHEET* aSheet, const wxString& aFileName )
                      {
@@ -204,24 +204,24 @@ std::string doPaste( int aSch, const KICADWEB::SCH_TOOL_SET& t, const std::strin
                            t.sel->AddItemsToSel( aItems, true );
                        };
 
-    std::unique_ptr<SCH_COMMIT> commit = KICADWEB::SchMakeCaptureCommit( aSch );
-    SCH_PASTE_OPS               paste( KICADWEB::SchToolManager( aSch ), *sch, std::move( host ) );
+    std::unique_ptr<SCH_COMMIT> commit = SHAREDCOPPER::SchMakeCaptureCommit( aSch );
+    SCH_PASTE_OPS               paste( SHAREDCOPPER::SchToolManager( aSch ), *sch, std::move( host ) );
     bool                        sheetsPasted = false;
     VECTOR2I                    eventPos( KiROUND( aX / 100.0 ), KiROUND( aY / 100.0 ) );
 
     if( !paste.Load( aContent, aDuplicate, eventPos, clip.duplicateIsHover, supplementary, *commit, sheetsPasted ) )
     {
         commit->Revert();
-        KICADWEB::SchViewerAfterEdit( aSch, {} );
+        SHAREDCOPPER::SchViewerAfterEdit( aSch, {} );
 
-        json j = json::parse( KICADWEB::SchSelectionReply( aSch ) );
+        json j = json::parse( SHAREDCOPPER::SchSelectionReply( aSch ) );
         j["ok"] = false;
         j["error"] = messages.empty() ? std::string( "nothing to paste" ) : messages.front();
         j["ops"] = json::array();
         return j.dump();
     }
 
-    json j = json::parse( KICADWEB::SchMoveBeginCommit( aSch, std::move( commit ), aX, aY ) );
+    json j = json::parse( SHAREDCOPPER::SchMoveBeginCommit( aSch, std::move( commit ), aX, aY ) );
 
     if( !messages.empty() )
         j["messages"] = messages;
@@ -235,7 +235,7 @@ std::string doPaste( int aSch, const KICADWEB::SCH_TOOL_SET& t, const std::strin
 } // namespace
 
 
-std::string KICADWEB::SchClipboardCopy( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchClipboardCopy( int aSch, double aX, double aY )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -253,7 +253,7 @@ std::string KICADWEB::SchClipboardCopy( int aSch, double aX, double aY )
 }
 
 
-std::string KICADWEB::SchClipboardCut( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchClipboardCut( int aSch, double aX, double aY )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -272,7 +272,7 @@ std::string KICADWEB::SchClipboardCut( int aSch, double aX, double aY )
 }
 
 
-std::string KICADWEB::SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY )
+std::string SHAREDCOPPER::SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -283,7 +283,7 @@ std::string KICADWEB::SchClipboardPaste( int aSch, const std::string& aText, dou
 }
 
 
-std::string KICADWEB::SchClipboardDuplicate( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchClipboardDuplicate( int aSch, double aX, double aY )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -301,7 +301,7 @@ std::string KICADWEB::SchClipboardDuplicate( int aSch, double aX, double aY )
 }
 
 
-void KICADWEB::SchClipboardForget( int aSch )
+void SHAREDCOPPER::SchClipboardForget( int aSch )
 {
     g_clipboards.erase( aSch );
 }

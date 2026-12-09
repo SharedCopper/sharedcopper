@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native (Ubuntu 24.04) builds from the pinned KiCad commit. Runs INSIDE the kicadweb-native image
+# Native (Ubuntu 24.04) builds from the pinned KiCad commit. Runs INSIDE the sharedcopper-native image
 # (scripts/build-native.sh starts it).
 #
 #   kicad.sh oracle    full KiCad from the PRISTINE commit, installed to build/native/oracle-install
@@ -44,14 +44,14 @@ case ${1:-} in
       compiler=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_SCAN_FOR_MODULES=OFF)
     fi
     want=$( { echo "$1"; sed -n '/^  harness|/,/^  \*)/p' "$0"; cat "$ROOT/core-harness/CMakeLists.txt"; } | sha256sum | cut -c1-16)
-    if [ ! -f "$b/build.ninja" ] || [ "$(cat "$b/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
+    if [ ! -f "$b/build.ninja" ] || [ "$(cat "$b/.sharedcopper-configure" 2>/dev/null)" != "$want" ]; then
       # Function/data sections let the linker drop the editor code that whole-linked generators
       # drag in (see core-harness/CMakeLists.txt); wasm objects have that granularity anyway.
       cmake -S "$src" -B "$b" "${common_flags[@]}" "${compiler[@]}" -DKICAD_WEB_CORE=ON \
         -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness" \
         -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
         -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections"
-      echo "$want" >"$b/.kicadweb-configure"
+      echo "$want" >"$b/.sharedcopper-configure"
     fi
     ninja -C "$b" -j "$JOBS" core-harness ;;
   *) die "usage: kicad.sh oracle|harness|harness-clang" ;;

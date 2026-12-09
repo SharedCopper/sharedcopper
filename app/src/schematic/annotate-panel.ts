@@ -142,7 +142,7 @@ export class AnnotatePanel {
 
   /** Open it with the dialog's defaults (eeschema's settings and the project's). */
   async show() {
-    this.options = await this.core.request("kicadweb.schannotate.v1.Defaults", {});
+    this.options = await this.core.request("sharedcopper.schannotate.v1.Defaults", {});
     const o = this.options;
     this.scope.set(o.scope);
     this.recursive.set(o.recursive);
@@ -187,7 +187,7 @@ export class AnnotatePanel {
     this.status.textContent = clear ? "Clearing annotation…" : "Annotating…";
     let messages: SchAnnotateMessage[] = [];
     const r = await this.session.edit(async () => {
-      const res = await this.core.request(clear ? "kicadweb.schannotate.v1.Clear" : "kicadweb.schannotate.v1.Annotate", options);
+      const res = await this.core.request(clear ? "sharedcopper.schannotate.v1.Clear" : "sharedcopper.schannotate.v1.Annotate", options);
       messages = res.messages ?? [];
       return res;
     });

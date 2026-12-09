@@ -25,8 +25,8 @@ Make the wasm core every browser downloads smaller. User, 2026-11-28 (comments i
 ## Environment
 
 As `plans/prototype.md`. Worktree `.claude/worktrees/agent-a27aaa44165c2d5b9` (branch
-`worktree-agent-a27aaa44165c2d5b9`), own sentinel checkout `~/build/KiCadWeb-6d3d6c0a` (and
-`~/build/KiCadWeb-cs2` for development beside a running gate; remove it when done), detached runs
+`worktree-agent-a27aaa44165c2d5b9`), own sentinel checkout `6d3d6c0a` (and
+sentinel tree `cs2` for development beside a running gate; remove it when done), detached runs
 through `~/build/core-size-run.sh <name> "<command>"` (status `~/build/core-size-status/<name>`, holds
 rbuild's lock for this checkout). Gate: `~/build/core-size-gate.sh` (build, `m10-all.sh`, then the
 server suites outside it); it also takes the M11 thread's `~/build/.m10-run.lock` (both gates build

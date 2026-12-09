@@ -3,7 +3,7 @@
 Plan: [plans/parity.md](../../plans/parity.md) (B1). Design: "History" in
 [collab-protocol.md](../design/collab-protocol.md). Storage layout and the new setting:
 [deploy.md](../deploy.md). Everything below ran on `sentinel` (24 threads, Docker), rbuild checkout
-`~/build/KiCadWeb-3aae0330`, with the wasm core of the pinned KiCad commit and the patch series through
+sentinel tree `3aae0330`, with the wasm core of the pinned KiCad commit and the patch series through
 0066 (B1 changes no KiCad code), on 2026-11-25.
 
 ![The History panel and the bar over a version being restored (WebGPU)](img/b1-restore-confirm.jpg)

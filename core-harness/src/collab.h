@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb collaboration layer in the core (docs/design/collab-protocol.md):
+ * SharedCopper collaboration layer in the core (docs/design/collab-protocol.md):
  *
  *  - local edits run through a CAPTURE_COMMIT (a BOARD_COMMIT that records what it staged) and
  *    come back as ops: one per top-level board item, with the item's KiCad protobuf state
@@ -15,12 +15,12 @@
  * serialized google.protobuf.Any. Op JSON (in and out) is documented in collab.cpp.
  */
 
-#ifndef KICADWEB_COLLAB_H
-#define KICADWEB_COLLAB_H
+#ifndef SHAREDCOPPER_COLLAB_H
+#define SHAREDCOPPER_COLLAB_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Apply ops (JSON array) atomically: all are validated first, nothing changes if one fails.
 /// @param aCapture also return the resulting ops (the canonical after-states), as a server does.
@@ -103,6 +103,6 @@ std::string ListLocalRatsnest( int aBoard );
 /// Protobuf round-trip fidelity: for every top-level item, KiCad's s-expression of the item vs of
 /// Deserialize(Serialize(item)). JSON summary with per-type counts and the first differences.
 std::string FidelityReport( int aBoard, int aMaxExamples );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

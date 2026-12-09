@@ -3,7 +3,7 @@ From: Cameron Tacklind <cameron@tacklind.com>
 Date: Sat, 21 Nov 2026 14:49:11 -0800
 Subject: [PATCH] pcbnew: headless source set under KICAD_WEB_CORE
 
-Filter PCBNEW_SRCS for the KiCadWeb headless core: drop dialogs, widgets,
+Filter PCBNEW_SRCS for the SharedCopper headless core: drop dialogs, widgets,
 frames, menus and toolbars, the autorouter and microwave tools, graphics
 import, the zone manager, Specctra, git, navlib, the footprint wizard,
 diff/merge, the DRC rule editor and the STEP/U3D exporters (which need
@@ -11,7 +11,7 @@ OpenCASCADE).  tools/ and generators/ stay, because zone fill and DRC go
 through them.  The filter adapts PCBJam's pcb-converter source diet to
 master's paths.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -19,7 +19,7 @@ Assisted-by: Claude Code
  1 file changed, 25 insertions(+)
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index ab0c81c966227c0380d705319294e354d6af0312..d19d8c57dcee4ebf5ad342663b33e3f8ed2c982f 100644
+index ab0c81c966227c0380d705319294e354d6af0312..05dca9ea0eb2968bb065a9aaa4e80923ae9805be 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -751,10 +751,35 @@ target_link_libraries( pcbnew
@@ -36,7 +36,7 @@ index ab0c81c966227c0380d705319294e354d6af0312..d19d8c57dcee4ebf5ad342663b33e3f8
      )
  
 +if( KICAD_WEB_CORE )
-+    # KiCadWeb headless core: drop the editor UI and features that need libraries the browser
++    # SharedCopper headless core: drop the editor UI and features that need libraries the browser
 +    # build does not have (OpenCASCADE for STEP/U3D, the 3D model preview, autorouter,
 +    # navlib).  tools/ and generators/ stay: zone fill and DRC run through them, and the
 +    # final link keeps only what the core references.  Adapted from PCBJam's pcb converter

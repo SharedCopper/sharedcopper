@@ -24,7 +24,7 @@ export interface FindDeps {
   onMessage(text: string): void;
 }
 
-const OPTIONS_KEY = "kicadweb.schfind.options";
+const OPTIONS_KEY = "sharedcopper.schfind.options";
 
 /** DIALOG_SCH_FIND's checkboxes, with KiCad's labels. */
 const OPTION_LABELS: [keyof SchFindOptions, string][] = [
@@ -155,7 +155,7 @@ export class SchematicFindPanel {
 
   /** Every match again (when the text, the options or the document changed). */
   private async search() {
-    const r = await this.deps.core.request("kicadweb.schfind.v1.Find", this.request());
+    const r = await this.deps.core.request("sharedcopper.schfind.v1.Find", this.request());
     if (!r.ok) {
       this.status.textContent = r.error ?? "Search failed.";
       return false;
@@ -213,7 +213,7 @@ export class SchematicFindPanel {
   async replaceOne() {
     const m = this.matches[this.index];
     if (!m || this.foundFor !== this.keyNow()) return this.next();
-    const r = await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.schfind.v1.Replace", { ...this.request(), match: m }));
+    const r = await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.schfind.v1.Replace", { ...this.request(), match: m }));
     if (!r.ok) {
       this.status.textContent = r.error ?? "Replace failed.";
       return r;
@@ -230,7 +230,7 @@ export class SchematicFindPanel {
     }
     let count = 0;
     const r = await this.deps.schematic.edit(async () => {
-      const res = await this.deps.core.request("kicadweb.schfind.v1.ReplaceAll", this.request());
+      const res = await this.deps.core.request("sharedcopper.schfind.v1.ReplaceAll", this.request());
       count = res.count ?? 0;
       return res;
     });
@@ -300,7 +300,7 @@ export class NetNavigatorPanel {
   /** The nets again (anyone's edit may add, rename or remove one), and the open net's items. */
   async refresh() {
     if (!this.shown) return;
-    const r = await this.deps.core.request("kicadweb.schfind.v1.Nets", {});
+    const r = await this.deps.core.request("sharedcopper.schfind.v1.Nets", {});
     if (!r.ok) {
       this.status.textContent = r.error ?? "Could not load nets.";
       return;
@@ -329,7 +329,7 @@ export class NetNavigatorPanel {
 
   /** A net's items by sheet (MakeNetNavigatorNode()); the net highlighted, as selecting it in KiCad does. */
   async open(net: string, highlight = true) {
-    const r = await this.deps.core.request("kicadweb.schfind.v1.Net", { net });
+    const r = await this.deps.core.request("sharedcopper.schfind.v1.Net", { net });
     if (!r.ok) {
       this.net = "";
       this.items = [];

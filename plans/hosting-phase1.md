@@ -2,7 +2,7 @@
 
 Main plan: [accounts-hosting-parts.md](accounts-hosting-parts.md) (phase 1). Ordered by the user 2026-11-26
 ("Do all 3 in order", step 3 of 3; goal: "this needs to be able to scale to tons of users"). Branch
-`worktree-agent-a42a742bf3352beac`, sentinel checkout `~/build/KiCadWeb-f5890f42`.
+`worktree-agent-a42a742bf3352beac`, sentinel checkout `f5890f42`.
 
 ## Goal
 
@@ -83,7 +83,7 @@ Split the server along the hosting seams with no behaviour change, plus closing 
 ## Progress
 
 - Core for this branch: `scripts/core-image.sh sharedcopper-core:phase1` on sentinel; copied to `build/` here
-  for Windows runs. Fixtures copied into the sentinel checkout from `KiCadWeb-563fe3c3` / `KiCadWeb-e2ec952c`.
+  for Windows runs. Fixtures copied into the sentinel checkout from sentinel tree `563fe3c3` / sentinel tree `e2ec952c`.
 - Live project downloaded read-only to `.cache/testboards/esp-xb2-live/` (project, imports, histories,
   native zip at board seq 415).
 

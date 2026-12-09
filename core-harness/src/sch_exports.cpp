@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: kicad-cli's schematic plots and netlists on a loaded schematic (sch_exports.h). The jobs are filled
+ * SharedCopper: kicad-cli's schematic plots and netlists on a loaded schematic (sch_exports.h). The jobs are filled
  * as kicad/cli/command_sch_export_plot.cpp and command_sch_export_netlist.cpp fill them; KiCad's own
  * RunSchPlotJob() / RunSchNetlistJob() run them. Derived from KiCad sources (Copyright The KiCad Developers,
  * GPL-3.0-or-later). Compiled against eeschema's headers only.
@@ -111,7 +111,7 @@ std::atomic<int> g_serial{ 0 };
 } // namespace
 
 
-std::string KICADWEB::SchPlotJob( int aSch, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -223,11 +223,11 @@ std::string KICADWEB::SchPlotJob( int aSch, const std::string& aOptionsJson )
     }
 
     // The output: a scratch folder (one file per sheet), or a file in one for a PDF
-    wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/kicadweb-plot-%d" ), ++g_serial );
+    wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-plot-%d" ), ++g_serial );
     wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
     job->SetConfiguredOutputPath( job->GetOutputPathIsDirectory() ? dir : dir + wxS( "/" ) + wxFileName( sch->GetFileName() ).GetName() + wxS( ".pdf" ) );
 
-    KICADWEB::REPORT_COLLECTOR reporter;
+    SHAREDCOPPER::REPORT_COLLECTOR reporter;
     int                        code;
 
     {
@@ -252,7 +252,7 @@ std::string KICADWEB::SchPlotJob( int aSch, const std::string& aOptionsJson )
 }
 
 
-std::string KICADWEB::SchNetlistJob( int aSch, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::SchNetlistJob( int aSch, const std::string& aOptionsJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -286,11 +286,11 @@ std::string KICADWEB::SchNetlistJob( int aSch, const std::string& aOptionsJson )
         job.m_variantNames = { wx( o["variant"].get<std::string>() ) };
 
     // The job names the file (its extension by format) inside the folder it is given
-    wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/kicadweb-netlist-%d/" ), ++g_serial );
+    wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-netlist-%d/" ), ++g_serial );
     wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
     job.SetConfiguredOutputPath( dir );
 
-    KICADWEB::REPORT_COLLECTOR reporter;
+    SHAREDCOPPER::REPORT_COLLECTOR reporter;
     int                        code;
 
     {

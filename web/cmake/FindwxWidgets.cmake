@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# KiCadWeb Find-module wrapper. KiCad asks wx-config for shared libraries (`--static=no`,
+# SharedCopper Find-module wrapper. KiCad asks wx-config for shared libraries (`--static=no`,
 # CMakeLists.txt "See line 49 of cmake/FindwxWidgets.cmake"), but the wasm wx build is static
 # only. Swap that one option, then run KiCad's own FindwxWidgets.cmake unchanged.
 if( NOT EMSCRIPTEN )

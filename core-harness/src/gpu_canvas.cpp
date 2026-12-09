@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb GPU canvas (see gpu_canvas.h). The frame logic follows EDA_DRAW_PANEL_GAL::DoRePaint,
+ * SharedCopper GPU canvas (see gpu_canvas.h). The frame logic follows EDA_DRAW_PANEL_GAL::DoRePaint,
  * submitCachedScene and ResizeGal in common/draw_panel_gal.cpp, for the RHI canvas only.
  */
 
@@ -25,7 +25,7 @@
 
 using namespace KIGFX;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 
 namespace
@@ -418,4 +418,4 @@ bool GPU_CANVAS::Render( VIEW&, const COLOR4D&, const COLOR4D&, const COLOR4D&, 
 
 #endif
 
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER

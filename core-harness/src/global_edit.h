@@ -1,17 +1,17 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: pcbnew's global edit dialogs without their windows (M11 d2): Edit Text and Graphics
+ * SharedCopper: pcbnew's global edit dialogs without their windows (M11 d2): Edit Text and Graphics
  * Properties (DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS), the items it picks by scope and filters, set to
  * given values or to the board's layer defaults, as one commit.
  */
 
-#ifndef KICADWEB_GLOBAL_EDIT_H
-#define KICADWEB_GLOBAL_EDIT_H
+#ifndef SHAREDCOPPER_GLOBAL_EDIT_H
+#define SHAREDCOPPER_GLOBAL_EDIT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// What the dialog shows before a change: {"ok", "layers": [{"id", "name"}] (enabled, in pcbnew's
 /// order), "fonts": [names] ("KiCad Font" first), "defaults": [{"name", "lineThickness", "textWidth"?,
@@ -26,6 +26,6 @@ std::string BoardTextAndGraphicsInfo( int aBoard );
 /// "visible"?, "font"?, "centerOnFootprint"?} (left out: unchanged; nm)}. One commit: {"ok", "ops",
 /// "count"} (the items the scope and filters picked).
 std::string BoardEditTextAndGraphics( int aBoard, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -69,7 +69,7 @@ export class SchematicInspector {
   /** The selection changed: its actions, and the properties of the one item selected. */
   async select(selection: string[]) {
     this.selection = selection;
-    const actions = selection.length && this.run ? await this.core.request("kicadweb.schselect.v1.Actions", {}) : null;
+    const actions = selection.length && this.run ? await this.core.request("sharedcopper.schselect.v1.Actions", {}) : null;
     if (this.selection !== selection) return;
     this.actions = actions?.ok ? actions : null;
     await this.show(selection.length === 1 ? selection[0] : "");
@@ -83,7 +83,7 @@ export class SchematicInspector {
       this.render();
       return;
     }
-    const p = await this.core.request("kicadweb.schprops.v1.Get", { kiid });
+    const p = await this.core.request("sharedcopper.schprops.v1.Get", { kiid });
     if (this.kiid !== kiid) return;
     this.shown = p.ok ? p : null;
     this.render();
@@ -96,20 +96,20 @@ export class SchematicInspector {
 
   /** A pin's alternate function (the pin's context menu's Pin Function). */
   setPinFunction(kiid: string, alt: string) {
-    return this.apply(() => this.core.request("kicadweb.schedit.v1.SetPinAlt", { kiid, alt }));
+    return this.apply(() => this.core.request("sharedcopper.schedit.v1.SetPinAlt", { kiid, alt }));
   }
 
   /** Set a property by KiCad's name (the panel's own path; tests use it too). */
   setProperty(name: string, value: string | number | boolean) {
     const kiid = this.shown?.kiid;
     if (!kiid) return Promise.resolve(null);
-    return this.apply(() => this.core.request("kicadweb.schedit.v1.SetProps", { kiid, values: { [name]: value } }));
+    return this.apply(() => this.core.request("sharedcopper.schedit.v1.SetProps", { kiid, values: { [name]: value } }));
   }
 
   setField(name: string, change: { text?: string; visible?: boolean }) {
     const kiid = this.shown?.kiid;
     if (!kiid) return Promise.resolve(null);
-    return this.apply(() => this.core.request("kicadweb.schedit.v1.SetField", { kiid, field: { name, ...change } }));
+    return this.apply(() => this.core.request("sharedcopper.schedit.v1.SetField", { kiid, field: { name, ...change } }));
   }
 
   private async apply(fn: () => Promise<EditResult>) {

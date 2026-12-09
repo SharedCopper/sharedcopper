@@ -52,7 +52,7 @@ index dc22b270f39829c0141e422ef511a365700d95e3..1d889d1c2e3850e6af8ec61d186f0d0b
      bool                   ptHasUnselectedJunction = false;
  
 diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
-index b6fedfa5412860c2c7a72d907362d4a8a982b900..cea47c57e60cf0e3da2da72335314dfcd7ff0159 100644
+index 1ff55d1fcc290a88d6dcb92c7307f7868b395c37..ed195634c943024c922383f2ae49f2027661409b 100644
 --- a/eeschema/tools/sch_move_tool.h
 +++ b/eeschema/tools/sch_move_tool.h
 @@ -25,6 +25,8 @@

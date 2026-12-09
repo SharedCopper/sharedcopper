@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Update PCB from Schematic and Update Schematic from PCB (plans/parity.md M10 a) on a
+ * SharedCopper: Update PCB from Schematic and Update Schematic from PCB (plans/parity.md M10 a) on a
  * project's board and schematic loaded in the same core, on KiCad's own code: eeschema's netlist
  * (sch_netlist.h) read by pcbnew's KICAD_NETLIST_READER into BOARD_NETLIST_UPDATER, which stages its
  * changes into a capturing commit (KiCad patch 0057), so the update is one op group on the board; and
@@ -13,12 +13,12 @@
  * libraries the page fetches, footprints.h).
  */
 
-#ifndef KICADWEB_PROJECT_SYNC_H
-#define KICADWEB_PROJECT_SYNC_H
+#ifndef SHAREDCOPPER_PROJECT_SYNC_H
+#define SHAREDCOPPER_PROJECT_SYNC_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The Update PCB from Schematic dialog's options as pcbnew starts them (DIALOG_UPDATE_PCB_BASE):
 /// {"relink": false, "deleteExtraFootprints": false, "replaceFootprints": true, "transferGroups":
@@ -49,6 +49,6 @@ std::string ProjectUpdateSchematic( int aSch, int aBoard, const std::string& aOp
 /// (MAIL_PCB_UPDATE_LINKS): footprints linked to their symbols by reference, nothing replaced or
 /// deleted. {"ok", "report", "ops"} (one op group on the board).
 std::string ProjectRelinkFootprints( int aBoard, int aSch, const std::string& aLibRoot );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

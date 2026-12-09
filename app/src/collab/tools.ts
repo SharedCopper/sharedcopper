@@ -204,7 +204,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!at || at.consumed || at.second) return;
     const mods = modsOf(e);
     void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
-      this.core.request("kicadweb.select.v1.Click", { x: world.x, y: world.y, mods }),
+      this.core.request("sharedcopper.select.v1.Click", { x: world.x, y: world.y, mods }),
     );
   }
 
@@ -218,7 +218,7 @@ export class SelectMoveTool implements ToolHandler {
     const mods = modsOf(e);
     const css = this.cssOf(world);
     void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
-      this.core.request("kicadweb.select.v1.DoubleClick", { x: world.x, y: world.y, mods }),
+      this.core.request("sharedcopper.select.v1.DoubleClick", { x: world.x, y: world.y, mods }),
     ).then(async (r) => {
       // The properties panel shows the item once the selection is published
       await this.published;
@@ -244,7 +244,7 @@ export class SelectMoveTool implements ToolHandler {
   /** Open KiCad's selection clarification menu at a point (e.g. "Select Other…" from context menu). */
   async openClarificationAt(world: Point, css: Point) {
     await this.step({ kind: "disambiguate", x: world.x, y: world.y, mods: 0 }, css, () =>
-      this.core.request("kicadweb.select.v1.Disambiguate", { x: world.x, y: world.y, mods: 0 }),
+      this.core.request("sharedcopper.select.v1.Disambiguate", { x: world.x, y: world.y, mods: 0 }),
     );
   }
 
@@ -258,14 +258,14 @@ export class SelectMoveTool implements ToolHandler {
     const start = at.world;
     const mods = modsOf(e);
     const r = await this.step({ kind: "drag", x: start.x, y: start.y, mods }, at.css, () =>
-      this.core.request("kicadweb.select.v1.DragStart", { x: start.x, y: start.y, mods }),
+      this.core.request("sharedcopper.select.v1.DragStart", { x: start.x, y: start.y, mods }),
     );
     // Several candidates under a drag-any start: the clarification menu is up, the gesture ends here
     if (!r || !r.action || r.pending) return "none";
     if (r.action === "area") {
       this.box = { from: start, to: start, mode: "inside", additive: false, subtractive: false };
       this.areaMoves = new MoveQueue(async (p) => {
-        const a = await this.core.request("kicadweb.select.v1.AreaMove", { x: p.x, y: p.y });
+        const a = await this.core.request("sharedcopper.select.v1.AreaMove", { x: p.x, y: p.y });
         if (this.box) Object.assign(this.box, { mode: a.mode, additive: a.additive, subtractive: a.subtractive });
         this.setSelection(a);
         this.callbacks.onBox?.();
@@ -301,7 +301,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!d) return;
     d.dx = snap(world.x - d.start.x);
     d.dy = snap(world.y - d.start.y);
-    this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+    this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
     const now = performance.now();
     if (now - this.lastPresence > 30) {
       this.lastPresence = now;
@@ -329,7 +329,7 @@ export class SelectMoveTool implements ToolHandler {
       this.routerDragState = null;
       if (await rd.began) {
         await this.session.endDrag(async () => {
-          const r = await this.core.request("kicadweb.router.v1.DragEnd", { x: world.x, y: world.y });
+          const r = await this.core.request("sharedcopper.router.v1.DragEnd", { x: world.x, y: world.y });
           if (r.error) this.callbacks.onMessage?.(r.error);
           return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
         });
@@ -345,8 +345,8 @@ export class SelectMoveTool implements ToolHandler {
     this.session.presence({ drag: null });
     if (await d.began) {
       await this.session.endDrag(() => {
-        this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-        return this.core.request("kicadweb.edit.v1.DragEnd", {});
+        this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+        return this.core.request("sharedcopper.edit.v1.DragEnd", {});
       });
     }
     await this.endAction(d.hover);
@@ -369,7 +369,7 @@ export class SelectMoveTool implements ToolHandler {
     const from = this.box?.from ?? _from;
     this.box = null;
     this.callbacks.onBox?.();
-    this.setSelection(await this.core.request("kicadweb.select.v1.AreaEnd", { x: to.x, y: to.y }));
+    this.setSelection(await this.core.request("sharedcopper.select.v1.AreaEnd", { x: to.x, y: to.y }));
     this.lastArea = [Math.min(from.x, to.x), Math.min(from.y, to.y), Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
   }
 
@@ -385,7 +385,7 @@ export class SelectMoveTool implements ToolHandler {
       return;
     }
     this.lastArea = null;
-    const r = await this.core.request("kicadweb.select.v1.Cancel", {});
+    const r = await this.core.request("sharedcopper.select.v1.Cancel", {});
     if (r.cleared === "highlight" && this.view.highlightedNet) await this.view.highlightNet(0);
     this.setSelection(r);
   }
@@ -393,12 +393,12 @@ export class SelectMoveTool implements ToolHandler {
   /** Replace the selection (a paste, a placed footprint, test hooks). */
   async select(kiids: string[]) {
     this.lastArea = null;
-    this.setSelection(await this.core.request("kicadweb.select.v1.Set", { kiids }));
+    this.setSelection(await this.core.request("sharedcopper.select.v1.Set", { kiids }));
   }
 
   /** ` (pcbnew's Highlight Net): the net of the item under the pointer, or clear. */
   async highlightNetAtPointer() {
-    const { items } = await this.core.request("kicadweb.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
+    const { items } = await this.core.request("sharedcopper.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
     const hit = items.find((i: HitItem) => i.net > 0);
     await this.view.highlightNet(hit && hit.net !== this.view.highlightedNet ? hit.net : 0);
   }
@@ -407,7 +407,7 @@ export class SelectMoveTool implements ToolHandler {
   async forAction(action: SelectionAction): Promise<(SelectionResult & ActionItems) | null> {
     const at = this.pointer;
     const r = await this.step({ kind: "action", action, x: at.x, y: at.y, mods: 0 }, this.cssOf(at), () =>
-      this.core.request("kicadweb.select.v1.ForAction", { action, x: at.x, y: at.y }),
+      this.core.request("sharedcopper.select.v1.ForAction", { action, x: at.x, y: at.y }),
     );
     if (!r || r.pending) return null;
     if (r.lockedFiltered) this.callbacks.onMessage?.(LOCKED);
@@ -416,7 +416,7 @@ export class SelectMoveTool implements ToolHandler {
 
   /** After an edit: a hover selection goes (the edit tools' selectionClear). */
   async endAction(hover: boolean) {
-    if (hover) this.setSelection(await this.core.request("kicadweb.select.v1.EndAction", {}));
+    if (hover) this.setSelection(await this.core.request("sharedcopper.select.v1.EndAction", {}));
     else await this.refresh();
   }
 
@@ -427,7 +427,7 @@ export class SelectMoveTool implements ToolHandler {
     const a = await this.forAction("rotate");
     if (!a?.items?.length) return null;
     const kiids = a.items;
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Rotate", { kiids, degrees }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Rotate", { kiids, degrees }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't rotate: ${r.error}`);
     await this.endAction(!!a.hover);
     return r;
@@ -440,7 +440,7 @@ export class SelectMoveTool implements ToolHandler {
     const a = await this.forAction("flip");
     if (!a?.items?.length) return null;
     const kiids = a.items;
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Flip", { kiids }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Flip", { kiids }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't flip: ${r.error}`);
     await this.endAction(!!a.hover);
     return r;
@@ -450,7 +450,7 @@ export class SelectMoveTool implements ToolHandler {
   async copySelection(action: SelectionAction = "copy") {
     const a = await this.forAction(action);
     if (!a?.items?.length) return null;
-    const r = await this.core.request("kicadweb.edit.v1.Copy", { kiids: a.items });
+    const r = await this.core.request("sharedcopper.edit.v1.Copy", { kiids: a.items });
     if (a.hover) await this.endAction(true);
     if (!r.ok) return r;
     this.clipboard = r.text;
@@ -479,7 +479,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!/^\s*\((kicad_pcb|footprint)/.test(t)) t = this.clipboard;
     if (!t) return null;
     const p = { x: snap(at.x), y: snap(at.y) };
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Paste", { text: t, x: p.x, y: p.y }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Paste", { text: t, x: p.x, y: p.y }));
     if (r.ok) await this.select((r as { kiids?: string[] }).kiids ?? []);
     else this.callbacks.onMessage?.(`Can't paste: ${r.error}`);
     return r;
@@ -506,14 +506,14 @@ export class SelectMoveTool implements ToolHandler {
     }
     if (!a.items?.length) return null;
     const kiids = a.items;
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Delete", { kiids }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Delete", { kiids }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't delete: ${r.error}`);
     await this.endAction(!!a.hover);
     return r;
   }
 
   async setProps(kiid: string, values: Record<string, string | number | boolean>) {
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.SetProps", { kiid, values }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.SetProps", { kiid, values }));
     await this.refresh();
     return r;
   }
@@ -527,7 +527,7 @@ export class SelectMoveTool implements ToolHandler {
     for (const item of top) {
       if (item.locked === nextLocked) continue;
       last = await this.session.edit(() =>
-        this.core.request("kicadweb.edit.v1.SetProps", { kiid: item.kiid, values: { Locked: nextLocked } }),
+        this.core.request("sharedcopper.edit.v1.SetProps", { kiid: item.kiid, values: { Locked: nextLocked } }),
       );
       if (!last.ok) {
         this.callbacks.onMessage?.(`Can't ${nextLocked ? "lock" : "unlock"}: ${last.error}`);
@@ -544,7 +544,7 @@ export class SelectMoveTool implements ToolHandler {
   /** Rotate specific KIIDs directly by a given angle (degrees), e.g. from the inspector. */
   async rotateItems(kiids: string[], degrees: number) {
     if (!kiids.length || Math.abs(degrees) < 1e-6) return null;
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Rotate", { kiids, degrees }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Rotate", { kiids, degrees }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't rotate: ${r.error}`);
     await this.refresh();
     return r;
@@ -553,7 +553,7 @@ export class SelectMoveTool implements ToolHandler {
   /** Flip specific KIIDs directly, e.g. from the inspector. */
   async flipItems(kiids: string[]) {
     if (!kiids.length) return null;
-    const r = await this.session.edit(() => this.core.request("kicadweb.edit.v1.Flip", { kiids }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Flip", { kiids }));
     if (!r.ok) this.callbacks.onMessage?.(`Can't flip: ${r.error}`);
     await this.refresh();
     return r;
@@ -561,7 +561,7 @@ export class SelectMoveTool implements ToolHandler {
 
   /** Re-read the selection after a change (an item may have moved, changed or gone). */
   async refresh() {
-    this.setSelection(await this.core.request("kicadweb.select.v1.Get", {}));
+    this.setSelection(await this.core.request("sharedcopper.select.v1.Get", {}));
   }
 
   // ---- Internals
@@ -602,7 +602,7 @@ export class SelectMoveTool implements ToolHandler {
     items.push("separator", { id: "all", label: "Select All", key: "A" });
     if (pending.more && !more) items.push({ id: "more", label: "Show More Choices…", key: "M" });
     const all = pending.candidates.map((c) => c.kiid);
-    const brighten = (kiids: string[]) => void this.core.request("kicadweb.select.v1.Brighten", { kiids });
+    const brighten = (kiids: string[]) => void this.core.request("sharedcopper.select.v1.Brighten", { kiids });
     this.menu.open({
       at,
       label: "Clarify selection",
@@ -612,7 +612,7 @@ export class SelectMoveTool implements ToolHandler {
       onChoose: (id) => {
         brighten([]);
         const choice: SelectionChoice = { ...replay, choice: id === "more" ? "" : id, more: more || id === "more" };
-        void this.core.request("kicadweb.select.v1.Choose", choice).then((r) => {
+        void this.core.request("sharedcopper.select.v1.Choose", choice).then((r) => {
           if (r.pending) {
             this.showMenu(r.pending, replay, at, true);
             return;
@@ -633,7 +633,7 @@ export class SelectMoveTool implements ToolHandler {
     at.consumed = true;
     const mods = this.heldMods;
     await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
-      this.core.request("kicadweb.select.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
+      this.core.request("sharedcopper.select.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
     );
   }
 
@@ -649,12 +649,12 @@ export class SelectMoveTool implements ToolHandler {
     this.drag = d;
     d.began = (async () => {
       d.box = await this.boxOf(kiids);
-      const r = await this.session.beginDrag(() => this.core.request("kicadweb.edit.v1.DragBegin", { kiids }));
+      const r = await this.session.beginDrag(() => this.core.request("sharedcopper.edit.v1.DragBegin", { kiids }));
       if (!r.ok) {
         this.callbacks.onMessage?.(`Can't move: ${r.error}`);
         return false;
       }
-      this.core.notify("kicadweb.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+      this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
       return true;
     })();
   }
@@ -669,8 +669,8 @@ export class SelectMoveTool implements ToolHandler {
     const at = { x: snap(d.start.x) + d.dx, y: snap(d.start.y) + d.dy };
     const r =
       kind === "rotate"
-        ? await this.core.request("kicadweb.edit.v1.DragRotate", { degrees, ...at })
-        : await this.core.request("kicadweb.edit.v1.DragFlip", at);
+        ? await this.core.request("sharedcopper.edit.v1.DragRotate", { degrees, ...at })
+        : await this.core.request("sharedcopper.edit.v1.DragFlip", at);
     if (!r.ok) this.callbacks.onMessage?.(`Can't ${kind}: ${r.error}`);
     else if (r.bbox) d.box = r.bbox;
     return r;
@@ -681,7 +681,7 @@ export class SelectMoveTool implements ToolHandler {
     let began: Promise<boolean> = Promise.resolve(false);
     const moves = new MoveQueue(async (p) => {
       if (!(await began)) return;
-      const r = await this.core.request("kicadweb.router.v1.DragMove", p);
+      const r = await this.core.request("sharedcopper.router.v1.DragMove", p);
       this.routerDragState = r.state ?? null;
       const now = performance.now();
       if (now - this.lastPresence > 30) {
@@ -691,7 +691,7 @@ export class SelectMoveTool implements ToolHandler {
     });
     began = this.session
       .beginDrag(async () => {
-        const r = await this.core.request("kicadweb.router.v1.DragBegin", { x: start.x, y: start.y, freeAngle });
+        const r = await this.core.request("sharedcopper.router.v1.DragBegin", { x: start.x, y: start.y, freeAngle });
         if (!r.ok) this.callbacks.onMessage?.(`Can't drag: ${r.error}`);
         return { ok: r.ok, error: r.error };
       })
@@ -706,7 +706,7 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   private async publish(kiids: string[]) {
-    const infos = await Promise.all(kiids.map((kiid) => this.core.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((x) => x.info)));
+    const infos = await Promise.all(kiids.map((kiid) => this.core.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((x) => x.info)));
     if (kiids !== this.selection) return; // a newer selection is on its way
     const alive = infos.filter((i): i is ItemInfo => !!i);
     this.selectedItems = alive;
@@ -727,7 +727,7 @@ export class SelectMoveTool implements ToolHandler {
   private async boxOf(kiids: string[]): Promise<Box> {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const kiid of kiids) {
-      const { info } = await this.core.request("kicadweb.edit.v1.ItemInfo", { kiid });
+      const { info } = await this.core.request("sharedcopper.edit.v1.ItemInfo", { kiid });
       if (!info) continue;
       const [x, y, w, h] = info.bbox;
       x0 = Math.min(x0, x);

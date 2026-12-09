@@ -1,12 +1,12 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the capturing commit (collab.cpp) for KiCad code that creates and pushes its own
+ * SharedCopper: the capturing commit (collab.cpp) for KiCad code that creates and pushes its own
  * commits, such as the router's interface (router.cpp).
  */
 
-#ifndef KICADWEB_CAPTURE_H
-#define KICADWEB_CAPTURE_H
+#ifndef SHAREDCOPPER_CAPTURE_H
+#define SHAREDCOPPER_CAPTURE_H
 
 #include <functional>
 #include <memory>
@@ -20,7 +20,7 @@ class BOARD_COMMIT;
 class BOARD_ITEM;
 class TOOL_MANAGER;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// A BOARD_COMMIT (board editor, no frame) whose Push() captures ops, as the edit API's commits
 /// do: each push appends its ops (a JSON array, one op group) to @a aGroups and the items it
@@ -35,6 +35,6 @@ nlohmann::json MergeOpGroups( int aBoard, const std::vector<nlohmann::json>& aGr
 /// Run @a aEdit on a capturing commit of the board, push it as @a aMessage if it staged anything (one
 /// op group, one undo step), free what it removed and refresh the board's viewers. {"ok": true, "ops"}.
 nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

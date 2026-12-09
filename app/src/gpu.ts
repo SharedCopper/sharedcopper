@@ -5,20 +5,20 @@
 // WebGPU hands out devices only through promises, which the core's C++ cannot wait on, so this
 // module creates the GPUDevice and leaves it, with the Worker's own canvases the viewer draws into
 // (each frame leaves them as an ImageBitmap, core.worker.ts present()), where the
-// core's WebGPU device looks for it: Module.kicadWebGpu (KiCad patch 0027, common/rhi/rhi_webgpu.js).
+// core's WebGPU device looks for it: Module.sharedCopperGpu (KiCad patch 0027, common/rhi/rhi_webgpu.js).
 // It also reads frames back (WebGPU reads back only asynchronously) and catches GPU errors.
 
 /// <reference lib="webworker" />
 
 /** What the core's WebGPU device reads (rhi_webgpu.js). */
-export interface KiCadWebGpu {
+export interface SharedCopperGpu {
   device: GPUDevice;
   name: string;
   canvases: Record<number, OffscreenCanvas>;
   lost: boolean;
 }
 
-export interface GpuState extends KiCadWebGpu {
+export interface GpuState extends SharedCopperGpu {
   /** Uncaptured WebGPU errors since the device was created. */
   errors: number;
   lastError?: string;

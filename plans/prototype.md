@@ -9,7 +9,7 @@ service users can rent, with the code released as AGPL.
 
 ## Environment / context
 
-- Repo: `C:\Users\camer\git\Personal Projects\KiCadWeb` (git, branch `master`), remote
+- Repo: the main checkout on noook (git, branch `master`), remote
   `origin` = `github.com/cinderblock/SharedCopper` (public; standard-runner CI is free).
 - KiCad source: pinned in `kicad.lock` (master `4cf93977`, 2026-11-21 5:56 AM PST (13:56Z)).
   Our patch series lives in `patches/kicad/` and is authored on branch `web` of the local clone
@@ -18,7 +18,7 @@ service users can rent, with the code released as AGPL.
 - Build host: `sentinel` (24 threads, 122 GiB, Ubuntu 26.04, Docker 29) via `rbuild`, allowed
   2026-11-21. All builds run in Docker images from `docker/` (no host packages, no sudo).
   How to run: `docs/build/README.md`. Outputs go to git-ignored `build/` and `.cache/` inside
-  the rbuild checkout on sentinel (`~/build/KiCadWeb-eaba44ff/`).
+  the rbuild checkout on sentinel (sentinel tree `eaba44ff`).
 - Local machine: Windows 11, 6 cores shared via `compute-budget` (4 slots); not used for builds.
 - Prior art to reuse (GPL, legal to borrow with attribution): PCBJam's Emscripten build of KiCad
   (`github.com/PCBJam/pcbjam`, submodules `PCBJam/kicad-source-mirror` and `PCBJam/wxWidgets`,
@@ -29,7 +29,7 @@ service users can rent, with the code released as AGPL.
 - **Name: SharedCopper**, chosen 2026-11-21. Not "SharedCopper for KiCad" (user, 2026-11-24: it
   is meant to replace KiCad, not extend it); "KiCad" appears only to name the file formats and the
   engines it is built on, with the non-affiliation note. Public GitHub repo
-  `cinderblock/SharedCopper` (public approved). Local folder stays `KiCadWeb`.
+  `cinderblock/SharedCopper` (public approved). The local folder keeps its early name.
 
 - Architecture B2 (core→WASM + web-native UI + WebGPU RHI + server-authoritative collab).
 - Desktop wx GUI is dropped.
@@ -235,7 +235,7 @@ Decisions (this milestone):
 - Placement A (render on the core Worker), decided before M3. RENDER_THREAD runs inline
   (`StartInline()` + `RunOnce()`, patch 0025); one loop step per animation frame, the canvas
   presents when the Worker's task returns.
-- The page creates the GPUDevice in JS (WebGPU's promises) and leaves it in `Module.kicadWebGpu`
+- The page creates the GPUDevice in JS (WebGPU's promises) and leaves it in `Module.sharedCopperGpu`
   with the canvases; the C++ device imports it (`WebGPU.importJsDevice`). No JSPI/Asyncify.
 - **Push constants = uniform block at group 3 with a dynamic offset**, not WebGPU immediates: the
   emdawnwebgpu that emsdk 6.0.13 pins (v20260423.175430) has `immediateSize` in the C header but
@@ -322,7 +322,7 @@ shortcuts). Every tool must work under collaboration (two-browser test, byte-ide
 the KiCad 10.0 download round trip clean (KiCad 10.0.8 `kicad-cli`). Results: `docs/build/m4-results.md`.
 
 Worktree: `.claude/worktrees/agent-ac2be2868ced73d0b` (branch `worktree-agent-…`), sentinel checkout
-`~/build/KiCadWeb-89b3d45e` (seeded from the main checkout's oracle install, corpus and caches).
+sentinel tree `89b3d45e` (seeded from the main checkout's oracle install, corpus and caches).
 KiCad patches are authored in this worktree's own `upstream/kicad` clone (branch `web`).
 
 **Router decision (2026-11-21 11 PM PST (07:00Z), Claude): approach (b)**, KiCad's `PNS::ROUTER`
@@ -434,7 +434,7 @@ Approach (same as the router in M4): use KiCad's own selection logic in the core
 heuristics, `GENERAL_COLLECTOR`, the selection filter) instead of the TS hit-test heuristics in
 `app/src/collab/tools.ts`.
 Worktree: `.claude/worktrees/agent-a8fa372e97f928bb1` (branch `worktree-agent-a8fa372e97f928bb1`),
-sentinel checkout `~/build/KiCadWeb-4988b3cc` (seeded with `.cache/` and the oracle install from the
+sentinel checkout `4988b3cc` (seeded with `.cache/` and the oracle install from the
 M4 checkout `…-89b3d45e`, then built cold: deps ~4 min, KiCad ~4 min, native harness ~10 min).
 
 **Decisions (2026-11-22, Claude, from the source at the pinned commit and the 10.0.8 tag):**
@@ -477,7 +477,7 @@ Steps:
 7. [x] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
        stutters where it jumps large and small for a few frames". User confirmed selection "is working
        better". Fixed 2026-11-22 11:13 PM PST (07:13Z), suites green by 2026-11-23 ~1 AM PST, on branch `worktree-agent-a6ae18f0d0620c305`
-       (`b2e0315` test, `687fb16` fix), sentinel checkout `~/build/KiCadWeb-623d4898` (seeded with
+       (`b2e0315` test, `687fb16` fix), sentinel checkout `623d4898` (seeded with
        `build/` and `.cache/` from the M5 checkout; TS-only change, the core is M5's build).
        - Cause, confirmed by the new test: the worker presented into the transferred canvas (Cairo
          `putImageData`, WebGPU present) on its own schedule, the UI dropped the pending CSS transform
@@ -514,7 +514,7 @@ Steps:
        0402) per `ESP-XB2/hardware/pcb/head/esp-xb2-head.bom.csv` at `1b632c9` (checked: agrees with the
        list in `scripts/exchange/esp-xb2-head-0201.json`), through the normal collaboration path.
        Worktree `.claude/worktrees/agent-a2a08a00e013bc6b0` (branch `worktree-agent-a2a08a00e013bc6b0`),
-       sentinel checkout `~/build/KiCadWeb-2b22dacf` (caches seeded from `…-4988b3cc`).
+       sentinel checkout `2b22dacf` (caches seeded from `…-4988b3cc`).
        - [x] KiCad patch 0031: the Change/Update Footprints dialog's per-footprint step, match modes and
              defaults split into `pcbnew/footprint_exchange.{h,cpp}` (loader passed in); the dialog calls
              them; `PrepareLibraryFootprint()` split out of `LoadFootprintFromProject()`
@@ -586,7 +586,7 @@ Findings (M5):
   selection, so it is not a hover selection and stays selected after the move; on the XB2 head board
   the Fab value fields of C3/C4/D4 overlap U2, so a click on U2's pad with pads filtered out offers them
   in the clarification menu.
-- **Zoom-stutter regression run** (item 7, 2026-11-22/23, `~/build/KiCadWeb-623d4898`, outputs in
+- **Zoom-stutter regression run** (item 7, 2026-11-22/23, sentinel tree `623d4898`, outputs in
   `build/suites/`): M1 viewer test 10/10 boards, layer comparisons identical before/after for Cairo
   (median F.Cu 0.06%, B.Cu 0.04%, F.SilkS 0.58%, Edge.Cuts 3.47%) and WebGPU (0.00/0.01/0.36/3.71%,
   vs Cairo 0.17/0.25/0.16/0.12%), so the Snapshot readback still reads the frame it drew; device loss
@@ -625,7 +625,7 @@ User (2026-11-23): "where are the "align" features? what about polar options?" a
 remember view preferences per user. I shouldn't have to hide a layer every time i open the document,
 and that's independent from others' views". Live at `965066c` before this (UI overhaul, WebGPU default).
 Worktree `.claude/worktrees/agent-a23efab3b0d8b1165` (branch `worktree-agent-a23efab3b0d8b1165`), sentinel
-checkout `~/build/KiCadWeb-1680d4fb` (`.cache/` seeded from the main checkout's, then built cold: deps ~4 min,
+checkout `1680d4fb` (`.cache/` seeded from the main checkout's, then built cold: deps ~4 min,
 KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstream/kicad` (branch `web`).
 
 **Decisions (2026-11-23, Claude, from the source at the pinned commit):**
@@ -745,7 +745,7 @@ Findings (M6):
 ### Bug fixes 2026-11-24
 User, on the live ESP-XB2 head board: "selecting and dragging traces, the dragged trace dissapears" and
 "when rotating parts while dragging, the ratsnets break". Worktree `.claude/worktrees/agent-a731dc0e927ae333a`,
-sentinel checkout `~/build/KiCadWeb-6945c008`. Reproduced on test copies only (the XB2 head test copy, and a
+sentinel checkout `6945c008`. Reproduced on test copies only (the XB2 head test copy, and a
 read-only download of the live board at seq 540 for the first bug).
 1. [x] **A selected track was drawn nowhere on WebGPU** (Cairo was fine). Cause: the selection hides its
    items in the board and draws them in its overlay group (pcbnew's look); the GPU canvas keeps what its
@@ -797,7 +797,7 @@ the same Host check as upload). Docs: `docs/deploy.md` (API, trash, restore), `c
 4. [x] Browser test: `app/test/project.mjs` P14–P18 (board with a page open, 409, project with its page
    open, unknown ids, restart): 18/18 on Cairo and on WebGPU, sentinel, 2026-11-25 ~12:55 AM PST (08:55Z);
    collab test 23/23 (kicad-cli re-save identical), schematic collab test 40/40 (Cairo). Core reused from
-   checkout `~/build/KiCadWeb-563fe3c3` (no core change here; same Embind exports).
+   checkout `563fe3c3` (no core change here; same Embind exports).
    - Found by P18: a page opened on a deleted board showed "This board was deleted", then the core's
      "Ready" replaced it (the failure came first). Fix: the page's failure message waits for the core.
 5. [x] Merged to master; deploying is separate (ops repo).
@@ -809,7 +809,7 @@ the same Host check as upload). Docs: `docs/deploy.md` (API, trash, restore), `c
    "All boards" link. Copy reviewed by Gemini 4 Neon (quoted names, what a project takes with it, 404/409
    wording). `project.mjs` P14/P16 now delete through the list, P19 (404 in the row), P20 (editor menu,
    second page told): 20/20 on Cairo and WebGPU, collab test 23/23 (kicad-cli re-save identical), sentinel
-   checkout `~/build/KiCadWeb-455c0448` (core copied from `…-563fe3c3`), 2026-11-25 10:15 AM PST (18:15Z).
+   checkout `455c0448` (core copied from `…-563fe3c3`), 2026-11-25 10:15 AM PST (18:15Z).
 
 ## Findings / gotchas
 
@@ -949,7 +949,7 @@ Errors hit and what fixed them (in order):
 ### Determinism round (2026-11-21 late evening, sentinel)
 
 - **Zone fill native != wasm: root cause found.** Per-stage fingerprints (KiCad patch 0019,
-  `KICADWEB_FILL_TRACE`, `scripts/compare/fill-trace.sh`) showed the first differing stage is
+  `SHAREDCOPPER_FILL_TRACE`, `scripts/compare/fill-trace.sh`) showed the first differing stage is
   always an `Inflate` (post-knockout min-width prune, or re-inflation) with identical input. In
   there, Clipper2's `ClipperBase::ProcessIntersectList()` does
   `std::sort(intersect_nodes_, IntersectListSort)` ordering by (y desc, x asc); intersections at

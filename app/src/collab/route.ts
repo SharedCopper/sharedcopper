@@ -16,16 +16,16 @@ import type { EditResult, RequestOf, RouterConfig, RouterInfo, RouterPoint, Rout
 
 /** Router requests that answer with a RouterResult. */
 type RouterCall =
-  | "kicadweb.router.v1.Start"
-  | "kicadweb.router.v1.Move"
-  | "kicadweb.router.v1.Click"
-  | "kicadweb.router.v1.Finish"
-  | "kicadweb.router.v1.Cancel"
-  | "kicadweb.router.v1.UndoSegment"
-  | "kicadweb.router.v1.SwitchLayer"
-  | "kicadweb.router.v1.PlaceVia"
-  | "kicadweb.router.v1.FlipPosture"
-  | "kicadweb.router.v1.Configure";
+  | "sharedcopper.router.v1.Start"
+  | "sharedcopper.router.v1.Move"
+  | "sharedcopper.router.v1.Click"
+  | "sharedcopper.router.v1.Finish"
+  | "sharedcopper.router.v1.Cancel"
+  | "sharedcopper.router.v1.UndoSegment"
+  | "sharedcopper.router.v1.SwitchLayer"
+  | "sharedcopper.router.v1.PlaceVia"
+  | "sharedcopper.router.v1.FlipPosture"
+  | "sharedcopper.router.v1.Configure";
 import type { ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 
@@ -106,7 +106,7 @@ export class RouteTool implements ToolHandler {
     this.callbacks = callbacks;
     this.moves = new MoveQueue(async (p) => {
       if (!this.routing) return;
-      this.update(await this.call("kicadweb.router.v1.Move", p));
+      this.update(await this.call("sharedcopper.router.v1.Move", p));
     });
   }
 
@@ -116,7 +116,7 @@ export class RouteTool implements ToolHandler {
   }
 
   async refreshInfo() {
-    this.info = await this.core.request("kicadweb.router.v1.Info", {});
+    this.info = await this.core.request("sharedcopper.router.v1.Info", {});
     if (this.info.ok && this.info.state) this.update(this.info);
     return this.info;
   }
@@ -157,14 +157,14 @@ export class RouteTool implements ToolHandler {
       if (!this.routing) {
         let result: RouterResult = { ok: false };
         await this.session.beginDrag(async () => {
-          result = await this.call("kicadweb.router.v1.Start", { ...p, layer: this.activeLayer });
+          result = await this.call("sharedcopper.router.v1.Start", { ...p, layer: this.activeLayer });
           return { ok: result.ok, error: result.error };
         });
         this.routing = result.ok && !!result.state?.routing;
         this.update(result);
         return result;
       }
-      const r = await this.call("kicadweb.router.v1.Click", p);
+      const r = await this.call("sharedcopper.router.v1.Click", p);
       return this.afterStep(r);
     });
   }
@@ -179,7 +179,7 @@ export class RouteTool implements ToolHandler {
   }
 
   finish() {
-    return this.serial(async () => (this.routing ? this.afterStep(await this.call("kicadweb.router.v1.Finish", {})) : null));
+    return this.serial(async () => (this.routing ? this.afterStep(await this.call("sharedcopper.router.v1.Finish", {})) : null));
   }
 
   cancel() {
@@ -187,31 +187,31 @@ export class RouteTool implements ToolHandler {
       if (!this.routing) return null;
       this.moves.clear();
       await this.moves.flush();
-      return this.afterStep(await this.call("kicadweb.router.v1.Cancel", {}));
+      return this.afterStep(await this.call("sharedcopper.router.v1.Cancel", {}));
     });
   }
 
   undoSegment() {
-    return this.step("kicadweb.router.v1.UndoSegment", {});
+    return this.step("sharedcopper.router.v1.UndoSegment", {});
   }
 
   placeVia(type = 0) {
-    return this.step("kicadweb.router.v1.PlaceVia", { type });
+    return this.step("sharedcopper.router.v1.PlaceVia", { type });
   }
 
   flipPosture() {
-    return this.step("kicadweb.router.v1.FlipPosture", {});
+    return this.step("sharedcopper.router.v1.FlipPosture", {});
   }
 
   /** layer: a board layer id, -2 next or -3 previous copper layer. */
   async switchLayer(layer: number) {
-    const r = await this.step("kicadweb.router.v1.SwitchLayer", { layer });
+    const r = await this.step("sharedcopper.router.v1.SwitchLayer", { layer });
     if (this.info && r.state) this.info.activeLayer = r.state.layer;
     return r;
   }
 
   async configure(cfg: RouterConfig) {
-    const r = await this.step("kicadweb.router.v1.Configure", cfg);
+    const r = await this.step("sharedcopper.router.v1.Configure", cfg);
     await this.refreshInfo();
     return r;
   }

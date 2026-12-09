@@ -1179,7 +1179,7 @@ index 3923ec0de3464c6fd65ec48c7b5db6b1b3b3fb40..dc22b270f39829c0141e422ef511a365
      }
  
 diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
-index e40031a53e38bdd05ba5a6690c0d12994597c47d..b6fedfa5412860c2c7a72d907362d4a8a982b900 100644
+index e40031a53e38bdd05ba5a6690c0d12994597c47d..1ff55d1fcc290a88d6dcb92c7307f7868b395c37 100644
 --- a/eeschema/tools/sch_move_tool.h
 +++ b/eeschema/tools/sch_move_tool.h
 @@ -23,6 +23,8 @@
@@ -1197,7 +1197,7 @@ index e40031a53e38bdd05ba5a6690c0d12994597c47d..b6fedfa5412860c2c7a72d907362d4a8
  
 +    /*
 +     * doMoveSelection()'s loop one pointer event at a time, for a host with no frame and no event
-+     * loop (the KiCadWeb core; call HostAttach() first). The edits go into @a aCommit, which the
++     * loop (the SharedCopper core; call HostAttach() first). The edits go into @a aCommit, which the
 +     * host pushes after HostEnd() or reverts after HostCancel().
 +     */
 +
@@ -1396,7 +1396,7 @@ index 3cedaba6e5f05439d3fd83e4c6499b236a6046f3..c497e7299dab8249f8aba8ea8ce43728
  
  
 diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
-index f16257d1edfed6e154f9b351ea685f7ff51ba02a..db439f28281ff90e71c15cd27ab358ec531e759b 100644
+index f16257d1edfed6e154f9b351ea685f7ff51ba02a..43b708de0e4d9f1156d5105616fa36fc8d10a97b 100644
 --- a/eeschema/tools/sch_tool_base.h
 +++ b/eeschema/tools/sch_tool_base.h
 @@ -21,9 +21,16 @@
@@ -1421,7 +1421,7 @@ index f16257d1edfed6e154f9b351ea685f7ff51ba02a..db439f28281ff90e71c15cd27ab358ec
      int InteractiveDelete( const TOOL_EVENT& aEvent );
  
 +    /**
-+     * For a host with no frame and no event loop (the KiCadWeb core): what Init() and Reset() set
++     * For a host with no frame and no event loop (the SharedCopper core): what Init() and Reset() set
 +     * up that the tool's editing steps need (the selection tool, the view), without menus.
 +     */
 +    void HostAttach();

@@ -176,13 +176,13 @@ export class PropertiesInspector {
 
     const reqId = ++this.fpReqSeq;
     const kiid = info.kiid;
-    void this.deps.client.request("kicadweb.edit.v1.FootprintLibId", { kiid }).then(({ id }) => {
+    void this.deps.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid }).then(({ id }) => {
       if (reqId !== this.fpReqSeq) return;
       this.fpLibIdEl.textContent = id ? `${id.lib}:${id.name}` : "";
       this.fpLibIdEl.title = id ? `${id.lib}:${id.name}` : "No library link";
     });
     void this.deps.client
-      .request("kicadweb.edit.v1.FootprintInfo", { kiid })
+      .request("sharedcopper.edit.v1.FootprintInfo", { kiid })
       .then(({ info: details }) => {
         if (reqId !== this.fpReqSeq) return;
         this.renderFootprintDetails(details);
@@ -249,7 +249,7 @@ export class PropertiesInspector {
   private async renderDecouplingLink(kiid: string | null) {
     const reqId = this.fpReqSeq;
     const link: DecouplingLink | undefined = kiid
-      ? (await this.deps.client.request("kicadweb.board.v1.DecouplingLinks", {})).links.find((l) => l.cap === kiid)
+      ? (await this.deps.client.request("sharedcopper.board.v1.DecouplingLinks", {})).links.find((l) => l.cap === kiid)
       : undefined;
     if (reqId !== this.fpReqSeq) return;
     const el = this.decouplesLinkEl;
@@ -427,7 +427,7 @@ export class PropertiesInspector {
       if (!fp || fp.class !== "FOOTPRINT" || text === this.decouples) return;
       const changes = [{ kiid: fp.kiid, fields: { [DECOUPLES_FIELD]: text || null } }];
       void this.deps.session
-        .edit(() => this.deps.client.request("kicadweb.edit.v1.SetFields", { changes }))
+        .edit(() => this.deps.client.request("sharedcopper.edit.v1.SetFields", { changes }))
         .then((r) => {
           if (!r.ok) this.deps.status(`Decouples: ${r.error}`);
           this.decouples = text;

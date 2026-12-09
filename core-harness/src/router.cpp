@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb interactive router (see router.h). The routing, layer-switch, via and drag logic is
+ * SharedCopper interactive router (see router.h). The routing, layer-switch, via and drag logic is
  * ROUTER_TOOL's (pcbnew/router/router_tool.cpp), one UI event per call instead of a coroutine
  * waiting for events. Derived from KiCad sources (Copyright CERN and The KiCad Developers,
  * GPL-3.0-or-later).
@@ -80,7 +80,7 @@ public:
     std::vector<BOARD_ITEM*> m_orphans;
 
 private:
-    void newCommit() { m_commit = KICADWEB::MakeCaptureCommit( m_tool->GetManager(), &m_groups, &m_orphans ); }
+    void newCommit() { m_commit = SHAREDCOPPER::MakeCaptureCommit( m_tool->GetManager(), &m_groups, &m_orphans ); }
 };
 
 
@@ -132,7 +132,7 @@ class WEB_ROUTER_TOOL : public PNS::TOOL_BASE
 {
 public:
     WEB_ROUTER_TOOL() :
-            TOOL_BASE( "kicadweb.InteractiveRouter" )
+            TOOL_BASE( "sharedcopper.InteractiveRouter" )
     {
         SetIsBoardEditor( true ); // its commits update connectivity and the ratsnest
         m_watch.dirty = &m_dirty;
@@ -185,7 +185,7 @@ public:
             m_dirty = false;
         }
 
-        static_cast<KICADWEB::WEB_VIEW_CONTROLS*>( controls() )->SetMouse( VECTOR2D( aX, aY ) );
+        static_cast<SHAREDCOPPER::WEB_VIEW_CONTROLS*>( controls() )->SetMouse( VECTOR2D( aX, aY ) );
         return true;
     }
 
@@ -321,7 +321,7 @@ public:
 
         if( std::optional<VECTOR2I> last = m_router->UndoLastSegment() )
         {
-            static_cast<KICADWEB::WEB_VIEW_CONTROLS*>( controls() )->SetMouse( *last );
+            static_cast<SHAREDCOPPER::WEB_VIEW_CONTROLS*>( controls() )->SetMouse( *last );
             evt.SetMousePosition( *last );
         }
 
@@ -640,8 +640,8 @@ private:
     {
         m_activeLayer = aLayer;
 
-        if( int v = KICADWEB::ViewerOfBoard( m_boardHandle ) )
-            KICADWEB::ViewerSetActiveLayer( v, aLayer );
+        if( int v = SHAREDCOPPER::ViewerOfBoard( m_boardHandle ) )
+            SHAREDCOPPER::ViewerSetActiveLayer( v, aLayer );
     }
 
     void switchLayerOnViaPlacement()
@@ -859,11 +859,11 @@ private:
         highlightNets( false );
 
         WEB_PNS_IFACE* iface = static_cast<WEB_PNS_IFACE*>( m_iface );
-        json           ops = KICADWEB::MergeOpGroups( m_boardHandle, iface->m_groups );
+        json           ops = SHAREDCOPPER::MergeOpGroups( m_boardHandle, iface->m_groups );
         int            commits = (int) iface->m_groups.size();
         iface->m_groups.clear();
         freeOrphans();
-        KICADWEB::ViewerAfterCommit( m_boardHandle );
+        SHAREDCOPPER::ViewerAfterCommit( m_boardHandle );
 
         json r = result();
         r["ops"] = ops;
@@ -1048,12 +1048,12 @@ private:
 /// The board's router tool, registered in its tool manager on first use.
 WEB_ROUTER_TOOL* routerOf( int aBoard, bool aCreate = true )
 {
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
     if( !tools )
         return nullptr;
 
-    auto* tool = static_cast<WEB_ROUTER_TOOL*>( tools->FindTool( "kicadweb.InteractiveRouter" ) );
+    auto* tool = static_cast<WEB_ROUTER_TOOL*>( tools->FindTool( "sharedcopper.InteractiveRouter" ) );
 
     if( !tool && aCreate )
     {
@@ -1112,61 +1112,61 @@ std::string call( int aBoard, double aX, double aY, FN&& aFn )
 } // namespace
 
 
-std::string KICADWEB::RouterStart( int aBoard, double aX, double aY, int aLayer, int aMods )
+std::string SHAREDCOPPER::RouterStart( int aBoard, double aX, double aY, int aLayer, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.Start( aX, aY, aLayer, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterMove( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::RouterMove( int aBoard, double aX, double aY, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.Move( aX, aY, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterClick( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::RouterClick( int aBoard, double aX, double aY, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.Click( aX, aY, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterFinish( int aBoard )
+std::string SHAREDCOPPER::RouterFinish( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.Finish(); } );
 }
 
 
-std::string KICADWEB::RouterCancel( int aBoard )
+std::string SHAREDCOPPER::RouterCancel( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.Cancel(); } );
 }
 
 
-std::string KICADWEB::RouterUndoSegment( int aBoard )
+std::string SHAREDCOPPER::RouterUndoSegment( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.UndoSegment(); } );
 }
 
 
-std::string KICADWEB::RouterSwitchLayer( int aBoard, int aLayer )
+std::string SHAREDCOPPER::RouterSwitchLayer( int aBoard, int aLayer )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.SwitchLayer( aLayer ); } );
 }
 
 
-std::string KICADWEB::RouterPlaceVia( int aBoard, int aViaType )
+std::string SHAREDCOPPER::RouterPlaceVia( int aBoard, int aViaType )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.PlaceVia( aViaType ); } );
 }
 
 
-std::string KICADWEB::RouterFlipPosture( int aBoard )
+std::string SHAREDCOPPER::RouterFlipPosture( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.FlipPosture(); } );
 }
 
 
-std::string KICADWEB::RouterConfigure( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::RouterConfigure( int aBoard, const std::string& aJson )
 {
     json cfg = json::parse( aJson, nullptr, false );
 
@@ -1177,37 +1177,37 @@ std::string KICADWEB::RouterConfigure( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::RouterInfo( int aBoard )
+std::string SHAREDCOPPER::RouterInfo( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.Info(); } );
 }
 
 
-std::string KICADWEB::RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods )
+std::string SHAREDCOPPER::RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragBegin( aX, aY, aFreeAngle, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterDragMove( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::RouterDragMove( int aBoard, double aX, double aY, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragMove( aX, aY, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterDragEnd( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::RouterDragEnd( int aBoard, double aX, double aY, int aMods )
 {
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragEnd( aX, aY, aMods ); } );
 }
 
 
-std::string KICADWEB::RouterDragCancel( int aBoard )
+std::string SHAREDCOPPER::RouterDragCancel( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.DragCancel(); } );
 }
 
 
-void KICADWEB::RouterViewChanged( int aBoard )
+void SHAREDCOPPER::RouterViewChanged( int aBoard )
 {
     if( WEB_ROUTER_TOOL* tool = routerOf( aBoard, false ) )
     {

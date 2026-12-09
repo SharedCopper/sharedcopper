@@ -97,7 +97,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.collab?.session, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.collab?.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -111,12 +111,12 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.kicadweb.project.session.settled(20000), window.kicadweb.collab.session.settled(20000)]))));
+    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.sharedcopper.project.session.settled(20000), window.sharedcopper.collab.session.settled(20000)]))));
     const srv = await schServer();
     const bseq = await boardSeq();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.kicadweb.project.session.serverSeq, window.kicadweb.collab.session.serverSeq])));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.sharedcopper.project.session.serverSeq, window.sharedcopper.collab.session.serverSeq])));
     if (seqs.every(([s, b]) => s === srv.seq && b === bseq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
       const schAgree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       last = { schSeq: srv.seq, boardSeq: bseq, schAgree };
       if (schAgree) return { converged: true, ...last };
@@ -127,7 +127,7 @@ async function converge(pages) {
 }
 
 /** The schematic's links as a page's core lists them now. */
-const linksOf = (p) => ev(p, () => window.kicadweb.project.decoupling.refresh());
+const linksOf = (p) => ev(p, () => window.sharedcopper.project.decoupling.refresh());
 const linkOf = async (p, cap) => (await linksOf(p)).find((l) => l.capRef === cap) ?? null;
 /** The capacitor symbol's "Decouples" field in the server's sheets ("" for none). */
 const fieldOnServer = async (cap) => {
@@ -147,7 +147,7 @@ const frame = (p, path, a, b) =>
   ev(
     p,
     async ({ path, a, b }) => {
-      const prj = window.kicadweb.project;
+      const prj = window.sharedcopper.project;
       if (prj.current()?.path !== path) await prj.showSheet(path);
       const r = document.getElementById("sch-canvas").getBoundingClientRect();
       const span = Math.max(Math.abs(b[0] - a[0]) / r.width, Math.abs(b[1] - a[1]) / r.height) * 2;
@@ -157,13 +157,13 @@ const frame = (p, path, a, b) =>
   );
 const centre = ([x, y, w, h]) => [x + w / 2, y + h / 2];
 /** Page coordinates of a schematic point (nm). */
-const client = async (p, [x, y]) => ev(p, ({ x, y }) => window.kicadweb.project.toClient(x, y), { x, y });
+const client = async (p, [x, y]) => ev(p, ({ x, y }) => window.sharedcopper.project.toClient(x, y), { x, y });
 /** Page coordinates near a pin's end where a click takes that pin (as a user aims along it). */
 const pinPoint = (p, [x, y], number) =>
   ev(
     p,
     async ({ x, y, number }) => {
-      const prj = window.kicadweb.project;
+      const prj = window.sharedcopper.project;
       const r = document.getElementById("sch-canvas").getBoundingClientRect();
       for (const d of [0, 254000, 508000, 762000, 1016000, 1270000]) {
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -181,7 +181,7 @@ const pinPoint = (p, [x, y], number) =>
 /** Pixels of the decoupling links' amber (laid over a light sheet) in the schematic's frame now. */
 const amber = (p) =>
   ev(p, async () => {
-    const { rgba } = await window.kicadweb.project.snapshot();
+    const { rgba } = await window.sharedcopper.project.snapshot();
     const px = new Uint8Array(rgba);
     let n = 0;
     for (let i = 0; i < px.length; i += 4) {
@@ -196,7 +196,7 @@ const pick = async (p, at, tap = false) => {
   await p.page.waitForTimeout(400);
 };
 const seqMoves = async (p, from) => {
-  await p.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, from, { timeout: 30000 });
+  await p.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, from, { timeout: 30000 });
 };
 
 try {
@@ -215,11 +215,11 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
 
   // Capacitors and the parts they could decouple (the board's candidates), placed on one sheet
-  const caps = await ev(alice, () => window.kicadweb.collab.decouplingCandidates());
-  const placed = async (refs) => ev(alice, (r) => window.kicadweb.project.findSymbols(r), refs);
+  const caps = await ev(alice, () => window.sharedcopper.collab.decouplingCandidates());
+  const placed = async (refs) => ev(alice, (r) => window.sharedcopper.project.findSymbols(r), refs);
   const pairs = [];
   for (const c of caps) {
     if (c.claim) continue;
@@ -287,7 +287,7 @@ try {
     const seq0 = (await schServer()).seq;
     await frame(alice, B.capSym.path, centre(B.capSym.bbox), centre(B.partSym.bbox));
     // the pin B's part has on the supply net (its link without one ends there), aimed at
-    await ev(alice, ({ uuid, part }) => window.kicadweb.project.setField(uuid, { name: "Decouples", text: part }), { uuid: B.capSym.uuid, part: B.part });
+    await ev(alice, ({ uuid, part }) => window.sharedcopper.project.setField(uuid, { name: "Decouples", text: part }), { uuid: B.capSym.uuid, part: B.part });
     await converge([alice, bob]);
     const free = await linkOf(alice, B.cap);
     const seq1 = (await schServer()).seq;
@@ -312,10 +312,10 @@ try {
 
   // L4 undo is one step everywhere; redo brings it back
   {
-    await ev(alice, () => window.kicadweb.project.undo());
+    await ev(alice, () => window.sharedcopper.project.undo());
     const c = await converge([alice, bob]);
     const undone = await linkOf(bob, B.cap);
-    await ev(alice, () => window.kicadweb.project.redo());
+    await ev(alice, () => window.sharedcopper.project.redo());
     const c2 = await converge([alice, bob]);
     const redone = await linkOf(bob, B.cap);
     step({
@@ -329,16 +329,16 @@ try {
   // L5 a claim with no such part: listed with its problem; its row shows the capacitor's sheet and selects it
   {
     const C = pairs[3] ?? D;
-    await ev(bob, ({ uuid }) => window.kicadweb.project.setField(uuid, { name: "Decouples", text: "U999" }), { uuid: C.capSym.uuid });
+    await ev(bob, ({ uuid }) => window.sharedcopper.project.setField(uuid, { name: "Decouples", text: "U999" }), { uuid: C.capSym.uuid });
     const c = await converge([alice, bob]);
     await alice.page.waitForFunction((cap) => !!document.querySelector(`#sch-decoupling .decoupling-row[data-cap="${cap}"].erc-error`), C.cap, { timeout: 30000 });
     const l = await linkOf(alice, C.cap);
     // from another sheet if there is one
-    const other = await ev(alice, (path) => window.kicadweb.project.sheets().find((s) => s.path !== path)?.path ?? null, C.capSym.path);
-    if (other) await ev(alice, (p) => window.kicadweb.project.showSheet(p), other);
+    const other = await ev(alice, (path) => window.sharedcopper.project.sheets().find((s) => s.path !== path)?.path ?? null, C.capSym.path);
+    if (other) await ev(alice, (p) => window.sharedcopper.project.showSheet(p), other);
     await alice.page.locator(`#sch-decoupling .decoupling-row[data-cap="${C.cap}"] .erc-go`).click();
     await alice.page.waitForTimeout(500);
-    const shown = await ev(alice, () => ({ sheet: window.kicadweb.project.current()?.path, selection: window.kicadweb.project.tools.selection }));
+    const shown = await ev(alice, () => ({ sheet: window.sharedcopper.project.current()?.path, selection: window.sharedcopper.project.tools.selection }));
     step({
       name: "L5 a claim with no such part is listed with its problem; its row shows the capacitor's sheet and selects it",
       ok: c.converged && l?.claim === "U999" && l.part === null && /No part U999/.test(l.problem ?? "") && shown.sheet === C.capSym.path &&
@@ -354,11 +354,11 @@ try {
 
   // L6 Update PCB carries the symbols' fields to the footprints: the board's links have them
   {
-    await ev(alice, () => window.kicadweb.project.updatePcb.show());
+    await ev(alice, () => window.sharedcopper.project.updatePcb.show());
     await alice.page.waitForTimeout(500);
-    const r = await ev(alice, () => window.kicadweb.project.updatePcb.apply().then((x) => ({ ok: x.ok, error: x.error, ops: x.ops?.length ?? 0 })));
+    const r = await ev(alice, () => window.sharedcopper.project.updatePcb.apply().then((x) => ({ ok: x.ok, error: x.error, ops: x.ops?.length ?? 0 })));
     const c = await converge([alice, bob]);
-    const board = await ev(bob, () => window.kicadweb.collab.decouplingLinks());
+    const board = await ev(bob, () => window.sharedcopper.collab.decouplingLinks());
     const a = board.find((l) => l.capRef === A.cap);
     const b = board.find((l) => l.capRef === B.cap);
     const sch = await linkOf(bob, B.cap);
@@ -392,7 +392,7 @@ try {
   // L8 phone width: the panel fits; taps link a capacitor
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="decoupling"]').tap();
     await phone.page.waitForFunction(() => !document.getElementById("sch-decoupling").hidden, null, { timeout: 30000 });
     await phone.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).tap();

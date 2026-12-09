@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: scripted Update PCB / Update Schematic from PCB for the core-level test (`core-harness
+ * SharedCopper: scripted Update PCB / Update Schematic from PCB for the core-level test (`core-harness
  * project sync`). Three copies of one project (board and schematic), as two clients ("a", "b") and the
  * server ("s") hold them; each step is one client's edit in its own copies, its op groups applied by
  * the server copy (CollabApply / SchCollabApply, as server/src/session.ts) and the server's canonical
@@ -35,16 +35,16 @@
  * whether they agree; "ok" when every step worked and converged.
  */
 
-#ifndef KICADWEB_PROJECT_SYNC_SCRIPT_H
-#define KICADWEB_PROJECT_SYNC_SCRIPT_H
+#ifndef SHAREDCOPPER_PROJECT_SYNC_SCRIPT_H
+#define SHAREDCOPPER_PROJECT_SYNC_SCRIPT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Run the script on three loaded copies (board and schematic handles of each); returns JSON.
 std::string RunProjectSyncScript( const int aBoards[3], const int aSchs[3], const std::string& aLibRoot,
                                   const std::string& aScriptJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

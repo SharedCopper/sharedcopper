@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: a board's custom design rules (KiCad's <board>.kicad_dru) inside the board document's project
+ * SharedCopper: a board's custom design rules (KiCad's <board>.kicad_dru) inside the board document's project
  * file, under "sharedcopper.design_rules" (M11 e2b). The project file is what every load of the board takes
  * (the editor's copies, the server's document, its history and its jobs), so the rules travel with it:
  * loading a board writes them to <board>.kicad_dru, where KiCad's DRC engine reads them; Board Setup's
@@ -9,15 +9,15 @@
  * <project>.kicad_dru again and a .kicad_pro without the key (StripDesignRules()).
  */
 
-#ifndef KICADWEB_DESIGN_RULES_H
-#define KICADWEB_DESIGN_RULES_H
+#ifndef SHAREDCOPPER_DESIGN_RULES_H
+#define SHAREDCOPPER_DESIGN_RULES_H
 
 #include <optional>
 #include <string>
 
 class BOARD;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The rules a project file's text holds, or nothing when it has none of them (a project file as KiCad
 /// writes one).
@@ -44,6 +44,6 @@ void SetBoardRules( BOARD& aBoard, const std::string& aRules );
 /// board, JSON {"ok": no error, "messages": [{"severity": "error"|"warning"|"info", "text", "line"?,
 /// "column"?}]}.
 std::string CheckDesignRules( int aBoard, const std::string& aRules );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -28,7 +28,7 @@ image_tag() {
   local name=$1
   local h
   h=$(sha256sum "$ROOT/docker/$name.Dockerfile" | cut -c1-12)
-  printf 'kicadweb-%s:%s' "$name" "$h"
+  printf 'sharedcopper-%s:%s' "$name" "$h"
 }
 
 ensure_image() {

@@ -1,15 +1,15 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb replacement for KiCad common/font/fontconfig.cpp (Copyright The KiCad Developers,
+ * SharedCopper replacement for KiCad common/font/fontconfig.cpp (Copyright The KiCad Developers,
  * GPL-3.0-or-later). A browser has no Fontconfig and no system font directories, so this
  * implements the same FONTCONFIG interface over a small font index:
  *
  *  - every font file in the directories listed in $KICAD_WEB_FONT_DIRS (colon-separated,
  *    default "/fonts"), which the host mounts into the virtual filesystem, or, when
- *    $KICAD_WEB_FONT_INDEX names one, the index of such a directory that KICADWEB_FontIndex()
+ *    $KICAD_WEB_FONT_INDEX names one, the index of such a directory that SHAREDCOPPER_FontIndex()
  *    wrote (the browser: it fetches a font file only when a text first uses that font,
- *    through the host's Module.kicadWebFetchFont), and
+ *    through the host's Module.sharedCopperFetchFont), and
  *  - the embedded font files a document passes in (aEmbeddedFiles).
  *
  * Family and style names come from FreeType, and the bold/italic classification and the
@@ -129,7 +129,7 @@ void scanDir( const std::string& aDir, const std::string& aRel = {} )
 }
 
 
-/// The index KICADWEB_FontIndex() wrote: one face per line, "file\tindex\tfamily\tstyle", the
+/// The index SHAREDCOPPER_FontIndex() wrote: one face per line, "file\tindex\tfamily\tstyle", the
 /// files relative to the index's directory, in the order a scan of that directory finds them.
 void readIndex( const std::string& aPath )
 {
@@ -179,7 +179,7 @@ bool ensurePresent( const FACE& aFace )
                        var path = UTF8ToString( $0 );
                        if( FS.analyzePath( path ).exists )
                            return 1;
-                       var fetchFont = Module["kicadWebFetchFont"];
+                       var fetchFont = Module["sharedCopperFetchFont"];
                        if( !fetchFont )
                            return 0;
                        var data = fetchFont( UTF8ToString( $1 ) );
@@ -261,7 +261,7 @@ void styleFlags( const wxString& aStyle, bool aWantBold, bool& aHasBold, bool& a
 
 /// The font index of the scanned directories, as readIndex() reads it (the server serves its
 /// own core's, so a browser knows every pinned face without downloading the files).
-std::string KICADWEB_FontIndex()
+std::string SHAREDCOPPER_FontIndex()
 {
     std::lock_guard lock( g_mutex );
     ensureScanned();
@@ -284,7 +284,7 @@ REPORTER* FONTCONFIG::s_reporter = nullptr;
 
 wxString FONTCONFIG::Version()
 {
-    return wxS( "kicadweb-index" );
+    return wxS( "sharedcopper-index" );
 }
 
 

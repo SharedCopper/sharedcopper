@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links (see decoupling.h, plans/decoupling-links.md).
+ * SharedCopper decoupling links (see decoupling.h, plans/decoupling-links.md).
  * Adding a footprint field follows BOARD_NETLIST_UPDATER::updateFootprintParameters (KiCad,
  * Copyright CERN and The KiCad Developers, GPL-3.0-or-later).
  */
@@ -166,7 +166,7 @@ constexpr double FORBIDDEN = 1e15;
 /// One link being worked out.
 struct PENDING
 {
-    KICADWEB::DECOUPLING_LINK link;
+    SHAREDCOPPER::DECOUPLING_LINK link;
     std::set<int>             supply;    ///< net codes the capacitor shares with its part, grounds aside
     std::vector<const PAD*>   choices;   ///< the part's pads it may end at
     bool                      small = false;
@@ -193,7 +193,7 @@ const PAD* nearestPad( const std::vector<const PAD*>& aPads, const VECTOR2I& aFr
 }
 
 
-void endAt( PENDING& aPending, const PAD* aPad, KICADWEB::DECOUPLING_PIN aPin )
+void endAt( PENDING& aPending, const PAD* aPad, SHAREDCOPPER::DECOUPLING_PIN aPin )
 {
     aPending.link.pad = aPad;
     aPending.link.pin = aPin;
@@ -269,9 +269,9 @@ void matchSmall( std::vector<PENDING*>& aCaps, const std::set<const PAD*>& aTake
     for( size_t i = 0; i < aCaps.size(); ++i )
     {
         if( assigned[i] )
-            endAt( *aCaps[i], assigned[i], KICADWEB::DECOUPLING_PIN::MATCHED );
+            endAt( *aCaps[i], assigned[i], SHAREDCOPPER::DECOUPLING_PIN::MATCHED );
         else if( const PAD* pad = nearestPad( aCaps[i]->choices, aCaps[i]->link.from ) )
-            endAt( *aCaps[i], pad, KICADWEB::DECOUPLING_PIN::NEAREST );
+            endAt( *aCaps[i], pad, SHAREDCOPPER::DECOUPLING_PIN::NEAREST );
     }
 }
 
@@ -292,8 +292,8 @@ bool isMandatoryName( const wxString& aName )
 } // namespace
 
 
-std::optional<KICADWEB::DECOUPLING_CLAIM>
-KICADWEB::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
+std::optional<SHAREDCOPPER::DECOUPLING_CLAIM>
+SHAREDCOPPER::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 {
     const PCB_FIELD* field = aFootprint.GetField( wxString::FromUTF8( DECOUPLES_FIELD ) );
 
@@ -304,8 +304,8 @@ KICADWEB::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 }
 
 
-std::optional<KICADWEB::DECOUPLING_CLAIM>
-KICADWEB::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
+std::optional<SHAREDCOPPER::DECOUPLING_CLAIM>
+SHAREDCOPPER::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 {
     auto it = m_claims.find( aFootprint.GetReference() );
 
@@ -319,15 +319,15 @@ KICADWEB::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) co
 }
 
 
-bool KICADWEB::REFERENCE_DECOUPLING_SOURCE::Claims( const wxString& aReference ) const
+bool SHAREDCOPPER::REFERENCE_DECOUPLING_SOURCE::Claims( const wxString& aReference ) const
 {
     auto it = m_claims.find( aReference );
     return it != m_claims.end() && ParseDecouplingClaim( it->second ).has_value();
 }
 
 
-std::vector<KICADWEB::DECOUPLING_LINK> KICADWEB::DecouplingLinks( const BOARD& aBoard,
-                                                                  const DECOUPLING_SOURCE& aSource )
+std::vector<SHAREDCOPPER::DECOUPLING_LINK> SHAREDCOPPER::DecouplingLinks( const BOARD& aBoard,
+                                                                          const DECOUPLING_SOURCE& aSource )
 {
     std::map<wxString, const FOOTPRINT*> byRef;
 
@@ -458,14 +458,14 @@ std::vector<KICADWEB::DECOUPLING_LINK> KICADWEB::DecouplingLinks( const BOARD& a
 }
 
 
-KICADWEB::DECOUPLING_VIEW_ITEM::DECOUPLING_VIEW_ITEM( const BOARD* aBoard ) :
+SHAREDCOPPER::DECOUPLING_VIEW_ITEM::DECOUPLING_VIEW_ITEM( const BOARD* aBoard ) :
         EDA_ITEM( NOT_USED ),
         m_board( aBoard )
 {
 }
 
 
-const BOX2I KICADWEB::DECOUPLING_VIEW_ITEM::ViewBBox() const
+const BOX2I SHAREDCOPPER::DECOUPLING_VIEW_ITEM::ViewBBox() const
 {
     // Lines run between any two parts: always in view, culled per line in ViewDraw
     BOX2I bbox;
@@ -474,7 +474,7 @@ const BOX2I KICADWEB::DECOUPLING_VIEW_ITEM::ViewBBox() const
 }
 
 
-void KICADWEB::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+void SHAREDCOPPER::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 {
     std::vector<DECOUPLING_LINK> links = DecouplingLinks( *m_board, FIELD_DECOUPLING_SOURCE() );
 
@@ -530,7 +530,7 @@ void KICADWEB::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) 
 }
 
 
-std::string KICADWEB::ListDecouplingLinks( int aBoard )
+std::string SHAREDCOPPER::ListDecouplingLinks( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -563,7 +563,7 @@ std::string KICADWEB::ListDecouplingLinks( int aBoard )
 }
 
 
-std::string KICADWEB::DecouplingCandidates( int aBoard )
+std::string SHAREDCOPPER::DecouplingCandidates( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -656,7 +656,7 @@ std::string KICADWEB::DecouplingCandidates( int aBoard )
 }
 
 
-std::string KICADWEB::EditSetFields( int aBoard, const std::string& aChangesJson )
+std::string SHAREDCOPPER::EditSetFields( int aBoard, const std::string& aChangesJson )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -773,7 +773,7 @@ std::string KICADWEB::EditSetFields( int aBoard, const std::string& aChangesJson
 }
 
 
-const char* KICADWEB::DecouplingPinName( DECOUPLING_PIN aPin )
+const char* SHAREDCOPPER::DecouplingPinName( DECOUPLING_PIN aPin )
 {
     switch( aPin )
     {

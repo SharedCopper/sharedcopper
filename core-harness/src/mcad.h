@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb ECAD-MCAD exchange, the board side (plans/mcad-sync.md). The board's mechanical and
+ * SharedCopper ECAD-MCAD exchange, the board side (plans/mcad-sync.md). The board's mechanical and
  * copper geometry goes out as one neutral model (JSON), and a mechanical tool's changes come back in
  * as one capturing commit: one op group, one undo step. The exchange formats (EDMD/IDX, the
  * SolidWorks add-in's protocol) live outside the core (server/src/mcad/), so any MCAD tool plugs in
@@ -58,18 +58,18 @@
  * checked first; one that fails is reported and left out, the rest go in as one commit.
  */
 
-#ifndef KICADWEB_MCAD_H
-#define KICADWEB_MCAD_H
+#ifndef SHAREDCOPPER_MCAD_H
+#define SHAREDCOPPER_MCAD_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The board's mechanical and copper geometry (see above), or {"ok": false, "error"}.
 std::string McadExport( int aBoard, const std::string& aOptionsJson );
 
 /// Apply an MCAD tool's changes (see above) to the board as one capturing commit.
 std::string McadApply( int aBoard, const std::string& aChangesJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

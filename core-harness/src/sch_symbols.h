@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: symbols from KiCad's libraries for the schematic (the symbol chooser's side of
+ * SharedCopper: symbols from KiCad's libraries for the schematic (the symbol chooser's side of
  * eeschema). A library is a .kicad_symdir (KiCad 10's one file per symbol) or a .kicad_sym in the
  * core's filesystem, written there by the host (the browser fetches one library at a time from the
  * server's /symlib/, scripts/symlib/); KiCad's own s-expression library plugin reads it, and the
@@ -9,15 +9,15 @@
  * Placing it is the drawing tools' "symbol" tool (sch_drawing.h, KiCad's PlaceSymbol()).
  */
 
-#ifndef KICADWEB_SCH_SYMBOLS_H
-#define KICADWEB_SCH_SYMBOLS_H
+#ifndef SHAREDCOPPER_SCH_SYMBOLS_H
+#define SHAREDCOPPER_SCH_SYMBOLS_H
 
 #include <memory>
 #include <string>
 
 class LIB_SYMBOL;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The flattened library symbol @a aName of the library @a aLib (its nickname) at @a aLibPath, or
 /// null with *aError set. Cached by path and name (the library files do not change).
@@ -35,6 +35,6 @@ std::string SchLibSymbolPreview( const std::string& aLibPath, const std::string&
 /// .kicad_symdir under @a aRoot: the path to load it from (hosts without a browser's fetch: the
 /// CLI's edit script).
 std::string SchWriteSymbolLibrary( const std::string& aRoot, const std::string& aLib, const std::string& aBundleJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

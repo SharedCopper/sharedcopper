@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb board drawing tools: pcbnew's DRAWING_TOOL registered in the board's tool manager and
+ * SharedCopper board drawing tools: pcbnew's DRAWING_TOOL registered in the board's tool manager and
  * driven one UI event per call (KiCad patch 0094 gives its loops host steps: HostStart(),
  * HostEvent()). What a click draws, the angle snap and its Ctrl override, the grid and magnetic
  * snapping, the arc modes and tangent arcs, chained lines and Bezier curves, the line width steps,
@@ -21,12 +21,12 @@
  * a drawn arc, rectangle, circle or curve), "error"?}.
  */
 
-#ifndef KICADWEB_PCB_DRAWING_H
-#define KICADWEB_PCB_DRAWING_H
+#ifndef SHAREDCOPPER_PCB_DRAWING_H
+#define SHAREDCOPPER_PCB_DRAWING_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Make {"tool"} the running tool (anything in progress with the previous one is dropped), with
 /// "arcMode"?: "center"|"startEndMid"|"startEndCenter"|"tangent"|"startDirEnd" (the Draw Arc
@@ -51,6 +51,6 @@ void PcbDrawViewChanged( int aBoard );
 
 /// The board is freed.
 void PcbDrawForget( int aBoard );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

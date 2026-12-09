@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb buffer GAL (see buffer_gal.h): CAIRO_GAL's buffer and compositor handling
+ * SharedCopper buffer GAL (see buffer_gal.h): CAIRO_GAL's buffer and compositor handling
  * (common/gal/cairo/cairo_gal.cpp) without the wxWindow.
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
@@ -24,7 +24,7 @@ double msSince( CLOCK::time_point aStart )
 } // namespace
 
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 
 CAIRO_BUFFER_GAL::CAIRO_BUFFER_GAL( GAL_DISPLAY_OPTIONS& aOptions, int aWidth, int aHeight ) :
@@ -237,4 +237,4 @@ void CAIRO_BUFFER_GAL::toRgba()
     }
 }
 
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER

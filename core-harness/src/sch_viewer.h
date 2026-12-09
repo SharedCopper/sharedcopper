@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic viewer: eeschema's own SCH_VIEW + SCH_PAINTER drawing one sheet of a loaded
+ * SharedCopper schematic viewer: eeschema's own SCH_VIEW + SCH_PAINTER drawing one sheet of a loaded
  * schematic (schematic.h) through the same GALs as the board viewer (viewer.h): KiCad's Cairo GAL
  * into a pixel buffer, or GAL_MODERN on WebGPU into the page's canvas. One viewer shows one sheet
  * path at a time, as eeschema's canvas shows the current sheet.
@@ -11,8 +11,8 @@
  * Sheet paths are KIID paths as text ("/" is the root sheet, "/<sheet uuid>/..." below it).
  */
 
-#ifndef KICADWEB_SCH_VIEWER_H
-#define KICADWEB_SCH_VIEWER_H
+#ifndef SHAREDCOPPER_SCH_VIEWER_H
+#define SHAREDCOPPER_SCH_VIEWER_H
 
 #include <cstdint>
 #include <set>
@@ -21,7 +21,7 @@
 class SCH_ITEM;
 class SCH_SCREEN;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Viewer handles start here, so one handle space can serve both viewers (embind.cpp dispatches).
 constexpr int SCH_VIEWER_FIRST_HANDLE = 1 << 20;
@@ -113,6 +113,6 @@ std::string SchNetSheets( int aSchHandle, const std::string& aNet );
 ///   "background": "#rrggbb", "drawingSheet": bool, "antialias": "none" | "fast" | "good"
 ///   "decoupling": bool     the decoupling links overlay (sch_decoupling.h; on by default)
 void SchViewerConfigure( int aViewer, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

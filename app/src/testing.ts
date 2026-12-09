@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Hooks for the headless browser tests (app/test/run.mjs), on window.kicadweb:
+// Hooks for the headless browser tests (app/test/run.mjs), on window.sharedcopper:
 //   compareLayer()  render one layer exactly where kicad-cli's PNG plot puts it and diff the two
 //                   coverage masks
 //   snapshotPng()   the current view (or a plot-aligned view) as PNG
@@ -64,7 +64,7 @@ export function installTestHooks(h: Hooks) {
 
   const nextFrame = (minSeq: number) =>
     new Promise<FrameEvent>((resolve) => {
-      const off = client.on("kicadweb.viewer.v1.Frame", (f) => {
+      const off = client.on("sharedcopper.viewer.v1.Frame", (f) => {
         if (f.surface === "board" && f.seq >= minSeq) {
           off();
           resolve(f);
@@ -73,7 +73,7 @@ export function installTestHooks(h: Hooks) {
     });
 
   async function layerId(canonical: string) {
-    const { layers } = await client.request("kicadweb.viewer.v1.Layers", {});
+    const { layers } = await client.request("sharedcopper.viewer.v1.Layers", {});
     // kicad-cli takes the short aliases too
     const aliases: Record<string, string> = { "F.SilkS": "F.Silkscreen", "B.SilkS": "B.Silkscreen" };
     const want = aliases[canonical] ?? canonical;
@@ -83,9 +83,9 @@ export function installTestHooks(h: Hooks) {
   }
 
   async function plotAlignedSnapshot(dpi: number, width: number, height: number, options: ViewerOptions) {
-    await client.request("kicadweb.viewer.v1.Configure", options);
-    await client.request("kicadweb.viewer.v1.SetViewport", { x0: 0, y0: 0, nmPerPixel: NM_PER_INCH / dpi, width, height });
-    return client.request("kicadweb.viewer.v1.Snapshot", {});
+    await client.request("sharedcopper.viewer.v1.Configure", options);
+    await client.request("sharedcopper.viewer.v1.SetViewport", { x0: 0, y0: 0, nmPerPixel: NM_PER_INCH / dpi, width, height });
+    return client.request("sharedcopper.viewer.v1.Snapshot", {});
   }
 
   /**
@@ -181,7 +181,7 @@ export function installTestHooks(h: Hooks) {
       }
     }
 
-    await client.request("kicadweb.viewer.v1.Configure", { isolateLayer: -1, antialias: "fast" });
+    await client.request("sharedcopper.viewer.v1.Configure", { isolateLayer: -1, antialias: "fast" });
     return {
       layer,
       dpi,
@@ -204,7 +204,7 @@ export function installTestHooks(h: Hooks) {
           ratsnest: false,
           background: opts.background,
         })
-      : await client.request("kicadweb.viewer.v1.Snapshot", {});
+      : await client.request("sharedcopper.viewer.v1.Snapshot", {});
     return {
       width: snap.width,
       height: snap.height,
@@ -216,7 +216,7 @@ export function installTestHooks(h: Hooks) {
   /** WebGPU: the GPU's report for a frame (FrameGpu), which follows the frame itself. */
   const gpuDone = (frame: number) =>
     new Promise<{ gpuMs: number; at: number }>((resolve) => {
-      const off = client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
+      const off = client.on("sharedcopper.viewer.v1.FrameGpu", (g) => {
         if (g.frame === frame) {
           off();
           resolve({ gpuMs: g.gpuMs, at: performance.now() });
@@ -272,8 +272,8 @@ export function installTestHooks(h: Hooks) {
   }
 
   async function resize(width: number, height: number) {
-    await client.request("kicadweb.viewer.v1.Resize", { width, height });
-    await client.request("kicadweb.viewer.v1.Snapshot", {});
+    await client.request("sharedcopper.viewer.v1.Resize", { width, height });
+    await client.request("sharedcopper.viewer.v1.Snapshot", {});
   }
 
   /** Draw with another renderer (a new canvas), as the toolbar's renderer switch does. */
@@ -289,7 +289,7 @@ export function installTestHooks(h: Hooks) {
 
   /** Render the current view now and keep its pixels as @a name (after the requests already sent). */
   async function keepFrame(name: string) {
-    const snap = await client.request("kicadweb.viewer.v1.Snapshot", {});
+    const snap = await client.request("sharedcopper.viewer.v1.Snapshot", {});
     kept.set(name, new Uint8ClampedArray(snap.rgba));
   }
 
@@ -322,9 +322,9 @@ export function installTestHooks(h: Hooks) {
       }),
     );
     const t = performance.now();
-    const opened = await client.request("kicadweb.sch.v1.Open", { files: bytes, root }, Object.values(bytes));
+    const opened = await client.request("sharedcopper.sch.v1.Open", { files: bytes, root }, Object.values(bytes));
     const loadMs = performance.now() - t;
-    const attached = await client.request("kicadweb.viewer.v1.Attach", { board: 0, width: 64, height: 64, renderer, surface: "sch" });
+    const attached = await client.request("sharedcopper.viewer.v1.Attach", { board: 0, width: 64, height: 64, renderer, surface: "sch" });
     return { sheets: opened.sheets, loadMs, renderer: attached.renderer, fallback: attached.fallback };
   }
 
@@ -401,10 +401,10 @@ export function installTestHooks(h: Hooks) {
     const tol = opts.tolerancePx ?? 1;
     const ref = await decodePng(refUrl);
     const { width: w, height: hgt } = ref;
-    const { sheet } = await client.request("kicadweb.sch.v1.ShowSheet", { path });
-    await client.request("kicadweb.viewer.v1.Configure", { surface: "sch", print: true, drawingSheet: opts.drawingSheet, antialias: "fast" });
-    await client.request("kicadweb.viewer.v1.SetViewport", { surface: "sch", x0: 0, y0: 0, nmPerPixel: NM_PER_INCH / dpi, width: w, height: hgt });
-    const snap = await client.request("kicadweb.viewer.v1.Snapshot", { surface: "sch" });
+    const { sheet } = await client.request("sharedcopper.sch.v1.ShowSheet", { path });
+    await client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", print: true, drawingSheet: opts.drawingSheet, antialias: "fast" });
+    await client.request("sharedcopper.viewer.v1.SetViewport", { surface: "sch", x0: 0, y0: 0, nmPerPixel: NM_PER_INCH / dpi, width: w, height: hgt });
+    const snap = await client.request("sharedcopper.viewer.v1.Snapshot", { surface: "sch" });
     const ours = new Uint8ClampedArray(snap.rgba);
     if (snap.width !== w || snap.height !== hgt) throw new Error(`drew ${snap.width}x${snap.height}, reference ${w}x${hgt}`);
     const n = w * hgt;
@@ -473,10 +473,10 @@ export function installTestHooks(h: Hooks) {
   }
 
   /** Free the schematic loaded by schOpen. */
-  const schClose = () => client.request("kicadweb.sch.v1.Close", {});
+  const schClose = () => client.request("sharedcopper.sch.v1.Close", {});
 
   Object.assign(window, {
-    kicadweb: {
+    sharedcopper: {
       ...h,
       schOpen,
       compareSheet,

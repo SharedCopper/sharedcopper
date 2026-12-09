@@ -9,7 +9,7 @@ and compiled the GLX swap-interval path, which needs X11 ("no member named
 'wxGetX11Display'").  Exclude Emscripten from the Unix branch, as PCBJam's
 port does.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---

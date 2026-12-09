@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic ERC: eeschema's Electrical Rules Checker (ERC_TESTER with the project's ERC
+ * SharedCopper schematic ERC: eeschema's Electrical Rules Checker (ERC_TESTER with the project's ERC
  * settings and severities, as its ERC dialog runs it) on the schematic as it is, its markers placed
  * on their sheets (the viewer draws them as eeschema's canvas does), and the violations as the
  * dialog lists them. A server job runs the same on a copy of the document at one seq; its report's
@@ -19,14 +19,14 @@
  * marker's IPC-API protobuf, base64)}]}, violations sorted by severity, sheet, position and key.
  */
 
-#ifndef KICADWEB_SCH_ERC_H
-#define KICADWEB_SCH_ERC_H
+#ifndef SHAREDCOPPER_SCH_ERC_H
+#define SHAREDCOPPER_SCH_ERC_H
 
 #include <string>
 
 class SCHEMATIC;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The collaborative item that is the project's ERC exclusion set.
 inline constexpr const char* ERC_EXCLUSIONS_KIID = "erc-exclusions";
@@ -56,6 +56,6 @@ bool SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string& aState, std::
 
 /// The project file's path in the project (where the exclusion set is kept).
 std::string SchProjectFileRel( SCHEMATIC& aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

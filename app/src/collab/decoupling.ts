@@ -2,7 +2,7 @@
 //
 // Decoupling suggester: from the schematic, which part each bypass capacitor belongs to, as a value
 // for its "Decouples" field (core-harness/src/decoupling.h), for the user to confirm. The board says
-// which parts share the capacitor's supply net (kicadweb.board.v1.DecouplingCandidates); the schematic
+// which parts share the capacitor's supply net (sharedcopper.board.v1.DecouplingCandidates); the schematic
 // says which of them it was drawn with. Signals, strongest first:
 //
 // 1. a box drawn around the capacitor (rectangle, text box, rule area) holding one candidate;

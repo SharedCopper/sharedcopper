@@ -32,12 +32,12 @@ export interface PlacementDialogDeps {
 
 /** Polar <-> Cartesian with KiCad's own functions (DIALOG_MOVE_EXACT::ToPolarDeg, FromPolar). */
 async function toPolar(client: CoreClient, x: number, y: number) {
-  const r = await client.request("kicadweb.edit.v1.Polar", { toPolar: [x, y] });
+  const r = await client.request("sharedcopper.edit.v1.Polar", { toPolar: [x, y] });
   return { r: r.r ?? 0, angle: r.angle ?? 0 };
 }
 
 async function fromPolar(client: CoreClient, r: number, angle: number) {
-  const v = await client.request("kicadweb.edit.v1.Polar", { fromPolar: [r, angle] });
+  const v = await client.request("sharedcopper.edit.v1.Polar", { fromPolar: [r, angle] });
   return { x: v.x ?? 0, y: v.y ?? 0 };
 }
 
@@ -183,7 +183,7 @@ export class MoveExactDialog {
     const { x, y } = this.deps.coords.localOrigin;
     const kiids = this.items;
     const r = await this.deps.session.edit(() =>
-      this.deps.client.request("kicadweb.edit.v1.MoveExact", { kiids, ...off, rotation, anchor, localOrigin: [x, y] }),
+      this.deps.client.request("sharedcopper.edit.v1.MoveExact", { kiids, ...off, rotation, anchor, localOrigin: [x, y] }),
     );
     if (!r.ok) {
       this.shell.error.textContent = r.error ?? "Move refused";
@@ -318,7 +318,7 @@ export class PositionRelativeDialog {
   private async reset(which: "a" | "b") {
     const reference = this.reference();
     if (!reference) return;
-    const info = await this.deps.client.request("kicadweb.edit.v1.PositionRelativeInfo", { kiids: this.items, reference });
+    const info = await this.deps.client.request("sharedcopper.edit.v1.PositionRelativeInfo", { kiids: this.items, reference });
     if (!info.ok) {
       this.shell.error.textContent = info.error ?? "";
       return;
@@ -337,7 +337,7 @@ export class PositionRelativeDialog {
     }
     const kiids = this.items;
     const r = await this.deps.session.edit(() =>
-      this.deps.client.request("kicadweb.edit.v1.PositionRelative", { kiids, reference, ...off }),
+      this.deps.client.request("sharedcopper.edit.v1.PositionRelative", { kiids, reference, ...off }),
     );
     if (!r.ok) {
       this.shell.error.textContent = r.error ?? "Move refused";
@@ -582,7 +582,7 @@ export class CreateArrayDialog {
       return false;
     }
     if (this.confirmed) req.confirmStacked = true;
-    const r = (await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.CreateArray", req))) as EditResult & {
+    const r = (await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.CreateArray", req))) as EditResult & {
       select?: string[];
       stacked?: number;
     };

@@ -10,7 +10,7 @@ functions in sch_view.cpp, ApplySchGalLayerOrder() and
 ApplySchGalLayerDeps( view, accelerated, retainedScene ), which the
 panel now calls.  No behaviour change.
 
-Lets a headless or offscreen schematic view (the KiCadWeb viewer) set up
+Lets a headless or offscreen schematic view (the SharedCopper viewer) set up
 its layers exactly as eeschema's canvas does, as pcb_view_layers.cpp
 does for pcbnew.
 

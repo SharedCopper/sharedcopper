@@ -7,7 +7,7 @@ The WebAssembly wx build has no wxWebView ("unknown type name
 'wxWebView'"), and the panel only hosts help, PCM and sign-in pages in the
 desktop UI.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -15,7 +15,7 @@ Assisted-by: Claude Code
  1 file changed, 3 insertions(+)
 
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index f2290a76351afb431ee4bf9c8a35b9b039e70f5b..492613ae798768b4b75478caf3e7b0cd9f5c9c3d 100644
+index 83d43875d45af2d4624b285f8d454fb4a7f5e138..c7a68e00fd5d3a457b2e49d0c1d37a5ecf2dc9e7 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -1132,6 +1132,9 @@ if( KICAD_WEB_CORE )

@@ -1,15 +1,15 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb buffer GAL: KiCad's CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL
+ * SharedCopper buffer GAL: KiCad's CAIRO_GAL_BASE with the buffer handling of CAIRO_GAL
  * (common/gal/cairo/cairo_gal.cpp) minus the wxWindow. It renders into a cairo image surface it
  * owns and converts each composited frame to straight RGBA for a browser canvas. Shared by the board
  * viewer (viewer.h) and the schematic viewer (sch_viewer.h).
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
-#ifndef KICADWEB_BUFFER_GAL_H
-#define KICADWEB_BUFFER_GAL_H
+#ifndef SHAREDCOPPER_BUFFER_GAL_H
+#define SHAREDCOPPER_BUFFER_GAL_H
 
 #include <gal/cairo/cairo_compositor.h>
 #include <gal/cairo/cairo_gal.h>
@@ -18,7 +18,7 @@
 #include <memory>
 #include <vector>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 
 class CAIRO_BUFFER_GAL : public KIGFX::CAIRO_GAL_BASE
@@ -65,6 +65,6 @@ private:
     double                                   m_convertMs = 0;
 };
 
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

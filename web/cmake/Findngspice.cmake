@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# KiCadWeb Find-module override. No simulator in the web core: provide only the header that
+# SharedCopper Find-module override. No simulator in the web core: provide only the header that
 # build_version.cpp includes (web/include/ngspice/sharedspice.h), no library.
 if( NOT EMSCRIPTEN )
     message( FATAL_ERROR "web/cmake is only for the Emscripten build" )

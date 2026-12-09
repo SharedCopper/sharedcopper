@@ -9,7 +9,7 @@
 
 ## Environment
 
-- Builds and the probe run on sentinel through `rbuild` (worktree `KiCadWeb-eaba44ff`); results pulled to `build/gpu/`.
+- Builds and the probe run on sentinel through `rbuild` (worktree `eaba44ff`); results pulled to `build/gpu/`.
 - Probe: `scripts/gpu-test.sh` -> `app/test/gpu.mjs` (headless Chromium, WebGPU on SwiftShader). Boards: ESP-XB2 head test copy, pic_programmer.
 - KiCad patches: edit and commit on branch `web` in `upstream/kicad`, then `scripts/export-kicad-patches.sh`.
 

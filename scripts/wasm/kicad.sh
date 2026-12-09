@@ -82,9 +82,9 @@ case ${1:-build} in
               "$ROOT"/web/wx-headless/*.{py,txt} "$BUILD"/wasm/stamps/wx
               [ -z "$EXTRA_SUBDIRS" ] || { echo "$EXTRA_SUBDIRS"; cat "$ROOT"/core-harness/CMakeLists.txt; }; } |
             sha256sum | cut -c1-16)
-    if [ ! -f "$B/build.ninja" ] || [ "$(cat "$B/.kicadweb-configure" 2>/dev/null)" != "$want" ]; then
+    if [ ! -f "$B/build.ninja" ] || [ "$(cat "$B/.sharedcopper-configure" 2>/dev/null)" != "$want" ]; then
       configure
-      echo "$want" >"$B/.kicadweb-configure"
+      echo "$want" >"$B/.sharedcopper-configure"
     fi
     ninja -C "$B" -j "$JOBS" ${KEEP_GOING:+-k 0} "$@" ;;
   status)

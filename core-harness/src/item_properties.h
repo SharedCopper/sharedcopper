@@ -1,18 +1,18 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: pcbnew's Properties panel (PCB_PROPERTIES_PANEL over PROPERTIES_PANEL) for the page's
+ * SharedCopper: pcbnew's Properties panel (PCB_PROPERTIES_PANEL over PROPERTIES_PANEL) for the page's
  * inspector (M11 d): KiCad's property system (PROPERTY_MANAGER) over one or many items, the
  * properties they all have, each with its common value or "mixed", and one commit that sets them on
  * every item. Board items: footprints, their pads, fields and texts, tracks, vias, zones, drawings.
  */
 
-#ifndef KICADWEB_ITEM_PROPERTIES_H
-#define KICADWEB_ITEM_PROPERTIES_H
+#ifndef SHAREDCOPPER_ITEM_PROPERTIES_H
+#define SHAREDCOPPER_ITEM_PROPERTIES_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// {"ok", "description", "count", "properties": [{"name", "group", "type": "string"|"bool"|"int"|
 /// "double"|"distance"|"area"|"angle"|"ratio"|"time"|"color"|"enum", "value" (nm, degrees; left out
@@ -32,6 +32,6 @@ std::string BoardSetItemProperties( int aBoard, const std::string& aJson );
 /// "removeCustomProperty" | "rename" (with "newName"), "name"}: {"ok", "ops"}. A new name must not be
 /// one of the first item's properties.
 std::string BoardItemPropertyKey( int aBoard, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

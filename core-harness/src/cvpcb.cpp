@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Assign Footprints, CvPcb's model without its frame (cvpcb.h).
+ * SharedCopper: Assign Footprints, CvPcb's model without its frame (cvpcb.h).
  */
 
 #include "cvpcb.h"
@@ -128,7 +128,7 @@ std::map<int, CVPCB_STATE> g_state;
 /// dummy "$noname" footprints cleared, sorted by reference.
 std::optional<json> readCvpcbNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist )
 {
-    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist(
+    if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist(
                 aSch, aAllowDuplicateSheetNames, aNetlist,
                 _( "Assigning footprints requires a fully annotated schematic." ) ) )
     {
@@ -193,7 +193,7 @@ json footprintInfoRows( const std::string& aLibDir, std::string* aError )
 } // namespace
 
 
-std::string KICADWEB::FootprintInfoRows( const std::string& aLibDir )
+std::string SHAREDCOPPER::FootprintInfoRows( const std::string& aLibDir )
 {
     std::string err;
     json        rows = footprintInfoRows( aLibDir, &err );
@@ -205,7 +205,7 @@ std::string KICADWEB::FootprintInfoRows( const std::string& aLibDir )
 }
 
 
-std::string KICADWEB::CvpcbSetFootprintInfo( const std::string& aJson )
+std::string SHAREDCOPPER::CvpcbSetFootprintInfo( const std::string& aJson )
 {
     json in = json::parse( aJson, nullptr, false );
 
@@ -229,7 +229,7 @@ std::string KICADWEB::CvpcbSetFootprintInfo( const std::string& aJson )
 }
 
 
-std::string KICADWEB::CvpcbSymbols( int aSch, const std::string& aLibRoot, bool aAllowDuplicateSheetNames )
+std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, bool aAllowDuplicateSheetNames )
 {
     if( !SchProject( aSch ) )
         return errorReply( "bad schematic handle" ).dump();
@@ -366,7 +366,7 @@ std::string KICADWEB::CvpcbSymbols( int aSch, const std::string& aLibRoot, bool 
 }
 
 
-std::string KICADWEB::CvpcbFootprints( int aSch, const std::string& aRequestJson )
+std::string SHAREDCOPPER::CvpcbFootprints( int aSch, const std::string& aRequestJson )
 {
     auto it = g_state.find( aSch );
 
@@ -422,7 +422,7 @@ std::string KICADWEB::CvpcbFootprints( int aSch, const std::string& aRequestJson
 }
 
 
-std::string KICADWEB::CvpcbAssign( int aSch, const std::string& aRequestJson )
+std::string SHAREDCOPPER::CvpcbAssign( int aSch, const std::string& aRequestJson )
 {
     if( !SchProject( aSch ) )
         return errorReply( "bad schematic handle" ).dump();
@@ -463,7 +463,7 @@ std::string KICADWEB::CvpcbAssign( int aSch, const std::string& aRequestJson )
 }
 
 
-std::string KICADWEB::CvpcbLibraryDir( int aSch, const std::string& aLibRoot, const std::string& aNickname )
+std::string SHAREDCOPPER::CvpcbLibraryDir( int aSch, const std::string& aLibRoot, const std::string& aNickname )
 {
     LIBRARY_SOURCE source( SchProject( aSch ), aLibRoot );
     return source.Dir( wx( aNickname ) );

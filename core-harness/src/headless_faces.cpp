@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the core's and the command line harness's faces besides pcbnew's (headless_app.h):
+ * SharedCopper: the core's and the command line harness's faces besides pcbnew's (headless_app.h):
  * eeschema and cvpcb's footprint services (which ERC and the netlist exporters ask for), and
  * kicad-cli's board export jobs. Compiled against pcbnew's headers.
  */
@@ -16,7 +16,7 @@
 #include <pgm_base.h>
 
 
-const KICADWEB::HEADLESS_FACES& KICADWEB::HeadlessFaces()
+const SHAREDCOPPER::HEADLESS_FACES& SHAREDCOPPER::HeadlessFaces()
 {
     static const HEADLESS_FACES faces = {
         []( KIWAY::FACE_T aFace ) -> KIFACE*

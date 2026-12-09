@@ -80,7 +80,7 @@ await mkdir(outDir, { recursive: true });
 
 // In the page: render the current viewer state now, as a PNG (base64) and a 0/1 coverage mask (red >= 128)
 async function snap() {
-  const s = await window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {});
+  const s = await window.sharedcopper.client.request("sharedcopper.viewer.v1.Snapshot", {});
   const rgba = new Uint8ClampedArray(s.rgba);
   const c = new OffscreenCanvas(s.width, s.height);
   c.getContext("2d").putImageData(new ImageData(rgba, s.width, s.height), 0, 0);
@@ -150,22 +150,22 @@ for (const [bi, boardPath] of boards.entries()) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   const save = (name, png) => writeFile(join(outDir, `${stem}-${name}.png`), Buffer.from(png, "base64"));
-  const setRenderer = (r) => page.evaluate((r) => window.kicadweb.setRenderer(r), r);
+  const setRenderer = (r) => page.evaluate((r) => window.sharedcopper.setRenderer(r), r);
   try {
     await page.goto(`${base}/?renderer=webgpu`);
-    await page.waitForFunction(() => window.kicadweb);
-    await page.evaluate(() => window.kicadweb.ready);
-    await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${bi}/${stem}.kicad_pcb`);
-    const first = await page.evaluate(() => window.kicadweb.rendererInfo());
+    await page.waitForFunction(() => window.sharedcopper);
+    await page.evaluate(() => window.sharedcopper.ready);
+    await page.evaluate((u) => window.sharedcopper.openUrl(u).then(() => true), `/boards/${bi}/${stem}.kicad_pcb`);
+    const first = await page.evaluate(() => window.sharedcopper.rendererInfo());
     if (first?.renderer !== "webgpu") throw new Error(`asked for webgpu, drawn with ${JSON.stringify(first)}`);
     // The fitted view (drawing sheet off) is the frame of reference for everything below
     const fit = await page.evaluate(async () => {
-      const k = window.kicadweb;
-      await k.client.request("kicadweb.viewer.v1.Configure", { drawingSheet: false });
+      const k = window.sharedcopper;
+      await k.client.request("sharedcopper.viewer.v1.Configure", { drawingSheet: false });
       const view = k.getView();
       await new Promise((resolve) => {
         const seq = view.fit();
-        const off = k.client.on("kicadweb.viewer.v1.Frame", (f) => f.seq >= seq && (off(), resolve()));
+        const off = k.client.on("sharedcopper.viewer.v1.Frame", (f) => f.seq >= seq && (off(), resolve()));
       });
       return view.camera;
     });
@@ -209,12 +209,12 @@ for (const [bi, boardPath] of boards.entries()) {
         await setRenderer(renderer);
         for (const name of layerNames) {
           await page.evaluate(async ({ name, vp }) => {
-            const k = window.kicadweb;
+            const k = window.sharedcopper;
             const layer = await k.layerId(name);
-            await k.client.request("kicadweb.viewer.v1.Configure", {
+            await k.client.request("sharedcopper.viewer.v1.Configure", {
               isolateLayer: layer, background: "#000000", antialias: "fast", drawingSheet: false, ratsnest: false,
             });
-            await k.client.request("kicadweb.viewer.v1.SetViewport", vp);
+            await k.client.request("sharedcopper.viewer.v1.SetViewport", vp);
           }, { name, vp });
           const shot = await page.evaluate(snap);
           await save(`layer-${name}-${renderer}`, shot.png);
@@ -232,7 +232,7 @@ for (const [bi, boardPath] of boards.entries()) {
       run.checks.layers.ok = worst <= maxMismatch;
       if (!run.checks.layers.ok) failed = true;
       await page.evaluate(() =>
-        window.kicadweb.client.request("kicadweb.viewer.v1.Configure", { isolateLayer: -1, ratsnest: true }),
+        window.sharedcopper.client.request("sharedcopper.viewer.v1.Configure", { isolateLayer: -1, ratsnest: true }),
       );
     }
 
@@ -252,7 +252,7 @@ for (const [bi, boardPath] of boards.entries()) {
         for (const renderer of ["webgpu", "cairo"]) {
           await setRenderer(renderer);
           await page.evaluate(
-            (vp) => window.kicadweb.client.request("kicadweb.viewer.v1.SetViewport", vp),
+            (vp) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetViewport", vp),
             { x0: cx - (w / 2) * nmpp, y0: cy - (h / 2) * nmpp, nmPerPixel: nmpp, width: w, height: h },
           );
           const shot = await page.evaluate(snap);

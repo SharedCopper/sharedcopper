@@ -86,7 +86,7 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   await page.goto(`${base}${path}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.itemProperties, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.itemProperties, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   live.add(page);
   page.on("close", () => live.delete(page));
@@ -94,9 +94,9 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
 }
 
 const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
-const seqOf = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+const seqOf = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
 async function settled(pages) {
-  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+  await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.session.settled(20000))));
   const t = Date.now();
   while (Date.now() - t < 20000) {
     const seqs = await Promise.all(pages.map(seqOf));
@@ -104,20 +104,20 @@ async function settled(pages) {
     await new Promise((r) => setTimeout(r, 200));
   }
 }
-const list = (p, cls) => ev(p, (c) => window.kicadweb.collab.client.request("kicadweb.board.v1.List", { class: c }).then((r) => r.items), cls);
-const props = (p, kiids) => ev(p, (k) => window.kicadweb.collab.client.request("kicadweb.edit.v1.Properties", { kiids: k }), kiids);
+const list = (p, cls) => ev(p, (c) => window.sharedcopper.collab.client.request("sharedcopper.board.v1.List", { class: c }).then((r) => r.items), cls);
+const props = (p, kiids) => ev(p, (k) => window.sharedcopper.collab.client.request("sharedcopper.edit.v1.Properties", { kiids: k }), kiids);
 const valueOf = (r, name) => {
   const found = r.properties.find((x) => x.name === name);
   return found?.mixed ? "mixed" : found?.value;
 };
 /** Select @a kiids (as a click and box selection do) and open the Properties disclosure. */
 async function select(p, kiids) {
-  await ev(p, (k) => window.kicadweb.collab.tool.select(k), kiids);
-  await p.page.waitForFunction((n) => window.kicadweb.collab.itemProperties.kiids.length === n, kiids.length, { timeout: 30000 });
+  await ev(p, (k) => window.sharedcopper.collab.tool.select(k), kiids);
+  await p.page.waitForFunction((n) => window.sharedcopper.collab.itemProperties.kiids.length === n, kiids.length, { timeout: 30000 });
   const details = p.page.locator("#all-props");
   if (!(await details.evaluate((d) => d.open))) await details.locator("summary").click();
   await p.page.waitForFunction((n) => {
-    const ip = window.kicadweb.collab.itemProperties;
+    const ip = window.sharedcopper.collab.itemProperties;
     return ip.kiids.length === n && ip.shown.length > 0 && document.querySelector("#all-props .props-title");
   }, kiids.length, { timeout: 30000 });
   await p.page.waitForTimeout(300);
@@ -128,7 +128,7 @@ const type = async (p, name, value) => {
   await input.fill(value);
   const s0 = await seqOf(p);
   await input.press("Enter");
-  await p.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+  await p.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
 };
 
 try {
@@ -151,7 +151,7 @@ try {
     const title = await alice.page.locator("#all-props .props-title").textContent();
     const groups = await alice.page.locator("#all-props .props-group").allTextContents();
     const placeholder = await row(alice, "Clearance Override").locator("input").getAttribute("placeholder");
-    const names = await ev(alice, () => window.kicadweb.collab.itemProperties.shown.map((p) => p.name));
+    const names = await ev(alice, () => window.sharedcopper.collab.itemProperties.shown.map((p) => p.name));
     await alice.page.screenshot({ path: join(out, "one.png") });
     step({
       name: "I1 one footprint: KiCad's groups and properties; its Clearance Override is the default (empty)",
@@ -177,7 +177,7 @@ try {
     await settled([alice, bob]);
     const one = (await seqOf(bob)) === s0 + 1;
     const after = valueOf(await props(bob, three), "Clearance Override");
-    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = valueOf(await props(bob, three), "Clearance Override");
     await alice.page.screenshot({ path: join(out, "three.png") });
@@ -225,8 +225,8 @@ try {
     const add = alice.page.locator('#all-props [data-add="Fields"]');
     await add.locator("input").fill("MPN");
     await add.locator("button").click();
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
-    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "MPN"), null, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.some((p) => p.name === "MPN"), null, { timeout: 30000 });
     await type(alice, "MPN", "PN-100");
     await settled([alice, bob]);
     const bobs = await props(bob, [fp]);
@@ -247,17 +247,17 @@ try {
     await input.fill("Manufacturer PN");
     let s0 = await seqOf(alice);
     await input.press("Enter");
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const renamed = await props(bob, [fp]);
-    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "Manufacturer PN"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.some((p) => p.name === "Manufacturer PN"), null, { timeout: 30000 });
     await row(alice, "Manufacturer PN").locator(".props-key-btn").click();
     s0 = await seqOf(alice);
     await alice.page.getByRole("menuitem", { name: "Remove Field" }).click();
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const removed = await props(bob, [fp]);
-    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const back = await props(bob, [fp]);
     const names = (r) => r.properties.map((p) => p.name);
@@ -279,12 +279,12 @@ try {
     const s0 = await seqOf(alice);
     await add.locator("input").fill("Review");
     await add.locator("input").press("Enter");
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
-    await alice.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.some((p) => p.name === "Review"), null, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.some((p) => p.name === "Review"), null, { timeout: 30000 });
     await type(alice, "Review", "check width");
     await settled([alice, bob]);
     const review = (await props(bob, [track])).properties.find((p) => p.name === "Review");
-    const refused = await ev(alice, (k) => window.kicadweb.collab.itemProperties.key("addCustomProperty", "Width").then((r) => r.ok), track);
+    const refused = await ev(alice, (k) => window.sharedcopper.collab.itemProperties.key("addCustomProperty", "Width").then((r) => r.ok), track);
     step({
       name: "I8 Add Custom Property on a track (the group is shown without members); a used name is refused",
       ...checked({ group: review?.group === "Custom Properties", value: review?.value === "check width", refused: refused === false }),
@@ -304,11 +304,11 @@ try {
     const s0 = await seqOf(alice);
     await dialog.screenshot({ path: join(out, "text-graphics.png") });
     await dialog.getByRole("button", { name: "Apply and Close" }).click();
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const closed = !(await dialog.evaluate((d) => d.open));
-    const last = await ev(alice, () => window.kicadweb.collab.textGraphics.last);
-    const text = new TextDecoder().decode(await ev(bob, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
+    const last = await ev(alice, () => window.sharedcopper.collab.textGraphics.last);
+    const text = new TextDecoder().decode(await ev(bob, () => window.sharedcopper.collab.client.request("sharedcopper.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
     const refs = text.split('(property "Reference"').slice(1).map((s) => s.slice(0, s.indexOf("(property ") > 0 ? s.indexOf("(property ") : 800));
     // (KiCad writes a text's size height first; the dialog also takes footprint texts that show ${REFERENCE})
     const done = refs.filter((s) => /\(size 1\.5 [\d.]+\)/.test(s) && /\(italic yes\)/.test(s)).length;
@@ -335,11 +335,11 @@ try {
     await alice.page.getByRole("menuitem", { name: "Liberation Sans", exact: true }).click();
     const s0 = await seqOf(alice);
     await dialog.getByRole("button", { name: "Apply and Close" }).click();
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const refsOf = (text) =>
       text.split('(property "Reference"').slice(1).map((s) => s.slice(0, s.indexOf("(property ") > 0 ? s.indexOf("(property ") : 4000));
-    const bobText = new TextDecoder().decode(await ev(bob, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
+    const bobText = new TextDecoder().decode(await ev(bob, () => window.sharedcopper.collab.client.request("sharedcopper.board.v1.Save", {}).then((r) => Array.from(new Uint8Array(r.data)))).then((a) => new Uint8Array(a)));
     const dl = await fetch(`${base}/api/boards/${board.id}/download?format=native`);
     const serverText = dl.ok ? await dl.text() : "";
     const bobRefs = refsOf(bobText);
@@ -363,16 +363,16 @@ try {
   for (const p of allPads) padCount.set(p.parent, (padCount.get(p.parent) ?? 0) + 1);
   const padFp = footprints.reduce((best, f) => ((padCount.get(f.kiid) ?? 0) > (padCount.get(best.kiid) ?? 0) ? f : best), footprints[0]);
   const fpPads = allPads.filter((p) => p.parent === padFp.kiid);
-  const padInfo = (p, kiid) => ev(p, (k) => window.kicadweb.collab.client.request("kicadweb.edit.v1.PadProperties", { kiid: k }), kiid);
+  const padInfo = (p, kiid) => ev(p, (k) => window.sharedcopper.collab.client.request("sharedcopper.edit.v1.PadProperties", { kiid: k }), kiid);
   const menuOn = async (p, pad, label) => {
-    await ev(p, (k) => window.kicadweb.collab.tool.select([k]), pad.kiid);
+    await ev(p, (k) => window.sharedcopper.collab.tool.select([k]), pad.kiid);
     await ev(p, async ([x, y]) => {
-      const c = window.kicadweb.collab;
+      const c = window.sharedcopper.collab;
       await c.tool.settledSelection();
       await c.contextMenu.openSelect({ x, y }, c.toClient(x, y));
     }, [pad.x, pad.y]);
-    await p.page.waitForFunction(() => window.kicadweb.collab.contextMenu.isOpen, null, { timeout: 10000 });
-    const labels = await ev(p, () => window.kicadweb.collab.contextMenu.menu.labels);
+    await p.page.waitForFunction(() => window.sharedcopper.collab.contextMenu.isOpen, null, { timeout: 10000 });
+    const labels = await ev(p, () => window.sharedcopper.collab.contextMenu.menu.labels);
     await p.page.locator(`.popup-menu [role="menuitem"][data-label="${label}"]`).click();
     return labels;
   };
@@ -382,7 +382,7 @@ try {
   {
     const pad = fpPads[0];
     const labels = await menuOn(alice, pad, "Properties…");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padDialog.shown, null, { timeout: 30000 });
     const number = await dlg(alice).locator('[data-control="number"]').inputValue();
     await dlg(alice).locator('.props-menu-btn[aria-label^="Pad shape"]').click();
     await alice.page.locator('.popup-menu [role="menuitem"][data-label="Rounded rectangle"]').click();
@@ -393,7 +393,7 @@ try {
     const s0 = await seqOf(alice);
     await alice.page.screenshot({ path: join(out, "pad-dialog.png") });
     await dlg(alice).locator(".primary-btn").click();
-    await alice.page.waitForFunction(() => !window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.padDialog.shown, null, { timeout: 30000 });
     await settled([alice, bob]);
     const shown = await padInfo(bob, pad.kiid);
     const l0 = shown.controls.layers[0];
@@ -408,28 +408,28 @@ try {
       }),
       labels,
       layer: l0,
-      last: await ev(alice, () => window.kicadweb.collab.padDialog.last),
+      last: await ev(alice, () => window.sharedcopper.collab.padDialog.last),
     });
   }
 
   // I11
   {
     const pad = fpPads[1];
-    await ev(alice, (k) => window.kicadweb.collab.tool.select([k]), pad.kiid);
-    await ev(alice, () => window.kicadweb.collab.tool.settledSelection());
+    await ev(alice, (k) => window.sharedcopper.collab.tool.select([k]), pad.kiid);
+    await ev(alice, () => window.sharedcopper.collab.tool.settledSelection());
     await alice.page.locator("#stage").focus().catch(() => {});
     await alice.page.keyboard.press("e");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padDialog.shown, null, { timeout: 30000 });
     const size = dlg(alice).locator('[data-control="sizeX"]');
     await size.fill("0");
     await size.press("Tab");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.messages.errors.length > 0, null, { timeout: 30000 });
-    const live = await ev(alice, () => window.kicadweb.collab.padDialog.messages);
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padDialog.messages.errors.length > 0, null, { timeout: 30000 });
+    const live = await ev(alice, () => window.sharedcopper.collab.padDialog.messages);
     const s0 = await seqOf(alice);
     await dlg(alice).locator(".primary-btn").click();
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padDialog.last !== null, null, { timeout: 30000 });
-    const last = await ev(alice, () => window.kicadweb.collab.padDialog.last);
-    const stillOpen = await ev(alice, () => window.kicadweb.collab.padDialog.shown);
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padDialog.last !== null, null, { timeout: 30000 });
+    const last = await ev(alice, () => window.sharedcopper.collab.padDialog.last);
+    const stillOpen = await ev(alice, () => window.sharedcopper.collab.padDialog.shown);
     const shownErrors = await dlg(alice).locator(".pad-messages .pad-error").count();
     await dlg(alice).locator("button", { hasText: "Cancel" }).click();
     await alice.page.waitForTimeout(300);
@@ -446,14 +446,14 @@ try {
     const target = fpPads[2] ?? fpPads[1];
     const before = (await padInfo(bob, target.kiid)).controls.layers[0].shape;
     await menuOn(alice, fpPads[0], "Copy Pad Properties to Default");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padActions.buffer !== null, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padActions.buffer !== null, null, { timeout: 30000 });
     const s0 = await seqOf(alice);
     await menuOn(alice, target, "Paste Default Pad Properties to Selected");
-    await alice.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, s0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const pasted = (await padInfo(bob, target.kiid)).controls.layers[0];
     const one = (await seqOf(bob)) === s0 + 1;
-    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = (await padInfo(bob, target.kiid)).controls.layers[0].shape;
     step({
@@ -468,15 +468,15 @@ try {
   // I13
   {
     await menuOn(alice, fpPads[0], "Push Pad Properties to Other Pads…");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.padActions.pushShown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.padActions.pushShown, null, { timeout: 30000 });
     const push = alice.page.locator("#push-pad-properties");
     await push.locator('[data-filter="shape"]').click();
     await push.locator('[data-filter="size"]').click();
     const s0 = await seqOf(alice);
     await push.locator(".primary-btn").click();
-    await alice.page.waitForFunction(() => !window.kicadweb.collab.padActions.pushShown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.padActions.pushShown, null, { timeout: 30000 });
     await settled([alice, bob]);
-    const last = await ev(alice, () => window.kicadweb.collab.padActions.last);
+    const last = await ev(alice, () => window.sharedcopper.collab.padActions.last);
     const shapes = await Promise.all(fpPads.map(async (p) => (await padInfo(bob, p.kiid)).controls.layers[0].shape));
     step({
       name: "I13 Push Pad Properties to Other Pads… on the current footprint (shape and size filters off): one group, Bob's pads alike",
@@ -492,8 +492,8 @@ try {
   // I14 phone width
   {
     const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
-    await ev(phone, (k) => window.kicadweb.collab.padDialog.open(k), fpPads[0].kiid);
-    await phone.page.waitForFunction(() => window.kicadweb.collab.padDialog.shown, null, { timeout: 30000 });
+    await ev(phone, (k) => window.sharedcopper.collab.padDialog.open(k), fpPads[0].kiid);
+    await phone.page.waitForFunction(() => window.sharedcopper.collab.padDialog.shown, null, { timeout: 30000 });
     await phone.page.waitForTimeout(400);
     const fit = await ev(phone, () => {
       const d = document.documentElement;
@@ -508,11 +508,11 @@ try {
   // I5 phone width
   {
     const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
-    await ev(phone, (k) => window.kicadweb.collab.tool.select([k]), footprints[0].kiid);
+    await ev(phone, (k) => window.sharedcopper.collab.tool.select([k]), footprints[0].kiid);
     const details = phone.page.locator("#all-props");
     await details.locator("summary").scrollIntoViewIfNeeded();
     if (!(await details.evaluate((d) => d.open))) await details.locator("summary").tap();
-    await phone.page.waitForFunction(() => window.kicadweb.collab.itemProperties.shown.length > 0, null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.length > 0, null, { timeout: 30000 });
     await phone.page.waitForTimeout(400);
     const fit = await ev(phone, () => {
       const d = document.documentElement;

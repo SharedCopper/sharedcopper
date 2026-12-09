@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: scripted collaborative schematic edits for the core-level test (`core-harness sch edit`).
+ * SharedCopper: scripted collaborative schematic edits for the core-level test (`core-harness sch edit`).
  * Three copies of one project, as two clients ("a", "b") and the server ("s") hold it: each step is
  * an edit by one client in its own copy, with eeschema's tools (sch_selection.h: the item is selected
  * on its sheet in that client's viewer, then moved (eeschema's Move), dragged (Drag: the wires follow),
@@ -31,18 +31,18 @@
  * ops and each copy's sheet-file fingerprints; at the end whether the copies agree.
  */
 
-#ifndef KICADWEB_SCH_EDIT_SCRIPT_H
-#define KICADWEB_SCH_EDIT_SCRIPT_H
+#ifndef SHAREDCOPPER_SCH_EDIT_SCRIPT_H
+#define SHAREDCOPPER_SCH_EDIT_SCRIPT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Run the script on three loaded copies; returns the result JSON (see above).
 std::string RunSchEditScript( int aA, int aS, int aB, const std::string& aScriptJson );
 
 /// Seed KiCad's KIID generator (before loading), so two runs make the same new KIIDs.
 void SeedKiids( unsigned aSeed );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

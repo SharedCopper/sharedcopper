@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the pieces of a schematic's project file (.kicad_pro) that are collaborative items of its
+ * SharedCopper: the pieces of a schematic's project file (.kicad_pro) that are collaborative items of its
  * document. Each is one pseudo item, always there, set as a whole: its KIID is a name (not a UUID),
  * its type KiCad's settings' name, its parent the project file, its state the base64 of the piece's JSON
  * as KiCad stores it. Changing one is a `modify` (undo, redo and merge as any modify); the schematic's
@@ -10,8 +10,8 @@
  * op (the server's per-property merge, undo) sets only those values.
  */
 
-#ifndef KICADWEB_SCH_PROJECT_ITEMS_H
-#define KICADWEB_SCH_PROJECT_ITEMS_H
+#ifndef SHAREDCOPPER_SCH_PROJECT_ITEMS_H
+#define SHAREDCOPPER_SCH_PROJECT_ITEMS_H
 
 #include <functional>
 #include <string>
@@ -19,7 +19,7 @@
 
 class SCHEMATIC;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 struct SCH_PROJECT_ITEM
 {
@@ -36,6 +36,6 @@ const std::vector<SCH_PROJECT_ITEM>& SchProjectItems();
 
 /// The project item with this KIID, or nullptr.
 const SCH_PROJECT_ITEM* SchProjectItem( const std::string& aKiid );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
+ * SharedCopper platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
  * Replaces KiCad libs/kiplatform/port/wxgtk/ui.cpp (Copyright The KiCad Developers,
  * GPL-3.0-or-later). The web core has no native windows (the editor UI is web-native), so
  * these return neutral answers and window operations do nothing. Built through KiCad patch

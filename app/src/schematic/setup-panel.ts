@@ -87,7 +87,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
   }
 
   protected async load(): Promise<SetupData<SchSetupPage> | { error: string }> {
-    const setup = await this.deps.core.request("kicadweb.schsetup.v1.Get", {});
+    const setup = await this.deps.core.request("sharedcopper.schsetup.v1.Get", {});
     if (!setup.ok) return { error: setup.error ?? "Could not load Schematic Setup." };
     this.setup = setup;
     const pages = Object.fromEntries(PAGES.map(([p]) => [p, pageState(setup, p)])) as Record<SchSetupPage, State>;
@@ -118,7 +118,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     const r = await this.deps.schematic.edit(async () => {
       const ops: EditResult["ops"] = [];
       for (const req of requests) {
-        res = await this.deps.core.request("kicadweb.schsetup.v1.Set", req);
+        res = await this.deps.core.request("sharedcopper.schsetup.v1.Set", req);
         // (the chains' classes after the chains: the chains' own op stands if their classes are refused)
         if (!res.ok) return ops.length ? { ok: true, ops } : res;
         ops.push(...res.ops);
@@ -131,7 +131,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     const board = this.deps.board;
     const shared = requests.filter((q) => (SHARED as SchSetupPage[]).includes(q.kiid));
     for (const req of board ? shared : []) {
-      const b = await board!.edit(() => this.deps.core.request("kicadweb.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
+      const b = await board!.edit(() => this.deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
       if (!b.ok) return { ok: false, ops: [], error: `Applied to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
     }
     return r;
@@ -304,11 +304,11 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
 
   /** Add files to the schematic: one edit each (setup/panel.ts embed()). */
   protected embedOne(name: string, data: string) {
-    return this.deps.schematic.edit(() => this.deps.core.request("kicadweb.schsetup.v1.EmbedFile", { name, data }));
+    return this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.schsetup.v1.EmbedFile", { name, data }));
   }
 
   protected embeddedData(name: string) {
-    return this.deps.core.request("kicadweb.schsetup.v1.EmbeddedFile", { name });
+    return this.deps.core.request("sharedcopper.schsetup.v1.EmbeddedFile", { name });
   }
 
   private formatting() {

@@ -20,7 +20,7 @@ is 8.58 MiB (brotli) and the pinned fonts 7.4 MB (brotli), all fetched before an
 ## Environment
 
 Worktree `.claude/worktrees/first-load` (branch `first-load`), sentinel checkout
-`~/build/KiCadWeb-1e89324e` (rbuild's, from a cold build started 2026-12-07 8:16 PM PST).
+sentinel tree `1e89324e` (rbuild's, from a cold build started 2026-12-07 8:16 PM PST).
 
 ## Plan
 
@@ -29,7 +29,7 @@ Worktree `.claude/worktrees/first-load` (branch `first-load`), sentinel checkout
 - `web/font/fontconfig_web.cpp`: with `$KICAD_WEB_FONT_INDEX`, the face list comes from an index file
   (one face per line: file, face index, family, style, as FreeType reports them) instead of opening
   every font. `FindFont` chooses exactly as before (same list, same order); only when the chosen face's
-  file is missing does it fetch it, through the host's `Module.kicadWebFetchFont`, on the main runtime
+  file is missing does it fetch it, through the host's `Module.sharedCopperFetchFont`, on the main runtime
   thread (`MAIN_THREAD_EM_ASM`, where the virtual filesystem lives), a synchronous request (the core
   runs in a worker, so that's allowed; the HTTP cache keeps the file).
 - The index is the server core's own scan (`fontIndex()` in Embind), served at `/fonts/index.tsv`, so
@@ -117,7 +117,7 @@ only where a page uses one of them, or where a feature is rare (exporters, plott
 | `kicad-web-board.wasm` | 31,309,066 | 10,165,257 | **6,711,835** (−26%) |
 
 - Gate (`m10-all`, 2026-12-08): all 55 steps pass. The first run failed 15: 12 because the fresh
-  sentinel checkout lacked `.cache/testboards` (copied from `KiCadWeb-563fe3c3`; no script makes it),
+  sentinel checkout lacked `.cache/testboards` (copied from sentinel tree `563fe3c3`; no script makes it),
   and 3 single-renderer UI flakes (`project-sync` U4/U5 on WebGPU, `sch-find` E1 on Cairo), which passed
   on the rerun. `app/test/run.mjs` now checks a board alone fetches only `kicad-web-board`: it did.
 - Brotli saves less than the live-code estimate (−41%): eeschema compresses better than the board

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's properties of a schematic item (see sch_properties.h). The list is KiCad's
+ * SharedCopper: eeschema's properties of a schematic item (see sch_properties.h). The list is KiCad's
  * property system as its Properties panel reads it (PROPERTIES_PANEL::rebuildProperties: the
  * properties of the item's type that are available for it and not hidden from the panel). Field
  * edits follow the symbol properties dialog (DIALOG_SYMBOL_PROPERTIES): a new field is a user field
@@ -144,7 +144,7 @@ json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
 } // namespace
 
 
-std::string KICADWEB::SchItemProperties( int aSch, const std::string& aKiid )
+std::string SHAREDCOPPER::SchItemProperties( int aSch, const std::string& aKiid )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -258,7 +258,7 @@ std::string KICADWEB::SchItemProperties( int aSch, const std::string& aKiid )
 }
 
 
-std::string KICADWEB::SchEditSetField( int aSch, const std::string& aKiid, const std::string& aJson )
+std::string SHAREDCOPPER::SchEditSetField( int aSch, const std::string& aKiid, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 

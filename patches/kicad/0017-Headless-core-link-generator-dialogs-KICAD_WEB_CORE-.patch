@@ -15,7 +15,7 @@ references that only the editor normally satisfies:
   already done for QA_TEST.
 KICAD_WEB_CORE is now also a compile definition when the option is on.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -25,11 +25,11 @@ Assisted-by: Claude Code
  3 files changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0532f50b00784147e9200168b40734fd077d07e4..9bee8b5e316f410169eb2cd00d017376cde117e6 100644
+index 15f7125c06238d5ba6aed20456e87aeb0196dc5d..3b0a89528b23856c3c874bd6f21d7c9bfdb4b76a 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -142,6 +142,10 @@ if( KICAD_WEB_CORE AND NOT IS_DIRECTORY "${KICAD_WEB_LAYER}" )
-     message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the KiCadWeb web/ directory" )
+     message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the SharedCopper web/ directory" )
  endif()
  
 +if( KICAD_WEB_CORE )
@@ -55,7 +55,7 @@ index 0c3c439b7c9a57b6e539256ffed25db06237b491..ce6a9e229c58a5ba36bfe637fc4a7066
  #endif
  
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index c41d62b4aa58ca76304d03f956bbfad5b06760bb..ce6eff799b3b5c40ddbc6959da6e4fcfe189c53a 100644
+index 669214a716bcff3fd92405cc123ff042b1976466..4792231295554ae312fdad85456ac27525366e52 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -766,8 +766,19 @@ if( KICAD_WEB_CORE )

@@ -8,7 +8,7 @@
 // plus a google.protobuf.Any whose type_url names the message), so the same channel can later carry
 // IPC-API protobuf messages: `type` becomes the Any type name (e.g.
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
-// "kicadweb.*" messages. Names are versioned like protobuf packages.
+// "sharedcopper.*" messages. Names are versioned like protobuf packages.
 
 import type { ApplyOp, CapturedOp, ErcViolation, ItemState, OpSource } from "./collab/protocol";
 export type { OpSource } from "./collab/protocol";
@@ -35,7 +35,7 @@ export interface LayerInfo {
   /** "#rrggbbaa" from the colour theme. */
   color: string;
   visible: boolean;
-  /** Whether hovering the hidden layer can draw it faintly (kicadweb.viewer.v1.PreviewLayer). */
+  /** Whether hovering the hidden layer can draw it faintly (sharedcopper.viewer.v1.PreviewLayer). */
   preview: boolean;
 }
 
@@ -1648,7 +1648,7 @@ export interface FootprintExchangeResult extends EditResult {
 
 /** Requests: type -> [request payload, response payload]. */
 export interface Requests {
-  "kicadweb.core.v1.Init": [
+  "sharedcopper.core.v1.Init": [
     {
       coreUrl: string;
       fontsUrl?: string;
@@ -1658,18 +1658,18 @@ export interface Requests {
     },
     { version: string; moduleMs: number; initMs: number; fonts: number; crossOriginIsolated: boolean },
   ];
-  "kicadweb.board.v1.Open": [
+  "sharedcopper.board.v1.Open": [
     { name: string; pcb: ArrayBuffer; pro?: ArrayBuffer },
     { board: number; loadMs: number; stats: BoardStats },
   ];
-  "kicadweb.board.v1.Close": [{ board: number }, Record<string, never>];
+  "sharedcopper.board.v1.Close": [{ board: number }, Record<string, never>];
   /**
    * History (B1): load a version of the board (its canonical save at that seq) beside the live board,
    * without making it the board edits and collaboration go to. Attach the board surface to it to show
    * it; free it with CloseVersion once the live board is shown again.
    */
-  "kicadweb.board.v1.OpenVersion": [{ name: string; pcb: ArrayBuffer; pro?: ArrayBuffer }, { board: number; loadMs: number }];
-  "kicadweb.board.v1.CloseVersion": [{ board: number }, Record<string, never>];
+  "sharedcopper.board.v1.OpenVersion": [{ name: string; pcb: ArrayBuffer; pro?: ArrayBuffer }, { board: number; loadMs: number }];
+  "sharedcopper.board.v1.CloseVersion": [{ board: number }, Record<string, never>];
   /**
    * Draw the board at this size (device pixels) with the renderer asked for (default "cairo"), into a
    * canvas the Worker owns; every frame comes back as a Frame event carrying its image. WebGPU falls
@@ -1677,32 +1677,32 @@ export interface Requests {
    * that was attached before keeps its camera, layer toggles, highlight and selection, and camera ops
    * sent while it attaches apply to the new viewer.
    */
-  "kicadweb.viewer.v1.Attach": [
+  "sharedcopper.viewer.v1.Attach": [
     { board: number; width: number; height: number; renderer?: Renderer } & OnSurface,
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
-  "kicadweb.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];
-  "kicadweb.viewer.v1.Layers": [OnSurface, { layers: LayerInfo[] }];
-  "kicadweb.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean } & OnSurface, Record<string, never>];
+  "sharedcopper.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];
+  "sharedcopper.viewer.v1.Layers": [OnSurface, { layers: LayerInfo[] }];
+  "sharedcopper.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean } & OnSurface, Record<string, never>];
   /**
    * Draw a hidden layer faintly (-1: none), for the layer list's hover. Only the drawing changes: the
    * layer stays hidden for selection. Showing or hiding that layer ends the preview.
    */
-  "kicadweb.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
-  "kicadweb.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
-  "kicadweb.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
+  "sharedcopper.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
+  "sharedcopper.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
+  "sharedcopper.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
   /**
    * History (B1b): the visual diff on the board canvas, as KiCad's diff viewer draws one (core viewer.h
    * ViewerShowDiff): the board shown is the board after, `before` the board before (removed items are
    * drawn from it as ghosts). before 0 clears it. bbox: around every shape, nm.
    */
-  "kicadweb.viewer.v1.ShowDiff": [
+  "sharedcopper.viewer.v1.ShowDiff": [
     { before: number; added?: string[]; removed?: string[]; changed?: string[]; conflict?: string[] },
     { shapes: number; bbox: [number, number, number, number] | null; ms: number },
   ];
-  "kicadweb.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
+  "sharedcopper.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
   /** Put world (x0, y0) nm at the top-left corner at nmPerPixel, at width x height pixels. */
-  "kicadweb.viewer.v1.SetViewport": [
+  "sharedcopper.viewer.v1.SetViewport": [
     { x0: number; y0: number; nmPerPixel: number; width: number; height: number } & OnSurface,
     { camera: Camera },
   ];
@@ -1712,45 +1712,45 @@ export interface Requests {
    * (the .kicad_sch sheets, the .kicad_pro, project libraries and settings); root is the root sheet's
    * path. Replaces the schematic loaded before. Attach the "sch" surface to draw it.
    */
-  "kicadweb.sch.v1.Open": [
+  "sharedcopper.sch.v1.Open": [
     { files: Record<string, ArrayBuffer>; root: string },
     { sch: number; sheets: SheetInfo[]; loadMs: number },
   ];
-  "kicadweb.sch.v1.Close": [Record<string, never>, Record<string, never>];
+  "sharedcopper.sch.v1.Close": [Record<string, never>, Record<string, never>];
   /** Show another sheet on the schematic canvas, zoomed to fit (eeschema's Enter/Leave Sheet). */
-  "kicadweb.sch.v1.ShowSheet": [{ path: string }, { sheet: SheetInfo; camera: Camera }];
+  "sharedcopper.sch.v1.ShowSheet": [{ path: string }, { sheet: SheetInfo; camera: Camera }];
   /** What is under a canvas point (device pixels) of the schematic canvas. */
-  "kicadweb.sch.v1.HitTest": [{ x: number; y: number }, { item: SchHit | null }];
+  "sharedcopper.sch.v1.HitTest": [{ x: number; y: number }, { item: SchHit | null }];
   /** Highlight a net by name on the schematic ("" clears), as eeschema's net highlight. */
-  "kicadweb.sch.v1.HighlightNet": [{ net: string }, Record<string, never>];
+  "sharedcopper.sch.v1.HighlightNet": [{ net: string }, Record<string, never>];
   /** Draw these symbols (UUIDs on the sheet shown) as selected: the cross-probe target. */
-  "kicadweb.sch.v1.Select": [{ uuids: string[] }, Record<string, never>];
+  "sharedcopper.sch.v1.Select": [{ uuids: string[] }, Record<string, never>];
   /** Where symbols with these references are placed, one entry per unit, in hierarchy order. */
-  "kicadweb.sch.v1.FindSymbols": [{ refs: string[] }, { symbols: SymbolPlace[] }];
+  "sharedcopper.sch.v1.FindSymbols": [{ refs: string[] }, { symbols: SymbolPlace[] }];
   /** The sheets a net is drawn on, in hierarchy order. */
-  "kicadweb.sch.v1.NetSheets": [{ net: string }, { sheets: string[] }];
+  "sharedcopper.sch.v1.NetSheets": [{ net: string }, { sheets: string[] }];
   /** The decoupling links on the schematic (the symbols' "Decouples" fields, else the footprints'). */
-  "kicadweb.sch.v1.DecouplingLinks": [Record<string, never>, { links: SchDecouplingLink[] }];
+  "sharedcopper.sch.v1.DecouplingLinks": [Record<string, never>, { links: SchDecouplingLink[] }];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
    *  order (what every copy of a shared document saves). `board`: another board the core has loaded
    *  (a version from the history), instead of the live one. */
-  "kicadweb.board.v1.Save": [{ board?: number }, { data: ArrayBuffer }];
-  "kicadweb.board.v1.List": [{ class: string; limit?: number }, { items: ListedItem[] }];
+  "sharedcopper.board.v1.Save": [{ board?: number }, { data: ArrayBuffer }];
+  "sharedcopper.board.v1.List": [{ class: string; limit?: number }, { items: ListedItem[] }];
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
-  "kicadweb.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
-  "kicadweb.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  "sharedcopper.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
 
   /** The same for the open schematic (core-harness/src/sch_collab.h): one document, all its sheets. */
-  "kicadweb.schcollab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
-  "kicadweb.schcollab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  "sharedcopper.schcollab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "sharedcopper.schcollab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
   /** Every sheet file of the open schematic as KiCad saves it now ({"<path>": text}). */
-  "kicadweb.schcollab.v1.Save": [Record<string, never>, { files: Record<string, string> }];
+  "sharedcopper.schcollab.v1.Save": [Record<string, never>, { files: Record<string, string> }];
   /** The schematic's items (top level), sorted by sheet file and KIID; "" for every file. */
-  "kicadweb.schcollab.v1.List": [{ file?: string; limit?: number }, { items: SchListedItem[] }];
+  "sharedcopper.schcollab.v1.List": [{ file?: string; limit?: number }, { items: SchListedItem[] }];
   /** Set properties of a schematic item by KiCad property name (sch_collab.h). */
-  "kicadweb.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
+  "sharedcopper.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
 
   /**
    * The schematic's tools (core-harness/src/sch_selection.h): eeschema's selection tool one UI event
@@ -1758,205 +1758,205 @@ export interface Requests {
    * G drags with the wires following; the pointer's moves are the MoveTo notification), and its edit
    * tool's rotate, mirror and delete. Edits return their ops with the selection after them.
    */
-  "kicadweb.schselect.v1.Configure": [SchSelectionSettings, SchSelectionResult & SchSelectionSettings];
-  "kicadweb.schselect.v1.Click": [{ x: number; y: number; mods: number }, SchSelectionResult];
-  "kicadweb.schselect.v1.Disambiguate": [{ x: number; y: number; mods: number }, SchSelectionResult];
-  "kicadweb.schselect.v1.Choose": [SchSelectionChoice, SchSelectionResult];
-  "kicadweb.schselect.v1.DoubleClick": [
+  "sharedcopper.schselect.v1.Configure": [SchSelectionSettings, SchSelectionResult & SchSelectionSettings];
+  "sharedcopper.schselect.v1.Click": [{ x: number; y: number; mods: number }, SchSelectionResult];
+  "sharedcopper.schselect.v1.Disambiguate": [{ x: number; y: number; mods: number }, SchSelectionResult];
+  "sharedcopper.schselect.v1.Choose": [SchSelectionChoice, SchSelectionResult];
+  "sharedcopper.schselect.v1.DoubleClick": [
     { x: number; y: number; mods: number },
     SchSelectionResult & { action?: "properties" | "enterSheet" | "enterGroup"; sheet?: string },
   ];
-  "kicadweb.schselect.v1.DragStart": [
+  "sharedcopper.schselect.v1.DragStart": [
     { x: number; y: number; mods: number },
     SchSelectionResult & { action?: "area" | "move" | "drag" | "tableCells" | "none" },
   ];
-  "kicadweb.schselect.v1.AreaMove": [{ x: number; y: number }, SchSelectionResult & { mode?: "inside" | "touching" }];
-  "kicadweb.schselect.v1.AreaEnd": [{ x: number; y: number }, SchSelectionResult];
-  "kicadweb.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
-  "kicadweb.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
-  "kicadweb.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
+  "sharedcopper.schselect.v1.AreaMove": [{ x: number; y: number }, SchSelectionResult & { mode?: "inside" | "touching" }];
+  "sharedcopper.schselect.v1.AreaEnd": [{ x: number; y: number }, SchSelectionResult];
+  "sharedcopper.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
+  "sharedcopper.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
+  "sharedcopper.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
   /** M / G; where the item under the pointer is ambiguous the reply has `pending` (eeschema's
    *  clarification menu) and nothing moves: again with `choice` (a candidate's KIID, "all", or ""
-   *  with `more`), as kicadweb.schselect.v1.Choose. */
-  "kicadweb.schedit.v1.MoveBegin": [
+   *  with `more`), as sharedcopper.schselect.v1.Choose. */
+  "sharedcopper.schedit.v1.MoveBegin": [
     { drag: boolean; x: number; y: number; choice?: string; more?: boolean },
     SchSelectionResult & { items?: string[]; error?: string },
   ];
-  "kicadweb.schedit.v1.MoveEnd": [Record<string, never>, EditResult & SchSelectionResult];
-  "kicadweb.schedit.v1.MoveCancel": [Record<string, never>, Record<string, never>];
-  "kicadweb.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
-  "kicadweb.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
-  "kicadweb.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
+  "sharedcopper.schedit.v1.MoveEnd": [Record<string, never>, EditResult & SchSelectionResult];
+  "sharedcopper.schedit.v1.MoveCancel": [Record<string, never>, Record<string, never>];
+  "sharedcopper.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
+  "sharedcopper.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
+  "sharedcopper.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
   /** eeschema's Swap / Swap Pins / Swap Pin Labels / Swap Unit Labels on the selection; `message` is
    *  eeschema's info-bar reason when it refuses. During a move, Swap swaps the moving items. */
-  "kicadweb.schedit.v1.Swap": [
+  "sharedcopper.schedit.v1.Swap": [
     { kind: SchSwapKind; x: number; y: number },
     EditResult & SchSelectionResult & { message?: string; moving?: boolean },
   ];
   /** The Attributes menu's toggles on the selection (for the variant this browser views). */
-  "kicadweb.schedit.v1.ToggleAttribute": [{ name: SchAttribute; x: number; y: number }, EditResult & SchSelectionResult];
-  "kicadweb.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
+  "sharedcopper.schedit.v1.ToggleAttribute": [{ name: SchAttribute; x: number; y: number }, EditResult & SchSelectionResult];
+  "sharedcopper.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
   /** A symbol pin's alternate function ("" or the pin's own name: its default). */
-  "kicadweb.schedit.v1.SetPinAlt": [{ kiid: string; alt: string }, EditResult];
+  "sharedcopper.schedit.v1.SetPinAlt": [{ kiid: string; alt: string }, EditResult];
   /** Change Symbols / Update Symbols from Library: the dialog's state for its choices (the libraries
    *  it needs; the official ones not yet in the core are fetched first), then the change (one group). */
-  "kicadweb.schchange.v1.Info": [ChangeSymbolsRequest, ChangeSymbolsInfo];
-  "kicadweb.schchange.v1.Apply": [ChangeSymbolsRequest, EditResult & { processed?: number; messages?: ReportLine[] }];
+  "sharedcopper.schchange.v1.Info": [ChangeSymbolsRequest, ChangeSymbolsInfo];
+  "sharedcopper.schchange.v1.Apply": [ChangeSymbolsRequest, EditResult & { processed?: number; messages?: ReportLine[] }];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
-  "kicadweb.schvariant.v1.List": [Record<string, never>, SchVariants];
-  "kicadweb.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
-  "kicadweb.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
+  "sharedcopper.schvariant.v1.List": [Record<string, never>, SchVariants];
+  "sharedcopper.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
+  "sharedcopper.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
   /** Schematic Setup: every page, and a page's changes (one op group; `invalid`: the pointer refused). */
-  "kicadweb.schsetup.v1.Get": [Record<string, never>, SchSetup];
-  "kicadweb.schsetup.v1.Set": [SchSetupSetRequest, EditResult & { state?: Record<string, unknown>; invalid?: string }];
+  "sharedcopper.schsetup.v1.Get": [Record<string, never>, SchSetup];
+  "sharedcopper.schsetup.v1.Set": [SchSetupSetRequest, EditResult & { state?: Record<string, unknown>; invalid?: string }];
   /** Embedded Files' Add (the file's bytes as base64; a file of that name is replaced) and a file's bytes. */
-  "kicadweb.schsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { state?: Record<string, unknown> }];
-  "kicadweb.schsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
+  "sharedcopper.schsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { state?: Record<string, unknown> }];
+  "sharedcopper.schsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
   /** Find and Replace (every match; one match replaced; Replace All) and the net navigator (nets, a net's items). */
-  "kicadweb.schfind.v1.Find": [SchFindRequest, { ok: boolean; error?: string; matches: SchFindMatch[]; message?: string }];
-  "kicadweb.schfind.v1.Replace": [SchFindRequest & { match: SchFindMatch }, EditResult & { replaced?: boolean }];
-  "kicadweb.schfind.v1.ReplaceAll": [SchFindRequest, EditResult & { count?: number }];
-  "kicadweb.schfind.v1.Nets": [Record<string, never>, { ok: boolean; error?: string; nets: string[] }];
-  "kicadweb.schfind.v1.Net": [{ net: string }, SchNetNavigatorNet];
+  "sharedcopper.schfind.v1.Find": [SchFindRequest, { ok: boolean; error?: string; matches: SchFindMatch[]; message?: string }];
+  "sharedcopper.schfind.v1.Replace": [SchFindRequest & { match: SchFindMatch }, EditResult & { replaced?: boolean }];
+  "sharedcopper.schfind.v1.ReplaceAll": [SchFindRequest, EditResult & { count?: number }];
+  "sharedcopper.schfind.v1.Nets": [Record<string, never>, { ok: boolean; error?: string; nets: string[] }];
+  "sharedcopper.schfind.v1.Net": [{ net: string }, SchNetNavigatorNet];
   /** The hierarchy navigator's Rename and Edit Page Number on a sub-sheet (one edit each). */
-  "kicadweb.schfind.v1.SheetRename": [{ path: string; name: string }, EditResult];
-  "kicadweb.schfind.v1.SheetPage": [{ path: string; page: string }, EditResult];
+  "sharedcopper.schfind.v1.SheetRename": [{ path: string; name: string }, EditResult];
+  "sharedcopper.schfind.v1.SheetPage": [{ path: string; page: string }, EditResult];
   /** The potential net chains (Create Net Chain's list) and committing one under a name (a net-chains op). */
-  "kicadweb.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
-  "kicadweb.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];
+  "sharedcopper.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
+  "sharedcopper.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];
   /** Board Setup: every page of the board's (the pieces it shares with the schematic, KiCad's defaults), and a
    *  page's changes (one op group on the board; `invalid`: the pointer refused). */
-  "kicadweb.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
+  "sharedcopper.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
   /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
-  "kicadweb.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
-  "kicadweb.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
-  "kicadweb.boardsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { invalid?: string }];
-  "kicadweb.boardsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
-  "kicadweb.boardsetup.v1.Removals": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, BoardRemovals];
-  "kicadweb.boardsetup.v1.Stackup": [
+  "sharedcopper.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
+  "sharedcopper.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
+  "sharedcopper.boardsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { invalid?: string }];
+  "sharedcopper.boardsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
+  "sharedcopper.boardsetup.v1.Removals": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, BoardRemovals];
+  "sharedcopper.boardsetup.v1.Stackup": [
     { state: Record<string, unknown>; copper_layers: number },
     { ok: boolean; error?: string; layers?: Record<string, unknown>; report?: string },
   ];
-  "kicadweb.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
-  "kicadweb.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
-  "kicadweb.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];
-  "kicadweb.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
-  "kicadweb.schdraw.v1.Finish": [Record<string, never>, SchDrawResult];
-  "kicadweb.schdraw.v1.UndoSegment": [Record<string, never>, SchDrawResult];
-  "kicadweb.schdraw.v1.Posture": [Record<string, never>, SchDrawResult];
-  "kicadweb.schdraw.v1.Cancel": [Record<string, never>, SchDrawResult];
-  "kicadweb.schdraw.v1.Transform": [{ rotate: boolean; ccwOrVertical: boolean }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Finish": [Record<string, never>, SchDrawResult];
+  "sharedcopper.schdraw.v1.UndoSegment": [Record<string, never>, SchDrawResult];
+  "sharedcopper.schdraw.v1.Posture": [Record<string, never>, SchDrawResult];
+  "sharedcopper.schdraw.v1.Cancel": [Record<string, never>, SchDrawResult];
+  "sharedcopper.schdraw.v1.Transform": [{ rotate: boolean; ccwOrVertical: boolean }, SchDrawResult];
   /** The sheet tool: the sheet in hand placed with what the sheet dialog took (sch_drawing.h). */
-  "kicadweb.schdraw.v1.SheetPlace": [SchSheetProps, SchDrawResult];
+  "sharedcopper.schdraw.v1.SheetPlace": [SchSheetProps, SchDrawResult];
   /**
    * eeschema's clipboard (core-harness/src/sch_clipboard.h): KiCad's clipboard text of the selection
    * (or the item under the point); Cut deletes it too; Paste and Duplicate start a move of what they
    * pasted (MoveTo / MoveEnd / MoveCancel).
    */
-  "kicadweb.schclip.v1.Copy": [{ x: number; y: number }, SchSelectionResult & { text?: string; error?: string }];
-  "kicadweb.schclip.v1.Cut": [{ x: number; y: number }, EditResult & SchSelectionResult & { text?: string }];
-  "kicadweb.schclip.v1.Paste": [
+  "sharedcopper.schclip.v1.Copy": [{ x: number; y: number }, SchSelectionResult & { text?: string; error?: string }];
+  "sharedcopper.schclip.v1.Cut": [{ x: number; y: number }, EditResult & SchSelectionResult & { text?: string }];
+  "sharedcopper.schclip.v1.Paste": [
     { text: string; x: number; y: number },
     SchSelectionResult & { items?: string[]; messages?: string[]; sheetsPasted?: boolean; error?: string },
   ];
-  "kicadweb.schclip.v1.Duplicate": [{ x: number; y: number }, SchSelectionResult & { items?: string[]; error?: string }];
+  "sharedcopper.schclip.v1.Duplicate": [{ x: number; y: number }, SchSelectionResult & { items?: string[]; error?: string }];
   /** eeschema's Annotate Schematic (core-harness/src/sch_hierarchy.h). */
-  "kicadweb.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
-  "kicadweb.schannotate.v1.Annotate": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
-  "kicadweb.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  "sharedcopper.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
+  "sharedcopper.schannotate.v1.Annotate": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  "sharedcopper.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
   /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
    *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */
-  "kicadweb.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
-  "kicadweb.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; libs?: { nickname: string; project: boolean; available: boolean }[] }];
-  "kicadweb.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
-  "kicadweb.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
-  "kicadweb.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
+  "sharedcopper.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
+  "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; libs?: { nickname: string; project: boolean; available: boolean }[] }];
+  "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
+  "sharedcopper.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
+  "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
   /** Re-linking's step on the board after Update Schematic from PCB (MAIL_PCB_UPDATE_LINKS). */
-  "kicadweb.project.v1.RelinkFootprints": [Record<string, never>, EditResult & { report?: ReportLine[] }];
+  "sharedcopper.project.v1.RelinkFootprints": [Record<string, never>, EditResult & { report?: ReportLine[] }];
   /** Assign Footprints (CvPcb's model, core-harness/src/cvpcb.h): the official libraries' footprint
    *  info (fp-info.json) into the core once, the symbol list, the filtered footprint list, a
    *  footprint's preview (from the project's library or the official one) and Apply (one op group). */
-  "kicadweb.cvpcb.v1.Load": [{ url: string }, { count: number; cached: boolean }];
-  "kicadweb.cvpcb.v1.Symbols": [{ allowDuplicateSheetNames?: boolean }, CvpcbSymbols];
-  "kicadweb.cvpcb.v1.Footprints": [CvpcbFootprintRequest, CvpcbFootprintList];
-  "kicadweb.cvpcb.v1.Preview": [{ lib: string; name: string; project: boolean }, { preview: FootprintPreview }];
-  "kicadweb.cvpcb.v1.Assign": [{ assignments: { ref: string; fpid: string }[] }, EditResult & { changed?: boolean }];
+  "sharedcopper.cvpcb.v1.Load": [{ url: string }, { count: number; cached: boolean }];
+  "sharedcopper.cvpcb.v1.Symbols": [{ allowDuplicateSheetNames?: boolean }, CvpcbSymbols];
+  "sharedcopper.cvpcb.v1.Footprints": [CvpcbFootprintRequest, CvpcbFootprintList];
+  "sharedcopper.cvpcb.v1.Preview": [{ lib: string; name: string; project: boolean }, { preview: FootprintPreview }];
+  "sharedcopper.cvpcb.v1.Assign": [{ assignments: { ref: string; fpid: string }[] }, EditResult & { changed?: boolean }];
   /** eeschema's Symbol Fields Table (core-harness/src/sch_fields_table.h): open it (a view preset, a
    *  scope), the table as it is now, its actions, Apply (one op group), the Export tab's text, close;
    *  the BOM presets, saving or deleting one of the project's (one op on its presets item). */
-  "kicadweb.fields.v1.Open": [{ preset?: BomPreset | null; scope?: FieldsScope; path?: string }, FieldsTable];
-  "kicadweb.fields.v1.View": [Record<string, never>, FieldsTable];
-  "kicadweb.fields.v1.Do": [{ do: FieldsAction[] }, FieldsTable];
-  "kicadweb.fields.v1.Apply": [Record<string, never>, EditResult & { changed?: boolean }];
-  "kicadweb.fields.v1.Export": [{ format: BomFormat }, { ok: boolean; error?: string; text: string }];
-  "kicadweb.fields.v1.Close": [Record<string, never>, Record<string, never>];
-  "kicadweb.fields.v1.Presets": [Record<string, never>, BomPresets];
-  "kicadweb.fields.v1.SavePreset": [
+  "sharedcopper.fields.v1.Open": [{ preset?: BomPreset | null; scope?: FieldsScope; path?: string }, FieldsTable];
+  "sharedcopper.fields.v1.View": [Record<string, never>, FieldsTable];
+  "sharedcopper.fields.v1.Do": [{ do: FieldsAction[] }, FieldsTable];
+  "sharedcopper.fields.v1.Apply": [Record<string, never>, EditResult & { changed?: boolean }];
+  "sharedcopper.fields.v1.Export": [{ format: BomFormat }, { ok: boolean; error?: string; text: string }];
+  "sharedcopper.fields.v1.Close": [Record<string, never>, Record<string, never>];
+  "sharedcopper.fields.v1.Presets": [Record<string, never>, BomPresets];
+  "sharedcopper.fields.v1.SavePreset": [
     { bom: BomPreset } | { format: BomFormat } | { deleteBom: string } | { deleteFormat: string },
     EditResult,
   ];
   /** eeschema's Sync Sheet Pins: every sheet's lists (or one sheet's), and the dialog's actions. */
-  "kicadweb.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
-  "kicadweb.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];
+  "sharedcopper.schsheet.v1.Pins": [{ path?: string }, { sheets: SchSheetPinLists[] }];
+  "sharedcopper.schsheet.v1.Sync": [SchSheetPinsRequest, EditResult];
   /** The sheets of the hierarchy now (they change as sheets are added, pasted or removed). */
-  "kicadweb.sch.v1.Sheets": [Record<string, never>, { sheets: SheetInfo[] }];
+  "sharedcopper.sch.v1.Sheets": [Record<string, never>, { sheets: SheetInfo[] }];
   /**
    * eeschema's ERC (core-harness/src/sch_erc.h): Run on this page's copy (markers on the sheets),
    * the markers now as a report, a server job's report shown, the markers removed, and a violation
    * excluded or included again (an op on the project's exclusion set).
    */
-  "kicadweb.scherc.v1.Run": [Record<string, never>, SchErcReport];
-  "kicadweb.scherc.v1.Report": [Record<string, never>, SchErcReport];
-  "kicadweb.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
-  "kicadweb.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
-  "kicadweb.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
-  "kicadweb.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
+  "sharedcopper.scherc.v1.Run": [Record<string, never>, SchErcReport];
+  "sharedcopper.scherc.v1.Report": [Record<string, never>, SchErcReport];
+  "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
+  "sharedcopper.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
+  "sharedcopper.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
+  "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
-  "kicadweb.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
+  "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
   /** R / F during the drag (pcbnew's move): turn or flip the dragged items about (x, y), the cursor, in
    *  the drag's commit; bbox is their box less the drag's offset (nm). */
-  "kicadweb.edit.v1.DragRotate": [{ degrees: number; x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
-  "kicadweb.edit.v1.DragFlip": [{ x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
-  "kicadweb.edit.v1.DragEnd": [Record<string, never>, EditResult];
-  "kicadweb.edit.v1.DragCancel": [Record<string, never>, Record<string, never>];
-  "kicadweb.edit.v1.Delete": [{ kiids: string[] }, EditResult];
+  "sharedcopper.edit.v1.DragRotate": [{ degrees: number; x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  "sharedcopper.edit.v1.DragFlip": [{ x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  "sharedcopper.edit.v1.DragEnd": [Record<string, never>, EditResult];
+  "sharedcopper.edit.v1.DragCancel": [Record<string, never>, Record<string, never>];
+  "sharedcopper.edit.v1.Delete": [{ kiids: string[] }, EditResult];
   /** Set KiCad properties by name, e.g. {Reference: "R7"}. */
-  "kicadweb.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
-  "kicadweb.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
-  "kicadweb.edit.v1.Properties": [{ kiids: string[] }, BoardProperties];
-  "kicadweb.edit.v1.SetProperties": [{ kiids: string[]; values: Record<string, string | number | boolean | null> }, EditResult];
+  "sharedcopper.edit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
+  "sharedcopper.edit.v1.ItemInfo": [{ kiid: string }, { info: ItemInfo | null }];
+  "sharedcopper.edit.v1.Properties": [{ kiids: string[] }, BoardProperties];
+  "sharedcopper.edit.v1.SetProperties": [{ kiids: string[]; values: Record<string, string | number | boolean | null> }, EditResult];
   /** Add, remove or rename a footprint field or a custom property on the items. */
-  "kicadweb.edit.v1.PropertyKey": [{ kiids: string[]; action: PropertyKeyAction; name: string; newName?: string }, EditResult];
-  "kicadweb.edit.v1.TextAndGraphicsInfo": [Record<string, never>, TextAndGraphicsInfo];
-  "kicadweb.edit.v1.PadProperties": [{ kiid: string }, PadProperties];
-  "kicadweb.edit.v1.SetPadProperties": [
+  "sharedcopper.edit.v1.PropertyKey": [{ kiids: string[]; action: PropertyKeyAction; name: string; newName?: string }, EditResult];
+  "sharedcopper.edit.v1.TextAndGraphicsInfo": [Record<string, never>, TextAndGraphicsInfo];
+  "sharedcopper.edit.v1.PadProperties": [{ kiid: string }, PadProperties];
+  "sharedcopper.edit.v1.SetPadProperties": [
     { kiid: string; controls: PadControls; check?: boolean },
     EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
   ];
-  "kicadweb.edit.v1.PadSettings": [PadSettingsRequest, EditResult & { buffer?: PadBuffer; count?: number }];
+  "sharedcopper.edit.v1.PadSettings": [PadSettingsRequest, EditResult & { buffer?: PadBuffer; count?: number }];
   /** Edit Text and Graphics Properties: one commit; count is the items the scope and filters picked. */
-  "kicadweb.edit.v1.EditTextAndGraphics": [TextAndGraphicsRequest, EditResult & { count?: number }];
+  "sharedcopper.edit.v1.EditTextAndGraphics": [TextAndGraphicsRequest, EditResult & { count?: number }];
   /** Editing basics (core-harness/src/basics.h). */
-  "kicadweb.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
-  "kicadweb.edit.v1.Flip": [{ kiids: string[] }, EditResult];
-  "kicadweb.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
-  "kicadweb.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
+  "sharedcopper.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
+  "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];
+  "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
+  "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items
    * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.
    */
-  "kicadweb.edit.v1.Align": [{ kiids: string[]; mode: AlignMode; x: number; y: number }, EditResult & { moved?: number }];
-  "kicadweb.edit.v1.Distribute": [{ kiids: string[]; mode: DistributeMode }, EditResult];
+  "sharedcopper.edit.v1.Align": [{ kiids: string[]; mode: AlignMode; x: number; y: number }, EditResult & { moved?: number }];
+  "sharedcopper.edit.v1.Distribute": [{ kiids: string[]; mode: DistributeMode }, EditResult];
   /** The boxes the placement tools measure (a footprint's without its texts), for tests. */
-  "kicadweb.edit.v1.PlacementBoxes": [{ kiids: string[] }, { items: (PlacementBox | null)[] }];
+  "sharedcopper.edit.v1.PlacementBoxes": [{ kiids: string[] }, { items: (PlacementBox | null)[] }];
   /** pcbnew's Move Exactly, Position Relative To and Create Array on KiCad's code (placement.h). */
-  "kicadweb.edit.v1.MoveExact": [MoveExactRequest, EditResult];
-  "kicadweb.edit.v1.PositionRelative": [OffsetEntry & { kiids: string[]; reference: RelativeReference }, EditResult];
-  "kicadweb.edit.v1.PositionRelativeInfo": [{ kiids: string[]; reference: RelativeReference }, PositionRelativeInfo];
+  "sharedcopper.edit.v1.MoveExact": [MoveExactRequest, EditResult];
+  "sharedcopper.edit.v1.PositionRelative": [OffsetEntry & { kiids: string[]; reference: RelativeReference }, EditResult];
+  "sharedcopper.edit.v1.PositionRelativeInfo": [{ kiids: string[]; reference: RelativeReference }, PositionRelativeInfo];
   /** Refused with `stacked` (the number of positions) when copies would stack, unless confirmStacked. */
-  "kicadweb.edit.v1.CreateArray": [ArrayRequest, EditResult & { select?: string[]; stacked?: number }];
+  "sharedcopper.edit.v1.CreateArray": [ArrayRequest, EditResult & { select?: string[]; stacked?: number }];
   /** KiCad's polar conversions (degrees). */
-  "kicadweb.edit.v1.Polar": [
+  "sharedcopper.edit.v1.Polar": [
     { toPolar: [number, number] } | { fromPolar: [number, number] },
     { r?: number; angle?: number; x?: number; y?: number; ok?: boolean; error?: string },
   ];
@@ -1965,110 +1965,110 @@ export interface Requests {
    * Selection: KiCad's PCB_SELECTION_TOOL in the core, one UI event per request (selection.h). World
    * nm; mods: 1 Shift, 2 Ctrl (Cmd on macOS), 4 Alt.
    */
-  "kicadweb.select.v1.Configure": [
+  "sharedcopper.select.v1.Configure": [
     { platform?: "windows" | "mac" | "linux"; dragAction?: DragAction; filter?: Partial<SelectionFilter> },
     SelectionResult & { platform: string; dragAction: DragAction; filter: SelectionFilter },
   ];
-  "kicadweb.select.v1.Click": [{ x: number; y: number; mods: number }, SelectionResult];
-  "kicadweb.select.v1.Disambiguate": [{ x: number; y: number; mods: number }, SelectionResult & { skipped?: boolean }];
-  "kicadweb.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean }];
-  "kicadweb.select.v1.Brighten": [{ kiids: string[] }, SelectionResult];
-  "kicadweb.select.v1.DoubleClick": [{ x: number; y: number; mods: number }, SelectionResult & { properties?: boolean }];
-  "kicadweb.select.v1.DragStart": [
+  "sharedcopper.select.v1.Click": [{ x: number; y: number; mods: number }, SelectionResult];
+  "sharedcopper.select.v1.Disambiguate": [{ x: number; y: number; mods: number }, SelectionResult & { skipped?: boolean }];
+  "sharedcopper.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean }];
+  "sharedcopper.select.v1.Brighten": [{ kiids: string[] }, SelectionResult];
+  "sharedcopper.select.v1.DoubleClick": [{ x: number; y: number; mods: number }, SelectionResult & { properties?: boolean }];
+  "sharedcopper.select.v1.DragStart": [
     { x: number; y: number; mods: number },
     SelectionResult & ActionItems & { action?: "area" | "move" | "drag45" | "dragFree" },
   ];
-  "kicadweb.select.v1.AreaMove": [
+  "sharedcopper.select.v1.AreaMove": [
     { x: number; y: number },
     SelectionResult & { mode: "inside" | "touching"; additive: boolean; subtractive: boolean },
   ];
-  "kicadweb.select.v1.AreaEnd": [{ x: number; y: number }, SelectionResult];
-  "kicadweb.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
-  "kicadweb.select.v1.Set": [{ kiids: string[] }, SelectionResult];
-  "kicadweb.select.v1.Get": [Record<string, never>, SelectionResult];
-  "kicadweb.select.v1.ForAction": [{ action: SelectionAction; x: number; y: number }, SelectionResult & ActionItems];
-  "kicadweb.select.v1.EndAction": [Record<string, never>, SelectionResult];
+  "sharedcopper.select.v1.AreaEnd": [{ x: number; y: number }, SelectionResult];
+  "sharedcopper.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
+  "sharedcopper.select.v1.Set": [{ kiids: string[] }, SelectionResult];
+  "sharedcopper.select.v1.Get": [Record<string, never>, SelectionResult];
+  "sharedcopper.select.v1.ForAction": [{ action: SelectionAction; x: number; y: number }, SelectionResult & ActionItems];
+  "sharedcopper.select.v1.EndAction": [Record<string, never>, SelectionResult];
   /** What a click at the point would consider, best first (changes nothing). */
-  "kicadweb.select.v1.Candidates": [{ x: number; y: number }, { items: HitItem[] }];
+  "sharedcopper.select.v1.Candidates": [{ x: number; y: number }, { items: HitItem[] }];
 
-  "kicadweb.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
+  "sharedcopper.board.v1.Ratsnest": [{ limit?: number }, { edges: RatsnestEdge[] }];
   /** What a drag shows: the moving ratsnest and the net highlight; and the nets the ratsnest hides (tests). */
-  "kicadweb.board.v1.MoveFeedback": [
+  "sharedcopper.board.v1.MoveFeedback": [
     Record<string, never>,
     { lines: LocalRatsnestLine[]; highlight: { enabled: boolean; nets: number[]; hidden: number[] } },
   ];
   /** The decoupling links as drawn, and the capacitors the schematic suggester can link. */
-  "kicadweb.board.v1.DecouplingLinks": [Record<string, never>, { links: DecouplingLink[] }];
-  "kicadweb.board.v1.DecouplingCandidates": [Record<string, never>, { caps: DecouplingCap[] }];
-  "kicadweb.edit.v1.SetFields": [{ changes: FieldChange[] }, EditResult];
-  "kicadweb.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
-  "kicadweb.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];
+  "sharedcopper.board.v1.DecouplingLinks": [Record<string, never>, { links: DecouplingLink[] }];
+  "sharedcopper.board.v1.DecouplingCandidates": [Record<string, never>, { caps: DecouplingCap[] }];
+  "sharedcopper.edit.v1.SetFields": [{ changes: FieldChange[] }, EditResult];
+  "sharedcopper.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
+  "sharedcopper.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];
 
   /** The interactive router (KiCad's PNS router in the core; router.h). */
-  "kicadweb.router.v1.Start": [RouterPoint & { layer: number }, RouterResult];
-  "kicadweb.router.v1.Move": [RouterPoint, RouterResult];
-  "kicadweb.router.v1.Click": [RouterPoint, RouterResult];
-  "kicadweb.router.v1.Finish": [Record<string, never>, RouterResult];
-  "kicadweb.router.v1.Cancel": [Record<string, never>, RouterResult];
-  "kicadweb.router.v1.UndoSegment": [Record<string, never>, RouterResult];
+  "sharedcopper.router.v1.Start": [RouterPoint & { layer: number }, RouterResult];
+  "sharedcopper.router.v1.Move": [RouterPoint, RouterResult];
+  "sharedcopper.router.v1.Click": [RouterPoint, RouterResult];
+  "sharedcopper.router.v1.Finish": [Record<string, never>, RouterResult];
+  "sharedcopper.router.v1.Cancel": [Record<string, never>, RouterResult];
+  "sharedcopper.router.v1.UndoSegment": [Record<string, never>, RouterResult];
   /** layer: a board layer id, -2 next or -3 previous copper layer. */
-  "kicadweb.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
+  "sharedcopper.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
   /** type: 0 through, 1 blind/buried, 2 micro. */
-  "kicadweb.router.v1.PlaceVia": [{ type: number }, RouterResult];
-  "kicadweb.router.v1.FlipPosture": [Record<string, never>, RouterResult];
-  "kicadweb.router.v1.Configure": [RouterConfig, RouterResult];
-  "kicadweb.router.v1.Info": [Record<string, never>, RouterInfo];
-  "kicadweb.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean }, RouterResult];
-  "kicadweb.router.v1.DragMove": [RouterPoint, RouterResult];
-  "kicadweb.router.v1.DragEnd": [RouterPoint, RouterResult];
-  "kicadweb.router.v1.DragCancel": [Record<string, never>, RouterResult];
+  "sharedcopper.router.v1.PlaceVia": [{ type: number }, RouterResult];
+  "sharedcopper.router.v1.FlipPosture": [Record<string, never>, RouterResult];
+  "sharedcopper.router.v1.Configure": [RouterConfig, RouterResult];
+  "sharedcopper.router.v1.Info": [Record<string, never>, RouterInfo];
+  "sharedcopper.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean }, RouterResult];
+  "sharedcopper.router.v1.DragMove": [RouterPoint, RouterResult];
+  "sharedcopper.router.v1.DragEnd": [RouterPoint, RouterResult];
+  "sharedcopper.router.v1.DragCancel": [Record<string, never>, RouterResult];
 
   /** Zones (core-harness/src/zones.h). */
-  "kicadweb.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
-  "kicadweb.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
-  "kicadweb.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
-  "kicadweb.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt }, PcbDrawResult];
-  "kicadweb.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
-  "kicadweb.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
-  "kicadweb.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
-  "kicadweb.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
-  "kicadweb.pointedit.v1.Event": [PointEditEvent, PointEditResult];
-  "kicadweb.pointedit.v1.End": [Record<string, never>, Record<string, never>];
-  "kicadweb.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
-  "kicadweb.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
-  "kicadweb.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
-  "kicadweb.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];
-  "kicadweb.zone.v1.DrawFinish": [Record<string, never>, ZoneDrawState];
-  "kicadweb.zone.v1.DrawCancel": [Record<string, never>, ZoneDrawState];
-  "kicadweb.zone.v1.DrawMode": [{ mode: "45" | "free" }, ZoneDrawState];
-  "kicadweb.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
-  "kicadweb.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
-  "kicadweb.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
+  "sharedcopper.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
+  "sharedcopper.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
+  "sharedcopper.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
+  "sharedcopper.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
+  "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
+  "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
+  "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];
+  "sharedcopper.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawFinish": [Record<string, never>, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawCancel": [Record<string, never>, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawMode": [{ mode: "45" | "free" }, ZoneDrawState];
+  "sharedcopper.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
+  "sharedcopper.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
+  "sharedcopper.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
 
   /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */
-  "kicadweb.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
-  "kicadweb.symlib.v1.Ensure": [{ url: string; lib: string }, { count: number; path: string; cached: boolean }];
-  "kicadweb.symlib.v1.Preview": [{ lib: string; name: string; unit?: number; bodyStyle?: number }, { preview: SymbolPreview }];
-  "kicadweb.schprops.v1.Get": [{ kiid: string }, SchProperties];
-  "kicadweb.schedit.v1.SetField": [{ kiid: string; field: { name: string; text?: string; visible?: boolean } }, EditResult];
-  "kicadweb.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
-  "kicadweb.edit.v1.AddFootprint": [
+  "sharedcopper.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
+  "sharedcopper.symlib.v1.Ensure": [{ url: string; lib: string }, { count: number; path: string; cached: boolean }];
+  "sharedcopper.symlib.v1.Preview": [{ lib: string; name: string; unit?: number; bodyStyle?: number }, { preview: SymbolPreview }];
+  "sharedcopper.schprops.v1.Get": [{ kiid: string }, SchProperties];
+  "sharedcopper.schedit.v1.SetField": [{ kiid: string; field: { name: string; text?: string; visible?: boolean } }, EditResult];
+  "sharedcopper.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
+  "sharedcopper.edit.v1.AddFootprint": [
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },
     EditResult & { kiid?: string },
   ];
   /** pcbnew's Update Footprint from Library on one footprint (its library must be ensured). */
-  "kicadweb.edit.v1.UpdateFootprint": [{ kiid: string }, FootprintExchangeResult];
+  "sharedcopper.edit.v1.UpdateFootprint": [{ kiid: string }, FootprintExchangeResult];
   /**
    * pcbnew's Change Footprints / Update Footprints: every footprint the request names in one commit
    * (one op group, one undo step). The libraries it uses must be ensured first (fplib.v1.Ensure).
    */
-  "kicadweb.edit.v1.ExchangeFootprints": [FootprintExchangeRequest, FootprintExchangeResult];
+  "sharedcopper.edit.v1.ExchangeFootprints": [FootprintExchangeRequest, FootprintExchangeResult];
   /** A footprint in detail, by KIID or reference. */
-  "kicadweb.edit.v1.FootprintInfo": [{ kiid: string } | { ref: string }, { info: FootprintDetails | null }];
-  "kicadweb.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
+  "sharedcopper.edit.v1.FootprintInfo": [{ kiid: string } | { ref: string }, { info: FootprintDetails | null }];
+  "sharedcopper.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
-  "kicadweb.viewer.v1.Snapshot": [
+  "sharedcopper.viewer.v1.Snapshot": [
     OnSurface,
     { width: number; height: number; rgba: ArrayBuffer; stats: FrameStats; wallMs: number },
   ];
@@ -2076,23 +2076,23 @@ export interface Requests {
 
 /** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
 export interface Notifications {
-  "kicadweb.viewer.v1.Camera": CameraOp;
+  "sharedcopper.viewer.v1.Camera": CameraOp;
   /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
-  "kicadweb.edit.v1.DragMove": { dx: number; dy: number };
-  /** The schematic's move or drag (kicadweb.schedit.v1.MoveBegin) follows the pointer (nm); snapped
+  "sharedcopper.edit.v1.DragMove": { dx: number; dy: number };
+  /** The schematic's move or drag (sharedcopper.schedit.v1.MoveBegin) follows the pointer (nm); snapped
    *  to the grid unless `snap` is false (Shift). */
-  "kicadweb.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
+  "sharedcopper.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
   /** The active drawing tool's pointer (nm): segments, a label or a flag follow it. */
-  "kicadweb.schdraw.v1.Motion": { x: number; y: number; snap: boolean };
+  "sharedcopper.schdraw.v1.Motion": { x: number; y: number; snap: boolean };
 }
 
 /** Unsolicited messages from the Worker. */
 export interface Events {
-  "kicadweb.viewer.v1.Frame": FrameEvent;
-  "kicadweb.viewer.v1.FrameGpu": FrameGpuEvent;
+  "sharedcopper.viewer.v1.Frame": FrameEvent;
+  "sharedcopper.viewer.v1.FrameGpu": FrameGpuEvent;
   /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
-  "kicadweb.viewer.v1.RendererLost": { reason: string; surface: Surface };
-  "kicadweb.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
+  "sharedcopper.viewer.v1.RendererLost": { reason: string; surface: Surface };
+  "sharedcopper.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
 }
 
 export type RequestType = keyof Requests;

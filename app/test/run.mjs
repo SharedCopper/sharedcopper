@@ -136,8 +136,8 @@ page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
 const result = { browser: `${browserName} ${browser.version()}`, renderer, dpi, boards: [] };
 const t0 = Date.now();
 await page.goto(`${base}/?renderer=${renderer}${loseGpuAt ? `&loseGpuAt=${loseGpuAt}` : ""}`);
-await page.waitForFunction(() => window.kicadweb);
-result.init = await page.evaluate(() => window.kicadweb.ready);
+await page.waitForFunction(() => window.sharedcopper);
+result.init = await page.evaluate(() => window.sharedcopper.ready);
 if (renderer === "webgpu") {
   result.adapter = await page.evaluate(pageAdapter);
   checkAdapter(result.adapter);
@@ -161,23 +161,23 @@ if (result.coreModules.join() !== "kicad-web-board") {
  * behave; returns the pixel counts.
  */
 async function hoverPreview(layer, probe) {
-  const id = await page.evaluate((l) => window.kicadweb.layerId(l), layer);
+  const id = await page.evaluate((l) => window.sharedcopper.layerId(l), layer);
   const row = page.locator(`#layers label.layer:has(input[data-layer="${id}"])`);
   const box = row.locator("input");
   const away = () => page.mouse.move(0, 0);
-  const keep = (name) => page.evaluate((n) => window.kicadweb.keepFrame(n), name);
-  const diff = (a, b) => page.evaluate(([x, y]) => window.kicadweb.diffFrames(x, y), [a, b]);
+  const keep = (name) => page.evaluate((n) => window.sharedcopper.keepFrame(n), name);
+  const diff = (a, b) => page.evaluate(([x, y]) => window.sharedcopper.diffFrames(x, y), [a, b]);
   const hit = () =>
-    probe ? page.evaluate((p) => window.kicadweb.client.request("kicadweb.viewer.v1.HitTest", p), probe) : null;
+    probe ? page.evaluate((p) => window.sharedcopper.client.request("sharedcopper.viewer.v1.HitTest", p), probe) : null;
   const visible = () =>
-    page.evaluate((i) => window.kicadweb.client.request("kicadweb.viewer.v1.Layers", {})
+    page.evaluate((i) => window.sharedcopper.client.request("sharedcopper.viewer.v1.Layers", {})
       .then((r) => r.layers.find((l) => l.id === i).visible), id);
 
   await away();
   await keep("shown");
   // Control: hide and show it without the layer list (no preview)
   const setVisible = (v) =>
-    page.evaluate(([i, on]) => window.kicadweb.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer: i, visible: on }), [id, v]);
+    page.evaluate(([i, on]) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: i, visible: on }), [id, v]);
   await setVisible(false);
   await setVisible(true);
   await keep("toggled");
@@ -233,7 +233,7 @@ for (const stem of boards) {
   result.boards.push(r);
   try {
     let t = Date.now();
-    await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
+    await page.evaluate((u) => window.sharedcopper.openUrl(u).then(() => true), `/boards/${stem}/${stem}.kicad_pcb`);
     r.openWallMs = Date.now() - t;
     // A board with no outline-font text fetches no font file (one with some: only what it uses, and
     // only the first time; its layers are compared with kicad-cli's below)
@@ -244,21 +244,21 @@ for (const stem of boards) {
       process.exitCode = 1;
       throw new Error(`no outline-font text, yet the page fetched ${r.fontFiles.join(", ")}`);
     }
-    r.renderer = await page.evaluate(() => window.kicadweb.rendererInfo());
+    r.renderer = await page.evaluate(() => window.sharedcopper.rendererInfo());
     if (r.renderer?.renderer !== renderer && !allowFallback) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(r.renderer)}`);
     if (loseGpuAt && r.renderer?.renderer === "webgpu") {
       // Pan until enough frames were presented for the simulated loss, then expect Cairo
       r.afterLoss = await page.evaluate(async () => {
-        for (let i = 0; i < 50 && window.kicadweb.rendererInfo()?.renderer !== "cairo"; i++) {
-          window.kicadweb.getView().pan(i % 2 ? 3 : -3, 0);
+        for (let i = 0; i < 50 && window.sharedcopper.rendererInfo()?.renderer !== "cairo"; i++) {
+          window.sharedcopper.getView().pan(i % 2 ? 3 : -3, 0);
           await new Promise((res) => setTimeout(res, 200));
         }
-        return window.kicadweb.rendererInfo();
+        return window.sharedcopper.rendererInfo();
       });
       if (r.afterLoss?.renderer !== "cairo") throw new Error(`no fallback after the device loss: ${JSON.stringify(r.afterLoss)}`);
     }
     const first = await page.evaluate(() =>
-      window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {}).then((s) => ({ stats: s.stats, w: s.width, h: s.height })));
+      window.sharedcopper.client.request("sharedcopper.viewer.v1.Snapshot", {}).then((s) => ({ stats: s.stats, w: s.width, h: s.height })));
     r.fitFrame = first;
     await page.screenshot({ path: join(outDir, `${stem}-ui.png`) });
 
@@ -268,7 +268,7 @@ for (const stem of boards) {
       for (let gy = 1; gy < 12; gy++)
         for (let gx = 1; gx < 16; gx++) {
           const x = Math.round((gx * w) / 16), y = Math.round((gy * h) / 12);
-          const { item } = await window.kicadweb.client.request("kicadweb.viewer.v1.HitTest", { x, y });
+          const { item } = await window.sharedcopper.client.request("sharedcopper.viewer.v1.HitTest", { x, y });
           if (item && item.net > 0) return { x, y, item };
         }
       return null;
@@ -292,11 +292,11 @@ for (const stem of boards) {
       const cx = box.w / 2, cy = box.h / 2;
       const pans = (n, d) => Array.from({ length: n }, (_, i) => ({ op: "pan", dx: i % 2 ? -d : d, dy: 0 }));
       r.timing = {};
-      r.timing.fitPan = await page.evaluate((ops) => window.kicadweb.measureFrames(ops), pans(12, 20));
-      r.timing.zoomIn = await page.evaluate((ops) => window.kicadweb.measureFrames(ops),
+      r.timing.fitPan = await page.evaluate((ops) => window.sharedcopper.measureFrames(ops), pans(12, 20));
+      r.timing.zoomIn = await page.evaluate((ops) => window.sharedcopper.measureFrames(ops),
         Array.from({ length: 5 }, () => ({ op: "zoom", factor: 2, x: cx, y: cy })));
-      r.timing.zoomedPan = await page.evaluate((ops) => window.kicadweb.measureFrames(ops), pans(12, 20));
-      r.timing.fit = await page.evaluate(() => window.kicadweb.measureFrames([{ op: "fit" }]));
+      r.timing.zoomedPan = await page.evaluate((ops) => window.sharedcopper.measureFrames(ops), pans(12, 20));
+      r.timing.fit = await page.evaluate(() => window.sharedcopper.measureFrames([{ op: "fit" }]));
     }
 
     // Single layers vs kicad-cli
@@ -310,7 +310,7 @@ for (const stem of boards) {
       try {
         const tag = `${stem}-${layer.replace(/\./g, "_")}`;
         const other = vsDir && existsSync(join(vsDir, `${tag}-ours.png`)) ? `/vs/${tag}-ours.png` : undefined;
-        const c = await page.evaluate(({ u, l, d, o }) => window.kicadweb.compareLayer(u, l, d, 1, o),
+        const c = await page.evaluate(({ u, l, d, o }) => window.sharedcopper.compareLayer(u, l, d, 1, o),
           { u: `/ref/${stem}/${layer.replace(/\./g, "_")}.png`, l: layer, d: dpi, o: other });
         await save(`${tag}-ours.png`, c.oursPng);
         await save(`${tag}-diff.png`, c.diffPng);
@@ -331,13 +331,13 @@ for (const stem of boards) {
         const b = await createImageBitmap(await (await fetch(u)).blob());
         return { width: b.width, height: b.height };
       }, `/ref/${stem}/${layers[0].replace(/\./g, "_")}.png`);
-      const s = await page.evaluate((o) => window.kicadweb.snapshotPng(o), { dpi, ...size });
+      const s = await page.evaluate((o) => window.sharedcopper.snapshotPng(o), { dpi, ...size });
       await save(`${stem}-all-layers.png`, s.png);
       r.allLayersMs = s.stats.total;
     }
 
     // Back to the interactive view
-    await page.evaluate(({ w, h }) => window.kicadweb.resize(w, h), box);
+    await page.evaluate(({ w, h }) => window.sharedcopper.resize(w, h), box);
     t = Date.now();
   } catch (e) {
     r.error = String(e.stack || e);

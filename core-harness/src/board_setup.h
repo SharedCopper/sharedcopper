@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Board Setup's pages as project-settings pieces of the board document (M11 e). A piece is a
+ * SharedCopper: Board Setup's pages as project-settings pieces of the board document (M11 e). A piece is a
  * pseudo item with its own KIID whose state is base64 of KiCad's JSON for its parameters, as the pieces
  * the schematic shares (project_pieces.h, which these include): read and set through KiCad's own PARAM
  * objects of BOARD_DESIGN_SETTINGS ("board.design_settings" in the project file). Ops carry `props` (the
@@ -27,8 +27,8 @@
  * from the board's copy (project_file.h ProjectFileWithBoard()); the board file is the board's.
  */
 
-#ifndef KICADWEB_BOARD_SETUP_H
-#define KICADWEB_BOARD_SETUP_H
+#ifndef SHAREDCOPPER_BOARD_SETUP_H
+#define SHAREDCOPPER_BOARD_SETUP_H
 
 #include <set>
 #include <string>
@@ -38,7 +38,7 @@
 
 class BOARD;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Every piece the board has: the board-only ones, then the ones the schematic shares.
 const std::vector<std::string>& BoardPieceKiids();
@@ -74,6 +74,6 @@ std::string BoardPieceCheck( const std::string& aKiid, const nlohmann::json& aSt
 /// Violation Severity's rows (PANEL_SETUP_SEVERITIES over DRC_ITEM's items with severities):
 /// [{"key", "title", "heading"?}].
 nlohmann::json BoardSeverityRows();
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

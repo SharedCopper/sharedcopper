@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb collaboration layer for schematics (docs/design/collab-protocol.md, "Schematics"): the
+ * SharedCopper collaboration layer for schematics (docs/design/collab-protocol.md, "Schematics"): the
  * board's collab.h for eeschema's model. One document is a project's whole sheet hierarchy.
  *
  *  - local edits run through a capturing SCH_COMMIT (SCH_CAPTURE_COMMIT) and come back as ops: one
@@ -27,8 +27,8 @@
  * project directory), which is where an add goes.
  */
 
-#ifndef KICADWEB_SCH_COLLAB_H
-#define KICADWEB_SCH_COLLAB_H
+#ifndef SHAREDCOPPER_SCH_COLLAB_H
+#define SHAREDCOPPER_SCH_COLLAB_H
 
 #include <memory>
 #include <string>
@@ -41,7 +41,7 @@ class SCH_SCREEN;
 class SCH_SHEET;
 class wxString;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// A capturing SCH_COMMIT on the schematic (for KiCad code that stages its edits in a commit it is
 /// given, as eeschema's tools do), and its push: the ops of one group, the removed items freed,
@@ -116,6 +116,6 @@ std::string SchSheetFiles( int aSch, SCH_SHEET* aSheet );
 /// @a aFilesJson (SchSheetFiles()), its sub-sheets resolved the same way (the hierarchy's files
 /// first): false, and nothing done, when @a aFilesJson does not have it.
 bool SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen, const std::string& aFilesJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

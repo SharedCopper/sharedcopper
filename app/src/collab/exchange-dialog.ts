@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Change Footprint dialog (pcbnew's Edit > Change Footprints), powered by KiCad's own exchange
-// code in the core (kicadweb.edit.v1.ExchangeFootprints). Lets users swap a single footprint,
+// code in the core (sharedcopper.edit.v1.ExchangeFootprints). Lets users swap a single footprint,
 // every footprint sharing the same library ID, every footprint sharing the same value, or the
 // currently selected footprints in one collaborative undoable commit.
 
@@ -67,7 +67,7 @@ export class ChangeFootprintDialog {
       );
     } else {
       const ref = target.reference || target.kiid.slice(-6);
-      const { id } = await this.deps.client.request("kicadweb.edit.v1.FootprintLibId", { kiid: target.kiid });
+      const { id } = await this.deps.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid: target.kiid });
       this.currentLibId = id ? `${id.lib}:${id.name}` : "";
       this.titleEl.textContent = `Change Footprint — ${ref}`;
       this.scopeSelect.append(
@@ -169,7 +169,7 @@ export class ChangeFootprintDialog {
     this.deps.status(`Changing footprint to ${libId}…`);
     await this.deps.fplib.ensure(this.previewed.lib);
     const r = (await this.deps.session.edit(() =>
-      this.deps.client.request("kicadweb.edit.v1.ExchangeFootprints", req),
+      this.deps.client.request("sharedcopper.edit.v1.ExchangeFootprints", req),
     )) as FootprintExchangeResult;
     if (!r.ok) {
       this.deps.status(`Change footprint failed: ${r.error}`);

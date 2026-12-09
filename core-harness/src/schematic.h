@@ -1,11 +1,11 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
- * KiCadWeb core harness: eeschema's engine (schematic load/save, connectivity, ERC, netlists),
+ * SharedCopper core harness: eeschema's engine (schematic load/save, connectivity, ERC, netlists),
  * on kicad-cli's code paths (eeschema/eeschema_jobs_handler.cpp).
  */
 
-#ifndef KICADWEB_SCHEMATIC_H
-#define KICADWEB_SCHEMATIC_H
+#ifndef SHAREDCOPPER_SCHEMATIC_H
+#define SHAREDCOPPER_SCHEMATIC_H
 
 #include <string>
 
@@ -16,7 +16,7 @@ class KIFACE;
 class SCHEMATIC;
 class TOOL_MANAGER;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The statically linked headless eeschema KIFACE (settings registered as eeschema's IFACE does),
 /// started by StartHeadless(); and the cvpcb KIFACE that serves ERC its footprint checks.
@@ -63,6 +63,6 @@ TOOL_MANAGER* SchToolManager( int aHandle );
 int SchHandleOf( const SCHEMATIC* aSch );
 
 void SchFree( int aHandle );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

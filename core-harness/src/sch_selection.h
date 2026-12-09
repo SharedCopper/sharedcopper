@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic selection and editing tools: eeschema's own SCH_SELECTION_TOOL, SCH_MOVE_TOOL,
+ * SharedCopper schematic selection and editing tools: eeschema's own SCH_SELECTION_TOOL, SCH_MOVE_TOOL,
  * SCH_EDIT_TOOL and SCH_LINE_WIRE_BUS_TOOL registered in the schematic's tool manager and driven one
  * UI event at a time, as the board's selection (selection.h) drives PCB_SELECTION_TOOL. KiCad patch
  * 0047 lets the selection tool run without an edit frame or event loop and splits Main()'s steps
@@ -23,8 +23,8 @@
  * {"ok", "ops"} as sch_collab.h's.
  */
 
-#ifndef KICADWEB_SCH_SELECTION_H
-#define KICADWEB_SCH_SELECTION_H
+#ifndef SHAREDCOPPER_SCH_SELECTION_H
+#define SHAREDCOPPER_SCH_SELECTION_H
 
 #include <memory>
 #include <string>
@@ -42,7 +42,7 @@ class SCH_EDIT_TOOL;
 class SCH_LINE_WIRE_BUS_TOOL;
 class SCH_DRAWING_TOOLS;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// eeschema's tools registered on a schematic with a viewer (sch_drawing.cpp drives the drawing
 /// ones); all null without a viewer.
@@ -149,6 +149,6 @@ void SchSelectionAfterCommit( int aSch );
 void SchToolsViewAttached( int aSch, KIGFX::VIEW* aView );
 void SchToolsViewDetached( int aSch );
 void SchToolsSheetChanged( int aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

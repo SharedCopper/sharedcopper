@@ -90,7 +90,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -103,11 +103,11 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.settled(20000))));
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.settled(20000))));
     const srv = await schServer();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.serverSeq)));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.serverSeq)));
     if (seqs.every((s) => s === srv.seq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
       const agree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       last = { seq: srv.seq, agree };
       if (agree) return { converged: true, ...last };
@@ -142,7 +142,7 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
 
   const openPanel = async (p, action, id, tap = false) => {
     if (!(await ev(p, (i) => !document.getElementById(i)?.hidden, id))) {
@@ -167,8 +167,8 @@ try {
     const f = await saved(alice, "sch-plot", "Plot All Pages");
     const text = f.data.toString("latin1");
     const pages = (text.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
-    const sheets = (await ev(alice, () => window.kicadweb.project.sheets())).length;
-    const last = await ev(alice, () => window.kicadweb.project.plotPanel.last);
+    const sheets = (await ev(alice, () => window.sharedcopper.project.sheets())).length;
+    const last = await ev(alice, () => window.sharedcopper.project.plotPanel.last);
     step({
       name: "X1 Plot All Pages (PDF): kicad-cli's PDF of the schematic as the server has it, a page per sheet, saved under the project's name",
       ...checked({ name: f.name === `${PROJECT}.pdf`, pdf: text.startsWith("%PDF"), pages: pages === sheets, seq: last?.seq === (await schServer()).seq }),
@@ -182,29 +182,29 @@ try {
   // nothing of Alice's, runs on the server's copy)
   {
     const seq0 = (await schServer()).seq;
-    await ev(bob, () => window.kicadweb.project.setup.show("text-variables"));
-    await ev(bob, () => window.kicadweb.project.setup.set("/text_variables/PLOT_CHECK", "PlottedValue"));
+    await ev(bob, () => window.sharedcopper.project.setup.show("text-variables"));
+    await ev(bob, () => window.sharedcopper.project.setup.set("/text_variables/PLOT_CHECK", "PlottedValue"));
     await bob.page.locator("#sch-setup .dlg-actions .primary-btn", { hasText: "Apply" }).click();
-    await bob.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await bob.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     await converge([alice, bob]);
     await chip(alice, "sch-plot", "SVG").click();
     const f = await saved(alice, "sch-plot", "Plot All Pages");
     const z = unzipSync(new Uint8Array(f.data));
     const names = Object.keys(z);
-    const sheets = (await ev(alice, () => window.kicadweb.project.sheets())).length;
+    const sheets = (await ev(alice, () => window.sharedcopper.project.sheets())).length;
     step({
       name: "X2 Plot All Pages (SVG) after Bob's edit: a zip of one SVG per sheet, at the server's seq",
       ...checked({ zip: f.name === `${PROJECT}-svg.zip`, perSheet: names.length === sheets && names.every((n) => n.endsWith(".svg")),
-        svg: names.every((n) => new TextDecoder().decode(z[n]).includes("<svg")), seq: (await ev(alice, () => window.kicadweb.project.plotPanel.last?.seq)) === seq0 + 1 }),
+        svg: names.every((n) => new TextDecoder().decode(z[n]).includes("<svg")), seq: (await ev(alice, () => window.sharedcopper.project.plotPanel.last?.seq)) === seq0 + 1 }),
       names,
     });
   }
 
   // X3 Plot Current Page (PDF, no drawing sheet): one page, the sheet shown
   {
-    const sheets = await ev(alice, () => window.kicadweb.project.sheets());
+    const sheets = await ev(alice, () => window.sharedcopper.project.sheets());
     const sub = sheets.find((s) => s.depth > 0);
-    await ev(alice, (p) => window.kicadweb.project.showSheet(p), sub.path);
+    await ev(alice, (p) => window.sharedcopper.project.showSheet(p), sub.path);
     await chip(alice, "sch-plot", "PDF").click();
     await alice.page.locator('#sch-plot [data-option="drawingSheet"]').click();
     const f = await saved(alice, "sch-plot", "Plot Current Page");
@@ -246,7 +246,7 @@ try {
   // X6 phone width: the Plot and Export Netlist panels fit
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await openPanel(phone, "plot", "sch-plot", true);
     const f1 = await fit(phone, "sch-plot");
     await openPanel(phone, "netlist", "sch-netlist", true);

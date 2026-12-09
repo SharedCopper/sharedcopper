@@ -79,7 +79,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}/?doc=${boardId}&name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.fabOutputs, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.fabOutputs, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -91,12 +91,12 @@ const text = (d) => new TextDecoder().decode(d);
 
 /** Open Fabrication Outputs from the ⋯ menu (tap on a phone). */
 async function openDialog(p, tap = false) {
-  if (await ev(p, () => window.kicadweb.collab.fabOutputs.shown)) return;
+  if (await ev(p, () => window.sharedcopper.collab.fabOutputs.shown)) return;
   const menu = p.page.locator("#doc-menu-btn");
   await (tap ? menu.tap() : menu.click());
   const item = p.page.locator(".popup-menu [role=menuitem]", { hasText: "Fabrication Outputs…" });
   await (tap ? item.tap() : item.click());
-  await p.page.waitForFunction(() => window.kicadweb.collab.fabOutputs.shown);
+  await p.page.waitForFunction(() => window.sharedcopper.collab.fabOutputs.shown);
 }
 
 const chip = (p, label) => p.page.locator("#fab-outputs [role=radio]", { hasText: exact(label) });
@@ -108,7 +108,7 @@ async function generate(p, output, setup = async () => {}) {
   await p.page.locator("#fab-outputs .fab-outputs [role=radio]", { hasText: exact(output) }).click();
   await setup();
   const [d] = await Promise.all([p.page.waitForEvent("download", { timeout: 180000 }), p.page.locator("#fab-outputs button[type=submit]").click()]);
-  const last = await ev(p, () => window.kicadweb.collab.fabOutputs.last);
+  const last = await ev(p, () => window.sharedcopper.collab.fabOutputs.last);
   return { name: d.suggestedFilename(), data: new Uint8Array(await readFile(await d.path())), last };
 }
 
@@ -155,7 +155,7 @@ try {
         x2: gbr.every((n) => text(z[n]).includes("%TF.GenerationSoftware,KiCad,Pcbnew")),
         job: names.some((n) => n.endsWith(".gbrjob")),
         seq: f.last?.seq === (await serverSeq()),
-        closed: !(await ev(alice, () => window.kicadweb.collab.fabOutputs.shown)),
+        closed: !(await ev(alice, () => window.sharedcopper.collab.fabOutputs.shown)),
       }),
       labels,
       names,
@@ -187,12 +187,12 @@ try {
 
   // F3 Bob moves a footprint; Alice's Component Placement (CSV, mm) has it where Bob put it
   {
-    const fps = await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const fps = await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"));
     const fp = fps.find((f) => !f.locked && f.ref && /^[A-Z]+\d+$/.test(f.ref));
-    const before = await ev(alice, (k) => window.kicadweb.collab.info(k), fp.kiid);
+    const before = await ev(alice, (k) => window.sharedcopper.collab.info(k), fp.kiid);
     const seq0 = await serverSeq();
-    const moved = await ev(bob, (k) => window.kicadweb.collab.moveBy([k], 2540000, 0), fp.kiid);
-    await bob.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, seq0, { timeout: 60000 });
+    const moved = await ev(bob, (k) => window.sharedcopper.collab.moveBy([k], 2540000, 0), fp.kiid);
+    await bob.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, seq0, { timeout: 60000 });
     const f = await generate(alice, "Component Placement", async () => {
       await pick(alice, "posFormat", "CSV");
       await pick(alice, "posUnits", "Millimeters");
@@ -295,9 +295,9 @@ try {
     await alice.page.locator("#fab-outputs .fab-layers").fill("Nope.Cu");
     await alice.page.locator("#fab-outputs button[type=submit]").click();
     await alice.page.waitForFunction(() => document.querySelector("#fab-outputs .dlg-error")?.textContent, null, { timeout: 120000 });
-    const shown = await ev(alice, () => ({ error: document.querySelector("#fab-outputs .dlg-error").textContent, open: window.kicadweb.collab.fabOutputs.shown }));
+    const shown = await ev(alice, () => ({ error: document.querySelector("#fab-outputs .dlg-error").textContent, open: window.sharedcopper.collab.fabOutputs.shown }));
     await alice.page.locator("#fab-outputs .fab-layers").fill("F.Cu,B.Cu,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts");
-    await ev(alice, () => window.kicadweb.collab.fabOutputs.close());
+    await ev(alice, () => window.sharedcopper.collab.fabOutputs.close());
     step({
       name: "F6 kicad-cli's refusals as 422 with its reason (HPGL, an unknown option, a choice), an unknown export 404; the dialog shows a refusal",
       ...checked({

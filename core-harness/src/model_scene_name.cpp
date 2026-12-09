@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: a model file's scene name (model_scenes.h), shared by the core and the models module.
+ * SharedCopper: a model file's scene name (model_scenes.h), shared by the core and the models module.
  */
 
 #include "model_scenes.h"
@@ -12,7 +12,7 @@
 #include <picosha2.h>
 
 
-std::string KICADWEB::ModelSceneName( const std::string& aModelPath )
+std::string SHAREDCOPPER::ModelSceneName( const std::string& aModelPath )
 {
     std::ifstream in( aModelPath, std::ios::binary );
 

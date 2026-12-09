@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb footprints from libraries (see footprints.h). Placement follows pcbnew's
+ * SharedCopper footprints from libraries (see footprints.h). Placement follows pcbnew's
  * BOARD_EDITOR_CONTROL::PlaceFootprint; changes and updates run the code of pcbnew's Change
  * Footprints / Update Footprints dialogs (footprint_exchange.h, KiCad patch 0031) with the library
  * loaded as PCB_BASE_FRAME::LoadFootprint loads it. Derived from KiCad sources (Copyright The
@@ -113,14 +113,14 @@ json polysJson( const SHAPE_POLY_SET& aPolys )
 } // namespace
 
 
-std::unique_ptr<FOOTPRINT> KICADWEB::LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName,
-                                                          std::string* aError )
+std::unique_ptr<FOOTPRINT> SHAREDCOPPER::LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName,
+                                                              std::string* aError )
 {
     return loadFootprint( aLibDir, aName, aError );
 }
 
 
-std::string KICADWEB::FootprintPreview( const std::string& aLibDir, const std::string& aName )
+std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const std::string& aName )
 {
     std::string                err;
     std::unique_ptr<FOOTPRINT> fp = loadFootprint( aLibDir, aName, &err );
@@ -177,8 +177,8 @@ std::string KICADWEB::FootprintPreview( const std::string& aLibDir, const std::s
 }
 
 
-std::string KICADWEB::EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,
-                                        double aY, const std::string& aOptsJson )
+std::string SHAREDCOPPER::EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,
+                                            double aY, const std::string& aOptsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -225,7 +225,7 @@ std::string KICADWEB::EditAddFootprint( int aBoard, const std::string& aLibDir, 
     }
 
     FOOTPRINT* added = fp.get();
-    json       r = KICADWEB::PushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( fp.release() ); }, wxS( "Place Footprint" ) );
+    json       r = SHAREDCOPPER::PushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( fp.release() ); }, wxS( "Place Footprint" ) );
     r["kiid"] = utf8( added->m_Uuid.AsString() );
     return r.dump();
 }
@@ -415,7 +415,7 @@ std::optional<FOOTPRINT_EXCHANGE_MATCH> matchModeFrom( const std::string& aBy )
 } // namespace
 
 
-std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLibRoot, const std::string& aRequestJson )
+std::string SHAREDCOPPER::EditExchangeFootprints( int aBoard, const std::string& aLibRoot, const std::string& aRequestJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -593,7 +593,7 @@ std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLi
     json results = json::array();
     std::vector<FOOTPRINT*> exchanged;
 
-    json r = KICADWEB::PushEdit(
+    json r = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
@@ -642,7 +642,7 @@ std::string KICADWEB::EditExchangeFootprints( int aBoard, const std::string& aLi
 }
 
 
-std::string KICADWEB::FootprintInfo( int aBoard, const std::string& aKiidOrRef )
+std::string SHAREDCOPPER::FootprintInfo( int aBoard, const std::string& aKiidOrRef )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -664,7 +664,7 @@ std::string KICADWEB::FootprintInfo( int aBoard, const std::string& aKiidOrRef )
 }
 
 
-std::string KICADWEB::FootprintLibId( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::FootprintLibId( int aBoard, const std::string& aKiid )
 {
     BOARD*      board = GetBoard( aBoard );
     BOARD_ITEM* item = board ? board->ResolveItem( KIID( wxString::FromUTF8( aKiid ) ), true ) : nullptr;

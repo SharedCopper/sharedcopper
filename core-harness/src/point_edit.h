@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb point editing: pcbnew's PCB_POINT_EDITOR on the selected graphic shapes, driven one UI
+ * SharedCopper point editing: pcbnew's PCB_POINT_EDITOR on the selected graphic shapes, driven one UI
  * event per call (KiCad patch 0096 splits OnSelectionChange()'s loop into a set-up, a step per
  * event and an end). Which handles a shape has, which one is under the pointer, how a dragged
  * handle moves (grid, snapping, the 45° constraint and Ctrl's override, the arc edit mode), what
@@ -15,12 +15,12 @@
  * drag's commit: one op group, as collab.h's), "error"?}.
  */
 
-#ifndef KICADWEB_POINT_EDIT_H
-#define KICADWEB_POINT_EDIT_H
+#ifndef SHAREDCOPPER_POINT_EDIT_H
+#define SHAREDCOPPER_POINT_EDIT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Show the handles of the selection (the selection tool's, selection.h): graphic shapes only.
 /// Called after the selection changed; with nothing to edit "active" is false.
@@ -41,6 +41,6 @@ void PointEditAfterCommit( int aBoard );
 /// The board's view is about to change or go / the board is freed.
 void PointEditViewChanged( int aBoard );
 void PointEditForget( int aBoard );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

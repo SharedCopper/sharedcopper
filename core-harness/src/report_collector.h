@@ -1,14 +1,14 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: a REPORTER that keeps what KiCad reports in the order its dialogs' report panel shows it
+ * SharedCopper: a REPORTER that keeps what KiCad reports in the order its dialogs' report panel shows it
  * (WX_HTML_REPORT_PANEL: ReportHead() lines first, newest at the top, then Report() lines, then
  * ReportTail() lines), as JSON for the page: [{"severity": "error"|"warning"|"action"|"info"|...,
  * "text"}]. KiCad's messages carry HTML entities for names (EscapeHTML); the text here is plain.
  */
 
-#ifndef KICADWEB_REPORT_COLLECTOR_H
-#define KICADWEB_REPORT_COLLECTOR_H
+#ifndef SHAREDCOPPER_REPORT_COLLECTOR_H
+#define SHAREDCOPPER_REPORT_COLLECTOR_H
 
 #include <reporter.h>
 #include <string_utils.h>
@@ -18,7 +18,7 @@
 #include <deque>
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 class REPORT_COLLECTOR : public REPORTER
 {
@@ -90,6 +90,6 @@ private:
     std::deque<LINE> m_body;
     std::deque<LINE> m_tail;
 };
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -12,7 +12,7 @@ eeschema/sch_export_jobs.cpp.  The handler's member reporter and kiway
 become parameters.  The handler's functions load the schematic as before
 and call them.  No behaviour change.
 
-Lets code that does not link the jobs handler (the KiCadWeb core, which
+Lets code that does not link the jobs handler (the SharedCopper core, which
 exports a collaborative schematic's BOM on its server) run the same exports
 on a schematic it already has.
 
@@ -27,7 +27,7 @@ Assisted-by: Claude Code
  create mode 100644 eeschema/sch_export_jobs.h
 
 diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
-index fc720fb2be52d01dce46b370f895a6f9b4313ae1..30522a91bc34236d878d1b9b381cc4f0faab4daa 100644
+index 990723cb192758d1fd98fc69b78d1644cddf3725..756c3bc05556a282084a68e31bd2f30d4b1939fa 100644
 --- a/eeschema/CMakeLists.txt
 +++ b/eeschema/CMakeLists.txt
 @@ -512,6 +512,7 @@ set( EESCHEMA_SRCS

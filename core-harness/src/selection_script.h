@@ -1,15 +1,15 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: scripted selection runs (selection_script.cpp), for comparing native and wasm builds.
+ * SharedCopper: scripted selection runs (selection_script.cpp), for comparing native and wasm builds.
  */
 
-#ifndef KICADWEB_SELECTION_SCRIPT_H
-#define KICADWEB_SELECTION_SCRIPT_H
+#ifndef SHAREDCOPPER_SELECTION_SCRIPT_H
+#define SHAREDCOPPER_SELECTION_SCRIPT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Run {"steps": [{"op", "label"?, ...}]} against the board's selection tool (the viewer @a aViewer
 /// shows the board). Ops: configure {config}, click/disambiguate/double/dragStart {x, y, mods},
@@ -17,6 +17,6 @@ namespace KICADWEB
 /// endAction, candidates {x, y}, activeLayer {layer}, layerVisible {layer, visible}. Returns
 /// {"ok", "steps": [{"op", "label", "result"}]} with each call's JSON answer.
 std::string SelectionRunScript( int aBoard, int aViewer, const std::string& aScriptJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

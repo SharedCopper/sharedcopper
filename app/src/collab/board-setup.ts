@@ -180,7 +180,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   }
 
   protected async load(): Promise<SetupData<BoardSetupPage> | { error: string }> {
-    const r = await this.deps.core.request("kicadweb.boardsetup.v1.Get", {});
+    const r = await this.deps.core.request("sharedcopper.boardsetup.v1.Get", {});
     if (!r.ok) return { error: r.error ?? "Could not load Board Setup." };
     this.severities = r.severities ?? [];
     this.choices = r.choices ?? null;
@@ -193,12 +193,12 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       if (asked) return { ok: false, ops: [], error: asked };
     }
     let res: SendResult = { ok: false, ops: [] };
-    const r = await this.deps.board.edit(async () => (res = await this.deps.core.request("kicadweb.boardsetup.v1.Set", { kiid: page, changes })));
+    const r = await this.deps.board.edit(async () => (res = await this.deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: page, changes })));
     if (!r.ok) return { ...r, invalid: res.invalid };
     // The schematic's copy of the project takes the same change to what both editors set
     const sch = this.schematic;
     if (sch && SHARED.includes(page)) {
-      const s = await sch.edit(() => this.deps.core.request("kicadweb.schsetup.v1.Set", { kiid: page as SharedSetupPage, changes }));
+      const s = await sch.edit(() => this.deps.core.request("sharedcopper.schsetup.v1.Set", { kiid: page as SharedSetupPage, changes }));
       if (!s.ok) return { ok: false, ops: [], error: `Applied to the board, but updating the schematic failed: ${s.error ?? "unknown error"}`, applied: true };
     }
     return r;
@@ -206,11 +206,11 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
 
   /** Embedded Files: one edit of the board each (setup/panel.ts embed()). */
   protected embedOne(name: string, data: string) {
-    return this.deps.board.edit(() => this.deps.core.request("kicadweb.boardsetup.v1.EmbedFile", { name, data }));
+    return this.deps.board.edit(() => this.deps.core.request("sharedcopper.boardsetup.v1.EmbedFile", { name, data }));
   }
 
   protected embeddedData(name: string) {
-    return this.deps.core.request("kicadweb.boardsetup.v1.EmbeddedFile", { name });
+    return this.deps.core.request("sharedcopper.boardsetup.v1.EmbeddedFile", { name });
   }
 
   /** PANEL_SETUP_LAYERS::TransferDataFromWindow()'s question before items on removed layers are deleted:
@@ -221,7 +221,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       this.confirmedRemoval = "";
       return null;
     }
-    const r = await this.deps.core.request("kicadweb.boardsetup.v1.Removals", { kiid: page, changes });
+    const r = await this.deps.core.request("sharedcopper.boardsetup.v1.Removals", { kiid: page, changes });
     if (!r.ok || (!r.items && !r.footprintLayers.length)) return null;
     const parts = [
       r.items ? `Board items will be deleted: ${r.layers.map((l) => `${l.layer} (${l.items})`).join(", ")}.` : "",
@@ -334,7 +334,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     results.setAttribute("aria-label", "Rule check results");
     results.setAttribute("aria-live", "polite");
     const check = button("Check Rule Syntax", () => {
-      void this.deps.core.request("kicadweb.boardsetup.v1.CheckRules", { rules: editor.value }).then((r) => {
+      void this.deps.core.request("sharedcopper.boardsetup.v1.CheckRules", { rules: editor.value }).then((r) => {
         const items = r.messages.map((m) => {
           const li = document.createElement("li");
           li.className = m.severity;
@@ -475,7 +475,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     Object.assign(report, { className: "rules-editor", rows: 12, wrap: "off", readOnly: true, hidden: true });
     report.setAttribute("aria-label", "Stackup report");
     const show = button("Show Stackup Report", () => {
-      void this.deps.core.request("kicadweb.boardsetup.v1.Stackup", { state: { layers: this.stackupLayers() }, copper_layers: count }).then((r) => {
+      void this.deps.core.request("sharedcopper.boardsetup.v1.Stackup", { state: { layers: this.stackupLayers() }, copper_layers: count }).then((r) => {
         report.value = r.report ?? r.error ?? "";
         report.hidden = false;
       });
@@ -486,7 +486,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
 
   private async setCopperCount(count: number) {
     const state = { layers: this.stackupLayers(), copper_layers: count };
-    const r = await this.deps.core.request("kicadweb.boardsetup.v1.Stackup", { state, copper_layers: count });
+    const r = await this.deps.core.request("sharedcopper.boardsetup.v1.Stackup", { state, copper_layers: count });
     if (!r.ok || !r.layers) {
       this.status.textContent = r.error ?? "Could not build the stackup.";
       return;

@@ -1,13 +1,13 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: what the project's two halves share in the core (project_sync.h's updates, cvpcb.h's
+ * SharedCopper: what the project's two halves share in the core (project_sync.h's updates, cvpcb.h's
  * footprint assignment): the schematic's netlist as pcbnew and CvPcb read it, and where a project's
  * library footprints come from.
  */
 
-#ifndef KICADWEB_PROJECT_LIBS_H
-#define KICADWEB_PROJECT_LIBS_H
+#ifndef SHAREDCOPPER_PROJECT_LIBS_H
+#define SHAREDCOPPER_PROJECT_LIBS_H
 
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
@@ -22,7 +22,7 @@ class LIB_ID;
 class NETLIST;
 class PROJECT;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Where library footprints come from: the project's footprint library table first (as KiCad's
 /// project table hides a global library of the same name), then the official libraries' root
@@ -65,6 +65,6 @@ private:
 /// when the schematic is not fully annotated, empty for Update PCB's). The error reply, or nothing.
 std::optional<nlohmann::json> ReadSchematicNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist,
                                                     const wxString& aNotAnnotatedMessage = wxEmptyString );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

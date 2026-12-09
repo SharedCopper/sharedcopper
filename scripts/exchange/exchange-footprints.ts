@@ -3,7 +3,7 @@
 // Change footprints on a live SharedCopper board, as pcbnew's Edit > Change Footprints does, through
 // the normal collaboration path: this joins the board like a browser (the app's CollabSession and
 // core Worker code, hosted in Node by node-core.ts), runs KiCad's exchange code in its core
-// (kicadweb.edit.v1.ExchangeFootprints: one commit, so one op group, one undo step), sends it, waits
+// (sharedcopper.edit.v1.ExchangeFootprints: one commit, so one op group, one undo step), sends it, waits
 // for the server's echo, then checks the result and prints the new seq.
 //
 //   node scripts/exchange/exchange-footprints.ts --board https://host/<org>/<repo>[/-/board[/<project path>]] --core <dir> \
@@ -82,7 +82,7 @@ const fromB64 = (s: string) => Uint8Array.from(Buffer.from(s, "base64"));
 
 // ---- join the board, as the editor page does (app/src/collab/ui.ts)
 const client = await nodeCoreClient();
-const init = await client.request("kicadweb.core.v1.Init", {
+const init = await client.request("sharedcopper.core.v1.Init", {
   coreUrl: coreModuleUrl(values.core),
   fontsUrl: new URL("/fonts/", origin).href,
   threads: Number(values.threads),
@@ -98,7 +98,7 @@ if (values["expect-seq"] !== undefined && welcome.seq !== Number(values["expect-
 const before = fromB64(welcome.board);
 if (out) writeFileSync(join(out, "before.kicad_pcb"), before);
 if (out && welcome.pro) writeFileSync(join(out, "before.kicad_pro"), fromB64(welcome.pro));
-await client.request("kicadweb.board.v1.Open", {
+await client.request("sharedcopper.board.v1.Open", {
   name: `${welcome.name}.kicad_pcb`,
   pcb: before.slice().buffer,
   pro: welcome.pro ? fromB64(welcome.pro).slice().buffer : undefined,
@@ -106,15 +106,15 @@ await client.request("kicadweb.board.v1.Open", {
 
 // ---- the libraries the changes use, from the server (as the footprint chooser fetches them)
 for (const lib of new Set(changes.map((c) => c.libId.split(":")[0]))) {
-  const r = await client.request("kicadweb.fplib.v1.Ensure", { url: new URL(`/fplib/libs/${encodeURIComponent(lib)}.json`, origin).href, lib });
+  const r = await client.request("sharedcopper.fplib.v1.Ensure", { url: new URL(`/fplib/libs/${encodeURIComponent(lib)}.json`, origin).href, lib });
   log(`library ${lib}: ${r.count} footprints`);
 }
 
 // ---- the exchange: one commit in the core, sent as one op group (unless --dry-run)
 const request = { mode: "change" as const, exchanges: changes.map((c) => ({ ref: c.ref, libId: c.libId })), options };
 const result = values["dry-run"]
-  ? await client.request("kicadweb.edit.v1.ExchangeFootprints", request)
-  : await session.edit(() => client.request("kicadweb.edit.v1.ExchangeFootprints", request));
+  ? await client.request("sharedcopper.edit.v1.ExchangeFootprints", request)
+  : await session.edit(() => client.request("sharedcopper.edit.v1.ExchangeFootprints", request));
 if (!result.ok) fail(`the exchange was refused: ${result.error}`);
 log(`exchanged ${result.results?.length} footprint(s) in one commit: ${result.ops.length} op(s)`);
 log(`options: ${JSON.stringify(result.options)}`);
@@ -184,7 +184,7 @@ if (!values["dry-run"]) {
   if (session.rejected.length) problems.push(`rejected by the server: ${session.rejected.map((r) => r.error).join("; ")}`);
   newSeq = session.serverSeq;
   const server = await session.serverSave();
-  const local = new Uint8Array((await client.request("kicadweb.board.v1.Save", {})).data);
+  const local = new Uint8Array((await client.request("sharedcopper.board.v1.Save", {})).data);
   if (Buffer.compare(Buffer.from(server.data), Buffer.from(local)) !== 0) problems.push(`the server's board (seq ${server.seq}) differs from this copy`);
   const res = await fetch(new URL(`/api/boards/${doc}/download?format=native`, origin), { headers: authHeaders });
   const downloaded = new Uint8Array(await res.arrayBuffer());
@@ -193,7 +193,7 @@ if (!values["dry-run"]) {
   else if (dlSeq === server.seq && Buffer.compare(Buffer.from(downloaded), Buffer.from(server.data)) !== 0) problems.push("the download differs from the server's board");
   else if (dlSeq !== server.seq) notes.push(`the download is at seq ${dlSeq} (someone edited since ${server.seq}); not compared`);
   for (const r of result.results ?? []) {
-    const { info } = await client.request("kicadweb.edit.v1.FootprintInfo", { kiid: r.kiid });
+    const { info } = await client.request("sharedcopper.edit.v1.FootprintInfo", { kiid: r.kiid });
     if (JSON.stringify(info) !== JSON.stringify(r.after)) problems.push(`${r.ref}: differs after the server's echo`);
   }
   if (out) {
@@ -202,7 +202,7 @@ if (!values["dry-run"]) {
   }
   log(`server confirmed: seq ${welcome.seq} -> ${newSeq}; download at seq ${dlSeq}`);
 } else if (out) {
-  writeFileSync(join(out, "after.kicad_pcb"), new Uint8Array((await client.request("kicadweb.board.v1.Save", {})).data));
+  writeFileSync(join(out, "after.kicad_pcb"), new Uint8Array((await client.request("sharedcopper.board.v1.Save", {})).data));
 }
 if (out) writeFileSync(join(out, "result.json"), JSON.stringify({ welcomeSeq: welcome.seq, newSeq, problems, notes, result }, null, 1));
 

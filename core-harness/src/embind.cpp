@@ -26,7 +26,7 @@
  *   pcbModels(h)                  -> JSON {"ok", "projectDir", "models": [{"reference", "model", "expanded",
  *                                 "path", "scene"}]}: the
  *                                 footprints' 3D models as the raytracer resolves them, and the scene file
- *                                 each needs in the folder named by KICADWEB_3D_SCENES (model_scenes.h)
+ *                                 each needs in the folder named by SHAREDCOPPER_3D_SCENES (model_scenes.h)
  *   stats(h), selfCheck(), version()
  *   freeBoard(h)                  also frees the board's viewers, and removes its files from the
  *                                 virtual filesystem (the upload and saves under /work/<n>)
@@ -38,7 +38,7 @@
  * Board viewer (viewer.h), drawing with KiCad's VIEW + PCB_PAINTER into a pixel buffer:
  *   viewerCreate(h, w, h) -> v    viewerFree(v), viewerResize(v, w, h)
  *   viewerCreateGpu(h, w, h, canvasKey) -> v | 0   KiCad's GPU canvas on WebGPU, presenting into the
- *                                 canvas the page registered (Module.kicadWebGpu, see gpu_canvas.h);
+ *                                 canvas the page registered (Module.sharedCopperGpu, see gpu_canvas.h);
  *                                 viewerGpuError() -> why it returned 0; viewerBackend(v) -> "webgpu" | "webgpu-lost" | "cairo"
  *   viewerZoomFit(v), viewerPan(v, dx, dy), viewerZoom(v, factor, sx, sy),
  *   viewerSetViewport(v, x0nm, y0nm, nmPerPixel), viewerCamera(v) -> JSON
@@ -178,10 +178,10 @@
 #include <wx/string.h>
 
 // web/font/fontconfig_web.cpp
-std::string KICADWEB_FontIndex();
+std::string SHAREDCOPPER_FontIndex();
 
 using emscripten::val;
-using namespace KICADWEB::EMBIND;
+using namespace SHAREDCOPPER::EMBIND;
 
 namespace
 {
@@ -195,7 +195,7 @@ int init( std::string aConfigJson )
     static char* argv[] = { arg0, nullptr };
     wxString     err;
 
-    if( !KICADWEB::StartHeadless( 1, argv, &err ) )
+    if( !SHAREDCOPPER::StartHeadless( 1, argv, &err ) )
         throw std::runtime_error( "init failed: " + err.ToStdString() );
 
     return 0;
@@ -219,7 +219,7 @@ int loadBoardNamed( val aPcb, val aPro, std::string aStem )
         WriteBytes( dir + "/" + aStem + ".kicad_pro", aPro );
 
     wxString err;
-    int      h = KICADWEB::LoadBoard( wxString::FromUTF8( pcb ), &err );
+    int      h = SHAREDCOPPER::LoadBoard( wxString::FromUTF8( pcb ), &err );
 
     if( !h )
         throw std::runtime_error( "loadBoard: " + err.ToStdString() );
@@ -241,7 +241,7 @@ val saveBoardWith( int aHandle, bool aReloadOrder )
     std::string out = g_paths[aHandle] + "/saved.kicad_pcb";
     wxString    err;
 
-    if( !KICADWEB::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err, aReloadOrder ) )
+    if( !SHAREDCOPPER::UpgradeSave( aHandle, wxString::FromUTF8( out ), &err, aReloadOrder ) )
         throw std::runtime_error( "saveBoard: " + err.ToStdString() );
 
     return ToUint8Array( TakeText( out ) );
@@ -259,7 +259,7 @@ std::string runDrc( int aHandle, std::string aOptsJson )
 {
     bool        refill = aOptsJson.find( "\"refillZones\":true" ) != std::string::npos;
     std::string report = g_paths[aHandle] + "/drc.json";
-    std::string summary = KICADWEB::RunDrc( aHandle, refill, wxString::FromUTF8( report ) );
+    std::string summary = SHAREDCOPPER::RunDrc( aHandle, refill, wxString::FromUTF8( report ) );
     return "{\"summary\":" + summary + ",\"report\":" + TakeText( report ) + "}";
 }
 
@@ -294,9 +294,9 @@ val exportOlder( int aHandle, std::string aOptsJson )
     std::string out = dir + "/export-out.kicad_pcb";
     unlink( out.c_str() );
 
-    std::string report = KICADWEB::ExportOlder( aHandle, wxString::FromUTF8( target ), dryRun, force,
-                                                wxString::FromUTF8( src + "/" + stem + ".kicad_pcb" ),
-                                                wxString::FromUTF8( out ) );
+    std::string report = SHAREDCOPPER::ExportOlder( aHandle, wxString::FromUTF8( target ), dryRun, force,
+                                                    wxString::FromUTF8( src + "/" + stem + ".kicad_pcb" ),
+                                                    wxString::FromUTF8( out ) );
 
     val result = val::object();
     result.set( "report", report );
@@ -314,16 +314,16 @@ val exportOlder( int aHandle, std::string aOptsJson )
 }
 
 
-std::string fillZones( int aHandle ) { return KICADWEB::FillZones( aHandle ); }
-std::string stats( int aHandle ) { return KICADWEB::Stats( aHandle ); }
-std::string selfCheck() { return KICADWEB::SelfCheck(); }
-std::string version() { return KICADWEB::Version(); }
+std::string fillZones( int aHandle ) { return SHAREDCOPPER::FillZones( aHandle ); }
+std::string stats( int aHandle ) { return SHAREDCOPPER::Stats( aHandle ); }
+std::string selfCheck() { return SHAREDCOPPER::SelfCheck(); }
+std::string version() { return SHAREDCOPPER::Version(); }
 
 
 void freeBoard( int aHandle )
 {
-    KICADWEB::ViewerFreeAllOf( aHandle );
-    KICADWEB::FreeBoard( aHandle );
+    SHAREDCOPPER::ViewerFreeAllOf( aHandle );
+    SHAREDCOPPER::FreeBoard( aHandle );
 
     // The board's files (upload, project file, exports) are JS memory in the virtual filesystem:
     // without this every board ever loaded stays there (a server reopening documents, rebuilding old
@@ -343,13 +343,13 @@ void setEnv( std::string aName, std::string aValue )
 
 std::string fontIndex()
 {
-    return KICADWEB_FontIndex();
+    return SHAREDCOPPER_FontIndex();
 }
 
 
 int viewerCreate( int aBoard, int aWidth, int aHeight )
 {
-    int v = KICADWEB::ViewerCreate( aBoard, aWidth, aHeight );
+    int v = SHAREDCOPPER::ViewerCreate( aBoard, aWidth, aHeight );
 
     if( !v )
         throw std::runtime_error( "viewerCreate: no such board or bad size" );
@@ -361,14 +361,14 @@ int viewerCreate( int aBoard, int aWidth, int aHeight )
 /// 0 when the GPU canvas cannot be made: the page falls back to viewerCreate (viewerGpuError says why).
 int viewerCreateGpu( int aBoard, int aWidth, int aHeight, int aCanvasKey )
 {
-    return KICADWEB::ViewerCreateGpu( aBoard, aWidth, aHeight, aCanvasKey );
+    return SHAREDCOPPER::ViewerCreateGpu( aBoard, aWidth, aHeight, aCanvasKey );
 }
 
 
 // The viewer calls the page's frame loop makes take a board viewer's or a schematic viewer's handle
 // (sch_viewer.h: SCH_VIEWER_FIRST_HANDLE): one camera and frame path for both canvases. The schematic's
 // side is embind_sch.cpp's (SchViewerCalls()), in the cores that have the schematic.
-using KICADWEB::IsSchViewer;
+using SHAREDCOPPER::IsSchViewer;
 
 const SCH_VIEWER_CALLS& sch( int v )
 {
@@ -380,93 +380,93 @@ const SCH_VIEWER_CALLS& sch( int v )
 
 std::string viewerBackend( int v )
 {
-    return IsSchViewer( v ) ? sch( v ).backend( v ) : KICADWEB::ViewerBackend( v );
+    return IsSchViewer( v ) ? sch( v ).backend( v ) : SHAREDCOPPER::ViewerBackend( v );
 }
 
 void viewerFree( int v )
 {
-    IsSchViewer( v ) ? sch( v ).free( v ) : KICADWEB::ViewerFree( v );
+    IsSchViewer( v ) ? sch( v ).free( v ) : SHAREDCOPPER::ViewerFree( v );
 }
 
 void viewerResize( int v, int w, int h )
 {
-    IsSchViewer( v ) ? sch( v ).resize( v, w, h ) : KICADWEB::ViewerResize( v, w, h );
+    IsSchViewer( v ) ? sch( v ).resize( v, w, h ) : SHAREDCOPPER::ViewerResize( v, w, h );
 }
 
 void viewerZoomFit( int v )
 {
-    IsSchViewer( v ) ? sch( v ).zoomFit( v ) : KICADWEB::ViewerZoomFit( v );
+    IsSchViewer( v ) ? sch( v ).zoomFit( v ) : SHAREDCOPPER::ViewerZoomFit( v );
 }
 
 void viewerPan( int v, double dx, double dy )
 {
-    IsSchViewer( v ) ? sch( v ).pan( v, dx, dy ) : KICADWEB::ViewerPan( v, dx, dy );
+    IsSchViewer( v ) ? sch( v ).pan( v, dx, dy ) : SHAREDCOPPER::ViewerPan( v, dx, dy );
 }
 
 void viewerZoom( int v, double f, double x, double y )
 {
-    IsSchViewer( v ) ? sch( v ).zoom( v, f, x, y ) : KICADWEB::ViewerZoom( v, f, x, y );
+    IsSchViewer( v ) ? sch( v ).zoom( v, f, x, y ) : SHAREDCOPPER::ViewerZoom( v, f, x, y );
 }
 
 void viewerSetViewport( int v, double x0, double y0, double nmpp )
 {
-    IsSchViewer( v ) ? sch( v ).setViewport( v, x0, y0, nmpp ) : KICADWEB::ViewerSetViewport( v, x0, y0, nmpp );
+    IsSchViewer( v ) ? sch( v ).setViewport( v, x0, y0, nmpp ) : SHAREDCOPPER::ViewerSetViewport( v, x0, y0, nmpp );
 }
 
 std::string viewerCamera( int v )
 {
-    return IsSchViewer( v ) ? sch( v ).camera( v ) : KICADWEB::ViewerCamera( v );
+    return IsSchViewer( v ) ? sch( v ).camera( v ) : SHAREDCOPPER::ViewerCamera( v );
 }
 
 bool viewerRender( int v, bool force )
 {
-    return IsSchViewer( v ) ? sch( v ).render( v, force ) : KICADWEB::ViewerRender( v, force );
+    return IsSchViewer( v ) ? sch( v ).render( v, force ) : SHAREDCOPPER::ViewerRender( v, force );
 }
 
 std::string viewerFrameStats( int v )
 {
-    return IsSchViewer( v ) ? sch( v ).frameStats( v ) : KICADWEB::ViewerFrameStats( v );
+    return IsSchViewer( v ) ? sch( v ).frameStats( v ) : SHAREDCOPPER::ViewerFrameStats( v );
 }
 
 /// A schematic viewer has no layer list (eeschema's canvas shows every layer)
 std::string viewerLayers( int v )
 {
-    return IsSchViewer( v ) ? std::string( "[]" ) : KICADWEB::ViewerLayers( v );
+    return IsSchViewer( v ) ? std::string( "[]" ) : SHAREDCOPPER::ViewerLayers( v );
 }
 
 void viewerSetLayerVisible( int v, int layer, bool visible )
 {
     if( !IsSchViewer( v ) )
-        KICADWEB::ViewerSetLayerVisible( v, layer, visible );
+        SHAREDCOPPER::ViewerSetLayerVisible( v, layer, visible );
 }
 
 void viewerPreviewLayer( int v, int layer )
 {
     if( !IsSchViewer( v ) )
-        KICADWEB::ViewerPreviewLayer( v, layer );
+        SHAREDCOPPER::ViewerPreviewLayer( v, layer );
 }
 
 std::string viewerHitTest( int v, double x, double y )
 {
-    return IsSchViewer( v ) ? sch( v ).hitTest( v, x, y ) : KICADWEB::ViewerHitTest( v, x, y );
+    return IsSchViewer( v ) ? sch( v ).hitTest( v, x, y ) : SHAREDCOPPER::ViewerHitTest( v, x, y );
 }
 
 /// A board viewer's highlight is a net code (viewerHighlightNet); a schematic viewer's a name
 /// (schViewerHighlightNet)
 std::string viewerHighlight( int v )
 {
-    return IsSchViewer( v ) ? sch( v ).highlight( v ) : KICADWEB::ViewerHighlight( v );
+    return IsSchViewer( v ) ? sch( v ).highlight( v ) : SHAREDCOPPER::ViewerHighlight( v );
 }
 
 void viewerConfigure( int v, const std::string& json )
 {
-    IsSchViewer( v ) ? sch( v ).configure( v, json ) : KICADWEB::ViewerConfigure( v, json );
+    IsSchViewer( v ) ? sch( v ).configure( v, json ) : SHAREDCOPPER::ViewerConfigure( v, json );
 }
 
 
 val viewerPixels( int aViewer )
 {
-    const uint8_t* px = IsSchViewer( aViewer ) ? sch( aViewer ).pixels( aViewer ) : KICADWEB::ViewerPixels( aViewer );
+    const uint8_t* px = IsSchViewer( aViewer ) ? sch( aViewer ).pixels( aViewer ) : SHAREDCOPPER::ViewerPixels( aViewer );
 
     if( !px )
         return val::null();
@@ -489,8 +489,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "exportOlder", &exportOlder );
-    emscripten::function( "pcbExportJob", &KICADWEB::PcbExportJob );
-    emscripten::function( "pcbModels", &KICADWEB::PcbModels );
+    emscripten::function( "pcbExportJob", &SHAREDCOPPER::PcbExportJob );
+    emscripten::function( "pcbModels", &SHAREDCOPPER::PcbModels );
     emscripten::function( "stats", &stats );
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );
@@ -498,30 +498,30 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "setEnv", &setEnv );
     emscripten::function( "fontIndex", &fontIndex );
 
-    emscripten::function( "projectFileWithBoard", &KICADWEB::ProjectFileWithBoard );
-    emscripten::function( "projectFileDowngrade", &KICADWEB::ProjectFileDowngrade );
-    emscripten::function( "projectFileSplitRules", &KICADWEB::ProjectFileSplitRules );
-    emscripten::function( "projectFileWithRules", &KICADWEB::ProjectFileWithRules );
-    emscripten::function( "checkDesignRules", &KICADWEB::CheckDesignRules );
+    emscripten::function( "projectFileWithBoard", &SHAREDCOPPER::ProjectFileWithBoard );
+    emscripten::function( "projectFileDowngrade", &SHAREDCOPPER::ProjectFileDowngrade );
+    emscripten::function( "projectFileSplitRules", &SHAREDCOPPER::ProjectFileSplitRules );
+    emscripten::function( "projectFileWithRules", &SHAREDCOPPER::ProjectFileWithRules );
+    emscripten::function( "checkDesignRules", &SHAREDCOPPER::CheckDesignRules );
 
-    emscripten::function( "boardProjectPieces", &KICADWEB::BoardProjectPieces );
-    emscripten::function( "boardProjectPieceSet", &KICADWEB::BoardProjectPieceSet );
-    emscripten::function( "boardSetupRemovals", &KICADWEB::BoardSetupRemovals );
-    emscripten::function( "boardSetupStackup", &KICADWEB::BoardSetupStackup );
-    emscripten::function( "boardEmbeddedFileAdd", &KICADWEB::BoardEmbeddedFileAdd );
-    emscripten::function( "boardEmbeddedFileData", &KICADWEB::BoardEmbeddedFileData );
-    emscripten::function( "boardItemProperties", &KICADWEB::BoardItemProperties );
-    emscripten::function( "boardSetItemProperties", &KICADWEB::BoardSetItemProperties );
-    emscripten::function( "boardItemPropertyKey", &KICADWEB::BoardItemPropertyKey );
-    emscripten::function( "boardTextAndGraphicsInfo", &KICADWEB::BoardTextAndGraphicsInfo );
-    emscripten::function( "boardEditTextAndGraphics", &KICADWEB::BoardEditTextAndGraphics );
-    emscripten::function( "boardPadProperties", &KICADWEB::BoardPadProperties );
-    emscripten::function( "boardSetPadProperties", &KICADWEB::BoardSetPadProperties );
-    emscripten::function( "boardPadSettings", &KICADWEB::BoardPadSettings );
+    emscripten::function( "boardProjectPieces", &SHAREDCOPPER::BoardProjectPieces );
+    emscripten::function( "boardProjectPieceSet", &SHAREDCOPPER::BoardProjectPieceSet );
+    emscripten::function( "boardSetupRemovals", &SHAREDCOPPER::BoardSetupRemovals );
+    emscripten::function( "boardSetupStackup", &SHAREDCOPPER::BoardSetupStackup );
+    emscripten::function( "boardEmbeddedFileAdd", &SHAREDCOPPER::BoardEmbeddedFileAdd );
+    emscripten::function( "boardEmbeddedFileData", &SHAREDCOPPER::BoardEmbeddedFileData );
+    emscripten::function( "boardItemProperties", &SHAREDCOPPER::BoardItemProperties );
+    emscripten::function( "boardSetItemProperties", &SHAREDCOPPER::BoardSetItemProperties );
+    emscripten::function( "boardItemPropertyKey", &SHAREDCOPPER::BoardItemPropertyKey );
+    emscripten::function( "boardTextAndGraphicsInfo", &SHAREDCOPPER::BoardTextAndGraphicsInfo );
+    emscripten::function( "boardEditTextAndGraphics", &SHAREDCOPPER::BoardEditTextAndGraphics );
+    emscripten::function( "boardPadProperties", &SHAREDCOPPER::BoardPadProperties );
+    emscripten::function( "boardSetPadProperties", &SHAREDCOPPER::BoardSetPadProperties );
+    emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
-    emscripten::function( "viewerGpuError", &KICADWEB::ViewerGpuError );
+    emscripten::function( "viewerGpuError", &SHAREDCOPPER::ViewerGpuError );
     emscripten::function( "viewerBackend", &viewerBackend );
     emscripten::function( "viewerFree", &viewerFree );
     emscripten::function( "viewerResize", &viewerResize );
@@ -537,113 +537,113 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerSetLayerVisible", &viewerSetLayerVisible );
     emscripten::function( "viewerPreviewLayer", &viewerPreviewLayer );
     emscripten::function( "viewerHitTest", &viewerHitTest );
-    emscripten::function( "viewerHighlightNet", &KICADWEB::ViewerHighlightNet );
-    emscripten::function( "viewerShowDiff", &KICADWEB::ViewerShowDiff );
+    emscripten::function( "viewerHighlightNet", &SHAREDCOPPER::ViewerHighlightNet );
+    emscripten::function( "viewerShowDiff", &SHAREDCOPPER::ViewerShowDiff );
     emscripten::function( "viewerHighlight", &viewerHighlight );
     emscripten::function( "viewerConfigure", &viewerConfigure );
 
-    emscripten::function( "collabApply", &KICADWEB::CollabApply );
-    emscripten::function( "collabStateOf", &KICADWEB::CollabStateOf );
-    emscripten::function( "collabFingerprint", &KICADWEB::CollabFingerprint );
-    emscripten::function( "editDragBegin", &KICADWEB::EditDragBegin );
-    emscripten::function( "editDragMove", &KICADWEB::EditDragMove );
-    emscripten::function( "editDragRotate", &KICADWEB::EditDragRotate );
-    emscripten::function( "editDragFlip", &KICADWEB::EditDragFlip );
-    emscripten::function( "editDragEnd", &KICADWEB::EditDragEnd );
-    emscripten::function( "editDragCancel", &KICADWEB::EditDragCancel );
-    emscripten::function( "editDelete", &KICADWEB::EditDelete );
-    emscripten::function( "editSetProps", &KICADWEB::EditSetProps );
-    emscripten::function( "itemInfo", &KICADWEB::ItemInfo );
-    emscripten::function( "fidelityReport", &KICADWEB::FidelityReport );
-    emscripten::function( "listItems", &KICADWEB::ListItems );
-    emscripten::function( "listRatsnest", &KICADWEB::ListRatsnest );
-    emscripten::function( "listLocalRatsnest", &KICADWEB::ListLocalRatsnest );
+    emscripten::function( "collabApply", &SHAREDCOPPER::CollabApply );
+    emscripten::function( "collabStateOf", &SHAREDCOPPER::CollabStateOf );
+    emscripten::function( "collabFingerprint", &SHAREDCOPPER::CollabFingerprint );
+    emscripten::function( "editDragBegin", &SHAREDCOPPER::EditDragBegin );
+    emscripten::function( "editDragMove", &SHAREDCOPPER::EditDragMove );
+    emscripten::function( "editDragRotate", &SHAREDCOPPER::EditDragRotate );
+    emscripten::function( "editDragFlip", &SHAREDCOPPER::EditDragFlip );
+    emscripten::function( "editDragEnd", &SHAREDCOPPER::EditDragEnd );
+    emscripten::function( "editDragCancel", &SHAREDCOPPER::EditDragCancel );
+    emscripten::function( "editDelete", &SHAREDCOPPER::EditDelete );
+    emscripten::function( "editSetProps", &SHAREDCOPPER::EditSetProps );
+    emscripten::function( "itemInfo", &SHAREDCOPPER::ItemInfo );
+    emscripten::function( "fidelityReport", &SHAREDCOPPER::FidelityReport );
+    emscripten::function( "listItems", &SHAREDCOPPER::ListItems );
+    emscripten::function( "listRatsnest", &SHAREDCOPPER::ListRatsnest );
+    emscripten::function( "listLocalRatsnest", &SHAREDCOPPER::ListLocalRatsnest );
 
-    emscripten::function( "viewerSetGrid", &KICADWEB::ViewerSetGrid );
-    emscripten::function( "viewerGrid", &KICADWEB::ViewerGrid );
-    emscripten::function( "viewerSetActiveLayer", &KICADWEB::ViewerSetActiveLayer );
+    emscripten::function( "viewerSetGrid", &SHAREDCOPPER::ViewerSetGrid );
+    emscripten::function( "viewerGrid", &SHAREDCOPPER::ViewerGrid );
+    emscripten::function( "viewerSetActiveLayer", &SHAREDCOPPER::ViewerSetActiveLayer );
 
-    emscripten::function( "routerStart", &KICADWEB::RouterStart );
-    emscripten::function( "routerMove", &KICADWEB::RouterMove );
-    emscripten::function( "routerClick", &KICADWEB::RouterClick );
-    emscripten::function( "routerFinish", &KICADWEB::RouterFinish );
-    emscripten::function( "routerCancel", &KICADWEB::RouterCancel );
-    emscripten::function( "routerUndoSegment", &KICADWEB::RouterUndoSegment );
-    emscripten::function( "routerSwitchLayer", &KICADWEB::RouterSwitchLayer );
-    emscripten::function( "routerPlaceVia", &KICADWEB::RouterPlaceVia );
-    emscripten::function( "routerFlipPosture", &KICADWEB::RouterFlipPosture );
-    emscripten::function( "routerConfigure", &KICADWEB::RouterConfigure );
-    emscripten::function( "routerInfo", &KICADWEB::RouterInfo );
-    emscripten::function( "routerDragBegin", &KICADWEB::RouterDragBegin );
-    emscripten::function( "routerDragMove", &KICADWEB::RouterDragMove );
-    emscripten::function( "routerDragEnd", &KICADWEB::RouterDragEnd );
-    emscripten::function( "routerDragCancel", &KICADWEB::RouterDragCancel );
+    emscripten::function( "routerStart", &SHAREDCOPPER::RouterStart );
+    emscripten::function( "routerMove", &SHAREDCOPPER::RouterMove );
+    emscripten::function( "routerClick", &SHAREDCOPPER::RouterClick );
+    emscripten::function( "routerFinish", &SHAREDCOPPER::RouterFinish );
+    emscripten::function( "routerCancel", &SHAREDCOPPER::RouterCancel );
+    emscripten::function( "routerUndoSegment", &SHAREDCOPPER::RouterUndoSegment );
+    emscripten::function( "routerSwitchLayer", &SHAREDCOPPER::RouterSwitchLayer );
+    emscripten::function( "routerPlaceVia", &SHAREDCOPPER::RouterPlaceVia );
+    emscripten::function( "routerFlipPosture", &SHAREDCOPPER::RouterFlipPosture );
+    emscripten::function( "routerConfigure", &SHAREDCOPPER::RouterConfigure );
+    emscripten::function( "routerInfo", &SHAREDCOPPER::RouterInfo );
+    emscripten::function( "routerDragBegin", &SHAREDCOPPER::RouterDragBegin );
+    emscripten::function( "routerDragMove", &SHAREDCOPPER::RouterDragMove );
+    emscripten::function( "routerDragEnd", &SHAREDCOPPER::RouterDragEnd );
+    emscripten::function( "routerDragCancel", &SHAREDCOPPER::RouterDragCancel );
 
-    emscripten::function( "pcbDrawTool", &KICADWEB::PcbDrawTool );
-    emscripten::function( "pcbDrawEvent", &KICADWEB::PcbDrawEvent );
-    emscripten::function( "pcbDrawLayer", &KICADWEB::PcbDrawLayer );
-    emscripten::function( "pcbDrawState", &KICADWEB::PcbDrawState );
-    emscripten::function( "pointEditBegin", &KICADWEB::PointEditBegin );
-    emscripten::function( "pointEditEvent", &KICADWEB::PointEditEvent );
-    emscripten::function( "pointEditEnd", &KICADWEB::PointEditEnd );
+    emscripten::function( "pcbDrawTool", &SHAREDCOPPER::PcbDrawTool );
+    emscripten::function( "pcbDrawEvent", &SHAREDCOPPER::PcbDrawEvent );
+    emscripten::function( "pcbDrawLayer", &SHAREDCOPPER::PcbDrawLayer );
+    emscripten::function( "pcbDrawState", &SHAREDCOPPER::PcbDrawState );
+    emscripten::function( "pointEditBegin", &SHAREDCOPPER::PointEditBegin );
+    emscripten::function( "pointEditEvent", &SHAREDCOPPER::PointEditEvent );
+    emscripten::function( "pointEditEnd", &SHAREDCOPPER::PointEditEnd );
 
-    emscripten::function( "listNets", &KICADWEB::ListNets );
-    emscripten::function( "zoneDefaults", &KICADWEB::ZoneDefaults );
-    emscripten::function( "zoneInfo", &KICADWEB::ZoneInfo );
-    emscripten::function( "zoneDrawBegin", &KICADWEB::ZoneDrawBegin );
-    emscripten::function( "zoneDrawMove", &KICADWEB::ZoneDrawMove );
-    emscripten::function( "zoneDrawClick", &KICADWEB::ZoneDrawClick );
-    emscripten::function( "zoneDrawUndo", &KICADWEB::ZoneDrawUndo );
-    emscripten::function( "zoneDrawFinish", &KICADWEB::ZoneDrawFinish );
-    emscripten::function( "zoneDrawCancel", &KICADWEB::ZoneDrawCancel );
-    emscripten::function( "zoneDrawMode", &KICADWEB::ZoneDrawMode );
-    emscripten::function( "zoneSetSettings", &KICADWEB::ZoneSetSettings );
-    emscripten::function( "zoneSetOutline", &KICADWEB::ZoneSetOutline );
-    emscripten::function( "zoneFill", &KICADWEB::ZoneFill );
+    emscripten::function( "listNets", &SHAREDCOPPER::ListNets );
+    emscripten::function( "zoneDefaults", &SHAREDCOPPER::ZoneDefaults );
+    emscripten::function( "zoneInfo", &SHAREDCOPPER::ZoneInfo );
+    emscripten::function( "zoneDrawBegin", &SHAREDCOPPER::ZoneDrawBegin );
+    emscripten::function( "zoneDrawMove", &SHAREDCOPPER::ZoneDrawMove );
+    emscripten::function( "zoneDrawClick", &SHAREDCOPPER::ZoneDrawClick );
+    emscripten::function( "zoneDrawUndo", &SHAREDCOPPER::ZoneDrawUndo );
+    emscripten::function( "zoneDrawFinish", &SHAREDCOPPER::ZoneDrawFinish );
+    emscripten::function( "zoneDrawCancel", &SHAREDCOPPER::ZoneDrawCancel );
+    emscripten::function( "zoneDrawMode", &SHAREDCOPPER::ZoneDrawMode );
+    emscripten::function( "zoneSetSettings", &SHAREDCOPPER::ZoneSetSettings );
+    emscripten::function( "zoneSetOutline", &SHAREDCOPPER::ZoneSetOutline );
+    emscripten::function( "zoneFill", &SHAREDCOPPER::ZoneFill );
 
-    emscripten::function( "autorouteExportDsn", &KICADWEB::AutorouteExportDsn );
-    emscripten::function( "autorouteImportSes", &KICADWEB::AutorouteImportSes );
+    emscripten::function( "autorouteExportDsn", &SHAREDCOPPER::AutorouteExportDsn );
+    emscripten::function( "autorouteImportSes", &SHAREDCOPPER::AutorouteImportSes );
 
-    emscripten::function( "mcadExport", &KICADWEB::McadExport );
-    emscripten::function( "mcadApply", &KICADWEB::McadApply );
+    emscripten::function( "mcadExport", &SHAREDCOPPER::McadExport );
+    emscripten::function( "mcadApply", &SHAREDCOPPER::McadApply );
 
-    emscripten::function( "footprintPreview", &KICADWEB::FootprintPreview );
-    emscripten::function( "editAddFootprint", &KICADWEB::EditAddFootprint );
-    emscripten::function( "editExchangeFootprints", &KICADWEB::EditExchangeFootprints );
-    emscripten::function( "footprintInfo", &KICADWEB::FootprintInfo );
-    emscripten::function( "footprintLibId", &KICADWEB::FootprintLibId );
+    emscripten::function( "footprintPreview", &SHAREDCOPPER::FootprintPreview );
+    emscripten::function( "editAddFootprint", &SHAREDCOPPER::EditAddFootprint );
+    emscripten::function( "editExchangeFootprints", &SHAREDCOPPER::EditExchangeFootprints );
+    emscripten::function( "footprintInfo", &SHAREDCOPPER::FootprintInfo );
+    emscripten::function( "footprintLibId", &SHAREDCOPPER::FootprintLibId );
 
-    emscripten::function( "editRotate", &KICADWEB::EditRotate );
-    emscripten::function( "editFlip", &KICADWEB::EditFlip );
-    emscripten::function( "editCopy", &KICADWEB::EditCopy );
-    emscripten::function( "editPaste", &KICADWEB::EditPaste );
+    emscripten::function( "editRotate", &SHAREDCOPPER::EditRotate );
+    emscripten::function( "editFlip", &SHAREDCOPPER::EditFlip );
+    emscripten::function( "editCopy", &SHAREDCOPPER::EditCopy );
+    emscripten::function( "editPaste", &SHAREDCOPPER::EditPaste );
 
-    emscripten::function( "editAlign", &KICADWEB::EditAlign );
-    emscripten::function( "editDistribute", &KICADWEB::EditDistribute );
-    emscripten::function( "placementBoxes", &KICADWEB::PlacementBoxes );
-    emscripten::function( "editMoveExact", &KICADWEB::EditMoveExact );
-    emscripten::function( "editPositionRelative", &KICADWEB::EditPositionRelative );
-    emscripten::function( "positionRelativeInfo", &KICADWEB::PositionRelativeInfo );
-    emscripten::function( "editCreateArray", &KICADWEB::EditCreateArray );
-    emscripten::function( "polarConvert", &KICADWEB::PolarConvert );
+    emscripten::function( "editAlign", &SHAREDCOPPER::EditAlign );
+    emscripten::function( "editDistribute", &SHAREDCOPPER::EditDistribute );
+    emscripten::function( "placementBoxes", &SHAREDCOPPER::PlacementBoxes );
+    emscripten::function( "editMoveExact", &SHAREDCOPPER::EditMoveExact );
+    emscripten::function( "editPositionRelative", &SHAREDCOPPER::EditPositionRelative );
+    emscripten::function( "positionRelativeInfo", &SHAREDCOPPER::PositionRelativeInfo );
+    emscripten::function( "editCreateArray", &SHAREDCOPPER::EditCreateArray );
+    emscripten::function( "polarConvert", &SHAREDCOPPER::PolarConvert );
 
-    emscripten::function( "listDecouplingLinks", &KICADWEB::ListDecouplingLinks );
-    emscripten::function( "decouplingCandidates", &KICADWEB::DecouplingCandidates );
-    emscripten::function( "editSetFields", &KICADWEB::EditSetFields );
+    emscripten::function( "listDecouplingLinks", &SHAREDCOPPER::ListDecouplingLinks );
+    emscripten::function( "decouplingCandidates", &SHAREDCOPPER::DecouplingCandidates );
+    emscripten::function( "editSetFields", &SHAREDCOPPER::EditSetFields );
 
-    emscripten::function( "selectionConfigure", &KICADWEB::SelectionConfigure );
-    emscripten::function( "selectionClick", &KICADWEB::SelectionClick );
-    emscripten::function( "selectionDisambiguate", &KICADWEB::SelectionDisambiguate );
-    emscripten::function( "selectionChoose", &KICADWEB::SelectionChoose );
-    emscripten::function( "selectionBrighten", &KICADWEB::SelectionBrighten );
-    emscripten::function( "selectionDoubleClick", &KICADWEB::SelectionDoubleClick );
-    emscripten::function( "selectionDragStart", &KICADWEB::SelectionDragStart );
-    emscripten::function( "selectionAreaMove", &KICADWEB::SelectionAreaMove );
-    emscripten::function( "selectionAreaEnd", &KICADWEB::SelectionAreaEnd );
-    emscripten::function( "selectionCancel", &KICADWEB::SelectionCancel );
-    emscripten::function( "selectionSet", &KICADWEB::SelectionSet );
-    emscripten::function( "selectionGet", &KICADWEB::SelectionGet );
-    emscripten::function( "selectionForAction", &KICADWEB::SelectionForAction );
-    emscripten::function( "selectionEndAction", &KICADWEB::SelectionEndAction );
-    emscripten::function( "selectionCandidates", &KICADWEB::SelectionCandidates );
+    emscripten::function( "selectionConfigure", &SHAREDCOPPER::SelectionConfigure );
+    emscripten::function( "selectionClick", &SHAREDCOPPER::SelectionClick );
+    emscripten::function( "selectionDisambiguate", &SHAREDCOPPER::SelectionDisambiguate );
+    emscripten::function( "selectionChoose", &SHAREDCOPPER::SelectionChoose );
+    emscripten::function( "selectionBrighten", &SHAREDCOPPER::SelectionBrighten );
+    emscripten::function( "selectionDoubleClick", &SHAREDCOPPER::SelectionDoubleClick );
+    emscripten::function( "selectionDragStart", &SHAREDCOPPER::SelectionDragStart );
+    emscripten::function( "selectionAreaMove", &SHAREDCOPPER::SelectionAreaMove );
+    emscripten::function( "selectionAreaEnd", &SHAREDCOPPER::SelectionAreaEnd );
+    emscripten::function( "selectionCancel", &SHAREDCOPPER::SelectionCancel );
+    emscripten::function( "selectionSet", &SHAREDCOPPER::SelectionSet );
+    emscripten::function( "selectionGet", &SHAREDCOPPER::SelectionGet );
+    emscripten::function( "selectionForAction", &SHAREDCOPPER::SelectionForAction );
+    emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
+    emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );
 }

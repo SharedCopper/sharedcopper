@@ -1,4 +1,4 @@
-# SharedCopper (KiCadWeb)
+# SharedCopper
 
 - **Move fast:** push to `master` and deploy without asking (user, 2026-11-24: "this project has
   permission to move fast"). Deploying: `master` builds `ghcr.io/sharedcopper/sharedcopper` in

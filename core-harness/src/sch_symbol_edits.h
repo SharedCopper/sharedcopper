@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's symbol edits beyond the selection tools (M10 g):
+ * SharedCopper: eeschema's symbol edits beyond the selection tools (M10 g):
  *  - Change Symbols / Update Symbols from Library: DIALOG_CHANGE_SYMBOLS' logic, which KiCad patch 0070
  *    moved into CHANGE_SYMBOLS, with the dialog's choices as JSON, library symbols from the project's
  *    symbol library table first (as KiCad's project table hides a global library of the same name),
@@ -19,8 +19,8 @@
  *    Schematic Setup's Annotation page (sch_setup.h).
  */
 
-#ifndef KICADWEB_SCH_SYMBOL_EDITS_H
-#define KICADWEB_SCH_SYMBOL_EDITS_H
+#ifndef SHAREDCOPPER_SCH_SYMBOL_EDITS_H
+#define SHAREDCOPPER_SCH_SYMBOL_EDITS_H
 
 #include <string>
 
@@ -28,7 +28,7 @@
 
 class SCHEMATIC;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 inline constexpr const char* VARIANTS_KIID = "variants";
 inline constexpr const char* ANNOTATION_KIID = "annotation";
@@ -71,6 +71,6 @@ std::string SchAnnotationState( SCHEMATIC& aSch );
 
 /// A modify op on a project item whose state was @a aBefore, if it changed.
 void SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const std::string& aBefore, nlohmann::json& aOps );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

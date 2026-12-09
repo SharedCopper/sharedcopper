@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb ECAD-MCAD exchange, the board side: see mcad.h.
+ * SharedCopper ECAD-MCAD exchange, the board side: see mcad.h.
  */
 
 #include "mcad.h"
@@ -550,7 +550,7 @@ json exportComponent( int aBoard, FOOTPRINT* aFp )
              { "dnp", aFp->IsDNP() },
              { "outline", regionsOf( outline ) },
              { "models", models },
-             { "fp", KICADWEB::CollabFingerprint( aBoard, utf8( aFp->m_Uuid.AsString() ) ) } };
+             { "fp", SHAREDCOPPER::CollabFingerprint( aBoard, utf8( aFp->m_Uuid.AsString() ) ) } };
 }
 
 
@@ -591,7 +591,7 @@ void exportCopper( int aBoard, BOARD* aBoard_, const std::string& aMode, int aMa
         if( zone->GetIsRuleArea() || zone->IsTeardropArea() )
             continue;
 
-        std::string fp = KICADWEB::CollabFingerprint( aBoard, utf8( zone->m_Uuid.AsString() ) );
+        std::string fp = SHAREDCOPPER::CollabFingerprint( aBoard, utf8( zone->m_Uuid.AsString() ) );
 
         for( PCB_LAYER_ID layer : LSET( zone->GetLayerSet() & copper ).Seq() )
         {
@@ -623,7 +623,7 @@ void exportCopper( int aBoard, BOARD* aBoard_, const std::string& aMode, int aMa
         bool region = shape->GetShape() == SHAPE_T::POLY && shape->IsSolidFill();
         json geom = { { "kind", utf8( shape->SHAPE_T_asString() ) },
                       { "region", region ? regionsOfFractured( shape->GetPolyShape() ) : regionsOfFractured( poly ) },
-                      { "fp", KICADWEB::CollabFingerprint( aBoard, utf8( shape->m_Uuid.AsString() ) ) } };
+                      { "fp", SHAREDCOPPER::CollabFingerprint( aBoard, utf8( shape->m_Uuid.AsString() ) ) } };
         add( shape, shape->GetLayer(), region, geom );
     }
 
@@ -732,7 +732,7 @@ json exportKeepouts( int aBoard, BOARD* aBoard_ )
                          { "noPads", zone->GetDoNotAllowPads() },
                          { "noCopper", zone->GetDoNotAllowZoneFills() },
                          { "noFootprints", zone->GetDoNotAllowFootprints() },
-                         { "fp", KICADWEB::CollabFingerprint( aBoard, utf8( zone->m_Uuid.AsString() ) ) } } );
+                         { "fp", SHAREDCOPPER::CollabFingerprint( aBoard, utf8( zone->m_Uuid.AsString() ) ) } } );
     }
 
     return out;
@@ -747,7 +747,7 @@ bool isBoardEdge( const BOARD_ITEM* aItem )
 } // namespace
 
 
-std::string KICADWEB::McadExport( int aBoard, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::McadExport( int aBoard, const std::string& aOptionsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -1380,7 +1380,7 @@ void planRemove( BOARD* aBoard, const json& aC, PLANNED& aP )
 } // namespace
 
 
-std::string KICADWEB::McadApply( int aBoard, const std::string& aChangesJson )
+std::string SHAREDCOPPER::McadApply( int aBoard, const std::string& aChangesJson )
 {
     BOARD* board = GetBoard( aBoard );
 

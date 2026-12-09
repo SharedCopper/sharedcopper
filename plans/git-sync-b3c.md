@@ -3,7 +3,7 @@
 Parent: [parity.md](parity.md) B3 (B3c). Ordered by the user 2026-11-27 ("add a feature of share copper to
 automatically sync to GitHub or similar daily. We could have a GitHub app if it make things easier"); built
 by a sub-agent of the main SharedCopper thread, branch `t3/b3c-git-mirror-sync`
-(worktree `C:\Users\camer\.t3\worktrees\KiCadWeb\t3-fe91090a-48956ba6e5b66907`).
+(T3 worktree `t3-fe91090a-48956ba6e5b66907`).
 
 ## Goal
 
@@ -91,13 +91,13 @@ Claude, 2026-11-27 (this thread):
   SharedCopper writes now says `[skip ci]` (`git-plan.ts` `SKIP_CI`); GitHub, GitLab and Forgejo skip a
   push whose head commit says it, so the rule "SharedCopper's pushes start no CI" still holds.
 
-- A new rbuild checkout (`~/build/KiCadWeb-4ab2c52e`) has none of the ignored inputs: copied from
-  `KiCadWeb-f5890f42` the wasm core (`build/wasm/kicad/extra/core-harness`), `.cache/testboards/
+- A new rbuild checkout (sentinel tree `4ab2c52e`) has none of the ignored inputs: copied from
+  sentinel tree `f5890f42` the wasm core (`build/wasm/kicad/extra/core-harness`), `.cache/testboards/
   esp-xb2-{import,live,head}`, and a symlink `build/src/kicad` (KiCad's demos). Without them: "missing
   .../build/src/kicad/demos (scripts/fetch-kicad.sh)", "ENOENT ... vme-wren.kicad_pcb".
-- A core borrowed from another checkout (`KiCadWeb-f5890f42`, older than master's app) passes the server
+- A core borrowed from another checkout (sentinel tree `f5890f42`, older than master's app) passes the server
   tests but the project page never gets ready (project-test P4: "page.waitForFunction: Timeout 180000ms
-  exceeded ... at projectReady"), on master's code too (checked in `~/build/KiCadWeb-b3c-base`).
+  exceeded ... at projectReady"), on master's code too (checked in sentinel tree `b3c-base`).
   `scripts/core-image.sh` (the image's cached core stage, about 2 minutes) gives the matching core: 20/20.
 - hosting-test's migrate step compares the API of the pre-database server with the new one: a new field
   (`mirror`) fails it ("/project/mirror: undefined != null"); the test now leaves `mirror` out.

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Board Setup's pages whose settings are in the board file itself (M11 e3), as pieces of the
+ * SharedCopper: Board Setup's pages whose settings are in the board file itself (M11 e3), as pieces of the
  * board document beside the project file's (board_setup.h, which dispatches to these). A piece's state
  * is our JSON of KiCad's objects (lengths in mm), canonical as KiCad's save and load give it back, so a
  * copy that applied the ops and one that loaded the saved file hold the same state:
@@ -18,8 +18,8 @@
  * copy applying a group that disables layers removes what is left there (RemoveItemsOffLayers()).
  */
 
-#ifndef KICADWEB_BOARD_FILE_SETUP_H
-#define KICADWEB_BOARD_FILE_SETUP_H
+#ifndef SHAREDCOPPER_BOARD_FILE_SETUP_H
+#define SHAREDCOPPER_BOARD_FILE_SETUP_H
 
 #include <set>
 #include <string>
@@ -33,7 +33,7 @@ class BOARD;
 class BOARD_COMMIT;
 class BOARD_ITEM;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The board-file pieces, in the order a group applies them.
 const std::vector<std::string>& BoardFilePieceKiids();
@@ -88,6 +88,6 @@ nlohmann::json BoardStackupPreview( BOARD& aBoard, const nlohmann::json& aState,
 
 /// Physical Stackup's Export to Clipboard (BuildStackupReport(), mm).
 std::string BoardStackupText( BOARD& aBoard );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

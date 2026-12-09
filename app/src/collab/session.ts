@@ -25,8 +25,8 @@
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
 //
-// One session per document: a board (the core's board, kicadweb.collab.v1.*) or a project's
-// schematic (the core's schematic, kicadweb.schcollab.v1.*: every sheet of the project in one
+// One session per document: a board (the core's board, sharedcopper.collab.v1.*) or a project's
+// schematic (the core's schematic, sharedcopper.schcollab.v1.*: every sheet of the project in one
 // document, each op naming its sheet file as "parent"). The rules are the same.
 
 import type { CoreClient } from "../client";
@@ -140,8 +140,8 @@ const touchesProject = (ops: { kiid: string }[]) =>
 
 /** The core requests of a document kind. */
 const API = {
-  board: { apply: "kicadweb.collab.v1.Apply", stateOf: "kicadweb.collab.v1.StateOf" },
-  schematic: { apply: "kicadweb.schcollab.v1.Apply", stateOf: "kicadweb.schcollab.v1.StateOf" },
+  board: { apply: "sharedcopper.collab.v1.Apply", stateOf: "sharedcopper.collab.v1.StateOf" },
+  schematic: { apply: "sharedcopper.schcollab.v1.Apply", stateOf: "sharedcopper.schcollab.v1.StateOf" },
 } as const;
 
 /** Inverse of an op, against whatever the item is now (see "Undo" in the design doc). */

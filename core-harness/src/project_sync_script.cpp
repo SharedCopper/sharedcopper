@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: scripted Update PCB / Update Schematic from PCB on three copies (project_sync_script.h).
+ * SharedCopper: scripted Update PCB / Update Schematic from PCB on three copies (project_sync_script.h).
  */
 
 #include "project_sync_script.h"
@@ -68,11 +68,11 @@ std::string fnv( const std::string& aText )
 /// The board as every copy saves it (tracks in reload order, KiCad patch 0023), hashed.
 std::string boardFingerprint( int aBoard, std::string* aText = nullptr )
 {
-    BOARD*      board = KICADWEB::GetBoard( aBoard );
+    BOARD*      board = SHAREDCOPPER::GetBoard( aBoard );
     std::string path = board->GetFileName().ToStdString( wxConvUTF8 ) + ".sync-save";
     wxString    err;
 
-    if( !KICADWEB::UpgradeSave( aBoard, wxString::FromUTF8( path ), &err, true ) )
+    if( !SHAREDCOPPER::UpgradeSave( aBoard, wxString::FromUTF8( path ), &err, true ) )
         return "save failed: " + err.ToStdString( wxConvUTF8 );
 
     std::ifstream      in( path, std::ios::binary );
@@ -236,8 +236,8 @@ json inverse( bool aSch, int aCopy, const json& aOps )
         const json&       op = *it;
         const std::string kind = op.value( "kind", "" );
         const std::string kiid = op.value( "kiid", "" );
-        const bool        exists = ( aSch ? KICADWEB::SchCollabStateOf( aCopy, kiid )
-                                          : KICADWEB::CollabStateOf( aCopy, kiid ) ) != "null";
+        const bool        exists = ( aSch ? SHAREDCOPPER::SchCollabStateOf( aCopy, kiid )
+                                          : SHAREDCOPPER::CollabStateOf( aCopy, kiid ) ) != "null";
 
         if( kind == "add" && exists )
         {
@@ -273,7 +273,7 @@ std::string footprintKiid( int aBoard, const std::string& aRef, int aIndex, std:
 {
     std::vector<std::pair<std::string, std::string>> refs;
 
-    for( FOOTPRINT* fp : KICADWEB::GetBoard( aBoard )->Footprints() )
+    for( FOOTPRINT* fp : SHAREDCOPPER::GetBoard( aBoard )->Footprints() )
     {
         std::string ref = fp->GetReference().ToStdString( wxConvUTF8 );
 
@@ -299,7 +299,7 @@ std::string footprintKiid( int aBoard, const std::string& aRef, int aIndex, std:
 json propertyItems( int aBoard, const json& aItems )
 {
     json   kiids = json::array();
-    BOARD* board = KICADWEB::GetBoard( aBoard );
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
     auto first = [&]( std::vector<std::string> aAll, int aCount )
     {
@@ -360,7 +360,7 @@ json padKiids( int aBoard, const json& aSel )
 {
     std::vector<std::pair<std::string, FOOTPRINT*>> fps;
 
-    for( FOOTPRINT* fp : KICADWEB::GetBoard( aBoard )->Footprints() )
+    for( FOOTPRINT* fp : SHAREDCOPPER::GetBoard( aBoard )->Footprints() )
     {
         std::string ref = fp->GetReference().ToStdString( wxConvUTF8 );
 
@@ -415,7 +415,7 @@ json padKiids( int aBoard, const json& aSel )
 /// answers without their ops, "groups": each push's ops}.
 json drawStep( int aBoard, const json& aStep )
 {
-    using namespace KICADWEB;
+    using namespace SHAREDCOPPER;
 
     BOARD* board = GetBoard( aBoard );
     int    v = ViewerOfBoard( aBoard );
@@ -521,7 +521,7 @@ json drawStep( int aBoard, const json& aStep )
 /// drawing copy's viewer (as drawStep()). {"ok", "selection", "calls", "groups"}.
 json pointEditStep( int aBoard, const json& aStep )
 {
-    using namespace KICADWEB;
+    using namespace SHAREDCOPPER;
 
     BOARD* board = GetBoard( aBoard );
     int    v = ViewerOfBoard( aBoard );
@@ -593,8 +593,8 @@ json pointEditStep( int aBoard, const json& aStep )
 } // namespace
 
 
-std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSchs[3], const std::string& aLibRoot,
-                                            const std::string& aScriptJson )
+std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int aSchs[3], const std::string& aLibRoot,
+                                                const std::string& aScriptJson )
 {
     json script = json::parse( aScriptJson, nullptr, false );
 
@@ -1274,7 +1274,7 @@ std::string KICADWEB::RunProjectSyncScript( const int aBoards[3], const int aSch
             BOARD*      live = GetBoard( aBoards[me] );
             std::string stem = fs::path( live->GetFileName().ToStdString() ).stem().string();
             fs::path    dir = fs::temp_directory_path()
-                           / ( "kicadweb-sync-drc-" + std::to_string( steps.size() ) + "-" + std::to_string( me ) );
+                           / ( "sharedcopper-sync-drc-" + std::to_string( steps.size() ) + "-" + std::to_string( me ) );
             // (the harness' board and schematic share one PROJECT: the board writes its settings into it on every
             // copy, as each copy's schematic fingerprint holds them)
             std::string projectFile;

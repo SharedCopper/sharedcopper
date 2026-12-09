@@ -364,7 +364,7 @@ stays off until the repo is allowed there.
 # 0. Host packages
 sudo apt-get install -y build-essential cmake ninja-build autoconf automake libtool meson \
      pkg-config python3 git curl xz-utils ccache
-export W=$HOME/kicadweb-build SYSROOT=$HOME/kicadweb-build/sysroot; mkdir -p $W/{src,host,deps} $SYSROOT/{include,lib,bin}
+export W=$HOME/sharedcopper-build SYSROOT=$HOME/sharedcopper-build/sysroot; mkdir -p $W/{src,host,deps} $SYSROOT/{include,lib,bin}
 
 # 1. emsdk (pinned)
 git clone https://github.com/emscripten-core/emsdk.git $W/emsdk
@@ -400,9 +400,9 @@ cp $W/host/pb/protoc $SYSROOT/bin/
 
 # 5. KiCad (our fork branch `web`)
 emcmake cmake -S <kicad> -B $W/kicad -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DKICAD_WEB_CORE=ON -DKICAD_WEB_LAYER=<KiCadWeb>/web \
-  -DKICAD_EXTRA_SUBDIRS=<KiCadWeb>/core-harness \
-  -DCMAKE_MODULE_PATH=<KiCadWeb>/web/cmake \
+  -DCMAKE_BUILD_TYPE=Release -DKICAD_WEB_CORE=ON -DKICAD_WEB_LAYER=<checkout>/web \
+  -DKICAD_EXTRA_SUBDIRS=<checkout>/core-harness \
+  -DCMAKE_MODULE_PATH=<checkout>/web/cmake \
   -DCMAKE_C_FLAGS="$EMFLAGS -I$SYSROOT/include" \
   -DCMAKE_CXX_FLAGS="$EMFLAGS -I$SYSROOT/include -Xclang -fno-pch-timestamp" \
   -DCMAKE_PREFIX_PATH="$SYSROOT;$W/wx" -DwxWidgets_CONFIG_EXECUTABLE=$W/wx/wx-config \
@@ -629,7 +629,7 @@ accepted issue, and posting there needs the user's per-post approval.
 
 ## 7. Next actions (ordered)
 
-1. Decide the repo layout for our layer (`web/` + `core-harness/` in KiCadWeb) and create branch
+1. Decide the repo layout for our layer (`web/` + `core-harness/` in this repo) and create branch
    `web` in `upstream/kicad`.
 2. Install emsdk 6.0.13 in WSL; build deps a–g and the wx fork (no UTF-8). Record versions.
 3. Apply P01–P06 and P08–P09; configure; iterate on link errors until zero undefined.

@@ -124,9 +124,9 @@ export class BoardView {
     this.bitmaps = bitmaps;
     this.bindInput(this.canvas);
     host.replaceChildren(this.canvas);
-    const offFrame = client.on("kicadweb.viewer.v1.Frame", (f) => f.surface === this.surface && this.frameDrawn(f));
+    const offFrame = client.on("sharedcopper.viewer.v1.Frame", (f) => f.surface === this.surface && this.frameDrawn(f));
     // The GPU canvas stopped: the software renderer takes over
-    const offLost = client.on("kicadweb.viewer.v1.RendererLost", ({ reason, surface: lost }) => {
+    const offLost = client.on("sharedcopper.viewer.v1.RendererLost", ({ reason, surface: lost }) => {
       if (lost !== this.surface) return;
       void this.setRenderer("cairo").then((info) => {
         this.rendererInfo = { ...info, fallback: reason };
@@ -200,7 +200,7 @@ export class BoardView {
   private async attachViewer(renderer: Renderer) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };
-    const res = await this.client.request("kicadweb.viewer.v1.Attach", {
+    const res = await this.client.request("sharedcopper.viewer.v1.Attach", {
       board: this.board,
       width: w,
       height: h,
@@ -245,10 +245,10 @@ export class BoardView {
     let answered = false;
     let off = () => {};
     const drawn = new Promise<void>((resolve) => {
-      off = this.client.on("kicadweb.viewer.v1.Frame", (f) => answered && f.surface === this.surface && resolve());
+      off = this.client.on("sharedcopper.viewer.v1.Frame", (f) => answered && f.surface === this.surface && resolve());
     });
     try {
-      await this.client.request("kicadweb.viewer.v1.SetViewport", {
+      await this.client.request("sharedcopper.viewer.v1.SetViewport", {
         x0,
         y0,
         nmPerPixel: nmPerCssPixel / this.dpr,
@@ -265,7 +265,7 @@ export class BoardView {
 
   /** The board's layers again (Board Setup changed them). */
   async refreshLayers() {
-    const r = await this.client.request("kicadweb.viewer.v1.Layers", { surface: this.surface });
+    const r = await this.client.request("sharedcopper.viewer.v1.Layers", { surface: this.surface });
     this.layers = r.layers;
     return r.layers;
   }
@@ -273,25 +273,25 @@ export class BoardView {
   async setLayerVisible(layer: number, visible: boolean) {
     const l = this.layers.find((x) => x.id === layer);
     if (l) l.visible = visible;
-    await this.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer, visible, surface: this.surface });
+    await this.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer, visible, surface: this.surface });
   }
 
   /** Draw a hidden layer faintly, or none (-1): the layer list's hover. */
   async previewLayer(layer: number) {
-    await this.client.request("kicadweb.viewer.v1.PreviewLayer", { layer, surface: this.surface });
+    await this.client.request("sharedcopper.viewer.v1.PreviewLayer", { layer, surface: this.surface });
   }
 
   async highlightNet(net: number) {
     const changed = net !== this.highlightedNet;
     this.highlightedNet = net;
-    await this.client.request("kicadweb.viewer.v1.HighlightNet", { net });
+    await this.client.request("sharedcopper.viewer.v1.HighlightNet", { net });
     if (changed) this.callbacks.onHighlight?.(net);
   }
 
   /** Hit test at a CSS-pixel point; highlights the item's net (or clears the highlight). */
   async pick(cssX: number, cssY: number) {
     const { x, y } = this.toCorePixels(cssX, cssY);
-    const { item } = await this.client.request("kicadweb.viewer.v1.HitTest", { x, y });
+    const { item } = await this.client.request("sharedcopper.viewer.v1.HitTest", { x, y });
     const net = item && item.net > 0 && item.net !== this.highlightedNet ? item.net : 0;
     await this.highlightNet(net);
     this.callbacks.onPick?.(item, net);
@@ -301,7 +301,7 @@ export class BoardView {
   private cameraOp(op: CameraOp, t: Affine): number {
     op.seq = ++cameraSeq;
     op.surface = this.surface;
-    this.client.notify("kicadweb.viewer.v1.Camera", op);
+    this.client.notify("sharedcopper.viewer.v1.Camera", op);
     if (op.op !== "fit") {
       this.pending.push({ seq: op.seq, t });
       this.applyPending();
@@ -363,7 +363,7 @@ export class BoardView {
   /** Hit test at a CSS-pixel point without highlighting anything. */
   async hitTest(cssX: number, cssY: number) {
     const { x, y } = this.toCorePixels(cssX, cssY);
-    const { item } = await this.client.request("kicadweb.viewer.v1.HitTest", { x, y });
+    const { item } = await this.client.request("sharedcopper.viewer.v1.HitTest", { x, y });
     return item;
   }
 
@@ -403,7 +403,7 @@ export class BoardView {
       const { w, h } = this.pixelSize();
       if (w === this.size.w && h === this.size.h) return;
       this.size = { w, h };
-      await this.client.request("kicadweb.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
+      await this.client.request("sharedcopper.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
     });
   }
 

@@ -106,7 +106,7 @@ const median = (xs) => {
 
 // In the page: the marker, frame bookkeeping, and waiting for a frame that includes a camera op.
 function installProbe() {
-  const k = window.kicadweb;
+  const k = window.sharedcopper;
   const view = k.getView();
   const marker = document.createElement("div");
   marker.style.cssText = "position:fixed;left:0;top:0;z-index:99999;display:flex;background:#808080;padding:2px";
@@ -130,7 +130,7 @@ function installProbe() {
       cells.forEach((c, i) => (c.style.background = (q >> (5 - i)) & 1 ? "#fff" : "#000"));
     },
   };
-  k.client.on("kicadweb.viewer.v1.Frame", (f) => {
+  k.client.on("sharedcopper.viewer.v1.Frame", (f) => {
     probe.frames.push({ seq: f.seq, total: f.stats.total, blitMs: f.blitMs, t: performance.now() });
   });
   // Bubbles up after the canvas's own wheel handler, in the same task
@@ -185,10 +185,10 @@ for (const renderer of renderers) {
     page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
     try {
       await page.goto(`${base}/?renderer=${renderer}`);
-      await page.waitForFunction(() => window.kicadweb);
-      await page.evaluate(() => window.kicadweb.ready);
-      await page.evaluate((u) => window.kicadweb.openUrl(u).then(() => true), `/boards/${bi}/${stem}.kicad_pcb`);
-      run.rendererInfo = await page.evaluate(() => window.kicadweb.rendererInfo());
+      await page.waitForFunction(() => window.sharedcopper);
+      await page.evaluate(() => window.sharedcopper.ready);
+      await page.evaluate((u) => window.sharedcopper.openUrl(u).then(() => true), `/boards/${bi}/${stem}.kicad_pcb`);
+      run.rendererInfo = await page.evaluate(() => window.sharedcopper.rendererInfo());
       if (run.rendererInfo?.renderer !== renderer) throw new Error(`asked for ${renderer}, drawn with ${JSON.stringify(run.rendererInfo)}`);
 
       const stage = await page.evaluate(() => {
@@ -199,12 +199,12 @@ for (const renderer of renderers) {
       const center = { x: stage.w / 2, y: stage.h / 2 };
       // Drawing sheet off (it reaches past the stage); fit, then zoom out to the start level
       await page.evaluate(async ({ c, start }) => {
-        const k = window.kicadweb;
-        await k.client.request("kicadweb.viewer.v1.Configure", { drawingSheet: false });
+        const k = window.sharedcopper;
+        await k.client.request("sharedcopper.viewer.v1.Configure", { drawingSheet: false });
         const view = k.getView();
         const wait = (seq) =>
           new Promise((resolve) => {
-            const off = k.client.on("kicadweb.viewer.v1.Frame", (f) => f.seq >= seq && (off(), resolve()));
+            const off = k.client.on("sharedcopper.viewer.v1.Frame", (f) => f.seq >= seq && (off(), resolve()));
           });
         await wait(view.fit());
         await wait(view.zoomAt(start, c.x, c.y));
@@ -227,7 +227,7 @@ for (const renderer of renderers) {
       // Settled: every camera op drawn (no pending CSS transform left), then no new composited frame for
       // a while (on SwiftShader the GPU's work, which the compositor waits for, takes seconds)
       const settle = async () => {
-        await page.waitForFunction(() => window.kicadweb.getView().pending.length === 0, null, { timeout: 60000 });
+        await page.waitForFunction(() => window.sharedcopper.getView().pending.length === 0, null, { timeout: 60000 });
         const quiet = renderer === "webgpu" ? 4000 : 800;
         const until = Date.now() + 60000;
         await sleep(quiet);

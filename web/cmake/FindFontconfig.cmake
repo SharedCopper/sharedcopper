@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# KiCadWeb Find-module override. There is no system font configuration in a browser.
+# SharedCopper Find-module override. There is no system font configuration in a browser.
 # - KiCad's own font lookup is replaced by web/font/fontconfig_web.cpp (patch 0005).
 # - web/include/fontconfig/fontconfig.h declares the Fontconfig subset KiCad sources mention,
 #   and web/stubs/fontconfig_stub.c (built into the sysroot as libfontconfig.a) implements the
@@ -21,4 +21,4 @@ if( NOT TARGET Fontconfig::Fontconfig )
         INTERFACE_INCLUDE_DIRECTORIES "${Fontconfig_INCLUDE_DIR}" )
 endif()
 include_directories( SYSTEM "${Fontconfig_INCLUDE_DIR}" )
-message( STATUS "Fontconfig: KiCadWeb stub (${Fontconfig_LIBRARY})" )
+message( STATUS "Fontconfig: SharedCopper stub (${Fontconfig_LIBRARY})" )

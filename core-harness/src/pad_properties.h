@@ -1,17 +1,17 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: pcbnew's Pad Properties dialog (DIALOG_PAD_PROPERTIES) and PAD_TOOL's copy, paste and push of pad
+ * SharedCopper: pcbnew's Pad Properties dialog (DIALOG_PAD_PROPERTIES) and PAD_TOOL's copy, paste and push of pad
  * properties for the page (M11 d3). The dialog's controls are a request: what initValues() shows, and a set that runs
  * transferDataToPad(), padValuesOK() and TransferDataFromWindow() as one commit. Its window is not in the core.
  */
 
-#ifndef KICADWEB_PAD_PROPERTIES_H
-#define KICADWEB_PAD_PROPERTIES_H
+#ifndef SHAREDCOPPER_PAD_PROPERTIES_H
+#define SHAREDCOPPER_PAD_PROPERTIES_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// What DIALOG_PAD_PROPERTIES shows for the pad @a aKiid names: {"ok", "controls": the dialog's controls (choices as
 /// the dialog's selection indexes, lengths in nm, angles in degrees, ratios in percent as the dialog shows them, one
@@ -31,6 +31,6 @@ std::string BoardSetPadProperties( int aBoard, const std::string& aJson );
 /// Pads on Identical Footprints), "filters": {"shape", "size", "layers", "orientation", "type"} (each left out: on)}
 /// (Push Pad Properties to Other Pads): one commit, {"ok", "ops", "count"}.
 std::string BoardPadSettings( int aBoard, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb selection: KiCad's own PCB_SELECTION_TOOL, registered in the board's tool manager and
+ * SharedCopper selection: KiCad's own PCB_SELECTION_TOOL, registered in the board's tool manager and
  * driven one UI event at a time, as PCB_SELECTION_TOOL::Main() handles each mouse event (KiCad patch
  * 0029 makes the tool run without an edit frame and splits Main()'s steps out). Which item a click
  * takes, the modifiers, the selection area, the selection filter, locked items and what the edit
@@ -20,12 +20,12 @@
  *              "Selection contains locked items" bar)
  */
 
-#ifndef KICADWEB_SELECTION_H
-#define KICADWEB_SELECTION_H
+#ifndef SHAREDCOPPER_SELECTION_H
+#define SHAREDCOPPER_SELECTION_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Settings, every key optional: {"platform": "windows"|"mac"|"linux" (Alt disambiguates except on
 /// Windows, as KiCad's MSW build), "dragAction": "select"|"dragSelected"|"dragAny" (pcbnew's left
@@ -105,6 +105,6 @@ void SelectionViewAttach( int aBoard );
 
 /// The board is freed.
 void SelectionForget( int aBoard );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -6,7 +6,6 @@ and `.kicad_pro` files stay 100% compatible, with no desktop install.
 
 > SharedCopper is not affiliated with or endorsed by the KiCad project. "KiCad" is a trademark
 > of its owner and is used here only to identify the file formats, the upstream source code, and the libraries.
-> (The local checkout folder may still be called `KiCadWeb`, the project's early working name.)
 
 ## Status
 

@@ -3,7 +3,7 @@
 Plan: [plans/history-b1b.md](../../plans/history-b1b.md) (B1 in [parity.md](../../plans/parity.md)). Design:
 "Selective restore, revert, replay, compare (B1b)" in [collab-protocol.md](../design/collab-protocol.md). Approved
 by the user 2026-11-25 ("build them all!"). Everything below ran on `sentinel` (24 threads, Docker), rbuild
-checkout `~/build/KiCadWeb-f940143d`, with the wasm core of the pinned KiCad commit and the patch series through
+checkout `f940143d`, with the wasm core of the pinned KiCad commit and the patch series through
 0066 (B1b adds no KiCad patch: the core calls KiCad's diff renderer as it is), on 2026-11-25.
 
 ![Restore an area to a version: the result on the canvas in KiCad's diff colours, the bar asking, the counts in the panel (WebGPU)](img/b1b-area-restore-confirm.jpg)
@@ -127,7 +127,7 @@ operations on it (the engine works for schematics except areas; the page needs a
 
 Ordered by the user 2026-11-26 (step 1 of 3); B1b's open question 1. Plan: B1 in
 [parity.md](../../plans/parity.md). Everything below ran on `sentinel` (24 threads, Docker), rbuild checkout
-`~/build/KiCadWeb-bcbc3f44`, with the wasm core of master `1fb08af` (B1c changes no KiCad or core code), on
+sentinel tree `bcbc3f44`, with the wasm core of master `1fb08af` (B1c changes no KiCad or core code), on
 2026-11-27 (Pacific).
 
 ### What was built

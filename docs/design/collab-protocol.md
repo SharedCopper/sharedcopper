@@ -560,7 +560,7 @@ the nets KiCad's commit sets. The restore above is its whole-document case.
 - **The visual diff** is KiCad's own diff renderer (`KICAD_DIFF::RenderSceneToOverlay` with
   `DIFF_COLOR_THEME`'s colours as KiCad's diff canvas draws them: green added, red removed, amber changed,
   magenta conflict; the panel's swatches use `ForText`'s brightened ones on a dark page) on a `VIEW_OVERLAY` of the board viewer (core `ViewerShowDiff`, request
-  `kicadweb.viewer.v1.ShowDiff`). The canvas shows the board after (the plan's result, read-only; comparing:
+  `sharedcopper.viewer.v1.ShowDiff`). The canvas shows the board after (the plan's result, read-only; comparing:
   the live board); items only in the board before are drawn from it as ghosts (their KiCad shapes,
   `TransformShapeToPolygon`, a footprint's pads and graphics), and a changed item's old shape is outlined.
   Footprints are boxes, as in KiCad's diff viewer; tracks, vias, zones and graphics their shapes.

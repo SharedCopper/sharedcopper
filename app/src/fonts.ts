@@ -3,7 +3,7 @@
 // The pinned fonts in a worker's core (the page's and the list page's importer): the index up front
 // (fonts/index.tsv: the server's own core's fontIndex()), a font's file only when a text first uses it.
 // web/font/fontconfig_web.cpp picks faces from the index and asks for a file through the module's
-// kicadWebFetchFont, synchronously, in the middle of laying out a text.
+// sharedCopperFetchFont, synchronously, in the middle of laying out a text.
 
 interface FontHost {
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string | Uint8Array): void };
@@ -29,7 +29,7 @@ export function installFontIndex(core: FontHost, index: string): number {
  *  synchronous request; the HTTP cache keeps the files between visits. */
 export function fontFetcher(fontsUrl: string | URL) {
   return {
-    kicadWebFetchFont(name: string): Uint8Array | null {
+    sharedCopperFetchFont(name: string): Uint8Array | null {
       const url = new URL(name, fontsUrl);
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, false);

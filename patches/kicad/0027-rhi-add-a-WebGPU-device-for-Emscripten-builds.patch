@@ -23,7 +23,7 @@ Where it does not:
 
 WebGPU creates adapters and devices only through promises, so the page
 creates the GPUDevice and leaves it, with the canvases surfaces draw
-to, in Module.kicadWebGpu (rhi_webgpu.js).  A surface's native handle
+to, in Module.sharedCopperGpu (rhi_webgpu.js).  A surface's native handle
 is a canvas key under the new RHI_DISPLAY_TYPE::WEB.  Present() blits
 the frame into the canvas's current texture; the browser shows it when
 the task returns, so the render loop must run inline.
@@ -169,7 +169,7 @@ index abda240a15c51d599ba44e8d35b5bf96c0de66a7..6d579d72c5b8b455abaea9d1567617f9
  
 diff --git a/common/rhi/rhi_webgpu.js b/common/rhi/rhi_webgpu.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5ff510283a0fed72be84940682c4a980b1bc519
+index 0000000000000000000000000000000000000000..ea8457646f6a1d16edd1a4c4a2ece83f07e4ff76
 --- /dev/null
 +++ b/common/rhi/rhi_webgpu.js
 @@ -0,0 +1,124 @@
@@ -193,7 +193,7 @@ index 0000000000000000000000000000000000000000..f5ff510283a0fed72be84940682c4a98
 + */
 +
 +// The page side of RHI_WEBGPU_DEVICE (rhi_webgpu_device.cpp), linked with --js-library. The host
-+// fills Module.kicadWebGpu before the first device is created:
++// fills Module.sharedCopperGpu before the first device is created:
 +//
 +//   device    the GPUDevice to draw with
 +//   name      the GPU's name, for RHI_DEVICE::GetName()
@@ -204,7 +204,7 @@ index 0000000000000000000000000000000000000000..f5ff510283a0fed72be84940682c4a98
 +addToLibrary( {
 +    $kicadRhiWebGpu: function()
 +    {
-+        return Module['kicadWebGpu'] || null;
++        return Module['sharedCopperGpu'] || null;
 +    },
 +
 +    kicad_rhi_webgpu_import_device__deps: ['$WebGPU', '$kicadRhiWebGpu'],
@@ -2181,7 +2181,7 @@ index bd1ac9193006d03cfab6521592cbe7e45e4b0f41..531d9c343712a2e3387921b7da4ce12a
  };
 diff --git a/include/rhi/rhi_webgpu_device.h b/include/rhi/rhi_webgpu_device.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d7c59611e3fd96987aac7fabdc4478f89e450a80
+index 0000000000000000000000000000000000000000..aa5f22e3dbaa3041c70009af225d48af91697953
 --- /dev/null
 +++ b/include/rhi/rhi_webgpu_device.h
 @@ -0,0 +1,53 @@
@@ -2227,9 +2227,9 @@ index 0000000000000000000000000000000000000000..d7c59611e3fd96987aac7fabdc4478f8
 + *
 + * WebGPU hands out adapters and devices only through promises, which a C++ caller cannot wait on
 + * without blocking the event loop that resolves them. So the host page creates the GPUDevice in
-+ * JavaScript and leaves it in Module.kicadWebGpu.device, with the GPU's name in .name, before any
++ * JavaScript and leaves it in Module.sharedCopperGpu.device, with the GPU's name in .name, before any
 + * device is created here. A surface's RHI_NATIVE_WINDOW_HANDLE (display type WEB) holds the key of
-+ * an OffscreenCanvas the host put in Module.kicadWebGpu.canvases, and Module.kicadWebGpu.lost is set
++ * an OffscreenCanvas the host put in Module.sharedCopperGpu.canvases, and Module.sharedCopperGpu.lost is set
 + * once the GPUDevice is lost. See rhi_webgpu.js.
 + *
 + * Frames are submitted as they are drawn and the canvas shows the last one when the calling task

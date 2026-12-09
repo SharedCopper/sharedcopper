@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic viewer (see sch_viewer.h). The canvas set-up follows eeschema's SCH_DRAW_PANEL
+ * SharedCopper schematic viewer (see sch_viewer.h). The canvas set-up follows eeschema's SCH_DRAW_PANEL
  * (layer order and targets through KiCad patch 0045), the sheet display SCH_EDIT_FRAME::
  * DisplayCurrentSheet and the plotter's per-sheet set-up (SCH_PLOTTER::createSVGFiles), the render
  * settings SCH_EDIT_FRAME::LoadSettings / ApplyProjectFileSettings (and, in print mode, kicad-cli's
@@ -110,15 +110,15 @@ struct SCH_VIEWER
     GAL_DISPLAY_OPTIONS options;
 
     // Declared before the view and painter, which use the GAL until they go
-    std::unique_ptr<KICADWEB::GPU_CANVAS>       gpu;
-    std::unique_ptr<KICADWEB::CAIRO_BUFFER_GAL> cairo;
+    std::unique_ptr<SHAREDCOPPER::GPU_CANVAS>       gpu;
+    std::unique_ptr<SHAREDCOPPER::CAIRO_BUFFER_GAL> cairo;
     KIGFX::GAL*                                 gal = nullptr;
 
     std::unique_ptr<SCH_PAINTER> painter;
     std::unique_ptr<SCH_VIEW>    view;
 
     /// The decoupling links on the sheet shown (sch_decoupling.h), on their own overlay layer
-    std::unique_ptr<KICADWEB::SCH_DECOUPLING_VIEW_ITEM> decoupling;
+    std::unique_ptr<SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM> decoupling;
     bool                                                showDecoupling = true;
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
@@ -142,7 +142,7 @@ struct SCH_VIEWER
     {
         // The schematic's tools draw into this view: they let go of it first
         if( view )
-            KICADWEB::SchToolsViewDetached( schHandle );
+            SHAREDCOPPER::SchToolsViewDetached( schHandle );
 
         if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ); cfg && markSimExclusions )
             cfg->m_Appearance.mark_sim_exclusions = *markSimExclusions;
@@ -157,7 +157,7 @@ struct SCH_VIEWER
 };
 
 std::map<int, std::unique_ptr<SCH_VIEWER>> g_viewers;
-int                                        g_nextViewer = KICADWEB::SCH_VIEWER_FIRST_HANDLE;
+int                                        g_nextViewer = SHAREDCOPPER::SCH_VIEWER_FIRST_HANDLE;
 std::string                                g_lastGpuError;
 
 
@@ -351,7 +351,7 @@ void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
     {
         aViewer.decoupling->Invalidate();
         aViewer.view->Add( aViewer.decoupling.get() );
-        aViewer.view->SetLayerVisible( KICADWEB::DECOUPLING_LAYER, aViewer.showDecoupling );
+        aViewer.view->SetLayerVisible( SHAREDCOPPER::DECOUPLING_LAYER, aViewer.showDecoupling );
     }
 
     // Items of a shared sheet were drawn for another instance: VIEW::Clear() dropped their cached
@@ -622,7 +622,7 @@ wxString netAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
 
 int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 {
-    SCHEMATIC* sch = KICADWEB::GetSchematic( aSchHandle );
+    SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aSchHandle );
 
     if( !sch || aWidth <= 0 || aHeight <= 0 )
         return 0;
@@ -644,7 +644,7 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     if( aCanvasKey > 0 )
     {
         g_lastGpuError.clear();
-        v->gpu = KICADWEB::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError, true );
+        v->gpu = SHAREDCOPPER::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError, true );
 
         if( !v->gpu )
             return 0;
@@ -653,12 +653,12 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     }
     else
     {
-        v->cairo = std::make_unique<KICADWEB::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->cairo = std::make_unique<SHAREDCOPPER::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
         v->gal = v->cairo.get();
     }
 
     // Items belong to one view at a time
-    KICADWEB::SchViewerFreeAllOf( aSchHandle );
+    SHAREDCOPPER::SchViewerFreeAllOf( aSchHandle );
 
     // SCH_DRAW_PANEL's constructor and SwitchBackend, without the wx canvas
     v->view = std::make_unique<SCH_VIEW>( nullptr );
@@ -679,9 +679,9 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     ApplySchGalLayerDeps( v->view.get(), v->retained(), v->retained() );
 
     // The decoupling links: an overlay over the sheet, as the selection's
-    v->view->SetLayerOrder( KICADWEB::DECOUPLING_LAYER, 0 );
-    v->view->SetLayerTarget( KICADWEB::DECOUPLING_LAYER, KIGFX::TARGET_OVERLAY );
-    v->view->SetLayerDisplayOnly( KICADWEB::DECOUPLING_LAYER );
+    v->view->SetLayerOrder( SHAREDCOPPER::DECOUPLING_LAYER, 0 );
+    v->view->SetLayerTarget( SHAREDCOPPER::DECOUPLING_LAYER, KIGFX::TARGET_OVERLAY );
+    v->view->SetLayerDisplayOnly( SHAREDCOPPER::DECOUPLING_LAYER );
     v->view->UpdateAllLayersOrder();
 
     applyRenderSettings( *v );
@@ -701,31 +701,31 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 
     int handle = g_nextViewer++;
     SCH_VIEWER& ref = *v;
-    ref.decoupling = std::make_unique<KICADWEB::SCH_DECOUPLING_VIEW_ITEM>( aSchHandle, &ref.sheet );
+    ref.decoupling = std::make_unique<SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM>( aSchHandle, &ref.sheet );
     g_viewers[handle] = std::move( v );
 
     displaySheet( ref, sheets[0] );
-    KICADWEB::SchToolsViewAttached( aSchHandle, ref.view.get() );
-    KICADWEB::SchViewerZoomFit( handle );
+    SHAREDCOPPER::SchToolsViewAttached( aSchHandle, ref.view.get() );
+    SHAREDCOPPER::SchViewerZoomFit( handle );
     return handle;
 }
 
 } // namespace
 
 
-int KICADWEB::SchViewerCreate( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
+int SHAREDCOPPER::SchViewerCreate( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 {
     return createViewer( aSchHandle, aWidth, aHeight, aCanvasKey );
 }
 
 
-std::string KICADWEB::SchViewerGpuError()
+std::string SHAREDCOPPER::SchViewerGpuError()
 {
     return g_lastGpuError;
 }
 
 
-std::string KICADWEB::SchViewerBackend( int aViewer )
+std::string SHAREDCOPPER::SchViewerBackend( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -739,19 +739,19 @@ std::string KICADWEB::SchViewerBackend( int aViewer )
 }
 
 
-void KICADWEB::SchViewerFree( int aViewer )
+void SHAREDCOPPER::SchViewerFree( int aViewer )
 {
     g_viewers.erase( aViewer );
 }
 
 
-void KICADWEB::SchViewerFreeAllOf( int aSchHandle )
+void SHAREDCOPPER::SchViewerFreeAllOf( int aSchHandle )
 {
     std::erase_if( g_viewers, [&]( const auto& kv ) { return kv.second->schHandle == aSchHandle; } );
 }
 
 
-void KICADWEB::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
+void SHAREDCOPPER::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -767,7 +767,7 @@ void KICADWEB::SchViewerForgetItem( int aSchHandle, SCH_ITEM* aItem )
 }
 
 
-void KICADWEB::SchViewerRefresh( int aSchHandle )
+void SHAREDCOPPER::SchViewerRefresh( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -786,7 +786,7 @@ void KICADWEB::SchViewerRefresh( int aSchHandle )
 }
 
 
-void KICADWEB::SchViewerSettingsChanged( int aSchHandle )
+void SHAREDCOPPER::SchViewerSettingsChanged( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -800,7 +800,7 @@ void KICADWEB::SchViewerSettingsChanged( int aSchHandle )
 }
 
 
-void KICADWEB::SchViewerDecouplingChanged( int aSchHandle )
+void SHAREDCOPPER::SchViewerDecouplingChanged( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -814,7 +814,7 @@ void KICADWEB::SchViewerDecouplingChanged( int aSchHandle )
 }
 
 
-void KICADWEB::SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched )
+void SHAREDCOPPER::SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& aTouched )
 {
     // An edit of one sheet file can change what another shows (a sheet's pins and its hierarchical
     // labels, references, net names): the sheet shown is shown again, as after eeschema's commits.
@@ -831,7 +831,7 @@ void KICADWEB::SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN*>& 
 }
 
 
-void KICADWEB::SchViewerResize( int aViewer, int aWidth, int aHeight )
+void SHAREDCOPPER::SchViewerResize( int aViewer, int aWidth, int aHeight )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -853,7 +853,7 @@ void KICADWEB::SchViewerResize( int aViewer, int aWidth, int aHeight )
 }
 
 
-void KICADWEB::SchViewerZoomFit( int aViewer )
+void SHAREDCOPPER::SchViewerZoomFit( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -879,7 +879,7 @@ void KICADWEB::SchViewerZoomFit( int aViewer )
 }
 
 
-void KICADWEB::SchViewerPan( int aViewer, double aDx, double aDy )
+void SHAREDCOPPER::SchViewerPan( int aViewer, double aDx, double aDy )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -891,7 +891,7 @@ void KICADWEB::SchViewerPan( int aViewer, double aDx, double aDy )
 }
 
 
-void KICADWEB::SchViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
+void SHAREDCOPPER::SchViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -903,7 +903,7 @@ void KICADWEB::SchViewerZoom( int aViewer, double aFactor, double aSx, double aS
 }
 
 
-void KICADWEB::SchViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
+void SHAREDCOPPER::SchViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -917,7 +917,7 @@ void KICADWEB::SchViewerSetViewport( int aViewer, double aX0, double aY0, double
 }
 
 
-std::string KICADWEB::SchViewerCamera( int aViewer )
+std::string SHAREDCOPPER::SchViewerCamera( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -935,7 +935,7 @@ std::string KICADWEB::SchViewerCamera( int aViewer )
 }
 
 
-bool KICADWEB::SchViewerRender( int aViewer, bool aForce )
+bool SHAREDCOPPER::SchViewerRender( int aViewer, bool aForce )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -992,14 +992,14 @@ bool KICADWEB::SchViewerRender( int aViewer, bool aForce )
 }
 
 
-const uint8_t* KICADWEB::SchViewerPixels( int aViewer )
+const uint8_t* SHAREDCOPPER::SchViewerPixels( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
     return v && v->cairo ? v->cairo->Rgba() : nullptr;
 }
 
 
-std::string KICADWEB::SchViewerFrameStats( int aViewer )
+std::string SHAREDCOPPER::SchViewerFrameStats( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1031,7 +1031,7 @@ std::string KICADWEB::SchViewerFrameStats( int aViewer )
 }
 
 
-std::string KICADWEB::SchSheets( int aSchHandle )
+std::string SHAREDCOPPER::SchSheets( int aSchHandle )
 {
     SCHEMATIC* sch = GetSchematic( aSchHandle );
 
@@ -1047,7 +1047,7 @@ std::string KICADWEB::SchSheets( int aSchHandle )
 }
 
 
-bool KICADWEB::SchViewerShowSheet( int aViewer, const std::string& aPath )
+bool SHAREDCOPPER::SchViewerShowSheet( int aViewer, const std::string& aPath )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1066,7 +1066,7 @@ bool KICADWEB::SchViewerShowSheet( int aViewer, const std::string& aPath )
 }
 
 
-std::string KICADWEB::SchViewerSheet( int aViewer )
+std::string SHAREDCOPPER::SchViewerSheet( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1077,7 +1077,7 @@ std::string KICADWEB::SchViewerSheet( int aViewer )
 }
 
 
-std::string KICADWEB::SchViewerHitTest( int aViewer, double aSx, double aSy )
+std::string SHAREDCOPPER::SchViewerHitTest( int aViewer, double aSx, double aSy )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1143,7 +1143,7 @@ std::string KICADWEB::SchViewerHitTest( int aViewer, double aSx, double aSy )
 }
 
 
-void KICADWEB::SchViewerHighlightNet( int aViewer, const std::string& aNet )
+void SHAREDCOPPER::SchViewerHighlightNet( int aViewer, const std::string& aNet )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1155,14 +1155,14 @@ void KICADWEB::SchViewerHighlightNet( int aViewer, const std::string& aNet )
 }
 
 
-std::string KICADWEB::SchViewerHighlight( int aViewer )
+std::string SHAREDCOPPER::SchViewerHighlight( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
     return nlohmann::json( { { "net", v ? utf8( v->highlightNet ) : std::string() } } ).dump();
 }
 
 
-std::string KICADWEB::SchFindSymbols( int aSchHandle, const std::string& aRefsJson )
+std::string SHAREDCOPPER::SchFindSymbols( int aSchHandle, const std::string& aRefsJson )
 {
     SCHEMATIC* sch = GetSchematic( aSchHandle );
 
@@ -1217,7 +1217,7 @@ std::string KICADWEB::SchFindSymbols( int aSchHandle, const std::string& aRefsJs
 }
 
 
-std::string KICADWEB::SchNetSheets( int aSchHandle, const std::string& aNet )
+std::string SHAREDCOPPER::SchNetSheets( int aSchHandle, const std::string& aNet )
 {
     SCHEMATIC* sch = GetSchematic( aSchHandle );
     nlohmann::json out = { { "net", aNet }, { "sheets", nlohmann::json::array() } };
@@ -1239,7 +1239,7 @@ std::string KICADWEB::SchNetSheets( int aSchHandle, const std::string& aNet )
 }
 
 
-void KICADWEB::SchViewerConfigure( int aViewer, const std::string& aJson )
+void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
@@ -1293,7 +1293,7 @@ void KICADWEB::SchViewerConfigure( int aViewer, const std::string& aJson )
     if( j.contains( "decoupling" ) && j["decoupling"].is_boolean() )
     {
         v->showDecoupling = j["decoupling"].get<bool>();
-        v->view->SetLayerVisible( KICADWEB::DECOUPLING_LAYER, v->showDecoupling );
+        v->view->SetLayerVisible( SHAREDCOPPER::DECOUPLING_LAYER, v->showDecoupling );
     }
 
     // What items draw changed (print mode): draw them again, keeping the camera

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links (plans/decoupling-links.md): which part, and which of its pins, each
+ * SharedCopper decoupling links (plans/decoupling-links.md): which part, and which of its pins, each
  * bypass capacitor belongs to, drawn on the canvas as its own overlay line (not the ratsnest, which
  * stays KiCad's).
  *
@@ -17,8 +17,8 @@
  * supply pad. Positions are the board's as they are now, so links follow parts as they move.
  */
 
-#ifndef KICADWEB_DECOUPLING_H
-#define KICADWEB_DECOUPLING_H
+#ifndef SHAREDCOPPER_DECOUPLING_H
+#define SHAREDCOPPER_DECOUPLING_H
 
 #include "decoupling_common.h"
 
@@ -33,7 +33,7 @@ class BOARD;
 class FOOTPRINT;
 class PAD;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The seam: which part does a capacitor belong to?
 class DECOUPLING_SOURCE
@@ -154,6 +154,6 @@ void ProjectDecouplingAttach( int aSch, int aBoard );
 
 /// How a link's pin was chosen, as the JSON names it: field, matched, nearest or part.
 const char* DecouplingPinName( DECOUPLING_PIN aPin );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

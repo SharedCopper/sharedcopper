@@ -12,7 +12,7 @@ GetSymbolFieldsTableSheetRefs() next to the model (the sheet one takes the
 hierarchy instead of reading it from the frame); the dialog's members call
 them.  No behaviour change.
 
-Lets a Symbol Fields Table without the dialog (the KiCadWeb core, whose
+Lets a Symbol Fields Table without the dialog (the SharedCopper core, whose
 schematic is edited by collaborators while the table is open) follow the
 schematic the same way.
 

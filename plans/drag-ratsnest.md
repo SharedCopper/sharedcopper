@@ -17,7 +17,7 @@ nets of the dragged part are highlighted. Asked 2026-11-24.
   drag is put back after (end, cancel, or a drag that didn't move).
 - Lives in `core-harness/src/collab.cpp` (`EditDrag*`) and `viewer.cpp`
   (`ViewerLocalRatsnestChanged`, `ViewerMoveHighlight`). Test hook: request
-  `kicadweb.board.v1.MoveFeedback` (`collab.moveFeedback()`).
+  `sharedcopper.board.v1.MoveFeedback` (`collab.moveFeedback()`).
 
 ## Progress
 

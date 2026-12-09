@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic annotation and sheet pins (see sch_hierarchy.h). The annotation is eeschema's
+ * SharedCopper schematic annotation and sheet pins (see sch_hierarchy.h). The annotation is eeschema's
  * (annotate.cpp through KiCad patch 0054) with DIALOG_ANNOTATE::OnAnnotateClick()'s arguments; the
  * sheet pin lists are PANEL_SYNC_SHEET_PINS::UpdateForms()'s and its actions GenericSync(), the
  * agent's removals and SCH_DRAWING_TOOLS::AutoPlaceAllSheetPins()'s placement. Derived from KiCad
@@ -266,14 +266,14 @@ SCH_SHEET_PIN* pinOf( SCH_SHEET* aSheet, const std::string& aKiid )
 } // namespace
 
 
-std::string KICADWEB::SchAnnotateDefaults( int aSch )
+std::string SHAREDCOPPER::SchAnnotateDefaults( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     return sch ? defaults( *sch ).dump() : "{}";
 }
 
 
-std::string KICADWEB::SchAnnotate( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchAnnotate( int aSch, const std::string& aJson )
 {
     SCHEMATIC*   sch = GetSchematic( aSch );
     SCH_TOOL_SET t = SchTools( aSch );
@@ -337,7 +337,7 @@ std::string KICADWEB::SchAnnotate( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchClearAnnotation( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchClearAnnotation( int aSch, const std::string& aJson )
 {
     SCHEMATIC*   sch = GetSchematic( aSch );
     SCH_TOOL_SET t = SchTools( aSch );
@@ -369,7 +369,7 @@ std::string KICADWEB::SchClearAnnotation( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchSheetPins( int aSch, const std::string& aSheetPath )
+std::string SHAREDCOPPER::SchSheetPins( int aSch, const std::string& aSheetPath )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       out = json::array();
@@ -393,7 +393,7 @@ std::string KICADWEB::SchSheetPins( int aSch, const std::string& aSheetPath )
 }
 
 
-std::string KICADWEB::SchSheetPinsSync( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSheetPinsSync( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       in = json::parse( aJson, nullptr, false );

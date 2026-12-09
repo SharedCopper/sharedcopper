@@ -29,7 +29,7 @@ export function drawnOver(page, under, shot, tracks) {
         return ctx.getImageData(0, 0, bmp.width, bmp.height);
       };
       const [u, s] = [await decode(under), await decode(shot)];
-      const api = window.kicadweb.collab;
+      const api = window.sharedcopper.collab;
       const st = document.getElementById("stage").getBoundingClientRect();
       const px = (x, y) => {
         const p = api.toClient(x, y);
@@ -61,11 +61,11 @@ export async function stageShotWithout(page, name) {
   const set = (visible) =>
     page.evaluate(
       async ([name, visible]) => {
-        const c = window.kicadweb.collab.client;
-        const { layers } = await c.request("kicadweb.viewer.v1.Layers", {});
+        const c = window.sharedcopper.collab.client;
+        const { layers } = await c.request("sharedcopper.viewer.v1.Layers", {});
         const l = layers.find((x) => x.name === name);
         if (!l) throw new Error(`no view layer ${name}`);
-        await c.request("kicadweb.viewer.v1.SetLayerVisible", { layer: l.id, visible });
+        await c.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: l.id, visible });
       },
       [name, visible],
     );

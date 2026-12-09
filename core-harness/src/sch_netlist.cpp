@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the schematic's side of Update PCB / Update Schematic from PCB (sch_netlist.h).
+ * SharedCopper: the schematic's side of Update PCB / Update Schematic from PCB (sch_netlist.h).
  */
 
 #include "sch_netlist.h"
@@ -54,7 +54,7 @@ json backAnnotateDefaults()
 } // namespace
 
 
-std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames,
+std::string SHAREDCOPPER::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames,
                                          const wxString& aNotAnnotatedMessage )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
@@ -101,14 +101,14 @@ std::string KICADWEB::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames
 }
 
 
-std::string KICADWEB::SchUpdateFromPcbDefaults()
+std::string SHAREDCOPPER::SchUpdateFromPcbDefaults()
 {
     return backAnnotateDefaults().dump();
 }
 
 
-std::string KICADWEB::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
-                                        bool aDryRun )
+std::string SHAREDCOPPER::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
+                                            bool aDryRun )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -170,7 +170,7 @@ std::string KICADWEB::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist
 }
 
 
-std::string KICADWEB::SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist )
+std::string SHAREDCOPPER::SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -202,7 +202,7 @@ std::string KICADWEB::SchAssignFootprints( int aSch, const std::string& aCvpcbNe
 }
 
 
-PROJECT* KICADWEB::SchProject( int aSch )
+PROJECT* SHAREDCOPPER::SchProject( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     return sch ? &sch->Project() : nullptr;

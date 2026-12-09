@@ -19,7 +19,7 @@ const { module, fontsDir, threads, name, data } = workerData as {
 try {
   const create = ((await import(pathToFileURL(module).href)) as { default: (arg?: object) => Promise<ImporterModule> }).default;
   // KiCad's asserts and log lines stay out of the server's log unless asked
-  const importer = await create(process.env.KICADWEB_CORE_LOG ? {} : { printErr: () => {} });
+  const importer = await create(process.env.SHAREDCOPPER_CORE_LOG ? {} : { printErr: () => {} });
   const fonts =
     fontsDir && existsSync(fontsDir)
       ? readdirSync(fontsDir)

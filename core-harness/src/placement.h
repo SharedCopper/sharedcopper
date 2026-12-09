@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb placement tools (plans/prototype.md, M6): pcbnew's Align/Distribute, Move Exactly, Position
+ * SharedCopper placement tools (plans/prototype.md, M6): pcbnew's Align/Distribute, Move Exactly, Position
  * Relative To and Create Array on KiCad's own code (split out of ALIGN_DISTRIBUTE_TOOL, EDIT_TOOL,
  * POSITION_RELATIVE_TOOL and ARRAY_TOOL and their dialogs by KiCad patches 0034 and 0035). The items
  * come from SelectionForAction() with the action's own client filter ("align", "distribute",
@@ -11,12 +11,12 @@
  * edit API. Coordinates are board nm.
  */
 
-#ifndef KICADWEB_PLACEMENT_H
-#define KICADWEB_PLACEMENT_H
+#ifndef SHAREDCOPPER_PLACEMENT_H
+#define SHAREDCOPPER_PLACEMENT_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Align the items (JSON array of KIIDs) as pcbnew's Align actions: @a aMode "left", "centerX",
 /// "right", "top", "centerY" or "bottom". The target edge is a locked item's (the one under the
@@ -68,6 +68,6 @@ std::string PolarConvert( const std::string& aJson );
 /// ALIGN_DISTRIBUTE_TOOL measures it), "pos": [x, y], "angle" (degrees), "locked", "ref" (a footprint's
 /// reference, else null)}].
 std::string PlacementBoxes( int aBoard, const std::string& aKiidsJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

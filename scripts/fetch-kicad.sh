@@ -31,9 +31,9 @@ if [ -n "${KICAD_ONLY_PATCHES:-}" ]; then
 fi
 
 want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
-stamp=$SRC/.git/kicadweb-series
+stamp=$SRC/.git/sharedcopper-series
 
-g() { git -C "$SRC" -c user.name=KiCadWeb -c user.email=build@kicadweb.invalid "$@"; }
+g() { git -C "$SRC" -c user.name=SharedCopper -c user.email=build@sharedcopper.invalid "$@"; }
 
 # KiCad's build writes some generated headers into the source tree (markdown help as C strings,
 # eeschema's *_help_md.h). They are not a local edit: keep them from marking the tree dirty, which

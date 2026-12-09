@@ -71,7 +71,7 @@ export class ItemProperties {
   async refresh() {
     if (!this.host.open || !this.kiids.length) return;
     const request = ++this.request;
-    const r = await this.deps.client.request("kicadweb.edit.v1.Properties", { kiids: this.kiids });
+    const r = await this.deps.client.request("sharedcopper.edit.v1.Properties", { kiids: this.kiids });
     if (request !== this.request) return;
     this.shown = r.ok ? r.properties : [];
     this.addable = r.ok ? (r.add ?? []) : [];
@@ -113,7 +113,7 @@ export class ItemProperties {
 
   async set(name: string, value: string | number | boolean | null) {
     const kiids = this.kiids;
-    const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
+    const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
     if (!r.ok) this.deps.status(r.error ?? `Could not update ${name}.`);
     await this.refresh();
     return r;
@@ -122,7 +122,7 @@ export class ItemProperties {
   /** Add, remove or rename a field or custom property on the selected items (one edit). */
   async key(action: PropertyKeyAction, name: string, newName?: string) {
     const kiids = this.kiids;
-    const r = await this.deps.session.edit(() => this.deps.client.request("kicadweb.edit.v1.PropertyKey", { kiids, action, name, newName }));
+    const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.PropertyKey", { kiids, action, name, newName }));
     if (!r.ok) this.deps.status(r.error ?? "Could not apply the change.");
     await this.refresh();
     return r;

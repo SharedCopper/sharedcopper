@@ -1,15 +1,15 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb GPU canvas: KiCad's GAL_MODERN drawing on the browser's WebGPU, in the core Worker
+ * SharedCopper GPU canvas: KiCad's GAL_MODERN drawing on the browser's WebGPU, in the core Worker
  * (placement A of docs/design/webgpu-rhi.md). It plays the part of EDA_DRAW_PANEL_GAL's RHI path
  * (common/draw_panel_gal.cpp: SwitchBackend, DoRePaint, ResizeGal) without the wx window: the
  * render thread runs inline (RENDER_THREAD::StartInline) and each frame ends with one step of its
  * loop, which presents into the OffscreenCanvas the page registered (RhiCreateWebGpuDevice()).
  */
 
-#ifndef KICADWEB_GPU_CANVAS_H
-#define KICADWEB_GPU_CANVAS_H
+#ifndef SHAREDCOPPER_GPU_CANVAS_H
+#define SHAREDCOPPER_GPU_CANVAS_H
 
 #include <gal/color4d.h>
 #include <gal/gal_display_options.h>
@@ -24,14 +24,14 @@ class GAL_MODERN;
 class VIEW;
 } // namespace KIGFX
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 
 class GPU_CANVAS
 {
 public:
     /**
-     * @param aCanvasKey the canvas's key in Module.kicadWebGpu.canvases.
+     * @param aCanvasKey the canvas's key in Module.sharedCopperGpu.canvases.
      * @param aSchematic draw for a schematic: the wire line pipeline and outline glyphs, as an eeschema
      *                   frame's canvas (DetermineLinePipelineKind); else a board's tracks and bitmap glyphs.
      * @return nullptr, with the reason in @a aError, when there is no WebGPU device or it cannot draw.
@@ -76,6 +76,6 @@ private:
     bool   m_cameraOnly = false;
 };
 
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

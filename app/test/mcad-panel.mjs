@@ -89,7 +89,7 @@ async function openClient(name, viewport = { width: 1280, height: 860 }, extra =
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   // (the full core: the board-only one isn't built on every host)
   await page.goto(`${base}${boardUrl}?core=full`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   return { name, page, logs, context };
 }
 const A = await openClient("Alice");
@@ -113,16 +113,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const statusText = (c) => ev(c, () => document.getElementById("status").textContent);
 const serverSeq = async () => (await (await fetch(`${base}/api/boards/${id}`)).json()).seq;
 async function converged(label) {
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled(20000));
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled(20000));
   const seq = await serverSeq();
-  for (const c of [A, B]) await waitIn(c, (s) => window.kicadweb.collab.session.serverSeq >= s, seq);
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled(20000));
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  for (const c of [A, B]) await waitIn(c, (s) => window.sharedcopper.collab.session.serverSeq >= s, seq);
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled(20000));
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, ok: a === b && b === s.hash, seq: s.seq };
 }
-const footprint = (c, kiid) => ev(c, (k) => window.kicadweb.collab.list("FOOTPRINT").then((l) => l.find((f) => f.kiid === k)), kiid);
+const footprint = (c, kiid) => ev(c, (k) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.find((f) => f.kiid === k)), kiid);
 const mm = 1_000_000;
 /** Toolbar controls on screen that overlap another (none should). */
 const toolbarOverlaps = (c) =>
@@ -255,7 +255,7 @@ try {
   step({ name: "times: local with the zone, UTC one tap away", ok: /\(\d\d:\d\d(–\d\d:\d\d)?Z\)$/.test(utcHead), note: utcHead });
 
   // ---- 4. Bob moves a part the proposal moves: skipped on both pages
-  await ev(B, ([k, dx]) => window.kicadweb.collab.moveBy([k], dx, 0), [pC.kiid, 0.5 * mm]);
+  await ev(B, ([k, dx]) => window.sharedcopper.collab.moveBy([k], dx, 0), [pC.kiid, 0.5 * mm]);
   step({ ...(await converged("bob moves")), name: "Bob moves a part the proposal moves" });
   for (const c of [A, B]) await waitIn(c, (ref) => [...document.querySelectorAll("#mcad-body .mcad-change")].some((li) => new RegExp(`\\b${ref}\\b`).test(li.textContent) && li.querySelector(".mcad-check").getAttribute("aria-disabled") === "true"), pC.ref);
   const skipped = rowOf(await cardRows(B), pC.ref);
@@ -275,7 +275,7 @@ try {
 
   // ---- 5. hover rings, Enter zooms
   await A.page.locator("#mcad-body .mcad-change .mcad-item").first().hover();
-  const ring = await ev(A, () => window.kicadweb.collab.mcadRing?.() ?? null);
+  const ring = await ev(A, () => window.sharedcopper.collab.mcadRing?.() ?? null);
   await A.page.mouse.move(5, 5);
   step({ name: "hovering a change rings it on the canvas", ok: Array.isArray(ring) && ring[2] > 0, note: JSON.stringify(ring) });
 
@@ -283,10 +283,10 @@ try {
   await A.page.locator("#mcad-body .mcad-card button", { hasText: /^Preview$/ }).click();
   await waitIn(A, () => {
     const bar = document.querySelector(".history-bar");
-    return window.kicadweb.collab.history.showingExternal && window.kicadweb.collab.history.planView?.plan && bar && !bar.hidden;
+    return window.sharedcopper.collab.history.showingExternal && window.sharedcopper.collab.history.planView?.plan && bar && !bar.hidden;
   });
   const bar = await ev(A, () => document.querySelector(".history-bar").innerText.replace(/\s+/g, " "));
-  const plan = await ev(A, () => window.kicadweb.collab.history.planView.plan);
+  const plan = await ev(A, () => window.sharedcopper.collab.history.planView.plan);
   step({
     name: "Preview: History's bar and diff, the checked changes",
     ok: bar.includes("Previewing MCAD proposal (SolidWorks — Sam)") && bar.includes("Only you see this.") && bar.includes("Apply 2 for everyone") && plan.mode === "mcad" && plan.counts.changed >= 2,
@@ -298,11 +298,11 @@ try {
   const overlapsPreview = await toolbarOverlaps(A);
   step({ name: "previewing: the toolbar's controls don't overlap; the card's button says Exit preview", ok: !overlapsPreview.length && exitState.text === "Exit preview" && exitState.pressed === "true", note: `${overlapsPreview.join(", ")} ${JSON.stringify(exitState)}` });
   await exitBtn.click();
-  await waitIn(A, () => !window.kicadweb.collab.history.active && document.querySelector(".history-bar").hidden);
+  await waitIn(A, () => !window.sharedcopper.collab.history.active && document.querySelector(".history-bar").hidden);
   await A.page.locator("#mcad-body .mcad-card button", { hasText: /^Preview$/ }).click();
-  await waitIn(A, () => window.kicadweb.collab.history.showingExternal && !document.querySelector(".history-bar").hidden);
+  await waitIn(A, () => window.sharedcopper.collab.history.showingExternal && !document.querySelector(".history-bar").hidden);
   await A.page.locator(".history-bar button", { hasText: "Back to live" }).click();
-  await waitIn(A, () => !window.kicadweb.collab.history.active && document.querySelector(".history-bar").hidden);
+  await waitIn(A, () => !window.sharedcopper.collab.history.active && document.querySelector(".history-bar").hidden);
   step({ name: "Exit preview and the bar's Back to live both return to the live board", ok: true });
 
   // ---- 7. one unchecked: "Apply 1 · reject 1", one group, Bob's notice, Ctrl+Z
@@ -332,17 +332,17 @@ try {
   await shot(B, "bob-notice", "#mcad-panel");
   // The DRC after it (History's card, in the panel)
   await waitIn(A, () => {
-    const r = window.kicadweb.collab.mcad.report;
+    const r = window.sharedcopper.collab.mcad.report;
     return !r || !("running" in r);
   }, undefined, 200000);
-  const report = await ev(A, () => window.kicadweb.collab.mcad.report?.title ?? null);
+  const report = await ev(A, () => window.sharedcopper.collab.mcad.report?.title ?? null);
   step({ name: "after Apply: DRC and History's card", ok: report === "DRC: SolidWorks — Sam", note: report });
   await shot(A, "applied", "#mcad-panel");
-  await ev(A, () => window.kicadweb.collab.mcad.dismissReport());
+  await ev(A, () => window.sharedcopper.collab.mcad.dismissReport());
   await A.page.locator("#board-stage, .stage").first().focus().catch(() => {});
   await ev(A, () => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   await A.page.keyboard.press("Control+z");
-  await waitIn(B, ([k, x]) => window.kicadweb.collab.list("FOOTPRINT").then((l) => Math.abs(l.find((f) => f.kiid === k).x - x) < 1000), [pA.kiid, pAbefore.x]);
+  await waitIn(B, ([k, x]) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => Math.abs(l.find((f) => f.kiid === k).x - x) < 1000), [pA.kiid, pAbefore.x]);
   const undoConv = await converged("undo");
   step({ ...undoConv, name: "one Ctrl+Z on Alice's page undoes it, for everyone", ok: undoConv.ok && Math.abs((await footprint(A, pA.kiid)).x - pAbefore.x) < 1000 });
 

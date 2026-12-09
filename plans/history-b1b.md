@@ -1,7 +1,7 @@
 # B1b: selective restore, revert, replay, visual diff, DRC after
 
 Part of [parity.md](parity.md) B1. Approved by the user 2026-11-25 ("build them all!").
-Branch `worktree-agent-a110dbe7b3d2de8f8`, sentinel checkout `~/build/KiCadWeb-f940143d` (build/ seeded
+Branch `worktree-agent-a110dbe7b3d2de8f8`, sentinel checkout `f940143d` (build/ seeded
 from B1's `…-3aae0330`; the wasm core built cold there, since this increment adds core code).
 
 ## Goal

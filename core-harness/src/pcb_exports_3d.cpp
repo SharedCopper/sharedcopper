@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: kicad-cli's 3D model exports in kicad-web-core-mcad, the core with OpenCASCADE (pcb_exports.h,
+ * SharedCopper: kicad-cli's 3D model exports in kicad-web-core-mcad, the core with OpenCASCADE (pcb_exports.h,
  * plans/pcb-3d-export-b3d3.md). kicad-cli's `pcb export step`, `stpz`, `stl`, `glb`, `brep`, `xao` and `ply`
  * commands, made as kicad_cli.cpp makes them, send the "3d" job, which KiCad's PCB_EXPORT_JOBS::
  * JobExportStep runs (KiCad patch 0099) with KiCad's STEP exporter on the loaded board. The board's models are
@@ -37,7 +37,7 @@ struct REGISTER_3D_EXPORTS
             const char*               name = entry.first;
             JOB_EXPORT_PCB_3D::FORMAT format = entry.second;
 
-            KICADWEB::AddPcbExport(
+            SHAREDCOPPER::AddPcbExport(
                     name,
                     [name, format]
                     {

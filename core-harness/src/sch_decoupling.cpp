@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links on the schematic (see sch_decoupling.h, plans/decoupling-links.md).
+ * SharedCopper decoupling links on the schematic (see sch_decoupling.h, plans/decoupling-links.md).
  * Compiled against eeschema's headers only (as schematic.cpp).
  */
 
@@ -38,7 +38,7 @@ constexpr double NM_PER_IU = 100.0;
 struct BOARD_SIDE
 {
     int                            board = 0;
-    KICADWEB::SCH_DECOUPLING_BOARD resolve;
+    SHAREDCOPPER::SCH_DECOUPLING_BOARD resolve;
 };
 
 std::map<int, BOARD_SIDE> g_boards;    ///< by schematic handle
@@ -137,7 +137,7 @@ std::optional<std::pair<SCH_PIN*, const PLACED*>> pinNumbered( const std::vector
 }
 
 
-void endAtPin( KICADWEB::SCH_DECOUPLING_LINK& aLink, SCH_PIN* aPin, const PLACED& aUnit )
+void endAtPin( SHAREDCOPPER::SCH_DECOUPLING_LINK& aLink, SCH_PIN* aPin, const PLACED& aUnit )
 {
     aLink.part = aUnit.symbol;
     aLink.partSheet = aUnit.path;
@@ -150,7 +150,7 @@ void endAtPin( KICADWEB::SCH_DECOUPLING_LINK& aLink, SCH_PIN* aPin, const PLACED
 
 /// A claim resolved on the schematic alone: the pin it names, else the part's pin on the
 /// capacitor's supply net nearest the capacitor.
-void resolveOnSchematic( KICADWEB::SCH_DECOUPLING_LINK& aLink, const KICADWEB::DECOUPLING_CLAIM& aClaim,
+void resolveOnSchematic( SHAREDCOPPER::SCH_DECOUPLING_LINK& aLink, const SHAREDCOPPER::DECOUPLING_CLAIM& aClaim,
                          const std::map<wxString, std::vector<PLACED>>& aByRef, const PLACED& aCap )
 {
     auto it = aByRef.find( aClaim.part );
@@ -209,7 +209,7 @@ void resolveOnSchematic( KICADWEB::SCH_DECOUPLING_LINK& aLink, const KICADWEB::D
         {
             wxString net = netOf( pin, unit.path );
 
-            if( capNets.count( net ) && !KICADWEB::IsGroundNetName( UnescapeString( net ) ) )
+            if( capNets.count( net ) && !SHAREDCOPPER::IsGroundNetName( UnescapeString( net ) ) )
                 choices.emplace_back( pin, &unit );
         }
     }
@@ -263,7 +263,7 @@ void resolveOnSchematic( KICADWEB::SCH_DECOUPLING_LINK& aLink, const KICADWEB::D
 } // namespace
 
 
-void KICADWEB::SchDecouplingSetBoard( int aSch, int aBoard, SCH_DECOUPLING_BOARD aResolve )
+void SHAREDCOPPER::SchDecouplingSetBoard( int aSch, int aBoard, SCH_DECOUPLING_BOARD aResolve )
 {
     if( !aBoard || !aResolve )
         g_boards.erase( aSch );
@@ -274,7 +274,7 @@ void KICADWEB::SchDecouplingSetBoard( int aSch, int aBoard, SCH_DECOUPLING_BOARD
 }
 
 
-void KICADWEB::SchDecouplingBoardChanged( int aBoard )
+void SHAREDCOPPER::SchDecouplingBoardChanged( int aBoard )
 {
     for( const auto& [sch, side] : g_boards )
     {
@@ -284,7 +284,7 @@ void KICADWEB::SchDecouplingBoardChanged( int aBoard )
 }
 
 
-std::vector<KICADWEB::SCH_DECOUPLING_LINK> KICADWEB::SchDecouplingLinks( int aSch )
+std::vector<SHAREDCOPPER::SCH_DECOUPLING_LINK> SHAREDCOPPER::SchDecouplingLinks( int aSch )
 {
     std::vector<SCH_DECOUPLING_LINK> links;
     SCHEMATIC*                       sch = GetSchematic( aSch );
@@ -393,7 +393,7 @@ std::vector<KICADWEB::SCH_DECOUPLING_LINK> KICADWEB::SchDecouplingLinks( int aSc
 }
 
 
-std::string KICADWEB::SchListDecouplingLinks( int aSch )
+std::string SHAREDCOPPER::SchListDecouplingLinks( int aSch )
 {
     json out = json::array();
     auto pt = []( const VECTOR2I& p ) { return json::array( { p.x * NM_PER_IU, p.y * NM_PER_IU } ); };
@@ -425,7 +425,7 @@ std::string KICADWEB::SchListDecouplingLinks( int aSch )
 }
 
 
-KICADWEB::SCH_DECOUPLING_VIEW_ITEM::SCH_DECOUPLING_VIEW_ITEM( int aSch, const SCH_SHEET_PATH* aSheet ) :
+SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM::SCH_DECOUPLING_VIEW_ITEM( int aSch, const SCH_SHEET_PATH* aSheet ) :
         EDA_ITEM( NOT_USED ),
         m_sch( aSch ),
         m_sheet( aSheet )
@@ -433,7 +433,7 @@ KICADWEB::SCH_DECOUPLING_VIEW_ITEM::SCH_DECOUPLING_VIEW_ITEM( int aSch, const SC
 }
 
 
-const BOX2I KICADWEB::SCH_DECOUPLING_VIEW_ITEM::ViewBBox() const
+const BOX2I SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM::ViewBBox() const
 {
     // Lines run between any two parts of the sheet: always in view, culled per line in ViewDraw
     BOX2I bbox;
@@ -442,7 +442,7 @@ const BOX2I KICADWEB::SCH_DECOUPLING_VIEW_ITEM::ViewBBox() const
 }
 
 
-void KICADWEB::SCH_DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+void SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 {
     if( !m_links )
         m_links = SchDecouplingLinks( m_sch );

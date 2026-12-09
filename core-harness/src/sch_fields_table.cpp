@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the Symbol Fields Table and BOM export (sch_fields_table.h). What the dialog does around
+ * SharedCopper: the Symbol Fields Table and BOM export (sch_fields_table.h). What the dialog does around
  * KiCad's model follows eeschema/dialogs/dialog_symbol_fields_table.cpp and
  * common/dialogs/dialog_fields_table.cpp at the pinned commit (Copyright The KiCad Developers,
  * GPL-3.0-or-later); the model, the presets and the export are KiCad's own code.
@@ -815,10 +815,10 @@ std::string readFile( const wxString& aPath )
 std::string runJob( JOB* aJob, const char* aExt, const std::function<int( REPORTER& )>& aRun )
 {
     static std::atomic<int> serial{ 0 };
-    wxString out = wxFileName::GetTempDir() + wxS( "/kicadweb-job-" ) + wxString::Format( "%d", ++serial ) + aExt;
+    wxString out = wxFileName::GetTempDir() + wxS( "/sharedcopper-job-" ) + wxString::Format( "%d", ++serial ) + aExt;
     aJob->SetConfiguredOutputPath( out );
 
-    KICADWEB::REPORT_COLLECTOR reporter;
+    SHAREDCOPPER::REPORT_COLLECTOR reporter;
     int                        code = aRun( reporter );
     std::string                text = wxFileName::FileExists( out ) ? readFile( out ) : std::string();
     wxRemoveFile( out );
@@ -833,7 +833,7 @@ std::string runJob( JOB* aJob, const char* aExt, const std::function<int( REPORT
 } // namespace
 
 
-std::string KICADWEB::SchFieldsTableOpen( int aSch, const std::string& aRequestJson )
+std::string SHAREDCOPPER::SchFieldsTableOpen( int aSch, const std::string& aRequestJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -870,14 +870,14 @@ std::string KICADWEB::SchFieldsTableOpen( int aSch, const std::string& aRequestJ
 }
 
 
-std::string KICADWEB::SchFieldsTableView( int aSch )
+std::string SHAREDCOPPER::SchFieldsTableView( int aSch )
 {
     FIELDS_TABLE* table = tableOf( aSch );
     return table ? view( *table ).dump() : errorReply( "no Symbol Fields Table is open" ).dump();
 }
 
 
-std::string KICADWEB::SchFieldsTableDo( int aSch, const std::string& aActionsJson )
+std::string SHAREDCOPPER::SchFieldsTableDo( int aSch, const std::string& aActionsJson )
 {
     SCHEMATIC*    sch = GetSchematic( aSch );
     FIELDS_TABLE* table = tableOf( aSch );
@@ -921,7 +921,7 @@ std::string KICADWEB::SchFieldsTableDo( int aSch, const std::string& aActionsJso
 }
 
 
-std::string KICADWEB::SchFieldsTableApply( int aSch )
+std::string SHAREDCOPPER::SchFieldsTableApply( int aSch )
 {
     SCHEMATIC*    sch = GetSchematic( aSch );
     FIELDS_TABLE* table = tableOf( aSch );
@@ -948,7 +948,7 @@ std::string KICADWEB::SchFieldsTableApply( int aSch )
 }
 
 
-std::string KICADWEB::SchFieldsTableExport( int aSch, const std::string& aFormatJson )
+std::string SHAREDCOPPER::SchFieldsTableExport( int aSch, const std::string& aFormatJson )
 {
     FIELDS_TABLE* table = tableOf( aSch );
 
@@ -980,7 +980,7 @@ std::string KICADWEB::SchFieldsTableExport( int aSch, const std::string& aFormat
 }
 
 
-void KICADWEB::SchFieldsTableVariantsChanged( int aSch )
+void SHAREDCOPPER::SchFieldsTableVariantsChanged( int aSch )
 {
     FIELDS_TABLE* table = tableOf( aSch );
     SCHEMATIC*    sch = GetSchematic( aSch );
@@ -994,19 +994,19 @@ void KICADWEB::SchFieldsTableVariantsChanged( int aSch )
 }
 
 
-void KICADWEB::SchFieldsTableClose( int aSch )
+void SHAREDCOPPER::SchFieldsTableClose( int aSch )
 {
     g_tables.erase( aSch );
 }
 
 
-void KICADWEB::SchFieldsTableForget( int aSch )
+void SHAREDCOPPER::SchFieldsTableForget( int aSch )
 {
     g_tables.erase( aSch );
 }
 
 
-std::string KICADWEB::SchBomJob( int aSch, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::SchBomJob( int aSch, const std::string& aOptionsJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1078,7 +1078,7 @@ std::string KICADWEB::SchBomJob( int aSch, const std::string& aOptionsJson )
 }
 
 
-std::string KICADWEB::SchBomXml( int aSch )
+std::string SHAREDCOPPER::SchBomXml( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1091,7 +1091,7 @@ std::string KICADWEB::SchBomXml( int aSch )
 }
 
 
-std::string KICADWEB::SchBomPresets( int aSch )
+std::string SHAREDCOPPER::SchBomPresets( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1132,7 +1132,7 @@ std::string KICADWEB::SchBomPresets( int aSch )
 }
 
 
-std::string KICADWEB::SchBomPresetsState( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchBomPresetsState( SCHEMATIC& aSch )
 {
     const SCHEMATIC_SETTINGS& s = aSch.Settings();
     json                      j = { { "bom_presets", s.m_BomPresets }, { "bom_fmt_presets", s.m_BomFmtPresets } };
@@ -1140,7 +1140,7 @@ std::string KICADWEB::SchBomPresetsState( SCHEMATIC& aSch )
 }
 
 
-bool KICADWEB::SchBomSetPresetsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
+bool SHAREDCOPPER::SchBomSetPresetsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
     json j = json::parse( SchBase64Decode( aState ), nullptr, false );
 
@@ -1164,7 +1164,7 @@ bool KICADWEB::SchBomSetPresetsState( SCHEMATIC& aSch, const std::string& aState
 }
 
 
-std::string KICADWEB::SchBomPresetSave( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchBomPresetSave( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 

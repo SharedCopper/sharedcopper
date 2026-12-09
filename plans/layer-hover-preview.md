@@ -26,7 +26,7 @@ that layer in the viewport".
 2. [x] App: protocol, worker (replayed state), `BoardView.previewLayer`, row hover in `main.ts`
 3. [x] Test: `app/test/run.mjs` hovers F.Cu and Tracks (hidden → faint → hidden; show from a hover;
        HitTest unchanged by the preview); hooks `keepFrame`/`diffFrames` in `testing.ts`
-4. [x] Core built on sentinel (`KiCadWeb-eaba44ff`); `scripts/app-test.sh` 10/10 on Cairo and on
+4. [x] Core built on sentinel (sentinel tree `eaba44ff`); `scripts/app-test.sh` 10/10 on Cairo and on
        `RENDERER=webgpu` (2026-11-22): every preview draws, leaves no trace, keeps HitTest unchanged
 5. [x] Commit (master, not pushed)
 

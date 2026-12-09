@@ -115,7 +115,7 @@ export class PadDialog {
   }
 
   async open(kiid: string) {
-    const r = await this.deps.client.request("kicadweb.edit.v1.PadProperties", { kiid });
+    const r = await this.deps.client.request("sharedcopper.edit.v1.PadProperties", { kiid });
     if (!r.ok) {
       this.deps.status(r.error ? `Could not open Pad Properties: ${r.error}` : "Could not open Pad Properties.");
       return;
@@ -714,7 +714,7 @@ export class PadDialog {
 
   private async check() {
     const seq = ++this.checkSeq;
-    const r = await this.deps.client.request("kicadweb.edit.v1.SetPadProperties", { kiid: this.kiid, controls: this.request(), check: true });
+    const r = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls: this.request(), check: true });
     if (seq !== this.checkSeq || !this.shown) return;
     this.errors = r.errors ?? (r.error ? [r.error] : []);
     this.warnings = r.warnings ?? [];
@@ -736,7 +736,7 @@ export class PadDialog {
     let errors: string[] = [];
     let warnings: string[] = [];
     const r = await this.deps.session.edit(async () => {
-      const result = await this.deps.client.request("kicadweb.edit.v1.SetPadProperties", { kiid: this.kiid, controls });
+      const result = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls });
       errors = result.errors ?? [];
       warnings = result.warnings ?? [];
       return result;
@@ -784,7 +784,7 @@ export class PadActions {
   }
 
   async copy(kiid: string) {
-    const r = await this.deps.client.request("kicadweb.edit.v1.PadSettings", { action: "copy", kiid });
+    const r = await this.deps.client.request("sharedcopper.edit.v1.PadSettings", { action: "copy", kiid });
     if (!r.ok || !r.buffer) {
       this.deps.status(r.error ? `Could not copy pad properties: ${r.error}` : "Could not copy pad properties.");
       return;
@@ -798,7 +798,7 @@ export class PadActions {
     const buffer = this.buffer;
     let count: number | undefined;
     const r = await this.deps.session.edit(async () => {
-      const result = await this.deps.client.request("kicadweb.edit.v1.PadSettings", { action: "paste", kiids, buffer });
+      const result = await this.deps.client.request("sharedcopper.edit.v1.PadSettings", { action: "paste", kiids, buffer });
       count = result.count;
       return result;
     });
@@ -837,7 +837,7 @@ export class PadActions {
   private async push() {
     let count: number | undefined;
     const r = await this.deps.session.edit(async () => {
-      const result = await this.deps.client.request("kicadweb.edit.v1.PadSettings", {
+      const result = await this.deps.client.request("sharedcopper.edit.v1.PadSettings", {
         action: "push",
         kiid: this.kiid,
         sameFootprints: this.sameFootprints,

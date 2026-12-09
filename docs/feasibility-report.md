@@ -199,7 +199,7 @@ Heavy, non-interactive jobs can run locally (the WASM worker) or remotely. The d
   - A proprietary UI in the same WASM/JS address space is a combined work, so the UI must be GPL-compatible.
   - Server code is only covered if it's distributed (GPL, not AGPL). PCBJam's split is MIT wire-format library + GPL editor + closed backend.
 - **KiCad libraries are CC-BY-SA 4.0**, and serving them is redistribution under that license. The exception covers only designs made with them.
-- **Trademark:** "KiCad X" product names are not allowed; "X for KiCad" is. **Don't ship publicly as "KiCadWeb".**
+- **Trademark:** "KiCad X" product names are not allowed; "X for KiCad" is. **Don't ship publicly under a "KiCad X" name.**
 
 ## 6. Upstream-friendly patches (keep the fork small)
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// KiCadWeb stand-in for <fontconfig/fontconfig.h>: the subset of the Fontconfig API that the web
+// SharedCopper stand-in for <fontconfig/fontconfig.h>: the subset of the Fontconfig API that the web
 // core's sources mention, with Fontconfig's own names and signatures.
 //
 // - include/font/fontconfig.h needs only the types; the web core replaces the code that queries
@@ -7,8 +7,8 @@
 // - thirdparty/nanosvg (SVG text) calls the functions below. They are implemented in
 //   web/stubs/fontconfig_stub.c as "no fonts available": matching always fails, so nanosvg
 //   draws no SVG text. SVG import is an editor feature, not part of the headless core.
-#ifndef KICADWEB_FONTCONFIG_H
-#define KICADWEB_FONTCONFIG_H
+#ifndef SHAREDCOPPER_FONTCONFIG_H
+#define SHAREDCOPPER_FONTCONFIG_H
 
 #ifdef __cplusplus
 extern "C" {

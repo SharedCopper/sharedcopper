@@ -12,7 +12,7 @@ in.
  1 file changed, 2 insertions(+)
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index 7d7e8170fba78911fd50d47af2ef786d17c6c478..0f57f01072ce19a4c0ec3d67062005b428f56ef7 100644
+index 0fe3812eab85760467808e7bb9eaaef26847548c..b75981e7ca0e4c19836c05453f14e4fa4a4151f4 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -785,6 +785,8 @@ if( KICAD_WEB_CORE )

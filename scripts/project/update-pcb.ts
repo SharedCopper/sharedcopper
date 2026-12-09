@@ -91,7 +91,7 @@ if (!project.board) fail(`project ${id} has no PCB`);
 
 // ---- the core, the schematic and the board, as the project page opens them (app/src/schematic/project.ts)
 const client = await nodeCoreClient();
-const init = await client.request("kicadweb.core.v1.Init", {
+const init = await client.request("sharedcopper.core.v1.Init", {
   coreUrl: coreModuleUrl(values.core),
   fontsUrl: new URL("/fonts/", origin).href,
   threads: Number(values.threads),
@@ -115,7 +115,7 @@ if (!schWelcome.board) fail("the schematic's welcome has no sheets");
 await sch.exclusive(async () => {
   const sheets = JSON.parse(Buffer.from(schWelcome.board!, "base64").toString("utf8")) as Record<string, string>;
   for (const [p, text] of Object.entries(sheets)) files[p] = new TextEncoder().encode(text).buffer as ArrayBuffer;
-  await client.request("kicadweb.sch.v1.Open", { files, root: project.root });
+  await client.request("sharedcopper.sch.v1.Open", { files, root: project.root });
 });
 log(`joined the schematic of ${project.name} at seq ${schWelcome.seq}`);
 
@@ -123,7 +123,7 @@ const board = new CollabSession(client, { doc: project.board, name: values.name,
 const welcome = await board.connect(ws);
 const before = fromB64(welcome.board!);
 await board.exclusive(async () => {
-  await client.request("kicadweb.board.v1.Open", {
+  await client.request("sharedcopper.board.v1.Open", {
     name: `${welcome.name}.kicad_pcb`,
     pcb: before.slice().buffer,
     pro: welcome.pro ? fromB64(welcome.pro).slice().buffer : undefined,
@@ -142,7 +142,7 @@ for (const [what, expect, seq] of [
 async function layout() {
   const fps = new Map<string, ListedItem>();
   const tracks = new Map<string, string>();
-  const { items } = await client.request("kicadweb.board.v1.List", { class: "" });
+  const { items } = await client.request("sharedcopper.board.v1.List", { class: "" });
   for (const it of items) {
     if (it.class === "FOOTPRINT") fps.set(it.kiid, it);
     else tracks.set(it.kiid, JSON.stringify([it.class, it.x, it.y, it.bbox]));
@@ -152,7 +152,7 @@ async function layout() {
 const layoutBefore = await layout();
 
 // ---- the official libraries the symbols name, in the core before the updater asks for them
-const libs = await client.request("kicadweb.project.v1.FootprintLibs", {});
+const libs = await client.request("sharedcopper.project.v1.FootprintLibs", {});
 if (!libs.ok || !libs.libs) fail(`the project's footprint libraries: ${libs.error}`);
 for (const l of libs.libs.filter((x) => !x.project && !x.available)) {
   const res = await fetch(new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin), { method: "HEAD" });
@@ -160,7 +160,7 @@ for (const l of libs.libs.filter((x) => !x.project && !x.available)) {
     notes.push(`library ${l.nickname} is not on the server (its footprints stay missing)`);
     continue;
   }
-  await client.request("kicadweb.fplib.v1.Ensure", { url: new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin).href, lib: l.nickname });
+  await client.request("sharedcopper.fplib.v1.Ensure", { url: new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin).href, lib: l.nickname });
 }
 log(`libraries: ${libs.libs.map((l) => `${l.nickname}${l.project ? " (project)" : ""}`).join(", ")}`);
 
@@ -170,10 +170,10 @@ const report = (title: string, lines: { severity: string; text: string }[]) => {
 };
 
 // ---- Update PCB from Schematic: the dry run, then (unless --dry-run) the update, as one group
-const defaults = await client.request("kicadweb.project.v1.UpdatePcbDefaults", {});
+const defaults = await client.request("sharedcopper.project.v1.UpdatePcbDefaults", {});
 const options: Partial<UpdatePcbOptions> = { ...defaults, ...(values.options ? (JSON.parse(values.options) as Partial<UpdatePcbOptions>) : {}) };
 log(`Update PCB from Schematic, options ${JSON.stringify(options)}`);
-const preview = await client.request("kicadweb.project.v1.UpdatePcb", { options, dryRun: true });
+const preview = await client.request("sharedcopper.project.v1.UpdatePcb", { options, dryRun: true });
 if (!preview.ok) fail(`Update PCB refused: ${preview.error}${preview.annotation ? " (annotate the schematic first)" : ""}`);
 report("Changes to be applied (dry run)", preview.report ?? []);
 const result: Record<string, unknown> = { project: id, boardSeqBefore: welcome.seq, schSeq: schWelcome.seq, options, preview };
@@ -193,7 +193,7 @@ if (!dryRun) {
   if (!(await sch.settled(30000))) fail("the schematic did not settle");
   const r = await sch.exclusive(() =>
     board.edit(async () => {
-      const u = await client.request("kicadweb.project.v1.UpdatePcb", { options, dryRun: false });
+      const u = await client.request("sharedcopper.project.v1.UpdatePcb", { options, dryRun: false });
       return u.ok ? { ...u, source: { doc: `sch:${id}`, seq: sch.serverSeq, what: "Update PCB from Schematic" } } : u;
     }),
   );
@@ -208,8 +208,8 @@ const refs = (values["update-footprints"] ?? "").split(",").map((s) => s.trim())
 if (refs.length) {
   const request = { mode: "update" as const, exchanges: refs.map((ref) => ({ ref })) };
   const ex = dryRun
-    ? await client.request("kicadweb.edit.v1.ExchangeFootprints", request)
-    : ((await board.edit(() => client.request("kicadweb.edit.v1.ExchangeFootprints", request))) as FootprintExchangeResult);
+    ? await client.request("sharedcopper.edit.v1.ExchangeFootprints", request)
+    : ((await board.edit(() => client.request("sharedcopper.edit.v1.ExchangeFootprints", request))) as FootprintExchangeResult);
   if (!ex.ok) fail(`Update Footprints failed: ${ex.error}`);
   for (const x of ex.results ?? []) {
     console.log(`  [${x.severity}] ${x.message}`);
@@ -245,7 +245,7 @@ result.layout = { footprintsBefore: layoutBefore.fps.size, footprintsAfter: layo
 if (!dryRun) {
   if (board.rejected.length) problems.push(`rejected by the server: ${board.rejected.map((r) => r.error).join("; ")}`);
   const server = await board.serverSave();
-  const local = new Uint8Array((await client.request("kicadweb.board.v1.Save", {})).data);
+  const local = new Uint8Array((await client.request("sharedcopper.board.v1.Save", {})).data);
   if (Buffer.compare(Buffer.from(server.data), Buffer.from(local))) problems.push(`the server's board (seq ${server.seq}) differs from this copy`);
   if (out) writeFileSync(join(out, "after.kicad_pcb"), server.data);
   result.boardSeq = server.seq;

@@ -81,8 +81,8 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/?doc=demo&name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
-  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
+  const drawnWith = await page.evaluate(() => window.sharedcopper.rendererInfo());
   if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return { name, page, logs };
 }
@@ -92,17 +92,17 @@ const B = await openClient("Bob");
 
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const settle = async () => {
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
-  const seq = (await ev(A, () => window.kicadweb.collab.serverHash())).seq;
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled());
+  const seq = (await ev(A, () => window.sharedcopper.collab.serverHash())).seq;
   for (const c of [A, B])
-    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+    await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled());
 };
 async function converged(label) {
   await settle();
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, converged: a === b && b === s.hash, seq: s.seq, hash: s.hash.slice(0, 16) };
 }
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
@@ -119,22 +119,22 @@ async function waitIn(c, fn, arg, timeout = 8000) {
   }
   return Date.now() - t;
 }
-const sel = (c) => ev(c, () => window.kicadweb.collab.tool.selection);
+const sel = (c) => ev(c, () => window.sharedcopper.collab.tool.selection);
 const sameSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-const toClient = (c, p) => ev(c, ([x, y]) => window.kicadweb.collab.toClient(x, y), [p.x, p.y]);
-const info = (c, k) => ev(c, (k) => window.kicadweb.collab.info(k), k);
+const toClient = (c, p) => ev(c, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [p.x, p.y]);
+const info = (c, k) => ev(c, (k) => window.sharedcopper.collab.info(k), k);
 /** Wait for the core's answer to a gesture: the selection the page mirrors equals `want` (as a set). */
 const selectionIs = (c, want, timeout) =>
-  waitIn(c, (w) => JSON.stringify([...window.kicadweb.collab.tool.selection].sort()) === JSON.stringify([...w].sort()), want, timeout)
+  waitIn(c, (w) => JSON.stringify([...window.sharedcopper.collab.tool.selection].sort()) === JSON.stringify([...w].sort()), want, timeout)
     .then(() => true, () => false);
-const menuOpen = (c) => ev(c, () => window.kicadweb.collab.tool.menu.isOpen);
-const menuLabels = (c) => ev(c, () => window.kicadweb.collab.tool.menu.labels);
+const menuOpen = (c) => ev(c, () => window.sharedcopper.collab.tool.menu.isOpen);
+const menuLabels = (c) => ev(c, () => window.sharedcopper.collab.tool.menu.labels);
 
 async function zoomTo(c, x, y, mmAcross) {
   await ev(c, async ([x, y, w]) => {
     const st = document.getElementById("stage").getBoundingClientRect();
     const nmPerPx = (w * 1e6) / st.width;
-    await window.kicadweb.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
+    await window.sharedcopper.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
   }, [x, y, mmAcross]);
   await c.page.waitForTimeout(150);
 }
@@ -142,7 +142,7 @@ async function zoomTo(c, x, y, mmAcross) {
 /** Points of a footprint (world nm) where KiCad's best (only) candidate is a pad, the body, a field. */
 async function explore(c, fp) {
   return ev(c, async (fp) => {
-    const api = window.kicadweb.collab;
+    const api = window.sharedcopper.collab;
     const st = document.getElementById("stage").getBoundingClientRect();
     const [x, y, w, h] = fp.bbox;
     const found = {};
@@ -166,7 +166,7 @@ async function explore(c, fp) {
 /** A point of the view with nothing to select (world nm). */
 const emptyPoint = (c) =>
   ev(c, async () => {
-    const api = window.kicadweb.collab;
+    const api = window.sharedcopper.collab;
     const st = document.getElementById("stage").getBoundingClientRect();
     for (const [fx, fy] of [[0.03, 0.05], [0.97, 0.05], [0.03, 0.95], [0.97, 0.95], [0.5, 0.03], [0.03, 0.5]]) {
       const w = api.view.worldAt(st.width * fx, st.height * fy);
@@ -207,7 +207,7 @@ try {
   // on the fresh page: later steps leave the GPU canvas's overlay to be redrawn anyway, which hid the bug.
   {
     await A.page.keyboard.press("Escape");
-    const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK")))
+    const tracks = (await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK")))
       .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 1_000_000 && Math.max(t.bbox[2], t.bbox[3]) > 4 * Math.min(t.bbox[2], t.bbox[3]))
       .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
     let checked = null;
@@ -218,7 +218,7 @@ try {
       const p = await toClient(A, { x: bx + bw / 2, y: by + bh / 2 });
       const hit = await A.page.evaluate(async (p) => {
         const st = document.getElementById("stage").getBoundingClientRect();
-        return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+        return window.sharedcopper.collab.view.hitTest(p.x - st.left, p.y - st.top);
       }, p);
       if (hit?.top !== t.kiid) continue;
       await A.page.mouse.move(p.x, p.y);
@@ -237,7 +237,7 @@ try {
     else step({ name: "S17 a clicked track stays drawn when selected", ok: !!checked && shown(checked.drawn), ...checked });
   }
 
-  const fps = (await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
+  const fps = (await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
   // A footprint with a pad, a body and a reference to click on (at a zoom where they are clickable)
   let F = null, F2 = null;
   for (const fp of fps.sort((p, q) => q.bbox[2] * q.bbox[3] - p.bbox[2] * p.bbox[3]).slice(0, 25)) {
@@ -311,7 +311,7 @@ try {
     await A.page.mouse.down();
     for (let i = 1; i <= 10; i++) await A.page.mouse.move(p0.x + ((p1.x - p0.x) * i) / 10, p0.y + ((p1.y - p0.y) * i) / 10);
     await A.page.waitForTimeout(150);
-    const boxShown = await ev(A, () => ({ ...window.kicadweb.collab.tool.box }));
+    const boxShown = await ev(A, () => ({ ...window.sharedcopper.collab.tool.box }));
     await shot(A, "s3-crossing");
     await A.page.mouse.up();
     await A.page.waitForTimeout(200);
@@ -333,7 +333,7 @@ try {
   {
     await A.page.keyboard.press("Escape");
     await longPress(A, F.pad);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     const labels = await menuLabels(A);
     const role = await ev(A, () => document.querySelector(".popup-menu")?.getAttribute("role"));
     await shot(A, "s4-menu");
@@ -348,16 +348,16 @@ try {
     // Keyboard: a digit chooses that entry, Esc closes without a change
     await A.page.keyboard.press("Escape");
     await longPress(A, F.pad);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     await A.page.keyboard.press("Escape");
     const escClosed = !(await menuOpen(A)) && (await sel(A)).length === 0;
     await longPress(A, F.pad);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     await A.page.keyboard.press("1");
     await A.page.waitForTimeout(300);
     const digit = !(await menuOpen(A)) && (await sel(A)).length === 1;
     await longPress(A, F.pad);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     await A.page.keyboard.press("a");
     await A.page.waitForTimeout(300);
     const all = await sel(A);
@@ -371,7 +371,7 @@ try {
     await A.page.keyboard.press("Escape");
     await A.page.keyboard.press("Escape");
     await clickAt(A, F.pad, ["Alt"]);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     const open = await menuOpen(A);
     await A.page.keyboard.press("Escape");
     step({ name: "S5 Alt-click lists the candidates (KiCad on Linux and macOS)", ok: open, open });
@@ -428,13 +428,13 @@ try {
     await A.page.mouse.move(q.x, q.y);
     await A.page.keyboard.press("`");
     await A.page.waitForTimeout(200);
-    const lit = await ev(A, () => window.kicadweb.collab.view.highlightedNet);
+    const lit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     await A.page.keyboard.press("Escape");
     const cleared = await selectionIs(A, []);
-    const stillLit = await ev(A, () => window.kicadweb.collab.view.highlightedNet);
+    const stillLit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     await A.page.keyboard.press("Escape");
     await A.page.waitForTimeout(200);
-    const unlit = await ev(A, () => window.kicadweb.collab.view.highlightedNet);
+    const unlit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     step({ name: "S7 Esc clears the selection, then the net highlight (` highlights the net under the pointer)",
       ok: cleared && (lit === 0 || (stillLit === lit && unlit === 0)), lit, stillLit, unlit, cleared });
   }
@@ -451,25 +451,25 @@ try {
     await clickAt(A, F.body);
     await selectionIs(A, [F.fp.kiid]);
     await dragBetween(A, F.body, away);
-    await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x !== x), [F.fp.kiid, before.x]);
+    await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x !== x), [F.fp.kiid, before.x]);
     const moved = await info(B, F.fp.kiid);
     step({ name: "S8 drag selected (pcbnew's default): an unselected footprint gives a box; selected, it moves; Bob sees it",
       ok: notMoved && moved.x !== before.x, notMoved, ...(await converged("S8")) });
 
     // Back where it was (undo), then "Drag any"
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x === x), [F.fp.kiid, before.x]);
+    await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x === x), [F.fp.kiid, before.x]);
     await A.page.locator('#drag-action [data-action="dragAny"]').click();
     await A.page.evaluate(() => document.activeElement?.blur());
     await A.page.keyboard.press("Escape");
     await zoomF();
     await dragBetween(A, F.body, away);
-    await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x !== x), [F.fp.kiid, before.x]).catch(() => {});
+    await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x !== x), [F.fp.kiid, before.x]).catch(() => {});
     const anyMoved = (await info(B, F.fp.kiid)).x !== before.x;
     const radio = await A.page.locator('#drag-action [data-action="dragAny"]').getAttribute("aria-checked");
     step({ name: "S9 drag any: an unselected footprint moves", ok: anyMoved && radio === "true", anyMoved, radio, ...(await converged("S9")) });
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i.x === x), [F.fp.kiid, before.x]);
+    await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x === x), [F.fp.kiid, before.x]);
     await A.page.locator('#drag-action [data-action="dragSelected"]').click();
     await A.page.evaluate(() => document.activeElement?.blur());
     await zoomF();
@@ -491,8 +491,8 @@ try {
 
   // ---- S11 presence
   {
-    await waitIn(B, (k) => [...window.kicadweb.collab.session.peers.values()].some((p) => (p.presence.selection ?? []).includes(k)), F.fp.kiid, 5000).catch(() => {});
-    const seen = await ev(B, (k) => [...window.kicadweb.collab.session.peers.values()].some((p) => (p.presence.selection ?? []).includes(k)), F.fp.kiid);
+    await waitIn(B, (k) => [...window.sharedcopper.collab.session.peers.values()].some((p) => (p.presence.selection ?? []).includes(k)), F.fp.kiid, 5000).catch(() => {});
+    const seen = await ev(B, (k) => [...window.sharedcopper.collab.session.peers.values()].some((p) => (p.presence.selection ?? []).includes(k)), F.fp.kiid);
     const bobSel = await sel(B);
     step({ name: "S11 selection stays local; Bob sees Alice's selection as presence", ok: seen && !bobSel.includes(F.fp.kiid), seen, bobSel });
   }
@@ -504,12 +504,12 @@ try {
     await selectionIs(A, [F.pad.kiid]);
     const o0 = (await info(B, F.fp.kiid)).orientation;
     await A.page.keyboard.press("r");
-    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation !== o), [F.fp.kiid, o0]);
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation !== o), [F.fp.kiid, o0]);
     const rotated = (await info(B, F.fp.kiid)).orientation;
     const promotedSel = await sel(A);
     const conv = await converged("S12 rotate");
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation === o), [F.fp.kiid, o0]);
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation === o), [F.fp.kiid, o0]);
     await zoomF();
     await A.page.keyboard.press("Escape");
     await clickAt(A, F.pad);
@@ -526,7 +526,7 @@ try {
     const tinted = (c, want) =>
       waitIn(c, (w) => JSON.stringify([...document.querySelectorAll("#layers .layer.selected")].map((r) => r.textContent).sort()) === JSON.stringify([...w].sort()), want, 3000)
         .then(() => true, () => false);
-    const layerOf = async (kiid) => (await ev(A, (k) => window.kicadweb.collab.info(k), kiid)).layer;
+    const layerOf = async (kiid) => (await ev(A, (k) => window.sharedcopper.collab.info(k), kiid)).layer;
     await zoomF();
     await A.page.keyboard.press("Escape");
     await clickAt(A, F.body);
@@ -556,31 +556,31 @@ try {
     const q = await toClient(A, F.body);
     const o0 = (await info(B, F.fp.kiid)).orientation;
     await A.page.mouse.click(q.x, q.y, { button: "right" });
-    await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen, null, 3000).catch(() => {});
-    const itemMenuOpen = await ev(A, () => window.kicadweb.collab.contextMenu.isOpen);
-    const itemLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+    await waitIn(A, () => window.sharedcopper.collab.contextMenu.isOpen, null, 3000).catch(() => {});
+    const itemMenuOpen = await ev(A, () => window.sharedcopper.collab.contextMenu.isOpen);
+    const itemLabels = await ev(A, () => window.sharedcopper.collab.contextMenu.menu.labels);
     await shot(A, "s15-context-menu");
     await A.page.locator('.popup-menu [data-id="rot-ccw"]').click();
-    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation !== o), [F.fp.kiid, o0]);
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation !== o), [F.fp.kiid, o0]);
     const rotated = (await info(B, F.fp.kiid)).orientation;
     const conv = await converged("S15 context-menu rotate");
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, ([k, o]) => window.kicadweb.collab.info(k).then((i) => i.orientation === o), [F.fp.kiid, o0]);
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation === o), [F.fp.kiid, o0]);
 
     // Right-click on empty canvas opens the Board menu
     const emptyPt = await ev(A, async () => {
       const st = document.getElementById("stage").getBoundingClientRect();
       for (const [fx, fy] of [[0.03, 0.05], [0.97, 0.05], [0.03, 0.95], [0.97, 0.95]]) {
         const p = { x: st.width * fx, y: st.height * fy };
-        if (!(await window.kicadweb.collab.view.hitTest(p.x, p.y))) return { x: st.left + p.x, y: st.top + p.y };
+        if (!(await window.sharedcopper.collab.view.hitTest(p.x, p.y))) return { x: st.left + p.x, y: st.top + p.y };
       }
       return null;
     });
     let boardMenuOk = false;
     if (emptyPt) {
       await A.page.mouse.click(emptyPt.x, emptyPt.y, { button: "right" });
-      await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen, null, 3000).catch(() => {});
-      const boardLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+      await waitIn(A, () => window.sharedcopper.collab.contextMenu.isOpen, null, 3000).catch(() => {});
+      const boardLabels = await ev(A, () => window.sharedcopper.collab.contextMenu.menu.labels);
       boardMenuOk = boardLabels.includes("Add Footprint…") && boardLabels.includes("Zoom to Fit");
       await A.page.keyboard.press("Escape");
     }
@@ -608,11 +608,11 @@ try {
 
     // Lock via inspector button, unlock via L key
     await A.page.click("#prop-lock");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.locked === true), F.fp.kiid);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.locked === true), F.fp.kiid);
     const locked = (await info(B, F.fp.kiid)).locked;
     await A.page.evaluate(() => document.activeElement?.blur());
     await A.page.keyboard.press("l");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.locked === false), F.fp.kiid);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.locked === false), F.fp.kiid);
     const unlocked = !(await info(B, F.fp.kiid)).locked;
 
     // Multi-selection shows #multi-props (select field first, then Shift+click body, as S14)
@@ -641,7 +641,7 @@ try {
     await zoomF();
     await A.page.keyboard.press("Escape");
     await longPress(A, F.pad);
-    await waitIn(A, () => window.kicadweb.collab.tool.menu.isOpen, null, 3000).catch(() => {});
+    await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     const fit = await ev(A, () => {
       const m = document.querySelector(".popup-menu")?.getBoundingClientRect();
       const st = document.getElementById("stage").getBoundingClientRect();

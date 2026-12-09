@@ -82,7 +82,7 @@ export class SchematicDrawing {
     this.dialog = new LabelDialog();
     this.sheetDialog = new SheetDialog();
     this.motions = new MoveQueue(async (p) => {
-      this.core.notify("kicadweb.schdraw.v1.Motion", { x: p.x, y: p.y, snap: this.snap });
+      this.core.notify("sharedcopper.schdraw.v1.Motion", { x: p.x, y: p.y, snap: this.snap });
     });
   }
 
@@ -95,17 +95,17 @@ export class SchematicDrawing {
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
-      const r = await this.core.request("kicadweb.schdraw.v1.Tool", { tool });
+      const r = await this.core.request("sharedcopper.schdraw.v1.Tool", { tool });
       await this.release();
       this.publish(r);
-      if (tool) this.core.notify("kicadweb.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
+      if (tool) this.core.notify("sharedcopper.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
       return r;
     });
   }
 
   /** eeschema's line mode (Shift+Space cycles free, 90°, 45°). */
   setLineMode(lineMode: "free" | "90" | "45") {
-    return this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Configure", { lineMode })));
+    return this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Configure", { lineMode })));
   }
 
   hover(world: Point, shift: boolean) {
@@ -122,7 +122,7 @@ export class SchematicDrawing {
       this.motions.clear();
       await this.motions.flush();
       // Where the pointer is first (a tap has no hover), then the click there
-      this.core.notify("kicadweb.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
+      this.core.notify("sharedcopper.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
       const s = this.state;
       const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
       if (lines && !s.drawing) {
@@ -138,13 +138,13 @@ export class SchematicDrawing {
         return;
       }
       if (lines || s.placing) {
-        const r = await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+        const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
         await this.after(r);
         return;
       }
       // No-connect flags, junctions, bus entries: one edit per click
       await this.session.edit(async () => {
-        const r = await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+        const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
         this.publish(r);
         if (r.message) this.events.onMessage?.(r.message);
         return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
@@ -175,22 +175,22 @@ export class SchematicDrawing {
       return true;
     }
     if (e.key === "End" && s.drawing) {
-      void this.serial(async () => this.after(await this.core.request("kicadweb.schdraw.v1.Finish", {})));
+      void this.serial(async () => this.after(await this.core.request("sharedcopper.schdraw.v1.Finish", {})));
       return true;
     }
     if ((e.key === "Backspace" || e.key === "Delete") && s.drawing) {
-      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.UndoSegment", {})));
+      void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.UndoSegment", {})));
       return true;
     }
     if (e.key === "/" && s.drawing) {
-      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Posture", {})));
+      void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Posture", {})));
       return true;
     }
     if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry")) {
       // R counter-clockwise, Shift+R clockwise; Y mirrors vertically, X horizontally
       const rotate = k === "r";
       const ccwOrVertical = rotate ? !e.shiftKey : k === "y";
-      void this.serial(async () => this.publish(await this.core.request("kicadweb.schdraw.v1.Transform", { rotate, ccwOrVertical })));
+      void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Transform", { rotate, ccwOrVertical })));
       return true;
     }
     return false;
@@ -201,7 +201,7 @@ export class SchematicDrawing {
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
-      const r = await this.core.request("kicadweb.schdraw.v1.Cancel", {});
+      const r = await this.core.request("sharedcopper.schdraw.v1.Cancel", {});
       await this.release();
       this.publish(r);
       return r;
@@ -216,7 +216,7 @@ export class SchematicDrawing {
    * the sheet to it, as eeschema asks), Cancel drops the sheet.
    */
   private async placeSheet(world: Point, snap: boolean) {
-    const r = (await this.core.request("kicadweb.schdraw.v1.Click", { x: world.x, y: world.y, snap, double: false })) as SchDrawSheetResult;
+    const r = (await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap, double: false })) as SchDrawSheetResult;
     this.publish(r as SchDrawResult);
     if (!r.needProps || !r.defaults) return;
     let error = "";
@@ -224,12 +224,12 @@ export class SchematicDrawing {
     for (;;) {
       props = await this.sheetDialog.ask(r.defaults, props, error);
       if (!props) {
-        const c = await this.core.request("kicadweb.schdraw.v1.Cancel", {});
+        const c = await this.core.request("sharedcopper.schdraw.v1.Cancel", {});
         await this.release();
         this.publish(c);
         return;
       }
-      const placed = await this.core.request("kicadweb.schdraw.v1.SheetPlace", props);
+      const placed = await this.core.request("sharedcopper.schdraw.v1.SheetPlace", props);
       if (placed.ok) {
         await this.after(placed);
         return;
@@ -243,7 +243,7 @@ export class SchematicDrawing {
     const start = async (p: Point, q?: SchLabelProps | SchSymbolPick) => {
       let r!: SchDrawResult;
       await this.session.beginDrag(async () => {
-        r = await this.core.request("kicadweb.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
+        r = await this.core.request("sharedcopper.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
         return r.drawing || r.placing ? { ok: true } : { ok: false, error: r.needProps ? "the label's properties first" : (r.error ?? "nothing started") };
       });
       this.held = r.drawing || r.placing;

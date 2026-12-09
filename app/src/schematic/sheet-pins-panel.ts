@@ -88,7 +88,7 @@ export class SheetPinsPanel {
   /** The lists again (after any edit, local or not). */
   async refresh(path?: string) {
     if (this.host.hidden) return;
-    const { sheets } = await this.core.request("kicadweb.schsheet.v1.Pins", {});
+    const { sheets } = await this.core.request("sharedcopper.schsheet.v1.Pins", {});
     this.sheets = sheets;
     const wanted = path ?? this.path;
     const current =
@@ -103,7 +103,7 @@ export class SheetPinsPanel {
 
   /** One of the dialog's actions on the sheet shown. */
   async act(request: Omit<SchSheetPinsRequest, "path">) {
-    const r = await this.session.edit(() => this.core.request("kicadweb.schsheet.v1.Sync", { ...request, path: this.path }));
+    const r = await this.session.edit(() => this.core.request("sharedcopper.schsheet.v1.Sync", { ...request, path: this.path }));
     if (!r.ok) {
       this.status.textContent = r.error ?? "Not changed";
       this.ui.onMessage(r.error ?? "Not changed");

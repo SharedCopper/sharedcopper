@@ -5,11 +5,11 @@ Subject: [PATCH] common: take the font lookup from the web layer under
  KICAD_WEB_CORE
 
 A browser has no Fontconfig.  With KICAD_WEB_CORE the kicommon library
-compiles the KiCadWeb layer's implementation of the FONTCONFIG interface
+compiles the SharedCopper layer's implementation of the FONTCONFIG interface
 (font files in the virtual filesystem plus embedded fonts) in place of
 font/fontconfig.cpp.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -17,7 +17,7 @@ Assisted-by: Claude Code
  1 file changed, 7 insertions(+)
 
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index 7ad816cadb81e923b8a7be296094bfa7a5052e44..0f80c39f8028d44f713dc1227364da9566e25762 100644
+index 7ad816cadb81e923b8a7be296094bfa7a5052e44..d41829a5bd4ff19a339144eb4787392af2a9582b 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -413,6 +413,13 @@ list( APPEND KICOMMON_SRCS
@@ -25,7 +25,7 @@ index 7ad816cadb81e923b8a7be296094bfa7a5052e44..0f80c39f8028d44f713dc1227364da95
  )
  
 +if( KICAD_WEB_CORE )
-+    # KiCadWeb: there is no Fontconfig in a browser.  The web layer implements the same
++    # SharedCopper: there is no Fontconfig in a browser.  The web layer implements the same
 +    # FONTCONFIG interface over fonts in the virtual filesystem and embedded font files.
 +    list( REMOVE_ITEM KICOMMON_SRCS font/fontconfig.cpp )
 +    list( APPEND KICOMMON_SRCS ${KICAD_WEB_LAYER}/font/fontconfig_web.cpp )

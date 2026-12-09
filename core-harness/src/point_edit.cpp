@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb point editing (see point_edit.h): pcbnew's PCB_POINT_EDITOR one UI event per call (KiCad
+ * SharedCopper point editing (see point_edit.h): pcbnew's PCB_POINT_EDITOR one UI event per call (KiCad
  * patch 0096), its commits captured as ops (capture.h). Derived from KiCad sources (Copyright The
  * KiCad Developers, GPL-3.0-or-later).
  */
@@ -51,13 +51,13 @@ std::map<int, STATE> g_states;
 
 PCB_POINT_EDITOR* editorOf( int aBoard, STATE& st )
 {
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
-    if( !tools || !tools->GetView() || !KICADWEB::GetSessionControls( aBoard ) )
+    if( !tools || !tools->GetView() || !SHAREDCOPPER::GetSessionControls( aBoard ) )
         return nullptr;
 
     // The editor edits the selection tool's selection
-    KICADWEB::SelectionGet( aBoard );
+    SHAREDCOPPER::SelectionGet( aBoard );
 
     if( !st.editor )
     {
@@ -73,7 +73,7 @@ PCB_POINT_EDITOR* editorOf( int aBoard, STATE& st )
         st.editor->SetHostCommitFactory(
                 [tools, raw]()
                 {
-                    return KICADWEB::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
+                    return SHAREDCOPPER::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
                 } );
     }
 
@@ -122,14 +122,14 @@ void collect( int aBoard, STATE& st, json& aOut )
     if( st.groups.empty() )
         return;
 
-    json ops = KICADWEB::MergeOpGroups( aBoard, st.groups );
+    json ops = SHAREDCOPPER::MergeOpGroups( aBoard, st.groups );
     st.groups.clear();
 
     for( BOARD_ITEM* item : st.orphans )
         delete item;
 
     st.orphans.clear();
-    KICADWEB::ViewerAfterCommit( aBoard );
+    SHAREDCOPPER::ViewerAfterCommit( aBoard );
 
     if( !ops.empty() )
         aOut["ops"] = ops;
@@ -144,7 +144,7 @@ std::string noViewer()
 } // namespace
 
 
-std::string KICADWEB::PointEditBegin( int aBoard )
+std::string SHAREDCOPPER::PointEditBegin( int aBoard )
 {
     STATE&            st = g_states[aBoard];
     PCB_POINT_EDITOR* editor = editorOf( aBoard, st );
@@ -159,7 +159,7 @@ std::string KICADWEB::PointEditBegin( int aBoard )
 }
 
 
-std::string KICADWEB::PointEditEvent( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::PointEditEvent( int aBoard, const std::string& aJson )
 {
     STATE&            st = g_states[aBoard];
     PCB_POINT_EDITOR* editor = editorOf( aBoard, st );
@@ -214,7 +214,7 @@ std::string KICADWEB::PointEditEvent( int aBoard, const std::string& aJson )
 }
 
 
-void KICADWEB::PointEditEnd( int aBoard )
+void SHAREDCOPPER::PointEditEnd( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -231,7 +231,7 @@ void KICADWEB::PointEditEnd( int aBoard )
 }
 
 
-void KICADWEB::PointEditAfterCommit( int aBoard )
+void SHAREDCOPPER::PointEditAfterCommit( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -248,7 +248,7 @@ void KICADWEB::PointEditAfterCommit( int aBoard )
 }
 
 
-void KICADWEB::PointEditViewChanged( int aBoard )
+void SHAREDCOPPER::PointEditViewChanged( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -260,7 +260,7 @@ void KICADWEB::PointEditViewChanged( int aBoard )
 }
 
 
-void KICADWEB::PointEditForget( int aBoard )
+void SHAREDCOPPER::PointEditForget( int aBoard )
 {
     PointEditEnd( aBoard );
     g_states.erase( aBoard );

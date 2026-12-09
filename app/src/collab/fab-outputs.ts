@@ -57,7 +57,7 @@ export interface FabOptions {
   reportUnits: "mm" | "in";
 }
 
-const KEY = "kicadweb.faboutputs.options";
+const KEY = "sharedcopper.faboutputs.options";
 
 export const FAB_DEFAULTS: FabOptions = {
   output: "gerbers",

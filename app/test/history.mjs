@@ -81,8 +81,8 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}${pageUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
-  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
+  const drawnWith = await page.evaluate(() => window.sharedcopper.rendererInfo());
   if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return { name, page, logs };
 }
@@ -105,13 +105,13 @@ async function waitIn(c, fn, arg, timeout = 20000) {
 }
 const serverSeq = async () => (await (await fetch(`${base}/api/boards/${id}`)).json()).seq;
 async function converged(label) {
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled(20000));
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled(20000));
   const seq = await serverSeq();
-  for (const c of [A, B]) await waitIn(c, (s) => window.kicadweb.collab.session.serverSeq >= s, seq);
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled(20000));
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  for (const c of [A, B]) await waitIn(c, (s) => window.sharedcopper.collab.session.serverSeq >= s, seq);
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled(20000));
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, ok: a === b && b === s.hash, seq: s.seq, alice: a.slice(0, 12), bob: b.slice(0, 12), server: s.hash.slice(0, 12) };
 }
 const sha = async (buf) => Buffer.from(await crypto.subtle.digest("SHA-256", buf)).toString("hex");
@@ -149,11 +149,11 @@ const sameItems = (x, y) => {
   const b = topItems(y);
   return a.length === b.length && a.every((v, i) => v === b[i]);
 };
-const moveBy = (c, kiid, dx, dy) => ev(c, ([k, dx, dy]) => window.kicadweb.collab.moveBy([k], dx, dy), [kiid, dx, dy]);
-const setValue = (c, kiid, v) => ev(c, ([k, v]) => window.kicadweb.collab.setProps(k, { Value: v }), [kiid, v]);
+const moveBy = (c, kiid, dx, dy) => ev(c, ([k, dx, dy]) => window.sharedcopper.collab.moveBy([k], dx, dy), [kiid, dx, dy]);
+const setValue = (c, kiid, v) => ev(c, ([k, v]) => window.sharedcopper.collab.setProps(k, { Value: v }), [kiid, v]);
 
 try {
-  const fps = (await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked).sort((p, q) => p.x - q.x || p.y - q.y);
+  const fps = (await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => !f.locked).sort((p, q) => p.x - q.x || p.y - q.y);
   if (fps.length < 6) throw new Error(`need 6 unlocked footprints, have ${fps.length}`);
   const [F1, F2, F3, F4, F5, F6] = fps.slice(0, 6).map((f) => f.kiid);
   const mm = 1_000_000;
@@ -188,43 +188,43 @@ try {
   await A.page.locator("#history-panel").screenshot({ path: join(out, "panel.png") });
 
   // ---- preview: Alice holds an edit of her own (pending), then looks at version V
-  await ev(A, () => window.kicadweb.collab.session.hold(true));
+  await ev(A, () => window.sharedcopper.collab.session.hold(true));
   await moveBy(A, F5, 0, -2 * mm);
-  const pendingBefore = await ev(A, () => window.kicadweb.collab.session.pendingCount);
-  const liveBefore = await ev(A, () => window.kicadweb.collab.boardHash());
-  const bobSeqBefore = await ev(B, () => window.kicadweb.collab.session.serverSeq);
+  const pendingBefore = await ev(A, () => window.sharedcopper.collab.session.pendingCount);
+  const liveBefore = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const bobSeqBefore = await ev(B, () => window.sharedcopper.collab.session.serverSeq);
   await A.page.click(`#history-body .history-row[data-seq="${V}"]`);
   await waitIn(A, (v) => {
     const bar = document.querySelector(".history-bar");
     return bar && !bar.hidden && bar.innerText.includes(`Viewing version ${v}`) && !bar.innerText.includes("Loading");
   }, V, 60000);
-  const shown = await ev(A, () => window.kicadweb.collab.shownBoardHash());
+  const shown = await ev(A, () => window.sharedcopper.collab.shownBoardHash());
   step({ name: "preview: the canvas shows version V (its server save, byte for byte)", ok: shown === (await sha(fileV)) });
   await shot(A, "preview-bar");
 
   // Bob keeps editing meanwhile
   await moveBy(B, F4, -2 * mm, 0);
   await setValue(B, F6, "BOB-2");
-  await ev(B, () => window.kicadweb.collab.session.settled(20000));
+  await ev(B, () => window.sharedcopper.collab.session.settled(20000));
   const sNow = await serverSeq();
-  await waitIn(A, (s) => window.kicadweb.collab.session.serverSeq >= s, sNow);
+  await waitIn(A, (s) => window.sharedcopper.collab.session.serverSeq >= s, sNow);
   await ev(A, async () => {
     // the queue has applied Bob's groups
-    await window.kicadweb.collab.session.exclusive(async () => {});
+    await window.sharedcopper.collab.session.exclusive(async () => {});
   });
-  const shownStill = await ev(A, () => window.kicadweb.collab.shownBoardHash());
-  const f4 = await ev(A, (k) => window.kicadweb.collab.info(k), F4);
-  const f4bob = await ev(B, (k) => window.kicadweb.collab.info(k), F4);
-  const f5 = await ev(A, (k) => window.kicadweb.collab.info(k), F5);
-  const pendingNow = await ev(A, () => window.kicadweb.collab.session.pendingCount);
+  const shownStill = await ev(A, () => window.sharedcopper.collab.shownBoardHash());
+  const f4 = await ev(A, (k) => window.sharedcopper.collab.info(k), F4);
+  const f4bob = await ev(B, (k) => window.sharedcopper.collab.info(k), F4);
+  const f5 = await ev(A, (k) => window.sharedcopper.collab.info(k), F5);
+  const pendingNow = await ev(A, () => window.sharedcopper.collab.session.pendingCount);
   step({
     name: "preview isolation: the version stays on screen, Alice's live board takes Bob's edits, her held edit stays pending",
-    ok: shownStill === shown && f4.x === f4bob.x && f4.y === f4bob.y && pendingNow === pendingBefore && pendingBefore === 1 && (await ev(A, () => window.kicadweb.collab.boardHash())) !== liveBefore,
+    ok: shownStill === shown && f4.x === f4bob.x && f4.y === f4bob.y && pendingNow === pendingBefore && pendingBefore === 1 && (await ev(A, () => window.sharedcopper.collab.boardHash())) !== liveBefore,
     note: `pending ${pendingBefore} -> ${pendingNow}; F5 at ${f5.y}`,
   });
   step({
     name: "preview isolation: Bob's page saw no change from the preview (only his own groups)",
-    ok: (await ev(B, () => window.kicadweb.collab.session.serverSeq)) === bobSeqBefore + 2,
+    ok: (await ev(B, () => window.sharedcopper.collab.session.serverSeq)) === bobSeqBefore + 2,
   });
 
   // Editing keys do nothing while a version is shown
@@ -236,7 +236,7 @@ try {
   step({
     name: "preview is read-only: Ctrl+Z, Delete and R change nothing; the tools are inert",
     ok:
-      (await ev(A, () => window.kicadweb.collab.session.pendingCount)) === 1 &&
+      (await ev(A, () => window.sharedcopper.collab.session.pendingCount)) === 1 &&
       (await ev(A, () => document.getElementById("collab-tools").inert && document.getElementById("collab-panel").inert)),
   });
 
@@ -250,7 +250,7 @@ try {
   await A.page.fill(".history-name-input", "Before Bob's second pass");
   await A.page.keyboard.press("Enter");
   await waitIn(A, (v) => document.querySelector(`#history-body .history-row[data-seq="${v}"]`)?.innerText.includes("Before Bob's second pass"), V);
-  await waitIn(B, (v) => window.kicadweb.collab.session.names.some((n) => n.seq === v && n.name === "Before Bob's second pass"), V);
+  await waitIn(B, (v) => window.sharedcopper.collab.session.names.some((n) => n.seq === v && n.name === "Before Bob's second pass"), V);
   const named = await (await fetch(`${base}/api/boards/${id}/history?limit=1`)).json();
   step({ name: "name a version: in Alice's list, sent to Bob's page, kept by the server", ok: named.names.some((n) => n.seq === V && n.by === "Alice") });
   await shot(A, "preview-named");
@@ -259,8 +259,8 @@ try {
   await A.page.click("#stage", { position: { x: 30, y: 300 } });
   await A.page.keyboard.press("Escape");
   await waitIn(A, () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert);
-  step({ name: "Esc: back to the live board, editing on again", ok: (await ev(A, () => window.kicadweb.collab.shownBoardHash())) === (await ev(A, () => window.kicadweb.collab.boardHash())) });
-  await ev(A, () => window.kicadweb.collab.session.hold(false));
+  step({ name: "Esc: back to the live board, editing on again", ok: (await ev(A, () => window.sharedcopper.collab.shownBoardHash())) === (await ev(A, () => window.sharedcopper.collab.boardHash())) });
+  await ev(A, () => window.sharedcopper.collab.session.hold(false));
   step({ ...(await converged("after preview")), name: "after the preview: Alice's held edit reached everyone, converged" });
 
   // ---- restore version V from the bar, with the inline confirm
@@ -308,7 +308,7 @@ try {
   // ---- one Ctrl+Z on Alice's page undoes the restore
   await A.page.click("#stage", { position: { x: 30, y: 300 } });
   await A.page.keyboard.press("Control+z");
-  await waitIn(A, (s) => window.kicadweb.collab.session.serverSeq >= s, seqBefore + 2, 20000);
+  await waitIn(A, (s) => window.sharedcopper.collab.session.serverSeq >= s, seqBefore + 2, 20000);
   const cu = await converged("undo");
   step({ ...cu, name: "one Ctrl+Z undoes the restore: both pages converge", ok: cu.ok && cu.seq === seqBefore + 2 });
   step({ name: "after the undo: the board holds the items it had before the restore", ok: sameItems(await fileAt(), fileBefore) });
@@ -318,7 +318,7 @@ try {
   await A.page.locator("#history-panel").screenshot({ path: join(out, "panel-after.png") });
   await A.page.setViewportSize({ width: 390, height: 844 });
   // (at this width the dock scrolls under the stacked panels: open the version as its row would)
-  await ev(A, (v) => window.kicadweb.collab.history.preview(v), V);
+  await ev(A, (v) => window.sharedcopper.collab.history.preview(v), V);
   await waitIn(A, () => !document.querySelector(".history-bar").hidden && !document.querySelector(".history-bar").innerText.includes("Loading"), null, 60000);
   const fits = await ev(A, () => {
     const r = document.querySelector(".history-bar").getBoundingClientRect();
@@ -367,7 +367,7 @@ async function asAt(seq, kiids) {
 async function placeOf(kiids) {
   return JSON.stringify(
     await ev(A, async (ks) => Promise.all(ks.map(async (k) => {
-      const i = await window.kicadweb.collab.info(k);
+      const i = await window.sharedcopper.collab.info(k);
       return i && [i.x, i.y, i.orientation, i.layer, i.bbox, i.value];
     })), kiids),
   );
@@ -379,12 +379,12 @@ function boxesMeet(a, b) {
 /** Wait for the panel's plan to be on screen (diff drawn, bar asking). */
 async function planShown(c, timeout = 90000) {
   await waitIn(c, () => {
-    const h = window.kicadweb.collab.history;
+    const h = window.sharedcopper.collab.history;
     const bar = document.querySelector(".history-bar");
     return h.planView?.plan && h.lastDiff && bar && !bar.hidden && !bar.innerText.includes("Calculating");
   }, null, timeout);
   return ev(c, () => {
-    const h = window.kicadweb.collab.history;
+    const h = window.sharedcopper.collab.history;
     return { plan: h.planView.plan, diff: h.lastDiff, bar: document.querySelector(".history-bar").innerText, panel: document.querySelector(".history-changes")?.innerText ?? "" };
   });
 }
@@ -402,7 +402,7 @@ async function undoOnce(label) {
   await A.page.click("#stage", { position: { x: 30, y: 300 } });
   await A.page.keyboard.press("Escape");
   await A.page.keyboard.press("Control+z");
-  await waitIn(A, (s) => window.kicadweb.collab.session.serverSeq >= s, seqBefore + 1, 20000);
+  await waitIn(A, (s) => window.sharedcopper.collab.session.serverSeq >= s, seqBefore + 1, 20000);
   return converged(label);
 }
 /** Open a version row's menu and choose @a label; false if the row is folded into a group. */
@@ -416,12 +416,12 @@ async function rowMenu(seq, label) {
 /** Wait for the DRC report the panel shows after the operation whose group is at @a seq (or later). */
 async function reportShown(c, seq) {
   await waitIn(c, (s) => {
-    const r = window.kicadweb.collab.history.report;
+    const r = window.sharedcopper.collab.history.report;
     return r && !r.running && r.seq >= s;
   }, seq, 180000);
   return ev(c, () => {
-    const r = window.kicadweb.collab.history.report;
-    return { ...r, text: document.querySelector(".history-report")?.innerText ?? "", focus: window.kicadweb.collab.overlay.focus.length };
+    const r = window.sharedcopper.collab.history.report;
+    return { ...r, text: document.querySelector(".history-report")?.innerText ?? "", focus: window.sharedcopper.collab.overlay.focus.length };
   });
 }
 /** Center the canvas on a box [x, y, w, h] (nm), about @a px CSS pixels across (once its viewer is up). */
@@ -431,7 +431,7 @@ async function viewBox(c, b, px = 360) {
       return await ev(c, ([b, px]) => {
         const r = document.getElementById("stage").getBoundingClientRect();
         const nm = Math.max(b[2], b[3], 1e5) / px;
-        return window.kicadweb.collab.view.setViewport(b[0] + b[2] / 2 - (r.width / 2) * nm, b[1] + b[3] / 2 - (r.height / 2) * nm, nm);
+        return window.sharedcopper.collab.view.setViewport(b[0] + b[2] / 2 - (r.width / 2) * nm, b[1] + b[3] / 2 - (r.height / 2) * nm, nm);
       }, [b, px]);
     } catch (e) {
       if (i >= 20 || !/no board viewer attached/.test(String(e))) throw e;
@@ -450,8 +450,8 @@ async function viewBox(c, b, px = 360) {
 async function historyOps(spare) {
   const mm = 1_000_000;
   const infos = {};
-  for (const k of spare) infos[k] = await ev(A, (k) => window.kicadweb.collab.info(k), k);
-  const tracks = (await ev(A, () => window.kicadweb.collab.list("PCB_TRACK"))).filter((t) => t.class === "PCB_TRACK" && !t.locked);
+  for (const k of spare) infos[k] = await ev(A, (k) => window.sharedcopper.collab.info(k), k);
+  const tracks = (await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK"))).filter((t) => t.class === "PCB_TRACK" && !t.locked);
   const F = spare.find((k) => tracks.some((t) => boxesMeet(t.bbox, infos[k].bbox)));
   const fb = infos[F].bbox;
   const area = [fb[0] - 1 * mm, fb[1] - 1 * mm, fb[2] + 2 * mm, fb[3] + 2 * mm];
@@ -465,40 +465,40 @@ async function historyOps(spare) {
   const [placeF, placeG] = [await placeOf([F]), await placeOf([G])];
 
   // ---- area restore. The edits: Bob deletes D, Alice moves F out of the area and pastes a track into it, Bob moves G
-  await ev(B, (k) => window.kicadweb.collab.remove([k]), D);
+  await ev(B, (k) => window.sharedcopper.collab.remove([k]), D);
   await moveBy(A, F, area[2] + 10 * mm, 0);
   const pasted = await ev(A, async ([k, x, y]) => {
-    const c = window.kicadweb.collab;
-    const copy = await c.client.request("kicadweb.edit.v1.Copy", { kiids: [k] });
-    return c.session.edit(() => c.client.request("kicadweb.edit.v1.Paste", { text: copy.text, x, y }));
+    const c = window.sharedcopper.collab;
+    const copy = await c.client.request("sharedcopper.edit.v1.Copy", { kiids: [k] });
+    return c.session.edit(() => c.client.request("sharedcopper.edit.v1.Paste", { text: copy.text, x, y }));
   }, [other, fb[0] + fb[2] / 2, fb[1] + fb[3] / 2]);
   const X = pasted.kiids?.[0];
   await moveBy(B, G, 0, 5 * mm);
   step({ ...(await converged("area edits")), name: "B1b area restore: the edits (D deleted, F moved out, X pasted in, G moved) converge", note: `N=${N} F=${F.slice(-8)} D=${D.slice(-8)} X=${X?.slice(-8)} G=${G.slice(-8)}` });
 
   // The box, dragged by mouse from an empty point to an empty point around F's old place
-  await ev(A, () => window.kicadweb.collab.setTool("select"));
+  await ev(A, () => window.sharedcopper.collab.setTool("select"));
   await viewBox(A, area);
-  const empty = async (x, y) => !(await ev(A, ([x, y]) => window.kicadweb.collab.candidates(x, y), [x, y])).length;
+  const empty = async (x, y) => !(await ev(A, ([x, y]) => window.sharedcopper.collab.candidates(x, y), [x, y])).length;
   let [x0, y0, x1, y1] = [area[0], area[1], area[0] + area[2], area[1] + area[3]];
   for (let i = 0; i < 20 && !(await empty(x0, y0)); i++) [x0, y0] = [x0 - 0.3 * mm, y0 - 0.3 * mm];
   for (let i = 0; i < 20 && !(await empty(x1, y1)); i++) [x1, y1] = [x1 + 0.3 * mm, y1 + 0.3 * mm];
-  const p0 = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [x0, y0]);
-  const p1 = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [x1, y1]);
+  const p0 = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [x0, y0]);
+  const p1 = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [x1, y1]);
   await A.page.mouse.move(p0.x, p0.y);
   await A.page.mouse.down();
   for (let i = 1; i <= 12; i++) await A.page.mouse.move(p0.x + ((p1.x - p0.x) * i) / 12, p0.y + ((p1.y - p0.y) * i) / 12);
   await A.page.mouse.up();
-  await waitIn(A, () => !!window.kicadweb.collab.tool.lastArea);
-  const boxed = await ev(A, () => window.kicadweb.collab.tool.lastArea);
+  await waitIn(A, () => !!window.sharedcopper.collab.tool.lastArea);
+  const boxed = await ev(A, () => window.sharedcopper.collab.tool.lastArea);
   // Right-click inside the box (on pic_programmer that is on the ground zone, or a part)
   const at = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
-  const before = { lastArea: boxed, selection: await ev(A, () => window.kicadweb.collab.tool.selection), emptyAt: [await empty(x0, y0), await empty(x1, y1)] };
+  const before = { lastArea: boxed, selection: await ev(A, () => window.sharedcopper.collab.tool.selection), emptyAt: [await empty(x0, y0), await empty(x1, y1)] };
   await A.page.mouse.click(at.x, at.y, { button: "right" });
-  await waitIn(A, () => window.kicadweb.collab.contextMenu.isOpen);
-  const menuLabels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.labels);
+  await waitIn(A, () => window.sharedcopper.collab.contextMenu.isOpen);
+  const menuLabels = await ev(A, () => window.sharedcopper.collab.contextMenu.menu.labels);
   if (!menuLabels.includes("Restore Area to Version…")) {
-    step({ name: "B1b: the canvas menu after a box selection offers Restore Area to Version…", ok: false, note: JSON.stringify({ before, after: await ev(A, () => ({ lastArea: window.kicadweb.collab.tool.lastArea, selection: window.kicadweb.collab.tool.selection })), menuLabels }) });
+    step({ name: "B1b: the canvas menu after a box selection offers Restore Area to Version…", ok: false, note: JSON.stringify({ before, after: await ev(A, () => ({ lastArea: window.sharedcopper.collab.tool.lastArea, selection: window.sharedcopper.collab.tool.selection })), menuLabels }) });
     throw new Error("no Restore Area to Version… in the canvas menu");
   }
   await A.page.locator('.popup-menu [role="menuitem"][data-label="Restore Area to Version…"]').click();
@@ -529,7 +529,7 @@ async function historyOps(spare) {
   step({ ...cr, name: "B1b area restore: one new group, both pages and the server converge" });
   step({
     name: "B1b area restore applied: F and D as at version N, X gone on both pages, G still moved",
-    ok: (await placeOf([F])) === placeF && (await asAt(N, [D])) && (await placeOf([G])) !== placeG && (await ev(A, (k) => window.kicadweb.collab.info(k), X)) === null && (await ev(B, (k) => window.kicadweb.collab.info(k), X)) === null,
+    ok: (await placeOf([F])) === placeF && (await asAt(N, [D])) && (await placeOf([G])) !== placeG && (await ev(A, (k) => window.sharedcopper.collab.info(k), X)) === null && (await ev(B, (k) => window.sharedcopper.collab.info(k), X)) === null,
   });
   const actual = await apiPlan({ mode: "compare", seq: cr.seqBefore });
   step({ name: "B1b: the diff's counts match what the group changed (compare with the version before it)", ok: same(diffSet(actual), diffSet(p)), note: `plan ${diffSet(p).length}, actual ${diffSet(actual).length}` });
@@ -539,20 +539,20 @@ async function historyOps(spare) {
   step({ name: "B1b: DRC runs after the operation; the panel says what it found where it changed things", ok: /DRC — Restored an area/.test(rep1.text) && rep1.seq >= cr.seq, note: rep1.text.replace(/\s+/g, " ") });
   const cu = await undoOnce("undo area restore");
   step({ ...cu, name: "B1b: one Ctrl+Z undoes the area restore; both converge on the board from before", ok: cu.ok && sameItems(await fileAt(), fileBeforeArea) });
-  await ev(A, () => window.kicadweb.collab.history.dismissReport());
+  await ev(A, () => window.sharedcopper.collab.history.dismissReport());
 
   // ---- revert with a conflicting later edit
   {
     const [F1, F2] = rest.slice(0, 2);
     const placeF1 = await placeOf([F1]);
-    await ev(A, ([a, b]) => window.kicadweb.collab.moveBy([a, b], 0, 3_000_000), [F1, F2]);
+    await ev(A, ([a, b]) => window.sharedcopper.collab.moveBy([a, b], 0, 3_000_000), [F1, F2]);
     await converged("revert: Alice's edit");
     const k = await serverSeq();
     await moveBy(B, F2, 2 * mm, 0);
     await converged("revert: Bob's later edit");
     const later = await serverSeq();
     const placeF2 = await placeOf([F2]);
-    if (!(await rowMenu(k, "Revert this version's changes…"))) await ev(A, (k) => window.kicadweb.collab.history.plan({ mode: "revert", seqs: [k] }), k);
+    if (!(await rowMenu(k, "Revert this version's changes…"))) await ev(A, (k) => window.sharedcopper.collab.history.plan({ mode: "revert", seqs: [k] }), k);
     const sr = await planShown(A);
     const c = sr.plan.conflicts[0];
     step({
@@ -564,7 +564,7 @@ async function historyOps(spare) {
     const rc = await confirmPlan("revert");
     step({ ...rc, name: "B1b revert: one group, converged; F1 as before the version, F2 keeps Bob's edit", ok: rc.ok && (await placeOf([F1])) === placeF1 && (await placeOf([F2])) === placeF2 });
     await reportShown(A, rc.seq);
-    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+    await ev(A, () => window.sharedcopper.collab.history.dismissReport());
   }
 
   // ---- replay after a restore, with a conflict: skip, undo, then take
@@ -578,20 +578,20 @@ async function historyOps(spare) {
     const v1 = await serverSeq();
     await setValue(B, F3, "BOB-REPLAY");
     await converged("replay v2");
-    await ev(A, ([a, b]) => window.kicadweb.collab.moveBy([a, b], 2_000_000, 0), [F3, F4]);
+    await ev(A, ([a, b]) => window.sharedcopper.collab.moveBy([a, b], 2_000_000, 0), [F3, F4]);
     await converged("replay v3");
     const v3 = await serverSeq();
     const [p3F3, p3F4] = [await placeOf([F3]), await placeOf([F4])];
     // Alice restores all of B0
-    await ev(A, (s) => window.kicadweb.collab.history.plan({ mode: "restore", seq: s }), B0);
+    await ev(A, (s) => window.sharedcopper.collab.history.plan({ mode: "restore", seq: s }), B0);
     await planShown(A);
     const rr = await confirmPlan("replay: the restore");
     await reportShown(A, rr.seq);
     // Replay v1 and v3, from the rows: v1's menu, then v3's row
-    if (!(await rowMenu(v1, "Choose versions to replay…"))) await ev(A, (s) => window.kicadweb.collab.history.startReplay(s), v1);
+    if (!(await rowMenu(v1, "Choose versions to replay…"))) await ev(A, (s) => window.sharedcopper.collab.history.startReplay(s), v1);
     const row3 = A.page.locator(`#history-body .history-row[data-seq="${v3}"]`);
     if (await row3.count()) await row3.click();
-    else await ev(A, (s) => (window.kicadweb.collab.history.choosing.seqs.add(s), window.kicadweb.collab.history.render()), v3);
+    else await ev(A, (s) => (window.sharedcopper.collab.history.choosing.seqs.add(s), window.sharedcopper.collab.history.render()), v3);
     const go = await ev(A, () => document.querySelector('[data-focus="replay-go"]')?.innerText);
     await A.page.click('[data-focus="replay-go"]');
     const sp = await planShown(A);
@@ -607,28 +607,28 @@ async function historyOps(spare) {
     await reportShown(A, rs.seq);
     const ru = await undoOnce("undo replay");
     step({ ...ru, name: "B1b replay: one Ctrl+Z undoes it", ok: ru.ok && (await placeOf([F4])) === p0F4 && (await placeOf([F3])) === p0F3 });
-    await ev(A, ([a, b]) => window.kicadweb.collab.history.plan({ mode: "replay", seqs: [a, b] }), [v1, v3]);
+    await ev(A, ([a, b]) => window.sharedcopper.collab.history.plan({ mode: "replay", seqs: [a, b] }), [v1, v3]);
     await planShown(A);
     await A.page.click(`[data-focus="take-${F3}"]`);
-    await waitIn(A, (k) => window.kicadweb.collab.history.planView?.plan?.conflicts.find((x) => x.kiid === k)?.taken === true && !window.kicadweb.collab.history.busy, F3, 60000);
+    await waitIn(A, (k) => window.sharedcopper.collab.history.planView?.plan?.conflicts.find((x) => x.kiid === k)?.taken === true && !window.sharedcopper.collab.history.busy, F3, 60000);
     const st = await planShown(A);
     step({ name: "B1b replay (take): Apply replay plans it again with the item in", ok: [F3, F4].every((k) => diffSet(st.plan).includes(`changed:${k}`)), note: diffSet(st.plan).join(", ") });
     const rt = await confirmPlan("replay (take)");
     step({ ...rt, name: "B1b replay (take): converged; F3 and F4 as after v3", ok: rt.ok && (await placeOf([F3])) === p3F3 && (await placeOf([F4])) === p3F4 });
     await reportShown(A, rt.seq);
-    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+    await ev(A, () => window.sharedcopper.collab.history.dismissReport());
   }
 
   // ---- Compare with live, from a version row
   {
     const vs = (await (await fetch(`${base}/api/boards/${id}/history?limit=50`)).json()).versions;
     const target = vs.find((v) => v.seq > 0 && v.seq <= N - 2) ?? vs[vs.length - 1];
-    if (!(await rowMenu(target.seq, "Compare with live"))) await ev(A, (s) => window.kicadweb.collab.history.plan({ mode: "compare", seq: s }), target.seq);
+    if (!(await rowMenu(target.seq, "Compare with live"))) await ev(A, (s) => window.sharedcopper.collab.history.plan({ mode: "compare", seq: s }), target.seq);
     const sc = await planShown(A);
     const api = await apiPlan({ mode: "compare", seq: target.seq });
     step({
       name: "B1b Compare with live: the live board with the diff since that version; counts are the server's",
-      ok: same(sc.plan.counts, api.counts) && same(diffSet(sc.plan), diffSet(api)) && /Changes from version \d+ to live/.test(sc.bar) && (await ev(A, () => window.kicadweb.collab.view.shownBoard === window.kicadweb.collab.history["liveBoard"])),
+      ok: same(sc.plan.counts, api.counts) && same(diffSet(sc.plan), diffSet(api)) && /Changes from version \d+ to live/.test(sc.bar) && (await ev(A, () => window.sharedcopper.collab.view.shownBoard === window.sharedcopper.collab.history["liveBoard"])),
       note: `${JSON.stringify(api.counts)}; diff drawn in ${sc.diff.ms.toFixed(1)} ms`,
     });
     result.compare = { planMs: sc.plan.ms, diffMs: sc.diff.ms, shapes: sc.diff.shapes, counts: sc.plan.counts };
@@ -646,9 +646,9 @@ async function historyOps(spare) {
     if (!pr?.T) throw new Error(`no partialRestoreDrc in ${opt("ops")}`);
     await converged("dangling: start");
     const N2 = await serverSeq();
-    await ev(B, (k) => window.kicadweb.collab.remove(k), [pr.T, pr.T2]);
+    await ev(B, (k) => window.sharedcopper.collab.remove(k), [pr.T, pr.T2]);
     await converged("dangling: Bob deletes the two tracks");
-    await ev(A, (a) => window.kicadweb.collab.history.pickVersion({ area: a }), pr.area);
+    await ev(A, (a) => window.sharedcopper.collab.history.pickVersion({ area: a }), pr.area);
     await A.page.locator(`#history-body .history-row[data-seq="${N2}"]`).click();
     const sd = await planShown(A);
     step({ name: "B1b partial restore: only the track in the area comes back", ok: same(diffSet(sd.plan), [`added:${pr.T}`]), note: diffSet(sd.plan).join(", ") });
@@ -667,7 +667,7 @@ async function historyOps(spare) {
     await shot(A, "drc-after");
     await A.page.locator("#history-panel").screenshot({ path: join(out, "drc-after-panel.png") });
     await undoOnce("undo partial restore");
-    await ev(A, () => window.kicadweb.collab.history.dismissReport());
+    await ev(A, () => window.sharedcopper.collab.history.dismissReport());
   }
 }
 
@@ -684,10 +684,10 @@ async function vmeTiming() {
   const page = await ctx.newPage();
   const C = { name: "Carol-vme", page, logs: [] };
   await page.goto(`${base}${vurl}?name=Carol&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
-  const vfps = (await ev(C, () => window.kicadweb.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
-  for (let i = 0; i < 40; i++) await ev(C, ([k, d]) => window.kicadweb.collab.moveBy([k], d, d), [vfps[(i * 37) % vfps.length].kiid, (i % 2 ? 1 : -1) * 254000]);
-  await ev(C, () => window.kicadweb.collab.session.settled(30000));
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 180000 });
+  const vfps = (await ev(C, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => !f.locked);
+  for (let i = 0; i < 40; i++) await ev(C, ([k, d]) => window.sharedcopper.collab.moveBy([k], d, d), [vfps[(i * 37) % vfps.length].kiid, (i % 2 ? 1 : -1) * 254000]);
+  await ev(C, () => window.sharedcopper.collab.session.settled(30000));
   const xs = vfps.map((f) => f.bbox[0]);
   const ys = vfps.map((f) => f.bbox[1]);
   const quarter = [Math.min(...xs), Math.min(...ys), (Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2];
@@ -697,10 +697,10 @@ async function vmeTiming() {
     ["area restore (a quarter of the board) to version 0", { mode: "restore", seq: 0, area: quarter }],
   ]) {
     const t0 = Date.now();
-    await ev(C, (r) => window.kicadweb.collab.history.plan(r), req);
+    await ev(C, (r) => window.sharedcopper.collab.history.plan(r), req);
     const s = await planShown(C, 180000);
     timing[label] = { endToEndMs: Date.now() - t0, planMs: s.plan.ms, diffMs: +s.diff.ms.toFixed(1), shapes: s.diff.shapes, items: s.plan.diff.length };
-    await ev(C, () => window.kicadweb.collab.history.backToLive());
+    await ev(C, () => window.sharedcopper.collab.history.backToLive());
   }
   result.vmeTiming = timing;
   step({ name: "B1b on vme-wren: compare and area restore timed end to end (plan, result board, diff drawn)", ok: Object.keys(timing).length === 2, note: JSON.stringify(timing) });
@@ -733,13 +733,13 @@ async function schematicHistory() {
   const P = { name: "Alice-project", page, logs: [] };
   page.on("pageerror", (e) => P.logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}${purl}?name=Alice&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.session?.connected, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.session?.connected, null, { timeout: 180000 });
   // A symbol, as the page's core lists the schematic's items
-  const kiid = (await ev(P, () => window.kicadweb.project.items())).find((i) => i.class === "SCH_SYMBOL")?.kiid;
+  const kiid = (await ev(P, () => window.sharedcopper.project.items())).find((i) => i.class === "SCH_SYMBOL")?.kiid;
   if (!kiid) throw new Error("no symbol in the schematic");
   const setValue = async (v) => {
-    await ev(P, ([k, v]) => window.kicadweb.project.setProps(k, { Value: v }), [kiid, v]);
-    await ev(P, () => window.kicadweb.project.session.settled(20000));
+    await ev(P, ([k, v]) => window.sharedcopper.project.setProps(k, { Value: v }), [kiid, v]);
+    await ev(P, () => window.sharedcopper.project.session.settled(20000));
   };
   await setValue("B1-A");
   await setValue("B1-B");
@@ -754,8 +754,8 @@ async function schematicHistory() {
   });
   const named = await fetch(`${api}/history/names/1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Value A", by: "Alice" }) });
   const r = await (await fetch(`${api}/history/1/restore`)).json();
-  const restored = await ev(P, ([at, ops]) => window.kicadweb.project.session.restore(1, at, ops), [r.seq, r.ops]);
-  await ev(P, () => window.kicadweb.project.session.settled(20000));
+  const restored = await ev(P, ([at, ops]) => window.sharedcopper.project.session.restore(1, at, ops), [r.seq, r.ops]);
+  await ev(P, () => window.sharedcopper.project.session.settled(20000));
   const top = (await (await fetch(`${api}/history?limit=1`)).json()).versions[0];
   const same = (x, y) => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
   step({
@@ -763,16 +763,16 @@ async function schematicHistory() {
     ok: named.ok && restored.ok && top.seq === 3 && same(await sheets(), await sheets(1)) && top.summary === "Restored version 1 (Value A)",
     note: `${r.ops.length} op(s); ${top.summary}`,
   });
-  await ev(P, () => window.kicadweb.project.session.undo());
-  await ev(P, () => window.kicadweb.project.session.settled(20000));
+  await ev(P, () => window.sharedcopper.project.session.undo());
+  await ev(P, () => window.sharedcopper.project.session.settled(20000));
   step({ name: "schematic restore: one undo takes it back", ok: same(await sheets(), await sheets(2)) && (await sheets()) !== null });
   await ctx.close();
 }
 
 for (const c of [A, B]) {
-  result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
+  result[`log${c.name}`] = await ev(c, () => window.sharedcopper.collab?.session.log ?? []).catch(() => []);
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
-  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.kicadweb.rendererInfo()).catch(() => null);
+  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.sharedcopper.rendererInfo()).catch(() => null);
 }
 result.serverLog = serverLog.join("").split("\n").slice(-30);
 const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);

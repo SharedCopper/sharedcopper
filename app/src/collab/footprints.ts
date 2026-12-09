@@ -62,12 +62,12 @@ export class FootprintLibrary {
 
   /** The library's files in the core (fetched once per library). */
   ensure(lib: string) {
-    return this.core.request("kicadweb.fplib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib });
+    return this.core.request("sharedcopper.fplib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib });
   }
 
   async preview(lib: string, name: string): Promise<FootprintPreview> {
     await this.ensure(lib);
-    return (await this.core.request("kicadweb.fplib.v1.Preview", { lib, name })).preview;
+    return (await this.core.request("sharedcopper.fplib.v1.Preview", { lib, name })).preview;
   }
 }
 
@@ -154,7 +154,7 @@ export class PlaceTool implements ToolHandler {
     this.pending = null;
     this.session.presence({ drag: null });
     const r = await this.session.edit(() =>
-      this.core.request("kicadweb.edit.v1.AddFootprint", {
+      this.core.request("sharedcopper.edit.v1.AddFootprint", {
         lib: f.lib,
         name: f.name,
         x: p.x,

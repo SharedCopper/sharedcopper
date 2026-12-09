@@ -1014,7 +1014,7 @@ async function boardFile(doc: DocSession, format: string, force: boolean, seq?: 
   } catch (e) {
     return { ok: false, status: 400, body: { error: String(e) } };
   }
-  const headers: Record<string, string> = { "X-SharedCopper-Seq": String(saved.seq), "X-KiCadWeb-Seq": String(saved.seq) };
+  const headers: Record<string, string> = { "X-SharedCopper-Seq": String(saved.seq) };
   if (format === "native") return { ok: true, data: saved.data, headers };
   if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
   const target = format === "kicad10" ? "10.0" : "9.0";

@@ -97,7 +97,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.collab?.session, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.collab?.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -132,14 +132,14 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.kicadweb.project.session.settled(20000), window.kicadweb.collab.session.settled(20000)]))));
+    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.sharedcopper.project.session.settled(20000), window.sharedcopper.collab.session.settled(20000)]))));
     const srv = await schServer();
     const bseq = await boardSeq();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.kicadweb.project.session.serverSeq, window.kicadweb.collab.session.serverSeq])));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.sharedcopper.project.session.serverSeq, window.sharedcopper.collab.session.serverSeq])));
     if (seqs.every(([s, b]) => s === srv.seq && b === bseq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
-      const boards = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardHash())));
-      const serverBoard = await ev(pages[0], () => window.kicadweb.collab.serverHash());
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
+      const boards = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardHash())));
+      const serverBoard = await ev(pages[0], () => window.sharedcopper.collab.serverHash());
       const schAgree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       let boardAgree = boards.every((h) => JSON.stringify(h.hash ?? h) === JSON.stringify(serverBoard.hash ?? serverBoard));
       let rectOrderOnly = false;
@@ -147,9 +147,9 @@ async function converge(pages) {
         // A rotated footprint's rectangles come back from an op with their corners swapped (same
         // geometry; ISSUES.md "Protobuf round trip"): the page that made the update writes them in
         // the library's order until it reloads. Equal but for that is the same board.
-        const texts = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardText())));
+        const texts = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardText())));
         const serverText = new TextDecoder().decode(Uint8Array.from(atob(await ev(pages[0], async () => {
-          const { data } = await window.kicadweb.collab.session.serverSave();
+          const { data } = await window.sharedcopper.collab.session.serverSave();
           let s = "";
           for (const b of data) s += String.fromCharCode(b);
           return btoa(s);
@@ -166,7 +166,7 @@ async function converge(pages) {
 }
 
 const panelOf = (p) => ev(p, () => {
-  const f = window.kicadweb.project.fieldsTable;
+  const f = window.sharedcopper.project.fieldsTable;
   const t = f.table;
   return {
     shown: f.shown,
@@ -188,7 +188,7 @@ const col = (s, name) => s.columns.findIndex((c) => c.name === name);
 /** A symbol's field in the page's save (the collaborative save: KiCad's s-expression on one line). */
 const fieldOf = (p, ref, field) =>
   ev(p, async ([r, f]) => {
-    const files = await window.kicadweb.project.save();
+    const files = await window.sharedcopper.project.save();
     for (const text of Object.values(files)) {
       for (const chunk of text.split(/\(symbol\s*\(lib_id /).slice(1)) {
         if (chunk.includes(`(reference "${r}")`) || chunk.includes(`"Reference" "${r}"`)) {
@@ -200,7 +200,7 @@ const fieldOf = (p, ref, field) =>
     }
     return undefined;
   }, [ref, field]);
-const waitTable = (p) => p.page.waitForFunction(() => window.kicadweb.project.fieldsTable.table?.ok, null, { timeout: 90000 });
+const waitTable = (p) => p.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.table?.ok, null, { timeout: 90000 });
 const cell = (p, keys, colIndex) => p.page.locator(`#sch-fields tr[data-keys="${keys.join("|")}"] td[data-col="${colIndex}"]`);
 async function editCell(p, keys, colIndex, value, tap = false) {
   const c = cell(p, keys, colIndex);
@@ -213,7 +213,7 @@ async function editCell(p, keys, colIndex, value, tap = false) {
   await input.fill(value);
   await input.press("Enter");
   await p.page.waitForFunction(([k, ci, v]) => {
-    const t = window.kicadweb.project.fieldsTable.table;
+    const t = window.sharedcopper.project.fieldsTable.table;
     const r = t?.rows.find((x) => x.keys.join("|") === k);
     return r && (r.cells[ci] === v || (r.edited ?? []).includes(ci));
   }, [keys.join("|"), colIndex, value], { timeout: 30000 });
@@ -241,7 +241,7 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
   for (const p of [alice, bob]) await ev(p, () => localStorage.removeItem("sharedcopper.fields.view"));
 
   // F1 the edit actions open the Symbol Fields Table with the project's stored view (as KiCad's dialog
@@ -366,7 +366,7 @@ try {
     refs.push(firstRef(s, s.rows.find((x) => x.keys.join() === members.join())));
     const dnpRef = firstRef(s, s.rows.find((r) => r.keys.join() === dnpRow.keys.join()));
     await alice.page.locator("#sch-fields .ft-actions .primary-btn", { hasText: "Apply" }).click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.fieldsTable.table?.edited === false, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.table?.edited === false, null, { timeout: 30000 });
     const c = await converge([alice, bob]);
     await bob.page.waitForTimeout(800);
     const bobValue = await fieldOf(bob, refs[0], "Value");
@@ -387,10 +387,10 @@ try {
 
   // F5 undo of Apply is one step everywhere; redo brings it back
   {
-    await ev(alice, () => window.kicadweb.project.session.undo());
+    await ev(alice, () => window.sharedcopper.project.session.undo());
     const c = await converge([alice, bob]);
     const undone = [await fieldOf(bob, refs[0], "Value"), await fieldOf(bob, refs[1], "MPN"), await fieldOf(bob, refs[1], "dnp")];
-    await ev(alice, () => window.kicadweb.project.session.redo());
+    await ev(alice, () => window.sharedcopper.project.session.redo());
     const c2 = await converge([alice, bob]);
     const redone = [await fieldOf(bob, refs[0], "Value"), await fieldOf(bob, refs[1], "MPN"), await fieldOf(bob, refs[1], "dnp")];
     step({
@@ -413,18 +413,18 @@ try {
     await alice.page.locator("#sch-fields button", { hasText: "Save Preset…" }).first().click();
     await alice.page.locator("#sch-fields .ft-confirm input").fill("Team View");
     await alice.page.locator("#sch-fields .ft-confirm .primary-btn").click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
     const c = await converge([alice, bob]);
-    await bob.page.waitForFunction(() => window.kicadweb.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
+    await bob.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
     await chip(bob, "Team View").click();
     await tableSettled(bob);
     const sb = await panelOf(bob);
     const pro = (await schServer()).files[`${PROJECT}.kicad_pro`] ?? "";
     await bob.page.locator("#sch-fields .ft-actions button", { hasText: "Delete Preset" }).first().click();
     await bob.page.locator("#sch-fields .ft-confirm .primary-btn").click();
-    await bob.page.waitForFunction(() => !window.kicadweb.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
+    await bob.page.waitForFunction(() => !window.sharedcopper.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
     const c2 = await converge([alice, bob]);
-    await alice.page.waitForFunction(() => !window.kicadweb.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => !window.sharedcopper.project.fieldsTable.presets?.bom.some((p) => p.name === "Team View"), null, { timeout: 30000 });
     step({
       name: "F6 a preset saved by Alice is in the project file and Bob's chips (one op); Bob applies it, deletes it, and Alice's chips follow",
       ...checked({
@@ -446,10 +446,10 @@ try {
     await tableSettled(alice);
     await alice.page.locator("#sch-fields .segmented [role=radio]", { hasText: "Export" }).click();
     await chip(alice, "TSV").click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.fieldsTable.preview.includes("\t"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.preview.includes("\t"), null, { timeout: 30000 });
     const tsv = (await panelOf(alice)).preview;
     await chip(alice, "CSV").click();
-    await alice.page.waitForFunction(() => !window.kicadweb.project.fieldsTable.preview.includes("\t"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => !window.sharedcopper.project.fieldsTable.preview.includes("\t"), null, { timeout: 30000 });
     const csv = (await panelOf(alice)).preview;
     const [dl] = await Promise.all([alice.page.waitForEvent("download"), alice.page.locator("#sch-fields button", { hasText: "Download BOM" }).click()]);
     const downloaded = await readFile(await dl.path(), "utf8");
@@ -495,7 +495,7 @@ try {
   // F8 phone width: the panel fits; a tap edits a cell, a tap applies
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="fieldsTable"]').tap();
     await waitTable(phone);
     const s = await panelOf(phone);
@@ -503,7 +503,7 @@ try {
     await editCell(phone, row.keys, col(s, "Value"), "SC-PHONE", true);
     const seq0 = (await schServer()).seq;
     await phone.page.locator("#sch-fields .ft-actions .primary-btn", { hasText: "Apply" }).tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.fieldsTable.table?.edited === false, null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.table?.edited === false, null, { timeout: 30000 });
     const c = await converge([alice, bob, phone]);
     const fit = await ev(phone, () => {
       const d = document.documentElement;

@@ -20,7 +20,7 @@ import type { JobRunner, ModelFit, PcbExportOptions, PcbModel } from "./jobs.ts"
 export const LIBRARY_MODELS_DIR = "/models3d";
 /** The variables a board names KiCad's library models with (the versioned ones, KiCad 6 on, and the legacy one). */
 export const LIBRARY_MODEL_VARS = [...[6, 7, 8, 9, 10, 11].map((v) => `KICAD${v}_3DMODEL_DIR`), "KISYS3DMOD"];
-/** Where the core reads the models' scenes (its KICADWEB_3D_SCENES). */
+/** Where the core reads the models' scenes (its SHAREDCOPPER_3D_SCENES). */
 export const MODEL_SCENES_DIR = "/scenes";
 
 /** KiCad's library of 3D models: a file by its path in the library ("Package_SO.3dshapes/SOIC-8.step"). */

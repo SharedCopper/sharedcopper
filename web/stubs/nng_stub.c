@@ -6,4 +6,4 @@
 // KiCad's find_package() succeed unchanged. Functions are added here as the link reports them;
 // each returns an error code, so nothing fails silently (docs/build/m0-recipe.md §3.1, R10).
 
-int kicadweb_nng_stub_present = 1;
+int sharedcopper_nng_stub_present = 1;

@@ -50,10 +50,10 @@ export class AutorouteControl {
   private async selectedNets(): Promise<string[]> {
     const nets = new Set<string>();
     for (const kiid of this.deps.selection()) {
-      const { info } = await this.deps.client.request("kicadweb.edit.v1.ItemInfo", { kiid });
+      const { info } = await this.deps.client.request("sharedcopper.edit.v1.ItemInfo", { kiid });
       if (info?.net) nets.add(info.net);
       else if (info?.class === "FOOTPRINT") {
-        const fp = (await this.deps.client.request("kicadweb.edit.v1.FootprintInfo", { kiid })).info;
+        const fp = (await this.deps.client.request("sharedcopper.edit.v1.FootprintInfo", { kiid })).info;
         for (const p of fp?.pads ?? []) if (p.net) nets.add(p.net);
       }
     }

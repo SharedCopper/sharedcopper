@@ -86,7 +86,7 @@ const browser = await chromium.launch({ headless: true, args: [...(renderer === 
 result.browser = `chromium ${browser.version()}`;
 
 const ready = (c) =>
-  c.page.waitForFunction(() => window.kicadweb?.project?.session?.connected && window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+  c.page.waitForFunction(() => window.sharedcopper?.project?.session?.connected && window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
 async function openClient(name) {
   const context = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, name));
   const page = await context.newPage();
@@ -96,7 +96,7 @@ async function openClient(name) {
   await page.goto(`${base}${project.url}?name=${name}&renderer=${renderer}`);
   const c = { name, page, logs };
   await ready(c);
-  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  const drawnWith = await page.evaluate(() => window.sharedcopper.rendererInfo());
   if (drawnWith?.renderer !== renderer) throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return c;
 }
@@ -125,15 +125,15 @@ const serverSheets = async () => (await (await fetch(`${base}/api/projects/${id}
 const sameFiles = (x, y) => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
 async function converged(label) {
   for (const c of [A, B]) {
-    await ev(c, () => window.kicadweb.project.session.settled(20000));
-    await ev(c, () => window.kicadweb.collab.session.settled(20000));
+    await ev(c, () => window.sharedcopper.project.session.settled(20000));
+    await ev(c, () => window.sharedcopper.collab.session.settled(20000));
   }
   const i = await info();
-  for (const c of [A, B]) await waitIn(c, ([s, b]) => window.kicadweb.project.session.serverSeq >= s && window.kicadweb.collab.session.serverSeq >= b, [i.schSeq, i.seq]);
+  for (const c of [A, B]) await waitIn(c, ([s, b]) => window.sharedcopper.project.session.serverSeq >= s && window.sharedcopper.collab.session.serverSeq >= b, [i.schSeq, i.seq]);
   const srv = await serverSheets();
-  const sheets = await Promise.all([A, B].map((c) => ev(c, () => window.kicadweb.project.save())));
-  const boards = await Promise.all([A, B].map((c) => ev(c, () => window.kicadweb.collab.boardHash())));
-  const sh = await ev(A, () => window.kicadweb.collab.serverHash());
+  const sheets = await Promise.all([A, B].map((c) => ev(c, () => window.sharedcopper.project.save())));
+  const boards = await Promise.all([A, B].map((c) => ev(c, () => window.sharedcopper.collab.boardHash())));
+  const sh = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, ok: sheets.every((s) => sameFiles(s, srv)) && boards.every((b) => b === sh.hash), schSeq: i.schSeq, boardSeq: i.seq };
 }
 const proRules = async () => {
@@ -173,12 +173,12 @@ try {
     A,
     () =>
       window.__beforeImport === undefined && /The page reloaded/.test(document.querySelector("#update-files-dialog[open]")?.innerText ?? "") &&
-      !!document.querySelector("#update-files-dialog .update-next button") && window.kicadweb?.project?.session?.connected && window.kicadweb?.collab?.session?.connected,
+      !!document.querySelector("#update-files-dialog .update-next button") && window.sharedcopper?.project?.session?.connected && window.sharedcopper?.collab?.session?.connected,
     null,
     180000,
   );
   await ready(B);
-  await waitIn(B, () => window.__beforeImport === undefined && window.kicadweb?.project?.session?.connected, null, 180000);
+  await waitIn(B, () => window.__beforeImport === undefined && window.sharedcopper?.project?.session?.connected, null, 180000);
   const i1 = await info();
   const hist = await (await fetch(`${base}/api/projects/${id}/schematic/history?limit=1`)).json();
   const bhist = await (await fetch(`${base}/api/boards/${boardId}/history?limit=1`)).json();
@@ -226,9 +226,9 @@ try {
 
   // ---- undo: restore the versions before the import, as one group each (B1)
   const r = await (await fetch(`${base}/api/projects/${id}/schematic/history/0/restore`)).json();
-  const sr = await ev(A, ([at, ops]) => window.kicadweb.project.session.restore(0, at, ops), [r.seq, r.ops]);
+  const sr = await ev(A, ([at, ops]) => window.sharedcopper.project.session.restore(0, at, ops), [r.seq, r.ops]);
   const rb = await (await fetch(`${base}/api/boards/${boardId}/history/0/restore`)).json();
-  const br = await ev(A, ([at, ops]) => window.kicadweb.collab.session.restore(0, at, ops), [rb.seq, rb.ops]);
+  const br = await ev(A, ([at, ops]) => window.sharedcopper.collab.session.restore(0, at, ops), [rb.seq, rb.ops]);
   const c2 = await converged("undo");
   step({
     name: "undo: the restore gives back the sheets and the old rules, one group per document",
@@ -243,7 +243,7 @@ try {
 
 for (const c of [A, B]) {
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
-  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.kicadweb.rendererInfo()).catch(() => null);
+  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.sharedcopper.rendererInfo()).catch(() => null);
 }
 result.serverLog = serverLog.join("").split("\n").filter((l) => !/assert|schema file|Fork failed/.test(l)).slice(-30);
 const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);

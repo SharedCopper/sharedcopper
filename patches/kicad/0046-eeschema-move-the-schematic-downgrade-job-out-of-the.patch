@@ -11,7 +11,7 @@ and TRANSIENT_PROJECT_GUARD (also used by JobImport) in the new header.
 The handler's member reporter becomes a parameter.  JobDowngrade() casts
 the job and calls it.  No behaviour change.
 
-Lets code that does not link the jobs handler (the KiCadWeb core, which
+Lets code that does not link the jobs handler (the SharedCopper core, which
 offers a project's schematic for download as an older KiCad) run the
 same export.
 
@@ -26,7 +26,7 @@ Assisted-by: Claude Code
  create mode 100644 eeschema/downgrade/sch_downgrade_job.h
 
 diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
-index 2ad530b5835ffeeb5d7385cac0cc768aa86ccce4..9aa381bdb268cbf3b74d522f9a309065709a43c6 100644
+index b1b95bc9817808059b50d3067e6b55c3c02a6cfa..8bcdcd9a8c5d088056c3fed3af59552c7af76ca4 100644
 --- a/eeschema/CMakeLists.txt
 +++ b/eeschema/CMakeLists.txt
 @@ -511,6 +511,7 @@ set( EESCHEMA_SRCS

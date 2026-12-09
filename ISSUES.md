@@ -23,9 +23,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **What:** 2026-11-27 (hosting phase 1 branch, core with the virtual-filesystem fix), noook: one run of
   `server/test/git-test.ts` of six failed with `TypeError: fetch failed` at step 5: the server process had ended
   with nothing in its stdout or stderr (the core's own log was off), right after the import's commit was made.
-  The other five runs (four with `KICADWEB_CORE_LOG=1`) and every run on sentinel passed.
+  The other five runs (four with `SHAREDCOPPER_CORE_LOG=1`) and every run on sentinel passed.
 - **Repro:** run `node server/test/git-test.ts --core <dir> --fonts <dir> --fixture .cache/testboards/esp-xb2-import
-  --out <dir>` on Windows repeatedly, with `KICADWEB_CORE_LOG=1`, and keep the server's exit code.
+  --out <dir>` on Windows repeatedly, with `SHAREDCOPPER_CORE_LOG=1`, and keep the server's exit code.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
 ## Image build fails when ftp.gnu.org is unreachable
@@ -121,9 +121,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **What:** `RENDERER=webgpu bash scripts/selection-test.sh` fails one gesture step on the XB2 head copy
   about every other run, a different one each time: S13 (`"fit":null`), S3 (`"shiftAdds":false`), S9
   (`"anyMoved":false`); the next run passes. Cairo runs and vme-wren's gesture steps passed every time
-  (2026-11-24, `~/build/KiCadWeb-6945c008`, 5 WebGPU runs). The layout test's box drag did it once
+  (2026-11-24, sentinel tree `6945c008`, 5 WebGPU runs). The layout test's box drag did it once
   too (B3 `"selected":0` on WebGPU, green on the rerun). Cairo too, once: S3 (`"shiftAdds":false`)
-  in M9 increment 5's `m9-all.sh` run (2026-11-25, `~/build/KiCadWeb-563fe3c3`, the machine busy with
+  in M9 increment 5's `m9-all.sh` run (2026-11-25, sentinel tree `563fe3c3`, the machine busy with
   another checkout's tests), green on the rerun. M10 a's `m10-all.sh` run (Cairo): S3
   (`"windowOk":false`), then on a rerun S17 alone (`"drawn":15` of 281 sampled pixels of a selected
   track), then green. M10 h's `m10-all.sh` run: the schematic's box drag too, `sch-collab-test.sh` T3

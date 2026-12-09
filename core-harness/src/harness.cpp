@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb core harness: the engine calls, following kicad-cli's code paths so outputs can be
+ * SharedCopper core harness: the engine calls, following kicad-cli's code paths so outputs can be
  * compared byte for byte (pcbnew/pcbnew_jobs_handler.cpp: getBoard, JobUpgrade, JobExportDrc).
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
@@ -72,7 +72,7 @@ double msSince( CLOCK::time_point aStart )
 struct SESSION
 {
     std::unique_ptr<BOARD>                       board;
-    std::unique_ptr<KICADWEB::WEB_VIEW_CONTROLS> controls; ///< pointer input for interactive tools
+    std::unique_ptr<SHAREDCOPPER::WEB_VIEW_CONTROLS> controls; ///< pointer input for interactive tools
     std::unique_ptr<TOOL_MANAGER>                tools;
     KIGFX::VIEW*                                 view = nullptr;
     std::map<std::string, double>      timings;
@@ -174,7 +174,7 @@ void fillAllZones( SESSION& aSession )
 } // namespace
 
 
-int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
+int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
 {
     auto              start = CLOCK::now();
     SETTINGS_MANAGER& settingsManager = Pgm().GetSettingsManager();
@@ -236,7 +236,7 @@ int KICADWEB::LoadBoard( const wxString& aPath, wxString* aError )
 }
 
 
-bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder )
+bool SHAREDCOPPER::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder )
 {
     SESSION* s = session( aHandle );
 
@@ -265,7 +265,7 @@ bool KICADWEB::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aEr
 }
 
 
-std::string KICADWEB::ProjectFileDowngrade( const std::string& aText, const std::string& aTarget )
+std::string SHAREDCOPPER::ProjectFileDowngrade( const std::string& aText, const std::string& aTarget )
 {
     auto fail = []( const std::string& aError )
     { return nlohmann::json{ { "ok", false }, { "error", aError } }.dump(); };
@@ -307,8 +307,8 @@ std::string KICADWEB::ProjectFileDowngrade( const std::string& aText, const std:
             .dump();
 }
 
-std::string KICADWEB::ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, bool aForce,
-                                   const wxString& aSrcPath, const wxString& aOutPath )
+std::string SHAREDCOPPER::ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, bool aForce,
+                                       const wxString& aSrcPath, const wxString& aOutPath )
 {
     SESSION* s = session( aHandle );
 
@@ -431,7 +431,7 @@ std::string KICADWEB::ExportOlder( int aHandle, const wxString& aTarget, bool aD
 }
 
 
-bool KICADWEB::SaveBoard( int aHandle, const wxString& aOutPath, wxString* aError )
+bool SHAREDCOPPER::SaveBoard( int aHandle, const wxString& aOutPath, wxString* aError )
 {
     SESSION* s = session( aHandle );
 
@@ -450,7 +450,7 @@ bool KICADWEB::SaveBoard( int aHandle, const wxString& aOutPath, wxString* aErro
 }
 
 
-std::string KICADWEB::RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath )
+std::string SHAREDCOPPER::RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath )
 {
     SESSION* s = session( aHandle );
 
@@ -544,7 +544,7 @@ std::string KICADWEB::RunDrc( int aHandle, bool aRefillZones, const wxString& aJ
 }
 
 
-std::string KICADWEB::FillZones( int aHandle )
+std::string SHAREDCOPPER::FillZones( int aHandle )
 {
     SESSION* s = session( aHandle );
 
@@ -562,7 +562,7 @@ std::string KICADWEB::FillZones( int aHandle )
 }
 
 
-std::string KICADWEB::Stats( int aHandle )
+std::string SHAREDCOPPER::Stats( int aHandle )
 {
     SESSION* s = session( aHandle );
 
@@ -588,21 +588,21 @@ std::string KICADWEB::Stats( int aHandle )
 }
 
 
-BOARD* KICADWEB::GetBoard( int aHandle )
+BOARD* SHAREDCOPPER::GetBoard( int aHandle )
 {
     SESSION* s = session( aHandle );
     return s ? s->board.get() : nullptr;
 }
 
 
-TOOL_MANAGER* KICADWEB::GetToolManager( int aHandle )
+TOOL_MANAGER* SHAREDCOPPER::GetToolManager( int aHandle )
 {
     SESSION* s = session( aHandle );
     return s ? toolManager( *s ) : nullptr;
 }
 
 
-void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
+void SHAREDCOPPER::SetSessionView( int aHandle, KIGFX::VIEW* aView )
 {
     if( SESSION* s = session( aHandle ) )
     {
@@ -628,14 +628,14 @@ void KICADWEB::SetSessionView( int aHandle, KIGFX::VIEW* aView )
 }
 
 
-KICADWEB::WEB_VIEW_CONTROLS* KICADWEB::GetSessionControls( int aHandle )
+SHAREDCOPPER::WEB_VIEW_CONTROLS* SHAREDCOPPER::GetSessionControls( int aHandle )
 {
     SESSION* s = session( aHandle );
     return s ? s->controls.get() : nullptr;
 }
 
 
-void KICADWEB::FreeBoard( int aHandle )
+void SHAREDCOPPER::FreeBoard( int aHandle )
 {
     PcbDrawForget( aHandle );
     PointEditForget( aHandle );
@@ -644,7 +644,7 @@ void KICADWEB::FreeBoard( int aHandle )
 }
 
 
-std::string KICADWEB::SelfCheck()
+std::string SHAREDCOPPER::SelfCheck()
 {
     std::vector<DRC_TEST_PROVIDER*> providers =
             DRC_TEST_PROVIDER_REGISTRY::Instance().GetTestProviders();
@@ -683,7 +683,7 @@ std::string KICADWEB::SelfCheck()
 }
 
 
-std::string KICADWEB::Version()
+std::string SHAREDCOPPER::Version()
 {
     return GetBuildVersion().ToStdString();
 }

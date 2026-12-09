@@ -22,8 +22,8 @@ export interface ExportDeps {
 type PlotFormat = "pdf" | "svg" | "dxf" | "ps" | "png";
 type NetlistFormat = "kicadsexpr" | "kicadxml" | "orcadpcb2" | "allegro" | "pads" | "cadstar" | "spice" | "spicemodel";
 
-const PLOT_KEY = "kicadweb.schplot.options";
-const NETLIST_KEY = "kicadweb.schnetlist.format";
+const PLOT_KEY = "sharedcopper.schplot.options";
+const NETLIST_KEY = "sharedcopper.schnetlist.format";
 
 function button(label: string, run: () => void, className = "") {
   const b = Object.assign(document.createElement("button"), { type: "button", textContent: label, className });

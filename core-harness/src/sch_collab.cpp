@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb collaboration layer for schematics (see sch_collab.h and docs/design/collab-protocol.md).
+ * SharedCopper collaboration layer for schematics (see sch_collab.h and docs/design/collab-protocol.md).
  * The apply path follows KiCad's IPC API schematic handlers (eeschema/api/api_handler_sch.cpp:
  * handleCreateUpdateItemsInternal, deleteItemsInternal); the s-expression states use eeschema's own
  * clipboard code paths (SCH_IO_KICAD_SEXPR::Format of a selection, LoadContent into a scratch sheet
@@ -708,7 +708,7 @@ public:
     {
         // The sheet files before the edit: a sheet's add carries the files it brings, its remove
         // the files that go with it (sch_collab.h)
-        if( SCHEMATIC* sch = KICADWEB::GetSchematic( aSch ) )
+        if( SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aSch ) )
         {
             for( SCH_SCREEN* screen : sheetFiles( *sch ) )
                 m_screensBefore.insert( screen );
@@ -731,7 +731,7 @@ public:
     /// sender's clean-up travels in its ops; connectivity is recalculated without it).
     json PushAndCapture( const wxString& aMessage, bool aRemote )
     {
-        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+        SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( m_sch );
         m_recs.clear();
 
         for( const COMMIT_LINE& entry : m_entries )
@@ -742,7 +742,7 @@ public:
         m_inPush = false;
 
         if( aRemote && sch )
-            sch->RecalculateConnections( nullptr, NO_CLEANUP, KICADWEB::SchToolManager( m_sch ), nullptr, nullptr,
+            sch->RecalculateConnections( nullptr, NO_CLEANUP, SHAREDCOPPER::SchToolManager( m_sch ), nullptr, nullptr,
                                          nullptr, nullptr, true );
 
         return collect();
@@ -762,7 +762,7 @@ protected:
         if( ( aType & CHT_TYPE ) == CHT_REMOVE )
         {
             if( SCH_ITEM* item = dynamic_cast<SCH_ITEM*>( aItem ) )
-                KICADWEB::SchViewerForgetItem( m_sch, item );
+                SHAREDCOPPER::SchViewerForgetItem( m_sch, item );
         }
 
         if( m_inPush )
@@ -772,7 +772,7 @@ protected:
 private:
     void record( EDA_ITEM* aItem, int aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen, bool aDuringPush )
     {
-        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+        SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( m_sch );
         SCH_ITEM*  item = dynamic_cast<SCH_ITEM*>( aItem );
         SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aScreen );
 
@@ -797,7 +797,7 @@ private:
         }
 
         if( type == CHT_REMOVE )
-            KICADWEB::SchViewerForgetItem( m_sch, item );
+            SHAREDCOPPER::SchViewerForgetItem( m_sch, item );
 
         rec.type = type;
         rec.item = item;
@@ -819,7 +819,7 @@ private:
 
     json collect()
     {
-        SCHEMATIC* sch = KICADWEB::GetSchematic( m_sch );
+        SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( m_sch );
 
         struct NET_CHANGE
         {
@@ -1055,8 +1055,8 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
         delete orphan;
 
     aCommit.m_orphans.clear();
-    KICADWEB::SchViewerAfterEdit( aSch, aCommit.m_touched );
-    KICADWEB::SchSelectionAfterCommit( aSch );
+    SHAREDCOPPER::SchViewerAfterEdit( aSch, aCommit.m_touched );
+    SHAREDCOPPER::SchSelectionAfterCommit( aSch );
     aCommit.m_touched.clear();
     return ops;
 }
@@ -1065,13 +1065,13 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
 } // namespace
 
 
-std::unique_ptr<SCH_COMMIT> KICADWEB::SchMakeCaptureCommit( int aSch )
+std::unique_ptr<SCH_COMMIT> SHAREDCOPPER::SchMakeCaptureCommit( int aSch )
 {
     return std::make_unique<SCH_CAPTURE_COMMIT>( aSch, SchToolManager( aSch ) );
 }
 
 
-json KICADWEB::SchPushCaptured( int aSch, SCH_COMMIT& aCommit, const wxString& aMessage )
+json SHAREDCOPPER::SchPushCaptured( int aSch, SCH_COMMIT& aCommit, const wxString& aMessage )
 {
     return pushCaptured( aSch, static_cast<SCH_CAPTURE_COMMIT&>( aCommit ), aMessage, false );
 }
@@ -1083,7 +1083,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 }
 
 
-std::string KICADWEB::SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
+std::string SHAREDCOPPER::SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
 {
     // KiCad code that throws must not unwind into the caller (the server's or a page's session):
     // the group is refused with what went wrong
@@ -1106,7 +1106,7 @@ namespace
 {
 std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture )
 {
-    using namespace KICADWEB;
+    using namespace SHAREDCOPPER;
     SCHEMATIC*    sch = GetSchematic( aSch );
     TOOL_MANAGER* tools = SchToolManager( aSch );
 
@@ -1460,7 +1460,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 } // namespace
 
 
-std::string KICADWEB::SchCollabStateOf( int aSch, const std::string& aKiid )
+std::string SHAREDCOPPER::SchCollabStateOf( int aSch, const std::string& aKiid )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1548,13 +1548,13 @@ json saveAll( SCHEMATIC& aSch )
 
     // The project file as KiCad saves it: it holds the ERC exclusions, which are the document's
     // (sch_erc.h), and is the document's "project-file" item (project_file.h)
-    out[KICADWEB::SchProjectFileRel( aSch )] = KICADWEB::SchProjectFileText( aSch );
+    out[SHAREDCOPPER::SchProjectFileRel( aSch )] = SHAREDCOPPER::SchProjectFileText( aSch );
     return out;
 }
 } // namespace
 
 
-std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchProjectFileText( SCHEMATIC& aSch )
 {
     // The ERC settings are nested in the project file: they write themselves into it first, as
     // saving the project does (FormatAsString() stores only the file's own parameters)
@@ -1590,14 +1590,14 @@ std::string KICADWEB::SchProjectFileText( SCHEMATIC& aSch )
 }
 
 
-std::string KICADWEB::SchCollabSave( int aSch )
+std::string SHAREDCOPPER::SchCollabSave( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     return sch ? saveAll( *sch ).dump() : "{}";
 }
 
 
-std::string KICADWEB::SchCollabFingerprints( int aSch )
+std::string SHAREDCOPPER::SchCollabFingerprints( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1615,7 +1615,7 @@ std::string KICADWEB::SchCollabFingerprints( int aSch )
 }
 
 
-std::string KICADWEB::SchFidelityReport( int aSch, int aMaxExamples )
+std::string SHAREDCOPPER::SchFidelityReport( int aSch, int aMaxExamples )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1783,8 +1783,8 @@ int g_exportRun = 0;
 } // namespace
 
 
-std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce,
-                                      const std::string& aBoardProject )
+std::string SHAREDCOPPER::SchExportOlder( int aSch, const std::string& aTarget, bool aDryRun, bool aForce,
+                                          const std::string& aBoardProject )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1920,7 +1920,7 @@ std::string KICADWEB::SchExportOlder( int aSch, const std::string& aTarget, bool
 }
 
 
-std::string KICADWEB::SchApplyRoundTrip( int aSch )
+std::string SHAREDCOPPER::SchApplyRoundTrip( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -2000,7 +2000,7 @@ std::string KICADWEB::SchApplyRoundTrip( int aSch )
 }
 
 
-std::string KICADWEB::SchEditSetProps( int aSch, const std::string& aKiid, const std::string& aValuesJson )
+std::string SHAREDCOPPER::SchEditSetProps( int aSch, const std::string& aKiid, const std::string& aValuesJson )
 {
     SCHEMATIC*    sch = GetSchematic( aSch );
     TOOL_MANAGER* tools = SchToolManager( aSch );
@@ -2054,7 +2054,7 @@ std::string KICADWEB::SchEditSetProps( int aSch, const std::string& aKiid, const
 }
 
 
-int KICADWEB::SchReplaceDuplicateKiids( int aSch )
+int SHAREDCOPPER::SchReplaceDuplicateKiids( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -2066,7 +2066,7 @@ int KICADWEB::SchReplaceDuplicateKiids( int aSch )
 }
 
 
-std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLimit )
+std::string SHAREDCOPPER::SchListItems( int aSch, const std::string& aFile, int aLimit )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       out = json::array();
@@ -2123,19 +2123,19 @@ std::string KICADWEB::SchListItems( int aSch, const std::string& aFile, int aLim
 }
 
 
-std::string KICADWEB::SchBase64Encode( const std::string& aBytes )
+std::string SHAREDCOPPER::SchBase64Encode( const std::string& aBytes )
 {
     return b64encode( aBytes );
 }
 
 
-std::string KICADWEB::SchBase64Decode( const std::string& aText )
+std::string SHAREDCOPPER::SchBase64Decode( const std::string& aText )
 {
     return b64decode( aText );
 }
 
 
-std::string KICADWEB::SchSheetFiles( int aSch, SCH_SHEET* aSheet )
+std::string SHAREDCOPPER::SchSheetFiles( int aSch, SCH_SHEET* aSheet )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       files = json::object();
@@ -2150,8 +2150,8 @@ std::string KICADWEB::SchSheetFiles( int aSch, SCH_SHEET* aSheet )
 }
 
 
-bool KICADWEB::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen,
-                                   const std::string& aFilesJson )
+bool SHAREDCOPPER::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen,
+                                       const std::string& aFilesJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       files = json::parse( aFilesJson, nullptr, false );
@@ -2174,7 +2174,7 @@ bool KICADWEB::SchAttachSheetFile( int aSch, SCH_SHEET* aSheet, SCH_SCREEN* aPar
 }
 
 
-const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
+const std::vector<SHAREDCOPPER::SCH_PROJECT_ITEM>& SHAREDCOPPER::SchProjectItems()
 {
     auto setup = []( const char* aKiid, const char* aType ) -> SCH_PROJECT_ITEM
     {
@@ -2207,7 +2207,7 @@ const std::vector<KICADWEB::SCH_PROJECT_ITEM>& KICADWEB::SchProjectItems()
 }
 
 
-const KICADWEB::SCH_PROJECT_ITEM* KICADWEB::SchProjectItem( const std::string& aKiid )
+const SHAREDCOPPER::SCH_PROJECT_ITEM* SHAREDCOPPER::SchProjectItem( const std::string& aKiid )
 {
     for( const SCH_PROJECT_ITEM& item : SchProjectItems() )
     {

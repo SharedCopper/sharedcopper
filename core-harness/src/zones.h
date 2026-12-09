@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb zone tools (plans/prototype.md, M4 increment 2): draw a zone outline with KiCad's polygon
+ * SharedCopper zone tools (plans/prototype.md, M4 increment 2): draw a zone outline with KiCad's polygon
  * geometry manager (45° or free leader, as pcbnew's zone tool), zone settings (KiCad's ZONE_SETTINGS),
  * outline edits, and fills with KiCad's ZONE_FILLER. Every edit is a capturing commit, so it comes
  * back as collaboration ops; a fill is an edit of the zones' states (their filled polygons travel in
@@ -14,12 +14,12 @@
  * Outline JSON: {"outline": [[x, y], ...], "holes": [[[x, y], ...], ...]} (the first outline only).
  */
 
-#ifndef KICADWEB_ZONES_H
-#define KICADWEB_ZONES_H
+#ifndef SHAREDCOPPER_ZONES_H
+#define SHAREDCOPPER_ZONES_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The board's nets: [{"code", "name", "netclass"}] (code 0, the unconnected net, first).
 std::string ListNets( int aBoard );
@@ -52,6 +52,6 @@ std::string ZoneSetOutline( int aBoard, const std::string& aKiid, const std::str
 /// Fill (or, @a aUnfill, unfill) zones (JSON array of KIIDs; empty: all), as pcbnew's Fill All Zones.
 /// Returns the ops (the zones' new states) and "ms".
 std::string ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

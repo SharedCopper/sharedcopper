@@ -431,7 +431,7 @@ bash scripts/decoupling-test.sh        # the unit tests, then server + two headl
 ```
 
 Change Footprints (pcbnew's Edit > Change Footprints on KiCad's own exchange code, patch 0031;
-`kicadweb.edit.v1.ExchangeFootprints`), and the Node CLI that applies it to a live board as a
+`sharedcopper.edit.v1.ExchangeFootprints`), and the Node CLI that applies it to a live board as a
 collaborator (the app's session and core Worker code hosted in Node):
 
 ```bash

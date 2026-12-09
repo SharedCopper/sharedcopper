@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Pad Properties (pad_properties.h): DIALOG_PAD_PROPERTIES' constructor, initValues(),
+ * SharedCopper: Pad Properties (pad_properties.h): DIALOG_PAD_PROPERTIES' constructor, initValues(),
  * initPadstackLayerValues(), updatePadLayersList(), transferDataToPad(), padValuesOK() and
  * TransferDataFromWindow() with the dialog's controls as JSON, and PAD_TOOL's copy, paste and push of pad
  * properties. Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
@@ -1108,7 +1108,7 @@ PAD* resolvePad( BOARD& aBoard, const std::string& aKiid )
 } // namespace
 
 
-std::string KICADWEB::BoardPadProperties( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::BoardPadProperties( int aBoard, const std::string& aKiid )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -1134,7 +1134,7 @@ std::string KICADWEB::BoardPadProperties( int aBoard, const std::string& aKiid )
 }
 
 
-std::string KICADWEB::BoardSetPadProperties( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardSetPadProperties( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );
@@ -1227,7 +1227,7 @@ std::string KICADWEB::BoardSetPadProperties( int aBoard, const std::string& aJso
 }
 
 
-std::string KICADWEB::BoardPadSettings( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardPadSettings( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );

@@ -130,7 +130,7 @@ export class BoardContextMenu {
   async openSelect(world: Point, css: Point) {
     const { client, tool, view } = this.deps;
     tool.menu.cancel();
-    const { items: candidates } = await client.request("kicadweb.select.v1.Candidates", { x: world.x, y: world.y });
+    const { items: candidates } = await client.request("sharedcopper.select.v1.Candidates", { x: world.x, y: world.y });
 
     // If right-clicking an unselected item, select the top candidate (like KiCad pcbnew). A right-click
     // inside the last box selection's area keeps that area for "Restore Area to Version…" (on a board

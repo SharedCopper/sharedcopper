@@ -134,7 +134,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 - Branch `t3/pcb-3d-export` (from master `5a7a745`). KiCad patch source: branch `web-3d` in `upstream/kicad`
   (`web-iso` + 0099, 0100, 0101); regenerate with
   `git -C upstream/kicad format-patch -q --zero-commit --no-signature -N --full-index -o "$PWD/patches/kicad" 4cf93977..web-3d`.
-- Sentinel checkout: `~/build/KiCadWeb-b5cd05d4` (B3d-2's, rbuild). Build:
+- Sentinel checkout: `b5cd05d4` (B3d-2's, rbuild). Build:
   `rbuild -- bash -c 'bash scripts/build-deps-wasm.sh occt && env KEEP_GOING=1 bash scripts/build-kicad-wasm.sh build kicad-web-core-mcad'`.
 - Engine test: `rbuild -- bash scripts/pcb-model-test.sh` (ESP-XB2 head board; `MODEL_EXPORTS` to try options).
 
@@ -153,7 +153,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        - deps.sh: OCCT's STL, VRML, glTF, PLY and RWMesh toolkits, and RapidJSON for glTF.
        - core-harness: `core_harness_3d_export` (the exporter's sources against the real OCCT headers) and
          `kicad-web-core-mcad`, which is embind.cpp plus `pcb_exports_3d.cpp`. That file registers kicad-cli's
-         step, stpz, stl, glb, brep, xao and ply commands through `KICADWEB::AddPcbExport`.
+         step, stpz, stl, glb, brep, xao and ply commands through `SHAREDCOPPER::AddPcbExport`.
        - Server: the job worker loads `kicad-web-core-mcad`; there's a `pcbModel` job, and
          `BoardRenderer.prepareModel()`, which shares the model lookup and the inputs hash with the views.
        - Test: `server/test/pcb-model-test.ts`.
@@ -224,7 +224,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
   deps.sh builds only the STEP, IGES, XCAF, Mesh, BO, Prim and TObj toolkits on top of the defaults.
 - OCCT leaves TKDEGLTF out without RapidJSON (`-- Info: TKDEGLTF and TKXSDRAWGLTF toolkits excluded due to RapidJSON
   usage is disabled`), and KiCad's exporter links `RWGltf_CafWriter` from it, so the core with OCCT needs it even
-  before GLB is used: `Could not find KICADWEB_OCCT_TKDEGLTF`. RapidJSON (header-only) is in deps.sh now, pinned to
+  before GLB is used: `Could not find SHAREDCOPPER_OCCT_TKDEGLTF`. RapidJSON (header-only) is in deps.sh now, pinned to
   master `297637bc` (its last release, 1.1.0 from 2016, doesn't build with current compilers).
 - Link (2026-12-07): `libTKernel.a(OSD_MemInfo.cxx.o): undefined symbol: mallinfo` (the cores use mimalloc;
   Emscripten's mallinfo comes with dlmalloc only: `web/stubs/mallinfo_stub.c`, zeros), and

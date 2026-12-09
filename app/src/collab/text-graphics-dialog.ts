@@ -106,7 +106,7 @@ export class TextGraphicsDialog {
   }
 
   async open() {
-    this.info = await this.deps.client.request("kicadweb.edit.v1.TextAndGraphicsInfo", {});
+    this.info = await this.deps.client.request("sharedcopper.edit.v1.TextAndGraphicsInfo", {});
     if (!this.info.ok) {
       this.deps.status(this.info.error ?? "Could not open Edit Text and Graphics Properties.");
       return;
@@ -352,7 +352,7 @@ export class TextGraphicsDialog {
     }
     let count: number | undefined;
     const r = await this.deps.session.edit(async () => {
-      const result = await this.deps.client.request("kicadweb.edit.v1.EditTextAndGraphics", req);
+      const result = await this.deps.client.request("sharedcopper.edit.v1.EditTextAndGraphics", req);
       count = result.count;
       return result;
     });

@@ -33,7 +33,7 @@ const fitButton = $<HTMLButtonElement>("fit");
 const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 
 const client = new CoreClient();
-client.on("kicadweb.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
+client.on("sharedcopper.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
 let view: BoardView | null = null;
 let board = 0;
 /** Extra view callbacks (the collaboration layer adds its own). */
@@ -76,7 +76,7 @@ async function coreModule(): Promise<string> {
 const base = new URL(import.meta.env.BASE_URL, location.href);
 const ready = coreModule()
   .then((module) =>
-    client.request("kicadweb.core.v1.Init", {
+    client.request("sharedcopper.core.v1.Init", {
       coreUrl: new URL(`core/${module}.mjs`, base).href,
       fontsUrl: new URL("fonts/", base).href,
       threads: Math.min(8, navigator.hardwareConcurrency || 4),
@@ -338,7 +338,7 @@ function describe(item: HitItem | null, net: number) {
 // Frame timings in Settings popover
 let lastFrame: FrameEvent | null = null;
 let lastGpu: FrameGpuEvent | null = null;
-client.on("kicadweb.viewer.v1.FrameGpu", (g) => {
+client.on("sharedcopper.viewer.v1.FrameGpu", (g) => {
   lastGpu = g;
   showFrame();
 });
@@ -362,8 +362,8 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   view?.dispose();
   view = null;
   markSelectedLayers([]);
-  if (board) await client.request("kicadweb.board.v1.Close", { board });
-  const opened = await client.request("kicadweb.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
+  if (board) await client.request("sharedcopper.board.v1.Close", { board });
+  const opened = await client.request("sharedcopper.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
   $("board-name").textContent = name.replace(/\.kicad_pcb$/, "");
   view = await BoardView.attach(
@@ -570,7 +570,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     select: (kiids) => api.select(kiids),
     info: (kiid) => api.info(kiid),
     footprintKiid: async (ref) => (await api.footprintInfo(ref))?.kiid ?? null,
-    nets: async () => new Map((await client.request("kicadweb.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
+    nets: async () => new Map((await client.request("sharedcopper.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
     session: api.session,
     listen(onSelection, onHighlight) {
       collabPage.onBoardSelection = onSelection;

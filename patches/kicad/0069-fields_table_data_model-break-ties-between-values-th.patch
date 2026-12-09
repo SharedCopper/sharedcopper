@@ -10,7 +10,7 @@ Values written differently that ValueStringCompare() finds equal ("4.7K",
 "4K7" and "4,7K"; "22uF" in rows that differ in another column) compared
 neither less nor greater, without that tie-break, so such rows came out
 in an order that depends on the standard library's sort: a BOM sorted by
-value listed them differently in a libc++ build (the KiCadWeb wasm core)
+value listed them differently in a libc++ build (the SharedCopper wasm core)
 and a libstdc++ one.  Break those ties by the item identifier too.
 
 Assisted-by: Claude Code

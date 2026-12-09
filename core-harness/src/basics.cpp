@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb editing basics (plans/prototype.md, M4 increment 4): rotate and flip (pcbnew's EDIT_TOOL),
+ * SharedCopper editing basics (plans/prototype.md, M4 increment 4): rotate and flip (pcbnew's EDIT_TOOL),
  * copy and paste in KiCad's own clipboard format (CLIPBOARD_IO, the s-expression pcbnew puts on the system clipboard, so a selection copied
  * in KiCad pastes here and back). Each edit is a capturing commit (collaboration ops). Derived from
  * KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
@@ -122,7 +122,7 @@ VECTOR2I pivotOf( int aBoard, const std::vector<BOARD_ITEM*>& aItems )
         bb.Merge( item->GetBoundingBox() );
 
     VECTOR2D      c = bb.GetCenter();
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
     if( tools && tools->GetView() && tools->GetView()->GetGAL()->GetGridSnapping() )
         c = tools->GetView()->GetGAL()->GetGridPoint( c );
@@ -133,7 +133,7 @@ VECTOR2I pivotOf( int aBoard, const std::vector<BOARD_ITEM*>& aItems )
 } // namespace
 
 
-FLIP_DIRECTION KICADWEB::FlipDirectionOf( int aBoard )
+FLIP_DIRECTION SHAREDCOPPER::FlipDirectionOf( int aBoard )
 {
     if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( GetToolManager( aBoard )->GetSettings() ) )
         return cfg->m_FlipDirection;
@@ -142,7 +142,7 @@ FLIP_DIRECTION KICADWEB::FlipDirectionOf( int aBoard )
 }
 
 
-std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, double aDegrees )
+std::string SHAREDCOPPER::EditRotate( int aBoard, const std::string& aKiidsJson, double aDegrees )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -157,7 +157,7 @@ std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, dou
     VECTOR2I  pivot = pivotOf( aBoard, items );
     EDA_ANGLE angle( aDegrees, DEGREES_T );
 
-    return KICADWEB::PushEdit(
+    return SHAREDCOPPER::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -172,7 +172,7 @@ std::string KICADWEB::EditRotate( int aBoard, const std::string& aKiidsJson, dou
 }
 
 
-std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::EditFlip( int aBoard, const std::string& aKiidsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -185,9 +185,9 @@ std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
         return errorJson( "flip: " + err ).dump();
 
     VECTOR2I       pivot = pivotOf( aBoard, items );
-    FLIP_DIRECTION dir = KICADWEB::FlipDirectionOf( aBoard );
+    FLIP_DIRECTION dir = SHAREDCOPPER::FlipDirectionOf( aBoard );
 
-    return KICADWEB::PushEdit(
+    return SHAREDCOPPER::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -202,7 +202,7 @@ std::string KICADWEB::EditFlip( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string KICADWEB::EditCopy( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -241,7 +241,7 @@ std::string KICADWEB::EditCopy( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string KICADWEB::EditPaste( int aBoard, const std::string& aText, double aX, double aY )
+std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, double aX, double aY )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -314,7 +314,7 @@ std::string KICADWEB::EditPaste( int aBoard, const std::string& aText, double aX
         kiids.push_back( utf8( item->m_Uuid.AsString() ) );
     }
 
-    json r = KICADWEB::PushEdit(
+    json r = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {

@@ -134,7 +134,7 @@ int main( int argc, char** argv )
     auto     t0 = CLOCK::now();
     wxString err;
 
-    if( !KICADWEB::StartHeadless( argc, argv, &err ) )
+    if( !SHAREDCOPPER::StartHeadless( argc, argv, &err ) )
     {
         fprintf( stderr, "init failed: %s\n", err.ToStdString().c_str() );
         return 1;
@@ -147,7 +147,7 @@ int main( int argc, char** argv )
 
     auto load = [&]( const char* aPath ) -> int
     {
-        int h = KICADWEB::LoadBoard( wxString::FromUTF8( aPath ), &err );
+        int h = SHAREDCOPPER::LoadBoard( wxString::FromUTF8( aPath ), &err );
 
         if( !h )
             fprintf( stderr, "load failed: %s\n", err.ToStdString().c_str() );
@@ -157,7 +157,7 @@ int main( int argc, char** argv )
 
     if( cmd == "selfcheck" )
     {
-        result = KICADWEB::SelfCheck();
+        result = SHAREDCOPPER::SelfCheck();
         rc = result.find( "\"ok\":true" ) != std::string::npos ? 0 : 1;
     }
     else if( cmd == "upgrade" && argc == 4 )
@@ -167,13 +167,13 @@ int main( int argc, char** argv )
         if( !h )
             return 1;
 
-        if( !KICADWEB::UpgradeSave( h, wxString::FromUTF8( argv[3] ), &err ) )
+        if( !SHAREDCOPPER::UpgradeSave( h, wxString::FromUTF8( argv[3] ), &err ) )
         {
             fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
             return 1;
         }
 
-        result = KICADWEB::Stats( h );
+        result = SHAREDCOPPER::Stats( h );
     }
     else if( cmd == "drc" && argc >= 4 )
     {
@@ -195,15 +195,15 @@ int main( int argc, char** argv )
         if( !h )
             return 1;
 
-        result = KICADWEB::RunDrc( h, refill, wxString::FromUTF8( argv[3] ) );
+        result = SHAREDCOPPER::RunDrc( h, refill, wxString::FromUTF8( argv[3] ) );
 
-        if( saveTo && !KICADWEB::SaveBoard( h, wxString::FromUTF8( saveTo ), &err ) )
+        if( saveTo && !SHAREDCOPPER::SaveBoard( h, wxString::FromUTF8( saveTo ), &err ) )
         {
             fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
             return 1;
         }
 
-        result = KICADWEB::Stats( h );
+        result = SHAREDCOPPER::Stats( h );
     }
     else if( cmd == "select" && argc == 5 )
     {
@@ -219,7 +219,7 @@ int main( int argc, char** argv )
         nlohmann::json script = nlohmann::json::parse( ss.str(), nullptr, false );
         nlohmann::json vp = script.is_object() ? script.value( "viewer", nlohmann::json::object() )
                                                : nlohmann::json::object();
-        int v = KICADWEB::ViewerCreate( h, vp.value( "width", 1400 ), vp.value( "height", 900 ) );
+        int v = SHAREDCOPPER::ViewerCreate( h, vp.value( "width", 1400 ), vp.value( "height", 900 ) );
 
         if( !v )
         {
@@ -229,11 +229,11 @@ int main( int argc, char** argv )
 
         if( vp.contains( "nmPerPixel" ) )
         {
-            KICADWEB::ViewerSetViewport( v, vp.value( "x0", 0.0 ), vp.value( "y0", 0.0 ),
-                                         vp.value( "nmPerPixel", 1.0 ) );
+            SHAREDCOPPER::ViewerSetViewport( v, vp.value( "x0", 0.0 ), vp.value( "y0", 0.0 ),
+                                             vp.value( "nmPerPixel", 1.0 ) );
         }
 
-        std::string   out = KICADWEB::SelectionRunScript( h, v, ss.str() );
+        std::string   out = SHAREDCOPPER::SelectionRunScript( h, v, ss.str() );
         std::ofstream file( argv[4], std::ios::binary );
         file << out;
         result = nlohmann::json( { { "steps", nlohmann::json::parse( out )["steps"].size() } } ).dump();
@@ -249,7 +249,7 @@ int main( int argc, char** argv )
         std::stringstream ss;
         ss << in.rdbuf();
 
-        std::string    out = KICADWEB::EditExchangeFootprints( h, argv[3], ss.str() );
+        std::string    out = SHAREDCOPPER::EditExchangeFootprints( h, argv[3], ss.str() );
         nlohmann::json j = nlohmann::json::parse( out, nullptr, false );
         std::ofstream  file( argv[6], std::ios::binary );
         file << out;
@@ -260,7 +260,7 @@ int main( int argc, char** argv )
             return 1;
         }
 
-        if( !KICADWEB::UpgradeSave( h, wxString::FromUTF8( argv[5] ), &err, true ) )
+        if( !SHAREDCOPPER::UpgradeSave( h, wxString::FromUTF8( argv[5] ), &err, true ) )
         {
             fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
             return 1;
@@ -272,12 +272,12 @@ int main( int argc, char** argv )
     {
         // Three copies of one project (as two clients and the server): seeded KIIDs, so the native
         // and the wasm run make the same new items
-        KICADWEB::SeedKiids( 20261124 );
+        SHAREDCOPPER::SeedKiids( 20261124 );
         int copies[3];
 
         for( int i = 0; i < 3; ++i )
         {
-            copies[i] = KICADWEB::SchLoad( wxString::FromUTF8( argv[5 + i] ), false, &err );
+            copies[i] = SHAREDCOPPER::SchLoad( wxString::FromUTF8( argv[5 + i] ), false, &err );
 
             if( !copies[i] )
             {
@@ -289,7 +289,7 @@ int main( int argc, char** argv )
         std::ifstream      in( argv[3], std::ios::binary );
         std::ostringstream script;
         script << in.rdbuf();
-        std::string out = KICADWEB::RunSchEditScript( copies[0], copies[1], copies[2], script.str() );
+        std::string out = SHAREDCOPPER::RunSchEditScript( copies[0], copies[1], copies[2], script.str() );
         std::ofstream( argv[4], std::ios::binary ) << out;
 
         nlohmann::json j = nlohmann::json::parse( out );
@@ -299,7 +299,7 @@ int main( int argc, char** argv )
         for( int i = 0; i < 3; ++i )
         {
             std::ofstream( std::string( argv[4] ) + ".copy" + std::to_string( i ) + ".json", std::ios::binary )
-                    << KICADWEB::SchCollabSave( copies[i] );
+                    << SHAREDCOPPER::SchCollabSave( copies[i] );
         }
     }
     else if( cmd == "project" && argc == 9 && !strcmp( argv[2], "sync" ) )
@@ -307,14 +307,14 @@ int main( int argc, char** argv )
         // Three copies of one project (board + schematic of the same name, as two clients and the
         // server): seeded KIIDs, so the native and the wasm run make the same new items
         namespace fs = std::filesystem;
-        KICADWEB::SeedKiids( 20261125 );
+        SHAREDCOPPER::SeedKiids( 20261125 );
         int boards[3], schs[3];
 
         for( int i = 0; i < 3; ++i )
         {
             fs::path pcb( argv[6 + i] );
             boards[i] = load( argv[6 + i] );
-            schs[i] = KICADWEB::SchLoad( wxString::FromUTF8( pcb.replace_extension( ".kicad_sch" ).string() ), false, &err );
+            schs[i] = SHAREDCOPPER::SchLoad( wxString::FromUTF8( pcb.replace_extension( ".kicad_sch" ).string() ), false, &err );
 
             if( !boards[i] || !schs[i] )
             {
@@ -329,7 +329,7 @@ int main( int argc, char** argv )
             std::ifstream      fin( info, std::ios::binary );
             std::ostringstream text;
             text << fin.rdbuf();
-            nlohmann::json r = nlohmann::json::parse( KICADWEB::CvpcbSetFootprintInfo( text.str() ) );
+            nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::CvpcbSetFootprintInfo( text.str() ) );
 
             if( !r.value( "ok", false ) )
             {
@@ -341,7 +341,7 @@ int main( int argc, char** argv )
         std::ifstream      in( argv[3], std::ios::binary );
         std::ostringstream script;
         script << in.rdbuf();
-        std::string out = KICADWEB::RunProjectSyncScript( boards, schs, argv[5], script.str() );
+        std::string out = SHAREDCOPPER::RunProjectSyncScript( boards, schs, argv[5], script.str() );
         std::ofstream( argv[4], std::ios::binary ) << out;
 
         nlohmann::json j = nlohmann::json::parse( out );
@@ -352,8 +352,8 @@ int main( int argc, char** argv )
         for( int i = 0; i < 3; ++i )
         {
             std::string base = std::string( argv[4] ) + ".copy" + std::to_string( i );
-            KICADWEB::UpgradeSave( boards[i], wxString::FromUTF8( base + ".kicad_pcb" ), &err, true );
-            std::ofstream( base + ".sch.json", std::ios::binary ) << KICADWEB::SchCollabSave( schs[i] );
+            SHAREDCOPPER::UpgradeSave( boards[i], wxString::FromUTF8( base + ".kicad_pcb" ), &err, true );
+            std::ofstream( base + ".sch.json", std::ios::binary ) << SHAREDCOPPER::SchCollabSave( schs[i] );
         }
     }
     else if( cmd == "fplib" && argc == 6 && !strcmp( argv[2], "info" ) )
@@ -375,7 +375,7 @@ int main( int argc, char** argv )
         for( const std::string& lib : libs )
         {
             nlohmann::json r = nlohmann::json::parse(
-                    KICADWEB::FootprintInfoRows( ( fs::path( argv[3] ) / ( lib + ".pretty" ) ).string() ) );
+                    SHAREDCOPPER::FootprintInfoRows( ( fs::path( argv[3] ) / ( lib + ".pretty" ) ).string() ) );
 
             if( !r.value( "ok", false ) )
             {
@@ -397,7 +397,7 @@ int main( int argc, char** argv )
 
         // As kicad-cli's job handler: `sch upgrade` loads without the root-sheet checks, ERC and
         // netlist export with them.
-        int h = KICADWEB::SchLoad( wxString::FromUTF8( argv[3] ), sub != "save", &err );
+        int h = SHAREDCOPPER::SchLoad( wxString::FromUTF8( argv[3] ), sub != "save", &err );
 
         if( !h )
         {
@@ -407,30 +407,30 @@ int main( int argc, char** argv )
 
         if( sub == "load" && argc == 4 )
         {
-            result = KICADWEB::SchStats( h );
+            result = SHAREDCOPPER::SchStats( h );
         }
         else if( sub == "save" && argc == 5 )
         {
-            if( !KICADWEB::SchUpgradeSave( h, wxString::FromUTF8( argv[4] ), &err ) )
+            if( !SHAREDCOPPER::SchUpgradeSave( h, wxString::FromUTF8( argv[4] ), &err ) )
             {
                 fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
                 return 1;
             }
 
-            result = KICADWEB::SchStats( h );
+            result = SHAREDCOPPER::SchStats( h );
         }
         else if( sub == "erc" && argc == 5 )
         {
-            nlohmann::json erc = nlohmann::json::parse( KICADWEB::SchErc( h, wxString::FromUTF8( argv[4] ) ) );
-            nlohmann::json stats = nlohmann::json::parse( KICADWEB::SchStats( h ) );
+            nlohmann::json erc = nlohmann::json::parse( SHAREDCOPPER::SchErc( h, wxString::FromUTF8( argv[4] ) ) );
+            nlohmann::json stats = nlohmann::json::parse( SHAREDCOPPER::SchStats( h ) );
             stats["violations"] = erc["violations"];
             rc = erc.value( "report_written", false ) ? 0 : 1;
             result = stats.dump();
         }
         else if( sub == "netlist" && argc == 5 )
         {
-            nlohmann::json net = nlohmann::json::parse( KICADWEB::SchNetlist( h, wxString::FromUTF8( argv[4] ) ) );
-            nlohmann::json stats = nlohmann::json::parse( KICADWEB::SchStats( h ) );
+            nlohmann::json net = nlohmann::json::parse( SHAREDCOPPER::SchNetlist( h, wxString::FromUTF8( argv[4] ) ) );
+            nlohmann::json stats = nlohmann::json::parse( SHAREDCOPPER::SchStats( h ) );
             rc = net.value( "ok", false ) ? 0 : 1;
             result = stats.dump();
         }
@@ -440,14 +440,14 @@ int main( int argc, char** argv )
             // (sch_exports.h) on the schematic as loaded, its files written into the folder
             namespace fs = std::filesystem;
             std::string    kind = argv[4];
-            nlohmann::json r = nlohmann::json::parse( kind == "plot" ? KICADWEB::SchPlotJob( h, argv[5] )
-                                                                     : KICADWEB::SchNetlistJob( h, argv[5] ) );
+            nlohmann::json r = nlohmann::json::parse( kind == "plot" ? SHAREDCOPPER::SchPlotJob( h, argv[5] )
+                                                                     : SHAREDCOPPER::SchNetlistJob( h, argv[5] ) );
 
             for( nlohmann::json& f : r["files"] )
             {
                 fs::path path = fs::path( argv[6] ) / f.value( "name", "" );
                 fs::create_directories( path.parent_path() );
-                std::ofstream( path, std::ios::binary ) << KICADWEB::SchBase64Decode( f.value( "data", "" ) );
+                std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) );
                 f.erase( "data" );
             }
 
@@ -458,16 +458,16 @@ int main( int argc, char** argv )
         else if( sub == "nets" && argc == 5 )
         {
             std::ofstream file( argv[4], std::ios::binary );
-            file << KICADWEB::SchNets( h );
-            result = KICADWEB::SchStats( h );
+            file << SHAREDCOPPER::SchNets( h );
+            result = SHAREDCOPPER::SchStats( h );
         }
         else if( sub == "fidelity" && argc == 5 )
         {
             // As a document is made (server/src/projects.ts): duplicate KIIDs replaced, saved, and
             // that save loaded again (in a copy of the project next to it); the checks run on it
             namespace fs = std::filesystem;
-            int            dups = KICADWEB::SchReplaceDuplicateKiids( h );
-            nlohmann::json first = nlohmann::json::parse( KICADWEB::SchCollabSave( h ) );
+            int            dups = SHAREDCOPPER::SchReplaceDuplicateKiids( h );
+            nlohmann::json first = nlohmann::json::parse( SHAREDCOPPER::SchCollabSave( h ) );
             fs::path       in( argv[3] );
             fs::path       dir = fs::absolute( in ).parent_path();
             fs::path       copy = dir.string() + "-resaved";
@@ -477,7 +477,7 @@ int main( int argc, char** argv )
             for( const auto& [rel, text] : first.items() )
                 std::ofstream( copy / rel, std::ios::binary ) << text.get<std::string>();
 
-            int h2 = KICADWEB::SchLoad( wxString::FromUTF8( ( copy / in.filename() ).string() ), false, &err );
+            int h2 = SHAREDCOPPER::SchLoad( wxString::FromUTF8( ( copy / in.filename() ).string() ), false, &err );
 
             if( !h2 )
             {
@@ -485,8 +485,8 @@ int main( int argc, char** argv )
                 return 1;
             }
 
-            nlohmann::json second = nlohmann::json::parse( KICADWEB::SchCollabSave( h2 ) );
-            nlohmann::json j = nlohmann::json::parse( KICADWEB::SchFidelityReport( h2, 40 ) );
+            nlohmann::json second = nlohmann::json::parse( SHAREDCOPPER::SchCollabSave( h2 ) );
+            nlohmann::json j = nlohmann::json::parse( SHAREDCOPPER::SchFidelityReport( h2, 40 ) );
             j["duplicates"] = dups;
             j["fixedPoint"] = first == second;
 
@@ -508,7 +508,7 @@ int main( int argc, char** argv )
                 break;
             }
 
-            j["apply"] = nlohmann::json::parse( KICADWEB::SchApplyRoundTrip( h2 ) );
+            j["apply"] = nlohmann::json::parse( SHAREDCOPPER::SchApplyRoundTrip( h2 ) );
             std::ofstream( argv[4], std::ios::binary ) << j.dump();
             result = nlohmann::json{ { "protobuf", j["protobuf"].value( "same", 0 ) },
                                      { "sexpr", j["sexpr"].value( "same", 0 ) },
@@ -542,7 +542,7 @@ int main( int argc, char** argv )
             if( !opts.contains( "name" ) )
                 opts["name"] = argv[3];
 
-            r = nlohmann::json::parse( KICADWEB::AutorouteExportDsn( h, opts.dump() ) );
+            r = nlohmann::json::parse( SHAREDCOPPER::AutorouteExportDsn( h, opts.dump() ) );
 
             if( r.value( "ok", false ) )
             {
@@ -552,9 +552,9 @@ int main( int argc, char** argv )
         }
         else
         {
-            r = nlohmann::json::parse( KICADWEB::AutorouteImportSes( h, readText( argv[3] ), options ) );
+            r = nlohmann::json::parse( SHAREDCOPPER::AutorouteImportSes( h, readText( argv[3] ), options ) );
 
-            if( r.value( "ok", false ) && !KICADWEB::SaveBoard( h, wxString::FromUTF8( argv[4] ), &err ) )
+            if( r.value( "ok", false ) && !SHAREDCOPPER::SaveBoard( h, wxString::FromUTF8( argv[4] ), &err ) )
             {
                 fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
                 return 1;
@@ -593,7 +593,7 @@ int main( int argc, char** argv )
         if( isExport )
         {
             std::string options = argc > 5 ? readText( argv[5] ) : std::string( "{}" );
-            std::string out = KICADWEB::McadExport( h, options );
+            std::string out = SHAREDCOPPER::McadExport( h, options );
             r = nlohmann::json::parse( out );
 
             if( r.value( "ok", false ) )
@@ -615,9 +615,9 @@ int main( int argc, char** argv )
         }
         else
         {
-            r = nlohmann::json::parse( KICADWEB::McadApply( h, readText( argv[4] ) ) );
+            r = nlohmann::json::parse( SHAREDCOPPER::McadApply( h, readText( argv[4] ) ) );
 
-            if( r.value( "ok", false ) && !KICADWEB::SaveBoard( h, wxString::FromUTF8( argv[5] ), &err ) )
+            if( r.value( "ok", false ) && !SHAREDCOPPER::SaveBoard( h, wxString::FromUTF8( argv[5] ), &err ) )
             {
                 fprintf( stderr, "save failed: %s\n", err.ToStdString().c_str() );
                 return 1;
@@ -650,13 +650,13 @@ int main( int argc, char** argv )
         if( !h )
             return 1;
 
-        nlohmann::json r = nlohmann::json::parse( KICADWEB::PcbExportJob( h, argv[3], argv[4] ) );
+        nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::PcbExportJob( h, argv[3], argv[4] ) );
 
         for( nlohmann::json& f : r["files"] )
         {
             fs::path path = fs::path( argv[5] ) / f.value( "name", "" );
             fs::create_directories( path.parent_path() );
-            std::ofstream( path, std::ios::binary ) << KICADWEB::SchBase64Decode( f.value( "data", "" ) );
+            std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) );
             f.erase( "data" );
         }
 
@@ -667,11 +667,11 @@ int main( int argc, char** argv )
     {
         namespace fs = std::filesystem;
         fs::create_directories( argv[3] );
-        nlohmann::json r = nlohmann::json::parse( KICADWEB::ImportBoard( argv[2], argc == 5 ? argv[4] : "auto", argv[3] ) );
+        nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::ImportBoard( argv[2], argc == 5 ? argv[4] : "auto", argv[3] ) );
 
         for( nlohmann::json& f : r["files"] )
         {
-            f["bytes"] = KICADWEB::SchBase64Decode( f.value( "data", "" ) ).size();
+            f["bytes"] = SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) ).size();
             f.erase( "data" );
         }
 
@@ -685,7 +685,7 @@ int main( int argc, char** argv )
         if( !h )
             return 1;
 
-        result = KICADWEB::Stats( h );
+        result = SHAREDCOPPER::Stats( h );
     }
     else
     {

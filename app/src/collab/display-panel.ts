@@ -4,7 +4,7 @@
 // (normal, dimmed or hidden: pcbnew's high contrast mode), the ratsnest on all or only visible
 // layers, the nets left out of the ratsnest (Hide Net in Ratsnest, from an item's right-click menu;
 // listed here to show them again), and the object opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
-// the core's viewer (kicadweb.viewer.v1.Configure) and are the user's own: remembered per board in
+// the core's viewer (sharedcopper.viewer.v1.Configure) and are the user's own: remembered per board in
 // the view state, never sent to collaborators.
 
 import type { CoreClient } from "../client";
@@ -135,7 +135,7 @@ export class DisplayPanel {
 
   /** Draw with the settings (at start, from the view state). */
   async init() {
-    await this.core.request("kicadweb.viewer.v1.Configure", { ...this.settings });
+    await this.core.request("sharedcopper.viewer.v1.Configure", { ...this.settings });
   }
 
   async set(change: Partial<DisplaySettings>) {
@@ -148,7 +148,7 @@ export class DisplayPanel {
   }
 
   private async apply(change: Partial<DisplaySettings>, final: boolean) {
-    await this.core.request("kicadweb.viewer.v1.Configure", change);
+    await this.core.request("sharedcopper.viewer.v1.Configure", change);
     if (final) this.onChange(this.current);
   }
 }

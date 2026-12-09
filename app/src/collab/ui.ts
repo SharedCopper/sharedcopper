@@ -3,7 +3,7 @@
 // Page wiring for a collaborative session (`/?doc=<id>&name=<you>`): connect, open the server's
 // snapshot of the board, wire the tools (Select, Route, Zone, Place Footprint), the universal
 // Properties Inspector, the Right-Click Context Menu, the Change Footprint dialog, presence
-// overlay, DRC, the History and MCAD panels, and keyboard shortcuts. Test hooks on window.kicadweb.collab.
+// overlay, DRC, the History and MCAD panels, and keyboard shortcuts. Test hooks on window.sharedcopper.collab.
 
 import type { CoreClient } from "../client";
 import type {
@@ -249,7 +249,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const saved = structuredClone(viewState.state);
 
   // Net name -> net code map (used for click-to-highlight net in Inspector and Context Menu)
-  const { nets } = await page.client.request("kicadweb.board.v1.Nets", {});
+  const { nets } = await page.client.request("sharedcopper.board.v1.Nets", {});
   const netCodeByName = new Map<string, number>(nets.map((n) => [n.name, n.code]));
   const highlightNetByName = async (netName: string) => {
     const code = netCodeByName.get(netName);
@@ -318,7 +318,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
 
   const updateUnrouted = async () => {
-    const { edges } = await page.client.request("kicadweb.board.v1.Ratsnest", {});
+    const { edges } = await page.client.request("sharedcopper.board.v1.Ratsnest", {});
     unroutedLine.textContent = `${edges.length} unrouted`;
   };
 
@@ -355,7 +355,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   const setGrid = async (nmVal: number) => {
     setMoveGrid(nmVal);
-    await page.client.request("kicadweb.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
+    await page.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
   };
   gridSelect.replaceChildren(
     ...GRIDS.map(([label, nmVal]) => Object.assign(document.createElement("option"), { value: String(nmVal), textContent: label })),
@@ -456,7 +456,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fillMode: zf<HTMLSelectElement>("fillMode").value as ZoneSettings["fillMode"],
     name: zf<HTMLInputElement>("name").value,
   });
-  showZoneSettings((await page.client.request("kicadweb.zone.v1.Defaults", { layer: route.activeLayer })).settings);
+  showZoneSettings((await page.client.request("sharedcopper.zone.v1.Defaults", { layer: route.activeLayer })).settings);
 
   const snapToGrid = (p: { x: number; y: number }) => {
     const g = Number(gridSelect.value) || 100_000;
@@ -506,7 +506,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneTitle.textContent = kiid ? "Selected zone settings" : "New zone settings";
     if (kiid) {
       zoneFormWrap.open = true;
-      const { info } = await page.client.request("kicadweb.zone.v1.Info", { kiid });
+      const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
       if (info) showZoneSettings(info.settings);
     }
   };
@@ -516,14 +516,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (!selectedZone) return;
     const kiid = selectedZone;
     void session
-      .edit(() => page.client.request("kicadweb.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }))
+      .edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }))
       .then((r) => page.status(r.ok ? "Zone updated and refilled" : `Zone update refused: ${r.error}`));
   });
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
 
   const fillAll = async (unfill = false) => {
     page.status(unfill ? "Unfilling zones…" : "Filling zones…");
-    const r = await session.edit(() => page.client.request("kicadweb.zone.v1.Fill", { kiids: [], unfill }));
+    const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids: [], unfill }));
     page.status(
       r.ok
         ? `${unfill ? "Unfilled" : "Filled"} ${(r as { zones?: number }).zones ?? ""} zones locally (${((r as { ms?: number }).ms ?? 0).toFixed(0)} ms)`
@@ -587,14 +587,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
 
   const updateFootprintById = async (kiid: string) => {
-    const { id } = await page.client.request("kicadweb.edit.v1.FootprintLibId", { kiid });
+    const { id } = await page.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
     await fplib.load().catch(() => null);
     if (!id || !fplib.has(id.lib)) {
       page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in KiCad's official libraries`);
       return;
     }
     await fplib.ensure(id.lib);
-    const r = await session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
+    const r = await session.edit(() => page.client.request("sharedcopper.edit.v1.UpdateFootprint", { kiid }));
     const ref = inspector.shownFootprint?.reference ?? "";
     page.status(r.ok ? `Updated ${ref} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
   };
@@ -805,13 +805,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
               done({ kind: "point", ...snapToGrid(world) });
               return;
             }
-            const { items } = await page.client.request("kicadweb.select.v1.Candidates", { x: world.x, y: world.y });
+            const { items } = await page.client.request("sharedcopper.select.v1.Candidates", { x: world.x, y: world.y });
             const c = items[0];
             if (!c) {
               page.status(`${prompt} Nothing there: click an item (Esc cancels)`);
               return;
             }
-            const { info } = await page.client.request("kicadweb.edit.v1.ItemInfo", { kiid: c.uuid });
+            const { info } = await page.client.request("sharedcopper.edit.v1.ItemInfo", { kiid: c.uuid });
             const at = info ? { x: info.x, y: info.y } : { x: c.bbox[0] + c.bbox[2] / 2, y: c.bbox[1] + c.bbox[3] / 2 };
             done({ kind: "item", kiid: c.uuid, text: c.text, ...at });
           })();
@@ -1306,12 +1306,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,
-    ratsnest: () => page.client.request("kicadweb.board.v1.Ratsnest", {}).then((r) => r.edges),
-    moveFeedback: () => page.client.request("kicadweb.board.v1.MoveFeedback", {}),
+    ratsnest: () => page.client.request("sharedcopper.board.v1.Ratsnest", {}).then((r) => r.edges),
+    moveFeedback: () => page.client.request("sharedcopper.board.v1.MoveFeedback", {}),
     decouplingDialog,
-    decouplingLinks: () => page.client.request("kicadweb.board.v1.DecouplingLinks", {}).then((r) => r.links),
-    decouplingCandidates: () => page.client.request("kicadweb.board.v1.DecouplingCandidates", {}).then((r) => r.caps),
-    setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("kicadweb.edit.v1.SetFields", { changes })),
+    decouplingLinks: () => page.client.request("sharedcopper.board.v1.DecouplingLinks", {}).then((r) => r.links),
+    decouplingCandidates: () => page.client.request("sharedcopper.board.v1.DecouplingCandidates", {}).then((r) => r.caps),
+    setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("sharedcopper.edit.v1.SetFields", { changes })),
     zoneTool,
     zoneEditor,
     drawing,
@@ -1322,7 +1322,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     placeTool,
     openChooser,
     fillAll,
-    zoneInfo: (kiid: string) => page.client.request("kicadweb.zone.v1.Info", { kiid }).then((r) => r.info),
+    zoneInfo: (kiid: string) => page.client.request("sharedcopper.zone.v1.Info", { kiid }).then((r) => r.info),
     selectZone: (kiid: string) => tool.select([kiid]),
     select: (kiids: string[]) => tool.select(kiids),
     selectionPanel,
@@ -1333,15 +1333,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     mcad,
     /** What the MCAD panel rings on the canvas (a box, nm), or null. */
     mcadRing: () => overlay.ring,
-    candidates: (x: number, y: number) => page.client.request("kicadweb.select.v1.Candidates", { x, y }).then((r) => r.items),
-    routerInfo: () => page.client.request("kicadweb.router.v1.Info", {}),
+    candidates: (x: number, y: number) => page.client.request("sharedcopper.select.v1.Candidates", { x, y }).then((r) => r.items),
+    routerInfo: () => page.client.request("sharedcopper.router.v1.Info", {}),
     async boardHash() {
-      const { data } = await page.client.request("kicadweb.board.v1.Save", {});
+      const { data } = await page.client.request("sharedcopper.board.v1.Save", {});
       return sha256(data);
     },
     /** The board the canvas draws: the live one, or the version the History panel shows. */
     async shownBoardHash() {
-      const { data } = await page.client.request("kicadweb.board.v1.Save", { board: view.shownBoard });
+      const { data } = await page.client.request("sharedcopper.board.v1.Save", { board: view.shownBoard });
       return sha256(data);
     },
     async serverHash() {
@@ -1349,42 +1349,42 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return { seq, hash: await sha256(data) };
     },
     async boardText() {
-      const { data } = await page.client.request("kicadweb.board.v1.Save", {});
+      const { data } = await page.client.request("sharedcopper.board.v1.Save", {});
       return new TextDecoder().decode(data);
     },
-    list: (cls: string, limit = 0) => page.client.request("kicadweb.board.v1.List", { class: cls, limit }).then((r) => r.items),
-    info: (kiid: string) => page.client.request("kicadweb.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
-    fingerprint: (kiid: string) => page.client.request("kicadweb.collab.v1.Fingerprint", { kiid }).then((r) => r.fp),
+    list: (cls: string, limit = 0) => page.client.request("sharedcopper.board.v1.List", { class: cls, limit }).then((r) => r.items),
+    info: (kiid: string) => page.client.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((r) => r.info),
+    fingerprint: (kiid: string) => page.client.request("sharedcopper.collab.v1.Fingerprint", { kiid }).then((r) => r.fp),
     overlay,
-    placementBoxes: (kiids: string[]) => page.client.request("kicadweb.edit.v1.PlacementBoxes", { kiids }).then((r) => r.items),
+    placementBoxes: (kiids: string[]) => page.client.request("sharedcopper.edit.v1.PlacementBoxes", { kiids }).then((r) => r.items),
     relativeInfo: (kiids: string[], reference: RelativeReference) =>
-      page.client.request("kicadweb.edit.v1.PositionRelativeInfo", { kiids, reference }),
+      page.client.request("sharedcopper.edit.v1.PositionRelativeInfo", { kiids, reference }),
     moveBy: async (kiids: string[], dx: number, dy: number) => {
-      const b = await session.beginDrag(() => page.client.request("kicadweb.edit.v1.DragBegin", { kiids }));
+      const b = await session.beginDrag(() => page.client.request("sharedcopper.edit.v1.DragBegin", { kiids }));
       if (!b.ok) return b;
       return session.endDrag(() => {
-        page.client.notify("kicadweb.edit.v1.DragMove", { dx, dy });
-        return page.client.request("kicadweb.edit.v1.DragEnd", {});
+        page.client.notify("sharedcopper.edit.v1.DragMove", { dx, dy });
+        return page.client.request("sharedcopper.edit.v1.DragEnd", {});
       });
     },
     setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
-      session.edit(() => page.client.request("kicadweb.edit.v1.SetProps", { kiid, values })),
-    remove: (kiids: string[]) => session.edit(() => page.client.request("kicadweb.edit.v1.Delete", { kiids })),
+      session.edit(() => page.client.request("sharedcopper.edit.v1.SetProps", { kiid, values })),
+    remove: (kiids: string[]) => session.edit(() => page.client.request("sharedcopper.edit.v1.Delete", { kiids })),
     exchangeFootprints: async (request: FootprintExchangeRequest, libs: string[]) => {
       for (const lib of libs) await fplib.ensure(lib);
-      return session.edit(() => page.client.request("kicadweb.edit.v1.ExchangeFootprints", request));
+      return session.edit(() => page.client.request("sharedcopper.edit.v1.ExchangeFootprints", request));
     },
     updateFootprint: async (kiid: string, lib: string) => {
       await fplib.ensure(lib);
-      return session.edit(() => page.client.request("kicadweb.edit.v1.UpdateFootprint", { kiid }));
+      return session.edit(() => page.client.request("sharedcopper.edit.v1.UpdateFootprint", { kiid }));
     },
-    footprintInfo: (ref: string) => page.client.request("kicadweb.edit.v1.FootprintInfo", { ref }).then((r) => r.info),
+    footprintInfo: (ref: string) => page.client.request("sharedcopper.edit.v1.FootprintInfo", { ref }).then((r) => r.info),
     toClient(x: number, y: number) {
       const p = view.worldToCss(x, y);
       const r = page.stage.getBoundingClientRect();
       return p ? { x: r.left + p.x, y: r.top + p.y } : null;
     },
   };
-  Object.assign((window as unknown as { kicadweb: object }).kicadweb ?? {}, { collab: api });
+  Object.assign((window as unknown as { sharedcopper: object }).sharedcopper ?? {}, { collab: api });
   return api;
 }

@@ -19,7 +19,7 @@ with Kiface renamed to KifaceSch, and the program defines both.  The
 KIFACE_GETTER clash does not arise: neither eeschema.cpp nor pcbnew.cpp
 is linked.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -29,7 +29,7 @@ Assisted-by: Claude Code
  3 files changed, 78 insertions(+), 12 deletions(-)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 9bee8b5e316f410169eb2cd00d017376cde117e6..a6edc9e78fc74a58070b02f935067e315da9f17b 100644
+index 3b0a89528b23856c3c874bd6f21d7c9bfdb4b76a..b8acdc08d2ceed4eaa1c0d0ab96b5c1f6fe86ac6 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1165,7 +1165,12 @@ add_subdirectory( common )
@@ -47,7 +47,7 @@ index 9bee8b5e316f410169eb2cd00d017376cde117e6..a6edc9e78fc74a58070b02f935067e31
  endif()
  
 diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
-index 408cbcc3ea6a33edc6a85181d912b09a4dd36f9f..2ad530b5835ffeeb5d7385cac0cc768aa86ccce4 100644
+index 408cbcc3ea6a33edc6a85181d912b09a4dd36f9f..b1b95bc9817808059b50d3067e6b55c3c02a6cfa 100644
 --- a/eeschema/CMakeLists.txt
 +++ b/eeschema/CMakeLists.txt
 @@ -682,11 +682,36 @@ if( APPLE )
@@ -55,7 +55,7 @@ index 408cbcc3ea6a33edc6a85181d912b09a4dd36f9f..2ad530b5835ffeeb5d7385cac0cc768a
  
  
 +if( KICAD_WEB_CORE )
-+    # KiCadWeb headless core: eeschema's engine (schematic model, file I/O, connectivity, ERC,
++    # SharedCopper headless core: eeschema's engine (schematic model, file I/O, connectivity, ERC,
 +    # netlist exporters, tools) without the editor UI.  Dialogs, widgets, printing, the
 +    # simulator's frames and its ngspice binding, diff/merge and the job handler are dropped; so
 +    # are the importers that need libraries the web core does not build (OrCAD and PADS embed

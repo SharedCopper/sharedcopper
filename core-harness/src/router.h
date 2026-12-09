@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb interactive router: KiCad's own push-and-shove router (PNS::ROUTER behind
+ * SharedCopper interactive router: KiCad's own push-and-shove router (PNS::ROUTER behind
  * PNS::TOOL_BASE and PNS_KICAD_IFACE) driven call by call from the web UI, instead of by
  * ROUTER_TOOL's coroutine event loop (plans/prototype.md, M4: approach (b)). Each call is one UI
  * event (pointer moved, click, key); the logic is ROUTER_TOOL's (pcbnew/router/router_tool.cpp:
@@ -19,12 +19,12 @@
  * and "ops" (when the call committed) are the captured ops of the whole interaction.
  */
 
-#ifndef KICADWEB_ROUTER_H
-#define KICADWEB_ROUTER_H
+#ifndef SHAREDCOPPER_ROUTER_H
+#define SHAREDCOPPER_ROUTER_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Start routing at a point (click with the route tool): from the item under it (pad, track, via)
 /// or from empty space, on @a aLayer (a board copper layer; -1: the active layer) unless the start
@@ -77,6 +77,6 @@ std::string RouterDragCancel( int aBoard );
 
 /// The board's view is about to change (a viewer attached or freed): the router lets go of it.
 void RouterViewChanged( int aBoard );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

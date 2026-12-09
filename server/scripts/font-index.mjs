@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The pinned fonts' index (web/font/fontconfig_web.cpp's KICADWEB_FontIndex) as the server serves it at
+// The pinned fonts' index (web/font/fontconfig_web.cpp's SHAREDCOPPER_FontIndex) as the server serves it at
 // /fonts/index.tsv, for what serves the app without the server: `scripts/app-assets.sh` and the browser
 // tests' own file servers (app/test/*.mjs). Prints it.
 //

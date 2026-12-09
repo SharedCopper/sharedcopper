@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic drawing tools: eeschema's SCH_LINE_WIRE_BUS_TOOL (wires, buses, graphic
+ * SharedCopper schematic drawing tools: eeschema's SCH_LINE_WIRE_BUS_TOOL (wires, buses, graphic
  * lines) and SCH_DRAWING_TOOLS (no-connect flags, junctions, wire-to-bus entries, labels, text)
  * registered with the selection tools (sch_selection.h) and driven one UI event per call. KiCad
  * patch 0052 gives the tools' loops host steps (HostDraw*, HostSingle*, HostTwoClick*) around
@@ -20,12 +20,12 @@
  * "message"? (eeschema's status text, e.g. why a junction was refused)}.
  */
 
-#ifndef KICADWEB_SCH_DRAWING_H
-#define KICADWEB_SCH_DRAWING_H
+#ifndef SHAREDCOPPER_SCH_DRAWING_H
+#define SHAREDCOPPER_SCH_DRAWING_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Make @a aTool the active tool (anything in progress with the previous one is dropped).
 std::string SchDrawTool( int aSch, const std::string& aTool );
@@ -73,6 +73,6 @@ std::string SchDrawSheetPlace( int aSch, const std::string& aProps );
 
 /// The sheet shown changed or the viewer goes: drop anything in progress (sch_selection.cpp).
 void SchDrawReset( int aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

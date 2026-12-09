@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Find / Find and Replace and the net navigator without a frame (sch_find.h). The candidate
+ * SharedCopper: Find / Find and Replace and the net navigator without a frame (sch_find.h). The candidate
  * lists, the sheet order and the replace loops are SCH_FIND_REPLACE_TOOL's (eeschema/tools/
  * sch_find_replace_tool.cpp: nextMatch(), FindNext(), ReplaceAndFindNext(), ReplaceAll()) with the frame's
  * state as arguments; the matching and replacing are KiCad's own (SCH_ITEM::Matches() / Replace()). The net
@@ -275,7 +275,7 @@ json matchJson( SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheet, UNITS_PROVIDER& a
 } // namespace
 
 
-std::string KICADWEB::SchFind( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchFind( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -347,7 +347,7 @@ std::string KICADWEB::SchFind( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchReplace( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchReplace( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -392,7 +392,7 @@ std::string KICADWEB::SchReplace( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchReplaceAll( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchReplaceAll( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -522,7 +522,7 @@ std::string KICADWEB::SchReplaceAll( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchNetNavigatorNets( int aSch )
+std::string SHAREDCOPPER::SchNetNavigatorNets( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -542,7 +542,7 @@ std::string KICADWEB::SchNetNavigatorNets( int aSch )
 }
 
 
-std::string KICADWEB::SchNetNavigatorNet( int aSch, const std::string& aNet )
+std::string SHAREDCOPPER::SchNetNavigatorNet( int aSch, const std::string& aNet )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -638,7 +638,7 @@ std::optional<SCH_SHEET_PATH> subSheet( SCHEMATIC& aSch, const json& aIn, std::s
 } // namespace
 
 
-std::string KICADWEB::SchSheetRename( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSheetRename( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -672,7 +672,7 @@ std::string KICADWEB::SchSheetRename( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchSheetSetPage( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSheetSetPage( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 

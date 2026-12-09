@@ -13,7 +13,7 @@ Emscripten's <GLES2/gl2.h> after GLAD, and its prototypes collide with
 GLAD's macros ("redefinition of 'glad_glClear' as different kind of
 symbol").  GLAD already declares everything, so mark GLES2 as included.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---

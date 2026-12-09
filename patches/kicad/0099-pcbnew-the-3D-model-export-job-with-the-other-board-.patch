@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 pcbnew/exporters/step/pcb_export_jobs_3d.cpp
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index 5bdd56a652122dd7f0b5882cbd6aba096d68893c..c604ecf19de975aa58431375abf57b79eee5c289 100644
+index e07179a3b703c3b1fa0a7d005234d8e1d0e27413..b3bb0585a2d9c53c6567e97d16549b91eb4adf36 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -300,6 +300,7 @@ set( PCBNEW_EXPORTERS

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's Symbol Fields Table and bill of materials (plans/parity.md M10 c), on KiCad's own
+ * SharedCopper: eeschema's Symbol Fields Table and bill of materials (plans/parity.md M10 c), on KiCad's own
  * model without its dialog.
  *
  * The table is SYMBOL_FIELDS_EDITOR_GRID_DATA_MODEL over the hierarchy's non-power symbols, with the
@@ -28,14 +28,14 @@
  * (pending edits), "symbols" (references in the table), "fieldCaseConflicts"}.
  */
 
-#ifndef KICADWEB_SCH_FIELDS_TABLE_H
-#define KICADWEB_SCH_FIELDS_TABLE_H
+#ifndef SHAREDCOPPER_SCH_FIELDS_TABLE_H
+#define SHAREDCOPPER_SCH_FIELDS_TABLE_H
 
 #include <string>
 
 class SCHEMATIC;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The collaborative item that is the project's own BOM presets and format presets.
 inline constexpr const char* BOM_PRESETS_KIID = "bom-presets";
@@ -102,6 +102,6 @@ std::string SchBomPresetsState( SCHEMATIC& aSch );
 
 /// Set them from an op state. False (with why) when the state is not one.
 bool SchBomSetPresetsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: kicad-cli's board exports on a loaded board (pcb_exports.h). kicad-cli's command objects
+ * SharedCopper: kicad-cli's board exports on a loaded board (pcb_exports.h). kicad-cli's command objects
  * (kicad/cli/command_pcb_export_*.cpp, command_export_bom.cpp) parse the options as kicad-cli's argument
  * parser does and send their job through the headless KIWAY; RunPcbJob() runs it with KiCad's PCB_EXPORT_JOBS
  * (KiCad patch 0081) on this call's board. Compiled against pcbnew's headers.
@@ -63,7 +63,7 @@ struct EXPORT_CALL
     int                        handle = 0;
     BOARD*                     board = nullptr;
     wxString                   dir;
-    KICADWEB::REPORT_COLLECTOR reporter;
+    SHAREDCOPPER::REPORT_COLLECTOR reporter;
     std::vector<wxString>      outputs;
     bool                       ran = false;
 };
@@ -274,7 +274,7 @@ bool arguments( const std::string& aCommand, const std::string& aJson, const std
 } // namespace
 
 
-int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter )
+int SHAREDCOPPER::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter )
 {
     if( !g_call )
         return CLI::EXIT_CODES::ERR_UNKNOWN;
@@ -295,7 +295,7 @@ int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aPro
             },
             [handle]( BOARD* )
             {
-                return KICADWEB::GetToolManager( handle );
+                return SHAREDCOPPER::GetToolManager( handle );
             } );
 
     // PCBNEW_JOBS_HANDLER's registrations for these jobs
@@ -343,15 +343,15 @@ int KICADWEB::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aPro
 }
 
 
-void KICADWEB::AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
-                             const std::string& aJobType, int ( PCB_EXPORT_JOBS::*aRun )( JOB* ) )
+void SHAREDCOPPER::AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
+                                 const std::string& aJobType, int ( PCB_EXPORT_JOBS::*aRun )( JOB* ) )
 {
     addedCommands()[aCommand] = std::move( aMake );
     addedJobs()[aJobType] = aRun;
 }
 
 
-std::string KICADWEB::PcbExportJob( int aBoard, const std::string& aCommand, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::PcbExportJob( int aBoard, const std::string& aCommand, const std::string& aOptionsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -387,7 +387,7 @@ std::string KICADWEB::PcbExportJob( int aBoard, const std::string& aCommand, con
     EXPORT_CALL call;
     call.handle = aBoard;
     call.board = board;
-    call.dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/kicadweb-pcb-export-%d" ), ++g_serial );
+    call.dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-pcb-export-%d" ), ++g_serial );
     wxFileName::Mkdir( call.dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
 
     int            code;

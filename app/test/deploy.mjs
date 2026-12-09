@@ -66,13 +66,13 @@ async function openClient(name, path) {
   if (path) {
     const t = Date.now();
     await page.goto(`${base}${path}${path.includes("?") ? "&" : "?"}name=${name}`);
-    await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 180000 });
     c.openMs = Date.now() - t;
   }
   return c;
 }
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
-const info = (c, kiid) => ev(c, (k) => window.kicadweb.collab.info(k), kiid);
+const info = (c, kiid) => ev(c, (k) => window.sharedcopper.collab.info(k), kiid);
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${phase}-${name}-${c.name}.png`) });
 
 async function waitIn(c, fn, arg, timeout = 20000) {
@@ -85,18 +85,18 @@ async function waitIn(c, fn, arg, timeout = 20000) {
 }
 
 async function settle(list) {
-  for (const c of list) await ev(c, () => window.kicadweb.collab.session.settled());
-  const seq = (await ev(list[0], () => window.kicadweb.collab.serverHash())).seq;
-  for (const c of list) await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
-  for (const c of list) await ev(c, () => window.kicadweb.collab.session.settled());
+  for (const c of list) await ev(c, () => window.sharedcopper.collab.session.settled());
+  const seq = (await ev(list[0], () => window.sharedcopper.collab.serverHash())).seq;
+  for (const c of list) await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of list) await ev(c, () => window.sharedcopper.collab.session.settled());
 }
 
 /** Every client's copy and the server's save hash the same. */
 async function converged(list, label) {
   await settle(list);
   const hashes = [];
-  for (const c of list) hashes.push(await ev(c, () => window.kicadweb.collab.boardHash()));
-  const s = await ev(list[0], () => window.kicadweb.collab.serverHash());
+  for (const c of list) hashes.push(await ev(c, () => window.sharedcopper.collab.boardHash()));
+  const s = await ev(list[0], () => window.sharedcopper.collab.serverHash());
   const ok = hashes.every((h) => h === s.hash);
   step({ name: `converged: ${label}`, ok, seq: s.seq, server: s.hash.slice(0, 16), clients: hashes.map((h) => h.slice(0, 16)) });
   return s;
@@ -105,7 +105,7 @@ async function converged(list, label) {
 /** A page point where the hit test returns the footprint (scans its bounding box). */
 async function grabPoint(c, kiid, body = false) {
   return ev(c, async ([k, body]) => {
-    const api = window.kicadweb.collab;
+    const api = window.sharedcopper.collab;
     const i = await api.info(k);
     const st = document.getElementById("stage").getBoundingClientRect();
     const cands = [[i.x, i.y]];
@@ -133,7 +133,7 @@ async function uiDownload(c, file) {
 }
 
 async function footprintByRef(c, ref) {
-  const fps = await ev(c, () => window.kicadweb.collab.list("FOOTPRINT"));
+  const fps = await ev(c, () => window.sharedcopper.collab.list("FOOTPRINT"));
   for (const f of fps) if (f.ref === ref) return f;
   throw new Error(`no footprint ${ref}`);
 }
@@ -156,7 +156,7 @@ try {
     await Promise.all([L.page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 }), L.page.click("#submit")]);
     const page = new URL(L.page.url()).pathname;
     const id = (await (await get(`/api/repos${page}`)).json()).boards[0].id;
-    await L.page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    await L.page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 180000 });
     step({ name: "upload via the list page, editor opens", ok: true, id, ms: Date.now() - t0 });
     await shot(L, "uploaded");
     await L.page.context().close();
@@ -168,7 +168,7 @@ try {
     const B = await openClient("Bob", page);
     result.openMs = { Alice: A.openMs, Bob: B.openMs };
     await shot(A, "open");
-    const stats = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT").then((f) => f.length));
+    const stats = await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT").then((f) => f.length));
     step({ name: "board renders in both", ok: stats > 0, footprints: stats });
 
     // ---- Alice drags a footprint with the mouse; Bob sees it
@@ -179,7 +179,7 @@ try {
     if (!from) throw new Error(`cannot grab ${moveRef}`);
     // pcbnew's default left drag ("drag selected"): click it first, then drag (a pad drags its footprint)
     await A.page.mouse.click(from.x, from.y);
-    await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0);
+    await waitIn(A, () => window.sharedcopper.collab.tool.selection.length > 0);
     await A.page.mouse.move(from.x, from.y);
     await A.page.mouse.down();
     for (let i = 1; i <= 12; i++) await A.page.mouse.move(from.x + i * 5, from.y + i * 2);
@@ -187,7 +187,7 @@ try {
     await shot(B, "alice-dragging");
     const t1 = Date.now();
     await A.page.mouse.up();
-    await waitIn(B, ([k, x, y]) => window.kicadweb.collab.info(k).then((i) => i && (i.x !== x || i.y !== y)), [F.kiid, before.x, before.y]);
+    await waitIn(B, ([k, x, y]) => window.sharedcopper.collab.info(k).then((i) => i && (i.x !== x || i.y !== y)), [F.kiid, before.x, before.y]);
     const after = await info(B, F.kiid);
     step({ name: `Alice drags ${moveRef}, Bob sees it`, ok: true, ms: Date.now() - t1, from: [before.x, before.y], to: [after.x, after.y] });
 
@@ -202,7 +202,7 @@ try {
     await B.page.fill("#prop-value", newValue);
     const t2 = Date.now();
     await B.page.press("#prop-value", "Enter");
-    await waitIn(A, ([k, v]) => window.kicadweb.collab.info(k).then((i) => i?.value === v), [G.kiid, newValue]);
+    await waitIn(A, ([k, v]) => window.sharedcopper.collab.info(k).then((i) => i?.value === v), [G.kiid, newValue]);
     step({ name: `Bob sets ${valueRef}'s Value, Alice sees it`, ok: true, ms: Date.now() - t2 });
 
     const conv = await converged([A, B], "after the edits");
@@ -237,7 +237,7 @@ try {
     step({ name: "KiCad 10.0 download identical to the one before the restart", ok: dl.sha256 === state.download.sha256, sha256: dl.sha256.slice(0, 16) });
 
     // One more edit for the crash test: the script SIGKILLs the container and compares
-    const r = await ev(C, (k) => window.kicadweb.collab.moveBy([k], 635000, 0), state.moved.kiid);
+    const r = await ev(C, (k) => window.sharedcopper.collab.moveBy([k], 635000, 0), state.moved.kiid);
     const conv2 = await converged([C], "after one more edit");
     state.crash = { seq: conv2.seq, hash: conv2.hash, move: r?.ok ?? r };
     await writeFile(statePath, JSON.stringify(state, null, 2));

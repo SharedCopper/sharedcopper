@@ -98,8 +98,8 @@ async function openClient(name, { proxied = false } = {}) {
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   const t = Date.now();
   await page.goto(`${base}/?doc=demo&name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
-  const drawnWith = await page.evaluate(() => window.kicadweb.rendererInfo());
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
+  const drawnWith = await page.evaluate(() => window.sharedcopper.rendererInfo());
   if (drawnWith?.renderer !== renderer)
     throw new Error(`${name}: asked for ${renderer}, drawn with ${JSON.stringify(drawnWith)}`);
   return { name, page, logs, sockets, openMs: Date.now() - t, renderer: drawnWith };
@@ -113,22 +113,22 @@ result.drawnWith = { Alice: A.renderer, Bob: B.renderer };
 
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const settle = async () => {
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled());
   // Both have applied everything the server sequenced
-  const seq = (await ev(A, () => window.kicadweb.collab.serverHash())).seq;
+  const seq = (await ev(A, () => window.sharedcopper.collab.serverHash())).seq;
   for (const c of [A, B])
-    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, seq, { timeout: 20000 });
-  for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.settled());
+    await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, seq, { timeout: 20000 });
+  for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled());
 };
 async function converged(label) {
   await settle();
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   const ok = a === b && b === s.hash;
   return { label, ok, seq: s.seq, alice: a.slice(0, 16), bob: b.slice(0, 16), server: s.hash.slice(0, 16) };
 }
-const info = (c, kiid) => ev(c, (k) => window.kicadweb.collab.info(k), kiid);
+const info = (c, kiid) => ev(c, (k) => window.sharedcopper.collab.info(k), kiid);
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
 const step = (s) => {
   result.steps.push(s);
@@ -137,7 +137,7 @@ const step = (s) => {
 /** A point on the page where a hit test returns the top-level item kiid (scans its bounding box). */
 async function grabPoint(c, kiid, body = false) {
   return ev(c, async ([k, body]) => {
-    const api = window.kicadweb.collab;
+    const api = window.sharedcopper.collab;
     const i = await api.info(k);
     const st = document.getElementById("stage").getBoundingClientRect();
     const cands = [[i.x, i.y]];
@@ -168,8 +168,8 @@ async function waitIn(c, fn, arg, timeout = 15000) {
 
 try {
   // ---- pick test items (on Alice; both have the same board)
-  const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
-  const tracks = await ev(A, () => window.kicadweb.collab.list("PCB_TRACK"));
+  const fps = await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"));
+  const tracks = await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK"));
   const unlocked = fps.filter((f) => !f.locked && f.bbox[2] > 2e6 && f.bbox[3] > 2e6).sort((p, q) => p.x - q.x || p.y - q.y);
   if (unlocked.length < 8) throw new Error(`need 8 unlocked footprints, have ${unlocked.length}`);
   const [F1, F2, F3, F4, F5, F6, F7] = unlocked.slice(0, 7).map((f) => f.kiid);
@@ -179,10 +179,10 @@ try {
   const longest = [...tracks].sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3])).slice(0, 40);
   let T1 = null;
   for (const t of longest) {
-    const c = await ev(A, (p) => window.kicadweb.collab.toClient(p.x, p.y), center(t.bbox));
+    const c = await ev(A, (p) => window.sharedcopper.collab.toClient(p.x, p.y), center(t.bbox));
     const r = await A.page.evaluate(async (p) => {
       const st = document.getElementById("stage").getBoundingClientRect();
-      return window.kicadweb.collab.view.hitTest(p.x - st.left, p.y - st.top);
+      return window.sharedcopper.collab.view.hitTest(p.x - st.left, p.y - st.top);
     }, c);
     if (r && r.top === t.kiid) {
       T1 = { ...t, client: c };
@@ -200,7 +200,7 @@ try {
     if (!from) throw new Error("cannot grab F1");
     // pcbnew's default left drag ("drag selected"): click it first, then drag (a pad drags its footprint)
     await A.page.mouse.click(from.x, from.y);
-    await waitIn(A, () => window.kicadweb.collab.tool.selection.length > 0);
+    await waitIn(A, () => window.sharedcopper.collab.tool.selection.length > 0);
     await A.page.mouse.move(from.x, from.y);
     await A.page.mouse.down();
     for (let i = 1; i <= 10; i++) await A.page.mouse.move(from.x + i * 6, from.y + i * 3);
@@ -209,21 +209,21 @@ try {
     await shot(B, "01-dragging");
     const t = Date.now();
     await A.page.mouse.up();
-    const seen = await waitIn(B, ([k, x]) => window.kicadweb.collab.info(k).then((i) => i && i.x !== x), [F1, before.x]);
+    const seen = await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i && i.x !== x), [F1, before.x]);
     const after = await info(B, F1);
     const atAlice = await info(A, F1);
     step({ name: "Alice drags a footprint, Bob sees it", ok: after.x !== before.x, mouseUpToBobMs: Date.now() - t, waitMs: seen,
       from: [before.x, before.y], to: [after.x, after.y], atAlice: [atAlice.x, atAlice.y],
-      aliceLog: (await ev(A, () => window.kicadweb.collab.session.log)).slice(-4) });
+      aliceLog: (await ev(A, () => window.sharedcopper.collab.session.log)).slice(-4) });
   }
 
   // ---- demo 2: Alice clicks a track and presses Delete
   {
     await A.page.mouse.click(T1.client.x, T1.client.y);
-    await waitIn(A, (k) => window.kicadweb.collab.tool.selection.includes(k), T1.kiid);
+    await waitIn(A, (k) => window.sharedcopper.collab.tool.selection.includes(k), T1.kiid);
     const t = Date.now();
     await A.page.keyboard.press("Delete");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i === null), T1.kiid);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i === null), T1.kiid);
     step({ name: "Alice deletes a track, Bob sees it", ok: true, keyToBobMs: Date.now() - t });
   }
 
@@ -237,11 +237,11 @@ try {
     await A.page.fill("#prop-reference", "EDIT1");
     const t = Date.now();
     await A.page.press("#prop-reference", "Enter");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
     step({ name: "Alice edits a reference, Bob sees it", ok: true, enterToBobMs: Date.now() - t, was: ref2 });
     await A.page.fill("#prop-value", "4k7-edited");
     await A.page.press("#prop-value", "Enter");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.value === "4k7-edited"), F2);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.value === "4k7-edited"), F2);
     step({ name: "Alice edits a value, Bob sees it", ok: true });
   }
 
@@ -250,8 +250,8 @@ try {
     const box = await A.page.evaluate(() => document.getElementById("stage").getBoundingClientRect().toJSON());
     await A.page.mouse.move(box.left + 300, box.top + 250);
     await B.page.mouse.move(box.left + 500, box.top + 350);
-    const aSeen = await waitIn(B, () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.name === "Alice" && p.presence.cursor));
-    const bSeen = await waitIn(A, () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.name === "Bob" && p.presence.cursor));
+    const aSeen = await waitIn(B, () => [...window.sharedcopper.collab.session.peers.values()].some((p) => p.name === "Alice" && p.presence.cursor));
+    const bSeen = await waitIn(A, () => [...window.sharedcopper.collab.session.peers.values()].some((p) => p.name === "Bob" && p.presence.cursor));
     await B.page.waitForTimeout(100);
     await shot(B, "02-cursors");
     await shot(A, "02-cursors");
@@ -263,31 +263,31 @@ try {
   {
     await A.page.mouse.click(10, 10); // focus the page, not the input
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.value !== "4k7-edited"), F2);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.value !== "4k7-edited"), F2);
     await A.page.keyboard.press("Control+z");
-    await waitIn(B, ([k, r]) => window.kicadweb.collab.info(k).then((i) => i.reference === r), [F2, ref2]);
+    await waitIn(B, ([k, r]) => window.sharedcopper.collab.info(k).then((i) => i.reference === r), [F2, ref2]);
     step({ name: "Alice undoes her two property edits, Bob sees it", ok: true });
     await A.page.keyboard.press("Control+Shift+z");
-    await waitIn(B, (k) => window.kicadweb.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i.reference === "EDIT1"), F2);
     step({ name: "Alice redoes the reference edit", ok: true });
     step({ name: "converged after undo/redo", ...(await converged("undo")) });
   }
 
   // ---- DRC on the server (Bob runs it; both get the markers, tagged with the seq)
   {
-    const seq = await ev(B, () => window.kicadweb.collab.session.serverSeq);
+    const seq = await ev(B, () => window.sharedcopper.collab.session.serverSeq);
     const t = Date.now();
     await B.page.click("#drc");
-    await waitIn(A, (s) => window.kicadweb.collab.session.drc?.seq === s, seq, 120000);
-    await waitIn(B, (s) => window.kicadweb.collab.session.drc?.seq === s, seq, 120000);
-    const drc = await ev(A, () => { const d = window.kicadweb.collab.session.drc; return { seq: d.seq, violations: d.violations, unconnected: d.unconnected, markers: d.markers.length, ms: d.ms }; });
+    await waitIn(A, (s) => window.sharedcopper.collab.session.drc?.seq === s, seq, 120000);
+    await waitIn(B, (s) => window.sharedcopper.collab.session.drc?.seq === s, seq, 120000);
+    const drc = await ev(A, () => { const d = window.sharedcopper.collab.session.drc; return { seq: d.seq, violations: d.violations, unconnected: d.unconnected, markers: d.markers.length, ms: d.ms }; });
     await B.page.waitForTimeout(100);
     await shot(A, "03-drc");
     step({ name: "DRC job on the server, markers for both", ok: drc.markers > 0, clickToResultMs: Date.now() - t, ...drc });
     // Alice moves something: the markers are now stale on both
-    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 1000000, 0), [F7]);
+    await ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 1000000, 0), [F7]);
     await settle();
-    const stale = await Promise.all([A, B].map((c) => ev(c, () => { const s = window.kicadweb.collab.session; return s.drc.seq < s.serverSeq && document.getElementById("drc-summary").textContent.includes("stale"); })));
+    const stale = await Promise.all([A, B].map((c) => ev(c, () => { const s = window.sharedcopper.collab.session; return s.drc.seq < s.serverSeq && document.getElementById("drc-summary").textContent.includes("stale"); })));
     await B.page.waitForTimeout(100);
     await shot(B, "04-drc-stale");
     step({ name: "DRC markers marked stale after an edit", ok: stale.every(Boolean) });
@@ -296,12 +296,12 @@ try {
   // ---- conflicts (edits made concurrent on purpose: both clients hold their sends, then release)
   const concurrent = async (fa, fb) => {
     await settle();
-    for (const c of [A, B]) await ev(c, () => window.kicadweb.collab.session.hold(true));
+    for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.hold(true));
     await fa();
     await fb();
-    await ev(A, () => window.kicadweb.collab.session.hold(false));
+    await ev(A, () => window.sharedcopper.collab.session.hold(false));
     await A.page.waitForTimeout(50); // Alice's group reaches the server first
-    await ev(B, () => window.kicadweb.collab.session.hold(false));
+    await ev(B, () => window.sharedcopper.collab.session.hold(false));
   };
   const conflict = async (name, expect) => {
     const c = await converged(name);
@@ -315,8 +315,8 @@ try {
   {
     const p0 = await info(A, F3);
     await concurrent(
-      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2000000, 2000000), [F3]),
-      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 1000000, 3000000), [F3]),
+      () => ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 2000000, 2000000), [F3]),
+      () => ev(B, ([k]) => window.sharedcopper.collab.moveBy([k], 1000000, 3000000), [F3]),
     );
     await conflict("both move the same footprint", async () => {
       const p = await info(A, F3);
@@ -328,8 +328,8 @@ try {
   {
     const p0 = await info(A, F3);
     await concurrent(
-      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2000000, 0), [F3]),
-      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F3]),
+      () => ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 2000000, 0), [F3]),
+      () => ev(B, ([k]) => window.sharedcopper.collab.moveBy([k], 0, 1000000), [F3]),
     );
     await conflict("both move the same footprint, different axes", async () => {
       const p = await info(A, F3);
@@ -341,8 +341,8 @@ try {
   {
     const p0 = await info(A, F4);
     await concurrent(
-      () => ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 1500000, 1500000), [F4]),
-      () => ev(B, ([k]) => window.kicadweb.collab.setProps(k, { Reference: "MERGED" }), [F4]),
+      () => ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 1500000, 1500000), [F4]),
+      () => ev(B, ([k]) => window.sharedcopper.collab.setProps(k, { Reference: "MERGED" }), [F4]),
     );
     await conflict("move and rename the same footprint", async () => {
       const p = await info(B, F4);
@@ -353,12 +353,12 @@ try {
   // C3: Alice deletes F5 while Bob moves it -> Bob's edit rejected, F5 stays deleted everywhere
   {
     await concurrent(
-      () => ev(A, ([k]) => window.kicadweb.collab.remove([k]), [F5]),
-      () => ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F5]),
+      () => ev(A, ([k]) => window.sharedcopper.collab.remove([k]), [F5]),
+      () => ev(B, ([k]) => window.sharedcopper.collab.moveBy([k], 0, 1000000), [F5]),
     );
     await conflict("delete vs move of the same footprint", async () => {
       const gone = (await info(A, F5)) === null && (await info(B, F5)) === null;
-      const rejected = await ev(B, () => window.kicadweb.collab.session.rejected.map((r) => r.error));
+      const rejected = await ev(B, () => window.sharedcopper.collab.session.rejected.map((r) => r.error));
       return { ok: gone && rejected.length === 1, rejected };
     });
   }
@@ -366,11 +366,11 @@ try {
   // C4: undo after the other user changed another property of the same item
   {
     const p0 = await info(A, F6);
-    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 2500000, 0), [F6]);
+    await ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 2500000, 0), [F6]);
     await settle();
-    await ev(B, ([k]) => window.kicadweb.collab.setProps(k, { Value: "BOB-VALUE" }), [F6]);
+    await ev(B, ([k]) => window.sharedcopper.collab.setProps(k, { Value: "BOB-VALUE" }), [F6]);
     await settle();
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     await conflict("undo of a move after the other user changed the value", async () => {
       const p = await info(A, F6);
       return { ok: p.x === p0.x && p.y === p0.y && p.value === "BOB-VALUE", position: [p.x, p.y], value: p.value,
@@ -381,11 +381,11 @@ try {
   // C5: undo after the other user changed the same property
   {
     const p0 = await info(A, F7);
-    await ev(A, ([k]) => window.kicadweb.collab.moveBy([k], 0, 2000000), [F7]);
+    await ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 0, 2000000), [F7]);
     await settle();
-    await ev(B, ([k]) => window.kicadweb.collab.moveBy([k], 0, 1000000), [F7]);
+    await ev(B, ([k]) => window.sharedcopper.collab.moveBy([k], 0, 1000000), [F7]);
     await settle();
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     await conflict("undo of a move after the other user moved it again", async () => {
       const p = await info(A, F7);
       return { ok: p.x === p0.x && p.y === p0.y, position: [p.x, p.y], start: [p0.x, p0.y],
@@ -397,7 +397,7 @@ try {
 
   // ---- latency: commit on the sender -> applied in the other client's core
   const lat = [];
-  for (const c of [A, B]) lat.push(...(await ev(c, () => window.kicadweb.collab.session.latencies)).map((l) => ({ ...l, at: c.name })));
+  for (const c of [A, B]) lat.push(...(await ev(c, () => window.sharedcopper.collab.session.latencies)).map((l) => ({ ...l, at: c.name })));
   const stats = (xs) => {
     const s = [...xs].sort((p, q) => p - q);
     return s.length ? { n: s.length, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] } : null;
@@ -434,33 +434,33 @@ try {
         await new Promise((r) => setTimeout(r, 100));
       }
     };
-    const connected = (c, timeout = 30000) => until(c, () => window.kicadweb?.collab?.session.connected, timeout);
+    const connected = (c, timeout = 30000) => until(c, () => window.sharedcopper?.collab?.session.connected, timeout);
     const convergedAll = async (label) => {
       for (const c of all) await connected(c);
-      for (const c of all) await ev(c, () => window.kicadweb.collab.session.settled());
-      const s = await ev(B, () => window.kicadweb.collab.serverHash());
-      for (const c of all) await c.page.waitForFunction((q) => window.kicadweb.collab.session.serverSeq >= q, s.seq, { timeout: 20000 });
-      for (const c of all) await ev(c, () => window.kicadweb.collab.session.settled());
-      const hashes = await Promise.all(all.map((c) => ev(c, () => window.kicadweb.collab.boardHash())));
-      const now = await ev(B, () => window.kicadweb.collab.serverHash());
+      for (const c of all) await ev(c, () => window.sharedcopper.collab.session.settled());
+      const s = await ev(B, () => window.sharedcopper.collab.serverHash());
+      for (const c of all) await c.page.waitForFunction((q) => window.sharedcopper.collab.session.serverSeq >= q, s.seq, { timeout: 20000 });
+      for (const c of all) await ev(c, () => window.sharedcopper.collab.session.settled());
+      const hashes = await Promise.all(all.map((c) => ev(c, () => window.sharedcopper.collab.boardHash())));
+      const now = await ev(B, () => window.sharedcopper.collab.serverHash());
       return { label, ok: hashes.every((h) => h === now.hash), seq: now.seq, hashes: hashes.map((h) => h.slice(0, 16)), server: now.hash.slice(0, 16) };
     };
-    const move = (c, k, dx, dy) => ev(c, ([k, dx, dy]) => window.kicadweb.collab.moveBy([k], dx, dy), [k, dx, dy]);
-    const setValue = (c, k, v) => ev(c, ([k, v]) => window.kicadweb.collab.setProps(k, { Value: v }), [k, v]);
-    const log = (c) => ev(c, () => window.kicadweb.collab.session.log.slice(-6));
+    const move = (c, k, dx, dy) => ev(c, ([k, dx, dy]) => window.sharedcopper.collab.moveBy([k], dx, dy), [k, dx, dy]);
+    const setValue = (c, k, v) => ev(c, ([k, v]) => window.sharedcopper.collab.setProps(k, { Value: v }), [k, v]);
+    const log = (c) => ev(c, () => window.sharedcopper.collab.session.log.slice(-6));
 
     // R1: Alice goes offline; both edit meanwhile (one footprint by both, different properties)
     {
       const [p1, p2, p3] = await Promise.all([F1, F2, F3].map((k) => info(B, k)));
-      await ev(A, () => window.kicadweb.collab.session.setOffline(true));
+      await ev(A, () => window.sharedcopper.collab.session.setOffline(true));
       await move(A, F1, 1000000, 0);
       await setValue(A, F2, "OFFLINE-A");
       await move(B, F2, 0, 1000000);
       await move(B, F3, 1000000, 1000000);
-      await ev(B, () => window.kicadweb.collab.session.settled());
-      const waiting = await ev(A, () => window.kicadweb.collab.session.pendingCount);
+      await ev(B, () => window.sharedcopper.collab.session.settled());
+      const waiting = await ev(A, () => window.sharedcopper.collab.session.pendingCount);
       const t = Date.now();
-      await ev(A, () => window.kicadweb.collab.session.setOffline(false));
+      await ev(A, () => window.sharedcopper.collab.session.setOffline(false));
       await connected(A);
       const resumeMs = Date.now() - t;
       const c = await convergedAll("offline edits on both sides");
@@ -476,7 +476,7 @@ try {
       C.sockets.at(-1).dead = true;
       await move(C, F6, 0, -1000000); // sent into the void
       await setValue(B, F6, "WHILE-CAROL-AWAY");
-      await until(C, () => window.kicadweb.collab.session.log.some((l) => l.includes("no reply to ping")), 45000);
+      await until(C, () => window.sharedcopper.collab.session.log.some((l) => l.includes("no reply to ping")), 45000);
       const detectMs = Date.now() - t;
       await connected(C);
       const c = await convergedAll("silent drop");
@@ -490,7 +490,7 @@ try {
       for (const c of all) await ev(c, () => (window.__samePage = true));
       const p4 = await info(B, F4);
       await stopServer(server);
-      for (const c of all) await until(c, () => !window.kicadweb.collab.session.connected, 10000);
+      for (const c of all) await until(c, () => !window.sharedcopper.collab.session.connected, 10000);
       await move(A, F4, 1000000, 0);
       const t = Date.now();
       server = await startServer({ resume: true });
@@ -507,11 +507,11 @@ try {
     // themselves once Bob's edit is on the server.
     {
       await stopServer(server);
-      for (const c of all) await until(c, () => !window.kicadweb.collab.session.connected, 10000);
+      for (const c of all) await until(c, () => !window.sharedcopper.collab.session.connected, 10000);
       await setValue(B, F4, "BEFORE-UPDATE");
       const t = Date.now();
       server = await startServer({ resume: true, revision: "test-rev-2" });
-      for (const c of all) await until(c, () => window.__samePage === undefined && window.kicadweb?.collab?.session.connected, 120000);
+      for (const c of all) await until(c, () => window.__samePage === undefined && window.sharedcopper?.collab?.session.connected, 120000);
       const reloadedMs = Date.now() - t;
       const c = await convergedAll("deploy");
       const q4 = await info(A, F4);
@@ -523,7 +523,7 @@ try {
   // ---- the final board as the server saves it, for the kicad-cli check
   const res = await fetch(`${base}/api/doc/demo/save`);
   await writeFile(join(out, "final.kicad_pcb"), Buffer.from(await res.arrayBuffer()));
-  result.finalSeq = Number(res.headers.get("x-kicadweb-seq"));
+  result.finalSeq = Number(res.headers.get("x-sharedcopper-seq"));
   await shot(A, "05-final");
   await shot(B, "05-final");
 } catch (e) {
@@ -533,10 +533,10 @@ try {
 }
 
 for (const c of [A, B, C].filter(Boolean)) {
-  result[`log${c.name}`] = await ev(c, () => window.kicadweb.collab?.session.log ?? []).catch(() => []);
+  result[`log${c.name}`] = await ev(c, () => window.sharedcopper.collab?.session.log ?? []).catch(() => []);
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
   // Still drawing with the renderer asked for: a WebGPU failure mid-run falls back to Cairo
-  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.kicadweb.rendererInfo()).catch(() => null);
+  result[`drawnWithAtEnd${c.name}`] = await ev(c, () => window.sharedcopper.rendererInfo()).catch(() => null);
 }
 result.serverLog = serverLog.join("").split("\n").slice(-20);
 const kept = [A, B, C].filter(Boolean).every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);

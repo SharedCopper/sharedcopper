@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Schematic Setup's pages as project-settings ops (see sch_setup.h). The parameters are
+ * SharedCopper: Schematic Setup's pages as project-settings ops (see sch_setup.h). The parameters are
  * KiCad's own PARAM objects of SCHEMATIC_SETTINGS, ERC_SETTINGS, PROJECT_FILE and NET_SETTINGS; the
  * schematic data (net chains, embedded files) is read and set through SCHEMATIC's own calls; the checks
  * are the panels' (PANEL_SETUP_FORMATTING's connection grid binder, PANEL_TEMPLATE_FIELDNAMES'
@@ -46,7 +46,7 @@
 #include <set>
 
 using json = nlohmann::json;
-using KICADWEB::SettingsPointer;
+using SHAREDCOPPER::SettingsPointer;
 
 namespace
 {
@@ -72,7 +72,7 @@ struct PIECE
 const std::vector<PIECE>& pieces()
 {
     static const std::vector<PIECE> all = {
-        { KICADWEB::FORMATTING_KIID, "SCHEMATIC_FORMATTING", OWNER::SCHEMATIC_SETTINGS,
+        { SHAREDCOPPER::FORMATTING_KIID, "SCHEMATIC_FORMATTING", OWNER::SCHEMATIC_SETTINGS,
           { "drawing.default_text_size", "drawing.overbar_offset_ratio", "drawing.text_offset_ratio",
             "drawing.label_size_ratio", "drawing.default_line_thickness", "drawing.pin_symbol_size",
             "drawing.show_dnp_markers", "drawing.junction_size_choice", "drawing.hop_over_size_choice",
@@ -81,29 +81,29 @@ const std::vector<PIECE>& pieces()
             "drawing.dashed_lines_dash_length_ratio", "drawing.dashed_lines_gap_length_ratio",
             "drawing.operating_point_overlay_v_precision", "drawing.operating_point_overlay_v_range",
             "drawing.operating_point_overlay_i_precision", "drawing.operating_point_overlay_i_range" } },
-        { KICADWEB::ANNOTATION_KIID, "ANNOTATION", OWNER::SCHEMATIC_SETTINGS,
+        { SHAREDCOPPER::ANNOTATION_KIID, "ANNOTATION", OWNER::SCHEMATIC_SETTINGS,
           { "subpart_id_separator", "subpart_first_id", "annotation.sort_order", "annotation.method",
             "annotate_start_num", "reuse_designators", "annotation.reused_sheet_suffixes",
             "annotation.increment_pasted_suffix" } },
-        { KICADWEB::FIELD_TEMPLATES_KIID, "TEMPLATE_FIELDNAMES", OWNER::PROJECT_FILE,
+        { SHAREDCOPPER::FIELD_TEMPLATES_KIID, "TEMPLATE_FIELDNAMES", OWNER::PROJECT_FILE,
           { "schematic.drawing.field_names" } },
-        { KICADWEB::ERC_SEVERITIES_KIID, "ERC_SEVERITIES", OWNER::ERC_SETTINGS, { "rule_severities" } },
-        { KICADWEB::SYMBOL_PARITY_KIID, "SYMBOL_PARITY", OWNER::SCHEMATIC_SETTINGS,
+        { SHAREDCOPPER::ERC_SEVERITIES_KIID, "ERC_SEVERITIES", OWNER::ERC_SETTINGS, { "rule_severities" } },
+        { SHAREDCOPPER::SYMBOL_PARITY_KIID, "SYMBOL_PARITY", OWNER::SCHEMATIC_SETTINGS,
           { "compare_symbols.missing_fields", "compare_symbols.extra_fields", "compare_symbols.field_texts",
             "compare_symbols.field_visibilities", "compare_symbols.field_styles",
             "compare_symbols.field_positions", "compare_symbols.pin_name_number_visibilities",
             "compare_symbols.pin_alt_function_definitions", "compare_symbols.exclude_from_board_flags",
             "compare_symbols.dnp_flags", "compare_symbols.exclude_from_bom_flags",
             "compare_symbols.exclude_from_position_file_flags" } },
-        { KICADWEB::PIN_MAP_KIID, "ERC_PIN_MAP", OWNER::ERC_SETTINGS, { "pin_map" } },
+        { SHAREDCOPPER::PIN_MAP_KIID, "ERC_PIN_MAP", OWNER::ERC_SETTINGS, { "pin_map" } },
         // The Project and Schematic Data pages (M10 d2)
-        { KICADWEB::NET_SETTINGS_KIID, "NET_SETTINGS", OWNER::SHARED,
-          KICADWEB::ProjectPiecePaths( KICADWEB::NET_SETTINGS_KIID ) },
-        { KICADWEB::BUS_ALIASES_KIID, "BUS_ALIASES", OWNER::PROJECT_FILE, { "schematic.bus_aliases" } },
-        { KICADWEB::NET_CHAINS_KIID, "NET_CHAINS", OWNER::SCHEMATIC_DATA, { "chains" } },
-        { KICADWEB::TEXT_VARIABLES_KIID, "TEXT_VARIABLES", OWNER::SHARED,
-          KICADWEB::ProjectPiecePaths( KICADWEB::TEXT_VARIABLES_KIID ) },
-        { KICADWEB::EMBEDDED_FILES_KIID, "EMBEDDED_FILES", OWNER::SCHEMATIC_DATA, { "embedded_fonts", "files" } },
+        { SHAREDCOPPER::NET_SETTINGS_KIID, "NET_SETTINGS", OWNER::SHARED,
+          SHAREDCOPPER::ProjectPiecePaths( SHAREDCOPPER::NET_SETTINGS_KIID ) },
+        { SHAREDCOPPER::BUS_ALIASES_KIID, "BUS_ALIASES", OWNER::PROJECT_FILE, { "schematic.bus_aliases" } },
+        { SHAREDCOPPER::NET_CHAINS_KIID, "NET_CHAINS", OWNER::SCHEMATIC_DATA, { "chains" } },
+        { SHAREDCOPPER::TEXT_VARIABLES_KIID, "TEXT_VARIABLES", OWNER::SHARED,
+          SHAREDCOPPER::ProjectPiecePaths( SHAREDCOPPER::TEXT_VARIABLES_KIID ) },
+        { SHAREDCOPPER::EMBEDDED_FILES_KIID, "EMBEDDED_FILES", OWNER::SCHEMATIC_DATA, { "embedded_fonts", "files" } },
     };
     return all;
 }
@@ -320,7 +320,7 @@ std::set<std::string> setNetChains( SCHEMATIC& aSch, const json& aState )
     if( rebuild )
     {
         // SCH_EDIT_FRAME::RefreshProjectSettings(): a rebuild without the clean-up (which could edit wires)
-        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, KICADWEB::SchToolManager( KICADWEB::SchHandleOf( &aSch ) ),
+        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, SHAREDCOPPER::SchToolManager( SHAREDCOPPER::SchHandleOf( &aSch ) ),
                                      nullptr, nullptr, nullptr, nullptr, true );
     }
     else if( CONNECTION_GRAPH* graph = aSch.ConnectionGraph() )
@@ -336,11 +336,11 @@ json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
 {
     switch( aPiece.owner )
     {
-    case OWNER::SHARED: return KICADWEB::ProjectPieceJson( aSch.Project(), aPiece.kiid );
+    case OWNER::SHARED: return SHAREDCOPPER::ProjectPieceJson( aSch.Project(), aPiece.kiid );
     case OWNER::SCHEMATIC_DATA:
-        return std::string( aPiece.kiid ) == KICADWEB::NET_CHAINS_KIID ? netChainsJson( aSch )
-                                                               : KICADWEB::EmbeddedJson( aSch );
-    default: return KICADWEB::SettingsParamsJson( ownerOf( aSch, aPiece.owner ), aPiece.paths );
+        return std::string( aPiece.kiid ) == SHAREDCOPPER::NET_CHAINS_KIID ? netChainsJson( aSch )
+                                                               : SHAREDCOPPER::EmbeddedJson( aSch );
+    default: return SHAREDCOPPER::SettingsParamsJson( ownerOf( aSch, aPiece.owner ), aPiece.paths );
     }
 }
 
@@ -348,7 +348,7 @@ json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
 /// What the page shows of a state (Setup's pages, a Set's reply)
 json pageView( SCHEMATIC& aSch, const PIECE& aPiece, const json& aState )
 {
-    return std::string( aPiece.kiid ) == KICADWEB::EMBEDDED_FILES_KIID ? KICADWEB::EmbeddedView( aSch, aState )
+    return std::string( aPiece.kiid ) == SHAREDCOPPER::EMBEDDED_FILES_KIID ? SHAREDCOPPER::EmbeddedView( aSch, aState )
                                                                     : aState;
 }
 
@@ -359,18 +359,18 @@ std::optional<json> defaultJson( const PIECE& aPiece )
     const std::string kiid = aPiece.kiid;
 
     if( aPiece.owner == OWNER::SHARED )
-        return KICADWEB::ProjectPieceDefault( kiid );
+        return SHAREDCOPPER::ProjectPieceDefault( kiid );
 
     if( aPiece.owner == OWNER::SCHEMATIC_DATA )
         return std::nullopt;
 
-    if( kiid == KICADWEB::FIELD_TEMPLATES_KIID )
+    if( kiid == SHAREDCOPPER::FIELD_TEMPLATES_KIID )
         return json{ { "schematic", { { "drawing", { { "field_names", json::array() } } } } } };
 
-    if( kiid == KICADWEB::BUS_ALIASES_KIID )
+    if( kiid == SHAREDCOPPER::BUS_ALIASES_KIID )
         return json{ { "schematic", { { "bus_aliases", json::object() } } } };
 
-    return KICADWEB::SettingsParamsJson( *defaultsOf( aPiece.owner ), aPiece.paths );
+    return SHAREDCOPPER::SettingsParamsJson( *defaultsOf( aPiece.owner ), aPiece.paths );
 }
 
 
@@ -382,12 +382,12 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
 
     switch( aPiece.owner )
     {
-    case OWNER::SHARED: changed = KICADWEB::ProjectPieceSet( aSch.Project(), kiid, aState ); break;
+    case OWNER::SHARED: changed = SHAREDCOPPER::ProjectPieceSet( aSch.Project(), kiid, aState ); break;
     case OWNER::SCHEMATIC_DATA:
-        changed = kiid == KICADWEB::NET_CHAINS_KIID ? setNetChains( aSch, aState )
-                                                    : KICADWEB::EmbeddedSet( aSch, aState );
+        changed = kiid == SHAREDCOPPER::NET_CHAINS_KIID ? setNetChains( aSch, aState )
+                                                    : SHAREDCOPPER::EmbeddedSet( aSch, aState );
         break;
-    default: changed = KICADWEB::SettingsParamsSet( ownerOf( aSch, aPiece.owner ), aPiece.paths, aState );
+    default: changed = SHAREDCOPPER::SettingsParamsSet( ownerOf( aSch, aPiece.owner ), aPiece.paths, aState );
     }
 
     if( changed.empty() )
@@ -419,26 +419,26 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
         aSch.SetCurrentSheet( current );
     }
 
-    if( kiid == KICADWEB::TEXT_VARIABLES_KIID )
+    if( kiid == SHAREDCOPPER::TEXT_VARIABLES_KIID )
     {
         // RefreshProjectSettings(): text that names a project variable is resolved again
         if( SCHEMATIC_TEXT_VAR_ADAPTER* adapter = aSch.GetTextVarAdapter() )
             adapter->Tracker().InvalidateProjectScoped();
     }
 
-    if( kiid == KICADWEB::NET_SETTINGS_KIID )
+    if( kiid == SHAREDCOPPER::NET_SETTINGS_KIID )
     {
         // RefreshProjectSettings() without an alias change: the chain-derived class assignments again
         if( CONNECTION_GRAPH* graph = aSch.ConnectionGraph() )
             graph->ApplyNetChainNetclasses();
     }
 
-    if( kiid == KICADWEB::BUS_ALIASES_KIID )
+    if( kiid == SHAREDCOPPER::BUS_ALIASES_KIID )
     {
         // ReloadProjectFileSettings() / RefreshProjectSettings( true ): the aliases from the project,
         // then a connectivity rebuild without the clean-up
         aSch.ReloadProjectBusAliases();
-        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, KICADWEB::SchToolManager( KICADWEB::SchHandleOf( &aSch ) ),
+        aSch.RecalculateConnections( nullptr, GLOBAL_CLEANUP, SHAREDCOPPER::SchToolManager( SHAREDCOPPER::SchHandleOf( &aSch ) ),
                                      nullptr, nullptr, nullptr, nullptr, true );
     }
 
@@ -449,7 +449,7 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
 /// A state from an op: M10 g's annotation item held only {"reused_sheet_suffixes"}.
 json normalized( const PIECE& aPiece, json aState )
 {
-    if( std::string( aPiece.kiid ) == KICADWEB::ANNOTATION_KIID && aState.is_object()
+    if( std::string( aPiece.kiid ) == SHAREDCOPPER::ANNOTATION_KIID && aState.is_object()
         && aState.contains( "reused_sheet_suffixes" ) && !aState.contains( "annotation" ) )
     {
         aState["annotation"]["reused_sheet_suffixes"] = aState["reused_sheet_suffixes"];
@@ -489,9 +489,9 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
     const std::string kiid = aPiece.kiid;
 
     if( aPiece.owner == OWNER::SHARED )
-        return KICADWEB::ProjectPieceCheck( kiid, aState, aInvalid );
+        return SHAREDCOPPER::ProjectPieceCheck( kiid, aState, aInvalid );
 
-    if( kiid == KICADWEB::FORMATTING_KIID )
+    if( kiid == SHAREDCOPPER::FORMATTING_KIID )
     {
         // PANEL_SETUP_FORMATTING::TransferDataFromWindow(): m_connectionGridSize.Validate( 25, 10000, MILS )
         json::json_pointer grid( "/connection_grid_size" );
@@ -519,7 +519,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::FIELD_TEMPLATES_KIID )
+    else if( kiid == SHAREDCOPPER::FIELD_TEMPLATES_KIID )
     {
         // PANEL_TEMPLATE_FIELDNAMES::TransferDataFromWindow() (white space is the page's question)
         json::json_pointer ptr( "/schematic/drawing/field_names" );
@@ -563,7 +563,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::ERC_SEVERITIES_KIID )
+    else if( kiid == SHAREDCOPPER::ERC_SEVERITIES_KIID )
     {
         json::json_pointer ptr( "/rule_severities" );
 
@@ -579,7 +579,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::PIN_MAP_KIID )
+    else if( kiid == SHAREDCOPPER::PIN_MAP_KIID )
     {
         json::json_pointer ptr( "/pin_map" );
 
@@ -604,7 +604,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::BUS_ALIASES_KIID )
+    else if( kiid == SHAREDCOPPER::BUS_ALIASES_KIID )
     {
         // PANEL_SETUP_BUSES: names unique (they are keys here), members not empty
         json::json_pointer ptr( "/schematic/bus_aliases" );
@@ -646,7 +646,7 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::NET_CHAINS_KIID )
+    else if( kiid == SHAREDCOPPER::NET_CHAINS_KIID )
     {
         // PANEL_SETUP_NET_CHAINS::Validate(): names valid (and unique: they are keys here)
         json::json_pointer ptr( "/chains" );
@@ -689,9 +689,9 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
             }
         }
     }
-    else if( kiid == KICADWEB::EMBEDDED_FILES_KIID )
+    else if( kiid == SHAREDCOPPER::EMBEDDED_FILES_KIID )
     {
-        return KICADWEB::EmbeddedCheck( aState, aInvalid );
+        return SHAREDCOPPER::EmbeddedCheck( aState, aInvalid );
     }
 
     return "";
@@ -736,7 +736,7 @@ json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aB
     if( !problem.empty() )
         return errorReply( problem, invalid );
 
-    std::string beforeState = KICADWEB::SchBase64Encode( aBefore.dump() );
+    std::string beforeState = SHAREDCOPPER::SchBase64Encode( aBefore.dump() );
     setPiece( aSch_, aPiece, aWant );
 
     // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), and what
@@ -756,15 +756,15 @@ json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aB
         }
     }
 
-    KICADWEB::SchAppendProjectItemOp( aSch_, aPiece.kiid, beforeState, aOps );
-    KICADWEB::SchViewerSettingsChanged( aSch );
+    SHAREDCOPPER::SchAppendProjectItemOp( aSch_, aPiece.kiid, beforeState, aOps );
+    SHAREDCOPPER::SchViewerSettingsChanged( aSch );
     return json();
 }
 
 } // namespace
 
 
-std::vector<std::string> KICADWEB::SchSettingsDiff( const json& aBefore, const json& aAfter )
+std::vector<std::string> SHAREDCOPPER::SchSettingsDiff( const json& aBefore, const json& aAfter )
 {
     std::vector<std::string> out;
     diffInto( aBefore, aAfter, json::json_pointer(), out );
@@ -772,8 +772,8 @@ std::vector<std::string> KICADWEB::SchSettingsDiff( const json& aBefore, const j
 }
 
 
-std::optional<std::string> KICADWEB::SchProjectItemMergeState( const std::string& aNow, const std::string& aState,
-                                                               const std::vector<std::string>& aProps )
+std::optional<std::string> SHAREDCOPPER::SchProjectItemMergeState( const std::string& aNow, const std::string& aState,
+                                                                   const std::vector<std::string>& aProps )
 {
     json now = json::parse( SchBase64Decode( aNow ), nullptr, false );
     json theirs = json::parse( SchBase64Decode( aState ), nullptr, false );
@@ -787,21 +787,21 @@ std::optional<std::string> KICADWEB::SchProjectItemMergeState( const std::string
 }
 
 
-bool KICADWEB::SchSetupIsPiece( const std::string& aKiid )
+bool SHAREDCOPPER::SchSetupIsPiece( const std::string& aKiid )
 {
     return pieceOf( aKiid ) != nullptr;
 }
 
 
-std::string KICADWEB::SchSetupPieceState( SCHEMATIC& aSch, const std::string& aKiid )
+std::string SHAREDCOPPER::SchSetupPieceState( SCHEMATIC& aSch, const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
     return piece ? SchBase64Encode( pieceJson( aSch, *piece ).dump() ) : "";
 }
 
 
-bool KICADWEB::SchSetupPieceSetState( SCHEMATIC& aSch, const std::string& aKiid, const std::string& aState,
-                                      std::string* aError )
+bool SHAREDCOPPER::SchSetupPieceSetState( SCHEMATIC& aSch, const std::string& aKiid, const std::string& aState,
+                                          std::string* aError )
 {
     const PIECE* piece = pieceOf( aKiid );
     json         state = json::parse( SchBase64Decode( aState ), nullptr, false );
@@ -817,7 +817,7 @@ bool KICADWEB::SchSetupPieceSetState( SCHEMATIC& aSch, const std::string& aKiid,
 }
 
 
-void KICADWEB::SchSetupStoreToProjectFile( SCHEMATIC& aSch )
+void SHAREDCOPPER::SchSetupStoreToProjectFile( SCHEMATIC& aSch )
 {
     PROJECT_FILE& pro = aSch.Project().GetProjectFile();
 
@@ -844,7 +844,7 @@ void KICADWEB::SchSetupStoreToProjectFile( SCHEMATIC& aSch )
 }
 
 
-std::string KICADWEB::SchSetup( int aSch )
+std::string SHAREDCOPPER::SchSetup( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -908,7 +908,7 @@ std::string KICADWEB::SchSetup( int aSch )
 }
 
 
-std::string KICADWEB::SchSetupSet( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSetupSet( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -979,7 +979,7 @@ std::string KICADWEB::SchSetupSet( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -994,7 +994,7 @@ std::string KICADWEB::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
 
     const PIECE* piece = pieceOf( EMBEDDED_FILES_KIID );
     std::string  error;
-    json         entry = KICADWEB::EmbeddedEntry( name, SchBase64Decode( in.value( "data", "" ) ), &error );
+    json         entry = SHAREDCOPPER::EmbeddedEntry( name, SchBase64Decode( in.value( "data", "" ) ), &error );
 
     if( entry.is_null() )
         return errorReply( error ).dump();
@@ -1013,7 +1013,7 @@ std::string KICADWEB::SchEmbeddedFileAdd( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchEmbeddedFileData( int aSch, const std::string& aName )
+std::string SHAREDCOPPER::SchEmbeddedFileData( int aSch, const std::string& aName )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1022,14 +1022,14 @@ std::string KICADWEB::SchEmbeddedFileData( int aSch, const std::string& aName )
 
     std::string bytes;
 
-    if( !KICADWEB::EmbeddedBytes( *sch, aName, &bytes ) )
+    if( !SHAREDCOPPER::EmbeddedBytes( *sch, aName, &bytes ) )
         return errorReply( "Failed to open file '" + aName + "'." ).dump();
 
     return json{ { "ok", true }, { "name", aName }, { "data", SchBase64Encode( bytes ) } }.dump();
 }
 
 
-std::string KICADWEB::SchNetChainPotentials( int aSch )
+std::string SHAREDCOPPER::SchNetChainPotentials( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -1068,7 +1068,7 @@ std::string KICADWEB::SchNetChainPotentials( int aSch )
 }
 
 
-std::string KICADWEB::SchNetChainCreate( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchNetChainCreate( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 

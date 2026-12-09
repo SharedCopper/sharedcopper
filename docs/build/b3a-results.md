@@ -3,8 +3,8 @@
 Plan: [plans/parity.md](../../plans/parity.md) (B3, B3a). Design: "Project settings" and "Imports" in
 [collab-protocol.md](../design/collab-protocol.md). API, storage and the command-line client:
 [deploy.md](../deploy.md), "Importing files into a project". Everything below ran on `sentinel` (24
-threads, Docker), rbuild checkout `~/build/KiCadWeb-9a0753f6` (its `build/` seeded from B1's
-`~/build/KiCadWeb-3aae0330`; the wasm core from the image build's `core` stage, `scripts/core-image.sh`,
+threads, Docker), rbuild checkout `9a0753f6` (its `build/` seeded from B1's
+sentinel tree `3aae0330`; the wasm core from the image build's `core` stage, `scripts/core-image.sh`,
 since B3a changes only `core-harness/`, no KiCad patch), on 2026-11-25.
 
 ![The dry run's summary in Update Files (Cairo)](img/b3a-summary.png)
@@ -100,7 +100,7 @@ version 0 of each document from Alice's page (B1) gives back the sheets and the 
 
 ## Everything else
 
-`scripts/compare/b3a-all.sh` in a copy of the checkout (`~/build/KiCadWeb-b3a-reg`), on the branch merged
+`scripts/compare/b3a-all.sh` in a copy of the checkout (sentinel tree `b3a-reg`), on the branch merged
 with master (B1b, M10 h), 2026-11-25 4:45–5:08 PM PST (00:45–01:08Z): the import tests above, `collab-test.sh`
 (Cairo and WebGPU), `project-test.sh` (P20 updated for the menu's new first entry), `history-test.sh` (with
 B1b's), `sch-collab-test.sh`, `project-sync-test.sh` and

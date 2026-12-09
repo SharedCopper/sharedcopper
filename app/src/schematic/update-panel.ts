@@ -186,7 +186,7 @@ export class UpdatePcbPanel {
   }
 
   async show() {
-    const o = await this.deps.core.request("kicadweb.project.v1.UpdatePcbDefaults", {});
+    const o = await this.deps.core.request("sharedcopper.project.v1.UpdatePcbDefaults", {});
     this.relink.set(o.relink);
     this.transferGroups.set(o.transferGroups);
     this.replace.set(o.replaceFootprints);
@@ -224,7 +224,7 @@ export class UpdatePcbPanel {
 
   /** The official libraries the symbols name, in the core before the updater asks for them. */
   private async ensureLibraries() {
-    const libs = await this.deps.core.request("kicadweb.project.v1.FootprintLibs", {});
+    const libs = await this.deps.core.request("sharedcopper.project.v1.FootprintLibs", {});
     if (!libs.ok || !libs.libs) return;
     // A library the server does not have stays missing: the updater reports its footprints
     await Promise.all(libs.libs.filter((l) => !l.project && !l.available).map((l) => this.fplib.ensure(l.nickname).catch(() => undefined)));
@@ -271,7 +271,7 @@ export class UpdatePcbPanel {
     const mine = ++this.previewSeq;
     this.status.textContent = "Checking…";
     await this.ensureLibraries();
-    const r = await this.deps.core.request("kicadweb.project.v1.UpdatePcb", { options: this.options(), dryRun: true });
+    const r = await this.deps.core.request("sharedcopper.project.v1.UpdatePcb", { options: this.options(), dryRun: true });
     if (mine !== this.previewSeq) return;
     this.last = r;
     if (!r.ok) return this.refused(r);
@@ -300,7 +300,7 @@ export class UpdatePcbPanel {
       board.edit(async () => {
         if (schematic.pendingCount) return (result = { ok: false, error: "schematic edits pending", ops: [] });
         const seq = schematic.serverSeq;
-        const r = await this.deps.core.request("kicadweb.project.v1.UpdatePcb", { options: this.options(), dryRun: false });
+        const r = await this.deps.core.request("sharedcopper.project.v1.UpdatePcb", { options: this.options(), dryRun: false });
         result = r.ok ? { ...r, source: { doc: schematic.doc, seq, what: "Update PCB from Schematic" } } : r;
         return result;
       }),
@@ -381,7 +381,7 @@ export class UpdateSchematicPanel {
   }
 
   async show() {
-    const o = await this.deps.core.request("kicadweb.project.v1.UpdateSchematicDefaults", {});
+    const o = await this.deps.core.request("sharedcopper.project.v1.UpdateSchematicDefaults", {});
     this.relink.set(o.relink);
     this.references.set(o.processReferences);
     this.footprints.set(o.processFootprints);
@@ -435,7 +435,7 @@ export class UpdateSchematicPanel {
       return;
     }
     const mine = ++this.previewSeq;
-    const r = await this.deps.core.request("kicadweb.project.v1.UpdateSchematic", { options: this.options(), dryRun: true });
+    const r = await this.deps.core.request("sharedcopper.project.v1.UpdateSchematic", { options: this.options(), dryRun: true });
     if (mine !== this.previewSeq) return;
     this.last = r;
     this.updateButton.disabled = !r.ok;
@@ -452,7 +452,7 @@ export class UpdateSchematicPanel {
     let result: UpdateSchematicResult = { ok: false, error: "not run", ops: [] };
     const options = this.options();
     await board.exclusive(() =>
-      schematic.edit(async () => (result = await this.deps.core.request("kicadweb.project.v1.UpdateSchematic", { options, dryRun: false }))),
+      schematic.edit(async () => (result = await this.deps.core.request("sharedcopper.project.v1.UpdateSchematic", { options, dryRun: false }))),
     );
     this.last = result;
     this.report.set("Changes Applied to Schematic", result.report ?? []);
@@ -461,7 +461,7 @@ export class UpdateSchematicPanel {
       return result;
     }
     // Re-linking ends with the board's footprints linked to their symbols again
-    if (options.relink) await board.edit(() => this.deps.core.request("kicadweb.project.v1.RelinkFootprints", {}));
+    if (options.relink) await board.edit(() => this.deps.core.request("sharedcopper.project.v1.RelinkFootprints", {}));
     const n = result.ops.length;
     this.status.textContent = n ? `Schematic updated: ${n} change${n === 1 ? "" : "s"} applied.` : "No changes to the schematic.";
     return result;

@@ -2,7 +2,7 @@
 //
 // Decoupling Links from Schematic (Arrange menu): read the project's .kicad_sch files in the browser
 // (nothing is uploaded), suggest each bypass capacitor's "Decouples" field (decoupling.ts), and set
-// the ones the user keeps ticked in one commit (kicadweb.edit.v1.SetFields): one undo step for
+// the ones the user keeps ticked in one commit (sharedcopper.edit.v1.SetFields): one undo step for
 // everyone. Clear suggestions start checked; unsure ones (a close call, or drawn away from every part)
 // and fields that would change start unchecked.
 
@@ -46,7 +46,7 @@ export class DecouplingDialog {
   }
 
   async open() {
-    this.caps = (await this.deps.client.request("kicadweb.board.v1.DecouplingCandidates", {})).caps;
+    this.caps = (await this.deps.client.request("sharedcopper.board.v1.DecouplingCandidates", {})).caps;
     this.rows = [];
     this.skipped = [];
     this.filesInput.value = "";
@@ -148,7 +148,7 @@ export class DecouplingDialog {
     if (!picked.length) return;
     const changes = picked.map((r) => ({ kiid: r.s.cap.kiid, fields: { [DECOUPLES_FIELD]: r.s.value } }));
     const r = (await this.deps.session.edit(() =>
-      this.deps.client.request("kicadweb.edit.v1.SetFields", { changes }),
+      this.deps.client.request("sharedcopper.edit.v1.SetFields", { changes }),
     )) as EditResult;
     this.deps.status(r.ok ? `Set ${picked.length} Decouples field${picked.length === 1 ? "" : "s"}` : `Decoupling links: ${r.error}`);
   }

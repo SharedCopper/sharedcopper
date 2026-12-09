@@ -19,7 +19,7 @@ type Point = { x: number; y: number };
 /** The field the links live in (core-harness/src/decoupling_common.h DECOUPLES_FIELD). */
 const DECOUPLES_FIELD = "Decouples";
 
-const SHOW_KEY = "kicadweb.schDecoupling.show";
+const SHOW_KEY = "sharedcopper.schDecoupling.show";
 
 const HOW: Record<SchDecouplingLink["how"], string> = {
   field: "pin from field",
@@ -144,11 +144,11 @@ export class DecouplingPanel {
     } catch {
       // not remembered
     }
-    await this.host.core.request("kicadweb.viewer.v1.Configure", { surface: "sch", decoupling: on });
+    await this.host.core.request("sharedcopper.viewer.v1.Configure", { surface: "sch", decoupling: on });
   }
 
   async refresh() {
-    this.links = (await this.host.core.request("kicadweb.sch.v1.DecouplingLinks", {})).links;
+    this.links = (await this.host.core.request("sharedcopper.sch.v1.DecouplingLinks", {})).links;
     this.render();
     return this.links;
   }
@@ -156,7 +156,7 @@ export class DecouplingPanel {
   /** Set (or with "" clear) a capacitor symbol's claim: one schematic edit. */
   async setClaim(capUuid: string, claim: string) {
     const r = await this.host.schematic.edit(() =>
-      this.host.core.request("kicadweb.schedit.v1.SetField", { kiid: capUuid, field: { name: DECOUPLES_FIELD, text: claim } }),
+      this.host.core.request("sharedcopper.schedit.v1.SetField", { kiid: capUuid, field: { name: DECOUPLES_FIELD, text: claim } }),
     );
     if (!r.ok) this.host.onMessage(`Could not set ${DECOUPLES_FIELD}: ${r.error ?? "rejected"}`);
     await this.refresh();

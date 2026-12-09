@@ -72,7 +72,7 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/?doc=demo&name=${name}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   return { name, page, context, logs };
 }
 
@@ -80,7 +80,7 @@ const A = await openClient("Alice");
 const B = await openClient("Bob");
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
-const links = (c) => ev(c, () => window.kicadweb.collab.decouplingLinks());
+const links = (c) => ev(c, () => window.sharedcopper.collab.decouplingLinks());
 const journal = async () =>
   (await readFile(join(out, "journal", "demo.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
     .map((l) => JSON.parse(l)).filter((e) => e.seq);
@@ -94,14 +94,14 @@ async function groupsReach(n, timeout = 30000) {
 }
 
 async function converged(label) {
-  const s0 = await ev(A, () => window.kicadweb.collab.serverHash());
+  const s0 = await ev(A, () => window.sharedcopper.collab.serverHash());
   for (const c of [A, B]) {
-    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
-    await ev(c, () => window.kicadweb.collab.session.settled());
+    await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
+    await ev(c, () => window.sharedcopper.collab.session.settled());
   }
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, converged: a === b && b === s.hash, seq: s.seq, hash: s.hash };
 }
 
@@ -115,7 +115,7 @@ async function zoomTo(c, x, y, mmAcross) {
   await ev(c, async ([x, y, w]) => {
     const st = document.getElementById("stage").getBoundingClientRect();
     const nmPerPx = (w * 1e6) / st.width;
-    await window.kicadweb.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
+    await window.sharedcopper.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
   }, [x, y, mmAcross]);
   await c.page.waitForTimeout(200);
 }
@@ -123,8 +123,8 @@ async function zoomTo(c, x, y, mmAcross) {
 /** How many of the samples along the middle of a link have the link colour (amber), on a fresh frame. */
 async function linkPixels(c, link) {
   return ev(c, async (l) => {
-    const api = window.kicadweb.collab;
-    const s = await window.kicadweb.client.request("kicadweb.viewer.v1.Snapshot", {});
+    const api = window.sharedcopper.collab;
+    const s = await window.sharedcopper.client.request("sharedcopper.viewer.v1.Snapshot", {});
     const px = new Uint8ClampedArray(s.rgba);
     let hits = 0;
     const samples = 40;
@@ -179,7 +179,7 @@ try {
     const c = await converged("D1");
     const groups = (await journal()).length - groups0;
     const bobLinks = await links(B);
-    const text = await ev(B, () => window.kicadweb.collab.boardText());
+    const text = await ev(B, () => window.sharedcopper.collab.boardText());
     const inFile = (text.match(/\(property "Decouples" "/g) ?? []).length;
     step({
       name: "D1 suggest from the schematic: expected parts ticked, one group, Bob has the links, fields in the file",
@@ -211,10 +211,10 @@ try {
     await zoomTo(A, (long.from[0] + long.to[0]) / 2, (long.from[1] + long.to[1]) / 2, Math.max(4, len * 1.6));
     const shown = await linkPixels(A, long);
     await shot(A, "d3-links");
-    const layer = await ev(A, () => window.kicadweb.client.request("kicadweb.viewer.v1.Layers", {}).then((r) => r.layers.find((l) => l.name === "Decoupling links")));
-    await ev(A, (id) => window.kicadweb.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer: id, visible: false }), layer.id);
+    const layer = await ev(A, () => window.sharedcopper.client.request("sharedcopper.viewer.v1.Layers", {}).then((r) => r.layers.find((l) => l.name === "Decoupling links")));
+    await ev(A, (id) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: id, visible: false }), layer.id);
     const hidden = await linkPixels(A, long);
-    await ev(A, (id) => window.kicadweb.client.request("kicadweb.viewer.v1.SetLayerVisible", { layer: id, visible: true }), layer.id);
+    await ev(A, (id) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: id, visible: true }), layer.id);
     const again = await linkPixels(A, long);
     step({
       name: "D3 a link is drawn in its colour along its length; the Decoupling links toggle hides it",
@@ -226,16 +226,16 @@ try {
   {
     const groupsBefore = (await journal()).length;
     const before = (await links(A)).find((l) => l.cap === long.cap);
-    await ev(A, (k) => window.kicadweb.collab.select([k]), long.cap);
+    await ev(A, (k) => window.sharedcopper.collab.select([k]), long.cap);
     const r = await ev(A, async (k) => {
-      const api = window.kicadweb.collab;
-      const b = await api.session.beginDrag(() => api.client.request("kicadweb.edit.v1.DragBegin", { kiids: [k] }));
+      const api = window.sharedcopper.collab;
+      const b = await api.session.beginDrag(() => api.client.request("sharedcopper.edit.v1.DragBegin", { kiids: [k] }));
       if (!b.ok) return { ok: false, error: b.error };
-      api.client.notify("kicadweb.edit.v1.DragMove", { dx: 2_000_000, dy: 1_000_000 });
+      api.client.notify("sharedcopper.edit.v1.DragMove", { dx: 2_000_000, dy: 1_000_000 });
       // Notifications are applied in order before the next request
       const mid = (await api.decouplingLinks()).find((l) => l.cap === k);
       const shownMid = mid;
-      await api.session.endDrag(() => api.client.request("kicadweb.edit.v1.DragEnd", {}));
+      await api.session.endDrag(() => api.client.request("sharedcopper.edit.v1.DragEnd", {}));
       return { ok: true, mid: shownMid };
     }, long.cap);
     await groupsReach(groupsBefore + 1);
@@ -246,17 +246,17 @@ try {
       name: "D4 the link follows its capacitor mid-drag and after the drop (on Bob too)",
       ok: r.ok && moved(r.mid) && moved(after) && after.partRef === before.partRef, before: before.from, mid: r.mid?.from, after: after?.from, ...c,
     });
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     await converged("D4 undo");
   }
 
   // ---- D5: the inspector's Decouples field: shows it, an edit to a named pin relinks, one undo
   {
     const l = (await links(A)).find((x) => x.pin === "matched" || x.pin === "nearest");
-    const cand = (await ev(A, () => window.kicadweb.collab.decouplingCandidates())).find((c) => c.kiid === l.cap);
+    const cand = (await ev(A, () => window.sharedcopper.collab.decouplingCandidates())).find((c) => c.kiid === l.cap);
     const part = cand.candidates.find((c) => c.ref === l.partRef);
     const pad = part.pads.find((p) => p !== l.pad) ?? part.pads[0];
-    await ev(A, (k) => window.kicadweb.collab.select([k]), l.cap);
+    await ev(A, (k) => window.sharedcopper.collab.select([k]), l.cap);
     await A.page.waitForFunction((want) => document.getElementById("prop-decouples").value === want, l.claim, { timeout: 10000 });
     const rowShown = await ev(A, () => !document.getElementById("prop-decouples-row").hidden);
     const groupsBefore = (await journal()).length;
@@ -268,7 +268,7 @@ try {
     await A.page.waitForFunction(() => document.getElementById("prop-decouples-link").textContent.includes("from the field"), null, { timeout: 10000 }).catch(() => {});
     const note = await ev(A, () => document.getElementById("prop-decouples-link").textContent);
     await shot(A, "d5-inspector");
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     const u = await converged("D5 undo");
     const back = (await links(B)).find((x) => x.cap === l.cap);
     step({
@@ -281,17 +281,17 @@ try {
   // ---- D6: a field naming no part reports it
   {
     const l = (await links(A))[0];
-    const r = await ev(A, (k) => window.kicadweb.collab.setFields([{ kiid: k, fields: { Decouples: "U9999" } }]), l.cap);
+    const r = await ev(A, (k) => window.sharedcopper.collab.setFields([{ kiid: k, fields: { Decouples: "U9999" } }]), l.cap);
     await converged("D6");
     const bad = (await links(A)).find((x) => x.cap === l.cap);
     step({ name: "D6 a field naming no part on the board is reported", ok: r.ok && bad.part === null && /no part U9999/i.test(bad.problem ?? ""), problem: bad.problem });
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     await converged("D6 undo");
   }
 
   // ---- D7: one undo of D1 takes every link away again
   {
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     const u = await converged("D7");
     const left = await links(B);
     step({ name: "D7 one undo of the suggestions: no links, the board as it started", ok: left.length === 0 && u.hash === start.hash, left: left.length, ...u });

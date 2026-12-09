@@ -10,7 +10,7 @@ have.  Under KICAD_WEB_CORE skip nanodbc and the database/* backend
 sources in the common library, and only touch the nanodbc target when it
 exists.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -19,7 +19,7 @@ Assisted-by: Claude Code
  2 files changed, 27 insertions(+), 6 deletions(-)
 
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index 0f80c39f8028d44f713dc1227364da9566e25762..f2290a76351afb431ee4bf9c8a35b9b039e70f5b 100644
+index d41829a5bd4ff19a339144eb4787392af2a9582b..83d43875d45af2d4624b285f8d454fb4a7f5e138 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -1119,6 +1119,21 @@ if( WIN32 )
@@ -27,7 +27,7 @@ index 0f80c39f8028d44f713dc1227364da9566e25762..f2290a76351afb431ee4bf9c8a35b9b0
  endif()
  
 +if( KICAD_WEB_CORE )
-+    # KiCadWeb: database symbol libraries (ODBC/SQLite backends) are an eeschema feature and
++    # SharedCopper: database symbol libraries (ODBC/SQLite backends) are an eeschema feature and
 +    # need an ODBC driver manager, which a browser does not have.
 +    list( REMOVE_ITEM COMMON_SRCS
 +        database/access_engine_mutex.cpp

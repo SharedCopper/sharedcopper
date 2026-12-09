@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: embedded files as a piece's state (embedded_piece.h). Derived from KiCad sources
+ * SharedCopper: embedded files as a piece's state (embedded_piece.h). Derived from KiCad sources
  * (PANEL_EMBEDDED_FILES, the file parsers; Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
@@ -64,7 +64,7 @@ wxString wx( const std::string& aText )
 } // namespace
 
 
-json KICADWEB::EmbeddedJson( EMBEDDED_FILES& aFiles )
+json SHAREDCOPPER::EmbeddedJson( EMBEDDED_FILES& aFiles )
 {
     json files = json::object();
 
@@ -81,7 +81,7 @@ json KICADWEB::EmbeddedJson( EMBEDDED_FILES& aFiles )
 }
 
 
-json KICADWEB::EmbeddedView( EMBEDDED_FILES& aFiles, json aState )
+json SHAREDCOPPER::EmbeddedView( EMBEDDED_FILES& aFiles, json aState )
 {
     for( auto& [name, file] : aState["files"].items() )
     {
@@ -94,7 +94,7 @@ json KICADWEB::EmbeddedView( EMBEDDED_FILES& aFiles, json aState )
 }
 
 
-std::set<std::string> KICADWEB::EmbeddedSet( EMBEDDED_FILES& aFiles, const json& aState )
+std::set<std::string> SHAREDCOPPER::EmbeddedSet( EMBEDDED_FILES& aFiles, const json& aState )
 {
     std::set<std::string> changed;
 
@@ -144,7 +144,7 @@ std::set<std::string> KICADWEB::EmbeddedSet( EMBEDDED_FILES& aFiles, const json&
 }
 
 
-json KICADWEB::EmbeddedEntry( const std::string& aName, const std::string& aBytes, std::string* aError )
+json SHAREDCOPPER::EmbeddedEntry( const std::string& aName, const std::string& aBytes, std::string* aError )
 {
     *aError = "Failed to add file '" + aName + "'.";
 
@@ -175,7 +175,7 @@ json KICADWEB::EmbeddedEntry( const std::string& aName, const std::string& aByte
 }
 
 
-bool KICADWEB::EmbeddedBytes( EMBEDDED_FILES& aFiles, const std::string& aName, std::string* aBytes )
+bool SHAREDCOPPER::EmbeddedBytes( EMBEDDED_FILES& aFiles, const std::string& aName, std::string* aBytes )
 {
     EMBEDDED_FILES::EMBEDDED_FILE* file = aFiles.GetEmbeddedFile( wx( aName ) );
 
@@ -187,7 +187,7 @@ bool KICADWEB::EmbeddedBytes( EMBEDDED_FILES& aFiles, const std::string& aName, 
 }
 
 
-std::string KICADWEB::EmbeddedCheck( const json& aState, std::string* aInvalid )
+std::string SHAREDCOPPER::EmbeddedCheck( const json& aState, std::string* aInvalid )
 {
     json::json_pointer ptr( "/files" );
 

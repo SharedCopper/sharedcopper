@@ -632,12 +632,12 @@ export class HistoryPanel {
   private async openBytes(pcb: ArrayBuffer) {
     // A copy of the project file: the request hands its buffers over to the Worker
     const pro = this.deps.pro?.slice(0);
-    const { board } = await this.deps.client.request("kicadweb.board.v1.OpenVersion", { name: this.deps.name, pcb, pro });
+    const { board } = await this.deps.client.request("sharedcopper.board.v1.OpenVersion", { name: this.deps.name, pcb, pro });
     return board;
   }
 
   private closeBoard(board: number) {
-    return this.deps.client.request("kicadweb.board.v1.CloseVersion", { board });
+    return this.deps.client.request("sharedcopper.board.v1.CloseVersion", { board });
   }
 
   /** Back to the live board (the page's editing comes back). */
@@ -666,7 +666,7 @@ export class HistoryPanel {
     if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
     // Closing the board a diff was drawn from clears that diff (the Worker's CloseVersion)
     if (old) await this.closeBoard(old);
-    else await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: 0 });
+    else await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: 0 });
   }
 
   private setBarMode(mode: HistoryPanel["barMode"]) {
@@ -922,7 +922,7 @@ export class HistoryPanel {
       board = await this.openVersion(plan.target!);
       if (token !== this.token) return void (await this.closeBoard(board));
       if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
-      this.lastDiff = { ...(await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: board, ...lists })), planMs: plan.ms };
+      this.lastDiff = { ...(await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: board, ...lists })), planMs: plan.ms };
     } else {
       // Before: the live board; after: the board the plan makes, which the canvas shows
       const res = await fetch(`${this.api}/plans/${plan.id}/board`);
@@ -930,7 +930,7 @@ export class HistoryPanel {
       board = await this.openBytes(await res.arrayBuffer());
       if (token !== this.token) return void (await this.closeBoard(board));
       await this.deps.view.showBoard(board);
-      this.lastDiff = { ...(await this.deps.client.request("kicadweb.viewer.v1.ShowDiff", { before: this.liveBoard, ...lists })), planMs: plan.ms };
+      this.lastDiff = { ...(await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: this.liveBoard, ...lists })), planMs: plan.ms };
     }
     const old = this.versionBoard;
     this.versionBoard = board;

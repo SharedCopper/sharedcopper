@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb footprints from libraries (plans/prototype.md, M4 increment 3): KiCad's official footprint
+ * SharedCopper footprints from libraries (plans/prototype.md, M4 increment 3): KiCad's official footprint
  * libraries, fetched one library at a time into the core's virtual filesystem by the web app
  * (<root>/<Library>.pretty/<footprint>.kicad_mod, the layout of KiCad's global library table with
  * KICAD10_FOOTPRINT_DIR = <root>), loaded with KiCad's own s-expression reader. Placing a footprint
@@ -9,15 +9,15 @@
  * the footprint's whole state, so collaborators need no library).
  */
 
-#ifndef KICADWEB_FOOTPRINTS_H
-#define KICADWEB_FOOTPRINTS_H
+#ifndef SHAREDCOPPER_FOOTPRINTS_H
+#define SHAREDCOPPER_FOOTPRINTS_H
 
 #include <memory>
 #include <string>
 
 class FOOTPRINT;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// KiCad's s-expression reader on one library directory (@a aLibDir, a .pretty folder): the footprint
 /// as the library has it, or nullptr with @a aError set.
@@ -59,6 +59,6 @@ std::string FootprintInfo( int aBoard, const std::string& aKiidOrRef );
 
 /// The library a board footprint came from: {"lib", "name"} of its LIB_ID ("null" if absent).
 std::string FootprintLibId( int aBoard, const std::string& aKiid );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

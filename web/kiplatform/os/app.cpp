@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
+ * SharedCopper platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
  * Derived from KiCad libs/kiplatform/os/unix/app.cpp (Copyright The KiCad Developers,
  * GPL-3.0-or-later) with the GLib parts removed. Built through KiCad patch 0004
  * (KICAD_WEB_LAYER), so it stays under KiCad's license.

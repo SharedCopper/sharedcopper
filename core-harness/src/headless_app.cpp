@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb core harness: program and kiface setup without any GUI.
+ * SharedCopper core harness: program and kiface setup without any GUI.
  *
  * Mirrors what kicad-cli does before running a PCB job (kicad/kicad_cli.cpp PGM_KICAD::OnPgmInit
  * and pcbnew/pcbnew.cpp IFACE::OnKifaceStart), minus the parts that belong to the desktop
@@ -68,7 +68,7 @@ struct HEADLESS_KIFACE : public KIFACE_BASE
     // kicad-cli's commands send their jobs here
     int HandleJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter ) override
     {
-        return KICADWEB::HeadlessFaces().job( aJob, aReporter, aProgressReporter );
+        return SHAREDCOPPER::HeadlessFaces().job( aJob, aReporter, aProgressReporter );
     }
 };
 
@@ -86,7 +86,7 @@ struct HEADLESS_KIWAY : public KIWAY
         switch( aFaceId )
         {
         case FACE_PCB: return &Kiface();
-        default:       return KICADWEB::HeadlessFaces().face( aFaceId );
+        default:       return SHAREDCOPPER::HeadlessFaces().face( aFaceId );
         }
     }
 };
@@ -119,13 +119,13 @@ PROJECT& Prj()
 }
 
 
-KIWAY* KICADWEB::HeadlessKiway()
+KIWAY* SHAREDCOPPER::HeadlessKiway()
 {
     return g_kiway;
 }
 
 
-bool KICADWEB::StartHeadless( int aArgc, char** aArgv, wxString* aError )
+bool SHAREDCOPPER::StartHeadless( int aArgc, char** aArgv, wxString* aError )
 {
     if( g_started )
         return true;

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the core's 3D model plugin manager and the board's model list (model_scenes.h). Built in place of
+ * SharedCopper: the core's 3D model plugin manager and the board's model list (model_scenes.h). Built in place of
  * KiCad's 3d-viewer/3d_cache/3d_plugin_manager.cpp, which finds loader plugins as shared libraries: the core
  * links none, and reads each model's scene, made by the models module, from the host's folder instead.
  * Compiled against pcbnew's and the 3D viewer's headers.
@@ -57,10 +57,10 @@ SCENEGRAPH* S3D_PLUGIN_MANAGER::Load3DModel( const wxString& aFileName, std::str
 {
     wxString dir;
 
-    if( !wxGetEnv( wxString::FromUTF8( KICADWEB::MODEL_SCENES_ENV ), &dir ) || dir.empty() )
+    if( !wxGetEnv( wxString::FromUTF8( SHAREDCOPPER::MODEL_SCENES_ENV ), &dir ) || dir.empty() )
         return nullptr;
 
-    std::string name = KICADWEB::ModelSceneName( std::string( aFileName.utf8_str() ) );
+    std::string name = SHAREDCOPPER::ModelSceneName( std::string( aFileName.utf8_str() ) );
 
     if( name.empty() )
         return nullptr;
@@ -75,7 +75,7 @@ SCENEGRAPH* S3D_PLUGIN_MANAGER::Load3DModel( const wxString& aFileName, std::str
     if( !node )
         return nullptr;
 
-    aPluginInfo = KICADWEB::MODEL_SCENE_TAG;
+    aPluginInfo = SHAREDCOPPER::MODEL_SCENE_TAG;
     // A scene file's root is a SCENEGRAPH; SGNODE is its opaque handle here (3d_cache.cpp casts the same way)
     return reinterpret_cast<SCENEGRAPH*>( node );
 }
@@ -88,11 +88,11 @@ void S3D_PLUGIN_MANAGER::ClosePlugins( void )
 
 bool S3D_PLUGIN_MANAGER::CheckTag( const char* aTag )
 {
-    return aTag && strcmp( aTag, KICADWEB::MODEL_SCENE_TAG ) == 0;
+    return aTag && strcmp( aTag, SHAREDCOPPER::MODEL_SCENE_TAG ) == 0;
 }
 
 
-std::string KICADWEB::PcbModels( int aBoard )
+std::string SHAREDCOPPER::PcbModels( int aBoard )
 {
     using json = nlohmann::json;
     BOARD* board = GetBoard( aBoard );

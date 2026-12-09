@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: custom design rules in the board's project file (design_rules.h). The check is
+ * SharedCopper: custom design rules in the board's project file (design_rules.h). The check is
  * PANEL_SETUP_RULES::OnCompile() and checkPlausibility(). Derived from KiCad sources (Copyright The
  * KiCad Developers, GPL-3.0-or-later).
  */
@@ -220,13 +220,13 @@ void checkPlausibility( BOARD& aBoard, const std::vector<std::shared_ptr<DRC_RUL
 } // namespace
 
 
-std::optional<std::string> KICADWEB::ProjectFileRules( const std::string& aProjectFile )
+std::optional<std::string> SHAREDCOPPER::ProjectFileRules( const std::string& aProjectFile )
 {
     return rulesOf( parsed( aProjectFile ) );
 }
 
 
-std::string KICADWEB::ProjectFileWithRules( const std::string& aProjectFile, const std::string& aRules )
+std::string SHAREDCOPPER::ProjectFileWithRules( const std::string& aProjectFile, const std::string& aRules )
 {
     json doc = parsed( aProjectFile );
 
@@ -238,7 +238,7 @@ std::string KICADWEB::ProjectFileWithRules( const std::string& aProjectFile, con
 }
 
 
-std::string KICADWEB::ProjectFileSplitRules( const std::string& aProjectFile )
+std::string SHAREDCOPPER::ProjectFileSplitRules( const std::string& aProjectFile )
 {
     json doc = parsed( aProjectFile );
 
@@ -260,7 +260,7 @@ std::string KICADWEB::ProjectFileSplitRules( const std::string& aProjectFile )
 }
 
 
-void KICADWEB::WriteRulesForBoard( const std::string& aBoardPath )
+void SHAREDCOPPER::WriteRulesForBoard( const std::string& aBoardPath )
 {
     wxFileName pro( wxString::FromUTF8( aBoardPath ) );
     pro.SetExt( wxS( "kicad_pro" ) );
@@ -273,7 +273,7 @@ void KICADWEB::WriteRulesForBoard( const std::string& aBoardPath )
 }
 
 
-std::string KICADWEB::BoardRules( BOARD& aBoard )
+std::string SHAREDCOPPER::BoardRules( BOARD& aBoard )
 {
     if( PROJECT* project = aBoard.GetProject() )
     {
@@ -286,7 +286,7 @@ std::string KICADWEB::BoardRules( BOARD& aBoard )
 }
 
 
-void KICADWEB::SetBoardRules( BOARD& aBoard, const std::string& aRules )
+void SHAREDCOPPER::SetBoardRules( BOARD& aBoard, const std::string& aRules )
 {
     if( PROJECT* project = aBoard.GetProject() )
         project->GetProjectFile().Set<std::string>( RULES_PATH, aRules );
@@ -298,7 +298,7 @@ void KICADWEB::SetBoardRules( BOARD& aBoard, const std::string& aRules )
 }
 
 
-std::string KICADWEB::CheckDesignRules( int aBoard, const std::string& aRules )
+std::string SHAREDCOPPER::CheckDesignRules( int aBoard, const std::string& aRules )
 {
     BOARD* board = GetBoard( aBoard );
 

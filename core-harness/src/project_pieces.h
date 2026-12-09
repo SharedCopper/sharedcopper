@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the pieces of a project file (.kicad_pro) that the schematic and the board share (M10 d2).
+ * SharedCopper: the pieces of a project file (.kicad_pro) that the schematic and the board share (M10 d2).
  *
  * In KiCad both editors read one PROJECT: a net class or a text variable set in Schematic Setup is the
  * board's at once. Here the schematic's document and the board's each hold a copy of the project file
@@ -19,8 +19,8 @@
  * headers only: the schematic's harness and the board's both call this.
  */
 
-#ifndef KICADWEB_PROJECT_PIECES_H
-#define KICADWEB_PROJECT_PIECES_H
+#ifndef SHAREDCOPPER_PROJECT_PIECES_H
+#define SHAREDCOPPER_PROJECT_PIECES_H
 
 #include <optional>
 #include <set>
@@ -33,7 +33,7 @@ class JSON_SETTINGS;
 class PARAM_BASE;
 class PROJECT;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 inline constexpr const char* NET_SETTINGS_KIID = "net-settings";
 inline constexpr const char* TEXT_VARIABLES_KIID = "text-variables";
@@ -83,6 +83,6 @@ nlohmann::json SettingsParamsJson( JSON_SETTINGS& aSettings, const std::vector<s
 /// Set the parameters @a aState has and that differ, as loading them does; the paths that changed.
 std::set<std::string> SettingsParamsSet( JSON_SETTINGS& aSettings, const std::vector<std::string>& aPaths,
                                          const nlohmann::json& aState );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

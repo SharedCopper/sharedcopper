@@ -57,7 +57,7 @@ export class ZoneDrawTool implements ToolHandler {
   ) {
     this.moves = new MoveQueue(async (p) => {
       if (!this.drawing) return;
-      this.update(await this.core.request("kicadweb.zone.v1.DrawMove", p));
+      this.update(await this.core.request("sharedcopper.zone.v1.DrawMove", p));
     });
   }
 
@@ -95,7 +95,7 @@ export class ZoneDrawTool implements ToolHandler {
       this.moves.clear();
       await this.moves.flush();
       if (!this.drawing) {
-        const r = await this.core.request("kicadweb.zone.v1.DrawBegin", {
+        const r = await this.core.request("sharedcopper.zone.v1.DrawBegin", {
           x: p.x,
           y: p.y,
           settings: { ...this.callbacks.newZoneSettings(), mode: this.mode },
@@ -103,7 +103,7 @@ export class ZoneDrawTool implements ToolHandler {
         this.update(r);
         return r;
       }
-      const r = await this.core.request("kicadweb.zone.v1.DrawClick", p);
+      const r = await this.core.request("sharedcopper.zone.v1.DrawClick", p);
       return this.afterStep(r);
     });
   }
@@ -117,26 +117,26 @@ export class ZoneDrawTool implements ToolHandler {
   }
 
   finish() {
-    return this.serial(async () => (this.drawing ? this.afterStep(await this.core.request("kicadweb.zone.v1.DrawFinish", {})) : null));
+    return this.serial(async () => (this.drawing ? this.afterStep(await this.core.request("sharedcopper.zone.v1.DrawFinish", {})) : null));
   }
 
   cancel() {
     return this.serial(async () => {
       this.moves.clear();
       await this.moves.flush();
-      this.update(await this.core.request("kicadweb.zone.v1.DrawCancel", {}));
+      this.update(await this.core.request("sharedcopper.zone.v1.DrawCancel", {}));
       this.session.presence({ polygon: null });
     });
   }
 
   undoCorner() {
-    return this.serial(async () => this.update(await this.core.request("kicadweb.zone.v1.DrawUndo", {})));
+    return this.serial(async () => this.update(await this.core.request("sharedcopper.zone.v1.DrawUndo", {})));
   }
 
   toggleMode() {
     this.mode = this.mode === "45" ? "free" : "45";
     return this.serial(async () => {
-      if (this.drawing) this.update(await this.core.request("kicadweb.zone.v1.DrawMode", { mode: this.mode }));
+      if (this.drawing) this.update(await this.core.request("sharedcopper.zone.v1.DrawMode", { mode: this.mode }));
       else this.callbacks.onState?.(this.state);
     });
   }
@@ -220,7 +220,7 @@ export class ZoneEditor {
   ) {}
 
   async show(kiid: string | null) {
-    this.zone = kiid ? (await this.core.request("kicadweb.zone.v1.Info", { kiid })).info : null;
+    this.zone = kiid ? (await this.core.request("sharedcopper.zone.v1.Info", { kiid })).info : null;
     this.dragged = null;
     this.drag = null;
   }
@@ -273,7 +273,7 @@ export class ZoneEditor {
     const kiid = this.zone.kiid;
     this.drag = null;
     const r = await this.session.edit(() =>
-      this.core.request("kicadweb.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+      this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
     );
     this.session.presence({ polygon: null });
     await this.show(kiid);
@@ -286,7 +286,7 @@ export class ZoneEditor {
     const outline = this.zone.outline.filter((_, i) => i !== index);
     const kiid = this.zone.kiid;
     const r = await this.session.edit(() =>
-      this.core.request("kicadweb.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+      this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
     );
     await this.show(kiid);
     return r;

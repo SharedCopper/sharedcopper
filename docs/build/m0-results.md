@@ -56,7 +56,7 @@ local-minima list (Clipper2 #594). Upstreamable to Clipper2 and to KiCad's vendo
 How it was found (scripts under `scripts/compare/`): libm ruled out by preloading Emscripten's
 musl math into the native build (no change); allocator ruled out with glibc malloc tunables;
 compiler ruled out by a clang/libstdc++ native build (identical to GCC); then per-stage fill
-fingerprints (KiCad patch 0019, `KICADWEB_FILL_TRACE`) located the first differing stage, an
+fingerprints (KiCad patch 0019, `SHAREDCOPPER_FILL_TRACE`) located the first differing stage, an
 `Inflate` with identical input, which led to the Clipper2 sort.
 
 ## DRC reports (JSON minus date/version/source)

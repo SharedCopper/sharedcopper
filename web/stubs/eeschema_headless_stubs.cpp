@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb headless core: definitions for eeschema symbols whose real implementation needs a
+ * SharedCopper headless core: definitions for eeschema symbols whose real implementation needs a
  * library the web core does not have. Compiled into the core harness (core-harness/CMakeLists.txt,
  * with eeschema's headers), native and wasm alike.
  */
@@ -26,7 +26,7 @@ void InvokeSchEditSymbolLibTable( KIWAY* aKiway, wxWindow* aParent );
 
 [[noreturn]] static void headlessUnreachable( const char* aWhat )
 {
-    fprintf( stderr, "KiCadWeb headless core: %s is editor-only and not available\n", aWhat );
+    fprintf( stderr, "SharedCopper headless core: %s is editor-only and not available\n", aWhat );
     abort();
 }
 

@@ -78,14 +78,14 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/?doc=demo&name=${name}&renderer=cairo`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   return { name, page, logs };
 }
 const A = await openClient("Alice");
 const B = await openClient("Bob");
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
-const job = (c) => ev(c, () => window.kicadweb.collab.session.autorouteJob);
-const routes = (c) => ev(c, async () => (await window.kicadweb.collab.list("*", 0)).filter((i) => /^PCB_(TRACK|VIA|ARC)$/.test(i.class)).length);
+const job = (c) => ev(c, () => window.sharedcopper.collab.session.autorouteJob);
+const routes = (c) => ev(c, async () => (await window.sharedcopper.collab.list("*", 0)).filter((i) => /^PCB_(TRACK|VIA|ARC)$/.test(i.class)).length);
 const until = async (label, f, timeoutMs) => {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -96,10 +96,10 @@ const until = async (label, f, timeoutMs) => {
   }
 };
 async function converged(label) {
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
-  for (const c of [A, B]) await c.page.waitForFunction((n) => window.kicadweb.collab.session.serverSeq >= n, s.seq, { timeout: 60000 });
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
+  for (const c of [A, B]) await c.page.waitForFunction((n) => window.sharedcopper.collab.session.serverSeq >= n, s.seq, { timeout: 60000 });
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
   check(`${label}: Alice, Bob and the server agree`, a === s.hash && b === s.hash, { seq: s.seq });
   return s;
 }
@@ -146,7 +146,7 @@ try {
 
   // ---- 2. one undo takes it back
   await A.page.click("#undo");
-  await A.page.waitForFunction((n) => window.kicadweb.collab.session.serverSeq > n, routed.seq, { timeout: 60000 });
+  await A.page.waitForFunction((n) => window.sharedcopper.collab.session.serverSeq > n, routed.seq, { timeout: 60000 });
   const undone = await converged("after undo");
   check("undo is one group", undone.seq === routed.seq + 1);
   check("undo restores the board byte for byte", undone.hash === start.hash);

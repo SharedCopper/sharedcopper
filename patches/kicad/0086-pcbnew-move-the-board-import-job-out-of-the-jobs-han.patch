@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 pcbnew/pcb_import_job.h
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index 9f647a7406083e8c2255b534db98c60723f74fcc..5bdd56a652122dd7f0b5882cbd6aba096d68893c 100644
+index 76a56b4c6018e6e192be2ac57d13c41a50c1ed00..e07179a3b703c3b1fa0a7d005234d8e1d0e27413 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -482,6 +482,7 @@ set( PCBNEW_CLASS_SRCS

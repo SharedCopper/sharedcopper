@@ -121,7 +121,7 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
     default: (arg?: object) => Promise<KiCadCore>;
   };
   // KiCad's own asserts and wx log lines go to stderr; keep them out of the server's log unless asked.
-  const quiet = !process.env.KICADWEB_CORE_LOG;
+  const quiet = !process.env.SHAREDCOPPER_CORE_LOG;
   const core = await mod.default(quiet ? { printErr: () => {} } : {});
 
   const cfg = "/home/web_user/.config/kicad";
@@ -142,7 +142,7 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
   // 3D models (models.ts): KiCad's library models are in one folder, whatever version's variable a board names them
   // by, and the models' scenes in another
   for (const v of LIBRARY_MODEL_VARS) core.setEnv(v, LIBRARY_MODELS_DIR);
-  core.setEnv("KICADWEB_3D_SCENES", MODEL_SCENES_DIR);
+  core.setEnv("SHAREDCOPPER_3D_SCENES", MODEL_SCENES_DIR);
   // A fixed time in what KiCad writes the time of writing into (the STEP header: KiCad patch 0100), so the same board
   // makes the same file
   core.setEnv("SOURCE_DATE_EPOCH", "0");

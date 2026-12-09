@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: a project's board resolves its schematic's decoupling claims (decoupling.h
+ * SharedCopper: a project's board resolves its schematic's decoupling claims (decoupling.h
  * ProjectDecouplingAttach). Its own object, apart from decoupling.cpp: only the full core's schematic
  * calls (embind_sch.cpp) use it, so the board module (kicad-web-board) leaves sch_decoupling.cpp and
  * eeschema out.
@@ -16,7 +16,7 @@
 #include <pad.h>
 
 
-void KICADWEB::ProjectDecouplingAttach( int aSch, int aBoard )
+void SHAREDCOPPER::ProjectDecouplingAttach( int aSch, int aBoard )
 {
     if( !aBoard )
     {

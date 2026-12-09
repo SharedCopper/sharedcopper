@@ -350,12 +350,12 @@ export class FootprintsPanel {
     if (this.host.hidden) return;
     this.status.textContent = "Loading…";
     try {
-      await this.deps.core.request("kicadweb.cvpcb.v1.Load", { url: new URL("fp-info.json", this.fplib.base).href });
+      await this.deps.core.request("sharedcopper.cvpcb.v1.Load", { url: new URL("fp-info.json", this.fplib.base).href });
     } catch (e) {
       this.status.textContent = `Footprint libraries unavailable: ${String(e)}`;
       return;
     }
-    const r = await this.deps.core.request("kicadweb.cvpcb.v1.Symbols", { allowDuplicateSheetNames: this.allowDuplicateSheetNames });
+    const r = await this.deps.core.request("sharedcopper.cvpcb.v1.Symbols", { allowDuplicateSheetNames: this.allowDuplicateSheetNames });
     this.list = r;
     if (!r.ok) return this.refused(r);
     this.confirm.hidden = true;
@@ -441,7 +441,7 @@ export class FootprintsPanel {
     if (!this.list?.ok) return;
     const mine = ++this.listSeq;
     const s = this.symbols.selected;
-    const r = await this.deps.core.request("kicadweb.cvpcb.v1.Footprints", {
+    const r = await this.deps.core.request("sharedcopper.cvpcb.v1.Footprints", {
       ref: s?.ref,
       filters: this.filters(),
       library: this.libraries.selected?.nickname ?? "",
@@ -474,7 +474,7 @@ export class FootprintsPanel {
     try {
       const project = this.projectLibs.has(lib);
       if (!project) await this.fplib.ensure(lib);
-      const r = await this.deps.core.request("kicadweb.cvpcb.v1.Preview", { lib, name, project });
+      const r = await this.deps.core.request("sharedcopper.cvpcb.v1.Preview", { lib, name, project });
       if (mine !== this.previewSeq) return;
       this.drawPreview(r.preview);
       this.info.replaceChildren(
@@ -527,7 +527,7 @@ export class FootprintsPanel {
     const assignments = [...this.pending].map(([ref, fpid]) => ({ ref, fpid }));
     this.applyButton.disabled = true;
     this.status.textContent = "Applying…";
-    const r = (await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.cvpcb.v1.Assign", { assignments }))) as EditResult & {
+    const r = (await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.cvpcb.v1.Assign", { assignments }))) as EditResult & {
       changed?: boolean;
     };
     if (!r.ok) {

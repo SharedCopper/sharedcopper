@@ -11,7 +11,7 @@ but lived in pcb_draw_panel_gal.cpp, so using them linked the wx canvas
 with the GAL_LAYER_ORDER table, to pcb_view_layers.cpp, and give the
 canvas the table through PcbGalLayerOrder().  No behaviour change.
 
-Lets a headless or offscreen view (the KiCadWeb viewer) set up its layers
+Lets a headless or offscreen view (the SharedCopper viewer) set up its layers
 exactly as pcbnew's canvas does.
 
 Assisted-by: Claude Code
@@ -24,7 +24,7 @@ Assisted-by: Claude Code
  create mode 100644 pcbnew/pcb_view_layers.cpp
 
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index 492613ae798768b4b75478caf3e7b0cd9f5c9c3d..a993b6db56662cae2e6876f845f7594d07d87f32 100644
+index c7a68e00fd5d3a457b2e49d0c1d37a5ecf2dc9e7..e1fa8dbb064bbe024a78b64ed7e9bfd1d3fbe958 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -1338,6 +1338,7 @@ set( PCB_COMMON_SRCS

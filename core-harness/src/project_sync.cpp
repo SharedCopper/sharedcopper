@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Update PCB from Schematic / Update Schematic from PCB (project_sync.h).
+ * SharedCopper: Update PCB from Schematic / Update Schematic from PCB (project_sync.h).
  */
 
 #include "project_sync.h"
@@ -70,8 +70,8 @@ void afterNetlistChanged( int aBoard, BOARD* aPcb, std::vector<FOOTPRINT*> aAdde
     if( aAdded.empty() )
         return;
 
-    std::unique_ptr<BOARD_COMMIT> commit = KICADWEB::MakeCaptureCommit( KICADWEB::GetToolManager( aBoard ), aGroups,
-                                                                        aOrphans );
+    std::unique_ptr<BOARD_COMMIT> commit = SHAREDCOPPER::MakeCaptureCommit( SHAREDCOPPER::GetToolManager( aBoard ), aGroups,
+                                                                            aOrphans );
 
     for( FOOTPRINT* fp : aAdded )
         commit->Modify( fp );
@@ -85,8 +85,8 @@ void afterNetlistChanged( int aBoard, BOARD* aPcb, std::vector<FOOTPRINT*> aAdde
 json runUpdater( int aBoard, bool aDryRun,
                  const std::function<std::vector<FOOTPRINT*>( std::optional<BOARD_NETLIST_UPDATER>& )>& aUpdate )
 {
-    BOARD*                   board = KICADWEB::GetBoard( aBoard );
-    TOOL_MANAGER*            mgr = KICADWEB::GetToolManager( aBoard );
+    BOARD*                   board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER*            mgr = SHAREDCOPPER::GetToolManager( aBoard );
     std::vector<json>        groups;
     std::vector<BOARD_ITEM*> orphans;
 
@@ -100,7 +100,7 @@ json runUpdater( int aBoard, bool aDryRun,
         }
         else
         {
-            commit = KICADWEB::MakeCaptureCommit( mgr, &groups, &orphans );
+            commit = SHAREDCOPPER::MakeCaptureCommit( mgr, &groups, &orphans );
             updater.emplace( mgr, board, *commit );
         }
 
@@ -110,13 +110,13 @@ json runUpdater( int aBoard, bool aDryRun,
             afterNetlistChanged( aBoard, board, added, &groups, &orphans );
     }
 
-    json ops = KICADWEB::MergeOpGroups( aBoard, groups );
+    json ops = SHAREDCOPPER::MergeOpGroups( aBoard, groups );
 
     for( BOARD_ITEM* item : orphans )
         delete item;
 
     if( !aDryRun )
-        KICADWEB::ViewerAfterCommit( aBoard );
+        SHAREDCOPPER::ViewerAfterCommit( aBoard );
 
     return ops;
 }
@@ -124,20 +124,20 @@ json runUpdater( int aBoard, bool aDryRun,
 } // namespace
 
 
-std::string KICADWEB::ProjectUpdatePcbDefaults()
+std::string SHAREDCOPPER::ProjectUpdatePcbDefaults()
 {
     return updatePcbDefaults().dump();
 }
 
 
-std::string KICADWEB::ProjectFootprintLibs( int aSch, const std::string& aLibRoot )
+std::string SHAREDCOPPER::ProjectFootprintLibs( int aSch, const std::string& aLibRoot )
 {
     NETLIST netlist;
 
-    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, true, netlist ) )
+    if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist( aSch, true, netlist ) )
         return err->dump();
 
-    KICADWEB::LIBRARY_SOURCE     source( SchProject( aSch ), aLibRoot );
+    SHAREDCOPPER::LIBRARY_SOURCE     source( SchProject( aSch ), aLibRoot );
     std::set<wxString> nicknames;
 
     for( unsigned i = 0; i < netlist.GetCount(); i++ )
@@ -160,8 +160,8 @@ std::string KICADWEB::ProjectFootprintLibs( int aSch, const std::string& aLibRoo
 }
 
 
-std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string& aLibRoot, const std::string& aOptsJson,
-                                        bool aDryRun )
+std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::string& aLibRoot, const std::string& aOptsJson,
+                                            bool aDryRun )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -177,7 +177,7 @@ std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string&
     // BOARD_EDITOR_CONTROL::UpdatePCBFromSchematic(): the schematic's netlist, then the dialog
     NETLIST netlist;
 
-    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, o.value( "allowDuplicateSheetNames", false ), netlist ) )
+    if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist( aSch, o.value( "allowDuplicateSheetNames", false ), netlist ) )
         return err->dump();
 
     // DIALOG_UPDATE_PCB: sorted by reference; DIALOG_UPDATE_PCB::PerformUpdate()'s settings
@@ -188,7 +188,7 @@ std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string&
     netlist.SetFindByTimeStamp( !relink );
     netlist.SetReplaceFootprints( replace );
 
-    KICADWEB::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
+    SHAREDCOPPER::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
     REPORT_COLLECTOR reporter;
     int              errors = 0, warnings = 0, newFootprints = 0;
     json             added = json::array();
@@ -239,13 +239,13 @@ std::string KICADWEB::ProjectUpdatePcb( int aBoard, int aSch, const std::string&
 }
 
 
-std::string KICADWEB::ProjectUpdateSchematicDefaults()
+std::string SHAREDCOPPER::ProjectUpdateSchematicDefaults()
 {
     return SchUpdateFromPcbDefaults();
 }
 
 
-std::string KICADWEB::ProjectUpdateSchematic( int aSch, int aBoard, const std::string& aOptsJson, bool aDryRun )
+std::string SHAREDCOPPER::ProjectUpdateSchematic( int aSch, int aBoard, const std::string& aOptsJson, bool aDryRun )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -257,7 +257,7 @@ std::string KICADWEB::ProjectUpdateSchematic( int aSch, int aBoard, const std::s
 }
 
 
-std::string KICADWEB::ProjectRelinkFootprints( int aBoard, int aSch, const std::string& aLibRoot )
+std::string SHAREDCOPPER::ProjectRelinkFootprints( int aBoard, int aSch, const std::string& aLibRoot )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -268,10 +268,10 @@ std::string KICADWEB::ProjectRelinkFootprints( int aBoard, int aSch, const std::
     // nothing replaced or deleted, then OnNetlistChanged()
     NETLIST netlist;
 
-    if( std::optional<json> err = KICADWEB::ReadSchematicNetlist( aSch, true, netlist ) )
+    if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist( aSch, true, netlist ) )
         return err->dump();
 
-    KICADWEB::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
+    SHAREDCOPPER::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
     REPORT_COLLECTOR reporter;
 
     json ops = runUpdater( aBoard, false,
@@ -292,10 +292,10 @@ std::string KICADWEB::ProjectRelinkFootprints( int aBoard, int aSch, const std::
 }
 
 
-std::optional<json> KICADWEB::ReadSchematicNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist,
-                                                    const wxString& aNotAnnotatedMessage )
+std::optional<json> SHAREDCOPPER::ReadSchematicNetlist( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist,
+                                                        const wxString& aNotAnnotatedMessage )
 {
-    json nl = json::parse( KICADWEB::SchNetlistForPcb( aSch, aAllowDuplicateSheetNames, aNotAnnotatedMessage ) );
+    json nl = json::parse( SHAREDCOPPER::SchNetlistForPcb( aSch, aAllowDuplicateSheetNames, aNotAnnotatedMessage ) );
 
     if( !nl.value( "ok", false ) )
         return nl;

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: scripted collaborative schematic edits (sch_edit_script.h).
+ * SharedCopper: scripted collaborative schematic edits (sch_edit_script.h).
  */
 
 #include "sch_edit_script.h"
@@ -81,7 +81,7 @@ json inverse( int aCopy, const json& aOps )
         const json&       op = *it;
         const std::string kind = op.value( "kind", "" );
         const std::string kiid = op.value( "kiid", "" );
-        const bool        exists = KICADWEB::SchCollabStateOf( aCopy, kiid ) != "null";
+        const bool        exists = SHAREDCOPPER::SchCollabStateOf( aCopy, kiid ) != "null";
 
         if( kind == "add" && exists )
             out.push_back( { { "kind", "remove" }, { "kiid", kiid } } );
@@ -111,7 +111,7 @@ json inverse( int aCopy, const json& aOps )
 /// ({"kiid", "x", "y", "bbox", ...}) or null.
 json showItem( int aCopy, int aViewer, const std::string& kiid )
 {
-    json        items = json::parse( KICADWEB::SchListItems( aCopy, "", 0 ) );
+    json        items = json::parse( SHAREDCOPPER::SchListItems( aCopy, "", 0 ) );
     json        item;
 
     for( const json& i : items )
@@ -123,11 +123,11 @@ json showItem( int aCopy, int aViewer, const std::string& kiid )
     if( item.is_null() )
         return json();
 
-    for( const json& sheet : json::parse( KICADWEB::SchSheets( aCopy ) ) )
+    for( const json& sheet : json::parse( SHAREDCOPPER::SchSheets( aCopy ) ) )
     {
         if( sheet.value( "file", "" ) == item.value( "parent", "" ) )
         {
-            KICADWEB::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
+            SHAREDCOPPER::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
             break;
         }
     }
@@ -136,8 +136,8 @@ json showItem( int aCopy, int aViewer, const std::string& kiid )
     // nearby connection points within a range in pixels, which at a whole-sheet zoom covers
     // the script's 100 mil steps
     const double nmPerPixel = 25400;
-    KICADWEB::SchViewerSetViewport( aViewer, item["x"].get<double>() - 800 * nmPerPixel,
-                                    item["y"].get<double>() - 500 * nmPerPixel, nmPerPixel );
+    SHAREDCOPPER::SchViewerSetViewport( aViewer, item["x"].get<double>() - 800 * nmPerPixel,
+                                        item["y"].get<double>() - 500 * nmPerPixel, nmPerPixel );
     return item;
 }
 
@@ -154,7 +154,7 @@ json showAndSelect( int aCopy, int aViewer, const json& aKiids )
     if( item.is_null() )
         return json();
 
-    json sel = json::parse( KICADWEB::SchSelectionSet( aCopy, aKiids.dump() ) );
+    json sel = json::parse( SHAREDCOPPER::SchSelectionSet( aCopy, aKiids.dump() ) );
 
     if( !sel.value( "ok", false ) || sel["selection"].empty() )
         return json();
@@ -165,7 +165,7 @@ json showAndSelect( int aCopy, int aViewer, const json& aKiids )
 
 std::string pick( int aCopy, const json& aPick )
 {
-    json items = json::parse( KICADWEB::SchListItems( aCopy, aPick.value( "file", "" ), 0 ) );
+    json items = json::parse( SHAREDCOPPER::SchListItems( aCopy, aPick.value( "file", "" ), 0 ) );
     std::string cls = aPick.value( "class", "" );
     int         want = aPick.value( "index", 0 );
     int         n = 0;
@@ -203,7 +203,7 @@ std::string symlibPath( const std::string& aLib, std::string* aError )
     std::ifstream     in( std::string( bundles ) + "/libs/" + aLib + ".json", std::ios::binary );
     std::stringstream text;
     text << in.rdbuf();
-    std::string path = KICADWEB::SchWriteSymbolLibrary( root, aLib, text.str() );
+    std::string path = SHAREDCOPPER::SchWriteSymbolLibrary( root, aLib, text.str() );
 
     if( path.empty() )
         *aError = "could not write library " + aLib;
@@ -256,13 +256,13 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
         props["libPath"] = path;
     }
 
-    json state = json::parse( KICADWEB::SchDrawTool( aCopy, tool ) );
+    json state = json::parse( SHAREDCOPPER::SchDrawTool( aCopy, tool ) );
 
     if( !state.value( "ok", false ) )
         return state;
 
-    json r = json::parse( KICADWEB::SchDrawBegin( aCopy, pts[0].first, pts[0].second, true,
-                                                  props.is_null() ? "" : props.dump() ) );
+    json r = json::parse( SHAREDCOPPER::SchDrawBegin( aCopy, pts[0].first, pts[0].second, true,
+                                                      props.is_null() ? "" : props.dump() ) );
     json log = json::array( { r } );
 
     // Every commit the step pushed (a placement of several units is a group per click): one group
@@ -277,14 +277,14 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 
     if( r.value( "needProps", false ) || !r.value( "ok", false ) )
     {
-        KICADWEB::SchDrawTool( aCopy, "" );
+        SHAREDCOPPER::SchDrawTool( aCopy, "" );
         return { { "ok", false }, { "error", "could not start: " + r.dump() } };
     }
 
     for( const json& tr : aStep.value( "transform", json::array() ) )
     {
         bool rotate = tr[0].get<std::string>() == "rotate";
-        log.push_back( json::parse( KICADWEB::SchDrawTransform( aCopy, rotate, tr[1].get<bool>() ) ) );
+        log.push_back( json::parse( SHAREDCOPPER::SchDrawTransform( aCopy, rotate, tr[1].get<bool>() ) ) );
     }
 
     bool twoClick = r.value( "placing", false );
@@ -297,19 +297,19 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 
         // Halfway there, then there, as a pointer moves
         auto [qx, qy] = pts[i - 1];
-        KICADWEB::SchDrawMotion( aCopy, ( px + qx ) / 2, ( py + qy ) / 2, true );
-        KICADWEB::SchDrawMotion( aCopy, px, py, true );
+        SHAREDCOPPER::SchDrawMotion( aCopy, ( px + qx ) / 2, ( py + qy ) / 2, true );
+        SHAREDCOPPER::SchDrawMotion( aCopy, px, py, true );
 
         if( lines && last && end == "finish" )
             break;
 
-        r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, false ) );
+        r = json::parse( SHAREDCOPPER::SchDrawClick( aCopy, px, py, true, false ) );
         log.push_back( r );
         collect( r );
 
         if( lines && last && end == "double" && r.value( "drawing", false ) )
         {
-            r = json::parse( KICADWEB::SchDrawClick( aCopy, px, py, true, true ) );
+            r = json::parse( SHAREDCOPPER::SchDrawClick( aCopy, px, py, true, true ) );
             log.push_back( r );
             collect( r );
         }
@@ -317,13 +317,13 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 
     if( lines && end == "finish" )
     {
-        r = json::parse( KICADWEB::SchDrawFinish( aCopy ) );
+        r = json::parse( SHAREDCOPPER::SchDrawFinish( aCopy ) );
         log.push_back( r );
         collect( r );
     }
 
     bool stillDrawing = r.value( "drawing", false ) || r.value( "placing", false );
-    KICADWEB::SchDrawTool( aCopy, "" );
+    SHAREDCOPPER::SchDrawTool( aCopy, "" );
 
     json out = { { "ok", !stillDrawing && r.value( "ok", false ) }, { "ops", allOps }, { "draw", log } };
 
@@ -337,17 +337,17 @@ json draw( int aCopy, int aViewer, const std::string& aKiid, const json& aStep )
 /// page's centre, on the 50 mil grid): where a paste or a new sheet goes.
 std::pair<double, double> showPoint( int aCopy, int aViewer, int aIndex, double aFx = 0.5, double aFy = 0.5 )
 {
-    json sheets = json::parse( KICADWEB::SchSheets( aCopy ) );
+    json sheets = json::parse( SHAREDCOPPER::SchSheets( aCopy ) );
     json sheet;
 
     if( aIndex >= 0 && aIndex < (int) sheets.size() )
     {
         sheet = sheets[aIndex];
-        KICADWEB::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
+        SHAREDCOPPER::SchViewerShowSheet( aViewer, sheet.value( "path", "" ) );
     }
     else
     {
-        json shown = json::parse( KICADWEB::SchViewerSheet( aViewer ) );
+        json shown = json::parse( SHAREDCOPPER::SchViewerSheet( aViewer ) );
 
         for( const json& s : sheets )
         {
@@ -364,7 +364,7 @@ std::pair<double, double> showPoint( int aCopy, int aViewer, int aIndex, double 
     double       x = std::round( pm[0].get<double>() * 25400 * aFx / grid ) * grid;
     double       y = std::round( pm[1].get<double>() * 25400 * aFy / grid ) * grid;
     const double nmPerPixel = 25400;
-    KICADWEB::SchViewerSetViewport( aViewer, x - 800 * nmPerPixel, y - 500 * nmPerPixel, nmPerPixel );
+    SHAREDCOPPER::SchViewerSetViewport( aViewer, x - 800 * nmPerPixel, y - 500 * nmPerPixel, nmPerPixel );
     return { x, y };
 }
 
@@ -376,9 +376,9 @@ json finishPaste( int aCopy, const json& aBegun, double aX, double aY, double aD
     if( !aBegun.value( "ok", false ) )
         return aBegun;
 
-    KICADWEB::SchMoveTo( aCopy, aX + aDx / 2, aY + aDy / 2, true );
-    KICADWEB::SchMoveTo( aCopy, aX + aDx, aY + aDy, true );
-    json r = json::parse( KICADWEB::SchMoveEnd( aCopy ) );
+    SHAREDCOPPER::SchMoveTo( aCopy, aX + aDx / 2, aY + aDy / 2, true );
+    SHAREDCOPPER::SchMoveTo( aCopy, aX + aDx, aY + aDy, true );
+    json r = json::parse( SHAREDCOPPER::SchMoveEnd( aCopy ) );
     r["pasted"] = aBegun["items"];
     return r;
 }
@@ -391,7 +391,7 @@ json finishPaste( int aCopy, const json& aBegun, double aX, double aY, double aD
 /// path, or null when the project has none.
 json findTargets( int aCopy, const json& aSel )
 {
-    SCHEMATIC* sch = KICADWEB::GetSchematic( aCopy );
+    SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aCopy );
 
     if( !sch || !aSel.is_object() )
         return json();
@@ -525,8 +525,8 @@ json findTargets( int aCopy, const json& aSel )
 /// the point of the first ({"x", "y", "selection"}), or null.
 json selectTargets( int aCopy, int aViewer, const json& aTargets )
 {
-    KICADWEB::SchViewerShowSheet( aViewer, aTargets.value( "sheet", "" ) );
-    json sel = json::parse( KICADWEB::SchSelectionSet( aCopy, aTargets["kiids"].dump() ) );
+    SHAREDCOPPER::SchViewerShowSheet( aViewer, aTargets.value( "sheet", "" ) );
+    json sel = json::parse( SHAREDCOPPER::SchSelectionSet( aCopy, aTargets["kiids"].dump() ) );
 
     if( !sel.value( "ok", false ) || sel["selection"].empty() )
         return json();
@@ -546,13 +546,13 @@ json selectTargets( int aCopy, int aViewer, const json& aTargets )
 } // namespace
 
 
-void KICADWEB::SeedKiids( unsigned aSeed )
+void SHAREDCOPPER::SeedKiids( unsigned aSeed )
 {
     KIID::SeedGenerator( aSeed );
 }
 
 
-std::string KICADWEB::RunSchEditScript( int aA, int aS, int aB, const std::string& aScriptJson )
+std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::string& aScriptJson )
 {
     json script = json::parse( aScriptJson, nullptr, false );
 

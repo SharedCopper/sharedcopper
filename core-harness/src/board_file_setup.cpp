@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Board Setup's board-file pages as pieces (board_file_setup.h): pcbnew's Board Editor Layers
+ * SharedCopper: Board Setup's board-file pages as pieces (board_file_setup.h): pcbnew's Board Editor Layers
  * (PANEL_SETUP_LAYERS), Physical Stackup (PANEL_SETUP_BOARD_STACKUP), Board Finish
  * (PANEL_SETUP_BOARD_FINISH), Solder Mask/Paste (PANEL_SETUP_MASK_AND_PASTE), Drill Chart
  * (PANEL_SETUP_DRILL_CHART), Formatting's dashed lines and Zones' hatch offsets
@@ -1081,21 +1081,21 @@ FATE fate( const BOARD_ITEM& aItem, const LSET& aRemoved )
 } // namespace
 
 
-const std::vector<std::string>& KICADWEB::BoardFilePieceKiids()
+const std::vector<std::string>& SHAREDCOPPER::BoardFilePieceKiids()
 {
     static const std::vector<std::string> all = { STACKUP, LAYERS, FINISH, MASK_PASTE, DRILL_CHART };
     return all;
 }
 
 
-bool KICADWEB::BoardFilePieceIs( const std::string& aKiid )
+bool SHAREDCOPPER::BoardFilePieceIs( const std::string& aKiid )
 {
     const std::vector<std::string>& all = BoardFilePieceKiids();
     return std::find( all.begin(), all.end(), aKiid ) != all.end();
 }
 
 
-const char* KICADWEB::BoardFilePieceType( const std::string& aKiid )
+const char* SHAREDCOPPER::BoardFilePieceType( const std::string& aKiid )
 {
     return aKiid == STACKUP      ? "BOARD_STACKUP"
            : aKiid == LAYERS     ? "BOARD_LAYERS"
@@ -1105,7 +1105,7 @@ const char* KICADWEB::BoardFilePieceType( const std::string& aKiid )
 }
 
 
-json KICADWEB::BoardFilePieceJson( BOARD& aBoard, const std::string& aKiid )
+json SHAREDCOPPER::BoardFilePieceJson( BOARD& aBoard, const std::string& aKiid )
 {
     if( aKiid == STACKUP )
         return stackupJson( aBoard );
@@ -1123,7 +1123,7 @@ json KICADWEB::BoardFilePieceJson( BOARD& aBoard, const std::string& aKiid )
 }
 
 
-json KICADWEB::BoardFilePieceDefault( BOARD& aBoard, const std::string& aKiid )
+json SHAREDCOPPER::BoardFilePieceDefault( BOARD& aBoard, const std::string& aKiid )
 {
     if( aKiid == STACKUP )
     {
@@ -1180,7 +1180,7 @@ json KICADWEB::BoardFilePieceDefault( BOARD& aBoard, const std::string& aKiid )
 }
 
 
-void KICADWEB::BoardFilePieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
+void SHAREDCOPPER::BoardFilePieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
 {
     if( aKiid == STACKUP )
         setStackup( aBoard, aState );
@@ -1195,7 +1195,7 @@ void KICADWEB::BoardFilePieceSet( BOARD& aBoard, const std::string& aKiid, const
 }
 
 
-std::vector<std::string> KICADWEB::BoardFilePiecePointers( const std::string& aKiid )
+std::vector<std::string> SHAREDCOPPER::BoardFilePiecePointers( const std::string& aKiid )
 {
     if( aKiid == STACKUP )
         return { "/copper_layers", "/impedance_controlled", "/layers" };
@@ -1227,7 +1227,7 @@ std::vector<std::string> KICADWEB::BoardFilePiecePointers( const std::string& aK
 }
 
 
-std::string KICADWEB::BoardFilePieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
+std::string SHAREDCOPPER::BoardFilePieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
 {
     if( aKiid == STACKUP )
         return checkStackup( aState, aInvalid );
@@ -1245,7 +1245,7 @@ std::string KICADWEB::BoardFilePieceCheck( const std::string& aKiid, const json&
 }
 
 
-void KICADWEB::BoardFileExtraJson( BOARD& aBoard, const std::string& aKiid, json& aState )
+void SHAREDCOPPER::BoardFileExtraJson( BOARD& aBoard, const std::string& aKiid, json& aState )
 {
     if( aKiid == "board-formatting" )
     {
@@ -1272,7 +1272,7 @@ void KICADWEB::BoardFileExtraJson( BOARD& aBoard, const std::string& aKiid, json
 }
 
 
-void KICADWEB::BoardFileExtraDefault( const std::string& aKiid, json& aState )
+void SHAREDCOPPER::BoardFileExtraDefault( const std::string& aKiid, json& aState )
 {
     if( aKiid == "board-formatting" )
     {
@@ -1287,7 +1287,7 @@ void KICADWEB::BoardFileExtraDefault( const std::string& aKiid, json& aState )
 }
 
 
-void KICADWEB::BoardFileExtraSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
+void SHAREDCOPPER::BoardFileExtraSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
 {
     if( aKiid == "board-formatting" )
     {
@@ -1325,7 +1325,7 @@ void KICADWEB::BoardFileExtraSet( BOARD& aBoard, const std::string& aKiid, const
 }
 
 
-std::vector<std::string> KICADWEB::BoardFileExtraPointers( const std::string& aKiid )
+std::vector<std::string> SHAREDCOPPER::BoardFileExtraPointers( const std::string& aKiid )
 {
     if( aKiid == "board-formatting" )
         return { "/plot/dashed_line_dash_ratio", "/plot/dashed_line_gap_ratio" };
@@ -1337,7 +1337,7 @@ std::vector<std::string> KICADWEB::BoardFileExtraPointers( const std::string& aK
 }
 
 
-std::string KICADWEB::BoardFileExtraCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
+std::string SHAREDCOPPER::BoardFileExtraCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
 {
     if( aKiid == "board-formatting" )
     {
@@ -1383,7 +1383,7 @@ std::string KICADWEB::BoardFileExtraCheck( const std::string& aKiid, const json&
 }
 
 
-LSET KICADWEB::BoardLayersAfter( BOARD& aBoard, const std::string& aKiid, const json& aState )
+LSET SHAREDCOPPER::BoardLayersAfter( BOARD& aBoard, const std::string& aKiid, const json& aState )
 {
     if( aKiid == STACKUP )
         return enabledWithCopper( aBoard, copperCountOf( aBoard, aState ) );
@@ -1395,7 +1395,7 @@ LSET KICADWEB::BoardLayersAfter( BOARD& aBoard, const std::string& aKiid, const 
 }
 
 
-json KICADWEB::BoardRemovals( BOARD& aBoard, const LSET& aRemoved )
+json SHAREDCOPPER::BoardRemovals( BOARD& aBoard, const LSET& aRemoved )
 {
     std::map<PCB_LAYER_ID, int> counts;
     std::set<PCB_LAYER_ID>      footprintLayers;
@@ -1450,8 +1450,8 @@ json KICADWEB::BoardRemovals( BOARD& aBoard, const LSET& aRemoved )
 }
 
 
-void KICADWEB::RemoveItemsOffLayers( BOARD& aBoard, BOARD_COMMIT& aCommit, const LSET& aRemoved,
-                                     const std::set<BOARD_ITEM*>& aSkip )
+void SHAREDCOPPER::RemoveItemsOffLayers( BOARD& aBoard, BOARD_COMMIT& aCommit, const LSET& aRemoved,
+                                         const std::set<BOARD_ITEM*>& aSkip )
 {
     if( aRemoved.none() )
         return;
@@ -1476,7 +1476,7 @@ void KICADWEB::RemoveItemsOffLayers( BOARD& aBoard, BOARD_COMMIT& aCommit, const
 }
 
 
-void KICADWEB::HolesOnInnerLayers( BOARD& aBoard, BOARD_COMMIT& aCommit )
+void SHAREDCOPPER::HolesOnInnerLayers( BOARD& aBoard, BOARD_COMMIT& aCommit )
 {
     for( FOOTPRINT* footprint : aBoard.Footprints() )
     {
@@ -1502,7 +1502,7 @@ void KICADWEB::HolesOnInnerLayers( BOARD& aBoard, BOARD_COMMIT& aCommit )
 }
 
 
-bool KICADWEB::ItemOffBoardLayers( BOARD& aBoard, const BOARD_ITEM& aItem )
+bool SHAREDCOPPER::ItemOffBoardLayers( BOARD& aBoard, const BOARD_ITEM& aItem )
 {
     const LSET& enabled = aBoard.GetEnabledLayers();
 
@@ -1525,7 +1525,7 @@ bool KICADWEB::ItemOffBoardLayers( BOARD& aBoard, const BOARD_ITEM& aItem )
 }
 
 
-json KICADWEB::BoardFileChoices()
+json SHAREDCOPPER::BoardFileChoices()
 {
     json finishes = json::array();
 
@@ -1585,7 +1585,7 @@ json KICADWEB::BoardFileChoices()
 }
 
 
-json KICADWEB::BoardStackupPreview( BOARD& aBoard, const json& aState, int aCopperLayers )
+json SHAREDCOPPER::BoardStackupPreview( BOARD& aBoard, const json& aState, int aCopperLayers )
 {
     BOARD_DESIGN_SETTINGS settings( nullptr, "board_design_settings" );
     settings.SetCopperLayerCount( aBoard.GetCopperLayerCount() );
@@ -1604,7 +1604,7 @@ json KICADWEB::BoardStackupPreview( BOARD& aBoard, const json& aState, int aCopp
 }
 
 
-std::string KICADWEB::BoardStackupText( BOARD& aBoard )
+std::string SHAREDCOPPER::BoardStackupText( BOARD& aBoard )
 {
     BOARD_STACKUP stackup = shownStackup( aBoard );
     return utf8( BuildStackupReport( stackup, EDA_UNITS::MM ) );

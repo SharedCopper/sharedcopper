@@ -58,7 +58,7 @@ const getModels = () =>
     const mod = (await import(pathToFileURL(join((workerData as CoreOptions).coreDir, "kicad-web-models.mjs")).href)) as {
       default: (arg?: object) => Promise<KiCadModels>;
     };
-    return mod.default(process.env.KICADWEB_CORE_LOG ? {} : { printErr: () => {} });
+    return mod.default(process.env.SHAREDCOPPER_CORE_LOG ? {} : { printErr: () => {} });
   })());
 
 function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }): DrcResult {

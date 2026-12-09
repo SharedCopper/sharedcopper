@@ -4,14 +4,14 @@ Date: Sat, 21 Nov 2026 15:08:59 -0800
 Subject: [PATCH] pcbnew: pcbnew_core archive and registrar objects under
  KICAD_WEB_CORE
 
-For the KiCadWeb headless core, expose the pcbnew objects as a static
+For the SharedCopper headless core, expose the pcbnew objects as a static
 archive (pcbnew_core), so a program links only what it uses, and build
 the sources that register themselves through static objects (the 31 DRC
 test providers and the board generators) as a separate OBJECT library
 (pcbnew_core_registrars) that programs link whole; an archive link would
 silently drop them.  The kiface module is built only on request.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -19,7 +19,7 @@ Assisted-by: Claude Code
  1 file changed, 33 insertions(+)
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index d19d8c57dcee4ebf5ad342663b33e3f8ed2c982f..c41d62b4aa58ca76304d03f956bbfad5b06760bb 100644
+index 05dca9ea0eb2968bb065a9aaa4e80923ae9805be..669214a716bcff3fd92405cc123ff042b1976466 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -778,6 +778,14 @@ if( KICAD_WEB_CORE )

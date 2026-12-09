@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the project file's pieces the schematic and the board share (project_pieces.h). The
+ * SharedCopper: the project file's pieces the schematic and the board share (project_pieces.h). The
  * parameters are KiCad's own PARAM objects of NET_SETTINGS and PROJECT_FILE; the checks are
  * PANEL_SETUP_NETCLASSES' and PANEL_TEXT_VARIABLES'. Derived from KiCad sources (Copyright The KiCad
  * Developers, GPL-3.0-or-later). Common headers only.
@@ -38,7 +38,7 @@ const std::vector<std::string> TEXT_VAR_PATHS = { "text_variables" };
 
 JSON_SETTINGS& ownerOf( PROJECT& aProject, const std::string& aKiid )
 {
-    if( aKiid == KICADWEB::NET_SETTINGS_KIID )
+    if( aKiid == SHAREDCOPPER::NET_SETTINGS_KIID )
         return *aProject.GetProjectFile().NetSettings();
 
     return aProject.GetProjectFile();
@@ -85,7 +85,7 @@ json classesFromState( const json& aClasses )
 
 json toState( const std::string& aKiid, json aJson )
 {
-    if( aKiid == KICADWEB::NET_SETTINGS_KIID && aJson.contains( "classes" ) )
+    if( aKiid == SHAREDCOPPER::NET_SETTINGS_KIID && aJson.contains( "classes" ) )
         aJson["classes"] = classesToState( aJson["classes"] );
 
     return aJson;
@@ -94,7 +94,7 @@ json toState( const std::string& aKiid, json aJson )
 
 json fromState( const std::string& aKiid, json aState )
 {
-    if( aKiid == KICADWEB::NET_SETTINGS_KIID && aState.contains( "classes" ) )
+    if( aKiid == SHAREDCOPPER::NET_SETTINGS_KIID && aState.contains( "classes" ) )
         aState["classes"] = classesFromState( aState["classes"] );
 
     return aState;
@@ -103,7 +103,7 @@ json fromState( const std::string& aKiid, json aState )
 } // namespace
 
 
-PARAM_BASE* KICADWEB::SettingsParam( JSON_SETTINGS& aSettings, const std::string& aPath )
+PARAM_BASE* SHAREDCOPPER::SettingsParam( JSON_SETTINGS& aSettings, const std::string& aPath )
 {
     for( PARAM_BASE* param : PARAMS_OF::Of( aSettings ) )
     {
@@ -115,7 +115,7 @@ PARAM_BASE* KICADWEB::SettingsParam( JSON_SETTINGS& aSettings, const std::string
 }
 
 
-json::json_pointer KICADWEB::SettingsPointer( const std::string& aPath )
+json::json_pointer SHAREDCOPPER::SettingsPointer( const std::string& aPath )
 {
     std::string p = "/";
 
@@ -126,7 +126,7 @@ json::json_pointer KICADWEB::SettingsPointer( const std::string& aPath )
 }
 
 
-json KICADWEB::SettingsParamsJson( JSON_SETTINGS& aSettings, const std::vector<std::string>& aPaths )
+json SHAREDCOPPER::SettingsParamsJson( JSON_SETTINGS& aSettings, const std::vector<std::string>& aPaths )
 {
     json out = json::object();
 
@@ -147,8 +147,8 @@ json KICADWEB::SettingsParamsJson( JSON_SETTINGS& aSettings, const std::vector<s
 }
 
 
-std::set<std::string> KICADWEB::SettingsParamsSet( JSON_SETTINGS& aSettings, const std::vector<std::string>& aPaths,
-                                                   const json& aState )
+std::set<std::string> SHAREDCOPPER::SettingsParamsSet( JSON_SETTINGS& aSettings, const std::vector<std::string>& aPaths,
+                                                       const json& aState )
 {
     json                  now = SettingsParamsJson( aSettings, aPaths );
     std::set<std::string> changed;
@@ -170,31 +170,31 @@ std::set<std::string> KICADWEB::SettingsParamsSet( JSON_SETTINGS& aSettings, con
 }
 
 
-bool KICADWEB::ProjectPieceIs( const std::string& aKiid )
+bool SHAREDCOPPER::ProjectPieceIs( const std::string& aKiid )
 {
     return aKiid == NET_SETTINGS_KIID || aKiid == TEXT_VARIABLES_KIID;
 }
 
 
-const char* KICADWEB::ProjectPieceType( const std::string& aKiid )
+const char* SHAREDCOPPER::ProjectPieceType( const std::string& aKiid )
 {
     return aKiid == NET_SETTINGS_KIID ? "NET_SETTINGS" : "TEXT_VARIABLES";
 }
 
 
-const std::vector<std::string>& KICADWEB::ProjectPiecePaths( const std::string& aKiid )
+const std::vector<std::string>& SHAREDCOPPER::ProjectPiecePaths( const std::string& aKiid )
 {
     return aKiid == NET_SETTINGS_KIID ? NET_PATHS : TEXT_VAR_PATHS;
 }
 
 
-json KICADWEB::ProjectPieceJson( PROJECT& aProject, const std::string& aKiid )
+json SHAREDCOPPER::ProjectPieceJson( PROJECT& aProject, const std::string& aKiid )
 {
     return toState( aKiid, SettingsParamsJson( ownerOf( aProject, aKiid ), ProjectPiecePaths( aKiid ) ) );
 }
 
 
-json KICADWEB::ProjectPieceDefault( const std::string& aKiid )
+json SHAREDCOPPER::ProjectPieceDefault( const std::string& aKiid )
 {
     if( aKiid == TEXT_VARIABLES_KIID )
         return json{ { "text_variables", json::object() } };
@@ -212,7 +212,7 @@ json KICADWEB::ProjectPieceDefault( const std::string& aKiid )
 }
 
 
-std::set<std::string> KICADWEB::ProjectPieceSet( PROJECT& aProject, const std::string& aKiid, const json& aState )
+std::set<std::string> SHAREDCOPPER::ProjectPieceSet( PROJECT& aProject, const std::string& aKiid, const json& aState )
 {
     JSON_SETTINGS&        owner = ownerOf( aProject, aKiid );
     std::set<std::string> changed = SettingsParamsSet( owner, ProjectPiecePaths( aKiid ), fromState( aKiid, aState ) );
@@ -231,7 +231,7 @@ std::set<std::string> KICADWEB::ProjectPieceSet( PROJECT& aProject, const std::s
 }
 
 
-void KICADWEB::ProjectPiecesStoreToProjectFile( PROJECT& aProject )
+void SHAREDCOPPER::ProjectPiecesStoreToProjectFile( PROJECT& aProject )
 {
     PROJECT_FILE&                 pro = aProject.GetProjectFile();
     std::shared_ptr<NET_SETTINGS> net = pro.NetSettings();
@@ -251,7 +251,7 @@ void KICADWEB::ProjectPiecesStoreToProjectFile( PROJECT& aProject )
 }
 
 
-std::string KICADWEB::ProjectPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
+std::string SHAREDCOPPER::ProjectPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid )
 {
     if( aKiid == TEXT_VARIABLES_KIID )
     {
@@ -412,7 +412,7 @@ std::string KICADWEB::ProjectPieceCheck( const std::string& aKiid, const json& a
 }
 
 
-std::optional<json> KICADWEB::MergeJsonProps( json aNow, const json& aTheirs, const std::vector<std::string>& aProps )
+std::optional<json> SHAREDCOPPER::MergeJsonProps( json aNow, const json& aTheirs, const std::vector<std::string>& aProps )
 {
     if( !aNow.is_object() || !aTheirs.is_object() )
         return std::nullopt;

@@ -113,7 +113,7 @@
 #include <wx/string.h>
 
 using emscripten::val;
-using namespace KICADWEB::EMBIND;
+using namespace SHAREDCOPPER::EMBIND;
 
 namespace
 {
@@ -144,7 +144,7 @@ int schLoad( val aFiles, std::string aRoot )
     }
 
     wxString err;
-    int      h = KICADWEB::SchLoad( wxString::FromUTF8( dir + "/" + aRoot ), true, &err );
+    int      h = SHAREDCOPPER::SchLoad( wxString::FromUTF8( dir + "/" + aRoot ), true, &err );
 
     if( !h )
         throw std::runtime_error( "schLoad: " + err.ToStdString() );
@@ -161,7 +161,7 @@ val schSave( int aHandle )
     std::string out = g_schDirs[aHandle] + "/saved.kicad_sch";
     wxString    err;
 
-    if( !KICADWEB::SchUpgradeSave( aHandle, wxString::FromUTF8( out ), &err ) )
+    if( !SHAREDCOPPER::SchUpgradeSave( aHandle, wxString::FromUTF8( out ), &err ) )
         throw std::runtime_error( "schSave: " + err.ToStdString() );
 
     val data = ToUint8Array( ReadText( out ) );
@@ -174,7 +174,7 @@ val schSave( int aHandle )
 std::string schErc( int aHandle )
 {
     std::string report = g_schDirs[aHandle] + "/erc.json";
-    std::string summary = KICADWEB::SchErc( aHandle, wxString::FromUTF8( report ) );
+    std::string summary = SHAREDCOPPER::SchErc( aHandle, wxString::FromUTF8( report ) );
     return "{\"summary\":" + summary + ",\"report\":" + TakeText( report ) + "}";
 }
 
@@ -183,7 +183,7 @@ std::string schErc( int aHandle )
 std::string schNetlist( int aHandle )
 {
     std::string out = g_schDirs[aHandle] + "/netlist.net";
-    std::string summary = KICADWEB::SchNetlist( aHandle, wxString::FromUTF8( out ) );
+    std::string summary = SHAREDCOPPER::SchNetlist( aHandle, wxString::FromUTF8( out ) );
 
     if( !nlohmann::json::parse( summary, nullptr, false ).value( "ok", false ) )
         throw std::runtime_error( "schNetlist: " + summary );
@@ -194,8 +194,8 @@ std::string schNetlist( int aHandle )
 
 void schFree( int aHandle )
 {
-    KICADWEB::SchMoveCancel( aHandle );
-    KICADWEB::SchFree( aHandle );
+    SHAREDCOPPER::SchMoveCancel( aHandle );
+    SHAREDCOPPER::SchFree( aHandle );
 
     // The project's files, as for a board (freeBoard)
     if( auto it = g_schDirs.find( aHandle ); it != g_schDirs.end() )
@@ -208,7 +208,7 @@ void schFree( int aHandle )
 
 int schViewerCreate( int aSch, int aWidth, int aHeight )
 {
-    int v = KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, 0 );
+    int v = SHAREDCOPPER::SchViewerCreate( aSch, aWidth, aHeight, 0 );
 
     if( !v )
         throw std::runtime_error( "schViewerCreate: no such schematic or bad size" );
@@ -220,17 +220,17 @@ int schViewerCreate( int aSch, int aWidth, int aHeight )
 /// 0 when the GPU canvas cannot be made (schViewerGpuError says why).
 int schViewerCreateGpu( int aSch, int aWidth, int aHeight, int aCanvasKey )
 {
-    return aCanvasKey > 0 ? KICADWEB::SchViewerCreate( aSch, aWidth, aHeight, aCanvasKey ) : 0;
+    return aCanvasKey > 0 ? SHAREDCOPPER::SchViewerCreate( aSch, aWidth, aHeight, aCanvasKey ) : 0;
 }
 
 
 /// The schematic viewer's side of embind.cpp's viewer* calls
 const SCH_VIEWER_CALLS g_schViewerCalls = {
-    &KICADWEB::SchViewerBackend,     &KICADWEB::SchViewerFree,        &KICADWEB::SchViewerResize,
-    &KICADWEB::SchViewerZoomFit,     &KICADWEB::SchViewerPan,         &KICADWEB::SchViewerZoom,
-    &KICADWEB::SchViewerSetViewport, &KICADWEB::SchViewerCamera,      &KICADWEB::SchViewerRender,
-    &KICADWEB::SchViewerFrameStats,  &KICADWEB::SchViewerHitTest,     &KICADWEB::SchViewerHighlight,
-    &KICADWEB::SchViewerConfigure,   &KICADWEB::SchViewerPixels,
+    &SHAREDCOPPER::SchViewerBackend,     &SHAREDCOPPER::SchViewerFree,        &SHAREDCOPPER::SchViewerResize,
+    &SHAREDCOPPER::SchViewerZoomFit,     &SHAREDCOPPER::SchViewerPan,         &SHAREDCOPPER::SchViewerZoom,
+    &SHAREDCOPPER::SchViewerSetViewport, &SHAREDCOPPER::SchViewerCamera,      &SHAREDCOPPER::SchViewerRender,
+    &SHAREDCOPPER::SchViewerFrameStats,  &SHAREDCOPPER::SchViewerHitTest,     &SHAREDCOPPER::SchViewerHighlight,
+    &SHAREDCOPPER::SchViewerConfigure,   &SHAREDCOPPER::SchViewerPixels,
 };
 
 } // namespace
@@ -245,124 +245,124 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schSave", &schSave );
     emscripten::function( "schErc", &schErc );
     emscripten::function( "schNetlist", &schNetlist );
-    emscripten::function( "schNets", &KICADWEB::SchNets );
-    emscripten::function( "schStats", &KICADWEB::SchStats );
+    emscripten::function( "schNets", &SHAREDCOPPER::SchNets );
+    emscripten::function( "schStats", &SHAREDCOPPER::SchStats );
     emscripten::function( "schFree", &schFree );
-    emscripten::function( "schSheets", &KICADWEB::SchSheets );
-    emscripten::function( "schFindSymbols", &KICADWEB::SchFindSymbols );
-    emscripten::function( "schNetSheets", &KICADWEB::SchNetSheets );
-    emscripten::function( "schCollabApply", &KICADWEB::SchCollabApply );
-    emscripten::function( "schCollabStateOf", &KICADWEB::SchCollabStateOf );
-    emscripten::function( "schCollabSave", &KICADWEB::SchCollabSave );
-    emscripten::function( "schCollabFingerprints", &KICADWEB::SchCollabFingerprints );
-    emscripten::function( "schFidelity", &KICADWEB::SchFidelityReport );
-    emscripten::function( "schListItems", &KICADWEB::SchListItems );
-    emscripten::function( "schExportOlder", &KICADWEB::SchExportOlder );
-    emscripten::function( "schReplaceDuplicateKiids", &KICADWEB::SchReplaceDuplicateKiids );
-    emscripten::function( "schEditSetProps", &KICADWEB::SchEditSetProps );
-    emscripten::function( "schSelectionConfigure", &KICADWEB::SchSelectionConfigure );
-    emscripten::function( "schSelectionClick", &KICADWEB::SchSelectionClick );
-    emscripten::function( "schSelectionDisambiguate", &KICADWEB::SchSelectionDisambiguate );
-    emscripten::function( "schSelectionChoose", &KICADWEB::SchSelectionChoose );
-    emscripten::function( "schSelectionDoubleClick", &KICADWEB::SchSelectionDoubleClick );
-    emscripten::function( "schSelectionDragStart", &KICADWEB::SchSelectionDragStart );
-    emscripten::function( "schSelectionAreaMove", &KICADWEB::SchSelectionAreaMove );
-    emscripten::function( "schSelectionAreaEnd", &KICADWEB::SchSelectionAreaEnd );
-    emscripten::function( "schSelectionCancel", &KICADWEB::SchSelectionCancel );
-    emscripten::function( "schSelectionSet", &KICADWEB::SchSelectionSet );
-    emscripten::function( "schSelectionGet", &KICADWEB::SchSelectionGet );
-    emscripten::function( "schMoveBegin", &KICADWEB::SchMoveBegin );
-    emscripten::function( "schMoveChoose", &KICADWEB::SchMoveChoose );
-    emscripten::function( "schMoveTo", &KICADWEB::SchMoveTo );
-    emscripten::function( "schMoveEnd", &KICADWEB::SchMoveEnd );
-    emscripten::function( "schMoveCancel", &KICADWEB::SchMoveCancel );
-    emscripten::function( "schEditRotate", &KICADWEB::SchEditRotate );
-    emscripten::function( "schEditMirror", &KICADWEB::SchEditMirror );
-    emscripten::function( "schEditDeleteSelection", &KICADWEB::SchEditDeleteSelection );
-    emscripten::function( "schEditSwap", &KICADWEB::SchEditSwap );
-    emscripten::function( "schEditToggleAttribute", &KICADWEB::SchEditToggleAttribute );
-    emscripten::function( "schSelectionActions", &KICADWEB::SchSelectionActions );
-    emscripten::function( "schChangeSymbolsInfo", &KICADWEB::SchChangeSymbolsInfo );
-    emscripten::function( "schChangeSymbols", &KICADWEB::SchChangeSymbols );
-    emscripten::function( "schEditSetPinAlt", &KICADWEB::SchEditSetPinAlt );
-    emscripten::function( "schVariants", &KICADWEB::SchVariants );
-    emscripten::function( "schVariantEdit", &KICADWEB::SchVariantEdit );
-    emscripten::function( "schSetCurrentVariant", &KICADWEB::SchSetCurrentVariant );
-    emscripten::function( "schSetup", &KICADWEB::SchSetup );
-    emscripten::function( "schSetupSet", &KICADWEB::SchSetupSet );
-    emscripten::function( "schFind", &KICADWEB::SchFind );
-    emscripten::function( "schReplace", &KICADWEB::SchReplace );
-    emscripten::function( "schReplaceAll", &KICADWEB::SchReplaceAll );
-    emscripten::function( "schNetNavigatorNets", &KICADWEB::SchNetNavigatorNets );
-    emscripten::function( "schNetNavigatorNet", &KICADWEB::SchNetNavigatorNet );
-    emscripten::function( "schPlotJob", &KICADWEB::SchPlotJob );
-    emscripten::function( "schNetlistJob", &KICADWEB::SchNetlistJob );
-    emscripten::function( "schSheetRename", &KICADWEB::SchSheetRename );
-    emscripten::function( "schSheetSetPage", &KICADWEB::SchSheetSetPage );
-    emscripten::function( "schEmbeddedFileAdd", &KICADWEB::SchEmbeddedFileAdd );
-    emscripten::function( "schEmbeddedFileData", &KICADWEB::SchEmbeddedFileData );
-    emscripten::function( "schNetChainPotentials", &KICADWEB::SchNetChainPotentials );
-    emscripten::function( "schNetChainCreate", &KICADWEB::SchNetChainCreate );
-    emscripten::function( "schDrawTool", &KICADWEB::SchDrawTool );
-    emscripten::function( "schDrawConfigure", &KICADWEB::SchDrawConfigure );
-    emscripten::function( "schDrawState", &KICADWEB::SchDrawState );
-    emscripten::function( "schDrawBegin", &KICADWEB::SchDrawBegin );
-    emscripten::function( "schDrawMotion", &KICADWEB::SchDrawMotion );
-    emscripten::function( "schDrawClick", &KICADWEB::SchDrawClick );
-    emscripten::function( "schDrawFinish", &KICADWEB::SchDrawFinish );
-    emscripten::function( "schDrawUndoSegment", &KICADWEB::SchDrawUndoSegment );
-    emscripten::function( "schDrawPosture", &KICADWEB::SchDrawPosture );
-    emscripten::function( "schDrawCancel", &KICADWEB::SchDrawCancel );
-    emscripten::function( "schDrawTransform", &KICADWEB::SchDrawTransform );
-    emscripten::function( "schLibSymbolPreview", &KICADWEB::SchLibSymbolPreview );
-    emscripten::function( "schItemProperties", &KICADWEB::SchItemProperties );
-    emscripten::function( "schEditSetField", &KICADWEB::SchEditSetField );
-    emscripten::function( "schDrawSheetPlace", &KICADWEB::SchDrawSheetPlace );
-    emscripten::function( "schClipboardCopy", &KICADWEB::SchClipboardCopy );
-    emscripten::function( "schClipboardCut", &KICADWEB::SchClipboardCut );
-    emscripten::function( "schClipboardPaste", &KICADWEB::SchClipboardPaste );
-    emscripten::function( "schClipboardDuplicate", &KICADWEB::SchClipboardDuplicate );
-    emscripten::function( "schAnnotateDefaults", &KICADWEB::SchAnnotateDefaults );
-    emscripten::function( "schAnnotate", &KICADWEB::SchAnnotate );
-    emscripten::function( "schClearAnnotation", &KICADWEB::SchClearAnnotation );
-    emscripten::function( "schSheetPins", &KICADWEB::SchSheetPins );
-    emscripten::function( "schSheetPinsSync", &KICADWEB::SchSheetPinsSync );
-    emscripten::function( "schErcRun", &KICADWEB::SchErcRun );
-    emscripten::function( "schErcReport", &KICADWEB::SchErcReport );
-    emscripten::function( "schErcShow", &KICADWEB::SchErcShow );
-    emscripten::function( "schErcClear", &KICADWEB::SchErcClear );
-    emscripten::function( "schErcExclude", &KICADWEB::SchErcExclude );
+    emscripten::function( "schSheets", &SHAREDCOPPER::SchSheets );
+    emscripten::function( "schFindSymbols", &SHAREDCOPPER::SchFindSymbols );
+    emscripten::function( "schNetSheets", &SHAREDCOPPER::SchNetSheets );
+    emscripten::function( "schCollabApply", &SHAREDCOPPER::SchCollabApply );
+    emscripten::function( "schCollabStateOf", &SHAREDCOPPER::SchCollabStateOf );
+    emscripten::function( "schCollabSave", &SHAREDCOPPER::SchCollabSave );
+    emscripten::function( "schCollabFingerprints", &SHAREDCOPPER::SchCollabFingerprints );
+    emscripten::function( "schFidelity", &SHAREDCOPPER::SchFidelityReport );
+    emscripten::function( "schListItems", &SHAREDCOPPER::SchListItems );
+    emscripten::function( "schExportOlder", &SHAREDCOPPER::SchExportOlder );
+    emscripten::function( "schReplaceDuplicateKiids", &SHAREDCOPPER::SchReplaceDuplicateKiids );
+    emscripten::function( "schEditSetProps", &SHAREDCOPPER::SchEditSetProps );
+    emscripten::function( "schSelectionConfigure", &SHAREDCOPPER::SchSelectionConfigure );
+    emscripten::function( "schSelectionClick", &SHAREDCOPPER::SchSelectionClick );
+    emscripten::function( "schSelectionDisambiguate", &SHAREDCOPPER::SchSelectionDisambiguate );
+    emscripten::function( "schSelectionChoose", &SHAREDCOPPER::SchSelectionChoose );
+    emscripten::function( "schSelectionDoubleClick", &SHAREDCOPPER::SchSelectionDoubleClick );
+    emscripten::function( "schSelectionDragStart", &SHAREDCOPPER::SchSelectionDragStart );
+    emscripten::function( "schSelectionAreaMove", &SHAREDCOPPER::SchSelectionAreaMove );
+    emscripten::function( "schSelectionAreaEnd", &SHAREDCOPPER::SchSelectionAreaEnd );
+    emscripten::function( "schSelectionCancel", &SHAREDCOPPER::SchSelectionCancel );
+    emscripten::function( "schSelectionSet", &SHAREDCOPPER::SchSelectionSet );
+    emscripten::function( "schSelectionGet", &SHAREDCOPPER::SchSelectionGet );
+    emscripten::function( "schMoveBegin", &SHAREDCOPPER::SchMoveBegin );
+    emscripten::function( "schMoveChoose", &SHAREDCOPPER::SchMoveChoose );
+    emscripten::function( "schMoveTo", &SHAREDCOPPER::SchMoveTo );
+    emscripten::function( "schMoveEnd", &SHAREDCOPPER::SchMoveEnd );
+    emscripten::function( "schMoveCancel", &SHAREDCOPPER::SchMoveCancel );
+    emscripten::function( "schEditRotate", &SHAREDCOPPER::SchEditRotate );
+    emscripten::function( "schEditMirror", &SHAREDCOPPER::SchEditMirror );
+    emscripten::function( "schEditDeleteSelection", &SHAREDCOPPER::SchEditDeleteSelection );
+    emscripten::function( "schEditSwap", &SHAREDCOPPER::SchEditSwap );
+    emscripten::function( "schEditToggleAttribute", &SHAREDCOPPER::SchEditToggleAttribute );
+    emscripten::function( "schSelectionActions", &SHAREDCOPPER::SchSelectionActions );
+    emscripten::function( "schChangeSymbolsInfo", &SHAREDCOPPER::SchChangeSymbolsInfo );
+    emscripten::function( "schChangeSymbols", &SHAREDCOPPER::SchChangeSymbols );
+    emscripten::function( "schEditSetPinAlt", &SHAREDCOPPER::SchEditSetPinAlt );
+    emscripten::function( "schVariants", &SHAREDCOPPER::SchVariants );
+    emscripten::function( "schVariantEdit", &SHAREDCOPPER::SchVariantEdit );
+    emscripten::function( "schSetCurrentVariant", &SHAREDCOPPER::SchSetCurrentVariant );
+    emscripten::function( "schSetup", &SHAREDCOPPER::SchSetup );
+    emscripten::function( "schSetupSet", &SHAREDCOPPER::SchSetupSet );
+    emscripten::function( "schFind", &SHAREDCOPPER::SchFind );
+    emscripten::function( "schReplace", &SHAREDCOPPER::SchReplace );
+    emscripten::function( "schReplaceAll", &SHAREDCOPPER::SchReplaceAll );
+    emscripten::function( "schNetNavigatorNets", &SHAREDCOPPER::SchNetNavigatorNets );
+    emscripten::function( "schNetNavigatorNet", &SHAREDCOPPER::SchNetNavigatorNet );
+    emscripten::function( "schPlotJob", &SHAREDCOPPER::SchPlotJob );
+    emscripten::function( "schNetlistJob", &SHAREDCOPPER::SchNetlistJob );
+    emscripten::function( "schSheetRename", &SHAREDCOPPER::SchSheetRename );
+    emscripten::function( "schSheetSetPage", &SHAREDCOPPER::SchSheetSetPage );
+    emscripten::function( "schEmbeddedFileAdd", &SHAREDCOPPER::SchEmbeddedFileAdd );
+    emscripten::function( "schEmbeddedFileData", &SHAREDCOPPER::SchEmbeddedFileData );
+    emscripten::function( "schNetChainPotentials", &SHAREDCOPPER::SchNetChainPotentials );
+    emscripten::function( "schNetChainCreate", &SHAREDCOPPER::SchNetChainCreate );
+    emscripten::function( "schDrawTool", &SHAREDCOPPER::SchDrawTool );
+    emscripten::function( "schDrawConfigure", &SHAREDCOPPER::SchDrawConfigure );
+    emscripten::function( "schDrawState", &SHAREDCOPPER::SchDrawState );
+    emscripten::function( "schDrawBegin", &SHAREDCOPPER::SchDrawBegin );
+    emscripten::function( "schDrawMotion", &SHAREDCOPPER::SchDrawMotion );
+    emscripten::function( "schDrawClick", &SHAREDCOPPER::SchDrawClick );
+    emscripten::function( "schDrawFinish", &SHAREDCOPPER::SchDrawFinish );
+    emscripten::function( "schDrawUndoSegment", &SHAREDCOPPER::SchDrawUndoSegment );
+    emscripten::function( "schDrawPosture", &SHAREDCOPPER::SchDrawPosture );
+    emscripten::function( "schDrawCancel", &SHAREDCOPPER::SchDrawCancel );
+    emscripten::function( "schDrawTransform", &SHAREDCOPPER::SchDrawTransform );
+    emscripten::function( "schLibSymbolPreview", &SHAREDCOPPER::SchLibSymbolPreview );
+    emscripten::function( "schItemProperties", &SHAREDCOPPER::SchItemProperties );
+    emscripten::function( "schEditSetField", &SHAREDCOPPER::SchEditSetField );
+    emscripten::function( "schDrawSheetPlace", &SHAREDCOPPER::SchDrawSheetPlace );
+    emscripten::function( "schClipboardCopy", &SHAREDCOPPER::SchClipboardCopy );
+    emscripten::function( "schClipboardCut", &SHAREDCOPPER::SchClipboardCut );
+    emscripten::function( "schClipboardPaste", &SHAREDCOPPER::SchClipboardPaste );
+    emscripten::function( "schClipboardDuplicate", &SHAREDCOPPER::SchClipboardDuplicate );
+    emscripten::function( "schAnnotateDefaults", &SHAREDCOPPER::SchAnnotateDefaults );
+    emscripten::function( "schAnnotate", &SHAREDCOPPER::SchAnnotate );
+    emscripten::function( "schClearAnnotation", &SHAREDCOPPER::SchClearAnnotation );
+    emscripten::function( "schSheetPins", &SHAREDCOPPER::SchSheetPins );
+    emscripten::function( "schSheetPinsSync", &SHAREDCOPPER::SchSheetPinsSync );
+    emscripten::function( "schErcRun", &SHAREDCOPPER::SchErcRun );
+    emscripten::function( "schErcReport", &SHAREDCOPPER::SchErcReport );
+    emscripten::function( "schErcShow", &SHAREDCOPPER::SchErcShow );
+    emscripten::function( "schErcClear", &SHAREDCOPPER::SchErcClear );
+    emscripten::function( "schErcExclude", &SHAREDCOPPER::SchErcExclude );
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
-    emscripten::function( "schViewerGpuError", &KICADWEB::SchViewerGpuError );
-    emscripten::function( "schViewerShowSheet", &KICADWEB::SchViewerShowSheet );
-    emscripten::function( "schViewerSheet", &KICADWEB::SchViewerSheet );
-    emscripten::function( "schViewerHighlightNet", &KICADWEB::SchViewerHighlightNet );
+    emscripten::function( "schViewerGpuError", &SHAREDCOPPER::SchViewerGpuError );
+    emscripten::function( "schViewerShowSheet", &SHAREDCOPPER::SchViewerShowSheet );
+    emscripten::function( "schViewerSheet", &SHAREDCOPPER::SchViewerSheet );
+    emscripten::function( "schViewerHighlightNet", &SHAREDCOPPER::SchViewerHighlightNet );
     // Update PCB from Schematic / Update Schematic from PCB (project_sync.h)
-    emscripten::function( "projectUpdatePcbDefaults", &KICADWEB::ProjectUpdatePcbDefaults );
-    emscripten::function( "projectFootprintLibs", &KICADWEB::ProjectFootprintLibs );
-    emscripten::function( "projectUpdatePcb", &KICADWEB::ProjectUpdatePcb );
-    emscripten::function( "projectUpdateSchematicDefaults", &KICADWEB::ProjectUpdateSchematicDefaults );
-    emscripten::function( "projectUpdateSchematic", &KICADWEB::ProjectUpdateSchematic );
-    emscripten::function( "projectRelinkFootprints", &KICADWEB::ProjectRelinkFootprints );
+    emscripten::function( "projectUpdatePcbDefaults", &SHAREDCOPPER::ProjectUpdatePcbDefaults );
+    emscripten::function( "projectFootprintLibs", &SHAREDCOPPER::ProjectFootprintLibs );
+    emscripten::function( "projectUpdatePcb", &SHAREDCOPPER::ProjectUpdatePcb );
+    emscripten::function( "projectUpdateSchematicDefaults", &SHAREDCOPPER::ProjectUpdateSchematicDefaults );
+    emscripten::function( "projectUpdateSchematic", &SHAREDCOPPER::ProjectUpdateSchematic );
+    emscripten::function( "projectRelinkFootprints", &SHAREDCOPPER::ProjectRelinkFootprints );
     // Assign Footprints (cvpcb.h)
-    emscripten::function( "footprintInfoRows", &KICADWEB::FootprintInfoRows );
-    emscripten::function( "cvpcbSetFootprintInfo", &KICADWEB::CvpcbSetFootprintInfo );
-    emscripten::function( "cvpcbSymbols", &KICADWEB::CvpcbSymbols );
-    emscripten::function( "cvpcbFootprints", &KICADWEB::CvpcbFootprints );
-    emscripten::function( "cvpcbAssign", &KICADWEB::CvpcbAssign );
-    emscripten::function( "cvpcbLibraryDir", &KICADWEB::CvpcbLibraryDir );
+    emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
+    emscripten::function( "cvpcbSetFootprintInfo", &SHAREDCOPPER::CvpcbSetFootprintInfo );
+    emscripten::function( "cvpcbSymbols", &SHAREDCOPPER::CvpcbSymbols );
+    emscripten::function( "cvpcbFootprints", &SHAREDCOPPER::CvpcbFootprints );
+    emscripten::function( "cvpcbAssign", &SHAREDCOPPER::CvpcbAssign );
+    emscripten::function( "cvpcbLibraryDir", &SHAREDCOPPER::CvpcbLibraryDir );
     // Symbol Fields Table and BOM (sch_fields_table.h)
-    emscripten::function( "schFieldsTableOpen", &KICADWEB::SchFieldsTableOpen );
-    emscripten::function( "schFieldsTableView", &KICADWEB::SchFieldsTableView );
-    emscripten::function( "schFieldsTableDo", &KICADWEB::SchFieldsTableDo );
-    emscripten::function( "schFieldsTableApply", &KICADWEB::SchFieldsTableApply );
-    emscripten::function( "schFieldsTableExport", &KICADWEB::SchFieldsTableExport );
-    emscripten::function( "schFieldsTableClose", &KICADWEB::SchFieldsTableClose );
-    emscripten::function( "schBomJob", &KICADWEB::SchBomJob );
-    emscripten::function( "schBomXml", &KICADWEB::SchBomXml );
-    emscripten::function( "schBomPresets", &KICADWEB::SchBomPresets );
-    emscripten::function( "schBomPresetSave", &KICADWEB::SchBomPresetSave );
-    emscripten::function( "schDecouplingLinks", &KICADWEB::SchListDecouplingLinks );
-    emscripten::function( "projectDecouplingAttach", &KICADWEB::ProjectDecouplingAttach );
+    emscripten::function( "schFieldsTableOpen", &SHAREDCOPPER::SchFieldsTableOpen );
+    emscripten::function( "schFieldsTableView", &SHAREDCOPPER::SchFieldsTableView );
+    emscripten::function( "schFieldsTableDo", &SHAREDCOPPER::SchFieldsTableDo );
+    emscripten::function( "schFieldsTableApply", &SHAREDCOPPER::SchFieldsTableApply );
+    emscripten::function( "schFieldsTableExport", &SHAREDCOPPER::SchFieldsTableExport );
+    emscripten::function( "schFieldsTableClose", &SHAREDCOPPER::SchFieldsTableClose );
+    emscripten::function( "schBomJob", &SHAREDCOPPER::SchBomJob );
+    emscripten::function( "schBomXml", &SHAREDCOPPER::SchBomXml );
+    emscripten::function( "schBomPresets", &SHAREDCOPPER::SchBomPresets );
+    emscripten::function( "schBomPresetSave", &SHAREDCOPPER::SchBomPresetSave );
+    emscripten::function( "schDecouplingLinks", &SHAREDCOPPER::SchListDecouplingLinks );
+    emscripten::function( "projectDecouplingAttach", &SHAREDCOPPER::ProjectDecouplingAttach );
 }

@@ -1,14 +1,14 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: KiCad's embedded files (PANEL_EMBEDDED_FILES) as a piece's state, for the schematic's root
+ * SharedCopper: KiCad's embedded files (PANEL_EMBEDDED_FILES) as a piece's state, for the schematic's root
  * (sch_setup.cpp) and the board (board_setup.cpp): {"embedded_fonts", "files": {"<name>": {"type",
  * "checksum", "data"}}}, the data as the files keep it (zstd, base64). The page's view has the size in
  * place of the data. Common headers only.
  */
 
-#ifndef KICADWEB_EMBEDDED_PIECE_H
-#define KICADWEB_EMBEDDED_PIECE_H
+#ifndef SHAREDCOPPER_EMBEDDED_PIECE_H
+#define SHAREDCOPPER_EMBEDDED_PIECE_H
 
 #include <set>
 #include <string>
@@ -17,7 +17,7 @@
 
 class EMBEDDED_FILES;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 nlohmann::json EmbeddedJson( EMBEDDED_FILES& aFiles );
 
@@ -36,6 +36,6 @@ bool EmbeddedBytes( EMBEDDED_FILES& aFiles, const std::string& aName, std::strin
 
 /// The panel's checks of a state; KiCad's message, @a aInvalid the pointer refused.
 std::string EmbeddedCheck( const nlohmann::json& aState, std::string* aInvalid );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

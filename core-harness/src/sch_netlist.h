@@ -1,13 +1,13 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: the schematic's side of Update PCB from Schematic and Update Schematic from PCB
+ * SharedCopper: the schematic's side of Update PCB from Schematic and Update Schematic from PCB
  * (plans/parity.md M10 a), on eeschema's own code. project_sync.h is the board's side and what the
  * page calls; the two halves meet in netlist text, as eeschema and pcbnew do over KIWAY mail.
  */
 
-#ifndef KICADWEB_SCH_NETLIST_H
-#define KICADWEB_SCH_NETLIST_H
+#ifndef SHAREDCOPPER_SCH_NETLIST_H
+#define SHAREDCOPPER_SCH_NETLIST_H
 
 #include <string>
 
@@ -15,7 +15,7 @@
 
 class PROJECT;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// What eeschema sends the board editor for Update PCB (MAIL_SCH_GET_NETLIST):
 /// NETLIST_EXPORTER_KICAD's netlist (GNL_ALL | GNL_OPT_KICAD), after ReadyToNetlist()'s checks:
@@ -44,6 +44,6 @@ std::string SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist );
 
 /// The schematic's project (its folder holds the project's library tables).
 PROJECT* SchProject( int aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -39,7 +39,7 @@ using emscripten::val;
 
 // The importer module has pcbnew's face only, and no jobs but the import, which runs through
 // import_board.cpp's own KIWAY.
-const KICADWEB::HEADLESS_FACES& KICADWEB::HeadlessFaces()
+const SHAREDCOPPER::HEADLESS_FACES& SHAREDCOPPER::HeadlessFaces()
 {
     static const HEADLESS_FACES faces = {
         []( KIWAY::FACE_T ) -> KIFACE* { return nullptr; },
@@ -71,7 +71,7 @@ int init()
     static char* argv[] = { arg0, nullptr };
     wxString     err;
 
-    if( !KICADWEB::StartHeadless( 1, argv, &err ) )
+    if( !SHAREDCOPPER::StartHeadless( 1, argv, &err ) )
         throw std::runtime_error( "init failed: " + err.ToStdString() );
 
     return 0;
@@ -99,7 +99,7 @@ std::string importBoard( std::string aName, val aData, std::string aFormat )
     std::string          path = in + "/" + aName;
     std::ofstream( path, std::ios::binary ).write( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
 
-    return KICADWEB::ImportBoard( path, aFormat, out );
+    return SHAREDCOPPER::ImportBoard( path, aFormat, out );
 }
 
 

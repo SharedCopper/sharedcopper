@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic clipboard: eeschema's Copy, Cut, Paste and Duplicate on its own code
+ * SharedCopper schematic clipboard: eeschema's Copy, Cut, Paste and Duplicate on its own code
  * (SCH_PASTE_OPS, KiCad patch 0055: SCH_EDITOR_CONTROL's doCopy() and Paste() without the frame).
  * The clipboard text is KiCad's own clipboard format (the selection as KiCad's s-expression, symbols
  * with their library definitions), so it pastes into desktop eeschema and from it, between sheets
@@ -16,12 +16,12 @@
  * sheet's file cannot be found. Points are world coordinates in nm.
  */
 
-#ifndef KICADWEB_SCH_CLIPBOARD_H
-#define KICADWEB_SCH_CLIPBOARD_H
+#ifndef SHAREDCOPPER_SCH_CLIPBOARD_H
+#define SHAREDCOPPER_SCH_CLIPBOARD_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Copy (Ctrl+C) the selection, or the item under (aX, aY) when nothing is selected (a hover
 /// selection, dropped after, as eeschema): {"ok", "text", "count"}; {"ok": false} with nothing to copy.
@@ -41,6 +41,6 @@ std::string SchClipboardDuplicate( int aSch, double aX, double aY );
 
 /// The schematic goes: forget what was copied from it.
 void SchClipboardForget( int aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

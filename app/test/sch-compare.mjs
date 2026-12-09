@@ -107,8 +107,8 @@ const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
 await page.goto(`${base}/?renderer=${renderer}&core=full`);
-await page.waitForFunction(() => window.kicadweb);
-const result = { browser: `chromium ${browser.version()}`, renderer, dpi, init: await page.evaluate(() => window.kicadweb.ready), projects: [] };
+await page.waitForFunction(() => window.sharedcopper);
+const result = { browser: `chromium ${browser.version()}`, renderer, dpi, init: await page.evaluate(() => window.sharedcopper.ready), projects: [] };
 
 let failed = false;
 for (const stem of stems) {
@@ -117,7 +117,7 @@ for (const stem of stems) {
   const files = await projectFiles(join(schDir, stem, "project"));
   const p = { stem, sheets: [] };
   try {
-    const opened = await page.evaluate(([b, f, r, rend]) => window.kicadweb.schOpen(b, f, r, rend), [`${base}/proj/${stem}`, files, root, renderer]);
+    const opened = await page.evaluate(([b, f, r, rend]) => window.sharedcopper.schOpen(b, f, r, rend), [`${base}/proj/${stem}`, files, root, renderer]);
     p.loadMs = opened.loadMs;
     p.renderer = opened.renderer;
     if (opened.renderer !== renderer) throw new Error(`drew with ${opened.renderer}: ${opened.fallback}`);
@@ -131,7 +131,7 @@ for (const stem of stems) {
         continue;
       }
       const cmp = (url, drawingSheet, keepPng) =>
-        page.evaluate(([path, u, d, ds, k]) => window.kicadweb.compareSheet(path, u, d, { drawingSheet: ds, keepPng: k }), [sheet.path, url, dpi, drawingSheet, keepPng]);
+        page.evaluate(([path, u, d, ds, k]) => window.sharedcopper.compareSheet(path, u, d, { drawingSheet: ds, keepPng: k }), [sheet.path, url, dpi, drawingSheet, keepPng]);
       const nosheet = await cmp(`${base}/refns/${stem}/${file}`, false, true);
       await writeFile(join(outDir, stem, `${sheet.page.replace(/\//g, "_")}-ours.png`), Buffer.from(nosheet.oursPng, "base64"));
       await writeFile(join(outDir, stem, `${sheet.page.replace(/\//g, "_")}-diff.png`), Buffer.from(nosheet.diffPng, "base64"));
@@ -147,7 +147,7 @@ for (const stem of stems) {
       p.sheets.push({ path: sheet.path, page: sheet.page, name: sheet.name, nosheet, full, vs });
       console.error(`  ${stem} page ${sheet.page}: ${(nosheet.mismatchBeyondTolerance * 100).toFixed(2)}% (${full.renderMs.toFixed(0)} ms)`);
     }
-    await page.evaluate(() => window.kicadweb.schClose());
+    await page.evaluate(() => window.sharedcopper.schClose());
   } catch (e) {
     p.error = String(e?.stack || e);
     failed = true;

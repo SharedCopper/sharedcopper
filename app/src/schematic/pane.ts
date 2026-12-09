@@ -97,7 +97,7 @@ export class SchematicPane {
     this.tree.addEventListener("keydown", (e) => this.treeKey(e));
   }
 
-  /** Draw the Worker's open schematic (kicadweb.sch.v1.Open) on this pane's canvas. */
+  /** Draw the Worker's open schematic (sharedcopper.sch.v1.Open) on this pane's canvas. */
   async attach(sheets: SheetInfo[], renderer: Renderer) {
     this.sheets = sheets;
     this.view = await BoardView.attach(
@@ -203,7 +203,7 @@ export class SchematicPane {
     const from = this.current?.path;
     if (path !== from) {
       await this.tools?.cancelMove();
-      const { sheet } = await this.client.request("kicadweb.sch.v1.ShowSheet", { path });
+      const { sheet } = await this.client.request("sharedcopper.sch.v1.ShowSheet", { path });
       if (from && opts.remember !== false) {
         this.history.push(from);
         this.future = [];
@@ -265,7 +265,7 @@ export class SchematicPane {
   /** Highlight a net by name ("" clears), as eeschema's highlight; @a quiet: no onNet (a cross-probe). */
   async highlightNet(net: string, quiet = false) {
     this.net = net;
-    await this.client.request("kicadweb.sch.v1.HighlightNet", { net });
+    await this.client.request("sharedcopper.sch.v1.HighlightNet", { net });
     this.renderInfo();
     if (!quiet) this.events.onNet?.(net);
   }
@@ -273,7 +273,7 @@ export class SchematicPane {
   /** Select these items (UUIDs on the sheet shown) with eeschema's selection tool. */
   async select(uuids: string[]) {
     this.selected = uuids;
-    await this.client.request("kicadweb.sch.v1.Select", { uuids });
+    await this.client.request("sharedcopper.sch.v1.Select", { uuids });
     await this.tools?.refresh();
   }
 
@@ -287,7 +287,7 @@ export class SchematicPane {
       await this.select([]);
       return [];
     }
-    const { symbols } = await this.client.request("kicadweb.sch.v1.FindSymbols", { refs });
+    const { symbols } = await this.client.request("sharedcopper.sch.v1.FindSymbols", { refs });
     if (!symbols.length) return symbols;
     const onCurrent = symbols.filter((s) => s.path === this.current?.path);
     const here = onCurrent.length ? onCurrent : symbols.filter((s) => s.path === symbols[0].path);
@@ -348,7 +348,7 @@ export class SchematicPane {
 
   async hitTest(css: Point) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const { item } = await this.client.request("kicadweb.sch.v1.HitTest", { x: css.x * dpr, y: css.y * dpr });
+    const { item } = await this.client.request("sharedcopper.sch.v1.HitTest", { x: css.x * dpr, y: css.y * dpr });
     return item && (item.type || item.net) ? item : null;
   }
 

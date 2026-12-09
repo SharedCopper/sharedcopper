@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: kicad-cli's board exports in the core (M11 g), for the server's fabrication-output jobs.
+ * SharedCopper: kicad-cli's board exports in the core (M11 g), for the server's fabrication-output jobs.
  *
  * kicad-cli's own `pcb export <command>` objects (kicad/cli/command_pcb_export_*.cpp) read the options, with
  * their names, defaults, choices and refusals, and fill the job as kicad-cli does; the job reaches the headless
@@ -12,8 +12,8 @@
  * snapshot for each).
  */
 
-#ifndef KICADWEB_PCB_EXPORTS_H
-#define KICADWEB_PCB_EXPORTS_H
+#ifndef SHAREDCOPPER_PCB_EXPORTS_H
+#define SHAREDCOPPER_PCB_EXPORTS_H
 
 #include <functional>
 #include <memory>
@@ -29,7 +29,7 @@ namespace CLI
 class COMMAND;
 }
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The `kicad-cli pcb export` commands the core runs: gerbers, gerber, drill, pos, ipc2581, odb, ipcd356, gencad,
 /// hyperlynx, svg, dxf, pdf, ps, png, stats, stackup (and hpgl, refused as kicad-cli refuses it), and `kicad-cli
@@ -53,6 +53,6 @@ int RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressRepor
 /// the job's type.
 void AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
                    const std::string& aJobType, int ( PCB_EXPORT_JOBS::*aRun )( JOB* ) );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -95,7 +95,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.collab?.session, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.collab?.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -130,14 +130,14 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.kicadweb.project.session.settled(20000), window.kicadweb.collab.session.settled(20000)]))));
+    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.sharedcopper.project.session.settled(20000), window.sharedcopper.collab.session.settled(20000)]))));
     const srv = await schServer();
     const bseq = await boardSeq();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.kicadweb.project.session.serverSeq, window.kicadweb.collab.session.serverSeq])));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.sharedcopper.project.session.serverSeq, window.sharedcopper.collab.session.serverSeq])));
     if (seqs.every(([s, b]) => s === srv.seq && b === bseq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
-      const boards = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardHash())));
-      const serverBoard = await ev(pages[0], () => window.kicadweb.collab.serverHash());
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
+      const boards = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardHash())));
+      const serverBoard = await ev(pages[0], () => window.sharedcopper.collab.serverHash());
       const schAgree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       let boardAgree = boards.every((h) => JSON.stringify(h.hash ?? h) === JSON.stringify(serverBoard.hash ?? serverBoard));
       let rectOrderOnly = false;
@@ -145,9 +145,9 @@ async function converge(pages) {
         // A rotated footprint's rectangles come back from an op with their corners swapped (same
         // geometry; ISSUES.md "Protobuf round trip"): the page that made the update writes them in
         // the library's order until it reloads. Equal but for that is the same board.
-        const texts = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardText())));
+        const texts = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardText())));
         const serverText = new TextDecoder().decode(Uint8Array.from(atob(await ev(pages[0], async () => {
-          const { data } = await window.kicadweb.collab.session.serverSave();
+          const { data } = await window.sharedcopper.collab.session.serverSave();
           let s = "";
           for (const b of data) s += String.fromCharCode(b);
           return btoa(s);
@@ -165,7 +165,7 @@ async function converge(pages) {
 
 const panelText = (p, id) => ev(p, (i) => document.getElementById(i)?.textContent ?? "", id);
 const panel = (p) => ev(p, () => {
-  const f = window.kicadweb.project.footprints;
+  const f = window.sharedcopper.project.footprints;
   return {
     shown: f.shown,
     symbols: f.list?.symbols ?? null,
@@ -181,12 +181,12 @@ const panel = (p) => ev(p, () => {
 /** Wait until the panel's footprint list answered for the current filters. */
 const listed = async (p) => {
   await p.page.waitForTimeout(400);
-  await p.page.waitForFunction(() => window.kicadweb.project.footprints.shownFootprints, null, { timeout: 30000 });
+  await p.page.waitForFunction(() => window.sharedcopper.project.footprints.shownFootprints, null, { timeout: 30000 });
   return panel(p);
 };
 const fieldOf = (p, ref) =>
   ev(p, async (r) => {
-    const files = await window.kicadweb.project.save();
+    const files = await window.sharedcopper.project.save();
     for (const text of Object.values(files)) {
       // the symbol instance with this reference: its Footprint property (the collaborative save is
       // KiCad's s-expression without line breaks; each placed symbol starts "(symbol(lib_id")
@@ -225,7 +225,7 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
   // Start with every filter off (CvPcb's default settings)
   await ev(alice, () => localStorage.removeItem("sharedcopper.cvpcb.filters"));
 
@@ -235,7 +235,7 @@ try {
   {
     const seq0 = (await schServer()).seq;
     await alice.page.locator('#sch-draw [data-action="assignFootprints"]').click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.footprints.list?.ok && window.kicadweb.project.footprints.shownFootprints, null, { timeout: 90000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.footprints.list?.ok && window.sharedcopper.project.footprints.shownFootprints, null, { timeout: 90000 });
     const s = await listed(alice);
     symbols = s.symbols ?? [];
     unfiltered = s.footprints?.total ?? 0;
@@ -267,7 +267,7 @@ try {
     const pinsOnly = (await listed(alice)).footprints;
     // the library filter with a library chosen, and the search text
     await toggle(alice, "Filter by pin count");
-    const libIndex = await ev(alice, () => window.kicadweb.project.footprints.list.libraries.findIndex((l) => l.nickname === "Resistor_SMD"));
+    const libIndex = await ev(alice, () => window.sharedcopper.project.footprints.list.libraries.findIndex((l) => l.nickname === "Resistor_SMD"));
     await clickRow(alice, "sch-cvpcb-libraries", libIndex);
     await toggle(alice, "Filter by library");
     await alice.page.locator("#sch-cvpcb .cv-search").fill("0603 handsolder");
@@ -294,7 +294,7 @@ try {
     const list = (await panel(alice)).footprints;
     const fi = list.footprints.findIndex(([lib, name]) => `${lib}:${name}` === fpid);
     await clickRow(alice, "sch-cvpcb-footprints", fi);
-    await alice.page.waitForFunction(() => window.kicadweb.project.footprints.preview?.ok, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.footprints.preview?.ok, null, { timeout: 30000 });
     const pv = (await panel(alice)).preview;
     await alice.page.locator("#sch-cvpcb button", { hasText: "Assign Footprint" }).click();
     // the next symbol: a footprint from the whole list (filters off, search cleared)
@@ -319,7 +319,7 @@ try {
   {
     const seq0 = (await schServer()).seq;
     await alice.page.locator("#sch-cvpcb .primary-btn").click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.footprints.pending.size === 0, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.footprints.pending.size === 0, null, { timeout: 30000 });
     const c = await converge([alice, bob]);
     const bobR = await fieldOf(bob, resistor.ref);
     const bob2 = await fieldOf(bob, second.ref);
@@ -335,10 +335,10 @@ try {
 
   // C5 undo is one step everywhere; redo brings it back
   {
-    await ev(alice, () => window.kicadweb.project.session.undo());
+    await ev(alice, () => window.sharedcopper.project.session.undo());
     const c = await converge([alice, bob]);
     const undone = [await fieldOf(bob, resistor.ref), await fieldOf(bob, second.ref)];
-    await ev(alice, () => window.kicadweb.project.session.redo());
+    await ev(alice, () => window.sharedcopper.project.session.redo());
     const c2 = await converge([alice, bob]);
     const redone = [await fieldOf(bob, resistor.ref), await fieldOf(bob, second.ref)];
     step({
@@ -352,13 +352,13 @@ try {
   // C6 Bob's panel follows Alice's edit; his Delete Footprint Assignment and Apply reach Alice
   {
     await bob.page.locator('#sch-draw [data-action="assignFootprints"]').click();
-    await bob.page.waitForFunction(() => window.kicadweb.project.footprints.list?.ok, null, { timeout: 90000 });
+    await bob.page.waitForFunction(() => window.sharedcopper.project.footprints.list?.ok, null, { timeout: 90000 });
     const seen = (await panel(bob)).symbols.find((x) => x.ref === second.ref)?.fpid;
     const bi = (await panel(bob)).symbols.findIndex((x) => x.ref === second.ref);
     await clickRow(bob, "sch-cvpcb-symbols", bi);
     await bob.page.locator("#sch-cvpcb button", { hasText: "Delete Footprint Assignment" }).click();
     await bob.page.locator("#sch-cvpcb .primary-btn").click();
-    await bob.page.waitForFunction(() => window.kicadweb.project.footprints.pending.size === 0, null, { timeout: 30000 });
+    await bob.page.waitForFunction(() => window.sharedcopper.project.footprints.pending.size === 0, null, { timeout: 30000 });
     const c = await converge([alice, bob]);
     await alice.page.waitForTimeout(500);
     const aliceSees = (await panel(alice)).symbols.find((x) => x.ref === second.ref)?.fpid;
@@ -373,9 +373,9 @@ try {
   // C7 phone width: the panel from the edit actions fits; taps pick and apply
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="assignFootprints"]').tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.footprints.list?.ok && window.kicadweb.project.footprints.shownFootprints, null, { timeout: 90000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.footprints.list?.ok && window.sharedcopper.project.footprints.shownFootprints, null, { timeout: 90000 });
     const pi = (await panel(phone)).symbols.findIndex((x) => x.ref === second.ref);
     await phone.page.locator("#sch-cvpcb-symbols [role=option]").nth(pi).tap();
     await phone.page.locator("#sch-cvpcb .cv-search").fill("R_1206_3216Metric");
@@ -385,7 +385,7 @@ try {
     await phone.page.locator("#sch-cvpcb button", { hasText: "Assign Footprint" }).tap();
     const seq0 = (await schServer()).seq;
     await phone.page.locator("#sch-cvpcb .primary-btn").tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.footprints.pending.size === 0, null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.footprints.pending.size === 0, null, { timeout: 30000 });
     const c = await converge([alice, bob, phone]);
     const fit = await ev(phone, () => {
       const d = document.documentElement;

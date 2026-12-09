@@ -134,15 +134,15 @@ async function open(name) {
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
 
 const serverSheets = async () => (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json());
-const pageSheets = (p) => p.page.evaluate(() => window.kicadweb.project.save());
-const settled = (p) => p.page.evaluate(() => window.kicadweb.project.session.settled(20000));
-const seqOf = (p) => p.page.evaluate(() => window.kicadweb.project.session.serverSeq);
+const pageSheets = (p) => p.page.evaluate(() => window.sharedcopper.project.save());
+const settled = (p) => p.page.evaluate(() => window.sharedcopper.project.session.settled(20000));
+const seqOf = (p) => p.page.evaluate(() => window.sharedcopper.project.session.serverSeq);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Wait until every page has applied the server's seq and holds the server's sheet files. */
@@ -164,9 +164,9 @@ async function converge(pages, label) {
   return { converged: false, label, ...last };
 }
 
-const items = (p, file) => p.page.evaluate((f) => window.kicadweb.project.items(f), file);
+const items = (p, file) => p.page.evaluate((f) => window.sharedcopper.project.items(f), file);
 const stateOf = (p, kiid) =>
-  p.page.evaluate((k) => window.kicadweb.project.stateOf(k), kiid);
+  p.page.evaluate((k) => window.sharedcopper.project.stateOf(k), kiid);
 
 let projectId = "";
 /** The project's page (the upload's url: /<org>/<repo>). */
@@ -206,7 +206,7 @@ try {
   // C2
   let moveOps = null;
   {
-    const r = await alice.page.evaluate((k) => window.kicadweb.project.move([k], 2540000, 1270000), symbol.kiid);
+    const r = await alice.page.evaluate((k) => window.sharedcopper.project.move([k], 2540000, 1270000), symbol.kiid);
     moveOps = r.ops;
     const c = await converge([alice, bob], "C2");
     const st = await stateOf(bob, symbol.kiid);
@@ -215,7 +215,7 @@ try {
 
   // C3
   {
-    const r = await bob.page.evaluate((k) => window.kicadweb.project.remove([k]), wires[0].kiid);
+    const r = await bob.page.evaluate((k) => window.sharedcopper.project.remove([k]), wires[0].kiid);
     const c = await converge([alice, bob], "C3");
     const gone = (await stateOf(alice, wires[0].kiid)).state === null;
     step({ name: "C3 Bob deletes a wire (with eeschema's clean-up)", ok: r.ok && gone && c.converged, ops: r.ops.map((o) => `${o.kind} ${o.type}`), ...c });
@@ -223,7 +223,7 @@ try {
 
   // C4
   {
-    const r = await alice.page.evaluate((k) => window.kicadweb.project.setProps(k, { Text: "M9_RENAMED" }), label.kiid);
+    const r = await alice.page.evaluate((k) => window.sharedcopper.project.setProps(k, { Text: "M9_RENAMED" }), label.kiid);
     const c = await converge([alice, bob], "C4");
     step({ name: "C4 Alice renames a label", ok: r.ok && c.converged && r.ops[0]?.props?.includes("Text"), props: r.ops[0]?.props, ...c });
   }
@@ -231,12 +231,12 @@ try {
   // C5 concurrent edits of one symbol
   {
     const target = sharedItems.filter((i) => i.class === "SCH_SYMBOL")[1];
-    await Promise.all([alice, bob].map((p) => p.page.evaluate(() => window.kicadweb.project.session.hold(true))));
-    const ra = await alice.page.evaluate((k) => window.kicadweb.project.move([k], -2540000, 0), target.kiid);
-    const rb = await bob.page.evaluate((k) => window.kicadweb.project.setProps(k, { Value: "C5_VALUE" }), target.kiid);
-    await Promise.all([alice, bob].map((p) => p.page.evaluate(() => window.kicadweb.project.session.hold(false))));
+    await Promise.all([alice, bob].map((p) => p.page.evaluate(() => window.sharedcopper.project.session.hold(true))));
+    const ra = await alice.page.evaluate((k) => window.sharedcopper.project.move([k], -2540000, 0), target.kiid);
+    const rb = await bob.page.evaluate((k) => window.sharedcopper.project.setProps(k, { Value: "C5_VALUE" }), target.kiid);
+    await Promise.all([alice, bob].map((p) => p.page.evaluate(() => window.sharedcopper.project.session.hold(false))));
     const c = await converge([alice, bob], "C5");
-    const after = (await alice.page.evaluate(() => window.kicadweb.project.items())).find((i) => i.kiid === target.kiid);
+    const after = (await alice.page.evaluate(() => window.sharedcopper.project.items())).find((i) => i.kiid === target.kiid);
     const valueKept = (await serverSheets()).files[shared].includes("C5_VALUE");
     step({
       name: "C5 concurrent move + value edit merge per property",
@@ -248,13 +248,13 @@ try {
   // C6 conflict: Bob edits what Alice deleted
   {
     const wire = wires[1];
-    await bob.page.evaluate(() => window.kicadweb.project.session.hold(true));
-    const rb = await bob.page.evaluate((k) => window.kicadweb.project.move([k], 0, 1270000), wire.kiid);
-    const ra = await alice.page.evaluate((k) => window.kicadweb.project.remove([k]), wire.kiid);
-    await alice.page.evaluate(() => window.kicadweb.project.session.settled(20000));
-    await bob.page.evaluate(() => window.kicadweb.project.session.hold(false));
+    await bob.page.evaluate(() => window.sharedcopper.project.session.hold(true));
+    const rb = await bob.page.evaluate((k) => window.sharedcopper.project.move([k], 0, 1270000), wire.kiid);
+    const ra = await alice.page.evaluate((k) => window.sharedcopper.project.remove([k]), wire.kiid);
+    await alice.page.evaluate(() => window.sharedcopper.project.session.settled(20000));
+    await bob.page.evaluate(() => window.sharedcopper.project.session.hold(false));
     const c = await converge([alice, bob], "C6");
-    const rejected = await bob.page.evaluate(() => window.kicadweb.project.session.rejected.length);
+    const rejected = await bob.page.evaluate(() => window.sharedcopper.project.session.rejected.length);
     step({ name: "C6 an edit of a deleted wire is rejected and rolled back", ok: ra.ok && rb.ok && rejected >= 1 && c.converged, rejected, ...c });
   }
 
@@ -262,14 +262,14 @@ try {
   {
     const undone = await alice.page.evaluate(async () => {
       // Alice's stack: C5 move, C4 label, C2 move (C6 delete on top)
-      const p = window.kicadweb.project;
+      const p = window.sharedcopper.project;
       const r = [];
       for (let i = 0; i < 4; i++) r.push(await p.undo());
       return r;
     });
     let c = await converge([alice, bob], "C7 undo");
-    const atStart = (await alice.page.evaluate(() => window.kicadweb.project.items())).find((i) => i.kiid === symbol.kiid);
-    const redone = await alice.page.evaluate(() => window.kicadweb.project.redo());
+    const atStart = (await alice.page.evaluate(() => window.sharedcopper.project.items())).find((i) => i.kiid === symbol.kiid);
+    const redone = await alice.page.evaluate(() => window.sharedcopper.project.redo());
     const c2 = await converge([alice, bob], "C7 redo");
     const wireStillGone = (await stateOf(alice, wires[0].kiid)).state === null;
     step({
@@ -300,24 +300,24 @@ try {
     step({ name: "C9 zip download = server = every page", ok: res.ok && same(zipped, srv.files) && same(a, srv.files) && same(b, srv.files), seq: srv.seq });
   }
   // ---- T1..T7 eeschema's tools by mouse and keyboard
-  await alice.page.evaluate(() => window.kicadweb.project.setMode("sch"));
-  await bob.page.evaluate(() => window.kicadweb.project.setMode("sch"));
+  await alice.page.evaluate(() => window.sharedcopper.project.setMode("sch"));
+  await bob.page.evaluate(() => window.sharedcopper.project.setMode("sch"));
   await alice.page.waitForTimeout(500);
   const rootFile = "complex_hierarchy.kicad_sch";
-  let sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.sheets());
-  await alice.page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+  let sheetsOf = await alice.page.evaluate(() => window.sharedcopper.project.sheets());
+  await alice.page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
   // The whole sheet (the C steps' hooks zoom in on what they edit)
-  await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+  await alice.page.evaluate(() => window.sharedcopper.project.pane.fit());
   await alice.page.waitForTimeout(400);
-  const sel = () => alice.page.evaluate(() => window.kicadweb.project.tools.selection);
-  const client = (x, y) => alice.page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+  const sel = () => alice.page.evaluate(() => window.sharedcopper.project.tools.selection);
+  const client = (x, y) => alice.page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [x, y]);
   const centre = (it) => ({ x: it.bbox[0] + it.bbox[2] / 2, y: it.bbox[1] + it.bbox[3] / 2 });
   // Symbols a click at their box's centre lands on (a box includes the fields, whose centre can be
   // empty paper), checked with the page's hit test at the zoom shown
   const fresh = async (file) => {
     const symbols = (await items(alice, file)).filter((i) => i.class === "SCH_SYMBOL");
     const hit = await alice.page.evaluate(async (list) => {
-      const pr = window.kicadweb.project;
+      const pr = window.sharedcopper.project;
       const out = [];
       for (const it of list) {
         const p = pr.pane.view.worldToCss(it.bbox[0] + it.bbox[2] / 2, it.bbox[1] + it.bbox[3] / 2);
@@ -348,14 +348,14 @@ try {
     const c = await client(centre(target).x, centre(target).y);
     await alice.page.mouse.click(c.x, c.y);
     await alice.page.waitForTimeout(300);
-    const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+    const k = await alice.page.evaluate(() => window.sharedcopper.project.pane.view.cssPerNm());
     const before = (await serverSheets()).seq;
     await alice.page.mouse.move(c.x, c.y);
     await alice.page.mouse.down();
     for (let i = 1; i <= 8; i++) await alice.page.mouse.move(c.x + (i * 5080000 * k) / 8, c.y, { steps: 1 });
     await alice.page.mouse.up();
     const r = await settle();
-    const ops = await alice.page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => o.type));
+    const ops = await alice.page.evaluate(() => window.sharedcopper.project.session.lastOps.map((o) => o.type));
     const after = (await items(alice, shared)).find((i) => i.kiid === target.kiid);
     step({
       name: "T2 dragging the selected symbol drags it, the wires follow",
@@ -416,7 +416,7 @@ try {
   {
     target = (await fresh(shared))[1];
     const c = await client(centre(target).x, centre(target).y);
-    const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+    const k = await alice.page.evaluate(() => window.sharedcopper.project.pane.view.cssPerNm());
     await alice.page.mouse.move(c.x, c.y);
     await alice.page.waitForTimeout(200);
     await alice.page.keyboard.press("m");
@@ -436,8 +436,8 @@ try {
     let found = null;
     for (const it of all) {
       const p = centre(it);
-      const r = await alice.page.evaluate(([x, y]) => window.kicadweb.project.session && window.kicadweb.project.tools &&
-        window.kicadweb.project.probeDisambiguate(x, y), [p.x, p.y]);
+      const r = await alice.page.evaluate(([x, y]) => window.sharedcopper.project.session && window.sharedcopper.project.tools &&
+        window.sharedcopper.project.probeDisambiguate(x, y), [p.x, p.y]);
       if (r?.pending?.candidates?.length > 1) {
         found = { p, n: r.pending.candidates.length };
         break;
@@ -449,8 +449,8 @@ try {
       await alice.page.mouse.move(c.x, c.y);
       await alice.page.mouse.down();
       await alice.page.waitForTimeout(900);
-      const open = await alice.page.evaluate(() => window.kicadweb.project.tools.menu.isOpen);
-      const labels = await alice.page.evaluate(() => window.kicadweb.project.tools.menu.labels);
+      const open = await alice.page.evaluate(() => window.sharedcopper.project.tools.menu.isOpen);
+      const labels = await alice.page.evaluate(() => window.sharedcopper.project.tools.menu.labels);
       await alice.page.mouse.up();
       await alice.page.keyboard.press("1");
       await alice.page.waitForTimeout(400);
@@ -506,11 +506,11 @@ try {
 
   // ---- D1..D12 eeschema's drawing tools by mouse and keyboard (Alice), Bob converging
   {
-    await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+    await alice.page.evaluate(() => window.sharedcopper.project.pane.fit());
     await alice.page.waitForTimeout(400);
     const G = 1270000; // 50 mil, eeschema's wire grid
     const snapG = (v) => Math.round(v / G) * G;
-    const sheet = (await alice.page.evaluate(() => window.kicadweb.project.current()));
+    const sheet = (await alice.page.evaluate(() => window.sharedcopper.project.current()));
     const all = await items(alice, shared);
     const top = Math.min(...all.map((i) => i.bbox[1])), bottom = Math.max(...all.map((i) => i.bbox[1] + i.bbox[3]));
     const left = Math.min(...all.map((i) => i.bbox[0]));
@@ -530,10 +530,10 @@ try {
       await alice.page.mouse.click(p.x, p.y, { clickCount: n });
       await alice.page.waitForTimeout(250);
     };
-    const drawState = () => alice.page.evaluate(() => window.kicadweb.project.drawing.state);
-    const lastOps = () => alice.page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
+    const drawState = () => alice.page.evaluate(() => window.sharedcopper.project.drawing.state);
+    const lastOps = () => alice.page.evaluate(() => window.sharedcopper.project.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
     /** The session's last notes (for a failing step's record). */
-    const sessionLog = (p = alice.page) => p.evaluate(() => window.kicadweb.project.session.log.slice(-8));
+    const sessionLog = (p = alice.page) => p.evaluate(() => window.sharedcopper.project.session.log.slice(-8));
     const seqNow = async () => (await serverSheets()).seq;
     const fileNow = async () => (await serverSheets()).files[shared];
     const count = (text, re) => (text.match(re) ?? []).length;
@@ -677,9 +677,9 @@ try {
       let replaced = false;
       if (junctionKiid) {
         await alice.page.keyboard.press("Escape");
-        const removed = await alice.page.evaluate((k) => window.kicadweb.project.remove([k]), junctionKiid);
+        const removed = await alice.page.evaluate((k) => window.sharedcopper.project.remove([k]), junctionKiid);
         await settleEdit();
-        await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+        await alice.page.evaluate(() => window.sharedcopper.project.pane.fit());
         await alice.page.waitForTimeout(300);
         await hover(mid.x, mid.y);
         await alice.page.keyboard.press("j");
@@ -771,7 +771,7 @@ try {
       await alice.page.waitForTimeout(150);
       await alice.page.keyboard.press("m");
       await alice.page.waitForTimeout(300);
-      const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+      const k = await alice.page.evaluate(() => window.sharedcopper.project.pane.view.cssPerNm());
       await alice.page.mouse.move(c.x + 5080000 * k, c.y, { steps: 3 });
       await alice.page.keyboard.press("r");
       await alice.page.waitForTimeout(300);
@@ -786,10 +786,10 @@ try {
     // M1 M where what is under the pointer is ambiguous: eeschema's clarification menu (the move
     // tool's RequestSelection()), then the item picked moves
     {
-      await alice.page.evaluate(() => window.kicadweb.project.pane.fit());
+      await alice.page.evaluate(() => window.sharedcopper.project.pane.fit());
       await alice.page.waitForTimeout(400);
       const found = await alice.page.evaluate(async (file) => {
-        const pr = window.kicadweb.project;
+        const pr = window.sharedcopper.project;
         const box = document.getElementById("sch-canvas").getBoundingClientRect();
         for (const it of (await pr.items(file)).slice(0, 300)) {
           // on the canvas, where the pointer can be
@@ -810,13 +810,13 @@ try {
         await alice.page.keyboard.press("m");
         await alice.page.waitForTimeout(400);
         const menu = await alice.page.evaluate(() => {
-          const m = window.kicadweb.project.tools.menu;
+          const m = window.sharedcopper.project.tools.menu;
           return { open: m.isOpen, labels: m.labels };
         });
         await alice.page.keyboard.press("1");
         await alice.page.waitForTimeout(400);
-        const moving = await alice.page.evaluate(() => window.kicadweb.project.tools.selection);
-        const k = await alice.page.evaluate(() => window.kicadweb.project.pane.view.cssPerNm());
+        const moving = await alice.page.evaluate(() => window.sharedcopper.project.tools.selection);
+        const k = await alice.page.evaluate(() => window.sharedcopper.project.pane.view.cssPerNm());
         await alice.page.mouse.move(c.x + 5080000 * k, c.y, { steps: 3 });
         await alice.page.mouse.click(c.x + 5080000 * k, c.y);
         const r = await settleEdit();
@@ -839,13 +839,13 @@ try {
     const chooserOpen = () => alice.page.waitForSelector("#sch-symbol-chooser[open]", { timeout: 15000 });
     const pickSymbol = async (lib, name) => {
       await chooserOpen();
-      await alice.page.evaluate(([l, n]) => window.kicadweb.project.chooser.pick(l, n), [lib, name]);
+      await alice.page.evaluate(([l, n]) => window.sharedcopper.project.chooser.pick(l, n), [lib, name]);
       await alice.page.waitForTimeout(300);
     };
     const placeButton = async () => {
       await alice.page.click("#sch-symbol-chooser button[type=submit]");
       // The symbol is in hand once the core has it (the chooser closes first)
-      await alice.page.waitForFunction(() => window.kicadweb.project.drawing.state.placing, null, { timeout: 15000 });
+      await alice.page.waitForFunction(() => window.sharedcopper.project.drawing.state.placing, null, { timeout: 15000 });
     };
     const countIn = async (re) => count(await fileNow(), re);
     /** The server's file once it matches (the last edit may still be on its way), within 10 s. */
@@ -856,8 +856,8 @@ try {
     };
     /** Select an item and wait for the Properties panel to show it. */
     const inspect = async (kiid) => {
-      await alice.page.evaluate((k) => window.kicadweb.project.tools.select([k]), kiid);
-      await alice.page.waitForFunction((k) => window.kicadweb.project.inspector.shown?.kiid === k, kiid, { timeout: 10000 });
+      await alice.page.evaluate((k) => window.sharedcopper.project.tools.select([k]), kiid);
+      await alice.page.waitForFunction((k) => window.sharedcopper.project.inspector.shown?.kiid === k, kiid, { timeout: 10000 });
     };
 
     // S1 A: the chooser (search, preview), R before the click, a click places an annotated R
@@ -909,8 +909,8 @@ try {
       await alice.page.waitForTimeout(400);
       // eeschema's P filters by the power flag (most power symbols are in the power library, not all)
       const onlyPower = await alice.page.evaluate(() => {
-        const listed = [...window.kicadweb.project.chooser.list.querySelectorAll(".sym-name")].map((e) => e.textContent);
-        const power = new Set(window.kicadweb.project.symbols.index.symbols.filter((s) => s[5]).map((s) => `${s[0]}:${s[1]}`));
+        const listed = [...window.sharedcopper.project.chooser.list.querySelectorAll(".sym-name")].map((e) => e.textContent);
+        const power = new Set(window.sharedcopper.project.symbols.index.symbols.filter((s) => s[5]).map((s) => `${s[0]}:${s[1]}`));
         return listed.length > 0 && listed.every((n) => power.has(n)) && listed.includes("power:GND");
       });
       await pickSymbol("power", "GND");
@@ -1013,7 +1013,7 @@ try {
       await alice.page.locator("#sch-props button", { hasText: "Add Field" }).click();
       r = await settleEdit();
       const added = /\(property\s+"MPN"\s+"S4-MPN-1"/.test(await fileMatching(/"S4-MPN-1"/));
-      const bobSees = (await bob.page.evaluate(() => window.kicadweb.project.save()))[shared]?.includes('"S4-MPN-1"');
+      const bobSees = (await bob.page.evaluate(() => window.sharedcopper.project.save()))[shared]?.includes('"S4-MPN-1"');
       step({ name: "S4 the Properties panel sets a symbol's value, Do not Populate, its footprint, and a new field", ok: valueSet && dnp && fpSet && added && bobSees === true && r.converged, valueSet, dnp, fpSet, added, bobSees, ...r });
       await alice.page.keyboard.press("Escape");
     }
@@ -1032,7 +1032,7 @@ try {
       }
       const label = all.find((i) => i.class === "SCH_LABEL");
       await inspect(label.kiid);
-      const names = await alice.page.evaluate(() => window.kicadweb.project.inspector.shown?.properties.map((p) => p.name) ?? []);
+      const names = await alice.page.evaluate(() => window.sharedcopper.project.inspector.shown?.properties.map((p) => p.name) ?? []);
       const textInput = alice.page.locator("#sch-props .props-row", { hasText: /^Text/ }).first().locator("input");
       await textInput.fill("S5_NET");
       await textInput.press("Enter");
@@ -1055,10 +1055,10 @@ try {
     const rootPath = () => sheetsOf.find((s) => s.file === rootFile).path;
     const sharedPath = () => sheetsOf.find((s) => s.file === shared).path;
     const show = async (path) => {
-      await alice.page.evaluate((p) => window.kicadweb.project.showSheet(p), path);
+      await alice.page.evaluate((p) => window.sharedcopper.project.showSheet(p), path);
       await alice.page.waitForTimeout(300);
     };
-    const moving = () => alice.page.evaluate(() => !!window.kicadweb.project.tools.moving);
+    const moving = () => alice.page.evaluate(() => !!window.sharedcopper.project.tools.moving);
     const serverFile = async (f) => (await serverSheets()).files[f] ?? "";
     /** Free paper on the root sheet (right of its drawing), on the grid. */
     const rootFree = async (dy = 0) => {
@@ -1068,7 +1068,7 @@ try {
       return { x: snapG(right + 10 * G), y: snapG(top + 10 * G + dy) };
     };
     const zoomTo = async (p) => {
-      await alice.page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [p.x, p.y]);
+      await alice.page.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [p.x, p.y]);
       await alice.page.waitForTimeout(300);
     };
     await alice.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
@@ -1078,7 +1078,7 @@ try {
     {
       await show(sharedPath());
       const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[1];
-      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+      const at = await alice.page.evaluate((k) => window.sharedcopper.project.showAndSelect([k]), sym.kiid);
       await hover(at.x, at.y);
       await alice.page.keyboard.press("Control+c");
       await alice.page.waitForTimeout(500);
@@ -1109,7 +1109,7 @@ try {
     {
       await show(sharedPath());
       const wire = (await items(alice, shared)).filter((i) => i.class === "SCH_LINE")[2];
-      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), wire.kiid);
+      const at = await alice.page.evaluate((k) => window.sharedcopper.project.showAndSelect([k]), wire.kiid);
       await hover(at.x, at.y);
       const seq0 = await seqNow();
       await alice.page.keyboard.press("Control+x");
@@ -1132,7 +1132,7 @@ try {
     // K3 Ctrl+D duplicates the item under the pointer; it follows the pointer; K4 Esc drops a paste
     {
       const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[2];
-      const at = await alice.page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+      const at = await alice.page.evaluate((k) => window.sharedcopper.project.showAndSelect([k]), sym.kiid);
       await alice.page.keyboard.press("Escape");
       await hover(at.x, at.y);
       const seq0 = await seqNow();
@@ -1169,18 +1169,18 @@ try {
       const page2 = await alice.ctx.newPage();
       page2.on("pageerror", (e) => logs.push(`Alice/2 pageerror: ${e.message}`));
       await page2.goto(`${base}${meta2.url}?name=Alice&renderer=${renderer}`);
-      await page2.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
-      await page2.evaluate(() => window.kicadweb.project.setMode("sch"));
+      await page2.waitForFunction(() => window.sharedcopper?.project?.tools, null, { timeout: 180000 });
+      await page2.evaluate(() => window.sharedcopper.project.setMode("sch"));
       await page2.waitForTimeout(500);
       const sheet2 = await (await fetch(`${base}/api/projects/${meta2.id}/schematic`)).json();
       // (the clipboard holds K2's cut wire now)
       const pastable = /\(symbol\s*\(lib_id|\(wire\b/g;
       const before = count(sheet2.files[rootFile], pastable);
-      const all = await page2.evaluate((f) => window.kicadweb.project.items(f), rootFile);
+      const all = await page2.evaluate((f) => window.sharedcopper.project.items(f), rootFile);
       const x = snapG(Math.max(...all.map((i) => i.bbox[0] + i.bbox[2])) + 10 * G), y = snapG(Math.min(...all.map((i) => i.bbox[1])) + 10 * G);
-      await page2.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [x, y]);
+      await page2.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 25400 }), [x, y]);
       await page2.waitForTimeout(300);
-      const q = await page2.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+      const q = await page2.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [x, y]);
       await page2.mouse.move(q.x, q.y, { steps: 2 });
       await page2.waitForTimeout(100);
       await page2.keyboard.press("Control+v");
@@ -1192,9 +1192,9 @@ try {
         sheetAfter = await (await fetch(`${base}/api/projects/${meta2.id}/schematic`)).json();
       }
       const after = count(sheetAfter.files[rootFile], pastable);
-      const mine = await page2.evaluate(() => window.kicadweb.project.save());
+      const mine = await page2.evaluate(() => window.sharedcopper.project.save());
       // (a pasted wire can merge with one already there: the paste's own group is what counts)
-      const pasted = await page2.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      const pasted = await page2.evaluate(() => window.sharedcopper.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
       step({
         name: "K5 the clipboard pastes into another project",
         ok: sheetAfter.seq === sheet2.seq + 1 && pasted.some((o) => o === "add SCH_LINE" || o === "add SCH_SYMBOL") && same(mine, sheetAfter.files),
@@ -1213,7 +1213,7 @@ try {
       const seq0 = await seqNow();
       await alice.page.click("#sch-annotate button.primary-btn");
       const r = await settleEdit();
-      const messages = await alice.page.evaluate(() => window.kicadweb.project.annotatePanel.lastMessages);
+      const messages = await alice.page.evaluate(() => window.sharedcopper.project.annotatePanel.lastMessages);
       const listed = await alice.page.evaluate(() => document.querySelectorAll("#sch-annotate .panel-messages li").length);
       const refsAfter = (await serverFile(shared)).match(/\(reference "[A-Z]+\d+"/g) ?? [];
       const changed = JSON.stringify(refsBefore) !== JSON.stringify(refsAfter);
@@ -1263,7 +1263,7 @@ try {
       const ops = await lastOps();
       h1Kiid = ops.find((o) => o.type === "SCH_SHEET")?.kiid ?? "";
       await bob.page.waitForTimeout(500);
-      const bobTree = await bob.page.evaluate(() => window.kicadweb.project.sheets().map((s) => s.name));
+      const bobTree = await bob.page.evaluate(() => window.sharedcopper.project.sheets().map((s) => s.name));
       step({
         name: "H1 S draws a hierarchical sheet; the sheet dialog gives it a new file",
         ok: r.converged && r.seq === seq0 + 1 && "h1_sheet.kicad_sch" in srv.files && /\(sheet\b[\s\S]*"H1 Sheet"/.test(srv.files[rootFile]) && bobTree.includes("H1 Sheet") && !!h1Kiid,
@@ -1301,7 +1301,7 @@ try {
 
     // H3 a hierarchical label in the new sheet; Sync Sheet Pins adds its pin
     {
-      sheetsOf = await alice.page.evaluate(() => window.kicadweb.project.coreSheets());
+      sheetsOf = await alice.page.evaluate(() => window.sharedcopper.project.coreSheets());
       const h1 = sheetsOf.find((s) => s.file === "h1_sheet.kicad_sch");
       await show(h1.path);
       const at = { x: snapG(h1.pageMils[0] * 25400 * 0.3), y: snapG(h1.pageMils[1] * 25400 * 0.3) };
@@ -1317,11 +1317,11 @@ try {
       await alice.page.waitForSelector("#sch-sync:not([hidden])", { timeout: 5000 });
       await alice.page.locator("#sch-sync [role=radio]", { hasText: "H1 Sheet" }).click();
       await alice.page.waitForTimeout(300);
-      const unmatched = await alice.page.evaluate(() => window.kicadweb.project.sheetPins.current()?.labels.map((l) => l.name) ?? []);
+      const unmatched = await alice.page.evaluate(() => window.sharedcopper.project.sheetPins.current()?.labels.map((l) => l.name) ?? []);
       await alice.page.locator("#sch-sync .sync-option", { hasText: "H3_SIG" }).click();
       await alice.page.locator("#sch-sync button", { hasText: "Add Sheet Pin" }).click();
       r = await settleEdit();
-      const matched = await alice.page.evaluate(() => window.kicadweb.project.sheetPins.current()?.matched.map((m) => m.name) ?? []);
+      const matched = await alice.page.evaluate(() => window.sharedcopper.project.sheetPins.current()?.matched.map((m) => m.name) ?? []);
       const pinInRoot = /\(pin "H3_SIG" input/.test(await serverFile(rootFile));
       step({
         name: "H3 Sync Sheet Pins lists the new label and adds its sheet pin",
@@ -1334,12 +1334,12 @@ try {
     // H4 Bob deletes the new sheet (its file goes), then undoes: the sheet comes back with its file
     {
       const seq0 = await seqNow();
-      await bob.page.evaluate(() => window.kicadweb.project.setMode("sch"));
-      const del = await bob.page.evaluate((k) => window.kicadweb.project.remove([k]), h1Kiid);
+      await bob.page.evaluate(() => window.sharedcopper.project.setMode("sch"));
+      const del = await bob.page.evaluate((k) => window.sharedcopper.project.remove([k]), h1Kiid);
       let r = await settleEdit();
       const goneFile = !("h1_sheet.kicad_sch" in (await serverSheets()).files);
-      const removeFiles = await bob.page.evaluate(() => Object.keys(window.kicadweb.project.session.lastOps.find((o) => o.type === "SCH_SHEET")?.files ?? {}));
-      await bob.page.evaluate(() => window.kicadweb.project.undo());
+      const removeFiles = await bob.page.evaluate(() => Object.keys(window.sharedcopper.project.session.lastOps.find((o) => o.type === "SCH_SHEET")?.files ?? {}));
+      await bob.page.evaluate(() => window.sharedcopper.project.undo());
       r = await settleEdit();
       const back = await serverFile("h1_sheet.kicad_sch");
       step({
@@ -1350,8 +1350,8 @@ try {
     }
 
     // ---- E1..E6 eeschema's ERC (increment 6): the panel, markers, exclusions, the server job
-    const ercReport = (p) => p.page.evaluate(() => window.kicadweb.project.ercPanel.report);
-    const exclusionsOf = (p) => p.page.evaluate(() => window.kicadweb.project.stateOf("erc-exclusions").then((r) => r.state));
+    const ercReport = (p) => p.page.evaluate(() => window.sharedcopper.project.ercPanel.report);
+    const exclusionsOf = (p) => p.page.evaluate(() => window.sharedcopper.project.stateOf("erc-exclusions").then((r) => r.state));
     let excludedKey = "";
 
     // E1 Run ERC on Alice's page: the violations by severity, their markers on the sheets
@@ -1360,7 +1360,7 @@ try {
       await alice.page.waitForSelector("#sch-erc:not([hidden])", { timeout: 5000 });
       const seq0 = await seqNow();
       await alice.page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" }).click();
-      await alice.page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null, null, { timeout: 60000 });
+      await alice.page.waitForFunction(() => window.sharedcopper.project.ercPanel.report !== null, null, { timeout: 60000 });
       const r = await ercReport(alice);
       const rows = await alice.page.evaluate(() => document.querySelectorAll("#sch-erc .erc-row").length);
       const status = await alice.page.evaluate(() => document.querySelector("#sch-erc .erc-status").textContent);
@@ -1375,12 +1375,12 @@ try {
     // E2 a violation on another sheet: the page shows its sheet, centred on the marker
     {
       const r = await ercReport(alice);
-      const here = await alice.page.evaluate(() => window.kicadweb.project.current().path);
+      const here = await alice.page.evaluate(() => window.sharedcopper.project.current().path);
       const v = r.violations.find((x) => x.sheet && x.sheet !== here) ?? r.violations[0];
       await alice.page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"] .erc-go`).click();
       await alice.page.waitForTimeout(500);
-      const now = await alice.page.evaluate(() => window.kicadweb.project.current().path);
-      const vp = await alice.page.evaluate(() => window.kicadweb.project.pane.viewport());
+      const now = await alice.page.evaluate(() => window.sharedcopper.project.current().path);
+      const vp = await alice.page.evaluate(() => window.sharedcopper.project.pane.viewport());
       const centred = !!vp && Math.abs(vp.cx - v.x) < 254000 && Math.abs(vp.cy - v.y) < 254000;
       step({ name: "E2 a violation goes to its marker, on its sheet", ok: now === v.sheet && centred, sheet: v.sheet, now, centred });
     }
@@ -1413,13 +1413,13 @@ try {
     {
       const seq0 = await seqNow();
       await alice.page.locator("#sch-erc button", { hasText: "Run on Server" }).click();
-      await alice.page.waitForFunction((s) => window.kicadweb.project.session.erc?.seq === s && window.kicadweb.project.ercPanel.source?.where === "server", seq0, { timeout: 120000 });
-      await bob.page.waitForFunction((s) => window.kicadweb.project.session.erc?.seq === s, seq0, { timeout: 30000 });
-      const srv = await alice.page.evaluate(() => window.kicadweb.project.session.erc);
+      await alice.page.waitForFunction((s) => window.sharedcopper.project.session.erc?.seq === s && window.sharedcopper.project.ercPanel.source?.where === "server", seq0, { timeout: 120000 });
+      await bob.page.waitForFunction((s) => window.sharedcopper.project.session.erc?.seq === s, seq0, { timeout: 30000 });
+      const srv = await alice.page.evaluate(() => window.sharedcopper.project.session.erc);
       const shownA = await ercReport(alice);
       // Bob's page shows them once his panel is open (the report is there already)
-      await bob.page.evaluate(() => window.kicadweb.project.ercPanel.show());
-      await bob.page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null, null, { timeout: 30000 });
+      await bob.page.evaluate(() => window.sharedcopper.project.ercPanel.show());
+      await bob.page.waitForFunction(() => window.sharedcopper.project.ercPanel.report !== null, null, { timeout: 30000 });
       const shownB = await ercReport(bob);
       const keys = (r) => r.violations.map((v) => `${v.key}|${v.excluded}`).join("\n");
       const serverExcluded = srv.violations.find((v) => v.key === excludedKey)?.excluded;
@@ -1435,7 +1435,7 @@ try {
     // E5 the document moves on: the result is marked stale
     {
       const t = (await items(alice, shared)).find((i) => i.class === "SCH_LABEL") ?? (await items(alice, shared))[0];
-      await alice.page.evaluate(([k]) => window.kicadweb.project.move([k], 2540000, 0), [t.kiid]);
+      await alice.page.evaluate(([k]) => window.sharedcopper.project.move([k], 2540000, 0), [t.kiid]);
       await settleEdit();
       await alice.page.waitForTimeout(300);
       const status = await alice.page.evaluate(() => document.querySelector("#sch-erc .erc-status").textContent);
@@ -1450,7 +1450,7 @@ try {
       await alice.page.keyboard.press("Control+z");
       let c = await settleEdit();
       const gone = !(await ercReport(alice)).violations.find((v) => v.key === excludedKey)?.excluded;
-      const bobGone = !(await bob.page.evaluate(() => window.kicadweb.project.ercPanel.refresh().then(() => window.kicadweb.project.ercPanel.report)))
+      const bobGone = !(await bob.page.evaluate(() => window.sharedcopper.project.ercPanel.refresh().then(() => window.sharedcopper.project.ercPanel.report)))
         .violations.find((v) => v.key === excludedKey)?.excluded;
       await alice.page.keyboard.press("Control+y");
       c = await settleEdit();
@@ -1466,21 +1466,21 @@ try {
     const page = await ctx.newPage();
     page.on("pageerror", (e) => logs.push(`phone pageerror: ${e.message}`));
     await page.goto(`${base}${projectUrl}?name=Phone&renderer=${renderer}`);
-    await page.waitForFunction(() => window.kicadweb?.project?.tools, null, { timeout: 180000 });
+    await page.waitForFunction(() => window.sharedcopper?.project?.tools, null, { timeout: 180000 });
     await page.waitForTimeout(500);
-    await page.evaluate(() => window.kicadweb.project.setMode("sch"));
+    await page.evaluate(() => window.sharedcopper.project.setMode("sch"));
     await page.waitForTimeout(500);
-    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+    await page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
     await page.waitForTimeout(500);
     // T8's symbol (a click at its centre takes it alone: not a pin end, where eeschema starts a wire)
     const t = target ?? (await fresh(shared)).find((s) => sharedItems.some((i) => i.kiid === s.kiid));
-    const p = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [centre(t).x, centre(t).y]);
+    const p = await page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [centre(t).x, centre(t).y]);
     await page.touchscreen.tap(p.x, p.y);
     await page.waitForTimeout(600);
     // At a phone's zoom a tap often lands on a symbol and its field at once: eeschema asks which
     // (its clarification menu); the symbol is picked from the menu with another tap
     const menu = await page.evaluate(() => {
-      const m = window.kicadweb.project.tools.menu;
+      const m = window.sharedcopper.project.tools.menu;
       return m.isOpen ? m.labels : null;
     });
     if (menu) {
@@ -1490,11 +1490,11 @@ try {
       if (box) await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForTimeout(600);
     }
-    const s = await page.evaluate(() => window.kicadweb.project.tools.selection);
+    const s = await page.evaluate(() => window.sharedcopper.project.tools.selection);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     await page.screenshot({ path: join(out, `${renderer}-phone.png`) });
     // A tap on a symbol's field selects the field; the Properties panel then shows its symbol
-    const inspected = await page.evaluate(() => window.kicadweb.project.inspector.shown?.kiid ?? null);
+    const inspected = await page.evaluate(() => window.sharedcopper.project.inspector.shown?.kiid ?? null);
     step({ name: "T9 phone width: a tap selects", ok: (s.includes(t.kiid) || (s.length === 1 && inspected === t.kiid)) && !overflow, selected: s, inspected, overflow });
     // D14 phone: the Wire tool from the toolbar, taps for the points, Finish from the hint line
     {
@@ -1502,25 +1502,25 @@ try {
       const all2 = await items(alice, shared);
       const x = Math.round((Math.min(...all2.map((i) => i.bbox[0])) + 6 * G) / G) * G;
       const y = Math.round((Math.max(...all2.map((i) => i.bbox[1] + i.bbox[3])) + 20 * G) / G) * G;
-      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
+      await page.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
       await page.waitForTimeout(400);
       const seq0 = (await serverSheets()).seq;
       const toolbar = await page.locator("#sch-draw").boundingBox();
       await page.locator('#sch-draw [data-tool="wire"]').tap();
       await page.waitForTimeout(300);
       const tapAt = async (wx, wy) => {
-        const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [wx, wy]);
+        const q = await page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [wx, wy]);
         await page.touchscreen.tap(q.x, q.y);
         await page.waitForTimeout(500);
       };
       await tapAt(x - 4 * G, y);
       await tapAt(x + 4 * G, y);
-      const drawing = await page.evaluate(() => window.kicadweb.project.drawing.state.drawing);
+      const drawing = await page.evaluate(() => window.sharedcopper.project.drawing.state.drawing);
       await page.locator("#sch-draw-hint button", { hasText: "Finish" }).tap();
       await page.waitForTimeout(300);
       for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
       const r = await converge([alice, bob], "D14");
-      const ops = await page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      const ops = await page.evaluate(() => window.sharedcopper.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
       const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       await page.screenshot({ path: join(out, `${renderer}-phone-draw.png`) });
       step({
@@ -1535,25 +1535,25 @@ try {
       const all2 = await items(alice, shared);
       const x = Math.round((Math.min(...all2.map((i) => i.bbox[0])) + 6 * G) / G) * G;
       const y = Math.round((Math.max(...all2.map((i) => i.bbox[1] + i.bbox[3])) + 30 * G) / G) * G;
-      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
+      await page.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
       await page.waitForTimeout(400);
       const seq0 = (await serverSheets()).seq;
       await page.locator('#sch-draw [data-tool="symbol"]').tap();
       await page.waitForTimeout(300);
-      const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+      const q = await page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [x, y]);
       await page.touchscreen.tap(q.x, q.y);
       await page.waitForSelector("#sch-symbol-chooser[open]", { timeout: 15000 });
       const box = await page.locator("#sch-symbol-chooser").boundingBox();
-      await page.evaluate(() => window.kicadweb.project.chooser.pick("Device", "C"));
+      await page.evaluate(() => window.sharedcopper.project.chooser.pick("Device", "C"));
       await page.waitForTimeout(400);
       await page.screenshot({ path: join(out, `${renderer}-phone-chooser.png`) });
       await page.locator("#sch-symbol-chooser button[type=submit]").tap();
-      await page.waitForFunction(() => window.kicadweb.project.drawing.state.placing, null, { timeout: 15000 });
+      await page.waitForFunction(() => window.sharedcopper.project.drawing.state.placing, null, { timeout: 15000 });
       await page.touchscreen.tap(q.x, q.y);
       await page.waitForTimeout(400);
       for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
       const r = await converge([alice, bob], "S7");
-      const ops = await page.evaluate(() => window.kicadweb.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
+      const ops = await page.evaluate(() => window.sharedcopper.project.session.lastOps.map((o) => `${o.kind} ${o.type}`));
       const overflow3 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       step({
         name: "S7 phone width: the Symbol tool, the chooser fits, a tap places the symbol",
@@ -1565,10 +1565,10 @@ try {
     {
       const G = 1270000;
       const sym = (await items(alice, shared)).filter((i) => i.class === "SCH_SYMBOL")[0];
-      await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
+      await page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheetsOf.find((s) => s.file === shared).path);
       await page.waitForTimeout(400);
-      await page.evaluate((k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
-      await page.evaluate(([cx, cy]) => window.kicadweb.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [sym.x, sym.y]);
+      await page.evaluate((k) => window.sharedcopper.project.showAndSelect([k]), sym.kiid);
+      await page.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [sym.x, sym.y]);
       await page.waitForTimeout(400);
       const seq0 = (await serverSheets()).seq;
       const before = ((await serverSheets()).files[shared].match(/\(symbol\s*\(lib_id/g) ?? []).length;
@@ -1577,8 +1577,8 @@ try {
       const reachable = await button.boundingBox();
       await button.tap();
       await page.waitForTimeout(600);
-      const following = await page.evaluate(() => !!window.kicadweb.project.tools.moving);
-      const q = await page.evaluate(([a, b]) => window.kicadweb.project.toClient(a, b), [sym.x + 2 * G, sym.y + 2 * G]);
+      const following = await page.evaluate(() => !!window.sharedcopper.project.tools.moving);
+      const q = await page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [sym.x + 2 * G, sym.y + 2 * G]);
       await page.touchscreen.tap(q.x, q.y);
       for (const t0 = Date.now(); (await serverSheets()).seq <= seq0 && Date.now() - t0 < 15000; ) await page.waitForTimeout(100);
       const r = await converge([alice, bob], "K6");
@@ -1589,7 +1589,7 @@ try {
         name: "K6 phone width: Duplicate from the edit actions, a tap drops the copy",
         ok: !!reachable && reachable.x >= 0 && reachable.x + reachable.width <= 391 && following && r.converged && after === before + 1 && !overflow4,
         reachable, following, before, after, overflow: overflow4,
-        log: await page.evaluate(() => window.kicadweb.project.session.log.slice(-8)), ...r,
+        log: await page.evaluate(() => window.sharedcopper.project.session.log.slice(-8)), ...r,
       });
     }
     // E7 phone: the ERC panel from the edit actions, Run ERC, a tap on a violation shows its marker
@@ -1601,14 +1601,14 @@ try {
       const run = page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" });
       await run.scrollIntoViewIfNeeded();
       await run.tap();
-      await page.waitForFunction(() => window.kicadweb.project.ercPanel.report !== null && window.kicadweb.project.ercPanel.source?.where === "page", null, { timeout: 60000 });
-      const r = await page.evaluate(() => window.kicadweb.project.ercPanel.report);
+      await page.waitForFunction(() => window.sharedcopper.project.ercPanel.report !== null && window.sharedcopper.project.ercPanel.source?.where === "page", null, { timeout: 60000 });
+      const r = await page.evaluate(() => window.sharedcopper.project.ercPanel.report);
       const v = r.violations.find((x) => !x.excluded) ?? r.violations[0];
       const row = page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"] .erc-go`);
       await row.scrollIntoViewIfNeeded();
       await row.tap();
       await page.waitForTimeout(600);
-      const now = await page.evaluate(() => window.kicadweb.project.current().path);
+      const now = await page.evaluate(() => window.sharedcopper.project.current().path);
       const panel = await page.locator("#sch-erc").boundingBox();
       const overflow5 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       await page.screenshot({ path: join(out, `${renderer}-phone-erc.png`) });

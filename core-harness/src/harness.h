@@ -1,10 +1,10 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
- * KiCadWeb core harness: the engine calls behind both the CLI and the Embind API.
+ * SharedCopper core harness: the engine calls behind both the CLI and the Embind API.
  */
 
-#ifndef KICADWEB_HARNESS_H
-#define KICADWEB_HARNESS_H
+#ifndef SHAREDCOPPER_HARNESS_H
+#define SHAREDCOPPER_HARNESS_H
 
 #include <string>
 
@@ -21,7 +21,7 @@ namespace KIGFX
 class VIEW;
 }
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Load a .kicad_pcb (and its .kicad_pro, if present) the way kicad-cli does.
 /// @return a handle > 0, or 0 on failure with @a aError set.
@@ -106,6 +106,6 @@ WEB_VIEW_CONTROLS* GetSessionControls( int aHandle );
 std::string SelfCheck();
 
 std::string Version();
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

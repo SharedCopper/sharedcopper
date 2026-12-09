@@ -1,18 +1,18 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb editing basics (plans/prototype.md, M4 increment 4): rotate, flip, box selection, copy and
+ * SharedCopper editing basics (plans/prototype.md, M4 increment 4): rotate, flip, box selection, copy and
  * paste in KiCad's clipboard format. Edits return {"ok", "error"?, "ops"} like the rest of the edit API.
  */
 
-#ifndef KICADWEB_BASICS_H
-#define KICADWEB_BASICS_H
+#ifndef SHAREDCOPPER_BASICS_H
+#define SHAREDCOPPER_BASICS_H
 
 #include <core/mirror.h>
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The flip direction of the editor settings (pcbnew's m_FlipDirection).
 FLIP_DIRECTION FlipDirectionOf( int aBoard );
@@ -33,6 +33,6 @@ std::string EditCopy( int aBoard, const std::string& aKiidsJson );
 /// Paste KiCad clipboard text with its reference point at (@a aX, @a aY): new UUIDs, nets matched by
 /// name. {"ok", "ops", "kiids"}.
 std::string EditPaste( int aBoard, const std::string& aText, double aX, double aY );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

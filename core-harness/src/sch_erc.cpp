@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic ERC (see sch_erc.h): DIALOG_ERC's Run (OnRunERCClick(), testErc()) without
+ * SharedCopper schematic ERC (see sch_erc.h): DIALOG_ERC's Run (OnRunERCClick(), testErc()) without
  * the dialog: the markers cleared as SCH_EDIT_FRAME::ClearErcMarkers() does, ERC_TESTER::RunTests()
  * with the drawing sheet, the cvpcb face and the project, as kicad-cli's ERC job calls it; the
  * exclusions as DIALOG_ERC's exclude and remove-exclusion actions keep them (ERC_EXCLUSION, the
@@ -115,7 +115,7 @@ json violationJson( SCHEMATIC& aSch, SCH_MARKER* aMarker, SCH_SCREEN* aScreen )
     json                      v;
 
     // (the sort key is bytes: base64, as the op states)
-    v["key"] = KICADWEB::SchBase64Encode( ERC_EXCLUSION::FromMarker( *aMarker ).GetSortKey() );
+    v["key"] = SHAREDCOPPER::SchBase64Encode( ERC_EXCLUSION::FromMarker( *aMarker ).GetSortKey() );
     v["code"] = utf8( item->GetSettingsKey() );
     v["title"] = utf8( item->GetErrorText( false ) );
     v["description"] = utf8( item->GetErrorMessage( false ) );
@@ -155,7 +155,7 @@ json violationJson( SCHEMATIC& aSch, SCH_MARKER* aMarker, SCH_SCREEN* aScreen )
     aMarker->Serialize( any );
     std::string bytes;
     any.SerializeToString( &bytes );
-    v["marker"] = KICADWEB::SchBase64Encode( bytes );
+    v["marker"] = SHAREDCOPPER::SchBase64Encode( bytes );
     return v;
 }
 
@@ -200,11 +200,11 @@ json report( SCHEMATIC& aSch )
 /// SCH_EDIT_FRAME::ClearErcMarkers() (the exclusions are the document's, not recorded from markers)
 void clearMarkers( int aSchHandle, SCHEMATIC& aSch )
 {
-    if( SCH_SELECTION_TOOL* sel = KICADWEB::SchTools( aSchHandle ).sel )
+    if( SCH_SELECTION_TOOL* sel = SHAREDCOPPER::SchTools( aSchHandle ).sel )
         sel->ClearSelection( true );
 
     for( auto& [marker, screen] : ercMarkers( aSch ) )
-        KICADWEB::SchViewerForgetItem( aSchHandle, marker );
+        SHAREDCOPPER::SchViewerForgetItem( aSchHandle, marker );
 
     SCH_SCREENS screens( aSch.Root() );
     screens.DeleteAllMarkers( MARKER_BASE::MARKER_ERC, true );
@@ -230,7 +230,7 @@ void applyExclusionsToMarkers( SCHEMATIC& aSch )
 } // namespace
 
 
-std::string KICADWEB::SchProjectFileRel( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchProjectFileRel( SCHEMATIC& aSch )
 {
     wxFileName pro( aSch.Project().GetProjectFullName() );
     pro.MakeRelativeTo( wxFileName( aSch.RootScreen()->GetFileName() ).GetPath() );
@@ -238,7 +238,7 @@ std::string KICADWEB::SchProjectFileRel( SCHEMATIC& aSch )
 }
 
 
-std::string KICADWEB::SchErcExclusionsState( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchErcExclusionsState( SCHEMATIC& aSch )
 {
     json js = json::array();
 
@@ -249,7 +249,7 @@ std::string KICADWEB::SchErcExclusionsState( SCHEMATIC& aSch )
 }
 
 
-bool KICADWEB::SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
+bool SHAREDCOPPER::SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
     json js = json::parse( SchBase64Decode( aState ), nullptr, false );
 
@@ -279,7 +279,7 @@ bool KICADWEB::SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string& aSt
 }
 
 
-std::string KICADWEB::SchErcRun( int aSch )
+std::string SHAREDCOPPER::SchErcRun( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -315,14 +315,14 @@ std::string KICADWEB::SchErcRun( int aSch )
 }
 
 
-std::string KICADWEB::SchErcReport( int aSch )
+std::string SHAREDCOPPER::SchErcReport( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     return sch ? report( *sch ).dump() : R"({"ok":false,"error":"bad schematic handle"})";
 }
 
 
-std::string KICADWEB::SchErcShow( int aSch, const std::string& aReportJson )
+std::string SHAREDCOPPER::SchErcShow( int aSch, const std::string& aReportJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       in = json::parse( aReportJson, nullptr, false );
@@ -373,7 +373,7 @@ std::string KICADWEB::SchErcShow( int aSch, const std::string& aReportJson )
 }
 
 
-void KICADWEB::SchErcClear( int aSch )
+void SHAREDCOPPER::SchErcClear( int aSch )
 {
     if( SCHEMATIC* sch = GetSchematic( aSch ) )
     {
@@ -383,7 +383,7 @@ void KICADWEB::SchErcClear( int aSch )
 }
 
 
-std::string KICADWEB::SchErcExclude( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchErcExclude( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
     json       in = json::parse( aJson, nullptr, false );

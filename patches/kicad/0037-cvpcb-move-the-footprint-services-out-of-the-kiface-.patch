@@ -6,7 +6,7 @@ Subject: [PATCH] cvpcb: move the footprint services out of the kiface module
 The footprint-link test and the pad-number lookup that ERC asks cvpcb's
 KIFACE for are moved, unchanged, from cvpcb.cpp into cvpcb_services.cpp.
 cvpcb.cpp also defines Kiface() and KIFACE_GETTER, so a program that
-links the faces statically (the KiCadWeb core) could not use them;
+links the faces statically (the SharedCopper core) could not use them;
 from their own file it can offer ERC the same services kicad-cli does.
 
 Assisted-by: Claude Code

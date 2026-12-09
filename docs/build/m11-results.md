@@ -1,7 +1,7 @@
 # M11 results: the rest of pcbnew
 
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M11). Everything below ran on `sentinel` (24 threads,
-Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3` (M9's, reused), KiCad at the pinned commit `4cf93977`
+Ubuntu 26.04, Docker), checkout `563fe3c3` (M9's, reused), KiCad at the pinned commit `4cf93977`
 with the patch series through 0083.
 
 ## Increment g: fabrication outputs as server jobs
@@ -229,7 +229,7 @@ stackup's copper layer count is the stackup piece's; changing it or a layer repo
 changed. Fewer layers remove what was on them, by `BOARD::RemoveAllItemsOnLayer()`'s rules through the edit's commit
 (through holes given every inner layer, as the panel does): one group, one undo step. A copy applying a group also
 removes what is left on the layers it disables, and refuses a track or blind via on a copper layer the board does not
-have. The page asks first with the counts (`kicadweb.boardsetup.v1.Removals`), and an imported board's stackup and
+have. The page asks first with the counts (`sharedcopper.boardsetup.v1.Removals`), and an imported board's stackup and
 layers are now compared and applied (`server/src/model.ts`), where before only items were.
 
 ### Core (`scripts/board-setup/smoke.sh`)
@@ -438,7 +438,7 @@ differing: patch 0093 and the smoke's round padstack.)
 ## Increment c1: pcbnew's drawing tools for graphic shapes
 
 KiCad patches 0094-0095. pcbnew's own DRAWING_TOOL runs in the core one UI event per call
-(`core-harness/src/pcb_drawing.h`, requests `kicadweb.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`): patch 0094
+(`core-harness/src/pcb_drawing.h`, requests `sharedcopper.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`): patch 0094
 splits drawShape(), drawManagedShape() and DrawZone()'s loops into a set-up, a step per TOOL_EVENT and an end, and
 the Draw*() loops into one "run" per tool that both the tool's own event loop and a host drive (HostStart(),
 HostEvent(), HostStop()). The core hands it KiCad's own events (motion, click and double click with Shift, Ctrl and
@@ -496,7 +496,7 @@ all 55 steps green on the first run.
 ## Increment c2: pcbnew's point editor on graphic shapes
 
 KiCad patch 0096. pcbnew's own PCB_POINT_EDITOR runs in the core one UI event per call
-(`core-harness/src/point_edit.h`, requests `kicadweb.pointedit.v1.Begin` / `Event` / `End`): the patch splits
+(`core-harness/src/point_edit.h`, requests `sharedcopper.pointedit.v1.Begin` / `Event` / `End`): the patch splits
 OnSelectionChange() as 0094 split the drawing tool (a set-up, a step per event, an end, the loop's locals in one
 state) and adds HostBegin(), HostEvent() and HostEnd(). The selected line, arc, rectangle, circle, ellipse,
 elliptical arc, polygon or Bézier curve gets pcbnew's handles (drawn by the editor in the view); the handle under

@@ -99,7 +99,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.project.variants, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.project.variants, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -112,11 +112,11 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.settled(20000))));
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.settled(20000))));
     const srv = await schServer();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.serverSeq)));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.serverSeq)));
     if (seqs.every((s) => s === srv.seq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
       const agree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       last = { seq: srv.seq, agree };
       if (agree) return { converged: true, ...last };
@@ -129,7 +129,7 @@ async function converge(pages) {
 /** A symbol (by reference, on the first sheet that has it): its KIID and its state's s-expression. */
 const symbol = (p, ref) =>
   ev(p, async (r) => {
-    const api = window.kicadweb.project;
+    const api = window.sharedcopper.project;
     const item = (await api.items()).find((i) => i.class === "SCH_SYMBOL" && i.ref === r);
     if (!item) return null;
     const { state } = await api.stateOf(item.kiid);
@@ -142,10 +142,10 @@ const libIdOf = (text) => /\(lib_id "([^"]+)"\)/.exec(text ?? "")?.[1] ?? null;
 const dnp = (text) => /\(dnp (yes|no)\)/.exec(text ?? "")?.[1] === "yes";
 const variantDnp = (text, name) => new RegExp(`\\(variant \\(name "${name}"\\)[^]*?\\(dnp yes\\)`).test(text ?? "");
 const inspector = (p) => ev(p, () => {
-  const i = window.kicadweb.project.inspector;
+  const i = window.sharedcopper.project.inspector;
   return { actions: i.actions, shown: i.shown ? { kiid: i.shown.kiid, pin: i.shown.pin ?? null } : null };
 });
-const variantsOf = (p) => ev(p, () => window.kicadweb.project.variants.state);
+const variantsOf = (p) => ev(p, () => window.sharedcopper.project.variants.state);
 const fit = (p, id) => ev(p, (panel) => {
   const d = document.documentElement;
   const r = document.getElementById(panel).getBoundingClientRect();
@@ -169,7 +169,7 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
 
   // G1 Design Variants: add from the panel (one op); Bob lists it; Alice shows it, Bob the default
   {
@@ -179,12 +179,12 @@ try {
     await alice.page.locator("#sch-variants .variant-form input").first().fill("Assembly-A");
     await alice.page.locator("#sch-variants .variant-form input").nth(1).fill("First build");
     await alice.page.locator("#sch-variants .variant-form .primary-btn", { hasText: "Add Variant" }).click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.variants.state.variants.some((v) => v.name === "Assembly-A"), null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.variants.state.variants.some((v) => v.name === "Assembly-A"), null, { timeout: 30000 });
     const c = await converge([alice, bob]);
-    await ev(bob, () => window.kicadweb.project.variants.refresh());
+    await ev(bob, () => window.sharedcopper.project.variants.refresh());
     const seq1 = (await schServer()).seq;
     await alice.page.locator("#sch-variants [role=radio]", { hasText: "Assembly-A" }).click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.variants.state.current === "Assembly-A", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.variants.state.current === "Assembly-A", null, { timeout: 30000 });
     const va = await variantsOf(alice);
     const vb = await variantsOf(bob);
     step({
@@ -206,11 +206,11 @@ try {
   const [c101, c102] = [await symbol(alice, "C101"), await symbol(alice, "C102")];
   {
     const seq0 = (await schServer()).seq;
-    await ev(alice, (k) => window.kicadweb.project.showAndSelect(k), [c101.kiid, c102.kiid]);
-    await alice.page.waitForFunction(() => window.kicadweb.project.inspector.actions?.attributes?.dnp === false, null, { timeout: 30000 });
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect(k), [c101.kiid, c102.kiid]);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.attributes?.dnp === false, null, { timeout: 30000 });
     const before = await inspector(alice);
     await alice.page.locator('#sch-props [data-attribute="dnp"]').click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.inspector.actions?.attributes?.dnp === true, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.attributes?.dnp === true, null, { timeout: 30000 });
     const c = await converge([alice, bob]);
     const b1 = await symbol(bob, "C101");
     const b2 = await symbol(bob, "C102");
@@ -230,15 +230,15 @@ try {
   // G3 Swap: the selection action, then Alt+S swaps them back
   {
     const seq0 = (await schServer()).seq;
-    await ev(alice, (k) => window.kicadweb.project.showAndSelect(k), [c101.kiid, c102.kiid]);
-    await alice.page.waitForFunction(() => window.kicadweb.project.inspector.actions?.swap === true, null, { timeout: 30000 });
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect(k), [c101.kiid, c102.kiid]);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.swap === true, null, { timeout: 30000 });
     await alice.page.locator('#sch-props [data-action="swap"]').click();
-    await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     const c1 = await converge([alice, bob]);
     const swapped = [await symbol(bob, "C101"), await symbol(bob, "C102")];
     await alice.page.locator("#sch-canvas").hover();
     await alice.page.keyboard.press("Alt+KeyS");
-    await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s + 1, seq0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s + 1, seq0, { timeout: 30000 });
     const c2 = await converge([alice, bob]);
     const back = [await symbol(bob, "C101"), await symbol(bob, "C102")];
     step({
@@ -257,15 +257,15 @@ try {
   {
     const c103 = await symbol(bob, "C103");
     const seq0 = (await schServer()).seq;
-    await ev(bob, (k) => window.kicadweb.project.showAndSelect(k), [c103.kiid]);
-    await bob.page.waitForFunction(() => window.kicadweb.project.inspector.actions?.symbols === 1, null, { timeout: 30000 });
+    await ev(bob, (k) => window.sharedcopper.project.showAndSelect(k), [c103.kiid]);
+    await bob.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.symbols === 1, null, { timeout: 30000 });
     await bob.page.locator('#sch-props [data-action="changeSymbols"]').click();
-    await bob.page.waitForFunction(() => window.kicadweb.project.changeSymbols.shown, null, { timeout: 30000 });
+    await bob.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.shown, null, { timeout: 30000 });
     const title = await bob.page.locator("#sch-change-symbols-title").textContent();
     await bob.page.locator("#sch-change-symbols input[placeholder='library:symbol']").last().fill("Device:C");
     await bob.page.locator("#sch-change-symbols .primary-btn", { hasText: "Change" }).click();
-    await bob.page.waitForFunction(() => window.kicadweb.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
-    const report = await ev(bob, () => window.kicadweb.project.changeSymbols.lastReport);
+    await bob.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
+    const report = await ev(bob, () => window.sharedcopper.project.changeSymbols.lastReport);
     const c = await converge([alice, bob]);
     const a = await symbol(alice, "C103");
     step({
@@ -285,15 +285,15 @@ try {
   {
     const seq0 = (await schServer()).seq;
     await alice.page.locator('#sch-draw [data-action="changeSymbols"]').click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.changeSymbols.shown, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.shown, null, { timeout: 30000 });
     await alice.page.locator("#sch-change-symbols [role=radio]", { hasText: "Update all symbols in schematic" }).click();
     await alice.page.waitForTimeout(500);
     await alice.page.locator("#sch-change-symbols .primary-btn", { hasText: "Update" }).click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
-    const report = await ev(alice, () => window.kicadweb.project.changeSymbols.lastReport);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
+    const report = await ev(alice, () => window.sharedcopper.project.changeSymbols.lastReport);
     const c1 = await converge([alice, bob]);
     const seq1 = (await schServer()).seq;
-    await ev(alice, () => window.kicadweb.project.undo());
+    await ev(alice, () => window.sharedcopper.project.undo());
     const c2 = await converge([alice, bob]);
     step({
       name: "G5 Update Symbols from Library on every symbol: one group, KiCad's report (the project's library); undo is one step",
@@ -305,26 +305,26 @@ try {
       }),
       lines: report.length,
       first: report.slice(0, 3),
-      libraries: await ev(alice, () => window.kicadweb.project.changeSymbols.info?.libraries ?? null),
+      libraries: await ev(alice, () => window.sharedcopper.project.changeSymbols.info?.libraries ?? null),
     });
   }
 
   // G6 a pin's alternate function from the Properties panel
   {
     const c104 = await symbol(alice, "C104");
-    await ev(alice, (k) => window.kicadweb.project.showAndSelect(k), [c104.kiid]);
-    await alice.page.waitForFunction(() => window.kicadweb.project.inspector.actions?.symbols === 1, null, { timeout: 30000 });
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect(k), [c104.kiid]);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.symbols === 1, null, { timeout: 30000 });
     await alice.page.locator('#sch-props [data-action="changeSymbols"]').click();
     await alice.page.locator("#sch-change-symbols input[placeholder='library:symbol']").last().fill("Connector:Conn_ARM_SWD_TagConnect_TC2030");
     await alice.page.locator("#sch-change-symbols .primary-btn", { hasText: "Change" }).click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.lastReport.length > 0, null, { timeout: 60000 });
     await converge([alice, bob]);
     const changed = await symbol(alice, "C104");
     // The symbol's pins (their UUIDs are in its state); the first whose function can change
     const pins = [...changed.text.matchAll(/\(pin "([^"]+)"\s*\(uuid "([^"]+)"\)/g)].map((m) => ({ number: m[1], kiid: m[2] }));
     let pin = null;
     for (const p of pins) {
-      await ev(alice, (k) => window.kicadweb.project.tools.select([k]), p.kiid);
+      await ev(alice, (k) => window.sharedcopper.project.tools.select([k]), p.kiid);
       await alice.page.waitForTimeout(150);
       const s = await inspector(alice);
       if (s.shown?.pin?.functions?.length > 1) {
@@ -343,7 +343,7 @@ try {
         await alice.page.locator('#sch-props .props-menu-btn[aria-label^="Pin function"]').click();
         await alice.page.locator("[role=menuitem]", { hasText: fn }).first().click();
       }
-      await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+      await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
       after = { fn, text: (await symbol(bob, "C104")).text };
     }
     const c = await converge([alice, bob]);
@@ -368,9 +368,9 @@ try {
     await alice.page.locator('#sch-draw [data-action="annotate"]').click();
     await alice.page.locator("#sch-annotate [role=radio]", { hasText: "Number each file once" }).click();
     await alice.page.locator("#sch-annotate .primary-btn", { hasText: "Annotate" }).click();
-    await alice.page.waitForFunction((s) => window.kicadweb.project.session.serverSeq > s, seq0, { timeout: 30000 });
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq0, { timeout: 30000 });
     const c = await converge([alice, bob]);
-    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => o.kiid) ?? []);
+    const ops = await ev(alice, () => window.sharedcopper.project.session.lastOps?.map((o) => o.kiid) ?? []);
     await bob.page.locator('#sch-draw [data-action="annotate"]').click();
     await bob.page.waitForTimeout(500);
     const bobChoice = await bob.page.locator("#sch-annotate [role=radio][aria-checked=true]", { hasText: "Number each file once" }).count();
@@ -391,15 +391,15 @@ try {
   // G8 phone width: the panels fit; a tap shows a variant
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="variants"]').tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.variants.shown, null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.variants.shown, null, { timeout: 30000 });
     const seq0 = (await schServer()).seq;
     await phone.page.locator("#sch-variants [role=radio]", { hasText: "Assembly-A" }).tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.variants.state.current === "Assembly-A", null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.variants.state.current === "Assembly-A", null, { timeout: 30000 });
     const f1 = await fit(phone, "sch-variants");
     await phone.page.locator('#sch-draw [data-action="changeSymbols"]').tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.changeSymbols.shown, null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.changeSymbols.shown, null, { timeout: 30000 });
     const f2 = await fit(phone, "sch-change-symbols");
     step({
       name: "G8 phone width (390 px): the Design Variants and Update Symbols panels fit; a tap shows a variant (no op)",

@@ -28,7 +28,7 @@ export class PointEditor {
   ) {
     this.motions = new MoveQueue(async (p) => {
       if (!this.state.active || this.state.dragging) return;
-      this.publish(await this.core.request("kicadweb.pointedit.v1.Event", { type: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 }));
+      this.publish(await this.core.request("sharedcopper.pointedit.v1.Event", { type: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 }));
     });
   }
 
@@ -48,7 +48,7 @@ export class PointEditor {
   selectionChanged(shapes: boolean) {
     return this.serial(async () => {
       if (this.held || (!shapes && !this.state.active)) return this.state;
-      this.publish(await this.core.request("kicadweb.pointedit.v1.Begin", {}));
+      this.publish(await this.core.request("sharedcopper.pointedit.v1.Begin", {}));
       return this.state;
     });
   }
@@ -64,7 +64,7 @@ export class PointEditor {
       this.motions.clear();
       await this.motions.flush();
       await this.session.beginDrag(async () => {
-        const r = await this.core.request("kicadweb.pointedit.v1.Event", { type: "down", x: world.x, y: world.y, mods });
+        const r = await this.core.request("sharedcopper.pointedit.v1.Event", { type: "down", x: world.x, y: world.y, mods });
         this.publish(r);
         return { ok: true };
       });
@@ -72,7 +72,7 @@ export class PointEditor {
     // The drag's moves go after the press
     this.drags = new MoveQueue(async (p) => {
       await downDone;
-      this.publish(await this.core.request("kicadweb.pointedit.v1.Event", { type: "drag", x: p.x, y: p.y, mods: p.mods ?? 0 }));
+      this.publish(await this.core.request("sharedcopper.pointedit.v1.Event", { type: "drag", x: p.x, y: p.y, mods: p.mods ?? 0 }));
     });
     return downDone;
   }
@@ -88,7 +88,7 @@ export class PointEditor {
     return this.serial(async () => {
       if (drags) await drags.flush();
       await this.session.endDrag(async () => {
-        const r = await this.core.request("kicadweb.pointedit.v1.Event", { type: "up", x: world.x, y: world.y, mods });
+        const r = await this.core.request("sharedcopper.pointedit.v1.Event", { type: "up", x: world.x, y: world.y, mods });
         this.publish(r);
         return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
       });
@@ -106,7 +106,7 @@ export class PointEditor {
       drags?.clear();
       if (drags) await drags.flush();
       await this.session.endDrag(async () => {
-        this.publish(await this.core.request("kicadweb.pointedit.v1.Event", { type: "cancel" }));
+        this.publish(await this.core.request("sharedcopper.pointedit.v1.Event", { type: "cancel" }));
         return {} as Record<string, never>;
       });
       this.held = false;

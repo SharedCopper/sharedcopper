@@ -52,7 +52,7 @@ Assisted-by: Claude Code
  create mode 100644 pcbnew/tools/position_relative_ops.h
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index b8ca362ec9bbcdd4f8916e49fa491a53882408be..7d7e8170fba78911fd50d47af2ef786d17c6c478 100644
+index 378dcbc5b867ba5df9ecdbb279277bb48b3a3d47..0fe3812eab85760467808e7bb9eaaef26847548c 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -515,6 +515,7 @@ set( PCBNEW_CLASS_SRCS

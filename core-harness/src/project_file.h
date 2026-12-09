@@ -11,8 +11,8 @@
  * broadcast, undone and restored like any edit.
  */
 
-#ifndef KICADWEB_PROJECT_FILE_H
-#define KICADWEB_PROJECT_FILE_H
+#ifndef SHAREDCOPPER_PROJECT_FILE_H
+#define SHAREDCOPPER_PROJECT_FILE_H
 
 #include <project.h>
 #include <project/project_file.h>
@@ -23,7 +23,7 @@
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 inline constexpr const char* PROJECT_FILE_KIID = "project-file";
 
@@ -101,6 +101,6 @@ inline bool ReloadProjectFile( PROJECT& aProject, const std::string& aText, std:
 /// DowngradeProjectFileJson(), as `kicad-cli project downgrade`): {"ok", "text", "targetName", "lossy",
 /// "blocked", "entries": [{"bucket","feature","detail","count"}], "error"?}. Defined in harness.cpp.
 std::string ProjectFileDowngrade( const std::string& aText, const std::string& aTarget );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

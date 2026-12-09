@@ -59,7 +59,7 @@ corpus (KiCad demos' hierarchies + `qa/data/eeschema`); connectivity (net list),
 markers native == wasm == kicad-cli), netlist export (KiCad s-expr) identical; timings and `.wasm`
 size delta.
 Worktree `.claude/worktrees/agent-a3f919676289b3254` (branch `worktree-agent-a3f919676289b3254`),
-sentinel checkout `~/build/KiCadWeb-0760c2a5` (`.cache/` seeded from `…-1680d4fb`; deps, oracle,
+sentinel checkout `0760c2a5` (`.cache/` seeded from `…-1680d4fb`; deps, oracle,
 wasm and native harness built cold there). KiCad clone in the worktree's `upstream/kicad` (branch
 `web` rebuilt from `patches/kicad/` with `git am`: the main checkout's clone lacked 0034–0035).
 
@@ -107,7 +107,7 @@ Design (Claude, from the source at the pinned commit):
 project page listing sheets and board, cross-probing schematic ↔ PCB (select in one, highlight in
 the other), per-user view state for schematics.
 Worktree `.claude/worktrees/agent-a29927a1157a3febc` (branch `worktree-agent-a29927a1157a3febc`, off
-`7829943`), sentinel checkout `~/build/KiCadWeb-05301382` (`.cache/` copied from `…-0760c2a5`; deps,
+`7829943`), sentinel checkout `05301382` (`.cache/` copied from `…-0760c2a5`; deps,
 wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad` (cloned
 from the main checkout's, branch `web` rebuilt from `patches/kicad/` with `git am`).
 
@@ -196,14 +196,14 @@ Increments, each merged before the next: (1) ops + fidelity → (2) selection + 
 → (3) wires/labels/junctions/no-connects → (4) symbols from libraries + properties → (5) copy/paste,
 annotate, sheets → (6) ERC panel.
 Worktree `.claude/worktrees/agent-ade4092a36c5fae92` (branch `worktree-agent-ade4092a36c5fae92`, off
-`f64cdd5`), sentinel checkout `~/build/KiCadWeb-563fe3c3` (`.cache/` copied from `…-05301382`; images,
+`f64cdd5`), sentinel checkout `563fe3c3` (`.cache/` copied from `…-05301382`; images,
 deps, wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad`
 (cloned from the main checkout's, whose `web` had only 0001–0033; `web` rebuilt from `patches/kicad/`).
 Sentinel disk at the start: 1.8T, 117G free (94%). Increment 2 builds in a second checkout,
-`~/build/KiCadWeb-m9inc2` (`.cache/` copied from `…-563fe3c3`), while the first ran the regression;
+sentinel tree `m9inc2` (`.cache/` copied from `…-563fe3c3`), while the first ran the regression;
 at 49G free (98%) the build outputs of two merged milestones were removed, as the task allows
-(each named): `~/build/KiCadWeb-0760c2a5/build` and `/.cache` (M7, 45G + 8.8G) and
-`~/build/KiCadWeb-05301382/build` (M8, 31G; its `.cache/` kept as a seed): 133G free (93%) after.
+(each named): `build` and `.cache` in sentinel tree `0760c2a5` (M7, 45G + 8.8G) and
+`build` in sentinel tree `05301382` (M8, 31G; its `.cache/` kept as a seed): 133G free (93%) after.
 
 Decisions (Claude, 2026-11-24, from the source at the pinned commit):
 - **Ops** (`core-harness/src/sch_collab.{h,cpp}`): the board's model (collab.cpp) for eeschema: a
@@ -237,8 +237,8 @@ Decisions (Claude, 2026-11-24, from the source at the pinned commit):
   into `eeschema/downgrade/sch_downgrade_job.cpp` (`RunSchDowngradeJob`); `SchExportOlder` writes the
   project as it is now into a scratch folder and runs it. The project zip defaults to KiCad 10 for the
   schematic too (`?format=native` for master's format).
-- Client: `CollabSession` takes a document kind (core requests `kicadweb.collab.v1.*` or
-  `kicadweb.schcollab.v1.*`); the project page opens the schematic from the session's welcome (inside
+- Client: `CollabSession` takes a document kind (core requests `sharedcopper.collab.v1.*` or
+  `sharedcopper.schcollab.v1.*`); the project page opens the schematic from the session's welcome (inside
   the session's queue, so the ops after it apply after the load).
 - **Selection and editing tools** (increment 2): eeschema's own `SCH_SELECTION_TOOL`, `SCH_MOVE_TOOL`,
   `SCH_EDIT_TOOL` and `SCH_LINE_WIRE_BUS_TOOL` registered in the schematic's tool manager (no
@@ -278,7 +278,7 @@ Steps (increment 2: selection + move/drag/rotate/delete):
        move in progress) on the sheet shown, test hooks through the tools
 4. [x] Build (patches 0049 link, 0050 drag order, 0051 clean-up sort), smoke (native == wasm, all
        converged), e2e C1–C10 + T1–T9 on both renderers (38/38), docs
-5. [x] Every suite on the increment's tree (all 27 green, 3:19–4:55 PM PST (23:19–00:55Z)) (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`, which has the
+5. [x] Every suite on the increment's tree (all 27 green, 3:19–4:55 PM PST (23:19–00:55Z)) (`m9-all.sh` in sentinel tree `563fe3c3`, which has the
        oracle; the second checkout has none: `error: missing .../native/oracle-install/bin/kicad-cli`),
        started 2026-11-24 3:19 PM PST (23:19Z); README (Gemini 4 Neon review: took "place" for labels
        and symbols, "the project link", "drag with connected wires", the downloads sentence; kept the
@@ -297,7 +297,7 @@ pin or wire end starting a wire (increment 3), the properties dialogs (0049 leav
 Increments 3–6 run in worktree `.claude/worktrees/agent-a867adce7abacbe97` (branch
 `worktree-agent-a867adce7abacbe97`, off `6276d49`), KiCad clone in its `upstream/kicad` (cloned from the
 main checkout's, `web` rebuilt from `patches/kicad/`), built and tested in the reused sentinel checkout
-`~/build/KiCadWeb-563fe3c3` (the snapshot rbuild sends is checked out there, so its build, caches and
+sentinel tree `563fe3c3` (the snapshot rbuild sends is checked out there, so its build, caches and
 oracle carry on). Sentinel disk at the start: 1.8T, 115G free (94%).
 
 Decisions (increment 3, Claude, 2026-11-24, from the source at the pinned commit):
@@ -335,7 +335,7 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
        tooltips), autostart from a click on a free end
 4. [x] Smoke (native == wasm, all converged), e2e D1–D14 on Cairo and WebGPU (33/33 each), KiCad 10.0.8
        round trip (ERC 83, exit 0), docs
-5. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`, 2026-11-24 6:03–7:51 PM PST
+5. [x] Every suite (`m9-all.sh` in sentinel tree `563fe3c3`, 2026-11-24 6:03–7:51 PM PST
        (02:03–03:51Z)): 26 of 27 green, the exchange test failed on a master regression (Findings),
        fixed (`c0dc31a`), then exchange and the M9 two-browser test again on the final tree (master
        merged, copy reviewed): green (7:52–7:54 PM PST (03:52–03:54Z)); README + UI copy after a Gemini
@@ -386,7 +386,7 @@ Steps (increment 4: symbols from libraries + properties):
        Units, licence line), A/P and the toolbar, `inspector.ts` (Properties panel)
 4. [x] Smoke (native == wasm, 48/45/48/48 converged), e2e S1–S7 on Cairo and WebGPU (40/40 each), KiCad
        10.0.8 round trip (ERC 114, exit 0), docs
-5. [x] Gemini 4 Neon review of the new copy, every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`,
+5. [x] Gemini 4 Neon review of the new copy, every suite (`m9-all.sh` in sentinel tree `563fe3c3`,
        all 27 green, 2026-11-24 8:03–9:41 PM PST (04:03–05:41Z); the image now has the `symlib` stage,
        323 MB in `/app/symlib`, image 1.12 GB), merge
    Gemini 4 Neon review: took "auto-annotate" vs "batch annotation" in the README (the two read as a
@@ -396,12 +396,12 @@ Steps (increment 4: symbols from libraries + properties):
    "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
 Increments 5 and 6 — done (merged), branch `worktree-agent-af6883f5e959b755a` (worktree
 `.claude/worktrees/agent-af6883f5e959b755a`, off `eff172e`; KiCad clone in its `upstream/kicad`, `web`
-rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
+rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `563fe3c3`,
 each snapshot rbuild sends checked out there; increment 6 builds and tests in the second checkout
-`~/build/KiCadWeb-m9inc2` meanwhile, a plain copy that each snapshot is rsynced into by content). Sentinel
-disk at the start: 1.8T, 79G free (96%). Removed: `~/build/KiCadWeb-aee40103` (78 MB, the rbuild checkout of
+sentinel tree `m9inc2` meanwhile, a plain copy that each snapshot is rsynced into by content). Sentinel
+disk at the start: 1.8T, 79G free (96%). Removed: sentinel tree `aee40103` (78 MB, the rbuild checkout of
 a throwaway worktree used once to typecheck increment 5's merge; `git worktree remove` on the bare
-repo). 63G free (97%) on 2026-11-25 2:15 AM PST; `~/build/KiCadWeb-m9inc2` (23G) is this thread's and
+repo). 63G free (97%) on 2026-11-25 2:15 AM PST; sentinel tree `m9inc2` (23G) is this thread's and
 can go once M9 is merged.
 
 Decisions (increment 5, Claude, 2026-11-24, from the source at the pinned commit):
@@ -451,7 +451,7 @@ Steps (increment 5: copy/paste, annotate, sheets):
 2. [x] App: clipboard keys and paste event, edit actions (Cut, Copy, Paste, Duplicate, Annotate, Sync),
        the Annotate and Sync Sheet Pins panels, the sheet tool and dialog, the Sheets panel following the
        hierarchy; e2e K1–K6, N1–N2, H1–H4 (52/52 on Cairo and WebGPU), KiCad 10.0.8 round trip (ERC exit 0)
-3. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `98dcd52`, 2026-11-25 12:05–2:04 AM
+3. [x] Every suite (`m9-all.sh` in sentinel tree `563fe3c3` on `98dcd52`, 2026-11-25 12:05–2:04 AM
        PST (08:05–10:04Z)): 26 of 27 green at once; the selection test's S3 (`"shiftAdds":false`, the
        board's Shift+box, nothing this increment touches) failed on Cairo and passed on its rerun alone
        (ISSUES.md's flaky selection test, seen on WebGPU before). Docs, merge
@@ -515,7 +515,7 @@ Steps (increment 6: ERC):
 3. [x] M/G clarification menu, De Morgan in the chooser: edit script `moveChoose` (found an ambiguous
        spot on 2 of 4 projects, skipped on the others) and a 74LS00 placed Alternate; e2e M1, S8 (61/61
        on Cairo and WebGPU)
-4. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `3bc5f2f`, 2026-11-25 2:15–3:51 AM
+4. [x] Every suite (`m9-all.sh` in sentinel tree `563fe3c3` on `3bc5f2f`, 2026-11-25 2:15–3:51 AM
        PST (10:15–11:51Z)): all 27 green at once, image and deploy test included. Docs, merge
    Gemini 4 Neon review (two rounds): the ERC panel's "revision" for seq, "outdated" for stale, "in the
    browser", "No violations match these filters.", "Server ERC failed", "Could not run ERC on the
@@ -554,10 +554,10 @@ undo/redo (client inverse ops, `app/src/collab/session.ts`), self-hosted contain
 Worktree `.claude/worktrees/agent-a8110184424c9cb60` (branch `worktree-agent-a8110184424c9cb60`, off
 `5aef273`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from
 `patches/kicad/` with `git am`), built and tested in the reused sentinel checkout
-`~/build/KiCadWeb-563fe3c3` (M9's; each rbuild snapshot checked out there by `~/build/m10-run.sh <sha>
+sentinel tree `563fe3c3` (M9's; each rbuild snapshot checked out there by `~/build/m10-run.sh <sha>
 [command]`, which builds the wasm core and the native harness first; status in
 `build/logs/m10-run.status`). Sentinel disk at the start: 1.8T, 61G free (97%); removed, as the task
-allows: `~/build/KiCadWeb-m9inc2/build` (9.3G) and `~/build/KiCadWeb-m9inc2/.cache` (14G), M9's merged
+allows: `build` in sentinel tree `m9inc2` (9.3G) and `.cache` in sentinel tree `m9inc2` (14G), M9's merged
 second checkout: 84G free (96%) after. Order of the increments (task): a → b → h → c → g → d → e → f.
 
 Decisions (increment a, Claude, 2026-11-25, from the source at the pinned commit):
@@ -618,7 +618,7 @@ Steps (increment a):
 3. [x] App: protocol, worker, the two panels, F8, `source` on op groups (client, server, journal); e2e
        U1–U8 on Cairo and WebGPU (`scripts/project-sync-test.sh`, 9/9 each), KiCad 10.0.8 round trip
        (schematic re-saved at 20260306, ERC exit 0; board re-saved at 20260206, DRC exit 0)
-4. [x] Every suite (`scripts/compare/m10-all.sh` in `~/build/KiCadWeb-563fe3c3` on `0474997`, 2026-11-25
+4. [x] Every suite (`scripts/compare/m10-all.sh` in sentinel tree `563fe3c3` on `0474997`, 2026-11-25
        6:30–8:21 AM PST (14:30–16:21Z)): 29 of 30 green at once, image and deploy test included; the board
        selection test failed S3 (`"windowOk":false`), then S17 alone on a rerun (`"drawn":15` of 281
        sampled), then passed: ISSUES.md's flaky selection test. Docs, merge
@@ -653,7 +653,7 @@ Decisions (increment b, Claude, 2026-11-25, from the source at the pinned commit
   "A1_B12" counts twice). So the official libraries' info is computed once by KiCad's reader:
   `FootprintInfoRows()` in the wasm core run by `server/scripts/fp-info.mjs` in the image's runtime
   stage (after the core; `fplib/fp-info.json`, precompressed), the page loads it into the core once
-  (`kicadweb.cvpcb.v1.Load`). The project's own libraries (its `fp-lib-table`) are read in place each time
+  (`sharedcopper.cvpcb.v1.Load`). The project's own libraries (its `fp-lib-table`) are read in place each time
   the symbol list is read; a project library hides an official one of the same name. Libraries are
   listed as `BuildLibrariesList()` does (pinned first, `StrNumCmp` order).
 - **Assignments** stay in the page until Apply (CvPcb's list until "Apply, Save Schematic & Continue";
@@ -684,7 +684,7 @@ Increments h → c → g → d → e → f run in worktree `.claude/worktrees/ag
 checkout's, `web` rebuilt from `patches/kicad/` with `git am`), built and tested in the same sentinel
 checkout through `~/build/m10-run.sh <sha> [command]`. Sentinel disk at the start: 1.8T, 65G free (97%); 31G
 free (99%) after h's runs (other threads' too), so the merged M3 and M4 checkouts' outputs were removed, as
-the task allows: `~/build/KiCadWeb-89b3d45e/build` (9G) and `.cache` (2G), `~/build/KiCadWeb-4988b3cc/build`
+the task allows: `build` in sentinel tree `89b3d45e` (9G) and `.cache` (2G), `build` in sentinel tree `4988b3cc`
 (9G) and `.cache` (3G): 51G free (98%) after.
 
 Decisions (increment h, Claude, 2026-11-25, as the design recommended; no KiCad patch):
@@ -787,15 +787,15 @@ Steps (increment c):
        sentences, the usage paragraph, the preset prompts and messages, "View presets" / "Format presets",
        "Filter symbols…", "unapplied changes", and no ellipsis on buttons that only confirm; kept KiCad's own
        "Are you sure you want to remove the field '%s'?". Sentinel disk: 7.4G free (100%) before the run;
-       removed, as the task allows, the merged prototype checkouts' outputs `~/build/KiCadWeb-623d4898/build`
-       and `.cache` (zoom-stutter fix) and `~/build/KiCadWeb-2b22dacf/build` and `.cache` (Change/Update
+       removed, as the task allows, the merged prototype checkouts' outputs `build` in sentinel tree `623d4898`
+       and `.cache` (zoom-stutter fix) and `build` in sentinel tree `2b22dacf` and `.cache` (Change/Update
        Footprints): 28G free after. Merged.
 
 Increments g → d → e → f continue in worktree `.claude/worktrees/agent-a4d46b42f76103ae6` (branch
 `worktree-agent-a4d46b42f76103ae6`, off `9edb214`), KiCad clone in its `upstream/kicad` (cloned from the main
 checkout's, `web` rebuilt from `patches/kicad/` with `git am`), the same sentinel checkout and `m10-run.sh`.
 Sentinel disk at the start: 1.8T, 32G free (99%), after the main thread removed (2026-11-27, merged M6 and M8)
-`~/build/KiCadWeb-1680d4fb/build`, `~/build/KiCadWeb-1680d4fb/.cache` and `~/build/KiCadWeb-05301382/.cache`.
+`build` in sentinel tree `1680d4fb`, `.cache` in sentinel tree `1680d4fb` and `.cache` in sentinel tree `05301382`.
 
 Decisions (increment g, Claude, 2026-11-27, from the source at the pinned commit):
 - **Annotation options**: the Annotate panel had all of the dialog's options but one, **Reused Sheets** ("Number
@@ -1089,14 +1089,14 @@ commit (Claude, 2026-11-27, after d1):
   0046/0067 did, compare with the pinned kicad-cli.
 Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-parse HEAD'`; start it with
 `setsid -f`) and `scripts/compare/m10-all.sh` (40 suites). Sentinel disk: check `df -h ~` first (23G free
-before d1's suite run; the other KiCadWeb checkouts with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
+before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
 ### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-11-30, after M11 c2; each increment's decisions and steps are below the list):
 - **c2 is done**: PCB_POINT_EDITOR on graphic shapes one event per call (KiCad patch 0096,
-  `core-harness/src/point_edit.h`, `app/src/collab/point-edit.ts`, requests `kicadweb.pointedit.v1.*`); the select
+  `core-harness/src/point_edit.h`, `app/src/collab/point-edit.ts`, requests `sharedcopper.pointedit.v1.*`); the select
   tool hands a press on a hovered handle to it; constraint drags work (a chained line's shared end drags the other).
   Left of c2: Add / Remove / Chamfer Corner (the editor's actions, its context menu), the arc edit mode menu,
   zones on KiCad's editor (the page's ZoneEditor until b).
@@ -1117,7 +1117,7 @@ Earlier note (after M11 c1):
 - **c1 is done**: pcbnew's DRAWING_TOOL for lines, arcs (five modes), rectangles, circles, ellipses, elliptical
   arcs, Béziers and graphic polygons, one event per call (KiCad patch 0094; 0095 keeps auto constraints off
   footprint items), `core-harness/src/pcb_drawing.h`, `app/src/collab/drawing.ts` / `drawing-bar.ts`, requests
-  `kicadweb.pcbdraw.v1.*`. Auto constraints (PCB_CONSTRAINT) travel as board items.
+  `sharedcopper.pcbdraw.v1.*`. Auto constraints (PCB_CONSTRAINT) travel as board items.
 - **Next: c2** (PCB_POINT_EDITOR on graphic shapes, the same split as 0094: OnSelectionChange()'s loop into a
   set-up, a step per event and an end; the select tool hands a press on a hovered handle to it), then c3 (text,
   text boxes, tables), c4 (dimensions), c5 (reference images, Import Graphics, outline from courtyards); then
@@ -1126,11 +1126,11 @@ Earlier note (after M11 c1):
   the constraint tools, the solver when items move). c1 carries the auto constraints the drawing tools make; the
   point editor's constraint drag comes with c2; the rest needs a place in M11 (proposed: with h).
 - Gate as below: `~/build/m10-run.sh <sha> bash scripts/compare/m10-all.sh` (55 steps since c1). Note: `m11-run.sh`
-  uses the same checkout as `m10-run.sh` (`~/build/KiCadWeb-563fe3c3`): never run one while the other runs.
+  uses the same checkout as `m10-run.sh` (sentinel tree `563fe3c3`): never run one while the other runs.
 
 Earlier note (after M11 d3):
 - **d3 is done, and with it d** (but the footprint properties' 3D model list, which waits for M13): Pad Properties
-  (`core-harness/src/pad_properties.h`, `app/src/collab/pad-dialog.ts`, requests `kicadweb.edit.v1.PadProperties` /
+  (`core-harness/src/pad_properties.h`, `app/src/collab/pad-dialog.ts`, requests `sharedcopper.edit.v1.PadProperties` /
   `SetPadProperties` / `PadSettings`), the pad's Copy, Paste and Push Pad Properties, generator children left out of
   the Properties panel. KiCad patches 0091-0093 (PAD_TOOL::PushPadProperties; the API carries a padstack's custom
   shape zone mode and per-layer zone settings; the parser's padstack layer spoke angle). The sch-symbols G6 flake was
@@ -1151,7 +1151,7 @@ Earlier note (after M11 d3):
 
 Earlier note (after M11 d2):
 - **d2 is done**: the Properties panel adds, renames and removes footprint fields and custom properties
-  (`item_properties.cpp` `BoardItemPropertyKey`, request `kicadweb.edit.v1.PropertyKey`), and Edit Text and
+  (`item_properties.cpp` `BoardItemPropertyKey`, request `sharedcopper.edit.v1.PropertyKey`), and Edit Text and
   Graphics Properties is a dialog from the ⋯ menu (`core-harness/src/global_edit.h`,
   `app/src/collab/text-graphics-dialog.ts`). KiCad patch 0090 (connected pads and vias in id order). The image's
   fonts, freerouting and runtime stages now install from the dated apt snapshot (ISSUES.md keeps the toolchain
@@ -1170,7 +1170,7 @@ Earlier note (after M11 e3 and d1):
   structured editor of the `.kicad_dru`), Tuning Profiles' width and delay calculators, Import Settings from
   Another Board.
 - **d1 is done**: the inspector's "Properties" disclosure is pcbnew's Properties panel over one or many items
-  (`core-harness/src/item_properties.h`, `app/src/collab/item-properties.ts`, requests `kicadweb.edit.v1.Properties`
+  (`core-harness/src/item_properties.h`, `app/src/collab/item-properties.ts`, requests `sharedcopper.edit.v1.Properties`
   / `SetProperties`). **Next: d2**: footprint fields (add, remove, rename: the panel's dynamic properties and
   `PCB_PROPERTIES_PANEL::addBlankField()`), Edit Text and Graphics Properties (`DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`,
   bulk with filters), then pad properties and padstacks beyond the property system; then c → f → a → b → h.
@@ -1184,7 +1184,7 @@ Earlier note (after M11 e2):
   the top of the left panel, `app/src/collab/board-setup.ts` on `app/src/setup/panel.ts`) with Net Classes, Text
   Variables, Defaults, Formatting, Constraints, Pre-defined Sizes, Zones, Teardrops, Length-tuning Patterns, Custom
   Rules and Violation Severity; the pages are pieces of the board's project file (`core-harness/src/board_setup.h`,
-  requests `kicadweb.boardsetup.v1.Get` / `Set` / `CheckRules`); custom rules travel in the project file
+  requests `sharedcopper.boardsetup.v1.Get` / `Set` / `CheckRules`); custom rules travel in the project file
   (`design_rules.h`, `server/src/rules.ts`); downloads and git commits merge the board's sections into one
   `.kicad_pro` (`project_file.h`). Smoke `scripts/board-setup/smoke.sh`, e2e `app/test/board-setup.mjs` (B1-B16).
 - **Next: e3**, Board Setup's board-file pages and the rest: Board Editor Layers, Physical Stackup, Board Finish,
@@ -1197,7 +1197,7 @@ Earlier note (after M11 e2):
   nothing (the server's DRC job, on a fresh load, is right). a: the generators (`pcbnew/generators/`) are board
   items with their own commits; the router already runs in the core (M4); autoroute owns patches 0073-0075.
 - Gate: `scripts/compare/m10-all.sh` (49 suites) through `~/build/m10-run.sh <sha> [command]` on
-  `~/build/KiCadWeb-563fe3c3` (~2.5 h); the board suites need its `.cache/testboards`. Download or editor-menu
+  sentinel tree `563fe3c3` (~2.5 h); the board suites need its `.cache/testboards`. Download or editor-menu
   changes also show in sch-collab (C9) and project (P20). The project-sync script's board and schematic share one
   PROJECT: a step that writes one copy's project must do it on all three.
 - a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
@@ -1235,7 +1235,7 @@ Decisions (increment c2, Claude, 2026-11-30):
   HostBegin() / HostEvent() / HostEnd(). Frameless: graphic shapes only (the other items' edits run generator
   actions or dialogs), the anchor point (block) handles off as without a frame, no undo block or reselect action.
   A host's drag events carry no origin (only TOOL_DISPATCHER sets it): the editor takes the last press as it.
-- **Core** `core-harness/src/point_edit.h` (requests `kicadweb.pointedit.v1.Begin` / `Event` / `End`): the handles
+- **Core** `core-harness/src/point_edit.h` (requests `sharedcopper.pointedit.v1.Begin` / `Event` / `End`): the handles
   follow every commit (ViewerAfterCommit() begins again, as pcbnew's editor restarts on the reselected item).
 - **Page**: the select tool asks the point editor first: a press on a hovered handle drags it (others' edits wait,
   as during a move), Esc during the drag reverts it. The core draws the handles (the editor's view items).
@@ -1266,7 +1266,7 @@ Findings (increment c2):
 Increment c1 (pcbnew's drawing tools for graphic shapes) — merged; worktree
 `.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `0c5a3dc`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 93 patches; c1 adds 0094), built and tested in
-`~/build/KiCadWeb-563fe3c3` through `~/build/m11-run.sh` (refs `refs/rbuild/a733be57/*`). Sentinel disk at the start:
+sentinel tree `563fe3c3` through `~/build/m11-run.sh` (refs `refs/rbuild/a733be57/*`). Sentinel disk at the start:
 398G free.
 
 Decisions (increment c1, Claude, 2026-11-29):
@@ -1279,7 +1279,7 @@ Decisions (increment c1, Claude, 2026-11-29):
   view's active layer, pcbnew's settings, the selection tool called directly, commits from the host's factory;
   under KICAD_WEB_CORE no transitions (the other handlers open dialogs) and no dialog or appearance panel calls.
   Text boxes, zones, rule areas and via stitching are refused frameless (their settings come from dialogs: c3, b).
-- **Core** `core-harness/src/pcb_drawing.h` (requests `kicadweb.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`):
+- **Core** `core-harness/src/pcb_drawing.h` (requests `sharedcopper.pcbdraw.v1.Tool` / `Event` / `Layer` / `State`):
   each call's pushes are merged into one op group; the line tool's Backspace after a pushed line (KiCad pops that
   undo entry) is the inverse of that group applied in the core, sent as a "retract" group that takes the line's
   group off the page's undo stack.
@@ -1313,12 +1313,12 @@ Findings (increment c1):
 
 Increment d3 (Pad Properties; copy, paste and push pad properties) — merged; worktree
 `.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `3e4e4bc`), KiCad clone in
-its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in `~/build/KiCadWeb-563fe3c3`
+its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in sentinel tree `563fe3c3`
 (refs `refs/rbuild/a65910b1/*`). Sentinel disk at the start: 403G free.
 
 Decisions (increment d3, Claude, 2026-11-29):
 - **Pad Properties is `DIALOG_PAD_PROPERTIES` with its controls as a request** (`core-harness/src/pad_properties.h`,
-  requests `kicadweb.edit.v1.PadProperties` / `SetPadProperties`): the core builds the dialog's preview pad as its
+  requests `sharedcopper.edit.v1.PadProperties` / `SetPadProperties`): the core builds the dialog's preview pad as its
   constructor and initValues() do (a flipped footprint's pad shown from the front, the orientation relative to the
   footprint), reports the controls (per padstack layer as initPadstackLayerValues()), and a set runs
   transferDataToPad() for every edit layer the page sends, `PAD_UTILS::CheckPad()` as padValuesOK() (errors refuse,
@@ -1327,7 +1327,7 @@ Decisions (increment d3, Claude, 2026-11-29):
   type's default layers, a new shape's default ratios, the spoke angle for circles); its window is not in the core
   (wx GUI cut, plans/core-size.md). Custom pad primitives are kept, not edited (KiCad edits them in the footprint
   editor's pad edit mode).
-- **Copy, paste and push** as PAD_TOOL (`kicadweb.edit.v1.PadSettings`): Copy Pad Properties to Default keeps the
+- **Copy, paste and push** as PAD_TOOL (`sharedcopper.edit.v1.PadSettings`): Copy Pad Properties to Default keeps the
   pad's settings in the page (the pad's state, as `m_bufferPad`), Paste Default Pad Properties to Selected is
   ImportSettingsFrom() on each selected pad, Push Pad Properties to Other Pads… is `doPushPadProperties()` with the
   dialog's five filters (all on, as KiCad's) and its two buttons. KiCad patch 0091 exposes it as
@@ -1353,12 +1353,12 @@ Steps (increment d3):
 
 Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — merged; worktree
 `.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `8f24de3`), KiCad clone in its `upstream/kicad`
-(`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in `~/build/KiCadWeb-563fe3c3`
+(`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in sentinel tree `563fe3c3`
 through `~/build/m11-run.sh` (refs `refs/rbuild/a22c65f4/*`). Sentinel disk at the start: 426G free.
 
 Decisions (increment d2, Claude, 2026-11-29):
 - **The panel's keys as KiCad's** (`item_properties.cpp` `BoardItemPropertyKey`, request
-  `kicadweb.edit.v1.PropertyKey`): Add Field (a hidden, empty field on every selected footprint), Add Custom
+  `sharedcopper.edit.v1.PropertyKey`): Add Field (a hidden, empty field on every selected footprint), Add Custom
   Property (an empty one on every item; the group is always shown, as `rebuildProperties()` does), Remove Field /
   Remove Custom Property, Rename (`onKeyRenamed()`); which keys can be renamed and removed is `isKeyEditable()` of
   the first item, a new name must not be one of its properties (`isKeyNameInUse()`). KiCad adds a placeholder
@@ -1366,7 +1366,7 @@ Decisions (increment d2, Claude, 2026-11-29):
   KiCad's end state. A new field is upright in its footprint (rotated with it, as BOARD_NETLIST_UPDATER adds one):
   KiCad's panel leaves its angle 0, which a reload of the file gives back differently, so copies diverged.
 - **Edit Text and Graphics Properties** (`core-harness/src/global_edit.h`, requests
-  `kicadweb.edit.v1.TextAndGraphicsInfo` / `EditTextAndGraphics`): `DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`'s
+  `sharedcopper.edit.v1.TextAndGraphicsInfo` / `EditTextAndGraphics`): `DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS`'s
   TransferDataFromWindow(), visitItem() and processItem() with the dialog's controls as a request ("Selected items
   only" over the page's selection, as `IsSelected()` with parent footprints and groups); its window is not in the
   core (wx GUI cut, plans/core-size.md). In the page: a dialog from the ⋯ menu (pcbnew's Edit menu), layer and font
@@ -1422,7 +1422,7 @@ Steps (increment e3b):
 
 Increment e3a (Board Setup's board-file pages) — merged; worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
 (branch `worktree-agent-a8edb80e1c9e2aef2`, off `2a7331d`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
-`patches/kicad/`, 84 patches; e3a adds none), built and tested in `~/build/KiCadWeb-563fe3c3` through
+`patches/kicad/`, 84 patches; e3a adds none), built and tested in sentinel tree `563fe3c3` through
 `~/build/m11-run.sh` (m10-run.sh with its own lock, while the core-size agent's gate held `.m10-run.lock`).
 Sentinel disk at the start: 500G free. e3 is split: e3a the board-file pages, e3b Tuning Profiles, Microvia
 Stacks, Component Classes and Embedded Files.
@@ -1469,7 +1469,7 @@ Steps (increment e2b):
 
 Increment e2a (the design-settings pages but Custom Rules) — merged; worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
 `worktree-agent-a64c97fc7cfee07f8`, off `eae7360`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
-`patches/kicad/`, 84 patches), built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`.
+`patches/kicad/`, 84 patches), built and tested in sentinel tree `563fe3c3` through `~/build/m10-run.sh`.
 Sentinel disk at the start: 636G free.
 
 Steps (increment e2a):
@@ -1496,7 +1496,7 @@ Decisions (increment e2a, Claude, 2026-11-28):
 
 Increment e1 runs in worktree `.claude/worktrees/agent-aca59240318f872fb` (branch `worktree-agent-aca59240318f872fb`,
 off `4cb1988`), KiCad clone in its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 84 patches; e1 adds none),
-built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`. Sentinel disk at the start: 640G free.
+built and tested in sentinel tree `563fe3c3` through `~/build/m10-run.sh`. Sentinel disk at the start: 640G free.
 
 Decisions (increment e1, Claude, 2026-11-28):
 - **One setup panel, two editors.** `app/src/setup/panel.ts` holds what Schematic Setup and Board Setup share: the
@@ -1507,7 +1507,7 @@ Decisions (increment e1, Claude, 2026-11-28):
 - **Board Setup is a card at the top of the left panel** (which scrolls; the right dock is clipped, and a page
   of net classes is long), opened from the ⋯ menu's Board Setup… (before
   Fabrication Outputs…, as pcbnew's File menu). Its Apply edits the board's session, then the same change to the
-  schematic's session in a project (the reverse of d2). Requests: `kicadweb.boardsetup.v1.Get` / `Set` (d2's
+  schematic's session in a project (the reverse of d2). Requests: `sharedcopper.boardsetup.v1.Get` / `Set` (d2's
   `schsetup.v1.BoardPieces` / `BoardSet` folded into them); `BoardProjectPieces` now returns KiCad's defaults too.
 - **KiCad's grid rules**: the Default's sizes can't be emptied (setNetclassRowNullableEditors()): the page says
   "<column> is required for the Default net class." and the core refuses it too (a client could otherwise load a
@@ -2148,11 +2148,11 @@ In order:
 - M10 d2: `"/classes/HighSpeed: out of range"`: KiCad stores an opaque colour as `rgb(r, g, b)` (`COLOR4D::ToCSSString()`),
   so a state with `rgba(..., 1.000)` never reads back equal. The page converts entries to KiCad's form.
 - 2026-11-27 ~5:53 PM PST (01:53Z), during an e/f smoke: most of sentinel's `~/build` trees were removed by something
-  outside this thread (not rbuild's idle GC: `.gc-stamp` went too; free space 343G → 669G; most `KiCadWeb-*` trees of
-  `.locks` gone), and `~/build/KiCadWeb-563fe3c3` lost its tracked files, its `.cache` (ccache, emcache) and its git
+  outside this thread (not rbuild's idle GC: `.gc-stamp` went too; free space 343G → 669G; most of this repo's trees gone from
+  `.locks`), and sentinel tree `563fe3c3` lost its tracked files, its `.cache` (ccache, emcache) and its git
   worktree metadata, keeping `build/` (35G). Restored without deleting anything: the old directory moved to
-  `~/build/.restore-563fe3c3/old`, the worktree added again at the same path (`git -C KiCadWeb.git worktree add
-  --detach`), `build/` and `.cache` moved back into it. The leftover tracked copies in `.restore-563fe3c3/old` are the
+  `~/build/.restore-563fe3c3/old`, the worktree added again at the same path (`git worktree add
+  --detach` on rbuild's bare repo), `build/` and `.cache` moved back into it. The leftover tracked copies in `.restore-563fe3c3/old` are the
   user's to remove. The next build recompiled KiCad without ccache.
 - M10 d2 e2e: Setup's eleven page chips squeezed into one row (19 px each, `flex: 1 1 0; min-width: 0`), so a click on
   Formatting landed on Annotation; the pager's chips now take their own width and wrap.

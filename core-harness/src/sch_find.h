@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's Find / Find and Replace and the net navigator without a frame (M10 e).
+ * SharedCopper: eeschema's Find / Find and Replace and the net navigator without a frame (M10 e).
  *
  * Find is SCH_FIND_REPLACE_TOOL's model: the items of a sheet as nextMatch() lists them (each item, a symbol's
  * fields and pins, a sheet's fields and pins, a label's fields; ordered by position, then KIID), the sheets in
@@ -20,12 +20,12 @@
  * designators)}.
  */
 
-#ifndef KICADWEB_SCH_FIND_H
-#define KICADWEB_SCH_FIND_H
+#ifndef SHAREDCOPPER_SCH_FIND_H
+#define SHAREDCOPPER_SCH_FIND_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Every match: {"find", "options"} -> {"ok", "matches": [{"sheet" (KIID path), "page", "kiid" (the top-level
 /// item), "sub" (a field's index, a pin's or sheet pin's KIID, or ""), "type", "text" (KiCad's description of
@@ -51,6 +51,6 @@ std::string SchNetNavigatorNet( int aSch, const std::string& aNet );
 /// parent's file, one op group). The page number is letters and digits only (the dialog's validator).
 std::string SchSheetRename( int aSch, const std::string& aJson );
 std::string SchSheetSetPage( int aSch, const std::string& aJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

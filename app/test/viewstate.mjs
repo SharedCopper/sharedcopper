@@ -84,9 +84,9 @@ async function open(ctx, name, doc = "demo") {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => logs.push(`${name}: ${m.type()}: ${m.text()}`));
   await page.goto(`${base}/?doc=${encodeURIComponent(doc)}&name=${encodeURIComponent(name)}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   // The view state is applied at the end of the page's start
-  await page.waitForFunction(() => window.kicadweb.collab.display, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.sharedcopper.collab.display, null, { timeout: 30000 });
   await page.waitForTimeout(300);
   return { page, errors };
 }
@@ -94,11 +94,11 @@ async function open(ctx, name, doc = "demo") {
 /** Everything the view state covers, as the page and the core have it now. */
 async function snapshot(page) {
   return page.evaluate(async () => {
-    const c = window.kicadweb.collab;
+    const c = window.sharedcopper.collab;
     const core = c.client;
-    const { layers } = await core.request("kicadweb.viewer.v1.Layers", {});
+    const { layers } = await core.request("sharedcopper.viewer.v1.Layers", {});
     const silk = layers.find((l) => /^F.Silk/.test(l.canonical));
-    const sel = await core.request("kicadweb.select.v1.Configure", {});
+    const sel = await core.request("sharedcopper.select.v1.Configure", {});
     const r = document.getElementById("stage").getBoundingClientRect();
     const centre = c.view.worldAt(r.width / 2, r.height / 2);
     const active = layers.find((l) => l.id === c.route.activeLayer);
@@ -137,7 +137,7 @@ try {
     const p = A.page;
     // pcbnew's Hide Net in Ratsnest, from a pad's right-click menu
     const pad = await p.evaluate(async () => {
-      const c = window.kicadweb.collab;
+      const c = window.sharedcopper.collab;
       const e = (await c.ratsnest()).find((x) => x.aType === "PAD" && x.net > 0 && x.netName);
       if (!e) return null;
       const st = document.getElementById("stage").getBoundingClientRect();
@@ -149,13 +149,13 @@ try {
     });
     if (pad) {
       await p.mouse.click(pad.x, pad.y, { button: "right" });
-      await p.waitForFunction(() => window.kicadweb.collab.contextMenu.isOpen, null, { timeout: 3000 });
+      await p.waitForFunction(() => window.sharedcopper.collab.contextMenu.isOpen, null, { timeout: 3000 });
       await p.locator('.popup-menu [data-id="hide-net"]').click();
       await p.keyboard.press("Escape");
     }
     result.hiddenNet = pad;
     const ids = await p.evaluate(async () => {
-      const { layers } = await window.kicadweb.collab.client.request("kicadweb.viewer.v1.Layers", {});
+      const { layers } = await window.sharedcopper.collab.client.request("sharedcopper.viewer.v1.Layers", {});
       return { silk: layers.find((l) => /^F.Silk/.test(l.canonical)).id, bcu: layers.find((l) => l.canonical === "B.Cu") };
     });
     await p.click(`#layers input[data-layer="${ids.silk}"]`);
@@ -199,7 +199,7 @@ try {
   // V2: Alice reloads: her view comes back, in the page and in the core
   {
     await A.page.reload();
-    await A.page.waitForFunction(() => window.kicadweb?.collab?.display, null, { timeout: 120000 });
+    await A.page.waitForFunction(() => window.sharedcopper?.collab?.display, null, { timeout: 120000 });
     await A.page.waitForTimeout(500);
     const back = await snapshot(A.page);
     const c = result.changed;
@@ -242,14 +242,14 @@ try {
   {
     const ctxS = await context(true);
     const S = await open(ctxS, "Sam");
-    const sid = await S.page.evaluate(async () => (await window.kicadweb.collab.client.request("kicadweb.viewer.v1.Layers", {})).layers.find((l) => /^F.Silk/.test(l.canonical)).id);
+    const sid = await S.page.evaluate(async () => (await window.sharedcopper.collab.client.request("sharedcopper.viewer.v1.Layers", {})).layers.find((l) => /^F.Silk/.test(l.canonical)).id);
     await S.page.click(`#layers input[data-layer="${sid}"]`);
     await S.page.click("#display-panel .panel-toggle");
     await S.page.getByRole("radio", { name: "Hide" }).click();
     await S.page.waitForTimeout(800);
     const hidden = await snapshot(S.page);
     await S.page.reload();
-    await S.page.waitForFunction(() => window.kicadweb?.collab?.display, null, { timeout: 120000 });
+    await S.page.waitForFunction(() => window.sharedcopper?.collab?.display, null, { timeout: 120000 });
     await S.page.waitForTimeout(300);
     const after = await snapshot(S.page);
     step({

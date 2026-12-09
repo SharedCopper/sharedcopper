@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
+ * SharedCopper platform layer for KiCad's kiplatform library (browser / Node, Emscripten).
  * Replaces KiCad libs/kiplatform/os/unix/secrets.cpp (libsecret). The web core keeps no
  * credentials; they belong to the hosting page or server. Built through KiCad patch 0004.
  */

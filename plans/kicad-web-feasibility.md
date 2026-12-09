@@ -9,7 +9,7 @@ fork that drops the desktop UI, or a new implementation that only shares the fil
 
 ## Environment / context
 
-- Project dir: `C:\Users\camer\git\Personal Projects\KiCadWeb` (not a git repo yet).
+- Project dir: the main checkout on noook (not a git repo yet).
 - Upstream source (shallow, read-only reference clone): `upstream/kicad`, master `4cf93977`
   (10.99), committed 2026-11-21 5:56 AM PST (13:56Z).
 - Report: `docs/feasibility-report.md`. Evidence: `docs/research/*.md`.

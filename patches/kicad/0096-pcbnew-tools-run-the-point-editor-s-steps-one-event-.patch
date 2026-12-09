@@ -1797,7 +1797,7 @@ index 8c80a44edee2251420402913063b0a43a165a6a1..868171a00c905e8a0f028dab6cb5e1af
 +#endif
  }
 diff --git a/pcbnew/tools/pcb_point_editor.h b/pcbnew/tools/pcb_point_editor.h
-index 121d64b367078ce80e43ceac2ac170fae8833b47..bb86f927b2dd26dfffcf364c20e94b186986bb45 100644
+index 121d64b367078ce80e43ceac2ac170fae8833b47..b366dca09be44467c9aaea25047f7345b8a3b483 100644
 --- a/pcbnew/tools/pcb_point_editor.h
 +++ b/pcbnew/tools/pcb_point_editor.h
 @@ -99,7 +99,44 @@ public:
@@ -1806,7 +1806,7 @@ index 121d64b367078ce80e43ceac2ac170fae8833b47..bb86f927b2dd26dfffcf364c20e94b18
  
 +    /*
 +     * OnSelectionChange()'s loop one event at a time, for a host with no frame and no event loop
-+     * (the KiCadWeb core): HostBegin() shows the selection's edit points (false: nothing to edit),
++     * (the SharedCopper core): HostBegin() shows the selection's edit points (false: nothing to edit),
 +     * HostEvent() takes each event the loop would wait for (motion, mouse down, drag, mouse up,
 +     * click, cancel), until it returns false: the editing ended (the selection changed, an
 +     * undo). A drag's change is pushed on a commit from the host's factory as the loop pushes it.

@@ -28,7 +28,7 @@ Assisted-by: Claude Code
  create mode 100644 eeschema/change_symbols.h
 
 diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
-index 30522a91bc34236d878d1b9b381cc4f0faab4daa..40b7f7c7b01ff15056329460c609cdeb9ebc92cf 100644
+index 756c3bc05556a282084a68e31bd2f30d4b1939fa..d8aa2c5414f570cec35c3a04d03dde46545e4e88 100644
 --- a/eeschema/CMakeLists.txt
 +++ b/eeschema/CMakeLists.txt
 @@ -513,6 +513,7 @@ set( EESCHEMA_SRCS

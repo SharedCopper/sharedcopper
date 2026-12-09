@@ -139,13 +139,13 @@ async function newPage(viewport = { width: 1500, height: 950 }) {
 
 /** The project page is up: schematic loaded and drawn. */
 async function projectReady(page) {
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera, null, { timeout: 180000 });
   await page.waitForTimeout(500);
 }
 
 const state = (page) =>
   page.evaluate(() => {
-    const p = window.kicadweb.project;
+    const p = window.sharedcopper.project;
     const crumbs = [...document.querySelectorAll("#sch-crumbs .crumb")].map((c) => c.textContent);
     return {
       mode: p.mode(),
@@ -169,7 +169,7 @@ const state = (page) =>
 async function findOnCanvas(page, want) {
   return page.evaluate(async (src) => {
     const pred = new Function("hit", `return (${src})(hit)`);
-    const p = window.kicadweb.project;
+    const p = window.sharedcopper.project;
     const r = document.getElementById("sch-canvas").getBoundingClientRect();
     for (let y = 0.08; y < 0.95; y += 0.025)
       for (let x = 0.05; x < 0.95; x += 0.02) {
@@ -245,10 +245,10 @@ try {
     const at = await repoAt(page);
     boardAloneUrl = at.path;
     boardAloneId = at.info.boards[0].id;
-    await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
+    await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 180000 });
     await page.waitForTimeout(1500);
     const s = await page.evaluate(() => ({
-      project: !!window.kicadweb.project,
+      project: !!window.sharedcopper.project,
       sheetsHidden: document.getElementById("sheets-panel").hidden,
       schHidden: document.getElementById("sch-stage").hidden,
       layers: document.querySelectorAll("#layers .layer").length,
@@ -290,13 +290,13 @@ try {
   await page.goto(url);
   await projectReady(page);
   let s = await state(page);
-  const sheets = await page.evaluate(() => window.kicadweb.project.sheets());
+  const sheets = await page.evaluate(() => window.sharedcopper.project.sheets());
   step({
     ...s,
     name: "P4 project page: root sheet next to the board",
     ok: s.mode === "split" && s.sheet === sheets[0].path && s.tree.length === 3 && s.tree[0].selected === "true" &&
       s.crumbs.join(" ") === "Root" && s.renderer === renderer &&
-      (await page.evaluate(() => !!window.kicadweb.collab?.view)),
+      (await page.evaluate(() => !!window.sharedcopper.collab?.view)),
   });
   await shot(page, "project");
 
@@ -307,7 +307,7 @@ try {
     await page.waitForTimeout(400);
     let a = await state(page);
     r.push({ how: "tree click", page: a.page, crumbs: a.crumbs });
-    const refsOnSecond = await page.evaluate(() => window.kicadweb.project.findSymbols(["R202", "R302"]));
+    const refsOnSecond = await page.evaluate(() => window.sharedcopper.project.findSymbols(["R202", "R302"]));
     // Keys go to the canvas last pressed in: an empty corner of the schematic
     const canvas = await page.locator("#sch-canvas").boundingBox();
     await page.mouse.click(canvas.x + 6, canvas.y + 6);
@@ -316,7 +316,7 @@ try {
     const left = await state(page);
     r.push({ how: "Alt+Backspace", page: left.page, crumbs: left.crumbs });
     // a sheet symbol on the root: double click it
-    await page.evaluate(() => window.kicadweb.project.pane.fit());
+    await page.evaluate(() => window.sharedcopper.project.pane.fit());
     await page.waitForTimeout(400);
     const sheetHit = await findOnCanvas(page, (hit) => !!hit.sheet);
     if (sheetHit) {
@@ -351,16 +351,16 @@ try {
 
   // P6 symbol click -> info + board selection
   {
-    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[1].path);
+    await page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheets[1].path);
     await page.waitForTimeout(400);
-    const [sym] = await page.evaluate(() => window.kicadweb.project.findSymbols(["R202"]));
-    const at = await page.evaluate(([x, y]) => window.kicadweb.project.toClient(x, y), [sym.bbox[0] + sym.bbox[2] / 2, sym.bbox[1] + sym.bbox[3] / 2]);
+    const [sym] = await page.evaluate(() => window.sharedcopper.project.findSymbols(["R202"]));
+    const at = await page.evaluate(([x, y]) => window.sharedcopper.project.toClient(x, y), [sym.bbox[0] + sym.bbox[2] / 2, sym.bbox[1] + sym.bbox[3] / 2]);
     await page.mouse.click(at.x, at.y);
     await page.waitForTimeout(800);
     // eeschema's selection tool (M9) asks which item when the click lands on the symbol and one of
     // its fields at once: pick the symbol, as a user would
     const menu = await page.evaluate(() => {
-      const m = window.kicadweb.project.tools?.menu;
+      const m = window.sharedcopper.project.tools?.menu;
       return m?.isOpen ? m.labels : null;
     });
     if (menu) {
@@ -370,8 +370,8 @@ try {
     }
     const a = await state(page);
     const boardSel = await page.evaluate(async () => {
-      const sel = await window.kicadweb.collab.client.request("kicadweb.select.v1.Get", {});
-      const infos = await Promise.all((sel.selection ?? []).map((k) => window.kicadweb.collab.info(k)));
+      const sel = await window.sharedcopper.collab.client.request("sharedcopper.select.v1.Get", {});
+      const infos = await Promise.all((sel.selection ?? []).map((k) => window.sharedcopper.collab.info(k)));
       return infos.map((i) => i?.reference);
     });
     step({
@@ -392,9 +392,9 @@ try {
     await page.waitForTimeout(800);
     const a = await state(page);
     const board = await page.evaluate(async (net) => {
-      const { nets } = await window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {});
+      const { nets } = await window.sharedcopper.collab.client.request("sharedcopper.board.v1.Nets", {});
       const code = nets.find((n) => n.name === net)?.code ?? -1;
-      return { code, highlighted: window.kicadweb.collab.view.highlightedNet };
+      return { code, highlighted: window.sharedcopper.collab.view.highlightedNet };
     }, wire?.hit.net);
     step({
       name: "P7 wire click: net highlighted on schematic and board",
@@ -409,44 +409,44 @@ try {
 
   // P8 board selection -> schematic
   {
-    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[0].path);
-    const kiid = await page.evaluate(async () => (await window.kicadweb.collab.footprintInfo("R302"))?.kiid);
-    await page.evaluate((k) => window.kicadweb.collab.select([k]), kiid);
+    await page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheets[0].path);
+    const kiid = await page.evaluate(async () => (await window.sharedcopper.collab.footprintInfo("R302"))?.kiid);
+    await page.evaluate((k) => window.sharedcopper.collab.select([k]), kiid);
     await page.waitForTimeout(1000);
     const a = await state(page);
-    const [sym] = await page.evaluate(() => window.kicadweb.project.findSymbols(["R302"]));
+    const [sym] = await page.evaluate(() => window.sharedcopper.project.findSymbols(["R302"]));
     step({ name: "P8 footprint selected on the board: schematic goes to its sheet", ok: a.sheet === sym.path && a.selected.includes(sym.uuid), sheet: a.sheet, want: sym.path });
-    await page.evaluate(() => window.kicadweb.collab.select([]));
+    await page.evaluate(() => window.sharedcopper.collab.select([]));
   }
 
   // P9 board net highlight -> schematic
   {
     const net = await page.evaluate(async () => {
-      const { nets } = await window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {});
+      const { nets } = await window.sharedcopper.collab.client.request("sharedcopper.board.v1.Nets", {});
       const n = nets.find((x) => x.name.startsWith("/") && x.code > 0) ?? nets.find((x) => x.code > 0);
-      await window.kicadweb.collab.view.highlightNet(n.code);
+      await window.sharedcopper.collab.view.highlightNet(n.code);
       return n.name;
     });
     await page.waitForTimeout(800);
     const a = await state(page);
     step({ name: "P9 net highlighted on the board: highlighted on the schematic", ok: a.net === net, net, schNet: a.net });
-    await page.evaluate(() => window.kicadweb.collab.view.highlightNet(0));
+    await page.evaluate(() => window.sharedcopper.collab.view.highlightNet(0));
   }
 
   // P10 view state across a reload
   {
     await page.click('#view-switch [data-mode="sch"]');
-    await page.evaluate((p) => window.kicadweb.project.showSheet(p), sheets[2].path);
+    await page.evaluate((p) => window.sharedcopper.project.showSheet(p), sheets[2].path);
     await page.waitForTimeout(300);
     const box = await page.locator("#sch-canvas").boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120);
     await page.waitForTimeout(1200);
-    const before = { ...(await state(page)), vp: await page.evaluate(() => window.kicadweb.project.pane.viewport()) };
+    const before = { ...(await state(page)), vp: await page.evaluate(() => window.sharedcopper.project.pane.viewport()) };
     await page.waitForTimeout(500);
     await page.reload();
     await projectReady(page);
-    const after = { ...(await state(page)), vp: await page.evaluate(() => window.kicadweb.project.pane.viewport()) };
+    const after = { ...(await state(page)), vp: await page.evaluate(() => window.sharedcopper.project.pane.viewport()) };
     const journal = await (await fetch(`${base}/api/boards/${(await (await fetch(`${base}/api/projects/${projectId}`)).json()).board}`)).json();
     const close = (a, b) => Math.abs(a - b) <= Math.max(2, Math.abs(b) * 0.01);
     step({
@@ -573,7 +573,7 @@ try {
   // P14 a board alone, deleted from the list page while a page has it open
   {
     const { ctx, page, sockets } = await livePage(`${boardAloneUrl}?name=Dora&renderer=${renderer}`, (p) =>
-      p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 }),
+      p.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 }),
     );
     const { ctx: listCtx, page: list } = await newPage();
     await list.goto(`${base}/`);
@@ -599,7 +599,7 @@ try {
     ui.listStatus = listStatus;
     await listCtx.close();
     const ended = await endedQuietly(page, sockets, "This board was deleted. An admin can restore it.");
-    const notice = await page.evaluate(() => window.kicadweb.collab.session.deleted);
+    const notice = await page.evaluate(() => window.sharedcopper.collab.session.deleted);
     await shot(page, "board-deleted");
     await ctx.close();
     const folder = r.body?.trash ?? "";
@@ -650,7 +650,7 @@ try {
   {
     const { ctx, page, sockets } = await livePage(`${folderUrl}?name=Erin&renderer=${renderer}`, async (p) => {
       await projectReady(p);
-      await p.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+      await p.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
     });
     const { ctx: listCtx, page: list } = await newPage();
     await list.goto(`${base}/`);
@@ -801,7 +801,7 @@ try {
     // A project's page offers the project (its board goes with it), and Esc closes the menu
     const { ctx: pCtx, page: p } = await livePage(`${projectUrl}?name=Alice&renderer=${renderer}`, async (pg) => {
       await projectReady(pg);
-      await pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+      await pg.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
     });
     await p.click("#doc-menu-btn");
     const projectMenu = await menuLabels(p);
@@ -810,7 +810,7 @@ try {
     await pCtx.close();
 
     const { id, url: menuBoardUrl } = await uploadBoard("Menu board");
-    const connected = (pg) => pg.waitForFunction(() => window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
+    const connected = (pg) => pg.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
     const a = await livePage(`${menuBoardUrl}?name=Alice&renderer=${renderer}`, connected);
     const b = await livePage(`${menuBoardUrl}?name=Bob&renderer=${renderer}`, connected);
     await a.page.click("#doc-menu-btn");

@@ -65,7 +65,7 @@ async function openClient(name, viewport = { width: 1400, height: 900 }, extra =
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/?doc=demo&name=${name}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   return { name, page, context, logs };
 }
 
@@ -83,20 +83,20 @@ async function groupsReach(n, timeout = 30000) {
 }
 
 async function converged(label) {
-  const s0 = await ev(A, () => window.kicadweb.collab.serverHash());
+  const s0 = await ev(A, () => window.sharedcopper.collab.serverHash());
   for (const c of [A, B]) {
-    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
-    await ev(c, () => window.kicadweb.collab.session.settled());
+    await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
+    await ev(c, () => window.sharedcopper.collab.session.settled());
   }
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   const ok = a === b && b === s.hash;
   if (!ok) {
     // What differs, for the report
     const tag = label.replace(/\W+/g, "-");
-    for (const c of [A, B]) await writeFile(join(out, `diverged-${tag}-${c.name}.kicad_pcb`), await ev(c, () => window.kicadweb.collab.boardText()));
-    const server = await ev(A, async () => new TextDecoder().decode((await window.kicadweb.collab.session.serverSave()).data));
+    for (const c of [A, B]) await writeFile(join(out, `diverged-${tag}-${c.name}.kicad_pcb`), await ev(c, () => window.sharedcopper.collab.boardText()));
+    const server = await ev(A, async () => new TextDecoder().decode((await window.sharedcopper.collab.session.serverSave()).data));
     await writeFile(join(out, `diverged-${tag}-server.kicad_pcb`), server);
   }
   return { label, converged: ok, seq: s.seq, hash: s.hash.slice(0, 16), alice: a.slice(0, 16), bob: b.slice(0, 16) };
@@ -109,7 +109,7 @@ const step = (s) => {
 const journal = async () =>
   (await readFile(join(out, "journal", "demo.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
     .map((l) => JSON.parse(l)).filter((e) => e.seq);
-const boxes = (c, kiids) => ev(c, (k) => window.kicadweb.collab.placementBoxes(k), kiids);
+const boxes = (c, kiids) => ev(c, (k) => window.sharedcopper.collab.placementBoxes(k), kiids);
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
 const centre = (b) => ({ x: Math.round((b.box[0] + b.box[2]) / 2), y: Math.round((b.box[1] + b.box[3]) / 2) });
 
@@ -118,7 +118,7 @@ async function pointOn(c, b) {
   for (let i = 1; i < 12; i++) {
     for (let j = 1; j < 12; j++) {
       const p = { x: Math.round(b.box[0] + ((b.box[2] - b.box[0]) * i) / 12), y: Math.round(b.box[1] + ((b.box[3] - b.box[1]) * j) / 12) };
-      const cands = await ev(c, ([x, y]) => window.kicadweb.collab.candidates(x, y), [p.x, p.y]);
+      const cands = await ev(c, ([x, y]) => window.sharedcopper.collab.candidates(x, y), [p.x, p.y]);
       if (cands.length && cands.every((k) => k.top === b.kiid)) return p;
     }
   }
@@ -127,12 +127,12 @@ async function pointOn(c, b) {
 
 /** Unlocked footprints at 0° whose boxes don't overlap (byte-for-byte undo checks need 0°, see exchange.mjs). */
 async function pickFootprints(n) {
-  const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
+  const fps = await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"));
   const bx = await boxes(A, fps.filter((f) => !f.locked).map((f) => f.kiid));
   const chosen = [];
   for (const b of bx) {
     if (!b || b.locked || Math.abs(b.angle) > 1e-9) continue;
-    const view = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), centre(b) && [centre(b).x, centre(b).y]);
+    const view = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), centre(b) && [centre(b).x, centre(b).y]);
     if (!view || view.x < 300 || view.y < 80 || view.x > 1300 || view.y > 820) continue;
     if (chosen.some((c) => !(b.box[2] < c.box[0] || b.box[0] > c.box[2] || b.box[3] < c.box[1] || b.box[1] > c.box[3]))) continue;
     // A point where a click finds only this footprint (no track over it), for the right-click
@@ -154,25 +154,25 @@ try {
   // P1: Align to Top from the context menu's submenu; the right-clicked item is the target
   {
     const groups0 = (await journal()).length;
-    await ev(A, (k) => window.kicadweb.collab.select(k), K);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), K);
     const target = S[2];
     const w = target.click;
-    const p =await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [w.x, w.y]);
+    const p =await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [w.x, w.y]);
     await A.page.mouse.move(p.x, p.y);
     await A.page.mouse.click(p.x, p.y, { button: "right" });
     await A.page.waitForSelector('[role="menu"] [data-id="align-menu"]', { timeout: 10000 }).catch(async (e) => {
       await shot(A, "p1-no-align");
       const why = await ev(A, async ([x, y]) => ({
         header: document.querySelector(".popup-menu-header")?.textContent,
-        selection: window.kicadweb.collab.tool.selection.length,
-        candidates: (await window.kicadweb.collab.candidates(x, y)).map((c) => [c.class, c.top]),
+        selection: window.sharedcopper.collab.tool.selection.length,
+        candidates: (await window.sharedcopper.collab.candidates(x, y)).map((c) => [c.class, c.top]),
       }), [w.x, w.y]);
       throw new Error(`P1: no Align/Distribute entry: ${JSON.stringify(why)}, target ${target.kiid} ${e}`);
     });
-    const selectionKept = await ev(A, () => window.kicadweb.collab.tool.selection.length);
+    const selectionKept = await ev(A, () => window.sharedcopper.collab.tool.selection.length);
     await A.page.hover('[role="menu"] [data-id="align-menu"]');
     await A.page.waitForSelector('[role="menu"] [data-id="align-top"]', { timeout: 5000 });
-    const labels = await ev(A, () => window.kicadweb.collab.contextMenu.menu.submenuLabels);
+    const labels = await ev(A, () => window.sharedcopper.collab.contextMenu.menu.submenuLabels);
     // The entry that opened the submenu has the focus and shows as open
     const opener = await A.page.evaluate(() => ({
       focus: document.activeElement?.dataset?.id,
@@ -205,7 +205,7 @@ try {
   // P2: Distribute Horizontally with Even Gaps from the toolbar's Arrange menu, keyboard only
   {
     const groups0 = (await journal()).length;
-    await ev(A, (k) => window.kicadweb.collab.select(k), K);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), K);
     await A.page.focus("#arrange-btn");
     await A.page.keyboard.press("Enter");
     await A.page.waitForSelector('[role="menu"][aria-label="Arrange"]', { timeout: 5000 });
@@ -225,7 +225,7 @@ try {
       ok: focused === "distribute-horizontalGaps" && Math.max(...gaps) - Math.min(...gaps) <= 1 && groups.length === 1 && focusBack === "arrange-btn",
       focused, gaps, groups: groups.length, ops: groups[0]?.ops.length, focusBack, ...c,
     });
-    await ev(A, () => window.kicadweb.collab.session.undo());
+    await ev(A, () => window.sharedcopper.collab.session.undo());
     await groupsReach(groups0 + 2);
     const u = await converged("P2 undo");
     step({ name: "P2 one undo restores the board", ok: u.hash === start.hash, ...u, start: start.hash });
@@ -236,7 +236,7 @@ try {
   {
     const P = await openClient("Phone", { width: 390, height: 780 }, { hasTouch: true, isMobile: true });
     const groups0 = (await journal()).length;
-    await ev(P, (k) => window.kicadweb.collab.select(k), K.slice(0, 3));
+    await ev(P, (k) => window.sharedcopper.collab.select(k), K.slice(0, 3));
     await P.page.tap("#arrange-btn");
     await P.page.waitForSelector('[role="menu"][aria-label="Arrange"]', { timeout: 5000 });
     await P.page.tap('[role="menu"] [data-id="align-menu"]');
@@ -263,7 +263,7 @@ try {
         after.every((b) => b.box[0] === after[0].box[0]) && groups.length === 1,
       ...geo, backClosed, lefts: after.map((b) => b.box[0]), groups: groups.length, ...c,
     });
-    await ev(P, () => window.kicadweb.collab.session.undo());
+    await ev(P, () => window.sharedcopper.collab.session.undo());
     await groupsReach(groups0 + 2);
     const u = await converged("P3 undo");
     step({ name: "P3 undo from the phone restores the board", ok: u.hash === start.hash, ...u, start: start.hash });
@@ -287,7 +287,7 @@ try {
     const groups0 = (await journal()).length;
     const two = K.slice(0, 2);
     const before = await boxes(A, two);
-    await ev(A, (k) => window.kicadweb.collab.select(k), two);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), two);
     await A.page.locator("#stage .board-canvas").hover();
     await A.page.keyboard.press("Shift+M");
     await dlg("move-exact-dialog").waitFor({ state: "visible", timeout: 5000 });
@@ -308,8 +308,8 @@ try {
     const groups0 = (await journal()).length;
     const one = S[2];
     const before = (await boxes(A, [one.kiid]))[0];
-    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
-    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [one.click.x, one.click.y]);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), [one.kiid]);
+    const q = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [one.click.x, one.click.y]);
     await A.page.mouse.click(q.x, q.y, { button: "right" });
     await A.page.locator('[role="menu"] [data-id="position-menu"]').click();
     await A.page.locator('[role="menu"] [data-id="move-exact"]').click();
@@ -343,7 +343,7 @@ try {
     const groups0 = (await journal()).length;
     const moving = [K[0]];
     const ref = S[3];
-    await ev(A, (k) => window.kicadweb.collab.select(k), moving);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), moving);
     await A.page.locator("#stage .board-canvas").hover();
     await A.page.keyboard.press("Shift+P");
     const d = dlg("position-relative-dialog");
@@ -351,7 +351,7 @@ try {
     await d.getByRole("radio", { name: "Item" }).click();
     await d.getByRole("button", { name: "Select Item…" }).click();
     await d.waitFor({ state: "hidden", timeout: 5000 });
-    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [ref.click.x, ref.click.y]);
+    const q = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [ref.click.x, ref.click.y]);
     await A.page.mouse.click(q.x, q.y);
     await d.waitFor({ state: "visible", timeout: 5000 });
     const refText = await d.locator(".dlg-note").first().textContent();
@@ -363,7 +363,7 @@ try {
     await d.getByRole("button", { name: "Move" }).click();
     await groupsReach(groups0 + 1);
     const c = await converged("P6");
-    const info = await ev(B, ([k, r]) => window.kicadweb.collab.relativeInfo(k, r), [moving, { kind: "item", kiid: ref.kiid }]);
+    const info = await ev(B, ([k, r]) => window.sharedcopper.collab.relativeInfo(k, r), [moving, { kind: "item", kiid: ref.kiid }]);
     step({
       name: "P6 Position Relative To (Shift+P) a picked item, offset (2, 3) mm",
       ok: info.ok && info.offset[0] === 2_000_000 && info.offset[1] === 3_000_000 && /Reference item: /.test(refText) && !/none selected/.test(refText),
@@ -376,7 +376,7 @@ try {
   {
     const groups0 = (await journal()).length;
     const one = S[1];
-    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), [one.kiid]);
     await A.page.locator("#stage .board-canvas").hover();
     await A.page.keyboard.press("Control+t");
     const d = dlg("create-array-dialog");
@@ -397,9 +397,9 @@ try {
     const c = await converged("P7");
     const groups = (await journal()).slice(groups0);
     const adds = groups[0]?.ops.filter((o) => o.kind === "add").length;
-    const fps = await ev(B, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const fps = await ev(B, () => window.sharedcopper.collab.list("FOOTPRINT"));
     const refs = fps.map((f) => f.ref);
-    const selected = await ev(A, () => window.kicadweb.collab.tool.selection.length);
+    const selected = await ev(A, () => window.sharedcopper.collab.tool.selection.length);
     step({
       name: "P7 Create Array (Ctrl+T) 3 x 2: five copies in one group, references unique, Bob converges",
       ok: groups.length === 1 && adds === 5 && new Set(refs).size === refs.length && selected === 6,
@@ -413,7 +413,7 @@ try {
   {
     const groups0 = (await journal()).length;
     const one = S[0];
-    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), [one.kiid]);
     await A.page.click("#arrange-btn");
     await A.page.locator('[role="menu"] [data-id="create-array"]').click();
     const d = dlg("create-array-dialog");
@@ -421,7 +421,7 @@ try {
     await d.getByRole("radio", { name: "Circular Array" }).click();
     await d.getByRole("button", { name: "Select Point…" }).click();
     await d.waitFor({ state: "hidden", timeout: 5000 });
-    const q = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [one.pos[0] + 5_000_000, one.pos[1]]);
+    const q = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [one.pos[0] + 5_000_000, one.pos[1]]);
     await A.page.mouse.click(q.x, q.y);
     await d.waitFor({ state: "visible", timeout: 5000 });
     const centre = [await d.getByRole("textbox", { name: "Center pos X", exact: true }).inputValue(), await d.getByRole("textbox", { name: "Center pos Y", exact: true }).inputValue()];
@@ -442,7 +442,7 @@ try {
 
     // Stacked copies: the dialog asks inline, "Create anyway" creates them
     const g1 = (await journal()).length;
-    await ev(A, (k) => window.kicadweb.collab.select(k), [one.kiid]);
+    await ev(A, (k) => window.sharedcopper.collab.select(k), [one.kiid]);
     await A.page.locator("#stage .board-canvas").hover();
     await A.page.keyboard.press("Control+t");
     await d.waitFor({ state: "visible", timeout: 5000 });
@@ -465,11 +465,11 @@ try {
   // P9: Space sets the local origin; the status bar shows dx/dy/dist, and r/θ with polar on
   {
     const a = S[0].click, b = S[3].click;
-    const pa = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [a.x, a.y]);
-    const pb = await ev(A, ([x, y]) => window.kicadweb.collab.toClient(x, y), [b.x, b.y]);
+    const pa = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [a.x, a.y]);
+    const pb = await ev(A, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [b.x, b.y]);
     await A.page.mouse.move(pa.x, pa.y);
     await A.page.keyboard.press(" ");
-    const origin = await ev(A, () => window.kicadweb.collab.coords.localOrigin);
+    const origin = await ev(A, () => window.sharedcopper.collab.coords.localOrigin);
     await A.page.mouse.move(pb.x, pb.y);
     const cartesian = await A.page.locator("#cursor").textContent();
     await A.page.click("#polar-toggle");
@@ -477,7 +477,7 @@ try {
     await A.page.mouse.move(pb.x, pb.y);
     const polar = await A.page.locator("#cursor").textContent();
     const pressed = await A.page.locator("#polar-toggle").getAttribute("aria-pressed");
-    const last = await ev(A, () => window.kicadweb.collab.coords.last);
+    const last = await ev(A, () => window.sharedcopper.collab.coords.last);
     const dx = last.x - origin.x, dy = last.y - origin.y;
     const r = (Math.hypot(dx, dy) / 1e6).toFixed(4), theta = ((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(3);
     await shot(A, "p9-polar");
@@ -492,14 +492,14 @@ try {
   // P10: edits that stay, for the KiCad 10.0.8 round trip: an array of copies and an exact move
   {
     const groups0 = (await journal()).length;
-    await ev(A, (k) => window.kicadweb.collab.select(k), [S[3].kiid]);
-    const arr = await ev(A, (k) => window.kicadweb.collab.session.edit(() =>
-      window.kicadweb.collab.client.request("kicadweb.edit.v1.CreateArray", {
+    await ev(A, (k) => window.sharedcopper.collab.select(k), [S[3].kiid]);
+    const arr = await ev(A, (k) => window.sharedcopper.collab.session.edit(() =>
+      window.sharedcopper.collab.client.request("sharedcopper.edit.v1.CreateArray", {
         kiids: k, type: "grid", arrange: false, reannotate: true,
         grid: { nx: 2, ny: 1, dx: 3_000_000, dy: 0, offsetX: 0, offsetY: 0, stagger: 1, staggerRows: true, centred: false },
       })).then((r) => ({ ok: r.ok, ops: r.ops.length })), [S[3].kiid]);
-    const mv = await ev(A, (k) => window.kicadweb.collab.session.edit(() =>
-      window.kicadweb.collab.client.request("kicadweb.edit.v1.MoveExact", { kiids: k, dx: 250_000, dy: 0, rotation: 45 }))
+    const mv = await ev(A, (k) => window.sharedcopper.collab.session.edit(() =>
+      window.sharedcopper.collab.client.request("sharedcopper.edit.v1.MoveExact", { kiids: k, dx: 250_000, dy: 0, rotation: 45 }))
       .then((r) => ({ ok: r.ok, ops: r.ops.length })), [S[0].kiid]);
     await groupsReach(groups0 + 2);
     const c = await converged("P10");

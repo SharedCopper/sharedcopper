@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb board drawing tools (see pcb_drawing.h): pcbnew's DRAWING_TOOL one UI event per call
+ * SharedCopper board drawing tools (see pcb_drawing.h): pcbnew's DRAWING_TOOL one UI event per call
  * (KiCad patch 0094), its commits captured as ops (capture.h). Derived from KiCad sources
  * (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
@@ -119,13 +119,13 @@ std::map<int, STATE> g_states;
 /// The board's drawing tool, registered on first use; nullptr without a viewer.
 DRAWING_TOOL* toolOf( int aBoard, STATE& st )
 {
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
-    if( !tools || !tools->GetView() || !KICADWEB::GetSessionControls( aBoard ) )
+    if( !tools || !tools->GetView() || !SHAREDCOPPER::GetSessionControls( aBoard ) )
         return nullptr;
 
     // The tool selects what it draws and clears the selection through the selection tool
-    KICADWEB::SelectionGet( aBoard );
+    SHAREDCOPPER::SelectionGet( aBoard );
 
     if( !st.tool )
     {
@@ -142,13 +142,13 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
         st.tool->SetHostHandlers(
                 [tools, raw]()
                 {
-                    return KICADWEB::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
+                    return SHAREDCOPPER::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
                 },
                 [aBoard, raw]()
                 {
                     // PopCommandFromUndoList() + PutDataInPreviousState(): the last push's ops
                     // inverted, as the page's undo inverts them
-                    BOARD* board = KICADWEB::GetBoard( aBoard );
+                    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
                     json   inverse = json::array();
 
                     for( auto it = raw->lastGroup.rbegin(); it != raw->lastGroup.rend(); ++it )
@@ -190,7 +190,7 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
                     if( inverse.empty() )
                         return;
 
-                    json r = json::parse( KICADWEB::CollabApply( aBoard, inverse.dump(), true ) );
+                    json r = json::parse( SHAREDCOPPER::CollabApply( aBoard, inverse.dump(), true ) );
 
                     if( r.value( "ok", false ) )
                         raw->retracted = r["ops"];
@@ -272,8 +272,8 @@ json linesOf( const PCB_SHAPE& aShape )
 
 json stateJson( int aBoard, STATE& st )
 {
-    BOARD*        board = KICADWEB::GetBoard( aBoard );
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
     DRAWING_TOOL* tool = st.tool;
 
     json j;
@@ -321,7 +321,7 @@ json stateJson( int aBoard, STATE& st )
         }
     }
 
-    json sel = json::parse( KICADWEB::SelectionGet( aBoard ) );
+    json sel = json::parse( SHAREDCOPPER::SelectionGet( aBoard ) );
     j["selection"] = sel.value( "selection", json::array() );
     return j;
 }
@@ -344,14 +344,14 @@ void collect( int aBoard, STATE& st, json& aOut )
     }
     else if( !st.groups.empty() )
     {
-        json ops = KICADWEB::MergeOpGroups( aBoard, st.groups );
+        json ops = SHAREDCOPPER::MergeOpGroups( aBoard, st.groups );
         st.groups.clear();
 
         for( BOARD_ITEM* item : st.orphans )
             delete item;
 
         st.orphans.clear();
-        KICADWEB::ViewerAfterCommit( aBoard );
+        SHAREDCOPPER::ViewerAfterCommit( aBoard );
 
         if( !ops.empty() )
         {
@@ -366,7 +366,7 @@ void setPointer( int aBoard, STATE& st, double aX, double aY )
 {
     st.pointer = VECTOR2D( aX, aY );
 
-    if( KICADWEB::WEB_VIEW_CONTROLS* c = KICADWEB::GetSessionControls( aBoard ) )
+    if( SHAREDCOPPER::WEB_VIEW_CONTROLS* c = SHAREDCOPPER::GetSessionControls( aBoard ) )
         c->SetMouse( st.pointer );
 }
 
@@ -382,7 +382,7 @@ void stop( STATE& st )
 } // namespace
 
 
-std::string KICADWEB::PcbDrawTool( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
 {
     STATE&        st = g_states[aBoard];
     DRAWING_TOOL* tool = toolOf( aBoard, st );
@@ -451,7 +451,7 @@ std::string KICADWEB::PcbDrawTool( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::PcbDrawEvent( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
 {
     STATE&        st = g_states[aBoard];
     DRAWING_TOOL* tool = toolOf( aBoard, st );
@@ -539,7 +539,7 @@ std::string KICADWEB::PcbDrawEvent( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::PcbDrawLayer( int aBoard, int aLayer )
+std::string SHAREDCOPPER::PcbDrawLayer( int aBoard, int aLayer )
 {
     STATE&        st = g_states[aBoard];
     DRAWING_TOOL* tool = toolOf( aBoard, st );
@@ -571,7 +571,7 @@ std::string KICADWEB::PcbDrawLayer( int aBoard, int aLayer )
 }
 
 
-std::string KICADWEB::PcbDrawState( int aBoard )
+std::string SHAREDCOPPER::PcbDrawState( int aBoard )
 {
     STATE& st = g_states[aBoard];
 
@@ -582,7 +582,7 @@ std::string KICADWEB::PcbDrawState( int aBoard )
 }
 
 
-void KICADWEB::PcbDrawViewChanged( int aBoard )
+void SHAREDCOPPER::PcbDrawViewChanged( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -600,7 +600,7 @@ void KICADWEB::PcbDrawViewChanged( int aBoard )
 }
 
 
-void KICADWEB::PcbDrawForget( int aBoard )
+void SHAREDCOPPER::PcbDrawForget( int aBoard )
 {
     auto it = g_states.find( aBoard );
 

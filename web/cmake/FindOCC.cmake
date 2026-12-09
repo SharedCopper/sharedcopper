@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# KiCadWeb Find-module override (CMAKE_MODULE_PATH, after patch P01).
+# SharedCopper Find-module override (CMAKE_MODULE_PATH, after patch P01).
 # The web core has no OpenCASCADE: STEP/U3D export runs elsewhere. Report it found so KiCad's
 # REQUIRED check passes, with only a version header (web/include/occ/Standard_Version.hxx)
 # for build_version.cpp and no libraries.

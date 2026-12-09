@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native builds in the kicadweb-native image (Ubuntu 24.04):
+# Native builds in the sharedcopper-native image (Ubuntu 24.04):
 #   scripts/build-native.sh oracle     kicad-cli from the pristine pinned commit (~30-40 min cold)
 #   scripts/build-native.sh harness    core-harness, natively, from the patched tree
 # Logs: build/logs/native-<what>.log.

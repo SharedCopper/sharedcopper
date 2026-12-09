@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links: the parts the board's and the schematic's links share (see
+ * SharedCopper decoupling links: the parts the board's and the schematic's links share (see
  * decoupling_common.h, plans/decoupling-links.md).
  */
 
@@ -16,7 +16,7 @@
 #include <string>
 
 
-std::optional<KICADWEB::DECOUPLING_CLAIM> KICADWEB::ParseDecouplingClaim( const wxString& aText )
+std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ParseDecouplingClaim( const wxString& aText )
 {
     wxString text = aText;
     text.Trim( true ).Trim( false );
@@ -37,7 +37,7 @@ std::optional<KICADWEB::DECOUPLING_CLAIM> KICADWEB::ParseDecouplingClaim( const 
 }
 
 
-bool KICADWEB::IsGroundNetName( const wxString& aNetName )
+bool SHAREDCOPPER::IsGroundNetName( const wxString& aNetName )
 {
     wxString name = aNetName.AfterLast( '/' ).Upper();
 
@@ -46,7 +46,7 @@ bool KICADWEB::IsGroundNetName( const wxString& aNetName )
 }
 
 
-std::optional<double> KICADWEB::ParseCapacitance( const wxString& aValue )
+std::optional<double> SHAREDCOPPER::ParseCapacitance( const wxString& aValue )
 {
     // Micro signs as "u", lower case: "4µ7F" -> "4u7f"
     std::string s;
@@ -123,8 +123,8 @@ std::optional<double> KICADWEB::ParseCapacitance( const wxString& aValue )
 }
 
 
-void KICADWEB::DrawDecouplingDashes( KIGFX::GAL* aGal, const BOX2D& aViewport, const VECTOR2D& aFrom,
-                                     const VECTOR2D& aTo, double aPx )
+void SHAREDCOPPER::DrawDecouplingDashes( KIGFX::GAL* aGal, const BOX2D& aViewport, const VECTOR2D& aFrom,
+                                         const VECTOR2D& aTo, double aPx )
 {
     constexpr double DASH = 8, GAP = 5;   // pixels
 

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Edit Text and Graphics Properties (global_edit.h): DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS's
+ * SharedCopper: Edit Text and Graphics Properties (global_edit.h): DIALOG_GLOBAL_EDIT_TEXT_AND_GRAPHICS's
  * TransferDataFromWindow(), visitItem() and processItem() with the dialog's controls as a request, and
  * what its TransferDataToWindow() shows. Derived from KiCad sources (Copyright The KiCad Developers,
  * GPL-3.0-or-later).
@@ -375,7 +375,7 @@ bool optionalOf( const json& aValues, const char* aKey, std::optional<T>& aOut )
 } // namespace
 
 
-std::string KICADWEB::BoardTextAndGraphicsInfo( int aBoard )
+std::string SHAREDCOPPER::BoardTextAndGraphicsInfo( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -420,7 +420,7 @@ std::string KICADWEB::BoardTextAndGraphicsInfo( int aBoard )
 }
 
 
-std::string KICADWEB::BoardEditTextAndGraphics( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::BoardEditTextAndGraphics( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   in = json::parse( aJson, nullptr, false );

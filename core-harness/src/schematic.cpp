@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb core harness: eeschema's engine on kicad-cli's code paths, so outputs can be compared
+ * SharedCopper core harness: eeschema's engine on kicad-cli's code paths, so outputs can be compared
  * byte for byte (eeschema/eeschema_jobs_handler.cpp: getSchematic, JobUpgrade, JobSchErc,
  * JobExportNetlist; eeschema/eeschema.cpp IFACE::OnKifaceStart).
  *
@@ -272,7 +272,7 @@ std::map<wxString, std::set<std::string>> netPins( SCHEMATIC& aSch )
 } // namespace
 
 
-DS_PROXY_VIEW_ITEM* KICADWEB::SchDrawingSheetProxy( SCHEMATIC* aSch )
+DS_PROXY_VIEW_ITEM* SHAREDCOPPER::SchDrawingSheetProxy( SCHEMATIC* aSch )
 {
     return drawingSheetProxy( aSch );
 }
@@ -285,19 +285,19 @@ KIFACE_BASE& KifaceSch()
 }
 
 
-KIFACE* KICADWEB::SchKiface()
+KIFACE* SHAREDCOPPER::SchKiface()
 {
     return &g_schKiface;
 }
 
 
-KIFACE* KICADWEB::CvpcbKiface()
+KIFACE* SHAREDCOPPER::CvpcbKiface()
 {
     return &g_cvpcbKiface;
 }
 
 
-int KICADWEB::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* aError )
+int SHAREDCOPPER::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* aError )
 {
     auto start = CLOCK::now();
 
@@ -335,7 +335,7 @@ int KICADWEB::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* aErro
 }
 
 
-bool KICADWEB::SchUpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError )
+bool SHAREDCOPPER::SchUpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError )
 {
     SCH_SESSION* s = session( aHandle );
 
@@ -367,7 +367,7 @@ bool KICADWEB::SchUpgradeSave( int aHandle, const wxString& aOutPath, wxString* 
 }
 
 
-std::string KICADWEB::SchErc( int aHandle, const wxString& aJsonPath )
+std::string SHAREDCOPPER::SchErc( int aHandle, const wxString& aJsonPath )
 {
     SCH_SESSION* s = session( aHandle );
 
@@ -414,7 +414,7 @@ std::string KICADWEB::SchErc( int aHandle, const wxString& aJsonPath )
 }
 
 
-std::string KICADWEB::SchNetlist( int aHandle, const wxString& aOutPath )
+std::string SHAREDCOPPER::SchNetlist( int aHandle, const wxString& aOutPath )
 {
     SCH_SESSION* s = session( aHandle );
 
@@ -461,7 +461,7 @@ std::string KICADWEB::SchNetlist( int aHandle, const wxString& aOutPath )
 }
 
 
-std::string KICADWEB::SchStats( int aHandle )
+std::string SHAREDCOPPER::SchStats( int aHandle )
 {
     SCH_SESSION* s = session( aHandle );
 
@@ -495,7 +495,7 @@ std::string KICADWEB::SchStats( int aHandle )
 }
 
 
-std::string KICADWEB::SchNets( int aHandle )
+std::string SHAREDCOPPER::SchNets( int aHandle )
 {
     SCH_SESSION* s = session( aHandle );
 
@@ -511,7 +511,7 @@ std::string KICADWEB::SchNets( int aHandle )
 }
 
 
-std::string KICADWEB::SchSelfCheck()
+std::string SHAREDCOPPER::SchSelfCheck()
 {
     // The eeschema face started with its settings, and the KiCad and legacy schematic plugins.
     IO_RELEASER<SCH_IO> kicad( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
@@ -527,21 +527,21 @@ std::string KICADWEB::SchSelfCheck()
 }
 
 
-SCHEMATIC* KICADWEB::GetSchematic( int aHandle )
+SCHEMATIC* SHAREDCOPPER::GetSchematic( int aHandle )
 {
     SCH_SESSION* s = session( aHandle );
     return s ? s->schematic.get() : nullptr;
 }
 
 
-TOOL_MANAGER* KICADWEB::SchToolManager( int aHandle )
+TOOL_MANAGER* SHAREDCOPPER::SchToolManager( int aHandle )
 {
     SCH_SESSION* s = session( aHandle );
     return s ? s->tools.get() : nullptr;
 }
 
 
-int KICADWEB::SchHandleOf( const SCHEMATIC* aSch )
+int SHAREDCOPPER::SchHandleOf( const SCHEMATIC* aSch )
 {
     for( const auto& [handle, s] : g_sessions )
     {
@@ -553,7 +553,7 @@ int KICADWEB::SchHandleOf( const SCHEMATIC* aSch )
 }
 
 
-void KICADWEB::SchFree( int aHandle )
+void SHAREDCOPPER::SchFree( int aHandle )
 {
     // Its viewers hold its items; what was copied from it points into it
     SchViewerFreeAllOf( aHandle );

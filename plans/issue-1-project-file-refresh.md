@@ -40,7 +40,7 @@ width at once: no reload. The route toolbar's width and via lists follow.
 - [x] core fix
 - [x] UI fix
 - [x] tests written
-- [x] wasm build on sentinel (`~/build/KiCadWeb-98e91c13`, `.cache/` seeded from `…-563fe3c3`)
+- [x] wasm build on sentinel (sentinel tree `98e91c13`, `.cache/` seeded from `…-563fe3c3`)
 - [x] router smoke step 7 fails on a pre-fix core (`…-563fe3c3`'s build): presets reload, but
       `FAIL project file: routing the net uses the new class's width {"net":"SYS","oldWidth":150000,"width":150000,…}`
       and after the undo `{"trackWidths":[],"trackWidthIndex":2,"viaSizeIndex":1}`

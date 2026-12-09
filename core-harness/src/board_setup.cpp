@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Board Setup's board-only pages as project-settings pieces (board_setup.h). The parameters
+ * SharedCopper: Board Setup's board-only pages as project-settings pieces (board_setup.h). The parameters
  * are KiCad's own PARAM objects of BOARD_DESIGN_SETTINGS; the checks are the panels'
  * (PANEL_SETUP_TRACKS_AND_VIAS::Validate(), PANEL_ZONE_PROPERTIES::AcceptOptions(),
  * PANEL_SETUP_TEXT_AND_GRAPHICS::TransferDataFromWindow(), BOARD_DESIGN_SETTINGS::ValidateDesignRules()
@@ -134,14 +134,14 @@ json profilesFromState( const json& aState )
 json tuningJson( BOARD& aBoard )
 {
     TUNING_PROFILES& profiles = *aBoard.GetProject()->GetProjectFile().TuningProfileParameters();
-    return profilesToState( KICADWEB::SettingsParamsJson( profiles, { TUNING_PARAM } ) );
+    return profilesToState( SHAREDCOPPER::SettingsParamsJson( profiles, { TUNING_PARAM } ) );
 }
 
 
 json classesJson( BOARD& aBoard )
 {
     COMPONENT_CLASS_SETTINGS& settings = *aBoard.GetProject()->GetProjectFile().ComponentClassSettings();
-    return KICADWEB::SettingsParamsJson( settings, CLASSES_PATHS );
+    return SHAREDCOPPER::SettingsParamsJson( settings, CLASSES_PATHS );
 }
 
 
@@ -876,13 +876,13 @@ BOARD_DESIGN_SETTINGS& freshSettings()
 
 json settingsJson( BOARD_DESIGN_SETTINGS& aSettings, const PIECE& aPiece )
 {
-    return teardropsToState( KICADWEB::SettingsParamsJson( aSettings, aPiece.paths ) );
+    return teardropsToState( SHAREDCOPPER::SettingsParamsJson( aSettings, aPiece.paths ) );
 }
 
 } // namespace
 
 
-const std::vector<std::string>& KICADWEB::BoardPieceKiids()
+const std::vector<std::string>& SHAREDCOPPER::BoardPieceKiids()
 {
     static const std::vector<std::string> all = []
     {
@@ -906,14 +906,14 @@ const std::vector<std::string>& KICADWEB::BoardPieceKiids()
 }
 
 
-bool KICADWEB::BoardPieceIs( const std::string& aKiid )
+bool SHAREDCOPPER::BoardPieceIs( const std::string& aKiid )
 {
     return pieceOf( aKiid ) || BoardFilePieceIs( aKiid ) || customIs( aKiid ) || aKiid == RULES_KIID
            || ProjectPieceIs( aKiid );
 }
 
 
-const char* KICADWEB::BoardPieceType( const std::string& aKiid )
+const char* SHAREDCOPPER::BoardPieceType( const std::string& aKiid )
 {
     if( aKiid == RULES_KIID )
         return "DESIGN_RULES";
@@ -929,7 +929,7 @@ const char* KICADWEB::BoardPieceType( const std::string& aKiid )
 }
 
 
-json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
+json SHAREDCOPPER::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
 {
     if( const PIECE* piece = pieceOf( aKiid ) )
     {
@@ -957,7 +957,7 @@ json KICADWEB::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
 }
 
 
-json KICADWEB::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
+json SHAREDCOPPER::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
 
@@ -989,7 +989,7 @@ json KICADWEB::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 }
 
 
-std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
+std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const json& aState )
 {
     const PIECE* piece = pieceOf( aKiid );
 
@@ -1057,7 +1057,7 @@ std::set<std::string> KICADWEB::BoardPieceSet( BOARD& aBoard, const std::string&
 }
 
 
-std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid )
+std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aKiid )
 {
     const PIECE*             piece = pieceOf( aKiid );
     std::vector<std::string> out;
@@ -1087,7 +1087,7 @@ std::vector<std::string> KICADWEB::BoardPiecePointers( const std::string& aKiid 
 }
 
 
-void KICADWEB::BoardPieceNormalize( const std::string& aKiid, json& aState )
+void SHAREDCOPPER::BoardPieceNormalize( const std::string& aKiid, json& aState )
 {
     if( aKiid == "board-zones" )
     {
@@ -1171,8 +1171,8 @@ void KICADWEB::BoardPieceNormalize( const std::string& aKiid, json& aState )
 }
 
 
-std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid,
-                                       BOARD* aBoard )
+std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json& aState, std::string* aInvalid,
+                                           BOARD* aBoard )
 {
     if( aKiid == RULES_KIID )
     {
@@ -1244,7 +1244,7 @@ std::string KICADWEB::BoardPieceCheck( const std::string& aKiid, const json& aSt
 }
 
 
-json KICADWEB::BoardSeverityRows()
+json SHAREDCOPPER::BoardSeverityRows()
 {
     json rows = json::array();
 

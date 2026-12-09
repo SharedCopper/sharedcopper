@@ -1,17 +1,17 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: other tools' boards (Altium, Eagle, CADSTAR, PADS, Allegro, ...) converted to KiCad
+ * SharedCopper: other tools' boards (Altium, Eagle, CADSTAR, PADS, Allegro, ...) converted to KiCad
  * with KiCad's own importers, as `kicad-cli pcb import` does (import_board.cpp). Part of the importer
  * module (kicad-web-import) and the command line harness, not of the core the browsers load.
  */
 
-#ifndef KICADWEB_IMPORT_BOARD_H
-#define KICADWEB_IMPORT_BOARD_H
+#ifndef SHAREDCOPPER_IMPORT_BOARD_H
+#define SHAREDCOPPER_IMPORT_BOARD_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /**
  * `kicad-cli pcb import <input> -o <outDir>/<stem>.kicad_pcb --format <format> --report-format json`,
@@ -26,6 +26,6 @@ namespace KICADWEB
  *         the design rules when the importer has them, and the footprint library it makes.
  */
 std::string ImportBoard( const std::string& aInput, const std::string& aFormat, const std::string& aOutDir );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

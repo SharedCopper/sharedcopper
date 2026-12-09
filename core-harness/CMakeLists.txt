@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# KiCadWeb core harness. Added to KiCad's build with
-#   -DKICAD_WEB_CORE=ON -DKICAD_EXTRA_SUBDIRS=<KiCadWeb>/core-harness
+# SharedCopper core harness. Added to KiCad's build with
+#   -DKICAD_WEB_CORE=ON -DKICAD_EXTRA_SUBDIRS=<checkout>/core-harness
 # Builds natively (oracle comparison) and with Emscripten:
 #   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
@@ -11,7 +11,7 @@
 
 add_compile_definitions( PCBNEW )
 
-set( KICADWEB_HARNESS_LIBS
+set( SHAREDCOPPER_HARNESS_LIBS
     pcbnew_core
     connectivity
     pcbcommon
@@ -64,74 +64,74 @@ endif()
 # `pcb render` draws with, the 3D model cache and KiCad's scene library (kicad_3dsg). Models are loaded from the
 # host's scenes (model_scenes.cpp, built in place of the plugin manager that opens loader plugins as shared
 # libraries): the loaders and OCCT are in kicad-web-models, not here.
-set( KICADWEB_3D_DIR ${CMAKE_SOURCE_DIR}/3d-viewer )
-set( KICADWEB_RAY_DIR ${KICADWEB_3D_DIR}/3d_rendering/raytracing )
-set( KICADWEB_SG_SRCS
+set( SHAREDCOPPER_3D_DIR ${CMAKE_SOURCE_DIR}/3d-viewer )
+set( SHAREDCOPPER_RAY_DIR ${SHAREDCOPPER_3D_DIR}/3d_rendering/raytracing )
+set( SHAREDCOPPER_SG_SRCS
     sg_base.cpp sg_node.cpp sg_helpers.cpp scenegraph.cpp sg_appearance.cpp sg_faceset.cpp sg_shape.cpp
     sg_colors.cpp sg_coords.cpp sg_normals.cpp sg_index.cpp sg_coordindex.cpp ifsg_node.cpp ifsg_transform.cpp
     ifsg_appearance.cpp ifsg_index.cpp ifsg_coordindex.cpp ifsg_colors.cpp ifsg_coords.cpp ifsg_faceset.cpp
     ifsg_normals.cpp ifsg_shape.cpp ifsg_api.cpp
     )
-list( TRANSFORM KICADWEB_SG_SRCS PREPEND ${KICADWEB_3D_DIR}/3d_cache/sg/ )
+list( TRANSFORM SHAREDCOPPER_SG_SRCS PREPEND ${SHAREDCOPPER_3D_DIR}/3d_cache/sg/ )
 
 # kicad_3dsg, for the core and the models module alike
-add_library( core_harness_sg STATIC ${KICADWEB_SG_SRCS} )
+add_library( core_harness_sg STATIC ${SHAREDCOPPER_SG_SRCS} )
 target_compile_definitions( core_harness_sg PRIVATE COMPILE_SGLIB )
-target_include_directories( core_harness_sg PRIVATE ${CMAKE_SOURCE_DIR}/include ${KICADWEB_3D_DIR} )
+target_include_directories( core_harness_sg PRIVATE ${CMAKE_SOURCE_DIR}/include ${SHAREDCOPPER_3D_DIR} )
 target_link_libraries( core_harness_sg PUBLIC ${wxWidgets_LIBRARIES} )
 
 add_library( core_harness_3d STATIC
     src/model_scenes.cpp
     src/model_scene_name.cpp
-    ${KICADWEB_3D_DIR}/3d_cache/3d_cache.cpp
-    ${KICADWEB_3D_DIR}/3d_cache/model_substitution_helpers.cpp
-    ${KICADWEB_3D_DIR}/3d_canvas/board_adapter.cpp
-    ${KICADWEB_3D_DIR}/3d_canvas/create_layer_items.cpp
-    ${KICADWEB_3D_DIR}/3d_canvas/create_3Dgraphic_brd_items.cpp
-    ${KICADWEB_RAY_DIR}/accelerators/accelerator_3d.cpp
-    ${KICADWEB_RAY_DIR}/accelerators/bvh_packet_traversal.cpp
-    ${KICADWEB_RAY_DIR}/accelerators/bvh_pbrt.cpp
-    ${KICADWEB_RAY_DIR}/accelerators/container_3d.cpp
-    ${KICADWEB_RAY_DIR}/accelerators/container_2d.cpp
-    ${KICADWEB_RAY_DIR}/PerlinNoise.cpp
-    ${KICADWEB_RAY_DIR}/create_scene.cpp
-    ${KICADWEB_RAY_DIR}/render_3d_raytrace_base.cpp
-    ${KICADWEB_RAY_DIR}/render_3d_raytrace_ram.cpp
-    ${KICADWEB_RAY_DIR}/frustum.cpp
-    ${KICADWEB_RAY_DIR}/material.cpp
-    ${KICADWEB_RAY_DIR}/mortoncodes.cpp
-    ${KICADWEB_RAY_DIR}/ray.cpp
-    ${KICADWEB_RAY_DIR}/raypacket.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/bbox_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/filled_circle_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/layer_item_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/object_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/polygon_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/4pt_polygon_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/ring_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/round_segment_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes2D/triangle_2d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/bbox_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/bbox_3d_ray.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/cylinder_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/dummy_block_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/frustum_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/layer_item_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/object_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/plane_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/round_segment_3d.cpp
-    ${KICADWEB_RAY_DIR}/shapes3D/triangle_3d.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/buffers_debug.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/3d_placeholder_utils.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/render_3d_base.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/color_rgba.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/image.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/post_shader.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/post_shader_ssao.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/track_ball.cpp
-    ${KICADWEB_3D_DIR}/3d_rendering/trackball.cpp
-    ${KICADWEB_3D_DIR}/3d_viewer/eda_3d_viewer_settings.cpp
-    ${KICADWEB_3D_DIR}/3d_fastmath.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_cache/3d_cache.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_cache/model_substitution_helpers.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_canvas/board_adapter.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_canvas/create_layer_items.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_canvas/create_3Dgraphic_brd_items.cpp
+    ${SHAREDCOPPER_RAY_DIR}/accelerators/accelerator_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/accelerators/bvh_packet_traversal.cpp
+    ${SHAREDCOPPER_RAY_DIR}/accelerators/bvh_pbrt.cpp
+    ${SHAREDCOPPER_RAY_DIR}/accelerators/container_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/accelerators/container_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/PerlinNoise.cpp
+    ${SHAREDCOPPER_RAY_DIR}/create_scene.cpp
+    ${SHAREDCOPPER_RAY_DIR}/render_3d_raytrace_base.cpp
+    ${SHAREDCOPPER_RAY_DIR}/render_3d_raytrace_ram.cpp
+    ${SHAREDCOPPER_RAY_DIR}/frustum.cpp
+    ${SHAREDCOPPER_RAY_DIR}/material.cpp
+    ${SHAREDCOPPER_RAY_DIR}/mortoncodes.cpp
+    ${SHAREDCOPPER_RAY_DIR}/ray.cpp
+    ${SHAREDCOPPER_RAY_DIR}/raypacket.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/bbox_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/filled_circle_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/layer_item_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/object_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/polygon_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/4pt_polygon_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/ring_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/round_segment_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes2D/triangle_2d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/bbox_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/bbox_3d_ray.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/cylinder_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/dummy_block_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/frustum_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/layer_item_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/object_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/plane_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/round_segment_3d.cpp
+    ${SHAREDCOPPER_RAY_DIR}/shapes3D/triangle_3d.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/buffers_debug.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/3d_placeholder_utils.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/render_3d_base.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/color_rgba.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/image.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/post_shader.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/post_shader_ssao.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/track_ball.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering/trackball.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_viewer/eda_3d_viewer_settings.cpp
+    ${SHAREDCOPPER_3D_DIR}/3d_fastmath.cpp
     )
 
 target_include_directories( core_harness_3d PRIVATE
@@ -141,34 +141,34 @@ target_include_directories( core_harness_3d PRIVATE
     ${CMAKE_SOURCE_DIR}/common/dialogs
     ${CMAKE_SOURCE_DIR}/include/gal/opengl
     ${CMAKE_SOURCE_DIR}
-    ${KICADWEB_3D_DIR}
-    ${KICADWEB_3D_DIR}/3d_canvas
-    ${KICADWEB_3D_DIR}/3d_cache
-    ${KICADWEB_3D_DIR}/3d_rendering
-    ${KICADWEB_3D_DIR}/3d_viewer
+    ${SHAREDCOPPER_3D_DIR}
+    ${SHAREDCOPPER_3D_DIR}/3d_canvas
+    ${SHAREDCOPPER_3D_DIR}/3d_cache
+    ${SHAREDCOPPER_3D_DIR}/3d_rendering
+    ${SHAREDCOPPER_3D_DIR}/3d_viewer
     ${CMAKE_BINARY_DIR}
     $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
     )
 
-target_link_libraries( core_harness_3d PUBLIC core_harness_sg ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_3d PUBLIC core_harness_sg ${SHAREDCOPPER_HARNESS_LIBS} )
 
 # kicad-cli's own command objects for the board exports (pcb_exports.cpp): they read the options as kicad-cli
 # does and send the job through the headless KIWAY.
-set( KICADWEB_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
+set( SHAREDCOPPER_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
 
 # The headless program itself, which every module and the command line link: pcbnew's face, KiCad's
 # editor-only symbols, and kicad-cli's command base.
 add_library( core_harness_base STATIC
     src/headless_app.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
-    ${KICADWEB_CLI_DIR}/command.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command.cpp
     )
 
 # kicad-cli's `pcb import` (import_board.cpp): the command line and the importer module only. What
 # links it also links pcbnew_core_importers, where the importers register.
 add_library( core_harness_import STATIC
     src/import_board.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_import.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_import.cpp
     )
 
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
@@ -198,7 +198,7 @@ add_library( core_harness_sch STATIC
     src/sch_viewer.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
-    ${KICADWEB_CLI_DIR}/command_export_bom.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp
     )
 
 target_include_directories( core_harness_sch PRIVATE
@@ -262,25 +262,25 @@ add_library( core_harness_common STATIC
     # pcbnew code, so built with pcbnew's headers.
     ${CMAKE_SOURCE_DIR}/cvpcb/cvpcb_services.cpp
     # kicad-cli's board export commands (pcb_exports.cpp)
-    ${KICADWEB_CLI_DIR}/command_pcb_export_base.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_drill.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_dxf.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_gencad.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_gerber.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_gerbers.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_hpgl.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_hyperlynx.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_ipc2581.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_ipcd356.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_odb.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_pdf.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_png.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_pos.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_ps.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_stackup.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_stats.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_export_svg.cpp
-    ${KICADWEB_CLI_DIR}/command_pcb_render.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_base.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_drill.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_dxf.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_gencad.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_gerber.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_gerbers.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_hpgl.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_hyperlynx.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_ipc2581.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_ipcd356.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_odb.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_pdf.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_png.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_pos.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_ps.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_stackup.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_stats.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_svg.cpp
+    ${SHAREDCOPPER_CLI_DIR}/command_pcb_render.cpp
     )
 
 foreach( lib core_harness_base core_harness_import core_harness_common )
@@ -299,16 +299,16 @@ foreach( lib core_harness_base core_harness_import core_harness_common )
 endforeach()
 
 # (with the 3D subset: the headless app registers the 3D viewer's settings, pcb render's defaults)
-target_link_libraries( core_harness_base PUBLIC argparse::argparse core_harness_3d ${KICADWEB_HARNESS_LIBS} )
+target_link_libraries( core_harness_base PUBLIC argparse::argparse core_harness_3d ${SHAREDCOPPER_HARNESS_LIBS} )
 target_link_libraries( core_harness_import PUBLIC core_harness_base )
 target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 
 if( EMSCRIPTEN )
     # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in
     # web/stubs/GLU_stub.c, the browser has none). Both live in the sysroot.
-    find_library( KICADWEB_PNG_LIBRARY NAMES png16 png REQUIRED )
-    find_library( KICADWEB_GLU_LIBRARY NAMES GLU REQUIRED )
-    target_link_libraries( core_harness_base PUBLIC ${KICADWEB_PNG_LIBRARY} ${KICADWEB_GLU_LIBRARY} )
+    find_library( SHAREDCOPPER_PNG_LIBRARY NAMES png16 png REQUIRED )
+    find_library( SHAREDCOPPER_GLU_LIBRARY NAMES GLU REQUIRED )
+    target_link_libraries( core_harness_base PUBLIC ${SHAREDCOPPER_PNG_LIBRARY} ${SHAREDCOPPER_GLU_LIBRARY} )
 endif()
 
 # The registrar objects must be linked by each executable directly (object libraries only reach
@@ -335,12 +335,12 @@ endif()
 
 if( EMSCRIPTEN )
     # wx's WebAssembly port calls JavaScript helpers from EM_ASM blocks; they ship as pre-js files.
-    find_file( KICADWEB_WX_JS wx.js PATH_SUFFIXES share/wx-wasm REQUIRED )
-    find_file( KICADWEB_WX_DOM_JS wx-dom.js PATH_SUFFIXES share/wx-wasm REQUIRED )
+    find_file( SHAREDCOPPER_WX_JS wx.js PATH_SUFFIXES share/wx-wasm REQUIRED )
+    find_file( SHAREDCOPPER_WX_DOM_JS wx-dom.js PATH_SUFFIXES share/wx-wasm REQUIRED )
 
-    set( KICADWEB_LINK_COMMON
+    set( SHAREDCOPPER_LINK_COMMON
         # SHELL: keeps CMake from de-duplicating the repeated --pre-js flag.
-        "SHELL:--pre-js ${KICADWEB_WX_JS}" "SHELL:--pre-js ${KICADWEB_WX_DOM_JS}"
+        "SHELL:--pre-js ${SHAREDCOPPER_WX_JS}" "SHELL:--pre-js ${SHAREDCOPPER_WX_DOM_JS}"
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB
         -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB
         "-sPTHREAD_POOL_SIZE=(globalThis.navigator?.hardwareConcurrency??4)+4"
@@ -351,7 +351,7 @@ if( EMSCRIPTEN )
         )
 
     target_link_options( core-harness PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1
         )
     # Plain .js: a .mjs output would be a module factory that never runs main().
@@ -359,7 +359,7 @@ if( EMSCRIPTEN )
     add_executable( kicad-web-core src/embind.cpp src/embind_sch.cpp )
     target_link_libraries( kicad-web-core PRIVATE core_harness_common pcbnew_core_registrars )
     target_link_options( kicad-web-core PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
         -sEXPORTED_RUNTIME_METHODS=FS
@@ -372,7 +372,7 @@ if( EMSCRIPTEN )
     add_executable( kicad-web-board src/embind.cpp src/board_faces.cpp )
     target_link_libraries( kicad-web-board PRIVATE core_harness_common pcbnew_core_registrars )
     target_link_options( kicad-web-board PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadBoard
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
         -sEXPORTED_RUNTIME_METHODS=FS
@@ -387,7 +387,7 @@ if( EMSCRIPTEN )
     target_link_libraries( kicad-web-import PRIVATE core_harness_import pcbnew_core_importers
                            pcbnew_core_footprint_parity ${PCBNEW_IO_LIBRARIES} )
     target_link_options( kicad-web-import PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -sINITIAL_MEMORY=128MB
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadImporter
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
@@ -400,18 +400,18 @@ if( EMSCRIPTEN )
     # The models module (models_embind.cpp): KiCad's 3D model loaders and OCCT, which the core leaves out. The
     # server loads it to turn a board's models into scenes for the core's renders; M13's 3D viewer will, lazily,
     # in the browser. OCCT is the sysroot's (scripts/wasm/deps.sh occt), not the core's version-header stub.
-    find_path( KICADWEB_OCCT_INCLUDE_DIR Standard_Version.hxx PATH_SUFFIXES opencascade REQUIRED )
-    set( KICADWEB_OCCT_LIBRARIES )
+    find_path( SHAREDCOPPER_OCCT_INCLUDE_DIR Standard_Version.hxx PATH_SUFFIXES opencascade REQUIRED )
+    set( SHAREDCOPPER_OCCT_LIBRARIES )
     foreach( tk TKDESTEP TKDEIGES TKDE TKXCAF TKVCAF TKV3d TKService TKXSBase TKCAF TKLCAF TKCDF TKTObj
                 TKMesh TKShHealing TKBool TKBO TKPrim TKTopAlgo TKGeomAlgo TKHLR TKBRep TKGeomBase TKG3d TKG2d
                 TKMath TKernel )
-        find_library( KICADWEB_OCCT_${tk} NAMES ${tk} REQUIRED )
-        list( APPEND KICADWEB_OCCT_LIBRARIES ${KICADWEB_OCCT_${tk}} )
+        find_library( SHAREDCOPPER_OCCT_${tk} NAMES ${tk} REQUIRED )
+        list( APPEND SHAREDCOPPER_OCCT_LIBRARIES ${SHAREDCOPPER_OCCT_${tk}} )
     endforeach()
 
     # kicad_3d_import's loaders (plugins/3d/CMakeLists.txt), without its preview queue
-    set( KICADWEB_3D_IMPORT_DIR ${CMAKE_SOURCE_DIR}/plugins/3d )
-    set( KICADWEB_3D_IMPORT_SRCS
+    set( SHAREDCOPPER_3D_IMPORT_DIR ${CMAKE_SOURCE_DIR}/plugins/3d )
+    set( SHAREDCOPPER_3D_IMPORT_SRCS
         model_import.cpp oce/loadmodel.cpp
         vrml/vrml.cpp vrml/vrml_line_reader.cpp vrml/x3d.cpp vrml/wrlproc.cpp vrml/wrlfacet.cpp
         vrml/v2/vrml2_node.cpp vrml/v2/vrml2_base.cpp vrml/v2/vrml2_transform.cpp vrml/v2/vrml2_shape.cpp
@@ -425,26 +425,26 @@ if( EMSCRIPTEN )
         vrml/x3d/x3d_appearance.cpp vrml/x3d/x3d_base.cpp vrml/x3d/x3d_coords.cpp vrml/x3d/x3d_ifaceset.cpp
         vrml/x3d/x3d_ops.cpp vrml/x3d/x3d_shape.cpp vrml/x3d/x3d_transform.cpp
         )
-    list( TRANSFORM KICADWEB_3D_IMPORT_SRCS PREPEND ${KICADWEB_3D_IMPORT_DIR}/ )
+    list( TRANSFORM SHAREDCOPPER_3D_IMPORT_SRCS PREPEND ${SHAREDCOPPER_3D_IMPORT_DIR}/ )
 
-    add_executable( kicad-web-models src/models_embind.cpp src/model_scene_name.cpp ${KICADWEB_3D_IMPORT_SRCS} )
+    add_executable( kicad-web-models src/models_embind.cpp src/model_scene_name.cpp ${SHAREDCOPPER_3D_IMPORT_SRCS} )
     target_compile_definitions( kicad-web-models PRIVATE COMPILE_3D_IMPORT )
     # The real OCCT headers ahead of the core's stub (web/include/occ, on every target's path)
-    target_include_directories( kicad-web-models SYSTEM BEFORE PRIVATE ${KICADWEB_OCCT_INCLUDE_DIR} )
+    target_include_directories( kicad-web-models SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
     target_include_directories( kicad-web-models PRIVATE
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}
-        ${KICADWEB_3D_IMPORT_DIR}/vrml
-        ${KICADWEB_3D_IMPORT_DIR}/vrml/v1
-        ${KICADWEB_3D_IMPORT_DIR}/vrml/v2
-        ${KICADWEB_3D_IMPORT_DIR}/vrml/x3d
+        ${SHAREDCOPPER_3D_IMPORT_DIR}/vrml
+        ${SHAREDCOPPER_3D_IMPORT_DIR}/vrml/v1
+        ${SHAREDCOPPER_3D_IMPORT_DIR}/vrml/v2
+        ${SHAREDCOPPER_3D_IMPORT_DIR}/vrml/x3d
         $<TARGET_PROPERTY:gzip-hpp,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
         )
-    target_link_libraries( kicad-web-models PRIVATE core_harness_sg nlohmann_json ${KICADWEB_OCCT_LIBRARIES}
+    target_link_libraries( kicad-web-models PRIVATE core_harness_sg nlohmann_json ${SHAREDCOPPER_OCCT_LIBRARIES}
                            ${wxWidgets_LIBRARIES} ZLIB::ZLIB )
     target_link_options( kicad-web-models PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -sINITIAL_MEMORY=128MB
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadModels
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
@@ -458,29 +458,29 @@ if( EMSCRIPTEN )
     # leaves out (pcbnew/CMakeLists.txt, KICAD_WEB_CORE: exporters/step, exporters/u3d). The server's job worker
     # runs it; a browser loads it only to export a 3D model. The exporter's sources are compiled against the real
     # OCCT headers, ahead of the core's version-header stub; nothing else in the core sees them.
-    set( KICADWEB_OCCT_EXPORT_LIBRARIES ${KICADWEB_OCCT_LIBRARIES} )
+    set( SHAREDCOPPER_OCCT_EXPORT_LIBRARIES ${SHAREDCOPPER_OCCT_LIBRARIES} )
     foreach( tk TKDESTL TKDEVRML TKDEGLTF TKDEPLY TKRWMesh )
-        find_library( KICADWEB_OCCT_${tk} NAMES ${tk} REQUIRED )
-        list( APPEND KICADWEB_OCCT_EXPORT_LIBRARIES ${KICADWEB_OCCT_${tk}} )
+        find_library( SHAREDCOPPER_OCCT_${tk} NAMES ${tk} REQUIRED )
+        list( APPEND SHAREDCOPPER_OCCT_EXPORT_LIBRARIES ${SHAREDCOPPER_OCCT_${tk}} )
     endforeach()
 
-    set( KICADWEB_STEP_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/step )
-    set( KICADWEB_U3D_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/u3d )
+    set( SHAREDCOPPER_STEP_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/step )
+    set( SHAREDCOPPER_U3D_DIR ${CMAKE_SOURCE_DIR}/pcbnew/exporters/u3d )
     add_library( core_harness_3d_export STATIC
-        ${KICADWEB_STEP_DIR}/exporter_step.cpp
-        ${KICADWEB_STEP_DIR}/glb_utils.cpp
-        ${KICADWEB_STEP_DIR}/kicad3d_info.cpp
-        ${KICADWEB_STEP_DIR}/pcb_export_jobs_3d.cpp
-        ${KICADWEB_STEP_DIR}/step_pcb_model.cpp
-        ${KICADWEB_STEP_DIR}/KI_XCAFDoc_AssemblyGraph.cxx
-        ${KICADWEB_U3D_DIR}/bit_stream_writer.cpp
-        ${KICADWEB_U3D_DIR}/constants.cpp
-        ${KICADWEB_U3D_DIR}/context_manager.cpp
-        ${KICADWEB_U3D_DIR}/data_block.cpp
-        ${KICADWEB_U3D_DIR}/writer.cpp
-        ${KICADWEB_CLI_DIR}/command_pcb_export_3d.cpp
+        ${SHAREDCOPPER_STEP_DIR}/exporter_step.cpp
+        ${SHAREDCOPPER_STEP_DIR}/glb_utils.cpp
+        ${SHAREDCOPPER_STEP_DIR}/kicad3d_info.cpp
+        ${SHAREDCOPPER_STEP_DIR}/pcb_export_jobs_3d.cpp
+        ${SHAREDCOPPER_STEP_DIR}/step_pcb_model.cpp
+        ${SHAREDCOPPER_STEP_DIR}/KI_XCAFDoc_AssemblyGraph.cxx
+        ${SHAREDCOPPER_U3D_DIR}/bit_stream_writer.cpp
+        ${SHAREDCOPPER_U3D_DIR}/constants.cpp
+        ${SHAREDCOPPER_U3D_DIR}/context_manager.cpp
+        ${SHAREDCOPPER_U3D_DIR}/data_block.cpp
+        ${SHAREDCOPPER_U3D_DIR}/writer.cpp
+        ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_3d.cpp
         )
-    target_include_directories( core_harness_3d_export SYSTEM BEFORE PRIVATE ${KICADWEB_OCCT_INCLUDE_DIR} )
+    target_include_directories( core_harness_3d_export SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
     target_include_directories( core_harness_3d_export PRIVATE
         $<TARGET_PROPERTY:pcbnew_kiface_objects,INCLUDE_DIRECTORIES>
         ${CMAKE_SOURCE_DIR}/3d-viewer
@@ -491,9 +491,9 @@ if( EMSCRIPTEN )
     target_compile_definitions( core_harness_3d_export PRIVATE
         $<TARGET_PROPERTY:pcbnew_kiface_objects,COMPILE_DEFINITIONS> )
     # (OCCT's memory report calls mallinfo(), which mimalloc lacks: web/stubs/mallinfo_stub.c)
-    find_library( KICADWEB_MALLINFO_LIBRARY NAMES mallinfo REQUIRED )
-    target_link_libraries( core_harness_3d_export PUBLIC core_harness_common ${KICADWEB_OCCT_EXPORT_LIBRARIES}
-                           ${KICADWEB_MALLINFO_LIBRARY} )
+    find_library( SHAREDCOPPER_MALLINFO_LIBRARY NAMES mallinfo REQUIRED )
+    target_link_libraries( core_harness_3d_export PUBLIC core_harness_common ${SHAREDCOPPER_OCCT_EXPORT_LIBRARIES}
+                           ${SHAREDCOPPER_MALLINFO_LIBRARY} )
     add_dependencies( core_harness_3d_export pcbnew_kiface_objects )
 
     add_executable( kicad-web-core-mcad src/embind.cpp src/embind_sch.cpp src/pcb_exports_3d.cpp )
@@ -509,7 +509,7 @@ if( EMSCRIPTEN )
     target_link_libraries( kicad-web-core-mcad PRIVATE core_harness_common core_harness_3d_export
                            pcbnew_core_registrars )
     target_link_options( kicad-web-core-mcad PRIVATE
-        ${KICADWEB_LINK_COMMON}
+        ${SHAREDCOPPER_LINK_COMMON}
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
         -sEXPORTED_RUNTIME_METHODS=FS

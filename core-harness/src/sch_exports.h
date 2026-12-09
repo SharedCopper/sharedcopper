@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: kicad-cli's schematic plots and netlist exports in the core (M10 f), for the server's export jobs.
+ * SharedCopper: kicad-cli's schematic plots and netlist exports in the core (M10 f), for the server's export jobs.
  *
  * Each fills kicad-cli's job as its command does (CLI::SCH_EXPORT_PLOT_COMMAND::doPerform(),
  * CLI::SCH_EXPORT_NETLIST_COMMAND::doPerform(): the same option names and defaults) and runs KiCad's own job
@@ -10,12 +10,12 @@
  * (sch_fields_table.h).
  */
 
-#ifndef KICADWEB_SCH_EXPORTS_H
-#define KICADWEB_SCH_EXPORTS_H
+#ifndef SHAREDCOPPER_SCH_EXPORTS_H
+#define SHAREDCOPPER_SCH_EXPORTS_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// `kicad-cli sch export <format>`: {"format": "pdf"|"svg"|"dxf"|"ps"|"png", kicad-cli's options by their names
 /// ("theme", "black-and-white", "exclude-drawing-sheet", "default-font", "draw-hop-over", "pages", "drawing-sheet",
@@ -28,6 +28,6 @@ std::string SchPlotJob( int aSch, const std::string& aOptionsJson );
 /// "pads"|"allegro", "variant"} -> {"ok", "exitCode", "report", "name" (the netlist's file name), "text", "files":
 /// [{"name" (relative path), "data" (base64)}] (every file written: Allegro's comes with a folder of devices)}.
 std::string SchNetlistJob( int aSch, const std::string& aOptionsJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

@@ -211,7 +211,7 @@ index 7c3b1d1ae4e4e2a4b0b0726e25de4d5ba9dd0143..3602573d1ccaf8ebf82def1fe9bd5cb7
  
      FOOTPRINTS_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id );
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index 0f57f01072ce19a4c0ec3d67062005b428f56ef7..e6283ce750d127cf936549d3a4c20c51da258344 100644
+index b75981e7ca0e4c19836c05453f14e4fa4a4151f4..ac4fcda8517ffb7142ee8e229134587189dfe005 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -787,6 +787,8 @@ if( KICAD_WEB_CORE )

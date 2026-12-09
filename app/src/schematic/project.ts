@@ -122,7 +122,7 @@ export async function openProject(opts: {
     const enc = new TextEncoder();
     const sheets = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(sheetsB64), (c) => c.charCodeAt(0)))) as Record<string, string>;
     for (const [path, text] of Object.entries(sheets)) files[path] = enc.encode(text).buffer as ArrayBuffer;
-    return client.request("kicadweb.sch.v1.Open", { files, root: project.root }, Object.values(files));
+    return client.request("sharedcopper.sch.v1.Open", { files, root: project.root }, Object.values(files));
   });
 
   // ---- The page around it
@@ -218,8 +218,8 @@ export async function openProject(opts: {
       onSheetEdit: (path, change) =>
         session.edit(() =>
           change.name !== undefined
-            ? client.request("kicadweb.schfind.v1.SheetRename", { path, name: change.name })
-            : client.request("kicadweb.schfind.v1.SheetPage", { path, page: change.page ?? "" }),
+            ? client.request("sharedcopper.schfind.v1.SheetRename", { path, name: change.name })
+            : client.request("sharedcopper.schfind.v1.SheetPage", { path, page: change.page ?? "" }),
         ),
     },
     !!board,
@@ -244,13 +244,13 @@ export async function openProject(opts: {
       } catch {
         // (not remembered)
       }
-      await client.request("kicadweb.schselect.v1.Configure", { allowPinSwaps: on });
+      await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: on });
       await inspector?.refresh();
     },
   });
   // eeschema's pin swap preference as this browser left it
   try {
-    if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("kicadweb.schselect.v1.Configure", { allowPinSwaps: true });
+    if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
   } catch {
     // (KiCad's default: off)
   }
@@ -431,7 +431,7 @@ export async function openProject(opts: {
   session.onChange(() => {
     if (session.serverSeq === sheetsSeq) return;
     sheetsSeq = session.serverSeq;
-    void client.request("kicadweb.sch.v1.Sheets", {}).then(({ sheets }) => pane.updateSheets(sheets));
+    void client.request("sharedcopper.sch.v1.Sheets", {}).then(({ sheets }) => pane.updateSheets(sheets));
     void sheetPins.refresh();
     // (someone's edit may change a symbol's footprint, reference or value: CvPcb's list follows)
     void footprints.refresh();
@@ -632,7 +632,7 @@ export async function openProject(opts: {
 
   /** Show the sheet the first item is on and select the items there; the first item's position. */
   const showAndSelect = async (kiids: string[]) => {
-    const { items } = await client.request("kicadweb.schcollab.v1.List", {});
+    const { items } = await client.request("sharedcopper.schcollab.v1.List", {});
     const item = items.find((i) => i.kiid === kiids[0]);
     if (!item) throw new Error(`no item ${kiids[0]}`);
     const sheet = pane.sheets.find((s) => s.file === item.parent);
@@ -651,11 +651,11 @@ export async function openProject(opts: {
     /** The schematic's collaboration session (sch:<project id>). */
     session,
     /** Every sheet file as this page's core saves it now. */
-    save: () => client.request("kicadweb.schcollab.v1.Save", {}).then((r) => r.files),
+    save: () => client.request("sharedcopper.schcollab.v1.Save", {}).then((r) => r.files),
     /** An item's state and sheet file in this page's core ({state: null} when absent). */
-    stateOf: (kiid: string) => client.request("kicadweb.schcollab.v1.StateOf", { kiid }),
+    stateOf: (kiid: string) => client.request("sharedcopper.schcollab.v1.StateOf", { kiid }),
     /** The schematic's items, sorted by sheet file and KIID. */
-    items: (file?: string) => client.request("kicadweb.schcollab.v1.List", { file }).then((r) => r.items),
+    items: (file?: string) => client.request("sharedcopper.schcollab.v1.List", { file }).then((r) => r.items),
     /** eeschema's tools (selection, M/G moves, R, X/Y, Delete, the drawing tools) on this page, and its selection filter. */
     tools,
     /** eeschema's drawing tools on this page (drawing.ts): setTool, click, key, and the label dialog. */
@@ -685,10 +685,10 @@ export async function openProject(opts: {
     /** eeschema's Schematic Setup. */
     setup,
     /** The sheets as the core lists them now. */
-    coreSheets: () => client.request("kicadweb.sch.v1.Sheets", {}).then((r) => r.sheets),
+    coreSheets: () => client.request("sharedcopper.sch.v1.Sheets", {}).then((r) => r.sheets),
     /** Select by KIID (the item's sheet shown, zoomed in on it); its position. */
     showAndSelect,
-    drawState: () => client.request("kicadweb.schdraw.v1.Configure", {}),
+    drawState: () => client.request("sharedcopper.schdraw.v1.Configure", {}),
     filterPanel,
     /**
      * Edits by KIID as a user makes them: the item's sheet shown, the item selected with eeschema's
@@ -704,36 +704,36 @@ export async function openProject(opts: {
     },
     remove: async (kiids: string[]) => {
       const at = await showAndSelect(kiids);
-      return tools.edit(() => client.request("kicadweb.schedit.v1.Delete", { x: at.x, y: at.y }));
+      return tools.edit(() => client.request("sharedcopper.schedit.v1.Delete", { x: at.x, y: at.y }));
     },
     /** What a long press at (x, y) nm would offer (eeschema's clarification candidates). */
-    probeDisambiguate: (x: number, y: number) => client.request("kicadweb.schselect.v1.Disambiguate", { x, y, mods: 0 }),
+    probeDisambiguate: (x: number, y: number) => client.request("sharedcopper.schselect.v1.Disambiguate", { x, y, mods: 0 }),
     /** What M at (x, y) nm with nothing selected would do: move (cancelled at once) or ask (`pending`). */
     probeMove: async (x: number, y: number) => {
-      await client.request("kicadweb.schselect.v1.Cancel", {});
-      const r = await client.request("kicadweb.schedit.v1.MoveBegin", { drag: false, x, y });
-      if (r.ok) await client.request("kicadweb.schedit.v1.MoveCancel", {});
+      await client.request("sharedcopper.schselect.v1.Cancel", {});
+      const r = await client.request("sharedcopper.schedit.v1.MoveBegin", { drag: false, x, y });
+      if (r.ok) await client.request("sharedcopper.schedit.v1.MoveCancel", {});
       return r;
     },
     rotate: async (kiids: string[], clockwise = false) => {
       const at = await showAndSelect(kiids);
-      return tools.edit(() => client.request("kicadweb.schedit.v1.Rotate", { clockwise, x: at.x, y: at.y }));
+      return tools.edit(() => client.request("sharedcopper.schedit.v1.Rotate", { clockwise, x: at.x, y: at.y }));
     },
     setProps: (kiid: string, values: Record<string, string | number | boolean>) =>
-      session.edit(() => client.request("kicadweb.schedit.v1.SetProps", { kiid, values })),
+      session.edit(() => client.request("sharedcopper.schedit.v1.SetProps", { kiid, values })),
     /** A symbol's or sheet's field (as the Properties panel sets it). */
     setField: (kiid: string, field: { name: string; text?: string; visible?: boolean }) =>
-      session.edit(() => client.request("kicadweb.schedit.v1.SetField", { kiid, field })),
+      session.edit(() => client.request("sharedcopper.schedit.v1.SetField", { kiid, field })),
     /** eeschema's Annotate with the dialog's options (one edit). */
-    annotate: (options: Partial<SchAnnotateOptions>) => session.edit(() => client.request("kicadweb.schannotate.v1.Annotate", options)),
+    annotate: (options: Partial<SchAnnotateOptions>) => session.edit(() => client.request("sharedcopper.schannotate.v1.Annotate", options)),
     undo: () => session.undo(),
     redo: () => session.redo(),
     /** Commit a potential net chain under a name (desktop KiCad's Create Net Chain; the page has no tool for it yet). */
     createNetChain: async (name: string, index = 0) => {
-      const { potentials } = await client.request("kicadweb.schsetup.v1.NetChainPotentials", {});
+      const { potentials } = await client.request("sharedcopper.schsetup.v1.NetChainPotentials", {});
       const p = potentials[index];
       if (!p) return { ok: false, ops: [], error: "no potential net chain" };
-      return session.edit(() => client.request("kicadweb.schsetup.v1.NetChainCreate", { name, from: p.from, to: p.to }));
+      return session.edit(() => client.request("sharedcopper.schsetup.v1.NetChainCreate", { name, from: p.from, to: p.to }));
     },
     /** eeschema's Find and Replace and net navigator. */
     findPanel,
@@ -742,7 +742,7 @@ export async function openProject(opts: {
     plotPanel,
     netlistPanel,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
-    boardPieces: () => client.request("kicadweb.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
+    boardPieces: () => client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,
     setMode,
     mode: () => mode,
@@ -752,16 +752,16 @@ export async function openProject(opts: {
     hitTest: (x: number, y: number) => pane.hitTest({ x, y }),
     describe: describeHit,
     probe: (refs: string[]) => pane.probe(refs, true),
-    findSymbols: (refs: string[]) => client.request("kicadweb.sch.v1.FindSymbols", { refs }).then((r) => r.symbols),
-    netSheets: (net: string) => client.request("kicadweb.sch.v1.NetSheets", { net }).then((r) => r.sheets),
+    findSymbols: (refs: string[]) => client.request("sharedcopper.sch.v1.FindSymbols", { refs }).then((r) => r.symbols),
+    netSheets: (net: string) => client.request("sharedcopper.sch.v1.NetSheets", { net }).then((r) => r.sheets),
     /** CSS point (page coordinates) where a schematic point (nm) is drawn now. */
     toClient(x: number, y: number) {
       const p = pane.view.worldToCss(x, y);
       const r = $("sch-canvas").getBoundingClientRect();
       return p ? { x: r.left + p.x, y: r.top + p.y } : null;
     },
-    snapshot: () => client.request("kicadweb.viewer.v1.Snapshot", { surface: "sch" }),
+    snapshot: () => client.request("sharedcopper.viewer.v1.Snapshot", { surface: "sch" }),
   };
-  Object.assign((window as unknown as { kicadweb: object }).kicadweb ?? {}, { project: api });
+  Object.assign((window as unknown as { sharedcopper: object }).sharedcopper ?? {}, { project: api });
   return api;
 }

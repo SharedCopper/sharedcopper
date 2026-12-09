@@ -1,19 +1,19 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: VIEW_CONTROLS for a view with no window. KiCad's tools read the pointer through the
+ * SharedCopper: VIEW_CONTROLS for a view with no window. KiCad's tools read the pointer through the
  * tool manager's view controls (WX_VIEW_CONTROLS in pcbnew); here the web UI reports the pointer
  * (world coordinates) with each call into an interactive tool, and nothing warps or pans.
  */
 
-#ifndef KICADWEB_VIEW_CONTROLS_H
-#define KICADWEB_VIEW_CONTROLS_H
+#ifndef SHAREDCOPPER_VIEW_CONTROLS_H
+#define SHAREDCOPPER_VIEW_CONTROLS_H
 
 #include <gal/graphics_abstraction_layer.h>
 #include <view/view.h>
 #include <view/view_controls.h>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 class WEB_VIEW_CONTROLS : public KIGFX::VIEW_CONTROLS
 {
@@ -65,6 +65,6 @@ public:
 private:
     VECTOR2D m_mouse;
 };
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

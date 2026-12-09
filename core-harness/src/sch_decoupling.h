@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links on the schematic (plans/parity.md M10 h, plans/decoupling-links.md): the
+ * SharedCopper decoupling links on the schematic (plans/parity.md M10 h, plans/decoupling-links.md): the
  * board's dashed capacitor -> IC pin links (decoupling.h) drawn on the schematic's canvas too, as an
  * overlay the page toggles (SchViewerConfigure "decoupling").
  *
@@ -16,8 +16,8 @@
  * SchDecouplingSetBoard (decoupling.h ProjectDecouplingAttach).
  */
 
-#ifndef KICADWEB_SCH_DECOUPLING_H
-#define KICADWEB_SCH_DECOUPLING_H
+#ifndef SHAREDCOPPER_SCH_DECOUPLING_H
+#define SHAREDCOPPER_SCH_DECOUPLING_H
 
 #include "decoupling_common.h"
 
@@ -33,7 +33,7 @@
 class SCH_PIN;
 class SCH_SYMBOL;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 struct SCH_DECOUPLING_LINK
 {
@@ -85,6 +85,6 @@ private:
     const SCH_SHEET_PATH*                                   m_sheet;
     mutable std::optional<std::vector<SCH_DECOUPLING_LINK>> m_links;
 };
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

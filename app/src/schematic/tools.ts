@@ -158,7 +158,7 @@ export class SchematicTools implements ToolHandler {
     }
     const mods = modsOf(e);
     void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
-      this.core.request("kicadweb.schselect.v1.Click", { x: world.x, y: world.y, mods }),
+      this.core.request("sharedcopper.schselect.v1.Click", { x: world.x, y: world.y, mods }),
     ).then((r) => {
       // A click on a pin or a line end starts a wire (or bus, or line) there, as eeschema's does
       const a = r?.autostart;
@@ -181,7 +181,7 @@ export class SchematicTools implements ToolHandler {
     const mods = modsOf(e);
     const css = this.view.worldToCss(world.x, world.y) ?? { x: 0, y: 0 };
     void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
-      this.core.request("kicadweb.schselect.v1.DoubleClick", { x: world.x, y: world.y, mods }),
+      this.core.request("sharedcopper.schselect.v1.DoubleClick", { x: world.x, y: world.y, mods }),
     ).then((r) => {
       if (r && "action" in r && r.action === "enterSheet" && r.sheet) this.events.onEnterSheet?.(r.sheet as string);
     });
@@ -196,12 +196,12 @@ export class SchematicTools implements ToolHandler {
     const start = at.world;
     const mods = modsOf(e);
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
-      this.core.request("kicadweb.schselect.v1.DragStart", { x: start.x, y: start.y, mods }),
+      this.core.request("sharedcopper.schselect.v1.DragStart", { x: start.x, y: start.y, mods }),
     );
     if (!r || r.pending || !("action" in r)) return "none";
     if (r.action === "area") {
       this.areaMoves = new MoveQueue(async (p) => {
-        this.publish(await this.core.request("kicadweb.schselect.v1.AreaMove", { x: p.x, y: p.y }));
+        this.publish(await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }));
       });
       return "box";
     }
@@ -237,7 +237,7 @@ export class SchematicTools implements ToolHandler {
       moves.clear();
       await moves.flush();
     }
-    this.publish(await this.core.request("kicadweb.schselect.v1.AreaEnd", { x: to.x, y: to.y }));
+    this.publish(await this.core.request("sharedcopper.schselect.v1.AreaEnd", { x: to.x, y: to.y }));
   }
 
   // ---- Moves (eeschema's Move and Drag: SCH_MOVE_TOOL in the core)
@@ -256,14 +256,14 @@ export class SchematicTools implements ToolHandler {
     const began = new Promise<boolean>((r) => (resolveBegan = r));
     const moves = new MoveQueue(async (p) => {
       if (!(await began)) return;
-      this.core.notify("kicadweb.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !(this.heldMods & 1) });
+      this.core.notify("sharedcopper.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !(this.heldMods & 1) });
     });
     this.moving = { kind, moves, began, from: at };
     void this.session
       .beginDrag(async () => {
         const r: SchSelectionResult & { error?: string; messages?: string[] } = begin
           ? await begin()
-          : await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
+          : await this.core.request("sharedcopper.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
         if (r.ok) this.publish(r);
         for (const m of r.messages ?? []) this.events.onMessage?.(m);
         if (!r.ok && begin && r.error) this.events.onMessage?.(r.error);
@@ -284,7 +284,7 @@ export class SchematicTools implements ToolHandler {
   moveKey(drag: boolean, at: Point, choice?: { choice: string; more: boolean }) {
     let pending: SchSelectionResult["pending"];
     void this.beginMove(drag, at, "key", async () => {
-      const r = await this.core.request("kicadweb.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y, ...choice });
+      const r = await this.core.request("sharedcopper.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y, ...choice });
       if (r.ok) return r;
       // Nothing under the pointer is no message (eeschema's M on empty space does nothing)
       pending = r.pending;
@@ -308,13 +308,13 @@ export class SchematicTools implements ToolHandler {
     const at = this.pointer;
     const text = (async () => {
       if (!cut) {
-        const r = await this.core.request("kicadweb.schclip.v1.Copy", { x: at.x, y: at.y });
+        const r = await this.core.request("sharedcopper.schclip.v1.Copy", { x: at.x, y: at.y });
         if (!r.ok) this.events.onMessage?.(r.error ?? "Nothing to copy");
         return r.ok ? (r.text ?? null) : null;
       }
       let text: string | null = null;
       await this.edit(async () => {
-        const r = await this.core.request("kicadweb.schclip.v1.Cut", { x: at.x, y: at.y });
+        const r = await this.core.request("sharedcopper.schclip.v1.Cut", { x: at.x, y: at.y });
         text = r.text ?? null;
         return r;
       });
@@ -357,12 +357,12 @@ export class SchematicTools implements ToolHandler {
       this.events.onMessage?.("Nothing to paste");
       return;
     }
-    await this.startPasteMove((at) => this.core.request("kicadweb.schclip.v1.Paste", { text: content!, x: at.x, y: at.y }));
+    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Paste", { text: content!, x: at.x, y: at.y }));
   }
 
   /** Ctrl+D: eeschema's Duplicate of the selection (or the item under the pointer), following the pointer. */
   async duplicate() {
-    await this.startPasteMove((at) => this.core.request("kicadweb.schclip.v1.Duplicate", { x: at.x, y: at.y }));
+    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Duplicate", { x: at.x, y: at.y }));
   }
 
   private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>) {
@@ -382,7 +382,7 @@ export class SchematicTools implements ToolHandler {
     await m.moves.flush();
     if (!(await m.began)) return;
     await this.session.endDrag(async () => {
-      const r = await this.core.request("kicadweb.schedit.v1.MoveEnd", {});
+      const r = await this.core.request("sharedcopper.schedit.v1.MoveEnd", {});
       this.publish(r);
       return r;
     });
@@ -397,10 +397,10 @@ export class SchematicTools implements ToolHandler {
     await m.moves.flush();
     if (!(await m.began)) return;
     await this.session.endDrag(async () => {
-      await this.core.request("kicadweb.schedit.v1.MoveCancel", {});
+      await this.core.request("sharedcopper.schedit.v1.MoveCancel", {});
       return {} as Record<string, never>;
     });
-    this.publish(await this.core.request("kicadweb.schselect.v1.Get", {}));
+    this.publish(await this.core.request("sharedcopper.schselect.v1.Get", {}));
   }
 
   // ---- Keyboard (eeschema's keys)
@@ -424,8 +424,8 @@ export class SchematicTools implements ToolHandler {
         if (!ok) return;
         const r =
           k === "r"
-            ? await this.core.request("kicadweb.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y })
-            : await this.core.request("kicadweb.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y });
+            ? await this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y })
+            : await this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y });
         this.publish(r);
       });
       return true;
@@ -436,7 +436,7 @@ export class SchematicTools implements ToolHandler {
       if (this.moving) {
         const at = this.pointer;
         void this.moving.began.then(async (ok) => {
-          if (ok) this.publish(await this.core.request("kicadweb.schedit.v1.Swap", { kind: "swap", x: at.x, y: at.y }));
+          if (ok) this.publish(await this.core.request("sharedcopper.schedit.v1.Swap", { kind: "swap", x: at.x, y: at.y }));
         });
       } else void this.swap("swap");
       return true;
@@ -475,15 +475,15 @@ export class SchematicTools implements ToolHandler {
         this.moveKey(k === "g", at);
         return true;
       case "r":
-        void this.edit(() => this.core.request("kicadweb.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y }));
+        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y }));
         return true;
       case "x":
       case "y":
         // eeschema: X mirrors horizontally, Y vertically
-        void this.edit(() => this.core.request("kicadweb.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y }));
+        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y }));
         return true;
       case "delete":
-        void this.edit(() => this.core.request("kicadweb.schedit.v1.Delete", { x: at.x, y: at.y }));
+        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Delete", { x: at.x, y: at.y }));
         return true;
     }
     return false;
@@ -492,18 +492,18 @@ export class SchematicTools implements ToolHandler {
   /** Esc with nothing moving: clear the selection (true if there was one). */
   async cancel() {
     this.menu.cancel();
-    const r = await this.core.request("kicadweb.schselect.v1.Cancel", {});
+    const r = await this.core.request("sharedcopper.schselect.v1.Cancel", {});
     this.publish(r);
     return r.cleared === "selection";
   }
 
   /** Replace the selection (cross-probing, test hooks). */
   async select(kiids: string[]) {
-    this.publish(await this.core.request("kicadweb.schselect.v1.Set", { kiids }));
+    this.publish(await this.core.request("sharedcopper.schselect.v1.Set", { kiids }));
   }
 
   async refresh() {
-    this.publish(await this.core.request("kicadweb.schselect.v1.Get", {}));
+    this.publish(await this.core.request("sharedcopper.schselect.v1.Get", {}));
   }
 
   /** eeschema's Swap (Alt+S), Swap Pins, Swap Pin Labels or Swap Unit Labels on the selection; why
@@ -511,7 +511,7 @@ export class SchematicTools implements ToolHandler {
   swap(kind: SchSwapKind) {
     const at = this.pointer;
     return this.edit(async () => {
-      const r = await this.core.request("kicadweb.schedit.v1.Swap", { kind, x: at.x, y: at.y });
+      const r = await this.core.request("sharedcopper.schedit.v1.Swap", { kind, x: at.x, y: at.y });
       if (r.message) this.events.onMessage?.(r.message);
       return r;
     });
@@ -520,7 +520,7 @@ export class SchematicTools implements ToolHandler {
   /** One of the Attributes menu's toggles on the selection. */
   toggleAttribute(name: SchAttribute) {
     const at = this.pointer;
-    return this.edit(() => this.core.request("kicadweb.schedit.v1.ToggleAttribute", { name, x: at.x, y: at.y }));
+    return this.edit(() => this.core.request("sharedcopper.schedit.v1.ToggleAttribute", { name, x: at.x, y: at.y }));
   }
 
   /** An edit through the collaboration session; the selection after it. */
@@ -570,7 +570,7 @@ export class SchematicTools implements ToolHandler {
     more: boolean,
   ) {
     this.clarify(pending, at, more, (choice, showMore) => {
-      void this.core.request("kicadweb.schselect.v1.Choose", { ...replay, choice, more: showMore }).then((r) => {
+      void this.core.request("sharedcopper.schselect.v1.Choose", { ...replay, choice, more: showMore }).then((r) => {
         if (r.pending) {
           this.showMenu(r.pending, replay, at, true);
           return;
@@ -606,7 +606,7 @@ export class SchematicTools implements ToolHandler {
     at.consumed = true;
     const mods = this.heldMods;
     await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
-      this.core.request("kicadweb.schselect.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
+      this.core.request("sharedcopper.schselect.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
     );
   }
 

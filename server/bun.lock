@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "kicadweb-server",
+      "name": "sharedcopper-server",
       "dependencies": {
         "@better-auth/api-key": "1.7.30",
         "@better-auth/passkey": "1.7.30",

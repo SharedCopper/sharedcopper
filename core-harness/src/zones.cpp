@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb zone tools (see zones.h). Outline drawing follows pcbnew's zone tool
+ * SharedCopper zone tools (see zones.h). Outline drawing follows pcbnew's zone tool
  * (DRAWING_TOOL::DrawZone + ZONE_CREATE_HELPER::OnComplete), fills follow
  * ZONE_FILLER_TOOL::FillAllZones. Derived from KiCad sources (Copyright The KiCad Developers,
  * GPL-3.0-or-later).
@@ -233,16 +233,16 @@ struct EDIT
     std::vector<json>        groups;
     std::vector<BOARD_ITEM*> orphans;
 
-    std::unique_ptr<BOARD_COMMIT> commit() { return KICADWEB::MakeCaptureCommit( tools, &groups, &orphans ); }
+    std::unique_ptr<BOARD_COMMIT> commit() { return SHAREDCOPPER::MakeCaptureCommit( tools, &groups, &orphans ); }
 
     json finish( json aResult = json::object() )
     {
-        json ops = KICADWEB::MergeOpGroups( board, groups );
+        json ops = SHAREDCOPPER::MergeOpGroups( board, groups );
 
         for( BOARD_ITEM* item : orphans )
             delete item;
 
-        KICADWEB::ViewerAfterCommit( board );
+        SHAREDCOPPER::ViewerAfterCommit( board );
         aResult["ok"] = true;
         aResult["ops"] = ops;
         return aResult;
@@ -339,7 +339,7 @@ std::map<int, std::unique_ptr<ZONE_DRAW>> g_draws;
 VECTOR2I snap( int aBoard, double aX, double aY, int aMods )
 {
     VECTOR2D      p( aX, aY );
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
     // Ctrl disables grid snapping, as in pcbnew
     if( tools && tools->GetView() && !( aMods & 2 ) && tools->GetView()->GetGAL()->GetGridSnapping() )
@@ -370,8 +370,8 @@ json drawState( ZONE_DRAW* aDraw )
 /// Create the drawn zone (filled), as ZONE_CREATE_HELPER::commitZone + automatic refill.
 json createZone( int aBoard, ZONE_DRAW& aDraw )
 {
-    BOARD*        board = KICADWEB::GetBoard( aBoard );
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
     if( aDraw.outline.PointCount() < 3 )
         return errorJson( "a zone needs at least 3 corners" );
@@ -412,7 +412,7 @@ json createZone( int aBoard, ZONE_DRAW& aDraw )
 } // namespace
 
 
-std::string KICADWEB::ListNets( int aBoard )
+std::string SHAREDCOPPER::ListNets( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
     json   nets = json::array();
@@ -431,7 +431,7 @@ std::string KICADWEB::ListNets( int aBoard )
 }
 
 
-std::string KICADWEB::ZoneDefaults( int aBoard, int aLayer )
+std::string SHAREDCOPPER::ZoneDefaults( int aBoard, int aLayer )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -447,7 +447,7 @@ std::string KICADWEB::ZoneDefaults( int aBoard, int aLayer )
 }
 
 
-std::string KICADWEB::ZoneInfo( int aBoard, const std::string& aKiid )
+std::string SHAREDCOPPER::ZoneInfo( int aBoard, const std::string& aKiid )
 {
     BOARD* board = GetBoard( aBoard );
     ZONE*  zone = zoneOf( board, aKiid );
@@ -481,7 +481,7 @@ std::string KICADWEB::ZoneInfo( int aBoard, const std::string& aKiid )
 }
 
 
-std::string KICADWEB::ZoneDrawBegin( int aBoard, double aX, double aY, const std::string& aSettingsJson )
+std::string SHAREDCOPPER::ZoneDrawBegin( int aBoard, double aX, double aY, const std::string& aSettingsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -506,7 +506,7 @@ std::string KICADWEB::ZoneDrawBegin( int aBoard, double aX, double aY, const std
 }
 
 
-std::string KICADWEB::ZoneDrawMove( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::ZoneDrawMove( int aBoard, double aX, double aY, int aMods )
 {
     auto it = g_draws.find( aBoard );
 
@@ -518,7 +518,7 @@ std::string KICADWEB::ZoneDrawMove( int aBoard, double aX, double aY, int aMods 
 }
 
 
-std::string KICADWEB::ZoneDrawClick( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::ZoneDrawClick( int aBoard, double aX, double aY, int aMods )
 {
     auto it = g_draws.find( aBoard );
 
@@ -550,7 +550,7 @@ std::string KICADWEB::ZoneDrawClick( int aBoard, double aX, double aY, int aMods
 }
 
 
-std::string KICADWEB::ZoneDrawUndo( int aBoard )
+std::string SHAREDCOPPER::ZoneDrawUndo( int aBoard )
 {
     auto it = g_draws.find( aBoard );
 
@@ -569,7 +569,7 @@ std::string KICADWEB::ZoneDrawUndo( int aBoard )
 }
 
 
-std::string KICADWEB::ZoneDrawFinish( int aBoard )
+std::string SHAREDCOPPER::ZoneDrawFinish( int aBoard )
 {
     auto it = g_draws.find( aBoard );
 
@@ -583,14 +583,14 @@ std::string KICADWEB::ZoneDrawFinish( int aBoard )
 }
 
 
-std::string KICADWEB::ZoneDrawCancel( int aBoard )
+std::string SHAREDCOPPER::ZoneDrawCancel( int aBoard )
 {
     g_draws.erase( aBoard );
     return drawState( nullptr ).dump();
 }
 
 
-std::string KICADWEB::ZoneDrawMode( int aBoard, const std::string& aMode )
+std::string SHAREDCOPPER::ZoneDrawMode( int aBoard, const std::string& aMode )
 {
     auto it = g_draws.find( aBoard );
 
@@ -602,8 +602,8 @@ std::string KICADWEB::ZoneDrawMode( int aBoard, const std::string& aMode )
 }
 
 
-std::string KICADWEB::ZoneSetSettings( int aBoard, const std::string& aKiid, const std::string& aSettingsJson,
-                                       bool aRefill )
+std::string SHAREDCOPPER::ZoneSetSettings( int aBoard, const std::string& aKiid, const std::string& aSettingsJson,
+                                           bool aRefill )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -637,8 +637,8 @@ std::string KICADWEB::ZoneSetSettings( int aBoard, const std::string& aKiid, con
 }
 
 
-std::string KICADWEB::ZoneSetOutline( int aBoard, const std::string& aKiid, const std::string& aOutlineJson,
-                                      bool aRefill )
+std::string SHAREDCOPPER::ZoneSetOutline( int aBoard, const std::string& aKiid, const std::string& aOutlineJson,
+                                          bool aRefill )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -718,7 +718,7 @@ std::string KICADWEB::ZoneSetOutline( int aBoard, const std::string& aKiid, cons
 }
 
 
-std::string KICADWEB::ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill )
+std::string SHAREDCOPPER::ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );

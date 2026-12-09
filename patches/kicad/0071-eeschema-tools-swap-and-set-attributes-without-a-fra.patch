@@ -399,7 +399,7 @@ index 24c32875aa1251091cbbdb7ecc6aa53062cafef2..c84916d7571bf662fe08b8a86023344a
  void SCH_TOOL_BASE<T>::toolClearSelection() const
  {
 diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
-index f5d0d3c6bd820d874e56cf92ceba3dce8a013e95..be4023c76f53812b393e852829730b50b8eea71c 100644
+index df08704bd79be5cd2b2ec2c4b02ec7f94cb08256..bf07cc295116825194cf08032b5a9483077b887c 100644
 --- a/eeschema/tools/sch_tool_base.h
 +++ b/eeschema/tools/sch_tool_base.h
 @@ -121,6 +121,15 @@ protected:

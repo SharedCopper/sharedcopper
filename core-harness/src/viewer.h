@@ -1,28 +1,28 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb board viewer: KiCad's own VIEW + PCB_PAINTER drawing a loaded board through a GAL that
+ * SharedCopper board viewer: KiCad's own VIEW + PCB_PAINTER drawing a loaded board through a GAL that
  * renders into a memory buffer (no window, no wx canvas). The browser Worker copies the buffer into
  * an OffscreenCanvas. One viewer per (board, canvas); all calls on the thread that owns the core.
  *
  * Coordinates: "screen" is canvas pixels, origin top left; "world" is board nanometres.
  */
 
-#ifndef KICADWEB_VIEWER_H
-#define KICADWEB_VIEWER_H
+#ifndef SHAREDCOPPER_VIEWER_H
+#define SHAREDCOPPER_VIEWER_H
 
 #include <cstdint>
 #include <set>
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Create a viewer of the board behind @a aBoardHandle, @a aWidth x @a aHeight pixels, zoomed to
 /// fit. @return a viewer handle > 0, or 0 if there is no such board.
 int ViewerCreate( int aBoardHandle, int aWidth, int aHeight );
 
 /// Create a viewer that draws with KiCad's GPU canvas (GAL_MODERN on WebGPU) straight into the page's
-/// canvas registered as Module.kicadWebGpu.canvases[@a aCanvasKey] (RhiCreateWebGpuDevice()), the
+/// canvas registered as Module.sharedCopperGpu.canvases[@a aCanvasKey] (RhiCreateWebGpuDevice()), the
 /// page having created the GPUDevice first. @return a viewer handle > 0, or 0 if there is no such
 /// board or the GPU canvas cannot be made (ViewerGpuError() says why); the board's other viewers
 /// are left alone then, so the caller can fall back to ViewerCreate().
@@ -153,6 +153,6 @@ std::string ViewerShowDiff( int aViewer, int aBefore, const std::string& aJson )
 
 /// The viewer showing a board (0 if none).
 int ViewerOfBoard( int aBoardHandle );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

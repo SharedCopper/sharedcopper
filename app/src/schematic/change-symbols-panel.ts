@@ -256,7 +256,7 @@ export class ChangeSymbolsPanel {
     this.refEntry.hidden = m !== "reference";
     this.valEntry.hidden = m !== "value";
     this.libEntry.hidden = m !== "libId";
-    let info = await this.deps.core.request("kicadweb.schchange.v1.Info", this.request());
+    let info = await this.deps.core.request("sharedcopper.schchange.v1.Info", this.request());
     if (!info.ok) {
       this.status.textContent = info.error ?? "";
       return;
@@ -265,7 +265,7 @@ export class ChangeSymbolsPanel {
     if (missing.length) {
       // (a library the release does not have stays missing: KiCad reports its symbols as not found)
       await Promise.all(missing.map((l) => this.deps.ensureLibrary(l.nickname).catch(() => undefined)));
-      info = await this.deps.core.request("kicadweb.schchange.v1.Info", this.request());
+      info = await this.deps.core.request("sharedcopper.schchange.v1.Info", this.request());
     }
     const first = !this.info || resetOptions;
     this.info = info;
@@ -319,7 +319,7 @@ export class ChangeSymbolsPanel {
     let report: ReportLine[] = [];
     let processed = 0;
     const r = await this.deps.schematic.edit(async () => {
-      const res = await this.deps.core.request("kicadweb.schchange.v1.Apply", request);
+      const res = await this.deps.core.request("sharedcopper.schchange.v1.Apply", request);
       report = res.messages ?? [];
       processed = res.processed ?? 0;
       return res;

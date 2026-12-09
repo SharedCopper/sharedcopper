@@ -2,7 +2,7 @@
 
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M9). Collaboration design:
 [collab-protocol.md](../design/collab-protocol.md) ("Schematics"). Everything below ran on `sentinel`
-(24 threads, Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3`, KiCad at the pinned commit
+(24 threads, Ubuntu 26.04, Docker), checkout `563fe3c3`, KiCad at the pinned commit
 `4cf93977` with the patch series through 0046.
 
 ## Increment 1: schematic edits as collaboration ops
@@ -100,7 +100,7 @@ GPU, decoupling, exchange), the service image and its deploy test.
 
 eeschema's own `SCH_SELECTION_TOOL`, `SCH_MOVE_TOOL`, `SCH_EDIT_TOOL` and `SCH_LINE_WIRE_BUS_TOOL` run in
 the core without a frame or an event loop, one UI event per call (`core-harness/src/sch_selection.h`;
-KiCad patches 0047–0051, checkout `~/build/KiCadWeb-m9inc2`). Their edits go through the capturing
+KiCad patches 0047–0051, checkout `m9inc2`). Their edits go through the capturing
 commit of increment 1, so what travels is eeschema's result, its clean-up included.
 
 ### Core (`scripts/sch-collab/smoke.sh`)
@@ -157,7 +157,7 @@ which junctions appear and which wires are broken or merged are eeschema's code,
 stages travels as one op group. A label takes its name from the wire's driving label as eeschema's
 does, or from the app's label dialog (text, shape, net class) where eeschema opens its own. R, X and Y
 now also turn items while they move (the edit tool on the move's commit, as eeschema's move loop
-passes those keys on). Checkout `~/build/KiCadWeb-563fe3c3`, the series through 0052.
+passes those keys on). Checkout `563fe3c3`, the series through 0052.
 
 ### Core (`scripts/sch-collab/smoke.sh`)
 
@@ -214,7 +214,7 @@ the sheet, fields autoplaced, R/X/Y before the click, wires trimmed and junction
 then the next unit or another copy in hand. The Properties panel lists an item's properties as
 KiCad's Properties panel does (KiCad's property system, its group and display order) plus a symbol's
 or sheet's fields, and every change is one op group; it stands in for the properties dialogs the core
-leaves out. Built and tested in the second checkout `~/build/KiCadWeb-m9inc2`.
+leaves out. Built and tested in the second checkout `m9inc2`.
 
 ### Core (`scripts/sch-collab/smoke.sh`)
 
@@ -258,7 +258,7 @@ precompressed index, the image 1.12 GB.
 
 ### Every existing suite
 
-All 27 green on the increment's tree (`scripts/compare/m9-all.sh` in `~/build/KiCadWeb-563fe3c3`),
+All 27 green on the increment's tree (`scripts/compare/m9-all.sh` in sentinel tree `563fe3c3`),
 2026-11-24 8:03–9:41 PM PST (04:03–05:41Z), the service image built with its new `symlib` stage.
 
 ## Increment 5: copy and paste, annotation, hierarchical sheets
@@ -318,7 +318,7 @@ and K5 counting symbols when the clipboard held K2's wire.
 
 ### Every existing suite
 
-`scripts/compare/m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on the increment's tree, 2026-11-25
+`scripts/compare/m9-all.sh` in sentinel tree `563fe3c3` on the increment's tree, 2026-11-25
 12:05–2:04 AM PST (08:05–10:04Z): 26 of 27 green in the run, image and deploy test included. The
 board selection test's S3 (Shift+box, `"shiftAdds":false`) failed on Cairo and passed on a rerun alone:
 the flake ISSUES.md records for WebGPU, nothing this increment changes.
@@ -372,5 +372,5 @@ the KiCad 10.0.8 round trip loads and re-saves the file with it.
 ### Every existing suite
 
 All 27 green at once on the increment's tree with the two extras (`scripts/compare/m9-all.sh` in
-`~/build/KiCadWeb-563fe3c3`), 2026-11-25 2:15–3:51 AM PST (10:15–11:51Z), image and deploy test
+sentinel tree `563fe3c3`), 2026-11-25 2:15–3:51 AM PST (10:15–11:51Z), image and deploy test
 included.

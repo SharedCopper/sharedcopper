@@ -2,7 +2,7 @@
 
 Plan: [plans/git-remote-b3b.md](../../plans/git-remote-b3b.md) (parity.md B3, B3b). Design: "Git remote" in
 [collab-protocol.md](../design/collab-protocol.md). Usage and limits: [deploy.md](../deploy.md), "Git: clone,
-pull and push a project". Linux runs on `sentinel` (rbuild checkout `~/build/KiCadWeb-e2ec952c`, the wasm core
+pull and push a project". Linux runs on `sentinel` (rbuild checkout `e2ec952c`, the wasm core
 of B3a's merged tree: B3b changes no core code), Windows runs on noook (Git for Windows), on 2026-11-27.
 
 ## What was built

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb autorouting, the board side (plans/autoroute.md): KiCad's own Specctra conversion
+ * SharedCopper autorouting, the board side (plans/autoroute.md): KiCad's own Specctra conversion
  * (pcbnew/specctra_import_export, KiCad patches 0073-0075). A board goes out as a DSN design for an
  * external router (KiCad's Export Specctra DSN, = `kicad-cli pcb export specctra`) and the router's
  * session comes back in as one capturing commit: one op group, one undo step. The router itself runs
@@ -25,12 +25,12 @@
  *                                   "routable"); missing: every unlocked track and via.
  */
 
-#ifndef KICADWEB_AUTOROUTE_H
-#define KICADWEB_AUTOROUTE_H
+#ifndef SHAREDCOPPER_AUTOROUTE_H
+#define SHAREDCOPPER_AUTOROUTE_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The board as a Specctra DSN design. {"ok", "dsn", "ignoreClasses": [names], "routable": [kiids],
 /// "nets": n (nets to route), "report": [{"severity", "text"}], "ms"}, or {"ok": false, "error"}.
@@ -44,6 +44,6 @@ std::string AutorouteExportDsn( int aBoard, const std::string& aOptionsJson );
 /// {"ok", "ops", "added", "removed", "kept", "skipped" (session items KiCad could not resolve),
 ///  "unconnected" (after), "report", "ms"}, or {"ok": false, "error"} (nothing changed).
 std::string AutorouteImportSes( int aBoard, const std::string& aSes, const std::string& aOptionsJson );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

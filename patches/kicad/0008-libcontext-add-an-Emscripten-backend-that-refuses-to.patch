@@ -11,7 +11,7 @@ jump_fcontext print what happened and abort.  The headless core never
 starts a tool coroutine; a JSPI-based backend can replace this when the
 interactive tools run in the browser.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---

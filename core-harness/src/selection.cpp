@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb selection (see selection.h): PCB_SELECTION_TOOL::Main()'s event dispatch, one UI event
+ * SharedCopper selection (see selection.h): PCB_SELECTION_TOOL::Main()'s event dispatch, one UI event
  * per call; everything it decides is KiCad's PCB_SELECTION_TOOL (KiCad patch 0029). The client
  * filters of SelectionForAction() are EDIT_TOOL's (pcbnew/tools/edit_tool.cpp,
  * edit_tool_move_fct.cpp) and the clarification menu's item texts SELECTION_TOOL::doSelectionMenu()'s
@@ -186,9 +186,9 @@ void detachOverlays( STATE& s )
 /// The board's selection tool, registered on first use; nullptr without a viewer.
 STATE* stateOf( int aBoard )
 {
-    TOOL_MANAGER* tools = KICADWEB::GetToolManager( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
-    if( !tools || !tools->GetView() || !KICADWEB::GetSessionControls( aBoard ) )
+    if( !tools || !tools->GetView() || !SHAREDCOPPER::GetSessionControls( aBoard ) )
         return nullptr;
 
     std::unique_ptr<STATE>& s = g_states[aBoard];
@@ -263,7 +263,7 @@ STATE* stateOf( int aBoard )
         s->view = tools->GetView();
         s->tool->Reset( TOOL_BASE::REDRAW );
 
-        BOARD* board = KICADWEB::GetBoard( aBoard );
+        BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
         for( const KIID& id : s->kiids )
         {
@@ -338,7 +338,7 @@ void startEvent( int aBoard, STATE& s, double aX, double aY, int aMods )
     s.pending.reset();
     s.rejected.reset();
     s.tool->SetModifierState( aMods & 1, aMods & 2, aMods & 4, s.altSkipsHeuristics );
-    KICADWEB::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+    SHAREDCOPPER::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
 }
 
 
@@ -437,7 +437,7 @@ bool actionStopsOnLocked( const std::string& aAction )
 json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, double aY )
 {
     PCB_SELECTION_TOOL& tool = *s.tool;
-    KICADWEB::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+    SHAREDCOPPER::GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
 
     json j;
     bool promoted = false;
@@ -563,7 +563,7 @@ MOUSE_DRAG_ACTION dragActionFrom( const std::string& aName, MOUSE_DRAG_ACTION aD
 
 TRACK_DRAG_ACTION trackDragAction( int aBoard )
 {
-    if( auto* cfg = dynamic_cast<PCBNEW_SETTINGS*>( KICADWEB::GetToolManager( aBoard )->GetSettings() ) )
+    if( auto* cfg = dynamic_cast<PCBNEW_SETTINGS*>( SHAREDCOPPER::GetToolManager( aBoard )->GetSettings() ) )
         return cfg->m_TrackDragAction;
 
     return TRACK_DRAG_ACTION::DRAG;
@@ -594,7 +594,7 @@ std::string run( int aBoard, double aX, double aY, int aMods, std::optional<CHOI
 } // namespace
 
 
-std::string KICADWEB::SelectionConfigure( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::SelectionConfigure( int aBoard, const std::string& aJson )
 {
     STATE* s = stateOf( aBoard );
 
@@ -651,7 +651,7 @@ std::string KICADWEB::SelectionConfigure( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SelectionClick( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SelectionClick( int aBoard, double aX, double aY, int aMods )
 {
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 []( STATE& s, const VECTOR2I& aWhere )
@@ -662,7 +662,7 @@ std::string KICADWEB::SelectionClick( int aBoard, double aX, double aY, int aMod
 }
 
 
-std::string KICADWEB::SelectionDisambiguate( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SelectionDisambiguate( int aBoard, double aX, double aY, int aMods )
 {
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 []( STATE& s, const VECTOR2I& aWhere )
@@ -678,7 +678,7 @@ std::string KICADWEB::SelectionDisambiguate( int aBoard, double aX, double aY, i
 }
 
 
-std::string KICADWEB::SelectionChoose( int aBoard, const std::string& aJson )
+std::string SHAREDCOPPER::SelectionChoose( int aBoard, const std::string& aJson )
 {
     json in = json::parse( aJson, nullptr, false );
 
@@ -719,7 +719,7 @@ std::string KICADWEB::SelectionChoose( int aBoard, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SelectionBrighten( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::SelectionBrighten( int aBoard, const std::string& aKiidsJson )
 {
     STATE* s = stateOf( aBoard );
 
@@ -769,7 +769,7 @@ std::string KICADWEB::SelectionBrighten( int aBoard, const std::string& aKiidsJs
 }
 
 
-std::string KICADWEB::SelectionDoubleClick( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SelectionDoubleClick( int aBoard, double aX, double aY, int aMods )
 {
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 []( STATE& s, const VECTOR2I& aWhere ) -> json
@@ -779,7 +779,7 @@ std::string KICADWEB::SelectionDoubleClick( int aBoard, double aX, double aY, in
 }
 
 
-std::string KICADWEB::SelectionDragStart( int aBoard, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SelectionDragStart( int aBoard, double aX, double aY, int aMods )
 {
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 [&]( STATE& s, const VECTOR2I& aWhere ) -> json
@@ -812,7 +812,7 @@ std::string KICADWEB::SelectionDragStart( int aBoard, double aX, double aY, int 
 }
 
 
-std::string KICADWEB::SelectionAreaMove( int aBoard, double aX, double aY )
+std::string SHAREDCOPPER::SelectionAreaMove( int aBoard, double aX, double aY )
 {
     STATE* s = stateOf( aBoard );
 
@@ -837,7 +837,7 @@ std::string KICADWEB::SelectionAreaMove( int aBoard, double aX, double aY )
 }
 
 
-std::string KICADWEB::SelectionAreaEnd( int aBoard, double aX, double aY )
+std::string SHAREDCOPPER::SelectionAreaEnd( int aBoard, double aX, double aY )
 {
     STATE* s = stateOf( aBoard );
 
@@ -857,7 +857,7 @@ std::string KICADWEB::SelectionAreaEnd( int aBoard, double aX, double aY )
 }
 
 
-std::string KICADWEB::SelectionCancel( int aBoard )
+std::string SHAREDCOPPER::SelectionCancel( int aBoard )
 {
     STATE* s = stateOf( aBoard );
 
@@ -890,7 +890,7 @@ std::string KICADWEB::SelectionCancel( int aBoard )
 }
 
 
-std::string KICADWEB::SelectionSet( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::SelectionSet( int aBoard, const std::string& aKiidsJson )
 {
     STATE* s = stateOf( aBoard );
 
@@ -918,14 +918,14 @@ std::string KICADWEB::SelectionSet( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string KICADWEB::SelectionGet( int aBoard )
+std::string SHAREDCOPPER::SelectionGet( int aBoard )
 {
     STATE* s = stateOf( aBoard );
     return s ? reply( *s ).dump() : noViewer();
 }
 
 
-std::string KICADWEB::SelectionForAction( int aBoard, const std::string& aAction, double aX, double aY )
+std::string SHAREDCOPPER::SelectionForAction( int aBoard, const std::string& aAction, double aX, double aY )
 {
     return run( aBoard, aX, aY, 0, std::nullopt,
                 [&]( STATE& s, const VECTOR2I& ) -> json
@@ -935,7 +935,7 @@ std::string KICADWEB::SelectionForAction( int aBoard, const std::string& aAction
 }
 
 
-std::string KICADWEB::SelectionEndAction( int aBoard )
+std::string SHAREDCOPPER::SelectionEndAction( int aBoard )
 {
     STATE* s = stateOf( aBoard );
 
@@ -949,7 +949,7 @@ std::string KICADWEB::SelectionEndAction( int aBoard )
 }
 
 
-std::string KICADWEB::SelectionCandidates( int aBoard, double aX, double aY )
+std::string SHAREDCOPPER::SelectionCandidates( int aBoard, double aX, double aY )
 {
     STATE* s = stateOf( aBoard );
 
@@ -968,7 +968,7 @@ std::string KICADWEB::SelectionCandidates( int aBoard, double aX, double aY )
 }
 
 
-void KICADWEB::SelectionAfterCommit( int aBoard )
+void SHAREDCOPPER::SelectionAfterCommit( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -1013,7 +1013,7 @@ void KICADWEB::SelectionAfterCommit( int aBoard )
 }
 
 
-void KICADWEB::SelectionViewDetach( int aBoard )
+void SHAREDCOPPER::SelectionViewDetach( int aBoard )
 {
     auto it = g_states.find( aBoard );
 
@@ -1032,14 +1032,14 @@ void KICADWEB::SelectionViewDetach( int aBoard )
 }
 
 
-void KICADWEB::SelectionViewAttach( int aBoard )
+void SHAREDCOPPER::SelectionViewAttach( int aBoard )
 {
     if( g_states.count( aBoard ) )
         stateOf( aBoard );
 }
 
 
-void KICADWEB::SelectionForget( int aBoard )
+void SHAREDCOPPER::SelectionForget( int aBoard )
 {
     g_states.erase( aBoard );
 }

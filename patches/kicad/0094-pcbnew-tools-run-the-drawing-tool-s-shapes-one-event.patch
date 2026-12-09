@@ -3338,7 +3338,7 @@ index 8741975fb917a6bc027a361fbf4d2d715a85f315..d926624e6da936c403a5ec5d43d07bfa
 +#endif
  }
 diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
-index e6e2fc4c75b14a4b25e2de1622069e134a7093d3..59c4ed8bce1744acbd134d1c3e47a84df64297f3 100644
+index e6e2fc4c75b14a4b25e2de1622069e134a7093d3..660a191b8f7474a480a1893e4f1896f76206c049 100644
 --- a/pcbnew/tools/drawing_tool.h
 +++ b/pcbnew/tools/drawing_tool.h
 @@ -24,6 +24,7 @@
@@ -3368,7 +3368,7 @@ index e6e2fc4c75b14a4b25e2de1622069e134a7093d3..59c4ed8bce1744acbd134d1c3e47a84d
  
 +    /*
 +     * The shape tools one event at a time, for a host with no frame and no event loop (the
-+     * KiCadWeb core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
++     * SharedCopper core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
 +     * arcs, Bezier curves and graphic polygons. HostStart() takes the tool's action event (with a
 +     * position when it comes from a hotkey at the pointer), HostEvent() each event the tool's loop
 +     * would wait for: mouse motion and clicks (the pointer is the view controls' mouse position

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: symbols from KiCad's libraries (see sch_symbols.h). Loading is KiCad's s-expression
+ * SharedCopper: symbols from KiCad's libraries (see sch_symbols.h). Loading is KiCad's s-expression
  * library plugin (SCH_IO_KICAD_SEXPR::LoadSymbol) and LIB_SYMBOL::Flatten(), as eeschema's
  * GetLibSymbol() does; the preview is eeschema's own SVG plot of a symbol (PlotSymbolToSVG(), the
  * symbol editor's Export SVG). Compiled against eeschema's headers only (as schematic.cpp).
@@ -60,8 +60,8 @@ SCH_IO_KICAD_SEXPR& plugin()
 } // namespace
 
 
-const LIB_SYMBOL* KICADWEB::SchLibSymbol( const std::string& aLibPath, const std::string& aLib,
-                                          const std::string& aName, std::string* aError )
+const LIB_SYMBOL* SHAREDCOPPER::SchLibSymbol( const std::string& aLibPath, const std::string& aLib,
+                                              const std::string& aName, std::string* aError )
 {
     std::string key = aLibPath + "\n" + aName;
     auto        it = cache().find( key );
@@ -98,8 +98,8 @@ const LIB_SYMBOL* KICADWEB::SchLibSymbol( const std::string& aLibPath, const std
 }
 
 
-std::string KICADWEB::SchLibSymbolPreview( const std::string& aLibPath, const std::string& aLib,
-                                           const std::string& aName, int aUnit, int aBodyStyle )
+std::string SHAREDCOPPER::SchLibSymbolPreview( const std::string& aLibPath, const std::string& aLib,
+                                               const std::string& aName, int aUnit, int aBodyStyle )
 {
     std::string       err;
     const LIB_SYMBOL* sym = SchLibSymbol( aLibPath, aLib, aName, &err );
@@ -141,7 +141,7 @@ std::string KICADWEB::SchLibSymbolPreview( const std::string& aLibPath, const st
     renderSettings.SetDefaultPenWidth( schIUScale.MilsToIU( DEFAULT_LINE_WIDTH_MILS ) );
 
     BOX2I    bbox = GetSymbolPlotBBox( drawn, unit, bodyStyle, false );
-    wxString file = wxFileName::CreateTempFileName( wxS( "kicadweb-symbol" ) );
+    wxString file = wxFileName::CreateTempFileName( wxS( "sharedcopper-symbol" ) );
 
     if( !PlotSymbolToSVG( drawn, drawn, unit, bodyStyle, bbox, renderSettings, false, file ) )
     {
@@ -163,8 +163,8 @@ std::string KICADWEB::SchLibSymbolPreview( const std::string& aLibPath, const st
 }
 
 
-std::string KICADWEB::SchWriteSymbolLibrary( const std::string& aRoot, const std::string& aLib,
-                                             const std::string& aBundleJson )
+std::string SHAREDCOPPER::SchWriteSymbolLibrary( const std::string& aRoot, const std::string& aLib,
+                                                 const std::string& aBundleJson )
 {
     json bundle = json::parse( aBundleJson, nullptr, false );
 

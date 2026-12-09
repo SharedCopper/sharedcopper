@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb headless core: definitions for editor-only symbols that core code references on
+ * SharedCopper headless core: definitions for editor-only symbols that core code references on
  * paths a headless program never takes. Each one says what it is if it ever runs.
  * Compiled into the core harness (core-harness/CMakeLists.txt), native and wasm alike.
  */
@@ -14,7 +14,7 @@
 
 [[noreturn]] static void headlessUnreachable( const char* aWhat )
 {
-    fprintf( stderr, "KiCadWeb headless core: %s is editor-only and not available\n", aWhat );
+    fprintf( stderr, "SharedCopper headless core: %s is editor-only and not available\n", aWhat );
     abort();
 }
 

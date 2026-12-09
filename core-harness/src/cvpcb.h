@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: Assign Footprints (plans/parity.md M10 b), CvPcb's model on KiCad's own code without its
+ * SharedCopper: Assign Footprints (plans/parity.md M10 b), CvPcb's model on KiCad's own code without its
  * frame. The symbols are CvPcb's: the schematic's netlist as eeschema sends it to CvPcb
  * (MAIL_EESCHEMA_NETLIST, after ReadyToNetlist()'s checks) read by KICAD_NETLIST_READER, each with its
  * footprint filters and pin count. The footprint list is KiCad's FOOTPRINT_LIST: one FOOTPRINT_INFO
@@ -14,12 +14,12 @@
  * SCH_EDITOR_CONTROL::AssignFootprints(), patches 0065/0066): one op group on the schematic.
  */
 
-#ifndef KICADWEB_CVPCB_H
-#define KICADWEB_CVPCB_H
+#ifndef SHAREDCOPPER_CVPCB_H
+#define SHAREDCOPPER_CVPCB_H
 
 #include <string>
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// FOOTPRINT_INFO_IMPL::load()'s fields for every footprint of one library folder (@a aLibDir, a
 /// .pretty), read with KiCad's reader: {"ok", "footprints": [[name, description, keywords,
@@ -52,6 +52,6 @@ std::string CvpcbAssign( int aSch, const std::string& aRequestJson );
 
 /// The library folder of a footprint library for this schematic's project (its own table first).
 std::string CvpcbLibraryDir( int aSch, const std::string& aLibRoot, const std::string& aNickname );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

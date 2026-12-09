@@ -111,14 +111,14 @@ export class VariantsPanel {
     } catch {
       // (no storage: the default variant)
     }
-    this.state = await this.deps.core.request("kicadweb.schvariant.v1.List", {});
+    this.state = await this.deps.core.request("sharedcopper.schvariant.v1.List", {});
     if (name && this.state.variants.some((v) => v.name === name)) await this.setCurrent(name, false);
   }
 
   /** Read the variants again (someone's edit may have changed them). */
   async refresh() {
     const before = this.state.current;
-    this.state = await this.deps.core.request("kicadweb.schvariant.v1.List", {});
+    this.state = await this.deps.core.request("sharedcopper.schvariant.v1.List", {});
     // A variant someone removed or renamed while it was shown: the default is shown (KiCad's rule)
     if (before !== this.state.current) {
       this.deps.onCurrent(this.state.current);
@@ -129,7 +129,7 @@ export class VariantsPanel {
 
   /** Show and edit this variant ("" the default): this browser only. */
   async setCurrent(name: string, remember = true) {
-    const r = await this.deps.core.request("kicadweb.schvariant.v1.SetCurrent", { name });
+    const r = await this.deps.core.request("sharedcopper.schvariant.v1.SetCurrent", { name });
     if (!r.ok) {
       this.status.textContent = r.error ?? "";
       return r;
@@ -151,7 +151,7 @@ export class VariantsPanel {
   async edit(request: SchVariantEditRequest) {
     let res: EditResult & Partial<SchVariants> = { ok: false, ops: [] };
     const r = await this.deps.schematic.edit(async () => {
-      res = await this.deps.core.request("kicadweb.schvariant.v1.Edit", request);
+      res = await this.deps.core.request("sharedcopper.schvariant.v1.Edit", request);
       return res;
     });
     if (!r.ok) {

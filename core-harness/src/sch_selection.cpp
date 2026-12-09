@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic selection and editing tools (see sch_selection.h): eeschema's
+ * SharedCopper schematic selection and editing tools (see sch_selection.h): eeschema's
  * SCH_SELECTION_TOOL::Main() and SCH_MOVE_TOOL's move loop, one UI event per call, and SCH_EDIT_TOOL's
  * rotate, mirror and delete on a capturing commit (sch_collab.h). Everything they decide is
  * eeschema's code (KiCad patches 0047, 0048). The clarification menu's item texts are
@@ -110,7 +110,7 @@ struct STATE
     SCH_LINE_WIRE_BUS_TOOL*                     wire = nullptr;
     SCH_DRAWING_TOOLS*                          draw = nullptr;
     KIGFX::VIEW*                                view = nullptr;
-    std::unique_ptr<KICADWEB::WEB_VIEW_CONTROLS> controls;
+    std::unique_ptr<SHAREDCOPPER::WEB_VIEW_CONTROLS> controls;
     std::vector<KIID>                           kiids;
     MOUSE_DRAG_ACTION                           dragAction = MOUSE_DRAG_ACTION::DRAG_SELECTED;
     std::optional<CHOICE>                       choice;
@@ -300,13 +300,13 @@ json runEdit( int aSch, STATE& s, const TOOL_ACTION& aAction, double aX, double 
 {
     s.controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
 
-    std::unique_ptr<SCH_COMMIT> commit = KICADWEB::SchMakeCaptureCommit( aSch );
+    std::unique_ptr<SCH_COMMIT> commit = SHAREDCOPPER::SchMakeCaptureCommit( aSch );
     TOOL_EVENT                  evt = aAction.MakeEvent();
     evt.SetCommit( commit.get() );
     aRun( evt );
 
     bool hover = s.sel->GetSelection().IsHover();
-    json ops = commit->Empty() ? json::array() : KICADWEB::SchPushCaptured( aSch, *commit, aMessage );
+    json ops = commit->Empty() ? json::array() : SHAREDCOPPER::SchPushCaptured( aSch, *commit, aMessage );
 
     if( hover )
         s.sel->ClearSelection( true );
@@ -340,7 +340,7 @@ json editWhileMoving( STATE& s, const TOOL_ACTION& aAction, bool aRotate )
 } // namespace
 
 
-void KICADWEB::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
+void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
 {
     SCHEMATIC*    sch = GetSchematic( aSch );
     TOOL_MANAGER* tools = SchToolManager( aSch );
@@ -435,7 +435,7 @@ void KICADWEB::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
 }
 
 
-KICADWEB::SCH_TOOL_SET KICADWEB::SchTools( int aSch )
+SHAREDCOPPER::SCH_TOOL_SET SHAREDCOPPER::SchTools( int aSch )
 {
     SCH_TOOL_SET out;
 
@@ -446,14 +446,14 @@ KICADWEB::SCH_TOOL_SET KICADWEB::SchTools( int aSch )
 }
 
 
-std::string KICADWEB::SchSelectionReply( int aSch )
+std::string SHAREDCOPPER::SchSelectionReply( int aSch )
 {
     STATE* s = stateOf( aSch );
     return s ? reply( *s ).dump() : noViewer();
 }
 
 
-void KICADWEB::SchToolsViewDetached( int aSch )
+void SHAREDCOPPER::SchToolsViewDetached( int aSch )
 {
     auto it = g_states.find( aSch );
 
@@ -480,7 +480,7 @@ void KICADWEB::SchToolsViewDetached( int aSch )
 }
 
 
-void KICADWEB::SchToolsSheetChanged( int aSch )
+void SHAREDCOPPER::SchToolsSheetChanged( int aSch )
 {
     if( STATE* s = stateOf( aSch ) )
     {
@@ -494,7 +494,7 @@ void KICADWEB::SchToolsSheetChanged( int aSch )
 }
 
 
-void KICADWEB::SchSelectionAfterCommit( int aSch )
+void SHAREDCOPPER::SchSelectionAfterCommit( int aSch )
 {
     STATE* s = stateOf( aSch );
 
@@ -524,7 +524,7 @@ void KICADWEB::SchSelectionAfterCommit( int aSch )
 }
 
 
-std::string KICADWEB::SchSelectionConfigure( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSelectionConfigure( int aSch, const std::string& aJson )
 {
     STATE* s = stateOf( aSch );
 
@@ -574,7 +574,7 @@ std::string KICADWEB::SchSelectionConfigure( int aSch, const std::string& aJson 
 }
 
 
-std::string KICADWEB::SchSelectionClick( int aSch, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SchSelectionClick( int aSch, double aX, double aY, int aMods )
 {
     STATE* s = stateOf( aSch );
 
@@ -591,7 +591,7 @@ std::string KICADWEB::SchSelectionClick( int aSch, double aX, double aY, int aMo
 }
 
 
-std::string KICADWEB::SchSelectionDisambiguate( int aSch, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SchSelectionDisambiguate( int aSch, double aX, double aY, int aMods )
 {
     STATE* s = stateOf( aSch );
 
@@ -603,7 +603,7 @@ std::string KICADWEB::SchSelectionDisambiguate( int aSch, double aX, double aY, 
 }
 
 
-std::string KICADWEB::SchSelectionChoose( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchSelectionChoose( int aSch, const std::string& aJson )
 {
     STATE* s = stateOf( aSch );
 
@@ -642,7 +642,7 @@ std::string KICADWEB::SchSelectionChoose( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchSelectionDoubleClick( int aSch, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SchSelectionDoubleClick( int aSch, double aX, double aY, int aMods )
 {
     STATE* s = stateOf( aSch );
 
@@ -678,7 +678,7 @@ std::string KICADWEB::SchSelectionDoubleClick( int aSch, double aX, double aY, i
 }
 
 
-std::string KICADWEB::SchSelectionDragStart( int aSch, double aX, double aY, int aMods )
+std::string SHAREDCOPPER::SchSelectionDragStart( int aSch, double aX, double aY, int aMods )
 {
     STATE* s = stateOf( aSch );
 
@@ -709,7 +709,7 @@ std::string KICADWEB::SchSelectionDragStart( int aSch, double aX, double aY, int
 }
 
 
-std::string KICADWEB::SchSelectionAreaMove( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchSelectionAreaMove( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -726,7 +726,7 @@ std::string KICADWEB::SchSelectionAreaMove( int aSch, double aX, double aY )
 }
 
 
-std::string KICADWEB::SchSelectionAreaEnd( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchSelectionAreaEnd( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -744,7 +744,7 @@ std::string KICADWEB::SchSelectionAreaEnd( int aSch, double aX, double aY )
 }
 
 
-std::string KICADWEB::SchSelectionCancel( int aSch )
+std::string SHAREDCOPPER::SchSelectionCancel( int aSch )
 {
     STATE* s = stateOf( aSch );
 
@@ -766,7 +766,7 @@ std::string KICADWEB::SchSelectionCancel( int aSch )
 }
 
 
-std::string KICADWEB::SchSelectionSet( int aSch, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::SchSelectionSet( int aSch, const std::string& aKiidsJson )
 {
     STATE* s = stateOf( aSch );
 
@@ -799,14 +799,14 @@ std::string KICADWEB::SchSelectionSet( int aSch, const std::string& aKiidsJson )
 }
 
 
-std::string KICADWEB::SchSelectionGet( int aSch )
+std::string SHAREDCOPPER::SchSelectionGet( int aSch )
 {
     STATE* s = stateOf( aSch );
     return s ? reply( *s ).dump() : noViewer();
 }
 
 
-std::string KICADWEB::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
+std::string SHAREDCOPPER::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -835,8 +835,8 @@ std::string KICADWEB::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
 }
 
 
-std::string KICADWEB::SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice,
-                                     bool aMore )
+std::string SHAREDCOPPER::SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice,
+                                         bool aMore )
 {
     STATE* s = stateOf( aSch );
 
@@ -851,7 +851,7 @@ std::string KICADWEB::SchMoveChoose( int aSch, bool aDrag, double aX, double aY,
 }
 
 
-std::string KICADWEB::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMMIT> aCommit, double aX, double aY )
+std::string SHAREDCOPPER::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMMIT> aCommit, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -884,7 +884,7 @@ std::string KICADWEB::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMMIT> 
 }
 
 
-void KICADWEB::SchMoveTo( int aSch, double aX, double aY, bool aSnap )
+void SHAREDCOPPER::SchMoveTo( int aSch, double aX, double aY, bool aSnap )
 {
     STATE* s = stateOf( aSch );
 
@@ -897,7 +897,7 @@ void KICADWEB::SchMoveTo( int aSch, double aX, double aY, bool aSnap )
 }
 
 
-std::string KICADWEB::SchMoveEnd( int aSch )
+std::string SHAREDCOPPER::SchMoveEnd( int aSch )
 {
     STATE* s = stateOf( aSch );
 
@@ -920,7 +920,7 @@ std::string KICADWEB::SchMoveEnd( int aSch )
 }
 
 
-void KICADWEB::SchMoveCancel( int aSch )
+void SHAREDCOPPER::SchMoveCancel( int aSch )
 {
     auto it = g_states.find( aSch );
 
@@ -938,7 +938,7 @@ void KICADWEB::SchMoveCancel( int aSch )
 }
 
 
-std::string KICADWEB::SchEditRotate( int aSch, bool aClockwise, double aX, double aY )
+std::string SHAREDCOPPER::SchEditRotate( int aSch, bool aClockwise, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -954,7 +954,7 @@ std::string KICADWEB::SchEditRotate( int aSch, bool aClockwise, double aX, doubl
 }
 
 
-std::string KICADWEB::SchEditMirror( int aSch, bool aVertical, double aX, double aY )
+std::string SHAREDCOPPER::SchEditMirror( int aSch, bool aVertical, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -970,7 +970,7 @@ std::string KICADWEB::SchEditMirror( int aSch, bool aVertical, double aX, double
 }
 
 
-std::string KICADWEB::SchEditDeleteSelection( int aSch, double aX, double aY )
+std::string SHAREDCOPPER::SchEditDeleteSelection( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -1021,7 +1021,7 @@ bool attributeOf( SCH_ITEM* aItem, const std::string& aName, const SCH_SHEET_PAT
 } // namespace
 
 
-std::string KICADWEB::SchEditSwap( int aSch, const std::string& aKind, double aX, double aY )
+std::string SHAREDCOPPER::SchEditSwap( int aSch, const std::string& aKind, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -1094,7 +1094,7 @@ std::string KICADWEB::SchEditSwap( int aSch, const std::string& aKind, double aX
 }
 
 
-std::string KICADWEB::SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY )
+std::string SHAREDCOPPER::SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -1120,7 +1120,7 @@ std::string KICADWEB::SchEditToggleAttribute( int aSch, const std::string& aName
 }
 
 
-std::string KICADWEB::SchSelectionActions( int aSch )
+std::string SHAREDCOPPER::SchSelectionActions( int aSch )
 {
     STATE*     s = stateOf( aSch );
     SCHEMATIC* sch = GetSchematic( aSch );

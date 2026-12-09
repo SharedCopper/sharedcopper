@@ -1,13 +1,13 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb decoupling links (plans/decoupling-links.md): what the board's links (decoupling.h) and the
+ * SharedCopper decoupling links (plans/decoupling-links.md): what the board's links (decoupling.h) and the
  * schematic's (sch_decoupling.h) share. Common headers only: it is built with the schematic's harness
  * (eeschema's include path) and used by the board's (pcbnew's).
  */
 
-#ifndef KICADWEB_DECOUPLING_COMMON_H
-#define KICADWEB_DECOUPLING_COMMON_H
+#ifndef SHAREDCOPPER_DECOUPLING_COMMON_H
+#define SHAREDCOPPER_DECOUPLING_COMMON_H
 
 #include <gal/color4d.h>
 #include <layer_ids.h>
@@ -26,7 +26,7 @@ namespace KIGFX
 class GAL;
 }
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// The footprint (and symbol) field that names the part a capacitor decouples.
 inline constexpr const char* DECOUPLES_FIELD = "Decouples";
@@ -98,6 +98,6 @@ void SchDecouplingBoardChanged( int aBoard );
 /// KIID or null), "partSheet" (path or null), "pin" (number or null), "net", "how": "field" | "matched"
 /// | "nearest" | "part", "from": [x, y], "to": [x, y] (nm), "problem"?}, by capacitor reference.
 std::string SchListDecouplingLinks( int aSch );
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

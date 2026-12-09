@@ -72,7 +72,7 @@ export class PcbDrawingTool implements ToolHandler {
     this.menu = new PopupMenu(host);
     this.motions = new MoveQueue(async (p) => {
       if (!this.active) return;
-      this.publish(await this.core.request("kicadweb.pcbdraw.v1.Event", { type: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 }));
+      this.publish(await this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 }));
     });
   }
 
@@ -93,7 +93,7 @@ export class PcbDrawingTool implements ToolHandler {
       this.motions.clear();
       await this.motions.flush();
       const r = await this.call(() =>
-        this.core.request("kicadweb.pcbdraw.v1.Tool", {
+        this.core.request("sharedcopper.pcbdraw.v1.Tool", {
           tool,
           arcMode: opts.arcMode,
           at: opts.at ? [opts.at.x, opts.at.y] : undefined,
@@ -106,7 +106,7 @@ export class PcbDrawingTool implements ToolHandler {
 
   /** Make @a layer the active layer (the shape in progress moves to it). */
   setLayer(layer: number) {
-    return this.serial(() => this.call(() => this.core.request("kicadweb.pcbdraw.v1.Layer", { layer })));
+    return this.serial(() => this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Layer", { layer })));
   }
 
   /** One of the tool's actions (the keys, the hint card's buttons, the context menu). */
@@ -114,7 +114,7 @@ export class PcbDrawingTool implements ToolHandler {
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
-      const r = await this.call(() => this.core.request("kicadweb.pcbdraw.v1.Event", { type: "action", action, arcMode }));
+      const r = await this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "action", action, arcMode }));
       // A mode or posture change shows at once (pcbnew posts a refresh)
       if (r.tool && (action === "arcMode" || action === "cycleArcMode" || action === "arcPosture")) this.motions.push({ ...this.pointer, mods: 0 });
       return r;
@@ -206,8 +206,8 @@ export class PcbDrawingTool implements ToolHandler {
       await this.motions.flush();
       if (!this.active) return this.state;
       // Where the pointer is first (a tap has no hover), then the click there
-      await this.core.request("kicadweb.pcbdraw.v1.Event", { type: "motion", x: world.x, y: world.y, mods });
-      return this.call(() => this.core.request("kicadweb.pcbdraw.v1.Event", { type, x: world.x, y: world.y, mods }));
+      await this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "motion", x: world.x, y: world.y, mods });
+      return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type, x: world.x, y: world.y, mods }));
     });
   }
 

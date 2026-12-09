@@ -2,7 +2,7 @@
 
 Plan: [plans/git-sync-b3c.md](../../plans/git-sync-b3c.md) (parity.md B3, B3c). Usage, settings and the GitHub
 App's setup: [deploy.md](../deploy.md), "Mirrors: GitHub or another git host (B3c)". Linux runs on `sentinel`
-(rbuild checkout `~/build/KiCadWeb-4ab2c52e`; B3c changes no core code: the wasm core from `scripts/core-image.sh`,
+(rbuild checkout `4ab2c52e`; B3c changes no core code: the wasm core from `scripts/core-image.sh`,
 the image's cached core stage of master),
 Windows runs on noook (Git for Windows 2.56.1, Node 26.13), on 2026-11-27.
 

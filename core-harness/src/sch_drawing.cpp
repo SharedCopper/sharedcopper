@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb schematic drawing tools (see sch_drawing.h): eeschema's SCH_LINE_WIRE_BUS_TOOL and
+ * SharedCopper schematic drawing tools (see sch_drawing.h): eeschema's SCH_LINE_WIRE_BUS_TOOL and
  * SCH_DRAWING_TOOLS one UI event per call, their edits on a capturing commit (sch_collab.h). What
  * the label dialog does with what it is given (escaping, the shape, the net class field) is
  * DIALOG_LABEL_PROPERTIES::TransferDataFromWindow()'s. Derived from KiCad sources (Copyright The
@@ -231,7 +231,7 @@ std::map<int, STATE> g_states;
 json stateJson( int aSch )
 {
     STATE&                 st = g_states[aSch];
-    KICADWEB::SCH_TOOL_SET t = KICADWEB::SchTools( aSch );
+    SHAREDCOPPER::SCH_TOOL_SET t = SHAREDCOPPER::SchTools( aSch );
     EESCHEMA_SETTINGS*     cfg = settings();
 
     json j;
@@ -271,7 +271,7 @@ json pushLines( int aSch, STATE& st, const wxString& aMessage )
     if( !commit || commit->Empty() )
         return json::array();
 
-    return KICADWEB::SchPushCaptured( aSch, *commit, aMessage );
+    return SHAREDCOPPER::SchPushCaptured( aSch, *commit, aMessage );
 }
 
 
@@ -381,7 +381,7 @@ bool applyProps( SCH_ITEM* aItem, const json& aProps, json& aDefaults )
 
 
 /// Drop whatever the active tool has in progress (Esc, another tool, another sheet).
-bool dropInProgress( int aSch, STATE& st, const KICADWEB::SCH_TOOL_SET& t )
+bool dropInProgress( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t )
 {
     bool dropped = false;
 
@@ -416,14 +416,14 @@ bool dropInProgress( int aSch, STATE& st, const KICADWEB::SCH_TOOL_SET& t )
     }
 
     if( dropped )
-        KICADWEB::SchViewerRefresh( aSch );
+        SHAREDCOPPER::SchViewerRefresh( aSch );
 
     return dropped;
 }
 
 
 /// The pointer, as the tool dispatcher puts it before an event.
-void pointerAt( const KICADWEB::SCH_TOOL_SET& t, double aX, double aY )
+void pointerAt( const SHAREDCOPPER::SCH_TOOL_SET& t, double aX, double aY )
 {
     if( t.controls )
         t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
@@ -449,7 +449,7 @@ std::string relativeName( SCHEMATIC& aSch, const wxString& aAbsolute )
 /// files the hierarchy has (a sheet can be another instance of one of those).
 json sheetDefaults( int aSch, SCH_SHEET* aSheet )
 {
-    SCHEMATIC* sch = KICADWEB::GetSchematic( aSch );
+    SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aSch );
     json       d;
     d["name"] = utf8( aSheet->GetName() );
     d["file"] = utf8( aSheet->GetFileName() );
@@ -626,7 +626,7 @@ void applySheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_COMMIT& aCommit, c
 } // namespace
 
 
-std::string KICADWEB::SchDrawTool( int aSch, const std::string& aTool )
+std::string SHAREDCOPPER::SchDrawTool( int aSch, const std::string& aTool )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -655,7 +655,7 @@ std::string KICADWEB::SchDrawTool( int aSch, const std::string& aTool )
 }
 
 
-std::string KICADWEB::SchDrawConfigure( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchDrawConfigure( int aSch, const std::string& aJson )
 {
     json               in = json::parse( aJson, nullptr, false );
     EESCHEMA_SETTINGS* cfg = settings();
@@ -676,13 +676,13 @@ std::string KICADWEB::SchDrawConfigure( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchDrawState( int aSch )
+std::string SHAREDCOPPER::SchDrawState( int aSch )
 {
     return stateJson( aSch ).dump();
 }
 
 
-std::string KICADWEB::SchDrawBegin( int aSch, double aX, double aY, bool aSnap, const std::string& aProps )
+std::string SHAREDCOPPER::SchDrawBegin( int aSch, double aX, double aY, bool aSnap, const std::string& aProps )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -807,7 +807,7 @@ std::string KICADWEB::SchDrawBegin( int aSch, double aX, double aY, bool aSnap, 
 }
 
 
-void KICADWEB::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
+void SHAREDCOPPER::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -834,7 +834,7 @@ void KICADWEB::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
 }
 
 
-std::string KICADWEB::SchDrawClick( int aSch, double aX, double aY, bool aSnap, bool aDouble )
+std::string SHAREDCOPPER::SchDrawClick( int aSch, double aX, double aY, bool aSnap, bool aDouble )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -951,7 +951,7 @@ std::string KICADWEB::SchDrawClick( int aSch, double aX, double aY, bool aSnap, 
 }
 
 
-std::string KICADWEB::SchDrawFinish( int aSch )
+std::string SHAREDCOPPER::SchDrawFinish( int aSch )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -971,7 +971,7 @@ std::string KICADWEB::SchDrawFinish( int aSch )
 }
 
 
-std::string KICADWEB::SchDrawUndoSegment( int aSch )
+std::string SHAREDCOPPER::SchDrawUndoSegment( int aSch )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -985,7 +985,7 @@ std::string KICADWEB::SchDrawUndoSegment( int aSch )
 }
 
 
-std::string KICADWEB::SchDrawPosture( int aSch )
+std::string SHAREDCOPPER::SchDrawPosture( int aSch )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -998,7 +998,7 @@ std::string KICADWEB::SchDrawPosture( int aSch )
 }
 
 
-std::string KICADWEB::SchDrawCancel( int aSch )
+std::string SHAREDCOPPER::SchDrawCancel( int aSch )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -1019,7 +1019,7 @@ std::string KICADWEB::SchDrawCancel( int aSch )
 }
 
 
-std::string KICADWEB::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVertical )
+std::string SHAREDCOPPER::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVertical )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -1061,7 +1061,7 @@ std::string KICADWEB::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVerti
 }
 
 
-std::string KICADWEB::SchDrawSheetPlace( int aSch, const std::string& aProps )
+std::string SHAREDCOPPER::SchDrawSheetPlace( int aSch, const std::string& aProps )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
@@ -1109,7 +1109,7 @@ std::string KICADWEB::SchDrawSheetPlace( int aSch, const std::string& aProps )
 }
 
 
-void KICADWEB::SchDrawReset( int aSch )
+void SHAREDCOPPER::SchDrawReset( int aSch )
 {
     auto it = g_states.find( aSch );
 

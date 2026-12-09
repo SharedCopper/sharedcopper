@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb board viewer (see viewer.h). The canvas set-up follows pcbnew's PCB_DRAW_PANEL_GAL
+ * SharedCopper board viewer (see viewer.h). The canvas set-up follows pcbnew's PCB_DRAW_PANEL_GAL
  * (pcbnew/pcb_draw_panel_gal.cpp: DisplayBoard, setDefaultLayerDeps, UpdateColors) and the frame
  * follows EDA_DRAW_PANEL_GAL::DoRePaint, without the wx window. Two GALs:
  *
@@ -87,7 +87,7 @@ const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
     { LAYER_FP_REFERENCES, "Reference designators" },
     { LAYER_FP_TEXT, "Footprint text" },
     { LAYER_RATSNEST, "Ratsnest" },
-    { static_cast<GAL_LAYER_ID>( KICADWEB::DECOUPLING_LAYER ), "Decoupling links" },
+    { static_cast<GAL_LAYER_ID>( SHAREDCOPPER::DECOUPLING_LAYER ), "Decoupling links" },
     { LAYER_DRAWINGSHEET, "Drawing sheet" },
 };
 
@@ -99,8 +99,8 @@ struct VIEWER
     GAL_DISPLAY_OPTIONS                 options;
 
     // Declared before the view and painter, which use the GAL until they go
-    std::unique_ptr<KICADWEB::GPU_CANVAS> gpu;      ///< GAL_MODERN on WebGPU, or
-    std::unique_ptr<KICADWEB::CAIRO_BUFFER_GAL> cairo;    ///< the software canvas
+    std::unique_ptr<SHAREDCOPPER::GPU_CANVAS> gpu;      ///< GAL_MODERN on WebGPU, or
+    std::unique_ptr<SHAREDCOPPER::CAIRO_BUFFER_GAL> cairo;    ///< the software canvas
     KIGFX::GAL*                           gal = nullptr;    ///< whichever of the two draws
 
     std::unique_ptr<PCB_PAINTER>        painter;
@@ -113,7 +113,7 @@ struct VIEWER
     std::unique_ptr<RATSNEST_VIEW_ITEM> localRatsnest;
 
     /// Which part each bypass capacitor belongs to (decoupling.h), on its own overlay layer
-    std::unique_ptr<KICADWEB::DECOUPLING_VIEW_ITEM> decoupling;
+    std::unique_ptr<SHAREDCOPPER::DECOUPLING_VIEW_ITEM> decoupling;
 
     /// The history's visual diff (ViewerShowDiff), or null
     std::shared_ptr<KIGFX::VIEW_OVERLAY> diff;
@@ -161,7 +161,7 @@ struct VIEWER
     ~VIEWER()
     {
         // Commits on the board stop updating this view
-        KICADWEB::SetSessionView( boardHandle, nullptr );
+        SHAREDCOPPER::SetSessionView( boardHandle, nullptr );
 
         // Board items outlive the view; detach them so a later view can take them.
         if( view )
@@ -348,7 +348,7 @@ void addBoard( VIEWER& aViewer )
 
         aViewer.view->Add( aViewer.ratsnest.get() );
 
-        aViewer.decoupling = std::make_unique<KICADWEB::DECOUPLING_VIEW_ITEM>( board );
+        aViewer.decoupling = std::make_unique<SHAREDCOPPER::DECOUPLING_VIEW_ITEM>( board );
         aViewer.view->Add( aViewer.decoupling.get() );
     }
 
@@ -560,7 +560,7 @@ void applyVisibility( VIEWER& aViewer )
         if( !aViewer.showRatsnest )
             view.SetLayerVisible( LAYER_RATSNEST, false );
 
-        view.SetLayerVisible( KICADWEB::DECOUPLING_LAYER, aViewer.showDecoupling );
+        view.SetLayerVisible( SHAREDCOPPER::DECOUPLING_LAYER, aViewer.showDecoupling );
 
         if( preview >= 0 && !view.IsLayerVisible( preview ) )
         {
@@ -626,7 +626,7 @@ std::string g_lastGpuError;
 
 int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 {
-    BOARD* board = KICADWEB::GetBoard( aBoardHandle );
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoardHandle );
 
     if( !board || aWidth <= 0 || aHeight <= 0 )
         return 0;
@@ -642,7 +642,7 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 
         // Board items belong to one view at a time, and the GPU canvas must exist before the view
         // takes them, so a failure leaves the board's current viewers alone
-        v->gpu = KICADWEB::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError );
+        v->gpu = SHAREDCOPPER::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError );
 
         if( !v->gpu )
             return 0;
@@ -651,11 +651,11 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     }
     else
     {
-        v->cairo = std::make_unique<KICADWEB::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->cairo = std::make_unique<SHAREDCOPPER::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
         v->gal = v->cairo.get();
     }
 
-    KICADWEB::ViewerFreeAllOf( aBoardHandle );
+    SHAREDCOPPER::ViewerFreeAllOf( aBoardHandle );
 
     v->gal->SetWorldUnitLength( WORLD_UNIT_LENGTH );
     v->gal->SetGridVisibility( false );
@@ -685,11 +685,11 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     applyVisibility( *v );
 
     // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
-    KICADWEB::SetSessionView( aBoardHandle, v->view.get() );
+    SHAREDCOPPER::SetSessionView( aBoardHandle, v->view.get() );
 
     int handle = g_nextViewer++;
     g_viewers[handle] = std::move( v );
-    KICADWEB::ViewerZoomFit( handle );
+    SHAREDCOPPER::ViewerZoomFit( handle );
     return handle;
 }
 } // namespace
@@ -698,25 +698,25 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 static void applyHighContrastLayers( VIEWER& aViewer );
 
 
-int KICADWEB::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
+int SHAREDCOPPER::ViewerCreate( int aBoardHandle, int aWidth, int aHeight )
 {
     return createViewer( aBoardHandle, aWidth, aHeight, 0 );
 }
 
 
-int KICADWEB::ViewerCreateGpu( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
+int SHAREDCOPPER::ViewerCreateGpu( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 {
     return aCanvasKey > 0 ? createViewer( aBoardHandle, aWidth, aHeight, aCanvasKey ) : 0;
 }
 
 
-std::string KICADWEB::ViewerGpuError()
+std::string SHAREDCOPPER::ViewerGpuError()
 {
     return g_lastGpuError;
 }
 
 
-std::string KICADWEB::ViewerBackend( int aViewer )
+std::string SHAREDCOPPER::ViewerBackend( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -730,19 +730,19 @@ std::string KICADWEB::ViewerBackend( int aViewer )
 }
 
 
-void KICADWEB::ViewerFree( int aViewer )
+void SHAREDCOPPER::ViewerFree( int aViewer )
 {
     g_viewers.erase( aViewer );
 }
 
 
-void KICADWEB::ViewerFreeAllOf( int aBoardHandle )
+void SHAREDCOPPER::ViewerFreeAllOf( int aBoardHandle )
 {
     std::erase_if( g_viewers, [&]( const auto& kv ) { return kv.second->boardHandle == aBoardHandle; } );
 }
 
 
-void KICADWEB::ViewerResize( int aViewer, int aWidth, int aHeight )
+void SHAREDCOPPER::ViewerResize( int aViewer, int aWidth, int aHeight )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -765,7 +765,7 @@ void KICADWEB::ViewerResize( int aViewer, int aWidth, int aHeight )
 }
 
 
-void KICADWEB::ViewerZoomFit( int aViewer )
+void SHAREDCOPPER::ViewerZoomFit( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -789,7 +789,7 @@ void KICADWEB::ViewerZoomFit( int aViewer )
 }
 
 
-void KICADWEB::ViewerPan( int aViewer, double aDx, double aDy )
+void SHAREDCOPPER::ViewerPan( int aViewer, double aDx, double aDy )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -801,7 +801,7 @@ void KICADWEB::ViewerPan( int aViewer, double aDx, double aDy )
 }
 
 
-void KICADWEB::ViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
+void SHAREDCOPPER::ViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -813,7 +813,7 @@ void KICADWEB::ViewerZoom( int aViewer, double aFactor, double aSx, double aSy )
 }
 
 
-void KICADWEB::ViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
+void SHAREDCOPPER::ViewerSetViewport( int aViewer, double aX0, double aY0, double aNmPerPixel )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -826,7 +826,7 @@ void KICADWEB::ViewerSetViewport( int aViewer, double aX0, double aY0, double aN
 }
 
 
-std::string KICADWEB::ViewerCamera( int aViewer )
+std::string SHAREDCOPPER::ViewerCamera( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -844,7 +844,7 @@ std::string KICADWEB::ViewerCamera( int aViewer )
 }
 
 
-bool KICADWEB::ViewerRender( int aViewer, bool aForce )
+bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -906,28 +906,28 @@ bool KICADWEB::ViewerRender( int aViewer, bool aForce )
 }
 
 
-const uint8_t* KICADWEB::ViewerPixels( int aViewer )
+const uint8_t* SHAREDCOPPER::ViewerPixels( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
     return v && v->cairo ? v->cairo->Rgba() : nullptr;
 }
 
 
-int KICADWEB::ViewerWidth( int aViewer )
+int SHAREDCOPPER::ViewerWidth( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
     return v ? v->gal->GetScreenPixelSize().x : 0;
 }
 
 
-int KICADWEB::ViewerHeight( int aViewer )
+int SHAREDCOPPER::ViewerHeight( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
     return v ? v->gal->GetScreenPixelSize().y : 0;
 }
 
 
-std::string KICADWEB::ViewerFrameStats( int aViewer )
+std::string SHAREDCOPPER::ViewerFrameStats( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -960,7 +960,7 @@ std::string KICADWEB::ViewerFrameStats( int aViewer )
 }
 
 
-std::string KICADWEB::ViewerLayers( int aViewer )
+std::string SHAREDCOPPER::ViewerLayers( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -988,7 +988,7 @@ std::string KICADWEB::ViewerLayers( int aViewer )
         j["id"] = (int) layer;
         j["name"] = name;
         j["kind"] = "object";
-        j["color"] = colorHex( layer == KICADWEB::DECOUPLING_LAYER ? KICADWEB::DECOUPLING_COLOR
+        j["color"] = colorHex( layer == SHAREDCOPPER::DECOUPLING_LAYER ? SHAREDCOPPER::DECOUPLING_COLOR
                                                                    : v->colors->GetColor( layer ) );
         j["visible"] = v->view->IsLayerVisible( layer ) && layer != v->previewLayer;
         j["preview"] = previewable( layer );
@@ -999,7 +999,7 @@ std::string KICADWEB::ViewerLayers( int aViewer )
 }
 
 
-void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
+void SHAREDCOPPER::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1024,7 +1024,7 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
         v->board->SetVisibleLayers( visible );
     }
     else if( aLayer >= GAL_LAYER_ID_START && aLayer < GAL_LAYER_ID_END && aLayer != LAYER_RATSNEST
-             && aLayer != LAYER_DRAWINGSHEET && aLayer != KICADWEB::DECOUPLING_LAYER )
+             && aLayer != LAYER_DRAWINGSHEET && aLayer != SHAREDCOPPER::DECOUPLING_LAYER )
     {
         v->board->SetElementVisibility( static_cast<GAL_LAYER_ID>( aLayer ), aVisible );
     }
@@ -1033,7 +1033,7 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
         v->showSheet = aVisible;
     else if( aLayer == LAYER_RATSNEST )
         v->showRatsnest = aVisible;
-    else if( aLayer == KICADWEB::DECOUPLING_LAYER )
+    else if( aLayer == SHAREDCOPPER::DECOUPLING_LAYER )
         v->showDecoupling = aVisible;
 
     if( v->isolated < 0 )
@@ -1044,7 +1044,7 @@ void KICADWEB::ViewerSetLayerVisible( int aViewer, int aLayer, bool aVisible )
 }
 
 
-void KICADWEB::ViewerPreviewLayer( int aViewer, int aLayer )
+void SHAREDCOPPER::ViewerPreviewLayer( int aViewer, int aLayer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1066,7 +1066,7 @@ void KICADWEB::ViewerPreviewLayer( int aViewer, int aLayer )
 }
 
 
-std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
+std::string SHAREDCOPPER::ViewerHitTest( int aViewer, double aSx, double aSy )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1081,7 +1081,7 @@ std::string KICADWEB::ViewerHitTest( int aViewer, double aSx, double aSy )
 }
 
 
-void KICADWEB::ViewerHighlightNet( int aViewer, int aNetCode )
+void SHAREDCOPPER::ViewerHighlightNet( int aViewer, int aNetCode )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1095,7 +1095,7 @@ void KICADWEB::ViewerHighlightNet( int aViewer, int aNetCode )
 }
 
 
-std::string KICADWEB::ViewerHighlight( int aViewer )
+std::string SHAREDCOPPER::ViewerHighlight( int aViewer )
 {
     VIEWER*        v = viewer( aViewer );
     nlohmann::json j = { { "enabled", false }, { "nets", nlohmann::json::array() } };
@@ -1118,7 +1118,7 @@ std::string KICADWEB::ViewerHighlight( int aViewer )
 }
 
 
-void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
+void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1249,7 +1249,7 @@ void KICADWEB::ViewerConfigure( int aViewer, const std::string& aJson )
 }
 
 
-void KICADWEB::ViewerProjectSettingsChanged( int aBoardHandle )
+void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
 {
     // PCB_EDIT_FRAME after Board Setup: every item drawn again (text variables, net class colours, layers
     // enabled or disabled, dashed lines)
@@ -1266,7 +1266,7 @@ void KICADWEB::ViewerProjectSettingsChanged( int aBoardHandle )
 }
 
 
-void KICADWEB::ViewerAfterCommit( int aBoardHandle )
+void SHAREDCOPPER::ViewerAfterCommit( int aBoardHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -1303,7 +1303,7 @@ void KICADWEB::ViewerAfterCommit( int aBoardHandle )
 }
 
 
-void KICADWEB::ViewerLocalRatsnestChanged( int aBoardHandle )
+void SHAREDCOPPER::ViewerLocalRatsnestChanged( int aBoardHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -1319,7 +1319,7 @@ void KICADWEB::ViewerLocalRatsnestChanged( int aBoardHandle )
 }
 
 
-void KICADWEB::ViewerItemsMoved( int aBoardHandle )
+void SHAREDCOPPER::ViewerItemsMoved( int aBoardHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -1329,7 +1329,7 @@ void KICADWEB::ViewerItemsMoved( int aBoardHandle )
 }
 
 
-void KICADWEB::ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets )
+void SHAREDCOPPER::ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -1362,8 +1362,8 @@ void KICADWEB::ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets
 }
 
 
-void KICADWEB::ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double aOriginX, double aOriginY,
-                              bool aSnap, bool aVisible )
+void SHAREDCOPPER::ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double aOriginX, double aOriginY,
+                                  bool aSnap, bool aVisible )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1378,7 +1378,7 @@ void KICADWEB::ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double 
 }
 
 
-std::string KICADWEB::ViewerGrid( int aViewer )
+std::string SHAREDCOPPER::ViewerGrid( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1437,7 +1437,7 @@ static void applyHighContrastLayers( VIEWER& aViewer )
 
 /// PCB_DRAW_PANEL_GAL::SetHighContrastLayer + SetTopLayer without the canvas: the active layer and
 /// what belongs with it draw on top.
-void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
+void SHAREDCOPPER::ViewerSetActiveLayer( int aViewer, int aLayer )
 {
     VIEWER* v = viewer( aViewer );
 
@@ -1511,7 +1511,7 @@ void KICADWEB::ViewerSetActiveLayer( int aViewer, int aLayer )
 }
 
 
-int KICADWEB::ViewerOfBoard( int aBoardHandle )
+int SHAREDCOPPER::ViewerOfBoard( int aBoardHandle )
 {
     for( auto& [handle, v] : g_viewers )
     {
@@ -1641,7 +1641,7 @@ void addGhost( KICAD_DIFF::DOCUMENT_GEOMETRY& aGeometry, const SHAPE_POLY_SET& a
 } // namespace
 
 
-std::string KICADWEB::ViewerShowDiff( int aViewer, int aBefore, const std::string& aJson )
+std::string SHAREDCOPPER::ViewerShowDiff( int aViewer, int aBefore, const std::string& aJson )
 {
     VIEWER* v = viewer( aViewer );
 

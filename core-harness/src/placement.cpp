@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb placement tools (plans/prototype.md, M6): Align/Distribute, Move Exactly, Position
+ * SharedCopper placement tools (plans/prototype.md, M6): Align/Distribute, Move Exactly, Position
  * Relative To and Create Array on KiCad's own code (pcbnew/tools/*_ops.h, KiCad patches 0034 and
  * 0035), each action one capturing commit.
  * Derived from KiCad sources (Copyright CERN and The KiCad Developers, GPL-3.0-or-later).
@@ -75,7 +75,7 @@ std::string resolveSelection( BOARD* aBoard, const std::string& aKiidsJson, PCB_
 
 bool allowFreePads( int aBoard )
 {
-    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( KICADWEB::GetToolManager( aBoard )->GetSettings() ) )
+    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( SHAREDCOPPER::GetToolManager( aBoard )->GetSettings() ) )
         return cfg->m_AllowFreePads;
 
     return false;
@@ -84,8 +84,8 @@ bool allowFreePads( int aBoard )
 } // namespace
 
 
-std::string KICADWEB::EditAlign( int aBoard, const std::string& aKiidsJson, const std::string& aMode, double aX,
-                                 double aY )
+std::string SHAREDCOPPER::EditAlign( int aBoard, const std::string& aKiidsJson, const std::string& aMode, double aX,
+                                     double aY )
 {
     static const std::map<std::string, ALIGN_MODE> modes = {
         { "left", ALIGN_MODE::LEFT }, { "centerX", ALIGN_MODE::CENTER_X }, { "right", ALIGN_MODE::RIGHT },
@@ -112,7 +112,7 @@ std::string KICADWEB::EditAlign( int aBoard, const std::string& aKiidsJson, cons
     bool     freePads = allowFreePads( aBoard );
 
     // The view is never mirrored here, so no left/right swap (ALIGN_DISTRIBUTE_TOOL::AlignLeft)
-    json r = KICADWEB::PushEdit(
+    json r = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
@@ -125,7 +125,7 @@ std::string KICADWEB::EditAlign( int aBoard, const std::string& aKiidsJson, cons
 }
 
 
-std::string KICADWEB::PlacementBoxes( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::PlacementBoxes( int aBoard, const std::string& aKiidsJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   ids = json::parse( aKiidsJson, nullptr, false );
@@ -167,7 +167,7 @@ std::string KICADWEB::PlacementBoxes( int aBoard, const std::string& aKiidsJson 
 }
 
 
-std::string KICADWEB::EditDistribute( int aBoard, const std::string& aKiidsJson, const std::string& aMode )
+std::string SHAREDCOPPER::EditDistribute( int aBoard, const std::string& aKiidsJson, const std::string& aMode )
 {
     static const std::map<std::string, DISTRIBUTE_MODE> modes = {
         { "horizontalCenters", DISTRIBUTE_MODE::HORIZONTALLY_CENTERS },
@@ -203,7 +203,7 @@ std::string KICADWEB::EditDistribute( int aBoard, const std::string& aKiidsJson,
     if( selection.Size() < 3 )
         return errorJson( "distribute: needs at least three items" ).dump();
 
-    return KICADWEB::PushEdit(
+    return SHAREDCOPPER::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -285,7 +285,7 @@ constexpr int MAX_ARRAY_ITEMS = 10000;
 } // namespace
 
 
-std::string KICADWEB::EditMoveExact( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+std::string SHAREDCOPPER::EditMoveExact( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
 {
     static const std::map<std::string, ROTATION_ANCHOR> anchors = {
         { "item", ROTATE_AROUND_ITEM_ANCHOR },
@@ -337,7 +337,7 @@ std::string KICADWEB::EditMoveExact( int aBoard, const std::string& aKiidsJson, 
     VECTOR2I  localOrigin = pointFrom( opts, "localOrigin" );
     VECTOR2I  auxOrigin = board->GetDesignSettings().GetAuxOrigin();
 
-    return KICADWEB::PushEdit(
+    return SHAREDCOPPER::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -348,7 +348,7 @@ std::string KICADWEB::EditMoveExact( int aBoard, const std::string& aKiidsJson, 
 }
 
 
-std::string KICADWEB::PositionRelativeInfo( int aBoard, const std::string& aKiidsJson, const std::string& aRefJson )
+std::string SHAREDCOPPER::PositionRelativeInfo( int aBoard, const std::string& aKiidsJson, const std::string& aRefJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   ref = json::parse( aRefJson, nullptr, false );
@@ -385,7 +385,7 @@ std::string KICADWEB::PositionRelativeInfo( int aBoard, const std::string& aKiid
 }
 
 
-std::string KICADWEB::EditPositionRelative( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+std::string SHAREDCOPPER::EditPositionRelative( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   opts = json::parse( aOptsJson, nullptr, false );
@@ -411,7 +411,7 @@ std::string KICADWEB::EditPositionRelative( int aBoard, const std::string& aKiid
     VECTOR2I anchor = PositionRelativeSelectionAnchor( selection );
     bool     freePads = allowFreePads( aBoard );
 
-    return KICADWEB::PushEdit(
+    return SHAREDCOPPER::PushEdit(
                    aBoard,
                    [&]( BOARD_COMMIT& c )
                    {
@@ -422,7 +422,7 @@ std::string KICADWEB::EditPositionRelative( int aBoard, const std::string& aKiid
 }
 
 
-std::string KICADWEB::EditCreateArray( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
+std::string SHAREDCOPPER::EditCreateArray( int aBoard, const std::string& aKiidsJson, const std::string& aOptsJson )
 {
     BOARD* board = GetBoard( aBoard );
     json   opts = json::parse( aOptsJson, nullptr, false );
@@ -504,7 +504,7 @@ std::string KICADWEB::EditCreateArray( int aBoard, const std::string& aKiidsJson
     CREATE_ARRAY_RESULT result;
     json                select = json::array();
 
-    json r = KICADWEB::PushEdit(
+    json r = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
@@ -533,7 +533,7 @@ std::string KICADWEB::EditCreateArray( int aBoard, const std::string& aKiidsJson
 }
 
 
-std::string KICADWEB::PolarConvert( const std::string& aJson )
+std::string SHAREDCOPPER::PolarConvert( const std::string& aJson )
 {
     json in = json::parse( aJson, nullptr, false );
 

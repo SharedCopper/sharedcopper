@@ -9,12 +9,12 @@ configured: api, resources, thirdparty, libs, common and pcbnew.  The other
 applications, the 3D viewer, plugins, tools, utils and the doxygen target
 are skipped.
 
-KICAD_WEB_LAYER names the KiCadWeb platform-layer directory, which later
+KICAD_WEB_LAYER names the SharedCopper platform-layer directory, which later
 patches use for the web kiplatform port.  KICAD_EXTRA_SUBDIRS adds
 out-of-tree directories (the core harness) after KiCad's own targets so they
 can link against them.
 
-This is KiCadWeb-specific and not meant for upstream.
+This is SharedCopper-specific and not meant for upstream.
 
 Assisted-by: Claude Code
 ---
@@ -22,26 +22,26 @@ Assisted-by: Claude Code
  1 file changed, 40 insertions(+), 11 deletions(-)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0c99897eed4640f4d666cd2dcc654120c61b0e8e..7bad2d295e7b94aadabda3ce30b79f7ab319e285 100644
+index 0c99897eed4640f4d666cd2dcc654120c61b0e8e..03ecef113398b97a1276893f7c2f8c7fbfe3638b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -127,6 +127,21 @@ option( KICAD_UPDATE_CHECK
      "Build in update check"
      ON )
  
-+# KiCadWeb: build only the libraries behind the headless PCB core (board model, file I/O,
++# SharedCopper: build only the libraries behind the headless PCB core (board model, file I/O,
 +# connectivity, DRC, zone fill) for a WebAssembly target.  The editors, other applications,
-+# 3D viewer and plugins are skipped.  KICAD_WEB_LAYER points at the KiCadWeb `web/` directory
++# 3D viewer and plugins are skipped.  KICAD_WEB_LAYER points at the SharedCopper `web/` directory
 +# (platform layer sources and stub headers); KICAD_EXTRA_SUBDIRS adds out-of-tree targets
 +# (the core harness) after KiCad's own.
 +option( KICAD_WEB_CORE
 +    "Build only the headless PCB core libraries, for WebAssembly (default OFF)"
 +    OFF )
-+set( KICAD_WEB_LAYER "" CACHE PATH "KiCadWeb platform layer directory (used with KICAD_WEB_CORE)" )
++set( KICAD_WEB_LAYER "" CACHE PATH "SharedCopper platform layer directory (used with KICAD_WEB_CORE)" )
 +set( KICAD_EXTRA_SUBDIRS "" CACHE STRING "Out-of-tree directories added after KiCad's targets" )
 +
 +if( KICAD_WEB_CORE AND NOT IS_DIRECTORY "${KICAD_WEB_LAYER}" )
-+    message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the KiCadWeb web/ directory" )
++    message( FATAL_ERROR "KICAD_WEB_CORE needs KICAD_WEB_LAYER set to the SharedCopper web/ directory" )
 +endif()
 +
  cmake_dependent_option( KICAD_BUILD_NATIVE_MODEL_PREVIEW

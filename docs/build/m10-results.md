@@ -2,7 +2,7 @@
 
 Plan and decisions: [plans/parity.md](../../plans/parity.md) (M10). Collaboration design:
 [collab-protocol.md](../design/collab-protocol.md). Everything below ran on `sentinel` (24 threads,
-Ubuntu 26.04, Docker), checkout `~/build/KiCadWeb-563fe3c3` (M9's, reused), KiCad at the pinned commit
+Ubuntu 26.04, Docker), checkout `563fe3c3` (M9's, reused), KiCad at the pinned commit
 `4cf93977` with the patch series through 0063 (0069 from increment c on, 0072 from g on, 0076 from e on, 0080 from f
 on; master's autoroute added 0073–0075 before e merged).
 
@@ -73,7 +73,7 @@ window 24).
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` in `~/build/KiCadWeb-563fe3c3` on the increment's tree, 2026-11-25
+`scripts/compare/m10-all.sh` in sentinel tree `563fe3c3` on the increment's tree, 2026-11-25
 6:30–8:21 AM PST (14:30–16:21Z): the M10 smoke, oracle and two-browser test, then everything `m9-all.sh`
 runs (the M9 smoke and two-browser test, the project page, the schematic viewer, M7, M0, plot references,
 the M1 app on both renderers, the M2–M6 smokes and browser tests, the service image and its deploy

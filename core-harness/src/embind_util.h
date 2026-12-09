@@ -6,8 +6,8 @@
  * and the schematic viewer's half of the viewer* calls.
  */
 
-#ifndef KICADWEB_EMBIND_UTIL_H
-#define KICADWEB_EMBIND_UTIL_H
+#ifndef SHAREDCOPPER_EMBIND_UTIL_H
+#define SHAREDCOPPER_EMBIND_UTIL_H
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -22,7 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-namespace KICADWEB::EMBIND
+namespace SHAREDCOPPER::EMBIND
 {
 using emscripten::val;
 
@@ -122,6 +122,6 @@ inline const SCH_VIEWER_CALLS*& SchViewerCalls()
     return calls;
 }
 
-} // namespace KICADWEB::EMBIND
+} // namespace SHAREDCOPPER::EMBIND
 
 #endif

@@ -319,7 +319,7 @@ export class FieldsPanel {
     this.status.textContent = "Loading…";
     await this.loadPresets();
     const view = preset ?? readView(this.deps.project) ?? null;
-    const t = await this.deps.core.request("kicadweb.fields.v1.Open", {
+    const t = await this.deps.core.request("sharedcopper.fields.v1.Open", {
       preset: view,
       scope: this.scope.get(),
       path: this.deps.currentSheet(),
@@ -339,14 +339,14 @@ export class FieldsPanel {
   /** The table as it is now (after anyone's edits). */
   async refresh() {
     if (!this.table) return;
-    const t = await this.deps.core.request("kicadweb.fields.v1.View", {});
+    const t = await this.deps.core.request("sharedcopper.fields.v1.View", {});
     if (!t.ok) return void (await this.open());
     await this.loadPresets();
     this.show_(t);
   }
 
   private async loadPresets() {
-    const p = await this.deps.core.request("kicadweb.fields.v1.Presets", {});
+    const p = await this.deps.core.request("sharedcopper.fields.v1.Presets", {});
     if (!p.ok) return;
     this.presets = p;
     if (!this.appliedFormat) {
@@ -358,7 +358,7 @@ export class FieldsPanel {
 
   /** Run table actions; the table shown follows. */
   async act(actions: FieldsAction[]) {
-    const t = await this.deps.core.request("kicadweb.fields.v1.Do", { do: actions });
+    const t = await this.deps.core.request("sharedcopper.fields.v1.Do", { do: actions });
     if (!t.ok) {
       this.status.textContent = t.error ?? "That change was refused.";
       await this.refresh();
@@ -590,7 +590,7 @@ export class FieldsPanel {
     if (!this.table?.edited) return { ok: true, ops: [], changed: false };
     this.applyButton.disabled = true;
     this.status.textContent = "Applying…";
-    const r = (await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.fields.v1.Apply", {}))) as EditResult & { changed?: boolean };
+    const r = (await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.fields.v1.Apply", {}))) as EditResult & { changed?: boolean };
     if (!r.ok) {
       this.status.textContent = `Could not apply field changes: ${r.error ?? "refused"}`;
       this.syncButtons();
@@ -607,7 +607,7 @@ export class FieldsPanel {
   /** Cancel's part: the edits dropped, the table read again with the same view. */
   async discard() {
     const view = this.table?.settings ?? null;
-    await this.deps.core.request("kicadweb.fields.v1.Close", {});
+    await this.deps.core.request("sharedcopper.fields.v1.Close", {});
     this.table = null;
     await this.open(view);
   }
@@ -677,7 +677,7 @@ export class FieldsPanel {
       : format
         ? { format: { ...this.currentFormat(), name } }
         : { bom: { ...this.table!.settings, name } };
-    const r = await this.deps.schematic.edit(() => this.deps.core.request("kicadweb.fields.v1.SavePreset", req));
+    const r = await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.fields.v1.SavePreset", req));
     if (!r.ok) {
       this.status.textContent = r.error ?? "Could not save the preset.";
       return r;
@@ -725,7 +725,7 @@ export class FieldsPanel {
 
   async refreshPreview() {
     if (!this.table) return "";
-    const r = await this.deps.core.request("kicadweb.fields.v1.Export", { format: this.currentFormat() });
+    const r = await this.deps.core.request("sharedcopper.fields.v1.Export", { format: this.currentFormat() });
     this.preview = r.ok ? r.text : "";
     this.previewEl.textContent = r.ok ? r.text : (r.error ?? "");
     return this.preview;

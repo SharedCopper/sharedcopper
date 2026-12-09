@@ -94,7 +94,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -107,11 +107,11 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.settled(20000))));
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.settled(20000))));
     const srv = await schServer();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.session.serverSeq)));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.serverSeq)));
     if (seqs.every((s) => s === srv.seq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
       const agree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       last = { seq: srv.seq, agree };
       if (agree) return { converged: true, ...last };
@@ -146,29 +146,29 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("sch"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("sch"));
 
   const findOf = (p) => ev(p, () => {
-    const f = window.kicadweb.project.findPanel;
-    return { shown: f.shown, index: f.index, count: f.matches.length, match: f.matches[f.index] ?? null, sheet: window.kicadweb.project.current()?.path ?? "" };
+    const f = window.sharedcopper.project.findPanel;
+    return { shown: f.shown, index: f.index, count: f.matches.length, match: f.matches[f.index] ?? null, sheet: window.sharedcopper.project.current()?.path ?? "" };
   });
   const findStatus = (p) => ev(p, () => document.querySelector("#sch-find [role=status]")?.textContent ?? "");
   const option = (p, key) => p.page.locator(`#sch-find [data-option="${key}"]`);
   const setOption = async (p, key, on) => {
-    const now = await ev(p, (k) => window.kicadweb.project.findPanel.options[k] === true, key);
+    const now = await ev(p, (k) => window.sharedcopper.project.findPanel.options[k] === true, key);
     if (now !== on) await option(p, key).click();
   };
   const field = (p, label) => p.page.locator("#sch-find .entry", { has: p.page.locator("label", { hasText: exact(label) }) }).locator("input");
   const findButton = (p, label) => p.page.locator("#sch-find .dlg-actions button", { hasText: exact(label) });
-  const selected = (p) => ev(p, () => window.kicadweb.project.pane.tools?.selection ?? []);
+  const selected = (p) => ev(p, () => window.sharedcopper.project.pane.tools?.selection ?? []);
   const sheetText = (srv) => Object.values(srv.files).join("\n");
-  const waitSeq = (p, s) => p.page.waitForFunction((x) => window.kicadweb.project.session.serverSeq > x, s, { timeout: 30000 });
+  const waitSeq = (p, s) => p.page.waitForFunction((x) => window.sharedcopper.project.session.serverSeq > x, s, { timeout: 30000 });
 
   // E1 Ctrl+F opens Find with the search text focused; Find shows the first match (its sheet, selected), F3 the next
   {
     await alice.page.locator("#sch-canvas").click({ position: { x: 20, y: 20 } });
     await alice.page.keyboard.press("Control+f");
-    await alice.page.waitForFunction(() => window.kicadweb.project.findPanel.shown, null, { timeout: 10000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.findPanel.shown, null, { timeout: 10000 });
     const focused = await ev(alice, () => document.activeElement?.closest("#sch-find") !== null && document.activeElement?.tagName === "INPUT");
     await setOption(alice, "wholeWords", true);
     await setOption(alice, "matchCase", true);
@@ -176,15 +176,15 @@ try {
     await setOption(alice, "hiddenFields", true);
     await field(alice, "Search for").fill("GND");
     await findButton(alice, "Find").click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.findPanel.index >= 0, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.findPanel.index >= 0, null, { timeout: 30000 });
     const first = await findOf(alice);
     const sel1 = await selected(alice);
     await alice.page.locator("#sch-canvas").click({ position: { x: 20, y: 20 } });
     await alice.page.keyboard.press("F3");
-    await alice.page.waitForFunction((i) => window.kicadweb.project.findPanel.index !== i, first.index, { timeout: 30000 });
+    await alice.page.waitForFunction((i) => window.sharedcopper.project.findPanel.index !== i, first.index, { timeout: 30000 });
     // (the status follows once the match is shown)
     await alice.page.waitForFunction(() => /^Match \d+ of \d+\.$/.test(document.querySelector("#sch-find [role=status]")?.textContent ?? "") &&
-      document.querySelector("#sch-find [role=status]").textContent !== `Match 1 of ${window.kicadweb.project.findPanel.matches.length}.`, null, { timeout: 30000 }).catch(() => undefined);
+      document.querySelector("#sch-find [role=status]").textContent !== `Match 1 of ${window.sharedcopper.project.findPanel.matches.length}.`, null, { timeout: 30000 }).catch(() => undefined);
     const second = await findOf(alice);
     step({
       name: "E1 Ctrl+F opens Find (the search text focused); Find shows the first match on its sheet and selects it; F3 shows the next",
@@ -207,7 +207,7 @@ try {
     await findButton(alice, "Find").click();
     await alice.page.waitForTimeout(300);
     const f = await findOf(alice);
-    const onSheet = await ev(alice, () => window.kicadweb.project.findPanel.matches.every((m) => m.sheet === window.kicadweb.project.current()?.path));
+    const onSheet = await ev(alice, () => window.sharedcopper.project.findPanel.matches.every((m) => m.sheet === window.sharedcopper.project.current()?.path));
     let status = "";
     for (let i = 0; i <= f.count; i++) {
       await findButton(alice, "Find").click();
@@ -231,8 +231,8 @@ try {
     const c = await converge([alice, bob]);
     const srv = await schServer();
     const after = await findOf(alice);
-    const ops = await ev(alice, () => window.kicadweb.project.session.lastOps?.map((o) => o.kiid) ?? []);
-    await ev(alice, () => window.kicadweb.project.undo());
+    const ops = await ev(alice, () => window.sharedcopper.project.session.lastOps?.map((o) => o.kiid) ?? []);
+    await ev(alice, () => window.sharedcopper.project.undo());
     await waitSeq(alice, seq0 + 1);
     const c2 = await converge([alice, bob]);
     step({
@@ -252,7 +252,7 @@ try {
   // E4 Replace All: every GND power symbol and label becomes GND_A in one group; Bob's Find has them; undo
   {
     const seq0 = (await schServer()).seq;
-    const before = (await ev(alice, () => window.kicadweb.project.findPanel.matches.length));
+    const before = (await ev(alice, () => window.sharedcopper.project.findPanel.matches.length));
     await field(alice, "Replace with").fill("GND_A");
     await findButton(alice, "Replace All").click();
     await waitSeq(alice, seq0);
@@ -260,13 +260,13 @@ try {
     const msg = await findStatus(alice);
     const srv = await schServer();
     bob.page.keyboard.press("Escape");
-    await ev(bob, () => window.kicadweb.project.findPanel.show("GND_A"));
+    await ev(bob, () => window.sharedcopper.project.findPanel.show("GND_A"));
     await setOption(bob, "wholeWords", true);
     await setOption(bob, "hiddenFields", true);
     await findButton(bob, "Find").click();
     await bob.page.waitForTimeout(400);
     const bobs = await findOf(bob);
-    await ev(alice, () => window.kicadweb.project.undo());
+    await ev(alice, () => window.sharedcopper.project.undo());
     await waitSeq(alice, seq0 + 1);
     const c2 = await converge([alice, bob]);
     step({
@@ -300,7 +300,7 @@ try {
     await waitSeq(alice, seq0);
     const c = await converge([alice, bob]);
     const srv = await schServer();
-    await ev(alice, () => window.kicadweb.project.undo());
+    await ev(alice, () => window.sharedcopper.project.undo());
     await waitSeq(alice, seq0 + 1);
     await converge([alice, bob]);
     for (const k of ["regex", "replaceReferences"]) await setOption(alice, k, false);
@@ -315,20 +315,20 @@ try {
   // the net is highlighted
   {
     await alice.page.locator('#sch-draw [data-action="netNav"]').click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.netNav.nets.length > 0, null, { timeout: 30000 });
-    const nets = await ev(alice, () => window.kicadweb.project.netNav.nets.length);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.netNav.nets.length > 0, null, { timeout: 30000 });
+    const nets = await ev(alice, () => window.sharedcopper.project.netNav.nets.length);
     await alice.page.locator("#sch-netnav .entry input").fill("GN*");
     const shown = await alice.page.locator("#sch-netnav .netnav-net").count();
     await alice.page.locator('#sch-netnav .netnav-net[data-net="GND"]').click();
-    await alice.page.waitForFunction(() => window.kicadweb.project.netNav.net === "GND" && window.kicadweb.project.netNav.items.length > 0, null, { timeout: 30000 });
-    const items = await ev(alice, () => window.kicadweb.project.netNav.items.map((s) => ({ path: s.path, name: s.name, n: s.items.length })));
+    await alice.page.waitForFunction(() => window.sharedcopper.project.netNav.net === "GND" && window.sharedcopper.project.netNav.items.length > 0, null, { timeout: 30000 });
+    const items = await ev(alice, () => window.sharedcopper.project.netNav.items.map((s) => ({ path: s.path, name: s.name, n: s.items.length })));
     const last = items[items.length - 1];
     const item = alice.page.locator("#sch-netnav .panel-group").last().locator(".netnav-item").first();
     const kiid = await item.getAttribute("data-kiid");
     await item.click();
-    await alice.page.waitForFunction((k) => (window.kicadweb.project.pane.tools?.selection ?? []).includes(k), kiid, { timeout: 30000 });
-    const sheet = await ev(alice, () => window.kicadweb.project.current()?.path);
-    const net = await ev(alice, () => window.kicadweb.project.pane.net);
+    await alice.page.waitForFunction((k) => (window.sharedcopper.project.pane.tools?.selection ?? []).includes(k), kiid, { timeout: 30000 });
+    const sheet = await ev(alice, () => window.sharedcopper.project.current()?.path);
+    const net = await ev(alice, () => window.sharedcopper.project.pane.net);
     step({
       name: "E6 the net navigator: every net, a wildcard filter, GND's items by sheet; an item shows its sheet and selects it; GND is highlighted",
       ...checked({ nets: nets >= 5, filtered: shown >= 1 && shown < nets, bySheet: items.length >= 1 && items.every((s) => s.n >= 1), sheet: sheet === last.path, highlighted: net === "GND" }),
@@ -339,17 +339,17 @@ try {
   // E7 the hierarchy navigator: Bob renames a sub-sheet and edits its page number from the item card (one
   // group each); Alice's Sheets panel follows; a page number with a space is refused
   {
-    const sheets = await ev(bob, () => window.kicadweb.project.sheets());
+    const sheets = await ev(bob, () => window.sharedcopper.project.sheets());
     const sub = sheets.find((s) => s.depth > 0);
-    await ev(bob, (p) => window.kicadweb.project.showSheet(p), sub.parent);
+    await ev(bob, (p) => window.sharedcopper.project.showSheet(p), sub.parent);
     // The sheet symbol, picked: its name field's match, then just inside the sheet below it
-    await ev(bob, () => window.kicadweb.project.findPanel.show(""));
-    const r = await ev(bob, (name) => window.kicadweb.project.findPanel.deps.core.request("kicadweb.schfind.v1.Find", { find: name, options: { wholeWords: true, matchCase: true }, sheet: "" }), sub.name);
+    await ev(bob, () => window.sharedcopper.project.findPanel.show(""));
+    const r = await ev(bob, (name) => window.sharedcopper.project.findPanel.deps.core.request("sharedcopper.schfind.v1.Find", { find: name, options: { wholeWords: true, matchCase: true }, sheet: "" }), sub.name);
     const m = r.matches.find((x) => x.kiid && x.sheet === sub.parent);
-    await ev(bob, () => window.kicadweb.project.findPanel.hide());
+    await ev(bob, () => window.sharedcopper.project.findPanel.hide());
     // (in view: the name field and the top of the sheet below it)
-    await ev(bob, ({ x, y }) => window.kicadweb.project.pane.focus([[x - 10_000_000, y - 5_000_000, 20_000_000, 20_000_000]]), m);
-    const at = await ev(bob, ({ x, y }) => window.kicadweb.project.toClient(x, y + 5_000_000), m);
+    await ev(bob, ({ x, y }) => window.sharedcopper.project.pane.focus([[x - 10_000_000, y - 5_000_000, 20_000_000, 20_000_000]]), m);
+    const at = await ev(bob, ({ x, y }) => window.sharedcopper.project.toClient(x, y + 5_000_000), m);
     await bob.page.mouse.click(at.x, at.y);
     await bob.page.locator("#sch-info button", { hasText: "Rename…" }).click({ timeout: 10000 }).catch(async (e) => {
       const card = await ev(bob, () => document.getElementById("sch-info")?.textContent ?? "");
@@ -369,8 +369,8 @@ try {
     await bob.page.locator("#sch-info .sch-info-edit button", { hasText: "Apply" }).click();
     await waitSeq(bob, seq0 + 1);
     const c = await converge([alice, bob]);
-    await alice.page.waitForFunction((p) => window.kicadweb.project.sheets().find((s) => s.path === p)?.name === "Renamed sheet", sub.path, { timeout: 30000 });
-    const mine = await ev(alice, (p) => window.kicadweb.project.sheets().find((s) => s.path === p), sub.path);
+    await alice.page.waitForFunction((p) => window.sharedcopper.project.sheets().find((s) => s.path === p)?.name === "Renamed sheet", sub.path, { timeout: 30000 });
+    const mine = await ev(alice, (p) => window.sharedcopper.project.sheets().find((s) => s.path === p), sub.path);
     step({
       name: "E7 the hierarchy navigator: Bob renames a sub-sheet and sets its page number from the item card (a group each); Alice's sheets follow; \"7 b\" is refused",
       ...checked({ converged: c.converged, twoGroups: (await schServer()).seq === seq0 + 2, name: mine?.name === "Renamed sheet", page: mine?.page === "7", refused: refused === "Page number can contain only letters and digits." }),
@@ -382,7 +382,7 @@ try {
   // E8 phone width: the Find panel and the net navigator fit
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="find"]').tap();
     await phone.page.waitForTimeout(300);
     const f1 = await fit(phone, "sch-find");

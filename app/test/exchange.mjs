@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Change Footprints under collaboration (pcbnew's Edit > Change Footprints, KiCad's exchange code in
-// the core: kicadweb.edit.v1.ExchangeFootprints). Server + two headless Chromium clients, "Alice" and
+// the core: sharedcopper.edit.v1.ExchangeFootprints). Server + two headless Chromium clients, "Alice" and
 // "Bob", in the Playwright image; after every step the boards of Alice, Bob and the server must be
 // byte-identical (KiCad's formatter).
 //   X1  the Node CLI (scripts/exchange/exchange-footprints.ts: the app's session and core Worker code
@@ -82,7 +82,7 @@ async function openClient(name) {
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/?doc=demo&name=${name}`);
-  await page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
   return { name, page, logs };
 }
 
@@ -92,14 +92,14 @@ const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 
 /** Wait until Alice and Bob have the server's latest seq applied, then compare all three boards. */
 async function converged(label) {
-  const s0 = await ev(A, () => window.kicadweb.collab.serverHash());
+  const s0 = await ev(A, () => window.sharedcopper.collab.serverHash());
   for (const c of [A, B]) {
-    await c.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
-    await ev(c, () => window.kicadweb.collab.session.settled());
+    await c.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq >= s, s0.seq, { timeout: 30000 });
+    await ev(c, () => window.sharedcopper.collab.session.settled());
   }
-  const a = await ev(A, () => window.kicadweb.collab.boardHash());
-  const b = await ev(B, () => window.kicadweb.collab.boardHash());
-  const s = await ev(A, () => window.kicadweb.collab.serverHash());
+  const a = await ev(A, () => window.sharedcopper.collab.boardHash());
+  const b = await ev(B, () => window.sharedcopper.collab.boardHash());
+  const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, converged: a === b && b === s.hash, seq: s.seq, hash: s.hash.slice(0, 16), alice: a.slice(0, 16), bob: b.slice(0, 16) };
 }
 const step = (s) => {
@@ -107,7 +107,7 @@ const step = (s) => {
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${s.note ? ` (${s.note})` : ""}${ok ? "" : " " + JSON.stringify(s).slice(0, 800)}`);
 };
-const info = (c, ref) => ev(c, (r) => window.kicadweb.collab.footprintInfo(r), ref);
+const info = (c, ref) => ev(c, (r) => window.sharedcopper.collab.footprintInfo(r), ref);
 const journal = async () =>
   (await readFile(join(out, "journal", "demo.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.seq);
 
@@ -167,18 +167,18 @@ try {
   // X2: Alice changes one footprint from her page, Bob sees it, Alice undoes it (one undo step)
   {
     const changed = new Set(changes.map((c) => c.ref));
-    const fps = await ev(A, () => window.kicadweb.collab.list("FOOTPRINT"));
+    const fps = await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"));
     const pick = await unrotated(fps.map((f) => f.ref).filter((r) => /^[RC]\d+$/.test(r) && !changed.has(r)));
     if (!pick) throw new Error("X2: no unchanged resistor or capacitor on this board");
     const lib = pick.ref.startsWith("R") ? "Resistor_SMD" : "Capacitor_SMD";
     const target = { ref: pick.ref, libId: `${lib}:${pick.ref[0]}_0201_0603Metric` };
     const beforeInfo = pick;
-    const r = await ev(A, ([req, libs]) => window.kicadweb.collab.exchangeFootprints(req, libs).then((x) => ({ ok: x.ok, error: x.error, ops: x.ops.length, results: x.results?.map((y) => y.message) })),
+    const r = await ev(A, ([req, libs]) => window.sharedcopper.collab.exchangeFootprints(req, libs).then((x) => ({ ok: x.ok, error: x.error, ops: x.ops.length, results: x.results?.map((y) => y.message) })),
       [{ exchanges: [target] }, [lib]]);
     const c = await converged("X2 change");
     const bob = await info(B, target.ref);
     step({ name: `X2 Alice changes ${target.ref}, Bob sees it`, ok: r.ok && r.ops === 1 && bob?.libId === target.libId && bob.x === beforeInfo.x && bob.y === beforeInfo.y, r, ...c });
-    const undone = await ev(A, () => window.kicadweb.collab.session.undo());
+    const undone = await ev(A, () => window.sharedcopper.collab.session.undo());
     const u = await converged("X2 undo");
     const bobAfter = await info(B, target.ref);
     step({
@@ -192,7 +192,7 @@ try {
   {
     const pick = await unrotated(changes.map((c) => c.ref));
     if (!pick) throw new Error("X3: no changed footprint on this board");
-    const r = await ev(B, ([k, lib]) => window.kicadweb.collab.updateFootprint(k, lib).then((x) => ({
+    const r = await ev(B, ([k, lib]) => window.sharedcopper.collab.updateFootprint(k, lib).then((x) => ({
       ok: x.ok, error: x.error, ops: x.ops.length, results: x.results?.map((y) => [y.message, y.updated]),
     })), [pick.kiid, pick.libId.split(":")[0]]);
     const c = await converged("X3");

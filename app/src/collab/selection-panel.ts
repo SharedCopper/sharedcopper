@@ -76,7 +76,7 @@ export class SelectionPanel {
 
   /** Configure the core's selection tool (the board's remembered filter), and draw the controls. */
   async init(filter?: Partial<SelectionFilter>) {
-    const r = await this.core.request("kicadweb.select.v1.Configure", {
+    const r = await this.core.request("sharedcopper.select.v1.Configure", {
       platform: platformName(),
       dragAction: load<DragAction>(DRAG_KEY) ?? undefined,
       filter,
@@ -87,14 +87,14 @@ export class SelectionPanel {
   }
 
   async setFilter(change: Partial<SelectionFilter>) {
-    const r = await this.core.request("kicadweb.select.v1.Configure", { filter: change });
+    const r = await this.core.request("sharedcopper.select.v1.Configure", { filter: change });
     this.filter = r.filter;
     this.onFilterChange(this.filter);
     this.sync();
   }
 
   async setDragAction(action: DragAction) {
-    const r = await this.core.request("kicadweb.select.v1.Configure", { dragAction: action });
+    const r = await this.core.request("sharedcopper.select.v1.Configure", { dragAction: action });
     this.dragAction = r.dragAction;
     store(DRAG_KEY, this.dragAction);
     this.syncDrag();

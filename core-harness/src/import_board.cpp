@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: `kicad-cli pcb import` (import_board.h). kicad-cli's command object parses the arguments
+ * SharedCopper: `kicad-cli pcb import` (import_board.h). kicad-cli's command object parses the arguments
  * and sends its job through a KIWAY whose pcbnew face runs KiCad's RunPcbImportJob() (KiCad patch
  * 0086), with the importers registered by pcbnew_core_importers (patch 0085). Compiled against
  * pcbnew's headers.
@@ -91,7 +91,7 @@ std::string readFile( const wxString& aPath )
 }
 
 
-json reply( int aExitCode, const KICADWEB::REPORT_COLLECTOR& aReporter, const std::string& aError = {} )
+json reply( int aExitCode, const SHAREDCOPPER::REPORT_COLLECTOR& aReporter, const std::string& aError = {} )
 {
     json out = { { "ok", aExitCode == CLI::EXIT_CODES::OK }, { "exitCode", aExitCode },
                  { "messages", aReporter.Json() }, { "report", nullptr }, { "files", json::array() } };
@@ -105,7 +105,7 @@ json reply( int aExitCode, const KICADWEB::REPORT_COLLECTOR& aReporter, const st
 } // namespace
 
 
-std::string KICADWEB::ImportBoard( const std::string& aInput, const std::string& aFormat, const std::string& aOutDir )
+std::string SHAREDCOPPER::ImportBoard( const std::string& aInput, const std::string& aFormat, const std::string& aOutDir )
 {
     REPORT_COLLECTOR reporter;
     wxFileName       input( wxString::FromUTF8( aInput ) );
@@ -117,7 +117,7 @@ std::string KICADWEB::ImportBoard( const std::string& aInput, const std::string&
     wxFileName board( outDir, input.GetName(), FILEEXT::KiCadPcbFileExtension );
     board.MakeAbsolute();
 
-    wxFileName reportFile( wxFileName::GetTempDir(), wxS( "kicadweb-import-report.json" ) );
+    wxFileName reportFile( wxFileName::GetTempDir(), wxS( "sharedcopper-import-report.json" ) );
     wxRemoveFile( reportFile.GetFullPath() );
 
     CLI::PCB_IMPORT_COMMAND  command;

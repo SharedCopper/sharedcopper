@@ -75,7 +75,7 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   await page.goto(`${base}${path}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.drawing, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.drawing, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   live.add(page);
   page.on("close", () => live.delete(page));
@@ -83,9 +83,9 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
 }
 
 const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
-const seqOf = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
+const seqOf = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
 async function settled(pages) {
-  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
+  await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.session.settled(20000))));
   const t = Date.now();
   while (Date.now() - t < 20000) {
     const seqs = await Promise.all(pages.map(seqOf));
@@ -94,17 +94,17 @@ async function settled(pages) {
   }
 }
 /** The page's drawing tool has handled everything sent so far. */
-const idle = (p) => ev(p, () => window.kicadweb.collab.drawing.idle());
+const idle = (p) => ev(p, () => window.sharedcopper.collab.drawing.idle());
 /** How many of each graphic the board's file has (gr_line, gr_arc, gr_circle, gr_poly, gr_rect). */
 const graphics = async (p) => {
-  const text = await ev(p, () => window.kicadweb.collab.boardText());
+  const text = await ev(p, () => window.sharedcopper.collab.boardText());
   const count = (kind) => (text.match(new RegExp(`\\(${kind}\\b`, "g")) ?? []).length;
   return { line: count("gr_line"), arc: count("gr_arc"), circle: count("gr_circle"), poly: count("gr_poly"), rect: count("gr_rect") };
 };
 /** The CSS point (page coordinates) of world point @a w on the canvas. */
 const at = (p, w) =>
   ev(p, (q) => {
-    const v = window.kicadweb.collab.view;
+    const v = window.sharedcopper.collab.view;
     const c = v.worldToCss(q.x, q.y);
     const r = v.canvas.getBoundingClientRect();
     return { x: r.left + c.x, y: r.top + c.y };
@@ -154,7 +154,7 @@ try {
   const bob = await open("Bob", board.url);
   // An area of the board near the middle of Alice's canvas, on the grid (1 mm)
   const mid = await ev(alice, () => {
-    const v = window.kicadweb.collab.view;
+    const v = window.sharedcopper.collab.view;
     const r = v.canvas.getBoundingClientRect();
     const w = v.worldAt(r.width / 2, r.height / 2);
     return { x: Math.round(w.x / 1e6) * 1e6, y: Math.round(w.y / 1e6) * 1e6 };
@@ -165,12 +165,12 @@ try {
   // D1
   {
     await alice.page.locator("#tool-draw").click();
-    const labels = await ev(alice, () => window.kicadweb.collab.drawMenu.labels);
+    const labels = await ev(alice, () => window.sharedcopper.collab.drawMenu.labels);
     await chooseMenu(alice, "Draw Lines");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "line", null, { timeout: 30000 });
     await alice.page.locator(".board-draw-hint button", { hasText: "Layer:" }).click();
     await chooseMenu(alice, "F.Silkscreen");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.layerName === "F.Silkscreen", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.layerName === "F.Silkscreen", null, { timeout: 30000 });
     const s0 = await seqOf(alice);
     await clickAt(alice, pt(-10, -6));
     await moveTo(alice, pt(-4, -6));
@@ -180,7 +180,7 @@ try {
     await idle(alice);
     await key(alice, "Escape");
     await key(alice, "Escape");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
     await settled([alice, bob]);
     const s1 = await seqOf(alice);
     const after = await graphics(bob);
@@ -203,9 +203,9 @@ try {
 
   // D2, D3
   {
-    await ev(alice, () => window.kicadweb.collab.startDrawing("line"));
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
-    const undoDepth = await ev(alice, () => window.kicadweb.collab.session.canUndo);
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("line"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    const undoDepth = await ev(alice, () => window.sharedcopper.collab.session.canUndo);
     const g0 = await graphics(bob);
     await clickAt(alice, pt(2, -6));
     await moveTo(alice, pt(7, -6));
@@ -216,7 +216,7 @@ try {
     const mid1 = await graphics(bob);
     // Bob sees Alice's next segment following her pointer
     await bob.page.waitForFunction(
-      () => [...window.kicadweb.collab.session.peers.values()].some((p) => p.presence?.shape?.lines?.length),
+      () => [...window.sharedcopper.collab.session.peers.values()].some((p) => p.presence?.shape?.lines?.length),
       null,
       { timeout: 30000 },
     );
@@ -232,14 +232,14 @@ try {
     const mid2 = await graphics(bob);
     await key(alice, "Escape");
     await key(alice, "Escape");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
     await settled([alice, bob]);
-    const presenceGone = await ev(bob, () => [...window.kicadweb.collab.session.peers.values()].every((p) => !p.presence?.shape));
+    const presenceGone = await ev(bob, () => [...window.sharedcopper.collab.session.peers.values()].every((p) => !p.presence?.shape));
     step({
       name: "D3 Backspace after a committed line takes it back for everyone; the undo stack is as before",
       ...checked({
         takenBack: mid2.line === g0.line,
-        undo: (await ev(alice, () => window.kicadweb.collab.session.canUndo)) === undoDepth,
+        undo: (await ev(alice, () => window.sharedcopper.collab.session.canUndo)) === undoDepth,
         presenceGone,
       }),
       mid2,
@@ -251,12 +251,12 @@ try {
     const g0 = await graphics(bob);
     await moveTo(alice, pt(12, -4));
     await alice.page.keyboard.press("Control+Shift+C");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
     await clickAt(alice, pt(15, -4));
     await idle(alice);
     await settled([alice, bob]);
     const g1 = await graphics(bob);
-    const selected = await ev(alice, () => window.kicadweb.collab.tool.selection.length);
+    const selected = await ev(alice, () => window.sharedcopper.collab.tool.selection.length);
     await key(alice, "Escape");
     await alice.page.screenshot({ path: join(out, "circle.png") });
     step({ name: "D4 Ctrl+Shift+C at the pointer: one click makes a circle there; pcbnew selects it", ...checked({ circle: g1.circle - g0.circle === 1, selected: selected === 1 }), g1 });
@@ -265,11 +265,11 @@ try {
   // D5
   {
     const g0 = await graphics(bob);
-    await ev(alice, () => window.kicadweb.collab.startDrawing("arc"));
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "arc", null, { timeout: 30000 });
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("arc"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "arc", null, { timeout: 30000 });
     await alice.page.locator(".board-draw-hint button", { hasText: "Mode:" }).click();
     await chooseMenu(alice, "Start, End, Midpoint");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.arcMode === "startEndMid", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.arcMode === "startEndMid", null, { timeout: 30000 });
     const s0 = await seqOf(alice);
     await clickAt(alice, pt(2, 4));
     await clickAt(alice, pt(10, 4));
@@ -286,8 +286,8 @@ try {
   // D6
   {
     const g0 = await graphics(bob);
-    await ev(alice, () => window.kicadweb.collab.startDrawing("polygon"));
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "polygon", null, { timeout: 30000 });
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("polygon"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "polygon", null, { timeout: 30000 });
     await clickAt(alice, pt(-10, 4));
     await clickAt(alice, pt(-4, 4));
     await clickAt(alice, pt(-4, 9));
@@ -296,11 +296,11 @@ try {
       await alice.page.mouse.move(q.x, q.y);
       await alice.page.mouse.dblclick(q.x, q.y);
     });
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
     await settled([alice, bob]);
     const g1 = await graphics(bob);
     await alice.page.screenshot({ path: join(out, "polygon.png") });
-    await ev(alice, () => window.kicadweb.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const g2 = await graphics(bob);
     step({
@@ -313,23 +313,23 @@ try {
 
   // D8, D9 (M11 c2): pcbnew's point editor on a drawn line
   {
-    await ev(alice, () => window.kicadweb.collab.startDrawing("line"));
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "line", null, { timeout: 30000 });
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("line"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "line", null, { timeout: 30000 });
     await clickAt(alice, pt(20, -6));
     await clickAt(alice, pt(26, -6));
     await idle(alice);
     await key(alice, "Escape");
     await key(alice, "Escape");
-    await alice.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
     await settled([alice, bob]);
     // A click on the line selects it; its handles show
     await clickAt(alice, pt(23, -6));
-    await alice.page.waitForFunction(() => window.kicadweb.collab.pointEditor.state.active, null, { timeout: 30000 });
-    const kiid = await ev(alice, () => window.kicadweb.collab.tool.selection[0]);
-    const handles = await ev(alice, () => window.kicadweb.collab.pointEditor.state.points.length);
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.pointEditor.state.active, null, { timeout: 30000 });
+    const kiid = await ev(alice, () => window.sharedcopper.collab.tool.selection[0]);
+    const handles = await ev(alice, () => window.sharedcopper.collab.pointEditor.state.points.length);
     await moveTo(alice, pt(26, -6));
-    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
-    const hovered = await ev(alice, () => window.kicadweb.collab.pointEditor.hovered);
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
+    const hovered = await ev(alice, () => window.sharedcopper.collab.pointEditor.hovered);
     const s0 = await seqOf(alice);
     const from = await at(alice, pt(26, -6));
     const to = await at(alice, pt(28, -3));
@@ -339,9 +339,9 @@ try {
       await alice.page.mouse.move(to.x, to.y, { steps: 4 });
       await alice.page.mouse.up();
     });
-    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
     await settled([alice, bob]);
-    const info = await ev(bob, (k) => window.kicadweb.collab.info(k), kiid);
+    const info = await ev(bob, (k) => window.sharedcopper.collab.info(k), kiid);
     const [bx, by, bw, bh] = info?.bbox ?? [0, 0, 0, 0];
     const end = { x: bx + bw, y: by + bh };
     const near = (a, b) => Math.abs(a - b) < 0.2e6;
@@ -360,7 +360,7 @@ try {
 
     // D9: Esc during a drag puts the handle back
     await moveTo(alice, pt(20, -6));
-    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
     const s1 = await seqOf(alice);
     const a0 = await at(alice, pt(20, -6));
     const a1 = await at(alice, pt(18, -9));
@@ -368,12 +368,12 @@ try {
       await alice.page.mouse.down();
       await alice.page.mouse.move(a1.x, a1.y, { steps: 5 });
     });
-    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
     await key(alice, "Escape");
     await alice.page.mouse.up();
-    await ev(alice, () => window.kicadweb.collab.pointEditor.idle());
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
     await settled([alice, bob]);
-    const back = await ev(alice, (k) => window.kicadweb.collab.info(k), kiid);
+    const back = await ev(alice, (k) => window.sharedcopper.collab.info(k), kiid);
     step({
       name: "D9 Esc during a handle drag puts it back: no group",
       ...checked({ none: (await seqOf(alice)) === s1, back: near(back?.bbox?.[0] ?? 0, pt(20, -6).x) }),
@@ -393,9 +393,9 @@ try {
       return { left: m.left, right: m.right, width: document.documentElement.clientWidth };
     });
     await phone.page.locator('.popup-menu [role="menuitem"][data-label^="Draw Rectangles"]').tap();
-    await phone.page.waitForFunction(() => window.kicadweb.collab.drawing.state.tool === "rectangle", null, { timeout: 30000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "rectangle", null, { timeout: 30000 });
     const center = await ev(phone, () => {
-      const v = window.kicadweb.collab.view;
+      const v = window.sharedcopper.collab.view;
       const r = v.canvas.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     });

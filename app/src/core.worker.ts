@@ -468,8 +468,8 @@ function gpuFailed(reason: string) {
   for (const s of Object.values(surfaces)) {
     if (s.renderer !== "webgpu" || s.rendererLostSent || !s.viewer) continue;
     s.rendererLostSent = true;
-    emit("kicadweb.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped (${s.id}): ${reason}; falling back to Cairo` });
-    emit("kicadweb.viewer.v1.RendererLost", { reason, surface: s.id });
+    emit("sharedcopper.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped (${s.id}): ${reason}; falling back to Cairo` });
+    emit("sharedcopper.viewer.v1.RendererLost", { reason, surface: s.id });
   }
 }
 
@@ -504,7 +504,7 @@ function present(s: SurfaceState, f: { stats: FrameStats; blitMs: number }) {
   const bitmap = s.canvas.transferToImageBitmap();
   const frame = ++frameCount;
   emit(
-    "kicadweb.viewer.v1.Frame",
+    "sharedcopper.viewer.v1.Frame",
     { surface: s.id, seq: s.lastSeq, frame, stats: f.stats, blitMs: f.blitMs + performance.now() - t, camera: camera(s), bitmap },
     [bitmap],
   );
@@ -515,7 +515,7 @@ function present(s: SurfaceState, f: { stats: FrameStats; blitMs: number }) {
     const g = gpu;
     void g.device.queue.onSubmittedWorkDone().then(() => {
       if (g.errors > errorsBefore) gpuFailed(g.lastError ?? "WebGPU error");
-      emit("kicadweb.viewer.v1.FrameGpu", { frame, gpuMs: performance.now() - done });
+      emit("sharedcopper.viewer.v1.FrameGpu", { frame, gpuMs: performance.now() - done });
     });
   }
 }
@@ -556,7 +556,7 @@ async function attachGpu(c: KiCadCore, s: SurfaceState, create: (key: number) =>
   if (!s.canvas) return "no canvas";
   if (!gpu || gpu.lost) {
     const g = await createGpu(
-      (level, text) => emit("kicadweb.core.v1.Log", { level, text }),
+      (level, text) => emit("sharedcopper.core.v1.Log", { level, text }),
       (reason) => gpuFailed(`device lost: ${reason}`),
     );
     if (typeof g === "string") {
@@ -564,7 +564,7 @@ async function attachGpu(c: KiCadCore, s: SurfaceState, create: (key: number) =>
       return g;
     }
     gpu = g;
-    (c as KiCadCore & { kicadWebGpu?: GpuState }).kicadWebGpu = g;
+    (c as KiCadCore & { sharedCopperGpu?: GpuState }).sharedCopperGpu = g;
   }
   const key = nextCanvasKey++;
   gpu.canvases[key] = s.canvas;
@@ -598,7 +598,7 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
 }
 
 const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
-  async "kicadweb.core.v1.Init"({ coreUrl, fontsUrl, threads, loseGpuAt }) {
+  async "sharedcopper.core.v1.Init"({ coreUrl, fontsUrl, threads, loseGpuAt }) {
     let t = performance.now();
     const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: (arg?: object) => Promise<KiCadCore> };
     // The pinned fonts' files come only when a text first uses one (fonts.ts)
@@ -632,7 +632,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     };
   },
 
-  "kicadweb.board.v1.Open"({ name, pcb, pro }) {
+  "sharedcopper.board.v1.Open"({ name, pcb, pro }) {
     const c = need();
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
@@ -641,7 +641,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { board, loadMs: performance.now() - t, stats: JSON.parse(c.stats(board)) as BoardStats };
   },
 
-  "kicadweb.board.v1.Close"({ board: b }) {
+  "sharedcopper.board.v1.Close"({ board: b }) {
     const c = need();
     c.editDragCancel(b);
     c.routerCancel(b);
@@ -653,7 +653,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.board.v1.OpenVersion"({ name, pcb, pro }) {
+  "sharedcopper.board.v1.OpenVersion"({ name, pcb, pro }) {
     const c = need();
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
@@ -661,7 +661,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { board: b, loadMs: performance.now() - t };
   },
 
-  "kicadweb.board.v1.CloseVersion"({ board: b }) {
+  "sharedcopper.board.v1.CloseVersion"({ board: b }) {
     // Never the live board, nor the one the canvas draws: the page shows the live board again first
     if (b === board) throw new Error("CloseVersion: that is the live board");
     if (surfaces.board.viewer && b === boardShown) throw new Error("CloseVersion: the canvas still shows that board");
@@ -675,268 +675,268 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.board.v1.Save"({ board: b }) {
+  "sharedcopper.board.v1.Save"({ board: b }) {
     const data = need().collabSave(b || needBoard());
     return { data: data.slice().buffer };
   },
 
-  "kicadweb.board.v1.List"({ class: cls, limit }) {
+  "sharedcopper.board.v1.List"({ class: cls, limit }) {
     return { items: JSON.parse(need().listItems(needBoard(), cls, limit ?? 0)) };
   },
 
-  "kicadweb.collab.v1.Apply"({ ops, capture }) {
+  "sharedcopper.collab.v1.Apply"({ ops, capture }) {
     return edit((c, b) => c.collabApply(b, JSON.stringify(ops), capture));
   },
 
-  "kicadweb.collab.v1.StateOf"({ kiid }) {
+  "sharedcopper.collab.v1.StateOf"({ kiid }) {
     const r = JSON.parse(need().collabStateOf(needBoard(), kiid)) as { state: string } | null;
     return { state: r ? r.state : null };
   },
 
-  "kicadweb.schcollab.v1.Apply"({ ops, capture }) {
+  "sharedcopper.schcollab.v1.Apply"({ ops, capture }) {
     return schEdit((c, s) => c.schCollabApply(s, JSON.stringify(ops), capture));
   },
 
-  "kicadweb.schcollab.v1.StateOf"({ kiid }) {
+  "sharedcopper.schcollab.v1.StateOf"({ kiid }) {
     const r = JSON.parse(need().schCollabStateOf(needSch(), kiid)) as { state: string; parent: string } | null;
     return r ? { state: r.state, parent: r.parent } : { state: null };
   },
 
-  "kicadweb.schcollab.v1.Save"() {
+  "sharedcopper.schcollab.v1.Save"() {
     return { files: JSON.parse(need().schCollabSave(needSch())) as Record<string, string> };
   },
 
-  "kicadweb.schcollab.v1.List"({ file, limit }) {
+  "sharedcopper.schcollab.v1.List"({ file, limit }) {
     return { items: JSON.parse(need().schListItems(needSch(), file ?? "", limit ?? 0)) };
   },
 
-  "kicadweb.schedit.v1.SetProps"({ kiid, values }) {
+  "sharedcopper.schedit.v1.SetProps"({ kiid, values }) {
     return schEdit((c, s) => c.schEditSetProps(s, kiid, JSON.stringify(values)));
   },
 
-  "kicadweb.schselect.v1.Configure"(settings) {
+  "sharedcopper.schselect.v1.Configure"(settings) {
     return schEdit((c, s) => c.schSelectionConfigure(s, JSON.stringify(settings)));
   },
-  "kicadweb.schselect.v1.Click"({ x, y, mods }) {
+  "sharedcopper.schselect.v1.Click"({ x, y, mods }) {
     return schEdit((c, s) => c.schSelectionClick(s, x, y, mods));
   },
-  "kicadweb.schselect.v1.Disambiguate"({ x, y, mods }) {
+  "sharedcopper.schselect.v1.Disambiguate"({ x, y, mods }) {
     return schEdit((c, s) => c.schSelectionDisambiguate(s, x, y, mods));
   },
-  "kicadweb.schselect.v1.Choose"(choice) {
+  "sharedcopper.schselect.v1.Choose"(choice) {
     return schEdit((c, s) => c.schSelectionChoose(s, JSON.stringify(choice)));
   },
-  "kicadweb.schselect.v1.DoubleClick"({ x, y, mods }) {
+  "sharedcopper.schselect.v1.DoubleClick"({ x, y, mods }) {
     return schEdit((c, s) => c.schSelectionDoubleClick(s, x, y, mods));
   },
-  "kicadweb.schselect.v1.DragStart"({ x, y, mods }) {
+  "sharedcopper.schselect.v1.DragStart"({ x, y, mods }) {
     return schEdit((c, s) => c.schSelectionDragStart(s, x, y, mods));
   },
-  "kicadweb.schselect.v1.AreaMove"({ x, y }) {
+  "sharedcopper.schselect.v1.AreaMove"({ x, y }) {
     return schEdit((c, s) => c.schSelectionAreaMove(s, x, y));
   },
-  "kicadweb.schselect.v1.AreaEnd"({ x, y }) {
+  "sharedcopper.schselect.v1.AreaEnd"({ x, y }) {
     return schEdit((c, s) => c.schSelectionAreaEnd(s, x, y));
   },
-  "kicadweb.schselect.v1.Cancel"() {
+  "sharedcopper.schselect.v1.Cancel"() {
     return schEdit((c, s) => c.schSelectionCancel(s));
   },
-  "kicadweb.schselect.v1.Set"({ kiids }) {
+  "sharedcopper.schselect.v1.Set"({ kiids }) {
     return schEdit((c, s) => c.schSelectionSet(s, JSON.stringify(kiids)));
   },
-  "kicadweb.schselect.v1.Get"() {
+  "sharedcopper.schselect.v1.Get"() {
     return schEdit((c, s) => c.schSelectionGet(s));
   },
-  "kicadweb.schedit.v1.MoveBegin"({ drag, x, y, choice, more }) {
+  "sharedcopper.schedit.v1.MoveBegin"({ drag, x, y, choice, more }) {
     return schEdit((c, s) =>
       choice === undefined ? c.schMoveBegin(s, drag, x, y) : c.schMoveChoose(s, drag, x, y, choice, !!more),
     );
   },
-  "kicadweb.schedit.v1.MoveEnd"() {
+  "sharedcopper.schedit.v1.MoveEnd"() {
     return schEdit((c, s) => c.schMoveEnd(s));
   },
-  "kicadweb.schedit.v1.MoveCancel"() {
+  "sharedcopper.schedit.v1.MoveCancel"() {
     need().schMoveCancel(needSch());
     if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
     return {};
   },
-  "kicadweb.schedit.v1.Rotate"({ clockwise, x, y }) {
+  "sharedcopper.schedit.v1.Rotate"({ clockwise, x, y }) {
     return schEdit((c, s) => c.schEditRotate(s, clockwise, x, y));
   },
-  "kicadweb.schedit.v1.Mirror"({ vertical, x, y }) {
+  "sharedcopper.schedit.v1.Mirror"({ vertical, x, y }) {
     return schEdit((c, s) => c.schEditMirror(s, vertical, x, y));
   },
-  "kicadweb.schedit.v1.Delete"({ x, y }) {
+  "sharedcopper.schedit.v1.Delete"({ x, y }) {
     return schEdit((c, s) => c.schEditDeleteSelection(s, x, y));
   },
-  "kicadweb.schedit.v1.Swap"({ kind, x, y }) {
+  "sharedcopper.schedit.v1.Swap"({ kind, x, y }) {
     return schEdit((c, s) => c.schEditSwap(s, kind, x, y));
   },
-  "kicadweb.schedit.v1.ToggleAttribute"({ name, x, y }) {
+  "sharedcopper.schedit.v1.ToggleAttribute"({ name, x, y }) {
     return schEdit((c, s) => c.schEditToggleAttribute(s, name, x, y));
   },
-  "kicadweb.schselect.v1.Actions"() {
+  "sharedcopper.schselect.v1.Actions"() {
     return JSON.parse(need().schSelectionActions(needSch()));
   },
-  "kicadweb.schedit.v1.SetPinAlt"({ kiid, alt }) {
+  "sharedcopper.schedit.v1.SetPinAlt"({ kiid, alt }) {
     return schEdit((c, s) => c.schEditSetPinAlt(s, kiid, alt));
   },
-  "kicadweb.schchange.v1.Info"(request) {
+  "sharedcopper.schchange.v1.Info"(request) {
     return JSON.parse(need().schChangeSymbolsInfo(needSch(), JSON.stringify({ ...request, libRoot: "/symlib" })));
   },
-  "kicadweb.schchange.v1.Apply"(request) {
+  "sharedcopper.schchange.v1.Apply"(request) {
     return schEdit((c, s) => c.schChangeSymbols(s, JSON.stringify({ ...request, libRoot: "/symlib" })));
   },
-  "kicadweb.schvariant.v1.List"() {
+  "sharedcopper.schvariant.v1.List"() {
     return JSON.parse(need().schVariants(needSch()));
   },
-  "kicadweb.schvariant.v1.Edit"(request) {
+  "sharedcopper.schvariant.v1.Edit"(request) {
     return schEdit((c, s) => c.schVariantEdit(s, JSON.stringify(request)));
   },
-  "kicadweb.schvariant.v1.SetCurrent"({ name }) {
+  "sharedcopper.schvariant.v1.SetCurrent"({ name }) {
     return schEdit((c, s) => c.schSetCurrentVariant(s, name));
   },
-  "kicadweb.schsetup.v1.Get"() {
+  "sharedcopper.schsetup.v1.Get"() {
     return JSON.parse(need().schSetup(needSch()));
   },
-  "kicadweb.schsetup.v1.Set"(request) {
+  "sharedcopper.schsetup.v1.Set"(request) {
     return schEdit((c, s) => c.schSetupSet(s, JSON.stringify(request)));
   },
-  "kicadweb.schsetup.v1.EmbedFile"(request) {
+  "sharedcopper.schsetup.v1.EmbedFile"(request) {
     return schEdit((c, s) => c.schEmbeddedFileAdd(s, JSON.stringify(request)));
   },
-  "kicadweb.schsetup.v1.EmbeddedFile"({ name }) {
+  "sharedcopper.schsetup.v1.EmbeddedFile"({ name }) {
     return JSON.parse(need().schEmbeddedFileData(needSch(), name));
   },
-  "kicadweb.schfind.v1.Find"(request) {
+  "sharedcopper.schfind.v1.Find"(request) {
     return JSON.parse(need().schFind(needSch(), JSON.stringify(request)));
   },
-  "kicadweb.schfind.v1.Replace"(request) {
+  "sharedcopper.schfind.v1.Replace"(request) {
     return schEdit((c, s) => c.schReplace(s, JSON.stringify(request)));
   },
-  "kicadweb.schfind.v1.ReplaceAll"(request) {
+  "sharedcopper.schfind.v1.ReplaceAll"(request) {
     return schEdit((c, s) => c.schReplaceAll(s, JSON.stringify(request)));
   },
-  "kicadweb.schfind.v1.SheetRename"(request) {
+  "sharedcopper.schfind.v1.SheetRename"(request) {
     return schEdit((c, s) => c.schSheetRename(s, JSON.stringify(request)));
   },
-  "kicadweb.schfind.v1.SheetPage"(request) {
+  "sharedcopper.schfind.v1.SheetPage"(request) {
     return schEdit((c, s) => c.schSheetSetPage(s, JSON.stringify(request)));
   },
-  "kicadweb.schfind.v1.Nets"() {
+  "sharedcopper.schfind.v1.Nets"() {
     return JSON.parse(need().schNetNavigatorNets(needSch()));
   },
-  "kicadweb.schfind.v1.Net"({ net }) {
+  "sharedcopper.schfind.v1.Net"({ net }) {
     return JSON.parse(need().schNetNavigatorNet(needSch(), net));
   },
-  "kicadweb.schsetup.v1.NetChainPotentials"() {
+  "sharedcopper.schsetup.v1.NetChainPotentials"() {
     return JSON.parse(need().schNetChainPotentials(needSch()));
   },
-  "kicadweb.schsetup.v1.NetChainCreate"(request) {
+  "sharedcopper.schsetup.v1.NetChainCreate"(request) {
     return schEdit((c, s) => c.schNetChainCreate(s, JSON.stringify(request)));
   },
-  "kicadweb.boardsetup.v1.Get"() {
+  "sharedcopper.boardsetup.v1.Get"() {
     // (the core's board pieces: core-harness/src/collab.h BoardProjectPieces)
     const none = {} as BoardSetup["pages"];
     if (!board) return { ok: false, error: "no board open", pages: none, defaults: {} };
     const r = JSON.parse(need().boardProjectPieces(board)) as Omit<BoardSetup, "pages"> & { pieces?: BoardSetup["pages"] };
     return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {}, severities: r.severities, choices: r.choices };
   },
-  "kicadweb.boardsetup.v1.Set"(request) {
+  "sharedcopper.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
   },
-  "kicadweb.boardsetup.v1.EmbedFile"(request) {
+  "sharedcopper.boardsetup.v1.EmbedFile"(request) {
     return edit((c, b) => c.boardEmbeddedFileAdd(b, JSON.stringify(request)));
   },
-  "kicadweb.boardsetup.v1.EmbeddedFile"({ name }) {
+  "sharedcopper.boardsetup.v1.EmbeddedFile"({ name }) {
     if (!board) return { ok: false, error: "no board open" };
     return JSON.parse(need().boardEmbeddedFileData(board, name)) as { ok: boolean; error?: string; data?: string };
   },
-  "kicadweb.boardsetup.v1.Removals"(request) {
+  "sharedcopper.boardsetup.v1.Removals"(request) {
     if (!board) return { ok: false, error: "no board open", layers: [], items: 0, footprintLayers: [] };
     return JSON.parse(need().boardSetupRemovals(board, JSON.stringify(request))) as BoardRemovals;
   },
-  "kicadweb.boardsetup.v1.Stackup"(request) {
+  "sharedcopper.boardsetup.v1.Stackup"(request) {
     if (!board) return { ok: false, error: "no board open" };
     return JSON.parse(need().boardSetupStackup(board, JSON.stringify(request))) as { ok: boolean; error?: string };
   },
-  "kicadweb.boardsetup.v1.CheckRules"({ rules }) {
+  "sharedcopper.boardsetup.v1.CheckRules"({ rules }) {
     if (!board) return { ok: false, messages: [{ severity: "error", text: "no board open" }] };
     return JSON.parse(need().checkDesignRules(board, rules)) as RuleCheck;
   },
-  "kicadweb.schdraw.v1.Tool"({ tool }) {
+  "sharedcopper.schdraw.v1.Tool"({ tool }) {
     return schEdit((c, s) => c.schDrawTool(s, tool));
   },
-  "kicadweb.schdraw.v1.Configure"(settings) {
+  "sharedcopper.schdraw.v1.Configure"(settings) {
     return schEdit((c, s) => c.schDrawConfigure(s, JSON.stringify(settings)));
   },
-  "kicadweb.schdraw.v1.Begin"({ x, y, snap, props }) {
+  "sharedcopper.schdraw.v1.Begin"({ x, y, snap, props }) {
     return schEdit((c, s) => c.schDrawBegin(s, x, y, snap, props ? JSON.stringify(props) : ""));
   },
-  "kicadweb.schdraw.v1.Click"({ x, y, snap, double }) {
+  "sharedcopper.schdraw.v1.Click"({ x, y, snap, double }) {
     return schEdit((c, s) => c.schDrawClick(s, x, y, snap, double));
   },
-  "kicadweb.schdraw.v1.Finish"() {
+  "sharedcopper.schdraw.v1.Finish"() {
     return schEdit((c, s) => c.schDrawFinish(s));
   },
-  "kicadweb.schdraw.v1.UndoSegment"() {
+  "sharedcopper.schdraw.v1.UndoSegment"() {
     return schEdit((c, s) => c.schDrawUndoSegment(s));
   },
-  "kicadweb.schdraw.v1.Posture"() {
+  "sharedcopper.schdraw.v1.Posture"() {
     return schEdit((c, s) => c.schDrawPosture(s));
   },
-  "kicadweb.schdraw.v1.Cancel"() {
+  "sharedcopper.schdraw.v1.Cancel"() {
     return schEdit((c, s) => c.schDrawCancel(s));
   },
-  "kicadweb.schdraw.v1.Transform"({ rotate, ccwOrVertical }) {
+  "sharedcopper.schdraw.v1.Transform"({ rotate, ccwOrVertical }) {
     return schEdit((c, s) => c.schDrawTransform(s, rotate, ccwOrVertical));
   },
-  "kicadweb.schdraw.v1.SheetPlace"(props) {
+  "sharedcopper.schdraw.v1.SheetPlace"(props) {
     return schEdit((c, s) => c.schDrawSheetPlace(s, JSON.stringify(props)));
   },
-  "kicadweb.schclip.v1.Copy"({ x, y }) {
+  "sharedcopper.schclip.v1.Copy"({ x, y }) {
     return schEdit((c, s) => c.schClipboardCopy(s, x, y));
   },
-  "kicadweb.schclip.v1.Cut"({ x, y }) {
+  "sharedcopper.schclip.v1.Cut"({ x, y }) {
     return schEdit((c, s) => c.schClipboardCut(s, x, y));
   },
-  "kicadweb.schclip.v1.Paste"({ text, x, y }) {
+  "sharedcopper.schclip.v1.Paste"({ text, x, y }) {
     return schEdit((c, s) => c.schClipboardPaste(s, text, x, y));
   },
-  "kicadweb.schclip.v1.Duplicate"({ x, y }) {
+  "sharedcopper.schclip.v1.Duplicate"({ x, y }) {
     return schEdit((c, s) => c.schClipboardDuplicate(s, x, y));
   },
-  "kicadweb.schannotate.v1.Defaults"() {
+  "sharedcopper.schannotate.v1.Defaults"() {
     return JSON.parse(need().schAnnotateDefaults(needSch())) as SchAnnotateOptions;
   },
-  "kicadweb.schannotate.v1.Annotate"(options) {
+  "sharedcopper.schannotate.v1.Annotate"(options) {
     return schEdit((c, s) => c.schAnnotate(s, JSON.stringify(options)));
   },
-  "kicadweb.schannotate.v1.Clear"(options) {
+  "sharedcopper.schannotate.v1.Clear"(options) {
     return schEdit((c, s) => c.schClearAnnotation(s, JSON.stringify(options)));
   },
-  "kicadweb.project.v1.UpdatePcbDefaults"() {
+  "sharedcopper.project.v1.UpdatePcbDefaults"() {
     return JSON.parse(need().projectUpdatePcbDefaults()) as UpdatePcbOptions;
   },
-  "kicadweb.project.v1.FootprintLibs"() {
+  "sharedcopper.project.v1.FootprintLibs"() {
     return JSON.parse(need().projectFootprintLibs(needSch(), FPLIB_ROOT));
   },
-  "kicadweb.project.v1.UpdatePcb"({ options, dryRun }) {
+  "sharedcopper.project.v1.UpdatePcb"({ options, dryRun }) {
     const r = edit<UpdatePcbResult>((c, b) => c.projectUpdatePcb(b, needSch(), FPLIB_ROOT, JSON.stringify(options), dryRun));
     return { ...r, ops: r.ops ?? [] };
   },
-  "kicadweb.project.v1.UpdateSchematicDefaults"() {
+  "sharedcopper.project.v1.UpdateSchematicDefaults"() {
     return JSON.parse(need().projectUpdateSchematicDefaults()) as UpdateSchematicOptions;
   },
-  "kicadweb.project.v1.UpdateSchematic"({ options, dryRun }) {
+  "sharedcopper.project.v1.UpdateSchematic"({ options, dryRun }) {
     const r = schEdit<UpdateSchematicResult>((c, s) => c.projectUpdateSchematic(s, needBoard(), JSON.stringify(options), dryRun));
     return { ...r, ops: r.ops ?? [] };
   },
-  "kicadweb.project.v1.RelinkFootprints"() {
+  "sharedcopper.project.v1.RelinkFootprints"() {
     const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), FPLIB_ROOT));
     return { ...r, ops: r.ops ?? [] };
   },
-  async "kicadweb.cvpcb.v1.Load"({ url }) {
+  async "sharedcopper.cvpcb.v1.Load"({ url }) {
     if (fpInfoCount !== null) return { count: fpInfoCount, cached: true };
     const res = await fetch(url);
     if (!res.ok) throw new Error(`footprint info: HTTP ${res.status}`);
@@ -945,197 +945,197 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     fpInfoCount = r.count ?? 0;
     return { count: fpInfoCount, cached: false };
   },
-  "kicadweb.cvpcb.v1.Symbols"({ allowDuplicateSheetNames }) {
+  "sharedcopper.cvpcb.v1.Symbols"({ allowDuplicateSheetNames }) {
     return JSON.parse(need().cvpcbSymbols(needSch(), FPLIB_ROOT, !!allowDuplicateSheetNames)) as CvpcbSymbols;
   },
-  "kicadweb.cvpcb.v1.Footprints"(req) {
+  "sharedcopper.cvpcb.v1.Footprints"(req) {
     return JSON.parse(need().cvpcbFootprints(needSch(), JSON.stringify(req))) as CvpcbFootprintList;
   },
-  "kicadweb.cvpcb.v1.Preview"({ lib, name, project }) {
+  "sharedcopper.cvpcb.v1.Preview"({ lib, name, project }) {
     // A project library is in the project's folder; an official one was fetched (fplib Ensure)
     const dir = project ? need().cvpcbLibraryDir(needSch(), FPLIB_ROOT, lib) : libDir(lib);
     return { preview: JSON.parse(need().footprintPreview(dir, name)) };
   },
-  "kicadweb.cvpcb.v1.Assign"({ assignments }) {
+  "sharedcopper.cvpcb.v1.Assign"({ assignments }) {
     const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.cvpcbAssign(s, JSON.stringify({ assignments })));
     return { ...r, ops: r.ops ?? [] };
   },
-  "kicadweb.fields.v1.Open"(req) {
+  "sharedcopper.fields.v1.Open"(req) {
     return JSON.parse(need().schFieldsTableOpen(needSch(), JSON.stringify(req))) as FieldsTable;
   },
-  "kicadweb.fields.v1.View"() {
+  "sharedcopper.fields.v1.View"() {
     return JSON.parse(need().schFieldsTableView(needSch())) as FieldsTable;
   },
-  "kicadweb.fields.v1.Do"(req) {
+  "sharedcopper.fields.v1.Do"(req) {
     return JSON.parse(need().schFieldsTableDo(needSch(), JSON.stringify(req))) as FieldsTable;
   },
-  "kicadweb.fields.v1.Apply"() {
+  "sharedcopper.fields.v1.Apply"() {
     const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.schFieldsTableApply(s));
     return { ...r, ops: r.ops ?? [] };
   },
-  "kicadweb.fields.v1.Export"({ format }) {
+  "sharedcopper.fields.v1.Export"({ format }) {
     return JSON.parse(need().schFieldsTableExport(needSch(), JSON.stringify(format))) as { ok: boolean; error?: string; text: string };
   },
-  "kicadweb.fields.v1.Close"() {
+  "sharedcopper.fields.v1.Close"() {
     need().schFieldsTableClose(needSch());
     return {};
   },
-  "kicadweb.fields.v1.Presets"() {
+  "sharedcopper.fields.v1.Presets"() {
     return JSON.parse(need().schBomPresets(needSch())) as BomPresets;
   },
-  "kicadweb.fields.v1.SavePreset"(req) {
+  "sharedcopper.fields.v1.SavePreset"(req) {
     const r = JSON.parse(need().schBomPresetSave(needSch(), JSON.stringify(req))) as EditResult;
     return { ...r, ops: r.ops ?? [] };
   },
-  "kicadweb.schsheet.v1.Pins"({ path }) {
+  "sharedcopper.schsheet.v1.Pins"({ path }) {
     return { sheets: JSON.parse(need().schSheetPins(needSch(), path ?? "")) as SchSheetPinLists[] };
   },
-  "kicadweb.schsheet.v1.Sync"(request) {
+  "sharedcopper.schsheet.v1.Sync"(request) {
     return schEdit((c, s) => c.schSheetPinsSync(s, JSON.stringify(request)));
   },
-  "kicadweb.sch.v1.Sheets"() {
+  "sharedcopper.sch.v1.Sheets"() {
     return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
   },
-  "kicadweb.scherc.v1.Run"() {
+  "sharedcopper.scherc.v1.Run"() {
     return schEdit((c, s) => c.schErcRun(s));
   },
-  "kicadweb.scherc.v1.Report"() {
+  "sharedcopper.scherc.v1.Report"() {
     return JSON.parse(need().schErcReport(needSch())) as SchErcReport;
   },
-  "kicadweb.scherc.v1.Show"({ report }) {
+  "sharedcopper.scherc.v1.Show"({ report }) {
     return schEdit((c, s) => c.schErcShow(s, JSON.stringify(report)));
   },
-  "kicadweb.scherc.v1.Clear"() {
+  "sharedcopper.scherc.v1.Clear"() {
     need().schErcClear(needSch());
     if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
     return {};
   },
-  "kicadweb.scherc.v1.Exclude"(request) {
+  "sharedcopper.scherc.v1.Exclude"(request) {
     return schEdit((c, s) => c.schErcExclude(s, JSON.stringify(request)));
   },
 
-  "kicadweb.collab.v1.Fingerprint"({ kiid }) {
+  "sharedcopper.collab.v1.Fingerprint"({ kiid }) {
     return { fp: need().collabFingerprint(needBoard(), kiid) };
   },
 
-  "kicadweb.edit.v1.DragBegin"({ kiids }) {
+  "sharedcopper.edit.v1.DragBegin"({ kiids }) {
     return edit((c, b) => c.editDragBegin(b, JSON.stringify(kiids)));
   },
 
-  "kicadweb.edit.v1.DragRotate"({ degrees, x, y }) {
+  "sharedcopper.edit.v1.DragRotate"({ degrees, x, y }) {
     return edit((c, b) => c.editDragRotate(b, degrees, x, y));
   },
 
-  "kicadweb.edit.v1.DragFlip"({ x, y }) {
+  "sharedcopper.edit.v1.DragFlip"({ x, y }) {
     return edit((c, b) => c.editDragFlip(b, x, y));
   },
 
-  "kicadweb.edit.v1.DragEnd"() {
+  "sharedcopper.edit.v1.DragEnd"() {
     return edit((c, b) => c.editDragEnd(b));
   },
 
-  "kicadweb.edit.v1.DragCancel"() {
+  "sharedcopper.edit.v1.DragCancel"() {
     need().editDragCancel(needBoard());
     scheduleFrame(surfaces.board);
     return {};
   },
 
-  "kicadweb.edit.v1.Delete"({ kiids }) {
+  "sharedcopper.edit.v1.Delete"({ kiids }) {
     return edit((c, b) => c.editDelete(b, JSON.stringify(kiids)));
   },
 
-  "kicadweb.edit.v1.SetProps"({ kiid, values }) {
+  "sharedcopper.edit.v1.SetProps"({ kiid, values }) {
     return edit((c, b) => c.editSetProps(b, kiid, JSON.stringify(values)));
   },
 
-  "kicadweb.edit.v1.SetFields"({ changes }) {
+  "sharedcopper.edit.v1.SetFields"({ changes }) {
     return edit((c, b) => c.editSetFields(b, JSON.stringify(changes)));
   },
 
-  "kicadweb.edit.v1.Rotate"({ kiids, degrees }) {
+  "sharedcopper.edit.v1.Rotate"({ kiids, degrees }) {
     return edit((c, b) => c.editRotate(b, JSON.stringify(kiids), degrees));
   },
-  "kicadweb.edit.v1.Flip"({ kiids }) {
+  "sharedcopper.edit.v1.Flip"({ kiids }) {
     return edit((c, b) => c.editFlip(b, JSON.stringify(kiids)));
   },
-  "kicadweb.edit.v1.Copy"({ kiids }) {
+  "sharedcopper.edit.v1.Copy"({ kiids }) {
     return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
   },
-  "kicadweb.edit.v1.Paste"({ text, x, y }) {
+  "sharedcopper.edit.v1.Paste"({ text, x, y }) {
     return edit((c, b) => c.editPaste(b, text, x, y));
   },
-  "kicadweb.edit.v1.Align"({ kiids, mode, x, y }) {
+  "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
   },
-  "kicadweb.edit.v1.Distribute"({ kiids, mode }) {
+  "sharedcopper.edit.v1.Distribute"({ kiids, mode }) {
     return edit((c, b) => c.editDistribute(b, JSON.stringify(kiids), mode));
   },
-  "kicadweb.edit.v1.PlacementBoxes"({ kiids }) {
+  "sharedcopper.edit.v1.PlacementBoxes"({ kiids }) {
     return { items: JSON.parse(need().placementBoxes(needBoard(), JSON.stringify(kiids))) };
   },
-  "kicadweb.edit.v1.MoveExact"({ kiids, ...opts }) {
+  "sharedcopper.edit.v1.MoveExact"({ kiids, ...opts }) {
     return edit((c, b) => c.editMoveExact(b, JSON.stringify(kiids), JSON.stringify(opts)));
   },
-  "kicadweb.edit.v1.PositionRelative"({ kiids, ...opts }) {
+  "sharedcopper.edit.v1.PositionRelative"({ kiids, ...opts }) {
     return edit((c, b) => c.editPositionRelative(b, JSON.stringify(kiids), JSON.stringify(opts)));
   },
-  "kicadweb.edit.v1.PositionRelativeInfo"({ kiids, reference }) {
+  "sharedcopper.edit.v1.PositionRelativeInfo"({ kiids, reference }) {
     return JSON.parse(need().positionRelativeInfo(needBoard(), JSON.stringify(kiids), JSON.stringify(reference)));
   },
-  "kicadweb.edit.v1.CreateArray"({ kiids, ...opts }) {
+  "sharedcopper.edit.v1.CreateArray"({ kiids, ...opts }) {
     return edit((c, b) => c.editCreateArray(b, JSON.stringify(kiids), JSON.stringify(opts)));
   },
-  "kicadweb.edit.v1.Polar"(req) {
+  "sharedcopper.edit.v1.Polar"(req) {
     return JSON.parse(need().polarConvert(JSON.stringify(req)));
   },
 
-  "kicadweb.edit.v1.Properties"({ kiids }) {
+  "sharedcopper.edit.v1.Properties"({ kiids }) {
     if (!board) return { ok: false, error: "no board open", description: "", count: 0, properties: [] };
     return JSON.parse(need().boardItemProperties(board, JSON.stringify(kiids))) as BoardProperties;
   },
-  "kicadweb.edit.v1.SetProperties"(request) {
+  "sharedcopper.edit.v1.SetProperties"(request) {
     return edit((c, b) => c.boardSetItemProperties(b, JSON.stringify(request)));
   },
-  "kicadweb.edit.v1.PropertyKey"(request) {
+  "sharedcopper.edit.v1.PropertyKey"(request) {
     return edit((c, b) => c.boardItemPropertyKey(b, JSON.stringify(request)));
   },
-  "kicadweb.edit.v1.TextAndGraphicsInfo"() {
+  "sharedcopper.edit.v1.TextAndGraphicsInfo"() {
     if (!board) return { ok: false, error: "no board open", layers: [], fonts: [], defaults: [] };
     return JSON.parse(need().boardTextAndGraphicsInfo(board)) as TextAndGraphicsInfo;
   },
-  "kicadweb.edit.v1.EditTextAndGraphics"(request) {
+  "sharedcopper.edit.v1.EditTextAndGraphics"(request) {
     return edit((c, b) => c.boardEditTextAndGraphics(b, JSON.stringify(request)));
   },
-  "kicadweb.edit.v1.PadProperties"({ kiid }) {
+  "sharedcopper.edit.v1.PadProperties"({ kiid }) {
     return JSON.parse(need().boardPadProperties(needBoard(), kiid)) as PadProperties;
   },
-  "kicadweb.edit.v1.SetPadProperties"(request) {
+  "sharedcopper.edit.v1.SetPadProperties"(request) {
     return edit((c, b) => c.boardSetPadProperties(b, JSON.stringify(request)));
   },
-  "kicadweb.edit.v1.PadSettings"(request) {
+  "sharedcopper.edit.v1.PadSettings"(request) {
     return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));
   },
-  "kicadweb.edit.v1.ItemInfo"({ kiid }) {
+  "sharedcopper.edit.v1.ItemInfo"({ kiid }) {
     return { info: JSON.parse(need().itemInfo(needBoard(), kiid)) };
   },
 
-  "kicadweb.board.v1.Ratsnest"({ limit }) {
+  "sharedcopper.board.v1.Ratsnest"({ limit }) {
     return { edges: JSON.parse(need().listRatsnest(needBoard(), limit ?? 0)) };
   },
 
-  "kicadweb.board.v1.DecouplingLinks"() {
+  "sharedcopper.board.v1.DecouplingLinks"() {
     return { links: JSON.parse(need().listDecouplingLinks(needBoard())) };
   },
 
-  "kicadweb.sch.v1.DecouplingLinks"() {
+  "sharedcopper.sch.v1.DecouplingLinks"() {
     return { links: JSON.parse(need().schDecouplingLinks(needSch())) as SchDecouplingLink[] };
   },
 
-  "kicadweb.board.v1.DecouplingCandidates"() {
+  "sharedcopper.board.v1.DecouplingCandidates"() {
     return JSON.parse(need().decouplingCandidates(needBoard()));
   },
 
-  "kicadweb.board.v1.MoveFeedback"() {
+  "sharedcopper.board.v1.MoveFeedback"() {
     const c = need();
     return {
       lines: JSON.parse(c.listLocalRatsnest(needBoard())),
@@ -1143,65 +1143,65 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     };
   },
 
-  "kicadweb.viewer.v1.SetGrid"({ size, origin, snap, visible }) {
+  "sharedcopper.viewer.v1.SetGrid"({ size, origin, snap, visible }) {
     need().viewerSetGrid(needViewer(), size[0], size[1], origin[0], origin[1], snap, visible);
     scheduleFrame(surfaces.board, true);
     return {};
   },
 
-  "kicadweb.viewer.v1.SetActiveLayer"({ layer }) {
+  "sharedcopper.viewer.v1.SetActiveLayer"({ layer }) {
     need().viewerSetActiveLayer(needViewer(), layer);
     scheduleFrame(surfaces.board, true);
     return {};
   },
 
-  "kicadweb.router.v1.Start"({ x, y, layer, mods }) {
+  "sharedcopper.router.v1.Start"({ x, y, layer, mods }) {
     return edit((c, b) => c.routerStart(b, x, y, layer, mods ?? 0));
   },
-  "kicadweb.router.v1.Move"({ x, y, mods }) {
+  "sharedcopper.router.v1.Move"({ x, y, mods }) {
     return edit((c, b) => c.routerMove(b, x, y, mods ?? 0));
   },
-  "kicadweb.router.v1.Click"({ x, y, mods }) {
+  "sharedcopper.router.v1.Click"({ x, y, mods }) {
     return edit((c, b) => c.routerClick(b, x, y, mods ?? 0));
   },
-  "kicadweb.router.v1.Finish"() {
+  "sharedcopper.router.v1.Finish"() {
     return edit((c, b) => c.routerFinish(b));
   },
-  "kicadweb.router.v1.Cancel"() {
+  "sharedcopper.router.v1.Cancel"() {
     return edit((c, b) => c.routerCancel(b));
   },
-  "kicadweb.router.v1.UndoSegment"() {
+  "sharedcopper.router.v1.UndoSegment"() {
     return edit((c, b) => c.routerUndoSegment(b));
   },
-  "kicadweb.router.v1.SwitchLayer"({ layer }) {
+  "sharedcopper.router.v1.SwitchLayer"({ layer }) {
     return edit((c, b) => c.routerSwitchLayer(b, layer));
   },
-  "kicadweb.router.v1.PlaceVia"({ type }) {
+  "sharedcopper.router.v1.PlaceVia"({ type }) {
     return edit((c, b) => c.routerPlaceVia(b, type));
   },
-  "kicadweb.router.v1.FlipPosture"() {
+  "sharedcopper.router.v1.FlipPosture"() {
     return edit((c, b) => c.routerFlipPosture(b));
   },
-  "kicadweb.router.v1.Configure"(cfg) {
+  "sharedcopper.router.v1.Configure"(cfg) {
     return edit((c, b) => c.routerConfigure(b, JSON.stringify(cfg)));
   },
-  "kicadweb.router.v1.Info"() {
+  "sharedcopper.router.v1.Info"() {
     return edit((c, b) => c.routerInfo(b));
   },
-  "kicadweb.router.v1.DragBegin"({ x, y, mods, freeAngle }) {
+  "sharedcopper.router.v1.DragBegin"({ x, y, mods, freeAngle }) {
     return edit((c, b) => c.routerDragBegin(b, x, y, !!freeAngle, mods ?? 0));
   },
-  "kicadweb.router.v1.DragMove"({ x, y, mods }) {
+  "sharedcopper.router.v1.DragMove"({ x, y, mods }) {
     return edit((c, b) => c.routerDragMove(b, x, y, mods ?? 0));
   },
-  "kicadweb.router.v1.DragEnd"({ x, y, mods }) {
+  "sharedcopper.router.v1.DragEnd"({ x, y, mods }) {
     return edit((c, b) => c.routerDragEnd(b, x, y, mods ?? 0));
   },
-  "kicadweb.router.v1.DragCancel"() {
+  "sharedcopper.router.v1.DragCancel"() {
     return edit((c, b) => c.routerDragCancel(b));
   },
 
-  async "kicadweb.fplib.v1.Ensure"({ url, lib }) {
+  async "sharedcopper.fplib.v1.Ensure"({ url, lib }) {
     const c = need();
     const have = fplibs.get(lib);
     if (have !== undefined) return { count: have, cached: true };
@@ -1214,7 +1214,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     fplibs.set(lib, names.length);
     return { count: names.length, cached: false };
   },
-  async "kicadweb.symlib.v1.Ensure"({ url, lib }) {
+  async "sharedcopper.symlib.v1.Ensure"({ url, lib }) {
     const c = need();
     const have = symlibs.get(lib);
     if (have !== undefined) return { count: have, path: symlibDir(lib), cached: true };
@@ -1227,154 +1227,154 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     symlibs.set(lib, names.length);
     return { count: names.length, path: symlibDir(lib), cached: false };
   },
-  "kicadweb.symlib.v1.Preview"({ lib, name, unit, bodyStyle }) {
+  "sharedcopper.symlib.v1.Preview"({ lib, name, unit, bodyStyle }) {
     return { preview: JSON.parse(need().schLibSymbolPreview(symlibDir(lib), lib, name, unit ?? 1, bodyStyle ?? 1)) };
   },
-  "kicadweb.schprops.v1.Get"({ kiid }) {
+  "sharedcopper.schprops.v1.Get"({ kiid }) {
     return JSON.parse(need().schItemProperties(needSch(), kiid));
   },
-  "kicadweb.schedit.v1.SetField"({ kiid, field }) {
+  "sharedcopper.schedit.v1.SetField"({ kiid, field }) {
     return schEdit((c, s) => c.schEditSetField(s, kiid, JSON.stringify(field)));
   },
-  "kicadweb.fplib.v1.Preview"({ lib, name }) {
+  "sharedcopper.fplib.v1.Preview"({ lib, name }) {
     return { preview: JSON.parse(need().footprintPreview(libDir(lib), name)) };
   },
-  "kicadweb.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
+  "sharedcopper.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
     return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
   // With the project's schematic open, its footprint library table is searched first (the project's
   // own libraries, as pcbnew's project table)
-  "kicadweb.edit.v1.UpdateFootprint"({ kiid }) {
+  "sharedcopper.edit.v1.UpdateFootprint"({ kiid }) {
     return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }], ...(sch ? { sch } : {}) })));
   },
-  "kicadweb.edit.v1.ExchangeFootprints"(request) {
+  "sharedcopper.edit.v1.ExchangeFootprints"(request) {
     return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ ...request, ...(sch ? { sch } : {}) })));
   },
-  "kicadweb.edit.v1.FootprintInfo"(who) {
+  "sharedcopper.edit.v1.FootprintInfo"(who) {
     return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };
   },
-  "kicadweb.edit.v1.FootprintLibId"({ kiid }) {
+  "sharedcopper.edit.v1.FootprintLibId"({ kiid }) {
     return { id: JSON.parse(need().footprintLibId(needBoard(), kiid)) };
   },
 
-  "kicadweb.board.v1.Nets"() {
+  "sharedcopper.board.v1.Nets"() {
     return { nets: JSON.parse(need().listNets(needBoard())) };
   },
-  "kicadweb.zone.v1.Defaults"({ layer }) {
+  "sharedcopper.zone.v1.Defaults"({ layer }) {
     return { settings: JSON.parse(need().zoneDefaults(needBoard(), layer)) };
   },
-  "kicadweb.zone.v1.Info"({ kiid }) {
+  "sharedcopper.zone.v1.Info"({ kiid }) {
     return { info: JSON.parse(need().zoneInfo(needBoard(), kiid)) };
   },
-  "kicadweb.pcbdraw.v1.Tool"(req) {
+  "sharedcopper.pcbdraw.v1.Tool"(req) {
     return edit((c, b) => c.pcbDrawTool(b, JSON.stringify(req)));
   },
-  "kicadweb.pcbdraw.v1.Event"(req) {
+  "sharedcopper.pcbdraw.v1.Event"(req) {
     return edit((c, b) => c.pcbDrawEvent(b, JSON.stringify(req)));
   },
-  "kicadweb.pcbdraw.v1.Layer"({ layer }) {
+  "sharedcopper.pcbdraw.v1.Layer"({ layer }) {
     return edit((c, b) => c.pcbDrawLayer(b, layer));
   },
-  "kicadweb.pcbdraw.v1.State"() {
+  "sharedcopper.pcbdraw.v1.State"() {
     return JSON.parse(need().pcbDrawState(needBoard()));
   },
-  "kicadweb.pointedit.v1.Begin"() {
+  "sharedcopper.pointedit.v1.Begin"() {
     // A frame only when handles show or go (a selection change of other items draws nothing new)
     const r = JSON.parse(need().pointEditBegin(needBoard())) as PointEditResult;
     if (r.active || pointEditShown) scheduleFrame(surfaces.board);
     pointEditShown = r.active;
     return r;
   },
-  "kicadweb.pointedit.v1.Event"(req) {
+  "sharedcopper.pointedit.v1.Event"(req) {
     const r = edit<PointEditResult>((c, b) => c.pointEditEvent(b, JSON.stringify(req)));
     pointEditShown = r.active;
     return r;
   },
-  "kicadweb.pointedit.v1.End"() {
+  "sharedcopper.pointedit.v1.End"() {
     need().pointEditEnd(needBoard());
     if (pointEditShown) scheduleFrame(surfaces.board);
     pointEditShown = false;
     return {};
   },
-  "kicadweb.zone.v1.DrawBegin"({ x, y, settings }) {
+  "sharedcopper.zone.v1.DrawBegin"({ x, y, settings }) {
     return JSON.parse(need().zoneDrawBegin(needBoard(), x, y, JSON.stringify(settings)));
   },
-  "kicadweb.zone.v1.DrawMove"({ x, y, mods }) {
+  "sharedcopper.zone.v1.DrawMove"({ x, y, mods }) {
     return JSON.parse(need().zoneDrawMove(needBoard(), x, y, mods ?? 0));
   },
-  "kicadweb.zone.v1.DrawClick"({ x, y, mods }) {
+  "sharedcopper.zone.v1.DrawClick"({ x, y, mods }) {
     return edit((c, b) => c.zoneDrawClick(b, x, y, mods ?? 0));
   },
-  "kicadweb.zone.v1.DrawUndo"() {
+  "sharedcopper.zone.v1.DrawUndo"() {
     return JSON.parse(need().zoneDrawUndo(needBoard()));
   },
-  "kicadweb.zone.v1.DrawFinish"() {
+  "sharedcopper.zone.v1.DrawFinish"() {
     return edit((c, b) => c.zoneDrawFinish(b));
   },
-  "kicadweb.zone.v1.DrawCancel"() {
+  "sharedcopper.zone.v1.DrawCancel"() {
     return JSON.parse(need().zoneDrawCancel(needBoard()));
   },
-  "kicadweb.zone.v1.DrawMode"({ mode }) {
+  "sharedcopper.zone.v1.DrawMode"({ mode }) {
     return JSON.parse(need().zoneDrawMode(needBoard(), mode));
   },
-  "kicadweb.zone.v1.SetSettings"({ kiid, settings, refill }) {
+  "sharedcopper.zone.v1.SetSettings"({ kiid, settings, refill }) {
     return edit((c, b) => c.zoneSetSettings(b, kiid, JSON.stringify(settings), refill));
   },
-  "kicadweb.zone.v1.SetOutline"({ kiid, outline, holes, refill }) {
+  "sharedcopper.zone.v1.SetOutline"({ kiid, outline, holes, refill }) {
     return edit((c, b) => c.zoneSetOutline(b, kiid, JSON.stringify({ outline, holes: holes ?? [] }), refill));
   },
-  "kicadweb.zone.v1.Fill"({ kiids, unfill }) {
+  "sharedcopper.zone.v1.Fill"({ kiids, unfill }) {
     return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
   },
 
   // KiCad's selection tool in the core (selection.h); the core keeps the selection across canvases
-  "kicadweb.select.v1.Configure"(cfg) {
+  "sharedcopper.select.v1.Configure"(cfg) {
     return edit((c, b) => c.selectionConfigure(b, JSON.stringify(cfg)));
   },
-  "kicadweb.select.v1.Click"({ x, y, mods }) {
+  "sharedcopper.select.v1.Click"({ x, y, mods }) {
     return edit((c, b) => c.selectionClick(b, x, y, mods));
   },
-  "kicadweb.select.v1.Disambiguate"({ x, y, mods }) {
+  "sharedcopper.select.v1.Disambiguate"({ x, y, mods }) {
     return edit((c, b) => c.selectionDisambiguate(b, x, y, mods));
   },
-  "kicadweb.select.v1.Choose"(choice) {
+  "sharedcopper.select.v1.Choose"(choice) {
     return edit((c, b) => c.selectionChoose(b, JSON.stringify(choice)));
   },
-  "kicadweb.select.v1.Brighten"({ kiids }) {
+  "sharedcopper.select.v1.Brighten"({ kiids }) {
     return edit((c, b) => c.selectionBrighten(b, JSON.stringify(kiids)));
   },
-  "kicadweb.select.v1.DoubleClick"({ x, y, mods }) {
+  "sharedcopper.select.v1.DoubleClick"({ x, y, mods }) {
     return edit((c, b) => c.selectionDoubleClick(b, x, y, mods));
   },
-  "kicadweb.select.v1.DragStart"({ x, y, mods }) {
+  "sharedcopper.select.v1.DragStart"({ x, y, mods }) {
     return edit((c, b) => c.selectionDragStart(b, x, y, mods));
   },
-  "kicadweb.select.v1.AreaMove"({ x, y }) {
+  "sharedcopper.select.v1.AreaMove"({ x, y }) {
     return edit((c, b) => c.selectionAreaMove(b, x, y));
   },
-  "kicadweb.select.v1.AreaEnd"({ x, y }) {
+  "sharedcopper.select.v1.AreaEnd"({ x, y }) {
     return edit((c, b) => c.selectionAreaEnd(b, x, y));
   },
-  "kicadweb.select.v1.Cancel"() {
+  "sharedcopper.select.v1.Cancel"() {
     return edit((c, b) => c.selectionCancel(b));
   },
-  "kicadweb.select.v1.Set"({ kiids }) {
+  "sharedcopper.select.v1.Set"({ kiids }) {
     return edit((c, b) => c.selectionSet(b, JSON.stringify(kiids)));
   },
-  "kicadweb.select.v1.Get"() {
+  "sharedcopper.select.v1.Get"() {
     return JSON.parse(need().selectionGet(needBoard()));
   },
-  "kicadweb.select.v1.ForAction"({ action, x, y }) {
+  "sharedcopper.select.v1.ForAction"({ action, x, y }) {
     return edit((c, b) => c.selectionForAction(b, action, x, y));
   },
-  "kicadweb.select.v1.EndAction"() {
+  "sharedcopper.select.v1.EndAction"() {
     return edit((c, b) => c.selectionEndAction(b));
   },
-  "kicadweb.select.v1.Candidates"({ x, y }) {
+  "sharedcopper.select.v1.Candidates"({ x, y }) {
     return { items: JSON.parse(need().selectionCandidates(needBoard(), x, y)) };
   },
 
-  async "kicadweb.viewer.v1.Attach"(p) {
+  async "sharedcopper.viewer.v1.Attach"(p) {
     const { board: b, width, height, renderer: wanted } = p;
     const c = need();
     const s = surfaceOf(p);
@@ -1432,7 +1432,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     };
   },
 
-  "kicadweb.viewer.v1.Resize"(p) {
+  "sharedcopper.viewer.v1.Resize"(p) {
     const s = surfaceOf(p);
     resizeCanvas(s, p.width, p.height);
     need().viewerResize(needViewer(s), p.width, p.height);
@@ -1440,11 +1440,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.viewer.v1.Layers"(p) {
+  "sharedcopper.viewer.v1.Layers"(p) {
     return { layers: layers(surfaceOf(p)) };
   },
 
-  "kicadweb.viewer.v1.SetLayerVisible"(p) {
+  "sharedcopper.viewer.v1.SetLayerVisible"(p) {
     const s = surfaceOf(p);
     need().viewerSetLayerVisible(needViewer(s), p.layer, p.visible);
     s.state.layers.set(p.layer, p.visible);
@@ -1453,7 +1453,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.viewer.v1.PreviewLayer"(p) {
+  "sharedcopper.viewer.v1.PreviewLayer"(p) {
     const s = surfaceOf(p);
     need().viewerPreviewLayer(needViewer(s), p.layer);
     s.state.preview = p.layer;
@@ -1461,19 +1461,19 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.viewer.v1.HitTest"({ x, y }) {
+  "sharedcopper.viewer.v1.HitTest"({ x, y }) {
     const item = JSON.parse(need().viewerHitTest(needViewer(), x, y));
     return { item };
   },
 
-  "kicadweb.viewer.v1.HighlightNet"({ net }) {
+  "sharedcopper.viewer.v1.HighlightNet"({ net }) {
     need().viewerHighlightNet(needViewer(), net);
     surfaces.board.state.net = net;
     scheduleFrame(surfaces.board);
     return {};
   },
 
-  "kicadweb.viewer.v1.ShowDiff"({ before, added, removed, changed, conflict }) {
+  "sharedcopper.viewer.v1.ShowDiff"({ before, added, removed, changed, conflict }) {
     const t = performance.now();
     const json = JSON.stringify({ added, removed, changed, conflict });
     if (before) surfaces.board.state.diff = { board: boardShown, before, json };
@@ -1489,7 +1489,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { shapes: r.shapes ?? 0, bbox: r.bbox ?? null, ms: performance.now() - t };
   },
 
-  "kicadweb.viewer.v1.Configure"(p) {
+  "sharedcopper.viewer.v1.Configure"(p) {
     const s = surfaceOf(p);
     const { surface: _surface, ...options } = p;
     need().viewerConfigure(needViewer(s), JSON.stringify(options));
@@ -1498,7 +1498,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.viewer.v1.SetViewport"(p) {
+  "sharedcopper.viewer.v1.SetViewport"(p) {
     const c = need();
     const s = surfaceOf(p);
     resizeCanvas(s, p.width, p.height);
@@ -1508,7 +1508,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { camera: camera(s) };
   },
 
-  async "kicadweb.viewer.v1.Snapshot"(p) {
+  async "sharedcopper.viewer.v1.Snapshot"(p) {
     const c = need();
     const s = surfaceOf(p);
     const v = needViewer(s);
@@ -1540,7 +1540,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
 
   // ---- Schematics (a project's sheets, eeschema's engine; drawn on the "sch" surface)
-  "kicadweb.sch.v1.Open"({ files, root }) {
+  "sharedcopper.sch.v1.Open"({ files, root }) {
     const c = need();
     if (sch) {
       c.schFree(sch); // frees its viewers too
@@ -1555,7 +1555,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { sch, sheets: JSON.parse(c.schSheets(sch)) as SheetInfo[], loadMs: performance.now() - t };
   },
 
-  "kicadweb.sch.v1.Close"() {
+  "sharedcopper.sch.v1.Close"() {
     if (sch) {
       need().schFree(sch);
       resetSurface(surfaces.sch);
@@ -1564,7 +1564,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.sch.v1.ShowSheet"({ path }) {
+  "sharedcopper.sch.v1.ShowSheet"({ path }) {
     const c = need();
     const s = surfaces.sch;
     if (!c.schViewerShowSheet(needViewer(s), path)) throw new Error(`no sheet ${path}`);
@@ -1575,11 +1575,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { sheet: JSON.parse(c.schViewerSheet(s.viewer)) as SheetInfo, camera: camera(s) };
   },
 
-  "kicadweb.sch.v1.HitTest"({ x, y }) {
+  "sharedcopper.sch.v1.HitTest"({ x, y }) {
     return { item: JSON.parse(need().viewerHitTest(needViewer(surfaces.sch), x, y)) as SchHit | null };
   },
 
-  "kicadweb.sch.v1.HighlightNet"({ net }) {
+  "sharedcopper.sch.v1.HighlightNet"({ net }) {
     const s = surfaces.sch;
     need().schViewerHighlightNet(needViewer(s), net);
     s.state.schNet = net;
@@ -1587,7 +1587,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.sch.v1.Select"({ uuids }) {
+  "sharedcopper.sch.v1.Select"({ uuids }) {
     // The cross-probe target is eeschema's selection (its selection tool), as eeschema selects it
     const s = surfaces.sch;
     needViewer(s);
@@ -1597,11 +1597,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return {};
   },
 
-  "kicadweb.sch.v1.FindSymbols"({ refs }) {
+  "sharedcopper.sch.v1.FindSymbols"({ refs }) {
     return { symbols: JSON.parse(need().schFindSymbols(needSch(), JSON.stringify(refs))) as SymbolPlace[] };
   },
 
-  "kicadweb.sch.v1.NetSheets"({ net }) {
+  "sharedcopper.sch.v1.NetSheets"({ net }) {
     return { sheets: (JSON.parse(need().schNetSheets(needSch(), net)) as { sheets: string[] }).sheets };
   },
 };
@@ -1631,41 +1631,41 @@ function applyCamera(op: CameraOp) {
 
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
-  if (type === "kicadweb.edit.v1.DragMove") {
+  if (type === "sharedcopper.edit.v1.DragMove") {
     const { dx, dy } = payload as { dx: number; dy: number };
     try {
       need().editDragMove(needBoard(), dx, dy);
       scheduleFrame(surfaces.board);
     } catch (e) {
-      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+      emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }
     return;
   }
-  if (type === "kicadweb.schedit.v1.MoveTo") {
+  if (type === "sharedcopper.schedit.v1.MoveTo") {
     const { x, y, snap } = payload as { x: number; y: number; snap: boolean };
     try {
       need().schMoveTo(needSch(), x, y, snap);
       scheduleFrame(surfaces.sch);
     } catch (e) {
-      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+      emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }
     return;
   }
-  if (type === "kicadweb.schdraw.v1.Motion") {
+  if (type === "sharedcopper.schdraw.v1.Motion") {
     const { x, y, snap } = payload as { x: number; y: number; snap: boolean };
     try {
       need().schDrawMotion(needSch(), x, y, snap);
       scheduleFrame(surfaces.sch);
     } catch (e) {
-      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+      emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }
     return;
   }
-  if (type === "kicadweb.viewer.v1.Camera") {
+  if (type === "sharedcopper.viewer.v1.Camera") {
     try {
       applyCamera(payload as CameraOp);
     } catch (e) {
-      emit("kicadweb.core.v1.Log", { level: "error", text: String(e) });
+      emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }
     return;
   }
@@ -1674,9 +1674,9 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     if (!handler) throw new Error(`unknown message type ${type}`);
     const result = await handler(payload);
     const transfer =
-      type === "kicadweb.viewer.v1.Snapshot"
+      type === "sharedcopper.viewer.v1.Snapshot"
         ? [(result as { rgba: ArrayBuffer }).rgba]
-        : type === "kicadweb.board.v1.Save"
+        : type === "sharedcopper.board.v1.Save"
           ? [(result as { data: ArrayBuffer }).data]
           : [];
     self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);

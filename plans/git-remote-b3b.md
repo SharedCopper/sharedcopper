@@ -2,7 +2,7 @@
 
 Parent: [parity.md](parity.md) B3 (B3b). Ordered by the user 2026-11-26, step 2 of 3 ("Do all 3 in
 order"); step 3 is the accounts plan's phase 1. Branch `worktree-agent-a05a6262944c54c60`, sentinel
-checkout `~/build/KiCadWeb-e2ec952c`.
+checkout `e2ec952c`.
 
 ## Goal
 

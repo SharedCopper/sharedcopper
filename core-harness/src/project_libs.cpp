@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: where a project's library footprints come from (project_libs.h LIBRARY_SOURCE). Its own
+ * SharedCopper: where a project's library footprints come from (project_libs.h LIBRARY_SOURCE). Its own
  * object, apart from project_sync.cpp's updates: footprint exchange on a board alone uses it too, and
  * the board module (kicad-web-board) has no schematic for the updates to read.
  */
@@ -33,7 +33,7 @@ std::string utf8( const wxString& aStr )
 } // namespace
 
 
-KICADWEB::LIBRARY_SOURCE::LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot ) :
+SHAREDCOPPER::LIBRARY_SOURCE::LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot ) :
         m_libRoot( aLibRoot )
 {
     if( !aProject )
@@ -73,26 +73,26 @@ KICADWEB::LIBRARY_SOURCE::LIBRARY_SOURCE( PROJECT* aProject, const std::string& 
 }
 
 
-std::string KICADWEB::LIBRARY_SOURCE::Dir( const wxString& aNickname ) const
+std::string SHAREDCOPPER::LIBRARY_SOURCE::Dir( const wxString& aNickname ) const
 {
     auto it = m_project_rows.find( aNickname );
     return it != m_project_rows.end() ? it->second : m_libRoot + "/" + utf8( aNickname ) + ".pretty";
 }
 
 
-bool KICADWEB::LIBRARY_SOURCE::Available( const wxString& aNickname ) const
+bool SHAREDCOPPER::LIBRARY_SOURCE::Available( const wxString& aNickname ) const
 {
     return wxFileName::DirExists( wxString::FromUTF8( Dir( aNickname ) ) );
 }
 
 
-FOOTPRINT* KICADWEB::LIBRARY_SOURCE::Load( BOARD* aBoard, const LIB_ID& aId ) const
+FOOTPRINT* SHAREDCOPPER::LIBRARY_SOURCE::Load( BOARD* aBoard, const LIB_ID& aId ) const
 {
     if( aId.GetLibNickname().empty() || aId.GetLibItemName().empty() )
         return nullptr;
 
     std::string                why;
-    std::unique_ptr<FOOTPRINT> fp = KICADWEB::LoadLibraryFootprint( Dir( aId.GetLibNickname() ),
+    std::unique_ptr<FOOTPRINT> fp = SHAREDCOPPER::LoadLibraryFootprint( Dir( aId.GetLibNickname() ),
                                                                      utf8( aId.GetLibItemName() ), &why );
 
     if( !fp )

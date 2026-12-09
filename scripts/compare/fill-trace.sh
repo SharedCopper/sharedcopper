@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zone-fill stage fingerprints, native vs wasm (KICADWEB_FILL_TRACE, KiCad patch 0019), for one
+# Zone-fill stage fingerprints, native vs wasm (SHAREDCOPPER_FILL_TRACE, KiCad patch 0019), for one
 # board; prints the first stage at which each zone/layer differs.
 #
 #   fill-trace.sh <board-stem>      (uses the input copy from the last scripts/compare/run.sh)
@@ -19,8 +19,8 @@ for side in native wasm; do
   rm -rf "$w"; mkdir -p "$w"
   cp "$R/$b/oracle/drc/$b".kicad_* "$w/"
   rm -f "$w/drc.json"
-  if [ $side = native ]; then cmd=(in_image native env KICADWEB_FILL_TRACE=1 "$NATIVE")
-  else cmd=(in_image emsdk env KICADWEB_FILL_TRACE=1 node "$WASM"); fi
+  if [ $side = native ]; then cmd=(in_image native env SHAREDCOPPER_FILL_TRACE=1 "$NATIVE")
+  else cmd=(in_image emsdk env SHAREDCOPPER_FILL_TRACE=1 node "$WASM"); fi
   "${cmd[@]}" drc "$w/$b.kicad_pcb" "$w/drc.json" --refill-zones --save-board "$w/$b.kicad_pcb" \
     2>&1 | grep '^FILLTRACE' >"$w/trace.txt" || true
   echo "$side: $(wc -l <"$w/trace.txt") trace lines" >&2

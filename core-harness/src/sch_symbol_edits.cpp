@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb: eeschema's symbol edits beyond the selection tools (see sch_symbol_edits.h). Change and
+ * SharedCopper: eeschema's symbol edits beyond the selection tools (see sch_symbol_edits.h). Change and
  * Update Symbols are KiCad's CHANGE_SYMBOLS (patch 0070, DIALOG_CHANGE_SYMBOLS' logic); the dialog's
  * defaults and field list are its constructor's and updateFieldsList()'s. Variants are SCHEMATIC's own
  * calls as eeschema/api/api_handler_sch.cpp makes them, with its checks and messages. Derived from
@@ -150,8 +150,8 @@ public:
         if( !aId.IsValid() || !Available( aId.GetLibNickname() ) )
             return nullptr;
 
-        const LIB_SYMBOL* sym = KICADWEB::SchLibSymbol( Path( aId.GetLibNickname() ), utf8( aId.GetLibNickname() ),
-                                                        utf8( aId.GetLibItemName() ), nullptr );
+        const LIB_SYMBOL* sym = SHAREDCOPPER::SchLibSymbol( Path( aId.GetLibNickname() ), utf8( aId.GetLibNickname() ),
+                                                            utf8( aId.GetLibItemName() ), nullptr );
         return const_cast<LIB_SYMBOL*>( sym );
     }
 
@@ -350,13 +350,13 @@ void refreshAllSheets( int aSch, SCHEMATIC& aSchematic )
     for( const SCH_SHEET_PATH& path : aSchematic.Hierarchy() )
         all.insert( path.LastScreen() );
 
-    KICADWEB::SchViewerAfterEdit( aSch, all );
+    SHAREDCOPPER::SchViewerAfterEdit( aSch, all );
 }
 
 } // namespace
 
 
-std::string KICADWEB::SchChangeSymbolsInfo( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchChangeSymbolsInfo( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -434,7 +434,7 @@ std::string KICADWEB::SchChangeSymbolsInfo( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchChangeSymbols( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchChangeSymbols( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -490,7 +490,7 @@ std::string KICADWEB::SchChangeSymbols( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchEditSetPinAlt( int aSch, const std::string& aPinKiid, const std::string& aAlt )
+std::string SHAREDCOPPER::SchEditSetPinAlt( int aSch, const std::string& aPinKiid, const std::string& aAlt )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -524,7 +524,7 @@ std::string KICADWEB::SchEditSetPinAlt( int aSch, const std::string& aPinKiid, c
 }
 
 
-std::string KICADWEB::SchVariants( int aSch )
+std::string SHAREDCOPPER::SchVariants( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -536,7 +536,7 @@ std::string KICADWEB::SchVariants( int aSch )
 }
 
 
-std::string KICADWEB::SchVariantEdit( int aSch, const std::string& aJson )
+std::string SHAREDCOPPER::SchVariantEdit( int aSch, const std::string& aJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -634,7 +634,7 @@ std::string KICADWEB::SchVariantEdit( int aSch, const std::string& aJson )
 }
 
 
-std::string KICADWEB::SchSetCurrentVariant( int aSch, const std::string& aName )
+std::string SHAREDCOPPER::SchSetCurrentVariant( int aSch, const std::string& aName )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -660,14 +660,14 @@ std::string KICADWEB::SchSetCurrentVariant( int aSch, const std::string& aName )
 }
 
 
-std::string KICADWEB::SchVariantsState( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchVariantsState( SCHEMATIC& aSch )
 {
     // SCHEMATIC_SETTINGS' "variants" parameter's form, for every variant the schematic knows
     return SchBase64Encode( variantsJson( aSch ).dump() );
 }
 
 
-bool KICADWEB::SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
+bool SHAREDCOPPER::SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
     json j = json::parse( SchBase64Decode( aState ), nullptr, false );
 
@@ -711,14 +711,14 @@ bool KICADWEB::SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, 
 }
 
 
-std::string KICADWEB::SchAnnotationState( SCHEMATIC& aSch )
+std::string SHAREDCOPPER::SchAnnotationState( SCHEMATIC& aSch )
 {
     // Schematic Setup's Annotation page (sch_setup.h)
     return SchSetupPieceState( aSch, ANNOTATION_KIID );
 }
 
 
-void KICADWEB::SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const std::string& aBefore, json& aOps )
+void SHAREDCOPPER::SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, const std::string& aBefore, json& aOps )
 {
     const SCH_PROJECT_ITEM* item = SchProjectItem( aKiid );
 

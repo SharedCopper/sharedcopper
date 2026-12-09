@@ -44,7 +44,7 @@ Assisted-by: Claude Code
  create mode 100644 eeschema/tools/sch_paste_ops.h
 
 diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
-index 9aa381bdb268cbf3b74d522f9a309065709a43c6..fc720fb2be52d01dce46b370f895a6f9b4313ae1 100644
+index 8bcdcd9a8c5d088056c3fed3af59552c7af76ca4..990723cb192758d1fd98fc69b78d1644cddf3725 100644
 --- a/eeschema/CMakeLists.txt
 +++ b/eeschema/CMakeLists.txt
 @@ -587,6 +587,7 @@ set( EESCHEMA_SRCS

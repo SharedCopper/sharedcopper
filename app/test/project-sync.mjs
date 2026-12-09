@@ -98,7 +98,7 @@ async function open(name, viewport = { width: 1400, height: 900 }, touch = false
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${projectUrl}?name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.project?.pane?.view?.camera && window.kicadweb.project.session && window.kicadweb.collab?.session, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.collab?.session, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   return { ctx, page, name };
 }
@@ -133,14 +133,14 @@ async function converge(pages) {
   const t = Date.now();
   let last = null;
   while (Date.now() - t < 30000) {
-    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.kicadweb.project.session.settled(20000), window.kicadweb.collab.session.settled(20000)]))));
+    await Promise.all(pages.map((p) => ev(p, () => Promise.all([window.sharedcopper.project.session.settled(20000), window.sharedcopper.collab.session.settled(20000)]))));
     const srv = await schServer();
     const bseq = await boardSeq();
-    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.kicadweb.project.session.serverSeq, window.kicadweb.collab.session.serverSeq])));
+    const seqs = await Promise.all(pages.map((p) => ev(p, () => [window.sharedcopper.project.session.serverSeq, window.sharedcopper.collab.session.serverSeq])));
     if (seqs.every(([s, b]) => s === srv.seq && b === bseq)) {
-      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project.save())));
-      const boards = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardHash())));
-      const serverBoard = await ev(pages[0], () => window.kicadweb.collab.serverHash());
+      const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
+      const boards = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardHash())));
+      const serverBoard = await ev(pages[0], () => window.sharedcopper.collab.serverHash());
       const schAgree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
       let boardAgree = boards.every((h) => JSON.stringify(h.hash ?? h) === JSON.stringify(serverBoard.hash ?? serverBoard));
       let rectOrderOnly = false;
@@ -148,9 +148,9 @@ async function converge(pages) {
         // A rotated footprint's rectangles come back from an op with their corners swapped (same
         // geometry; ISSUES.md "Protobuf round trip"): the page that made the update writes them in
         // the library's order until it reloads. Equal but for that is the same board.
-        const texts = await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.boardText())));
+        const texts = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardText())));
         const serverText = new TextDecoder().decode(Uint8Array.from(atob(await ev(pages[0], async () => {
-          const { data } = await window.kicadweb.collab.session.serverSave();
+          const { data } = await window.sharedcopper.collab.session.serverSave();
           let s = "";
           for (const b of data) s += String.fromCharCode(b);
           return btoa(s);
@@ -166,9 +166,9 @@ async function converge(pages) {
   return { converged: false, ...last };
 }
 
-const fp = (p, ref) => ev(p, (r) => window.kicadweb.collab.footprintInfo(r), ref);
+const fp = (p, ref) => ev(p, (r) => window.sharedcopper.collab.footprintInfo(r), ref);
 const panelText = (p, id) => ev(p, (i) => document.getElementById(i)?.textContent ?? "", id);
-const reportOf = (p, which) => ev(p, (w) => window.kicadweb.project[w].last?.report ?? null, which);
+const reportOf = (p, which) => ev(p, (w) => window.sharedcopper.project[w].last?.report ?? null, which);
 
 try {
   // Upload complex_hierarchy (board + schematic) as a zip
@@ -187,11 +187,11 @@ try {
 
   const alice = await open("Alice");
   const bob = await open("Bob");
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("split"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("split"));
 
   // Symbols with a footprint on the board: the board's references found on the schematic
-  const refs = (await ev(alice, () => window.kicadweb.collab.list("FOOTPRINT"))).map((f) => f.ref).filter((r) => r && !r.startsWith("#")).sort();
-  const places = await ev(alice, (r) => window.kicadweb.project.findSymbols(r), refs);
+  const refs = (await ev(alice, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((f) => f.ref).filter((r) => r && !r.startsWith("#")).sort();
+  const places = await ev(alice, (r) => window.sharedcopper.project.findSymbols(r), refs);
   const onBoard = [];
   for (const ref of refs) {
     const place = places.find((x) => x.ref === ref);
@@ -203,8 +203,8 @@ try {
     const seq0 = await boardSeq();
     await alice.page.locator("#sch-canvas").click({ position: { x: 5, y: 5 } });
     await alice.page.keyboard.press("F8");
-    await alice.page.waitForFunction(() => window.kicadweb.project.updatePcb.last, null, { timeout: 60000 });
-    const shown = await ev(alice, () => window.kicadweb.project.updatePcb.shown);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.updatePcb.last, null, { timeout: 60000 });
+    const shown = await ev(alice, () => window.sharedcopper.project.updatePcb.shown);
     const report = await reportOf(alice, "updatePcb");
     const text = await panelText(alice, "sch-update-pcb");
     const switches = await ev(alice, () => [...document.querySelectorAll("#sch-update-pcb [role=switch]")].map((s) => [s.textContent, s.getAttribute("aria-checked")]));
@@ -221,20 +221,20 @@ try {
   const target = onBoard[0];
   {
     const schSeqBefore = (await schServer()).seq;
-    await ev(alice, ([k]) => window.kicadweb.project.setProps(k, { Value: "M10-U2" }), [target.kiid]);
+    await ev(alice, ([k]) => window.sharedcopper.project.setProps(k, { Value: "M10-U2" }), [target.kiid]);
     await converge([alice, bob]);
-    await ev(alice, () => window.kicadweb.project.updatePcb.preview());
+    await ev(alice, () => window.sharedcopper.project.updatePcb.preview());
     const preview = await reportOf(alice, "updatePcb");
     const seq0 = await boardSeq();
     // (where each copy's zones come from: the page's and the server's KIIDs)
     const zonesBefore = await ev(alice, async () => {
-      const mine = (await window.kicadweb.collab.list("ZONE")).map((z) => z.kiid).sort();
-      const { data } = await window.kicadweb.collab.session.serverSave();
+      const mine = (await window.sharedcopper.collab.list("ZONE")).map((z) => z.kiid).sort();
+      const { data } = await window.sharedcopper.collab.session.serverSave();
       const text = new TextDecoder().decode(data);
       const theirs = [...text.matchAll(/\n\t\(zone\n(?:\t\t[^\n]*\n)*?\t\t\(uuid "([^"]+)"\)/g)].map((m) => m[1]).sort();
       return { mine: mine.length, theirs: theirs.length, mineFirst: mine.slice(0, 3), theirsFirst: theirs.slice(0, 3), inServer: mine.filter((k) => text.includes(k)).length };
     });
-    const r = await ev(alice, () => window.kicadweb.project.updatePcb.apply().then((x) => ({ ok: x.ok, error: x.error, ops: x.ops.length, source: x.source })));
+    const r = await ev(alice, () => window.sharedcopper.project.updatePcb.apply().then((x) => ({ ok: x.ok, error: x.error, ops: x.ops.length, source: x.source })));
     const c = await converge([alice, bob]);
     const last = (await journal()).at(-1);
     const bobFp = await fp(bob, target.ref);
@@ -247,7 +247,7 @@ try {
       journal: last?.source,
       bobValue: bobFp?.value,
       zonesBefore,
-      board: await ev(alice, () => ({ rejected: window.kicadweb.collab.session.rejected, pending: window.kicadweb.collab.session.pendingCount, log: window.kicadweb.collab.session.log.slice(-6) })),
+      board: await ev(alice, () => ({ rejected: window.sharedcopper.collab.session.rejected, pending: window.sharedcopper.collab.session.pendingCount, log: window.sharedcopper.collab.session.log.slice(-6) })),
       ...c,
     });
   }
@@ -256,9 +256,9 @@ try {
   const target3 = onBoard[1];
   {
     const libId = "Resistor_SMD:R_0603_1608Metric";
-    await ev(alice, ([k, id]) => window.kicadweb.project.setField(k, { name: "Footprint", text: id }), [target3.kiid, libId]);
+    await ev(alice, ([k, id]) => window.sharedcopper.project.setField(k, { name: "Footprint", text: id }), [target3.kiid, libId]);
     await converge([alice, bob]);
-    const r = await ev(alice, () => window.kicadweb.project.updatePcb.apply().then((x) => ({ ok: x.ok, ops: x.ops.length, report: x.report?.filter((l) => l.severity !== "info") })));
+    const r = await ev(alice, () => window.sharedcopper.project.updatePcb.apply().then((x) => ({ ok: x.ok, ops: x.ops.length, report: x.report?.filter((l) => l.severity !== "info") })));
     const c = await converge([alice, bob]);
     const bobFp = await fp(bob, target3.ref);
     step({
@@ -275,13 +275,13 @@ try {
   {
     const sym = target;
     // (the Schematic view: the drop point stays on the schematic's canvas)
-    await ev(alice, () => window.kicadweb.project.setMode("sch"));
+    await ev(alice, () => window.sharedcopper.project.setMode("sch"));
     await alice.page.waitForTimeout(300);
-    const at = await ev(alice, (k) => window.kicadweb.project.showAndSelect([k]), sym.kiid);
+    const at = await ev(alice, (k) => window.sharedcopper.project.showAndSelect([k]), sym.kiid);
     await alice.page.keyboard.press("Escape");
     const G = 1270000;
     const hover = async (x, y) => {
-      const p = await ev(alice, ([a, b]) => window.kicadweb.project.toClient(a, b), [x, y]);
+      const p = await ev(alice, ([a, b]) => window.sharedcopper.project.toClient(a, b), [x, y]);
       await alice.page.mouse.move(p.x, p.y, { steps: 2 });
       await alice.page.waitForTimeout(80);
       return p;
@@ -293,16 +293,16 @@ try {
     const drop = await hover(at.x + 4 * G, at.y);
     await alice.page.mouse.click(drop.x, drop.y);
     await alice.page.waitForTimeout(400);
-    const stillMoving = await ev(alice, () => !!window.kicadweb.project.tools.moving);
-    await ev(alice, () => window.kicadweb.project.setMode("split"));
+    const stillMoving = await ev(alice, () => !!window.sharedcopper.project.tools.moving);
+    await ev(alice, () => window.sharedcopper.project.setMode("split"));
     // The duplicate keeps its reference: Annotate (Reset Existing) numbers it, as a user would
-    await ev(alice, () => window.kicadweb.project.annotate({ scope: "all", reset: true }));
+    await ev(alice, () => window.sharedcopper.project.annotate({ scope: "all", reset: true }));
     await converge([alice, bob]);
-    const n0 = (await ev(alice, () => window.kicadweb.collab.list("FOOTPRINT"))).length;
-    const r = await ev(alice, () => window.kicadweb.project.updatePcb.apply().then((x) => ({ ok: x.ok, ops: x.ops.length, added: x.added, report: x.report?.filter((l) => l.severity === "action").map((l) => l.text) })));
+    const n0 = (await ev(alice, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+    const r = await ev(alice, () => window.sharedcopper.project.updatePcb.apply().then((x) => ({ ok: x.ok, ops: x.ops.length, added: x.added, report: x.report?.filter((l) => l.severity === "action").map((l) => l.text) })));
     added = r.added ?? [];
     const c = await converge([alice, bob]);
-    const n1 = (await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"))).length;
+    const n1 = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
     step({
       name: "U4 a duplicated symbol: Update PCB adds its footprint; everyone's board equals the server's",
       ok: r.ok && added.length === 1 && n1 === n0 + 1 && c.converged && r.report.some((t) => /^Added /.test(t)),
@@ -315,27 +315,27 @@ try {
 
   // U5 Ctrl+Z on the board undoes the update in one step
   {
-    const n0 = (await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"))).length;
-    await ev(alice, () => window.kicadweb.collab.session.undo());
+    const n0 = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
     const c = await converge([alice, bob]);
-    const n1 = (await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"))).length;
-    await ev(alice, () => window.kicadweb.collab.session.redo());
+    const n1 = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+    await ev(alice, () => window.sharedcopper.collab.session.redo());
     const c2 = await converge([alice, bob]);
-    const n2 = (await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"))).length;
+    const n2 = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
     step({ name: "U5 undo of Update PCB is one step everywhere; redo brings it back", ok: c.converged && c2.converged && n1 === n0 - 1 && n2 === n0, counts: [n0, n1, n2] });
   }
 
   // U6 Bob changes a footprint's value on the board: Update Schematic from PCB
   {
     // (references were renumbered in U4: a footprint the board has now)
-    const ref = (await ev(bob, () => window.kicadweb.collab.list("FOOTPRINT"))).map((x) => x.ref).filter((r) => /^R\d/.test(r)).sort()[0];
+    const ref = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((x) => x.ref).filter((r) => /^R\d/.test(r)).sort()[0];
     const f = await fp(bob, ref);
-    await ev(bob, ([k]) => window.kicadweb.collab.setProps(k, { Value: "M10-U6" }), [f.kiid]);
+    await ev(bob, ([k]) => window.sharedcopper.collab.setProps(k, { Value: "M10-U6" }), [f.kiid]);
     await converge([alice, bob]);
-    await ev(bob, () => window.kicadweb.project.updateSch.show());
+    await ev(bob, () => window.sharedcopper.project.updateSch.show());
     const preview = await reportOf(bob, "updateSch");
     const schSeq0 = (await schServer()).seq;
-    const r = await ev(bob, () => window.kicadweb.project.updateSch.apply().then((x) => ({ ok: x.ok, ops: x.ops.length })));
+    const r = await ev(bob, () => window.sharedcopper.project.updateSch.apply().then((x) => ({ ok: x.ok, ops: x.ops.length })));
     const c = await converge([alice, bob]);
     const file = Object.values((await schServer()).files).join("\n");
     step({
@@ -349,26 +349,26 @@ try {
 
   // U7 the report's severity chips; "Delete footprints with no symbols" previews a deletion
   {
-    await ev(alice, () => window.kicadweb.project.updatePcb.show());
+    await ev(alice, () => window.sharedcopper.project.updatePcb.show());
     await alice.page.locator('#sch-update-pcb .chip[data-severity="info"]').click();
     const lines = await ev(alice, () => [...document.querySelectorAll("#sch-update-pcb .report-lines li")].map((l) => l.className));
     await alice.page.locator('#sch-update-pcb .chip[data-severity="info"]').click();
     await alice.page.locator("#sch-update-pcb [role=switch]", { hasText: "Delete footprints with no symbols" }).click();
     await alice.page.waitForTimeout(500);
-    const on = await ev(alice, () => window.kicadweb.project.updatePcb.options().deleteExtraFootprints);
+    const on = await ev(alice, () => window.sharedcopper.project.updatePcb.options().deleteExtraFootprints);
     await alice.page.locator("#sch-update-pcb [role=switch]", { hasText: "Delete footprints with no symbols" }).click();
     step({ name: "U7 severity chips filter the report; option switches preview again", ok: lines.every((c) => c !== "msg-info") && on === true, lines: lines.length });
-    await ev(alice, () => window.kicadweb.project.updatePcb.hide());
+    await ev(alice, () => window.sharedcopper.project.updatePcb.hide());
   }
 
   // U8 phone width: the panel from the edit actions, a tap updates the PCB
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
-    await ev(phone, () => window.kicadweb.project.setMode("sch"));
-    await ev(phone, ([k]) => window.kicadweb.project.setProps(k, { Value: "M10-U8" }), [target.kiid]);
+    await ev(phone, () => window.sharedcopper.project.setMode("sch"));
+    await ev(phone, ([k]) => window.sharedcopper.project.setProps(k, { Value: "M10-U8" }), [target.kiid]);
     await converge([alice, bob, phone]);
     await phone.page.locator('#sch-draw [data-action="updatePcb"]').tap();
-    await phone.page.waitForFunction(() => window.kicadweb.project.updatePcb.shown && window.kicadweb.project.updatePcb.last, null, { timeout: 60000 });
+    await phone.page.waitForFunction(() => window.sharedcopper.project.updatePcb.shown && window.sharedcopper.project.updatePcb.last, null, { timeout: 60000 });
     const seq0 = await boardSeq();
     await phone.page.locator("#sch-update-pcb .primary-btn").tap();
     const t0 = Date.now();
@@ -381,7 +381,7 @@ try {
     });
     step({
       name: "U8 phone width: Update PCB from the edit actions fits the screen; a tap updates the board",
-      ok: c.converged && (await boardSeq()) === seq0 + 1 && fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1 && /\(property "Value" "M10-U8"/.test(await ev(bob, () => window.kicadweb.collab.boardText())),
+      ok: c.converged && (await boardSeq()) === seq0 + 1 && fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1 && /\(property "Value" "M10-U8"/.test(await ev(bob, () => window.sharedcopper.collab.boardText())),
       fit,
       ...c,
     });

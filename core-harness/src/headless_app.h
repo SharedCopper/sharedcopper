@@ -1,10 +1,10 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
- * KiCadWeb core harness: headless program setup (see headless_app.cpp).
+ * SharedCopper core harness: headless program setup (see headless_app.cpp).
  */
 
-#ifndef KICADWEB_HEADLESS_APP_H
-#define KICADWEB_HEADLESS_APP_H
+#ifndef SHAREDCOPPER_HEADLESS_APP_H
+#define SHAREDCOPPER_HEADLESS_APP_H
 
 #include <kiway.h>
 #include <wx/string.h>
@@ -17,7 +17,7 @@ class PROJECT;
 class PROGRESS_REPORTER;
 class REPORTER;
 
-namespace KICADWEB
+namespace SHAREDCOPPER
 {
 /// Initialise wx, PGM_BASE and the headless kifaces (pcbnew's, and the program's HeadlessFaces())
 /// once, like kicad-cli does before a job.
@@ -48,6 +48,6 @@ struct HEADLESS_FACES
 };
 
 const HEADLESS_FACES& HeadlessFaces();
-} // namespace KICADWEB
+} // namespace SHAREDCOPPER
 
 #endif

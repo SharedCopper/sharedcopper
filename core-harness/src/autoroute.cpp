@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * KiCadWeb autorouting, the board side: see autoroute.h.
+ * SharedCopper autorouting, the board side: see autoroute.h.
  */
 
 #include "autoroute.h"
@@ -211,7 +211,7 @@ bool sameRoute( const PCB_TRACK* aNew, const PCB_TRACK* aOld )
 } // namespace
 
 
-std::string KICADWEB::AutorouteExportDsn( int aBoard, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOptionsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -244,7 +244,7 @@ std::string KICADWEB::AutorouteExportDsn( int aBoard, const std::string& aOption
                             ? wxString::FromUTF8( opts["name"].get<std::string>() )
                             : wxFileName( board->GetFileName() ).GetName() + wxS( ".dsn" );
 
-    KICADWEB::REPORT_COLLECTOR report;
+    SHAREDCOPPER::REPORT_COLLECTOR report;
     DSN::SPECCTRA_DB           db;
     json                       ignoreClasses = json::array();
     json                       routable = json::array();
@@ -393,7 +393,7 @@ std::string KICADWEB::AutorouteExportDsn( int aBoard, const std::string& aOption
 }
 
 
-std::string KICADWEB::AutorouteImportSes( int aBoard, const std::string& aSes, const std::string& aOptionsJson )
+std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSes, const std::string& aOptionsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -408,7 +408,7 @@ std::string KICADWEB::AutorouteImportSes( int aBoard, const std::string& aSes, c
     auto                       start = CLOCK::now();
     bool                       limited = opts.contains( "routable" ) && opts["routable"].is_array();
     std::set<KIID>             routable;
-    KICADWEB::REPORT_COLLECTOR report;
+    SHAREDCOPPER::REPORT_COLLECTOR report;
     SESSION_RECORDER           rec;
     int                        skipped = 0;
 

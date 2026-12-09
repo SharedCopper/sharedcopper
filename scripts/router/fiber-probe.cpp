@@ -18,9 +18,9 @@ void swapProbe( emscripten_fiber_t* aFrom, emscripten_fiber_t* aTo )
 
 using SWAP = void ( * )( emscripten_fiber_t*, emscripten_fiber_t* );
 
-volatile SWAP g_kicadwebSwap = &swapProbe;
+volatile SWAP g_sharedcopperSwap = &swapProbe;
 
-extern "C" EMSCRIPTEN_KEEPALIVE void kicadweb_fiber_probe( emscripten_fiber_t* aFrom, emscripten_fiber_t* aTo )
+extern "C" EMSCRIPTEN_KEEPALIVE void sharedcopper_fiber_probe( emscripten_fiber_t* aFrom, emscripten_fiber_t* aTo )
 {
-    g_kicadwebSwap( aFrom, aTo );
+    g_sharedcopperSwap( aFrom, aTo );
 }

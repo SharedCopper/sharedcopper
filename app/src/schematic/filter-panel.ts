@@ -39,14 +39,14 @@ export class SchematicFilterPanel {
 
   /** The filter as the core's selection tool has it (none until the schematic's viewer exists). */
   async refresh() {
-    const r = await this.core.request("kicadweb.schselect.v1.Configure", {});
+    const r = await this.core.request("sharedcopper.schselect.v1.Configure", {});
     if (r.filter) this.filter = r.filter;
     this.sync();
     return !!r.filter;
   }
 
   async set(change: Record<string, boolean>) {
-    const r = await this.core.request("kicadweb.schselect.v1.Configure", { filter: change });
+    const r = await this.core.request("sharedcopper.schselect.v1.Configure", { filter: change });
     this.filter = r.filter ?? this.filter;
     this.sync();
   }

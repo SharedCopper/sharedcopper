@@ -298,7 +298,7 @@ PCBJam instead built a new QuickJS plugin system rather than chase Python compat
   - Forbidden: "&lt;mark&gt; &lt;your product name&gt;", "&lt;mark&gt; – &lt;product&gt;", the mark in domains or company logos, or making the mark more prominent than your own name.
   - A code license grants no trademark rights.
   - Source: [LF Projects trademark policy](https://lfprojects.org/policies/trademark-policy/) (page header says "Last updated 2026-10-22").
-  - So "KiCadWeb" as a public product name is likely a problem. "PCBJam", "Ziro" and "&lt;Name&gt; for KiCad" are the safe pattern.
+  - So a "KiCad X" public product name is likely a problem. "PCBJam", "Ziro" and "&lt;Name&gt; for KiCad" are the safe pattern.
 - Both PCBJam and ZiroEDA carry "not affiliated with or endorsed by" disclaimers. CNX flagged the "KiCad Android" name as confusing ([CNX](https://www.cnx-software.com/?p=179476)).
 
 ---

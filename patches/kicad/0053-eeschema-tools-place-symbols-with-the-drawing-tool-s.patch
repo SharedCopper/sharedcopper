@@ -286,7 +286,7 @@ index 00952dee165134b81a093a71ac9bd38f5d141722..75cc77fbc5978a2b8f36807abf9f5360
  {
  #ifndef KICAD_WEB_CORE
 diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
-index 153c6a8624511821098317af2fc6a5b9e185e78f..1d870f4b3a3e6dcc637b5b9c452f7f30ea03c22e 100644
+index 0ee49856a522106db9fe93dc17a28c5092b22242..d3ff005085940e4b0830b24688dc507a2c514980 100644
 --- a/eeschema/tools/sch_drawing_tools.h
 +++ b/eeschema/tools/sch_drawing_tools.h
 @@ -25,6 +25,8 @@

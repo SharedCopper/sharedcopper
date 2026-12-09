@@ -129,8 +129,8 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   await page.goto(`${base}${path}${path.includes("?") ? "&" : "?"}name=${name}&renderer=${renderer}`);
-  await page.waitForFunction(() => window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup, null, { timeout: 180000 });
-  if (path === projectUrl) await page.waitForFunction(() => window.kicadweb?.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
+  await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.boardSetup, null, { timeout: 180000 });
+  if (path === projectUrl) await page.waitForFunction(() => window.sharedcopper?.project?.session && window.sharedcopper.project.setup, null, { timeout: 180000 });
   await page.waitForTimeout(300);
   live.add(page);
   page.on("close", () => live.delete(page));
@@ -139,14 +139,14 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
 
 const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
 const exact = (t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
-const boardSeq = (p) => ev(p, () => window.kicadweb.collab.session.serverSeq);
-const schSeq = (p) => ev(p, () => window.kicadweb.project.session.serverSeq);
+const boardSeq = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
+const schSeq = (p) => ev(p, () => window.sharedcopper.project.session.serverSeq);
 const schServer = async () => (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json());
 
 /** Every page applied the server's latest groups of the board (and the schematic, on a project page). */
 async function settled(pages) {
-  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.collab.session.settled(20000))));
-  await Promise.all(pages.map((p) => ev(p, () => window.kicadweb.project?.session?.settled(20000))));
+  await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.session.settled(20000))));
+  await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project?.session?.settled(20000))));
   const t = Date.now();
   while (Date.now() - t < 20000) {
     const seqs = await Promise.all(pages.map(boardSeq));
@@ -157,22 +157,22 @@ async function settled(pages) {
 }
 
 /** Board Setup's state in the page's core and the panel's (base, drafts). */
-const boardPieces = (p) => ev(p, () => window.kicadweb.collab.client.request("kicadweb.boardsetup.v1.Get", {}).then((r) => r.pages));
-const schPieces = (p) => ev(p, () => window.kicadweb.collab.client.request("kicadweb.schsetup.v1.Get", {}).then((r) => r.pages));
+const boardPieces = (p) => ev(p, () => window.sharedcopper.collab.client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => r.pages));
+const schPieces = (p) => ev(p, () => window.sharedcopper.collab.client.request("sharedcopper.schsetup.v1.Get", {}).then((r) => r.pages));
 const panelOf = (p) => ev(p, () => {
-  const s = window.kicadweb.collab.boardSetup;
+  const s = window.sharedcopper.collab.boardSetup;
   return { page: s.page, base: s.base, draft: s.draft, shown: s.shown };
 });
 
 /** Open Board Setup from the ⋯ menu and its page @a label (taps on a phone). */
 async function openSetup(p, label, tap = false) {
-  const opening = !(await ev(p, () => window.kicadweb.collab.boardSetup.shown));
+  const opening = !(await ev(p, () => window.sharedcopper.collab.boardSetup.shown));
   if (opening) {
     const menu = p.page.locator("#doc-menu-btn");
     await (tap ? menu.tap() : menu.click());
     const item = p.page.locator(".popup-menu [role=menuitem]", { hasText: "Board Setup…" });
     await (tap ? item.tap() : item.click());
-    await p.page.waitForFunction(() => window.kicadweb.collab.boardSetup.shown && Object.keys(window.kicadweb.collab.boardSetup.base).length > 0, null, { timeout: 30000 });
+    await p.page.waitForFunction(() => window.sharedcopper.collab.boardSetup.shown && Object.keys(window.sharedcopper.collab.boardSetup.base).length > 0, null, { timeout: 30000 });
     await p.page.waitForTimeout(400);
   }
   const tab = p.page.locator("#board-setup .segmented [role=radio]", { hasText: label });
@@ -183,7 +183,7 @@ const apply = (p) => p.page.locator("#board-setup .dlg-actions .primary-btn", { 
 const applyAndWait = async (p) => {
   const seq0 = await boardSeq(p);
   await apply(p);
-  await p.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, seq0, { timeout: 30000 });
+  await p.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, seq0, { timeout: 30000 });
 };
 const statusOf = (p) => ev(p, () => document.querySelector("#board-setup [role=status]")?.textContent ?? "");
 const li = (p, attr, value) => p.page.locator(`#board-setup li[${attr}="${value}"]`);
@@ -211,10 +211,10 @@ try {
 
   const alice = await open("Alice", projectUrl);
   const bob = await open("Bob", projectUrl);
-  for (const p of [alice, bob]) await ev(p, () => window.kicadweb.project.setMode("board"));
+  for (const p of [alice, bob]) await ev(p, () => window.sharedcopper.project.setMode("board"));
   // The hierarchical sheets' nets ("/…"), in the Default class only (the demo's power nets have a class of their own, which
   // comes first)
-  const nets = await ev(alice, () => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets));
+  const nets = await ev(alice, () => window.sharedcopper.collab.client.request("sharedcopper.board.v1.Nets", {}).then((r) => r.nets));
   const PATTERN = "/*";
   const sig = nets.find((n) => n.name.startsWith("/") && n.netclass === "Default")?.name;
 
@@ -254,20 +254,20 @@ try {
     await alice.page.locator("#board-setup button", { hasText: "Add Assignment" }).click();
     await entry(li(alice, "data-pattern", "0"), "Pattern").fill(PATTERN);
     await ev(alice, () => {
-      const s = window.kicadweb.collab.boardSetup;
+      const s = window.sharedcopper.collab.boardSetup;
       s.set("/netclass_patterns", s.get("/netclass_patterns").map((p, i) => (i === 0 ? { ...p, netclass: "HighCurrent" } : p)));
     });
     await applyAndWait(alice);
     await settled([alice, bob]);
-    const ops = await ev(alice, () => window.kicadweb.collab.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
+    const ops = await ev(alice, () => window.sharedcopper.collab.session.lastOps?.map((o) => ({ kiid: o.kiid, props: o.props })) ?? []);
     const [ba, bb, sa, sb] = [await boardPieces(alice), await boardPieces(bob), await schPieces(alice), await schPieces(bob)];
     await openSetup(bob, "Net Classes");
     const panel = await panelOf(bob);
     const bobSch = await ev(bob, async () => {
-      await window.kicadweb.project.setup.refresh();
-      return window.kicadweb.project.setup.base["net-settings"]?.classes?.HighCurrent ?? null;
+      await window.sharedcopper.project.setup.refresh();
+      return window.sharedcopper.project.setup.base["net-settings"]?.classes?.HighCurrent ?? null;
     });
-    const netClass = await ev(alice, (n) => window.kicadweb.collab.client.request("kicadweb.board.v1.Nets", {}).then((r) => r.nets.find((x) => x.name === n)?.netclass), sig);
+    const netClass = await ev(alice, (n) => window.sharedcopper.collab.client.request("sharedcopper.board.v1.Nets", {}).then((r) => r.nets.find((x) => x.name === n)?.netclass), sig);
     const pro = JSON.parse((await schServer()).files[`${PROJECT}.kicad_pro`] ?? "{}");
     const hc = ba["net-settings"].classes.HighCurrent;
     step({
@@ -293,9 +293,9 @@ try {
   {
     const seq = await boardSeq(alice);
     await alice.page.click("#drc");
-    await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+    await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
     const drc = await ev(alice, () => {
-      const d = window.kicadweb.collab.session.drc;
+      const d = window.sharedcopper.collab.session.drc;
       return { violations: d.violations, named: d.markers.filter((m) => /netclass 'HighCurrent'/.test(m.description)).map((m) => m.description).slice(0, 3) };
     });
     step({ name: "B3 the server's DRC uses the new class: a clearance violation names it", ...checked({ named: drc.named.length > 0 }), drc });
@@ -341,9 +341,9 @@ try {
     await entry(li(alice, "data-netclass", "HighCurrent"), "Via Size (mm)").fill("1.2");
     await entry(li(bob, "data-netclass", "Default"), "Track Width (mm)").fill("0.35");
     await applyAndWait(bob);
-    await alice.page.waitForFunction(() => window.kicadweb.collab.boardSetup.base["net-settings"].classes.Default.track_width === 0.35, null, { timeout: 30000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.boardSetup.base["net-settings"].classes.Default.track_width === 0.35, null, { timeout: 30000 });
     const told = await statusOf(alice);
-    const kept = await ev(alice, () => window.kicadweb.collab.boardSetup.draft["net-settings"].classes.HighCurrent.via_diameter);
+    const kept = await ev(alice, () => window.sharedcopper.collab.boardSetup.draft["net-settings"].classes.HighCurrent.via_diameter);
     await applyAndWait(alice);
     await settled([alice, bob]);
     const [ba, sb] = [await boardPieces(bob), await schPieces(bob)];
@@ -419,10 +419,10 @@ try {
     const ds = pro.board?.design_settings ?? {};
     const oneGroup = (await boardSeq(alice)) === b0 + 1;
     const noSchGroup = (await schServer()).seq === s0;
-    await ev(bob, () => window.kicadweb.collab.session.undo());
+    await ev(bob, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = (await boardPieces(alice))["board-sizes"].track_widths;
-    await ev(bob, () => window.kicadweb.collab.session.redo());
+    await ev(bob, () => window.sharedcopper.collab.session.redo());
     await settled([alice, bob]);
     const redone = (await boardPieces(alice))["board-sizes"].track_widths;
     step({
@@ -542,8 +542,8 @@ try {
     const alicesRules = (await boardPieces(alice))["design-rules"].sharedcopper.design_rules;
     const seq = await boardSeq(alice);
     await alice.page.click("#drc");
-    await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
-    const named = await ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /wide_tracks/.test(m.description)).length);
+    await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+    const named = await ev(alice, () => window.sharedcopper.collab.session.drc.markers.filter((m) => /wide_tracks/.test(m.description)).length);
     const native = await downloadFiles("native");
     const old = await downloadFiles("kicad10");
     step({
@@ -572,8 +572,8 @@ try {
     const res = await fetch(`${base}/api/projects/${projectId}/files`, { method: "POST", body: f });
     const body = await res.json();
     for (const p of [alice, bob]) {
-      await p.page.waitForFunction(() => !window.beforeImport && window.kicadweb?.collab?.session?.connected && window.kicadweb.collab.boardSetup && window.kicadweb.project?.session && window.kicadweb.project.setup, null, { timeout: 180000 });
-      await ev(p, () => window.kicadweb.project.setMode("board"));
+      await p.page.waitForFunction(() => !window.beforeImport && window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.boardSetup && window.sharedcopper.project?.session && window.sharedcopper.project.setup, null, { timeout: 180000 });
+      await ev(p, () => window.sharedcopper.project.setMode("board"));
       await p.page.waitForTimeout(300);
     }
     await settled([alice, bob]);
@@ -591,8 +591,8 @@ try {
     const drcNow = async () => {
       const seq = await boardSeq(alice);
       await alice.page.click("#drc");
-      await alice.page.waitForFunction((s) => (window.kicadweb.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
-      return ev(alice, () => window.kicadweb.collab.session.drc.markers.filter((m) => /^Clearance violation/.test(m.description)).length);
+      await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
+      return ev(alice, () => window.sharedcopper.collab.session.drc.markers.filter((m) => /^Clearance violation/.test(m.description)).length);
     };
     const before = await drcNow();
     await openSetup(bob, "Violation Severity");
@@ -678,8 +678,8 @@ try {
     const b0 = await boardSeq(bob);
     await bob.page.locator('#board-setup button[aria-label^="Copper layers:"]').click();
     await menuItem(bob, "4").click();
-    await bob.page.waitForFunction(() => window.kicadweb.collab.boardSetup.draft["board-stackup"].layers["In2.Cu"], null, { timeout: 30000 });
-    const preview = await ev(bob, () => Object.keys(window.kicadweb.collab.boardSetup.draft["board-stackup"].layers));
+    await bob.page.waitForFunction(() => window.sharedcopper.collab.boardSetup.draft["board-stackup"].layers["In2.Cu"], null, { timeout: 30000 });
+    const preview = await ev(bob, () => Object.keys(window.sharedcopper.collab.boardSetup.draft["board-stackup"].layers));
     await field(bob, "/layers/F.Cu/thickness").fill("0.07");
     await setupButton(bob, "dielectric 1 material presets").click();
     await menuItem(bob, "FR408-HR").click();
@@ -695,10 +695,10 @@ try {
     const route = await routeLayers(alice);
     const pcb = await downloadPcb();
     const oneGroup = (await boardSeq(alice)) === b0 + 1;
-    await ev(bob, () => window.kicadweb.collab.session.undo());
+    await ev(bob, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = (await boardPieces(alice))["board-stackup"];
-    await ev(bob, () => window.kicadweb.collab.session.redo());
+    await ev(bob, () => window.sharedcopper.collab.session.redo());
     await settled([alice, bob]);
     const redone = (await boardPieces(alice))["board-stackup"];
     const d1 = stackup.layers["dielectric 1"]?.sublayers?.[0] ?? {};
@@ -855,7 +855,7 @@ try {
     await openSetup(bob, "Embedded Files");
     const b0 = await boardSeq(bob);
     await bob.page.locator('#board-setup input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: content });
-    await bob.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, b0, { timeout: 30000 });
+    await bob.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, b0, { timeout: 30000 });
     await settled([alice, bob]);
     await openSetup(alice, "Embedded Files");
     const listedText = await alice.page.locator('#board-setup li[data-file="notes.txt"]').textContent();
@@ -907,7 +907,7 @@ try {
     const b0 = await boardSeq(solo);
     await solo.page.locator('#board-setup button[aria-label^="Copper layers:"]').click();
     await menuItem(solo, "2").click();
-    await solo.page.waitForFunction(() => !window.kicadweb.collab.boardSetup.draft["board-stackup"].layers["In1.Cu"], null, { timeout: 30000 });
+    await solo.page.waitForFunction(() => !window.sharedcopper.collab.boardSetup.draft["board-stackup"].layers["In1.Cu"], null, { timeout: 30000 });
     await apply(solo);
     const confirm = solo.page.locator("#board-setup .setup-confirm");
     await confirm.waitFor({ state: "visible", timeout: 30000 });
@@ -919,12 +919,12 @@ try {
     await apply(solo);
     await confirm.waitFor({ state: "visible", timeout: 30000 });
     await confirm.locator("button", { hasText: "Delete Items and Apply" }).click();
-    await solo.page.waitForFunction((s) => window.kicadweb.collab.session.serverSeq > s, b0, { timeout: 60000 });
+    await solo.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, b0, { timeout: 60000 });
     await settled([solo]);
     const removed = await inner();
     const oneGroup = (await boardSeq(solo)) === b0 + 1;
     const list = await layerList(solo);
-    await ev(solo, () => window.kicadweb.collab.session.undo());
+    await ev(solo, () => window.sharedcopper.collab.session.undo());
     await settled([solo]);
     const undone = await inner();
     step({
@@ -1049,7 +1049,7 @@ try {
     const f1 = await fit(phone, "board-setup");
     await openSetup(phone, "Text Variables", true);
     const f2 = await fit(phone, "board-setup");
-    const pageNow = await ev(phone, () => window.kicadweb.collab.boardSetup.page);
+    const pageNow = await ev(phone, () => window.sharedcopper.collab.boardSetup.page);
     const long = {};
     for (const label of ["Board Editor Layers", "Physical Stackup", "Board Finish", "Defaults", "Pre-defined Sizes", "Microvia Stacks", "Zones", "Teardrops", "Tuning Profiles", "Component Classes", "Violation Severity", "Embedded Files"]) {
       await openSetup(phone, label, true);

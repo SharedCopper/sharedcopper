@@ -135,7 +135,7 @@ export class PlacementActions {
     const a = await tool.forAction("align");
     if (!a?.items?.length) return null;
     const kiids = a.items;
-    const r = await session.edit(() => client.request("kicadweb.edit.v1.Align", { kiids, mode, x: cursor.x, y: cursor.y }));
+    const r = await session.edit(() => client.request("sharedcopper.edit.v1.Align", { kiids, mode, x: cursor.x, y: cursor.y }));
     const label = ALIGN_ACTIONS.find(([m]) => m === mode)?.[1] ?? "Align";
     if (!r.ok) this.deps.status(`Can't align: ${r.error}`);
     else this.deps.status(r.ops.length ? `${label}: ${r.ops.length} item${r.ops.length === 1 ? "" : "s"} moved` : `${label}: nothing to move`);
@@ -154,7 +154,7 @@ export class PlacementActions {
       return null;
     }
     const kiids = a.items!;
-    const r = await session.edit(() => client.request("kicadweb.edit.v1.Distribute", { kiids, mode }));
+    const r = await session.edit(() => client.request("sharedcopper.edit.v1.Distribute", { kiids, mode }));
     const label = DISTRIBUTE_ACTIONS.find(([m]) => m === mode)?.[1] ?? "Distribute";
     if (!r.ok) this.deps.status(`Can't distribute: ${r.error}`);
     else this.deps.status(r.ops.length ? `${label}: ${r.ops.length} item${r.ops.length === 1 ? "" : "s"} moved` : `${label}: already even`);

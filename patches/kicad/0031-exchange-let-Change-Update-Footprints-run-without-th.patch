@@ -34,7 +34,7 @@ Assisted-by: Claude Code
  create mode 100644 pcbnew/footprint_exchange.h
 
 diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
-index bb99184a5a4841793026b2d1d4e006b5efe4bb7b..244304603ed159e818c9387bccff4c500a081aff 100644
+index 0dcf5fd7627b2e9074b03b41e3c2d99731d9caaa..bd2294bb20edd6c73292e69a6c3618e12f743323 100644
 --- a/pcbnew/CMakeLists.txt
 +++ b/pcbnew/CMakeLists.txt
 @@ -452,6 +452,7 @@ set( PCBNEW_CLASS_SRCS
