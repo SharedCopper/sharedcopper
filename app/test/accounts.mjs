@@ -16,6 +16,7 @@
 //   A9  repo settings: public (then listed signed out), renamed (the old URL redirects), deleted (confirmed inline)
 //   A10 times: local, a tap shows UTC; the pages have no title= tooltips, native selects, radios, checkboxes or
 //       password fields
+//   B1–B12 access that changes while a document is open (access-changes.mjs)
 //
 //   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
 import { spawn } from "node:child_process";
@@ -23,6 +24,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
+import { accessChanges } from "./access-changes.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -360,6 +362,9 @@ try {
     await shot(page, "org-phone");
   }
   await pat.ctx.close();
+
+  // ---- B1–B12 access that changes while a document is open
+  await accessChanges({ base, port, board, dataDir, root, step, open, shot, testCookie });
 } catch (e) {
   step({ name: "test run", ok: false, error: String(e?.stack ?? e) });
 } finally {

@@ -2,8 +2,9 @@
 # The account pages (plans/accounts-phase2.md step 6; app/test/accounts.mjs): the server with a data dir, PUBLIC_URL
 # and public repos, headless Chromium contexts in the Playwright image, a passkey on CDP's virtual authenticator.
 # Sign-in and passkey sign-up from an invite, the account menu, Settings (passkeys, API tokens, invite links), an
-# org's page (invitations by handle, roles), /new into an org, repo settings (visibility, rename, delete). Nothing
-# opens on any screen.
+# org's page (invitations by handle, roles), /new into an org, repo settings (visibility, rename, delete); access that
+# changes while a document is open (app/test/access-changes.mjs: each trigger on raw WebSockets, and the page's View
+# only and closed states). Nothing opens on any screen.
 #
 #   scripts/accounts-test.sh [board.kicad_pcb]   (default: the ESP-XB2 head test copy)
 # Output: build/accounts/ (results.json, screenshots)

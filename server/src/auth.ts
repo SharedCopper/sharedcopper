@@ -30,7 +30,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import * as schema from "./db/schema.ts";
-import type { Viewer } from "./access.ts";
+import type { AccessScope, Viewer } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
 import { slugProblem, toSlug } from "./slugs.ts";
 
@@ -154,6 +154,9 @@ export function signInMethods(s: AuthSettings) {
 export interface AuthHooks {
   /** An org's settings changed (who may read its repos signed out): purge them from the edge cache. */
   orgChanged?: (orgId: string) => Promise<void>;
+  /** Who may read or edit some repos changed (a role, a membership, a session, a ban, a token): their open
+   *  documents' connections are checked again (main.ts accessChanged). */
+  accessChanged?: (scope: AccessScope) => Promise<void>;
 }
 
 /** An org's visibility settings from a create or update: refused when malformed. */
@@ -223,6 +226,21 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
         const left = [...has.passkeys, ...has.accounts].filter((x) => x !== id);
         if (!left.length) throw new APIError("BAD_REQUEST", { code: LAST_SIGN_IN_METHOD, message: "That's your only way to sign in: add a passkey or link another account first" });
       }),
+      // The access changes no hook below sees: leaving an org (the plugin's afterRemoveMember is only for a removal),
+      // and deleting a token (a script's open connection may be using it)
+      after: createAuthMiddleware(async (ctx) => {
+        if (!hooks.accessChanged) return;
+        const returned = ctx.context.returned;
+        if (returned instanceof Error) return;
+        if (ctx.path === "/organization/leave") {
+          const userId = (returned as { userId?: string } | undefined)?.userId;
+          if (!userId) throw new Error("/organization/leave returned no member");
+          await hooks.accessChanged({ userId });
+        } else if (ctx.path === "/api-key/delete") {
+          const s = await getSessionFromCtx(ctx);
+          if (s) await hooks.accessChanged({ userId: s.user.id });
+        }
+      }),
     },
     databaseHooks: {
       user: {
@@ -246,6 +264,14 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
             await personalOrg(need(), user as { id: string; name: string; email: string; login?: string | null });
           },
         },
+        // A server admin (role), a ban, or the account gone: its open connections are checked again
+        update: { after: async (user) => void (await hooks.accessChanged?.({ userId: user.id })) },
+        delete: { after: async (user) => void (await hooks.accessChanged?.({ userId: user.id })) },
+      },
+      session: {
+        // Signed out, or a session revoked (by its user, or an admin's ban): its connections close (one per row,
+        // even for a bulk delete)
+        delete: { after: async (session) => void (await hooks.accessChanged?.({ userId: session.userId })) },
       },
     },
     plugins: [
@@ -282,6 +308,12 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
           afterUpdateOrganization: async ({ organization: o }) => {
             if (o) await hooks.orgChanged?.(o.id);
           },
+          // A member's role, or membership: their open documents' connections are checked again
+          afterAddMember: async ({ member }) => void (await hooks.accessChanged?.({ userId: member.userId })),
+          afterAcceptInvitation: async ({ member }) => void (await hooks.accessChanged?.({ userId: member.userId })),
+          afterUpdateMemberRole: async ({ member }) => void (await hooks.accessChanged?.({ userId: member.userId })),
+          afterRemoveMember: async ({ member }) => void (await hooks.accessChanged?.({ userId: member.userId })),
+          afterDeleteOrganization: async () => void (await hooks.accessChanged?.({ all: true })),
         },
       }),
       // Server admins (user.role "admin"): invites, and later the admin pages

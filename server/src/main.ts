@@ -153,7 +153,7 @@ import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts"
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, type Repo } from "./accounts-db.ts";
-import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Level, type Viewer } from "./access.ts";
+import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile, types } from "./http.ts";
@@ -300,8 +300,14 @@ if (db) {
   const edge = cachePurgerFromEnv(env, publicRepos);
   purger = edge;
   console.log(`access: public repos ${publicRepos ? `allowed (PUBLIC_REPOS); edge cache purge: ${edge.name} (CACHE_PURGE)` : "denied (PUBLIC_REPOS): every repo needs a sign-in"}`);
-  // An org's settings changed (allowPublicRepos among them): who may read its repos signed out may have too
-  auth = new Auth(accounts, settings, { orgChanged: (orgId) => edge.purge([`org-${orgId}`]) });
+  auth = new Auth(accounts, settings, {
+    // An org's settings changed (allowPublicRepos among them): who may read its repos signed out may have too
+    orgChanged: async (orgId) => {
+      await edge.purge([`org-${orgId}`]);
+      await accessChanged({ orgId });
+    },
+    accessChanged,
+  });
   const methods = signInMethods(settings);
   console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}; sign-up ${settings.signup === "open" ? "open to anyone" : "by invite"} (SIGNUP)`);
   for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
@@ -432,6 +438,23 @@ async function readable<T extends { repo: string }>(req: IncomingMessage, list: 
   return list.filter((x) => levels.get(x.repo));
 }
 
+/**
+ * Access may have changed for @a scope (a role, a membership, a session, a repo's visibility or org): the open
+ * documents' connections it covers are checked again, and made watch-only or closed (DocHost.recheck). Every
+ * change to who may read or edit a repo calls this, from better-auth's hooks (auth.ts) and the repo routes.
+ */
+async function accessChanged(scope: AccessScope): Promise<void> {
+  await host.recheck(async (docId, user) => {
+    if ("all" in scope) return true;
+    if ("userId" in scope) return user?.userId === scope.userId;
+    const repoId = docRepoId(docId);
+    if ("repoId" in scope) return repoId === scope.repoId;
+    // (A repo that's gone: checked too, which closes it)
+    const repo = repoId && accounts ? await accounts.repo(repoId) : null;
+    return !repo || repo.orgId === scope.orgId;
+  });
+}
+
 /** What @a req's viewer may do with document @a docId (DocGate.level). */
 async function docLevel(viewer: Viewer | null, docId: string): Promise<"read" | "write" | null> {
   // No accounts: the --doc documents (and nothing else exists)
@@ -455,6 +478,7 @@ const repoHttp: RepoHttp | null =
         viewer: viewerOf,
         tokenViewer: (req) => auth!.tokenViewer(req),
         shell: (req, res, cache, page = "index.html") => !!appDir && sendFile(req, res, appDir, page, cache),
+        accessChanged,
         trashRepo: async (repo) => {
           // Each document as DELETE /api/projects|boards/<id> deletes it (open pages are told), then the repo
           const content = db!.repoContent(repo.id);
@@ -1512,6 +1536,20 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     // Signed in: the account's name; signed out (a public repo's watcher): a guest; no accounts: the hello's
     user: !auth ? null : viewer ? { userId: viewer.userId, name: viewer.name } : { name: "Guest" },
     level: (id) => docLevel(viewer, id),
+    recheck: async (id) => {
+      // Who the upgrade's cookie or token is now: a session signed out or revoked, or a token revoked, is no one
+      let now: Viewer | null;
+      try {
+        now = await viewerOf(req);
+      } catch (e) {
+        if ((e as { status?: number }).status !== 401) throw e;
+        now = null;
+      }
+      if (viewer && now?.userId !== viewer.userId) return { level: null, reason: "You were signed out. Sign in again to keep working on this document." };
+      const level = await docLevel(now, id);
+      if (level) return { level };
+      return { level: null, reason: viewer ? "You no longer have access to this repository." : "This repository is no longer public: sign in to see it, if you have access." };
+    },
   };
   host.accept(ws, gate);
 });

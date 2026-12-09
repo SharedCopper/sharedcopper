@@ -487,7 +487,7 @@ export type ServerMessage =
       name: string;
       you: Peer;
       /** This connection may only watch (the repo's viewer, or signed out on a public repo): its ops are
-       *  rejected, and it runs no jobs. */
+       *  rejected, and it runs no jobs. Changes while connected come as `access`. */
       readOnly?: boolean;
       peers: Peer[];
       presence: Record<string, PresenceState>;
@@ -560,4 +560,13 @@ export type ServerMessage =
    * took it with it. The server then closes the socket with code 4410; the client must not reconnect.
    */
   | { t: "deleted"; doc: string; what: DeletedDoc }
+  /** This connection's access changed (a role, the repo's visibility): it may now only watch (`readOnly`), or edit
+   *  again. A watcher's ops are rejected, and it runs no jobs. */
+  | { t: "access"; readOnly: boolean }
+  /**
+   * This connection may no longer read the document (removed from its organization, signed out, the repo made
+   * private or moved): `reason` says why, for the page to show. The server then closes the socket with code 4403;
+   * the client must not reconnect.
+   */
+  | { t: "revoked"; reason: string }
   | { t: "error"; error: string };

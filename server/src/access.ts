@@ -35,6 +35,13 @@ export interface Viewer {
   via: "session" | "token";
 }
 
+/**
+ * Whose access may just have changed, for the open connections to be checked again (DocHost.recheck): a user's (a
+ * role, a membership, a session, a ban), an org's members' and viewers' (its settings), a repo's (its visibility,
+ * its org, the trash), or everyone's (an org deleted).
+ */
+export type AccessScope = { userId: string } | { orgId: string } | { repoId: string } | { all: true };
+
 /** The level an org role gives (its `repo` statements). */
 export function roleLevel(role: OrgRole): Level {
   const r = roles[role].statements.repo as readonly string[] | undefined;

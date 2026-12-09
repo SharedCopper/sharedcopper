@@ -47,6 +47,7 @@ import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked
 import { RouteTool } from "./route";
 import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
+import { followViewOnly } from "./view-only";
 import { SelectMoveTool, setMoveGrid } from "./tools";
 import { ZoneDrawTool, ZoneEditor } from "./zone";
 
@@ -929,7 +930,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     autorouteControl.render();
     const pending = session.pendingCount;
     $("collab-status").textContent =
-      `${session.connected ? "Connected" : session.deleted ? "Deleted" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
+      `${session.connected ? "Connected" : session.deleted ? "Deleted" : session.revoked !== null ? "No access" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
+      (session.readOnly && !session.ended ? " · view only" : "") +
       (pending ? ` · ${pending} ${session.connected ? "syncing" : "waiting to sync"}` : "");
     const connDot = $("conn-dot");
     connDot.classList.toggle("live", session.connected);
@@ -1032,7 +1034,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const boardSetup = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status }, setupHost, document.body);
 
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
-  // inspector and the editing keys are off until the page is back on the live board
+  // inspector and the editing keys are off until the page is back on the live board. So are the tools and the
+  // editing keys while this page may only watch (view-only.ts)
+  let historyReadOnly = false;
+  let watchOnly = false;
+  const applyReadOnly = () => {
+    const on = historyReadOnly || watchOnly;
+    if (on && toolName !== "select") setTool("select");
+    if (on) void tool.cancel();
+    contextMenu.close();
+    $("collab-tools").inert = on;
+    $("collab-panel").inert = historyReadOnly;
+    page.stage.classList.toggle("history-preview", historyReadOnly);
+    view.tool = on ? null : tool;
+  };
   const history = new HistoryPanel({
     client: page.client,
     session,
@@ -1047,13 +1062,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     colorFor,
     status: page.status,
     setReadOnly(on) {
-      if (on && toolName !== "select") setTool("select");
-      if (on) void tool.cancel();
-      contextMenu.close();
-      $("collab-tools").inert = on;
-      $("collab-panel").inert = on;
-      page.stage.classList.toggle("history-preview", on);
-      view.tool = on ? null : tool;
+      historyReadOnly = on;
+      applyReadOnly();
     },
     focusMarkers(markers) {
       overlay.focus = markers;
@@ -1092,6 +1102,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
+  followViewOnly(session, (on) => {
+    watchOnly = on;
+    applyReadOnly();
+  });
+
   // ---- Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1104,6 +1119,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
+    // Watching only: nothing edits
+    if (watchOnly) return;
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
     if (picking) {
       if (e.key === "Escape") {

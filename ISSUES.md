@@ -267,13 +267,3 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
 - **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails
   when the Ubuntu mirror is down. Fix it with the next change that rebuilds the toolchain anyway.
-
-## Open WebSockets keep their access after it changes
-
-- **What:** `/collab` decides a connection's level (edit, watch, none) once, at its hello (doc-host.ts `DocGate`).
-  Removing someone from an org, lowering their role, signing them out, or making a public repo private doesn't
-  touch their open connections: they keep watching or editing until they reconnect.
-- **Repro:** two browsers on a repo, one an editor; remove that member from the org (`/<org>`) and keep editing in
-  their page: the edits still apply.
-- **Why it matters:** a removed member's open tab keeps write access, and a repo made private keeps streaming to
-  signed-out watchers, until a reload, a restart or the document's idle close.

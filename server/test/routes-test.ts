@@ -40,7 +40,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { RepoDeleted, RepoList } from "../../app/src/account-types.ts";
 import { pageUrls, projectPaths, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
-import { Access, CloudflareCachePurger, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Viewer } from "../src/access.ts";
+import { Access, CloudflareCachePurger, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Viewer } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
@@ -116,6 +116,8 @@ const viewerOf = async (userId: string | undefined): Promise<Viewer | null> => {
 };
 /** The purges asked for; `failNext` makes the next one throw (as Cloudflare refusing). */
 const purges: string[][] = [];
+/** The access changes the routes reported (for the open connections to be checked again: collab-access-test.ts). */
+const accessChanges: AccessScope[] = [];
 let failNext = false;
 const purger: CachePurger = {
   name: "test",
@@ -143,6 +145,7 @@ const deps: RepoHttp = {
     return (m && (await viewerOf(m[1]))) || "invalid";
   },
   shell: (req, res, cache, page = "index.html") => sendFile(req, res, appDir, page, cache),
+  accessChanged: async (scope) => void accessChanges.push(scope),
   // (As main.ts, without the files: the documents' trash rows, then the repo's)
   async trashRepo(repo) {
     const content = meta.repoContent(repo.id);
@@ -547,11 +550,13 @@ test("PATCH /api/repos/<org>/<repo>: owners only; visibility needs the server an
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("cache-control"), PRIVATE, "the answer to a PATCH is the owner's");
   assert.deepEqual(purges.pop(), [`repo-${ids.multi}`, `org-${ids.aliceOrg}`]);
+  assert.deepEqual(accessChanges.splice(0), [{ repoId: ids.multi }], "its open connections are checked again");
   assert.equal((await get("/alice/multi/main", {}, null)).status, 200);
-  // The same visibility again: nothing to purge
+  // The same visibility again: nothing to purge, no access changed
   r = await patch({ description: "Still a board" });
   assert.equal(r.status, 200);
   assert.equal(purges.length, 0);
+  assert.equal(accessChanges.length, 0);
 
   // The org stops allowing public repos: private to everyone outside it again (main.ts purges the org's tag)
   await accounts.setOrgSettings(ids.aliceOrg, { allowPublicRepos: false });
@@ -568,6 +573,7 @@ test("PATCH /api/repos/<org>/<repo>: owners only; visibility needs the server an
   assert.equal(r.status, 502);
   assert.match(((await r.json()) as { error: string }).error, /^saved, but the edge cache wasn't purged.*Cloudflare refused/);
   assert.equal((await accounts.repo(ids.multi))?.visibility, "private");
+  assert.deepEqual(accessChanges.splice(0), [{ repoId: ids.multi }], "open connections are checked again even when the purge fails");
   assert.equal((await get("/alice/multi/main", {}, null)).status, 404);
 });
 
@@ -626,6 +632,7 @@ test("PATCH slug and org: a rename and a transfer (into an org the owner can mak
   assert.equal(r.status, 200);
   assert.equal(((await r.json()) as RepoInfo).url, "/bob/moved");
   assert.deepEqual(purges.pop(), [`repo-${movable.id}`, `org-${bob.id}`]);
+  assert.deepEqual(accessChanges.splice(0), [{ repoId: movable.id }], "a transfer: its open connections are checked again");
   r = await get("/alice/moved", {}, "u-bob");
   assert.equal(r.status, 301);
   assert.equal(r.headers.get("location"), "/bob/moved");

@@ -1995,6 +1995,17 @@ body.project:not(.showing-board) #selection-panel {
   color: var(--text);
 }
 
+/* This page may only watch its document (collab/view-only.ts): the server refuses its edits */
+.view-only-badge {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 550;
+}
+
 /* After the page's document was deleted: back to the list */
 .status-back {
   flex: none;

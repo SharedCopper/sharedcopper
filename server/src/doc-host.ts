@@ -11,6 +11,10 @@
 // git sync, a WebSocket client for as long as it is connected. A document with a lease is never
 // closed for idleness.
 //
+// A connection's access is decided at its hello and decided again whenever it may have changed (recheck: a role,
+// a membership, a session, the repo's visibility): one that may now only watch is told so and its edits refused,
+// one that may no longer read is told why and closed.
+//
 // LocalDocHost runs every document in this process (a DocSession each, in this process's core). In
 // the hosted design (plans/accounts-hosting-parts.md) a Durable Object per document takes its
 // WebSocket and requests and drives a container running the core; the container is this server
@@ -40,6 +44,11 @@ export interface DocHost {
   flush(id: string): void;
   /** The document was deleted: its clients are told @a what and it is closed. */
   drop(id: string, what: DeletedItem): void;
+  /**
+   * Access may have changed for the connections @a match picks (by document and who): each is checked again
+   * (DocGate.recheck) and made watch-only, allowed to edit again, or closed. Resolves once every check is done.
+   */
+  recheck(match: (docId: string, user: DocGate["user"]) => boolean | Promise<boolean>): Promise<void>;
   /** Call @a f with a document's id when it is closed for idleness or deleted. */
   onClose(f: (id: string) => void): void;
   /** Snapshot every changed document and stop. */
@@ -54,7 +63,13 @@ export interface DocGate {
   /** What it may do with document @a id: edit ("write"), watch ("read": ops are rejected, no jobs), or nothing
    *  (null: the same answer as for no such document). */
   level(id: string): Promise<"read" | "write" | null>;
+  /** The same, asked again while connected (who the peer is may have changed too: signed out, a session revoked).
+   *  No level: @a reason says why, for the page to show. */
+  recheck(id: string): Promise<{ level: "read" | "write" | null; reason?: string }>;
 }
+
+/** What a page is told when it may no longer read a document, if the gate gives no reason. */
+const NO_ACCESS = "You no longer have access to this document.";
 
 /** The messages that change a document or run work on it (a watcher's are refused). */
 const WRITES = new Set<ClientMessage["t"]>(["ops", "job", "autoroute", "autorouteCancel", "autoroutePlan"]);
@@ -86,6 +101,16 @@ export interface LocalDocHostOptions {
   log?: (msg: string) => void;
 }
 
+/** An open connection, joined to a document. */
+interface Conn {
+  docId: string;
+  gate: DocGate;
+  doc: DocSession;
+  client: ReturnType<DocSession["join"]>;
+  /** Its latest access check: an older one that finishes later is ignored. */
+  check: number;
+}
+
 interface Entry {
   doc: DocSession;
   leases: number;
@@ -103,6 +128,9 @@ export class LocalDocHost implements DocHost {
   private readonly docs = new Map<string, Entry>();
   private readonly opening = new Map<string, Promise<Entry | null>>();
   private readonly closeListeners: ((id: string) => void)[] = [];
+  private readonly conns = new Set<Conn>();
+  /** Counts recheck() calls: a hello that one crossed checks its connection again once joined. */
+  private accessGen = 0;
   private readonly timer: NodeJS.Timeout;
   readonly stats = { opened: 0, closedIdle: 0 };
 
@@ -173,18 +201,19 @@ export class LocalDocHost implements DocHost {
   accept(ws: WebSocket, gate: DocGate) {
     let lease: DocLease | null = null;
     let client: ReturnType<DocSession["join"]> | null = null;
+    let conn: Conn | null = null;
     let closed = false;
-    let readOnly = true;
     // Messages in order, the ones after the hello waiting for the document to open
     let queue: Promise<void> = Promise.resolve();
     const send = (msg: ServerMessage | { t: "error"; error: string }) => ws.send(JSON.stringify(msg));
 
     const hello = async (msg: Extract<ClientMessage, { t: "hello" }>) => {
       if (lease) return send({ t: "error", error: "already joined: one hello per connection" });
+      const docId = String(msg.doc);
+      const gen = this.accessGen;
       // (Before opening it: a document they can't read is the same as none, and isn't opened for them)
-      const level = await gate.level(String(msg.doc));
+      const level = await gate.level(docId);
       if (!level) return send({ t: "error", error: `no document ${msg.doc}` });
-      readOnly = level !== "write";
       let l: DocLease | null;
       try {
         l = await this.acquire(String(msg.doc));
@@ -207,13 +236,24 @@ export class LocalDocHost implements DocHost {
         color: /^#[0-9a-f]{3,8}$/i.test(msg.color) ? msg.color : "#888888",
         ...(gate.user?.userId ? { userId: gate.user.userId } : {}),
       };
-      client = l.doc.join(ws, peer, { resume: msg.resume, revision: this.opts.revision, readOnly });
+      client = l.doc.join(ws, peer, {
+        resume: msg.resume,
+        revision: this.opts.revision,
+        readOnly: level !== "write",
+        mayWrite: async () => (await gate.recheck(docId)).level === "write",
+      });
+      conn = { docId, gate, doc: l.doc, client, check: 0 };
+      this.conns.add(conn);
+      // Access changed while this hello was being checked: check it again
+      if (this.accessGen !== gen) await this.recheckConn(conn);
     };
 
     const handle = async (msg: ClientMessage) => {
       if (msg.t === "hello") return hello(msg);
       if (!lease || !client) return send({ t: "error", error: "say hello first" });
-      if (readOnly && WRITES.has(msg.t)) {
+      // Revoked, or replaced by a newer connection: its socket is closing
+      if (!lease.doc.has(client)) return;
+      if (client.readOnly && WRITES.has(msg.t)) {
         const error = "read only: you can view this document but not change it";
         // (A group gets its reject, which the page rolls back as any other)
         if (msg.t === "ops") return send({ t: "reject", gid: msg.gid, seq: lease.doc.seq, error });
@@ -237,7 +277,9 @@ export class LocalDocHost implements DocHost {
     });
     ws.on("close", () => {
       closed = true;
+      if (conn) this.conns.delete(conn);
       void queue.then(() => {
+        if (conn) this.conns.delete(conn);
         if (lease && client) lease.doc.leave(client);
         lease?.release();
       });
@@ -260,6 +302,32 @@ export class LocalDocHost implements DocHost {
     this.docs.delete(id);
     e.doc.deleted(what);
     for (const f of this.closeListeners) f(id);
+  }
+
+  async recheck(match: (docId: string, user: DocGate["user"]) => boolean | Promise<boolean>) {
+    this.accessGen++;
+    await Promise.all(
+      [...this.conns].map(async (k) => {
+        if (await match(k.docId, k.gate.user)) await this.recheckConn(k);
+      }),
+    );
+  }
+
+  /** Check @a k's access again and act on it: watch-only, editing again, or closed. */
+  private async recheckConn(k: Conn) {
+    const check = ++k.check;
+    let r: { level: "read" | "write" | null; reason?: string };
+    try {
+      r = await k.gate.recheck(k.docId);
+    } catch (e) {
+      // (Failing closed: a check that can't be made doesn't keep the access)
+      this.log(`${k.docId}: access check failed, so the connection is closed: ${(e as Error)?.stack ?? e}`);
+      r = { level: null, reason: "Your access to this document couldn't be checked. Reload the page to try again." };
+    }
+    if (check !== k.check || !this.conns.has(k)) return;
+    if (r.level) return k.doc.setReadOnly(k.client, r.level !== "write");
+    this.conns.delete(k);
+    k.doc.revoke(k.client, r.reason ?? NO_ACCESS);
   }
 
   onClose(f: (id: string) => void) {

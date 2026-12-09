@@ -13,6 +13,7 @@ import type { CoreClient } from "../client";
 import { Overlay } from "../collab/overlay";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
+import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
@@ -411,9 +412,13 @@ export async function openProject(opts: {
     plot: () => plotPanel.toggle(),
     netlist: () => netlistPanel.toggle(),
   });
+  // Watching only (view-only.ts): the drawing and edit bars are off, and so are the editing keys and pastes
+  followViewOnly(session, (on) => {
+    $("sch-draw").inert = on;
+  });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
   document.addEventListener("paste", (e) => {
-    if (!schematicKeys()) return;
+    if (!schematicKeys() || session.readOnly) return;
     const t = e.target as HTMLElement | null;
     if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
     e.preventDefault();
@@ -500,6 +505,11 @@ export async function openProject(opts: {
       if (!schematicKeys()) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, textarea, select, [contenteditable], dialog, [role=tree], [role=radiogroup], .popup-menu"))) return;
+      if (session.readOnly) {
+        // (Nothing edits; the board's keys stay out too)
+        e.stopImmediatePropagation();
+        return;
+      }
       // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
         e.stopImmediatePropagation();

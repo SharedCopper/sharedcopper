@@ -93,8 +93,9 @@ import { isProjectPath } from "./projects.ts";
 /** Serves a project's git repository over smart HTTP (`/<org>/<repo>.git/...`, the repo's project: repo-http.ts). */
 export interface GitBridge {
   /** One request: @a rest is the path after `/<org>/<repo>.git/` (`info/refs`, `git-upload-pack`,
-   *  `git-receive-pack`). */
-  handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams): Promise<void>;
+   *  `git-receive-pack`). A push asks @a authorize again just before it is imported (the pusher's access may have
+   *  changed while it uploaded): a message refuses it. */
+  handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams, authorize?: () => Promise<string | null>): Promise<void>;
   /** The file at @a path in commit @a rev (a full ref name, `refs/heads/...` or `refs/tags/...`, or a commit
    *  id) of the project's repository, as git has it (the newest commit SharedCopper made or took: reading
    *  never commits live edits); null when there is no repository yet, no such commit, or no file there. */
@@ -460,6 +461,8 @@ interface PushContext {
   repo: string;
   base: GitCommitRecord | null;
   accepted: { sha: string; state: GitState } | null;
+  /** May the pusher still push? A message refuses (GitBridge.handle). */
+  authorize?: () => Promise<string | null>;
 }
 
 /** A tree entry (`git ls-tree -r`). */
@@ -1135,7 +1138,7 @@ export class FileGitBridge implements GitBridge {
     this.commits.setPending(project, null);
   }
 
-  async handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams) {
+  async handle(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams, authorize?: () => Promise<string | null>) {
     if (!this.source.has(project)) return text(res, 404, `no SharedCopper project ${project}\n`);
     if (rest === "info/refs") {
       const service = query.get("service") ?? "";
@@ -1158,17 +1161,17 @@ export class FileGitBridge implements GitBridge {
       if (!existsSync(join(this.paths(project).repo, "HEAD"))) return text(res, 404, "fetch the refs first (git clone or git fetch)\n");
       return this.backend(req, res, project, rest, query, {});
     }
-    if (req.method === "POST" && rest === "git-receive-pack") return this.locked(project, () => this.receive(req, res, project, rest, query));
+    if (req.method === "POST" && rest === "git-receive-pack") return this.locked(project, () => this.receive(req, res, project, rest, query, authorize));
     return text(res, 404, "not a git smart-HTTP request\n");
   }
 
   /** A push: receive-pack with SharedCopper's pre-receive hook, which calls onHook() with the token. */
-  private async receive(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams) {
+  private async receive(req: IncomingMessage, res: ServerResponse, project: string, rest: string, query: URLSearchParams, authorize?: () => Promise<string | null>) {
     await this.listening;
     const p = this.paths(project);
     if (!existsSync(join(p.repo, "HEAD"))) return text(res, 404, "fetch the refs first (git clone or git fetch)\n");
     const token = randomUUID();
-    const ctx: PushContext = { project, repo: p.repo, base: this.commits.last(project), accepted: null };
+    const ctx: PushContext = { project, repo: p.repo, base: this.commits.last(project), accepted: null, authorize };
     this.pushes.set(token, ctx);
     try {
       await this.backend(req, res, project, rest, query, {
@@ -1241,6 +1244,9 @@ export class FileGitBridge implements GitBridge {
 
     if ((await this.inRepo(ctx.repo, ["merge-base", "--is-ancestor", old, sha], { env, ok: [0, 1] })).code !== 0)
       return reject("SharedCopper doesn't allow replacing existing commits.", "Run git pull, then push without --force.");
+    // The pusher's access, again: it may have changed while the pack uploaded
+    const refused = await ctx.authorize?.();
+    if (refused) return reject(refused);
     const { outcome, author } = await this.importCommit(ctx.project, ctx.repo, env, ctx.base, sha, "git push");
     if (outcome.ok) {
       ctx.accepted = { sha, state: outcome.state };

@@ -86,6 +86,9 @@ Opens a document on first use, routes its clients' messages, writes its snapshot
 - `peek(id)`: the document if open (lists and seqs never open one).
 - `flush(id)`, `drop(id, what)`: before and after a deletion's move; `onClose(f)`: caches tied to an open document
   drop theirs (the git remote's last export).
+- `recheck(match)`: access may have changed for the connections `match` picks (by document and user): each asks its
+  `DocGate` again and is made watch-only, allowed to edit again, or closed (4403). main.ts's `accessChanged(scope)`
+  (a user, an org, a repo, or everyone) is the one caller, from better-auth's hooks and the repo routes.
 
 **Idle close**: a document with no lease, no client and no running job (DRC, ERC, fill, export) for `DOC_IDLE_S`
 (600 s) is closed, its snapshot written first (if the snapshot fails it stays open), and reopens on its next use from

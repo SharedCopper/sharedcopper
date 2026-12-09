@@ -15,6 +15,9 @@
 //  - personal orgs (login, email, name; numbered; never reserved), sessions over HTTP, org slugs, API keys
 //  - the pages' endpoints (step 6): /api/sign-in-methods, /api/me, /api/orgs/<org> (what each viewer sees),
 //    org invitations by handle (owners only), accepted through better-auth
+//  - access changes (step 7b): roles, membership, leaving, sign-out, bans, tokens and org deletion are reported to
+//    the server (AuthHooks.accessChanged), which checks the open documents' connections again (app/test/access-changes.mjs
+//    checks what those connections are told)
 //
 // Sessions for users made on the server come from better-auth's testUtils in a test-only instance on the same
 // database (its docs: keep it out of the production config), as the server has no test route.
@@ -33,7 +36,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { OAuth2Server } from "oauth2-mock-server";
 import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
-import { Access } from "../src/access.ts";
+import { Access, type AccessScope } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { accountsRoute } from "../src/accounts-http.ts";
 import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIGN_IN_METHOD, oidcProviders, PASSKEY_EMAIL_DOMAIN, signupPolicy, type AuthSettings } from "../src/auth.ts";
@@ -55,6 +58,8 @@ issuer.service.on("beforeUserinfo", (r: { body: Record<string, unknown> }) => {
 
 // The server's handlers, made once the port (PUBLIC_URL) is known
 let server: Auth;
+/** What the server was told about access changes (AuthHooks.accessChanged). */
+const accessChanges: AccessScope[] = [];
 let settings: AuthSettings;
 let ctx: Awaited<ReturnType<typeof betterAuth>["$context"]> & { test: { login(o: { userId: string }): Promise<{ headers: Headers }> } };
 const http = createServer((req, res) => {
@@ -80,7 +85,7 @@ before(async () => {
     oidc: [{ id: "mock", name: "Mock IdP", discoveryUrl: `${issuer.issuer.url}/.well-known/openid-configuration`, clientId: "sharedcopper", clientSecret: "s3cret" }],
     signup: "invite",
   };
-  server = new Auth(accounts, settings);
+  server = new Auth(accounts, settings, { accessChanged: async (scope) => void accessChanges.push(scope) });
   const options = authOptions(accounts, settings);
   ctx = (await betterAuth({ ...options, plugins: [...options.plugins, testUtils()] }).$context) as unknown as typeof ctx;
 });
@@ -515,6 +520,55 @@ test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations
   assert.equal(out.body.role, null);
   page = (await getJson<OrgPage>("/api/orgs/hw-team", memberCookie)).body;
   assert.deepEqual(page.repos.map((r) => r.slug).sort(), ["open-board", "secret-board"]);
+});
+
+test("access changes are reported: roles, membership, leaving, sign-out, tokens, bans, users and orgs deleted", async () => {
+  const owner = await signUp("ac-owner@example.com", "Ace Owner", "ace-owner");
+  const ownerCookie = (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!;
+  const org = (await server.instance.api.createOrganization({ headers: new Headers({ cookie: ownerCookie }), body: { name: "Access Team", slug: "access-team" } }))!;
+  const m = await signUp("ac-member@example.com", "Ace Member", "ace-member");
+  const memberCookie = (await ctx.test.login({ userId: m.id })).headers.get("cookie")!;
+  const post = async (cookie: string, path: string, body: unknown) => {
+    const r = await fetch(`${base}/api/auth${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+    assert.equal(r.status, 200, `${path}: ${await r.clone().text()}`);
+    return r.json() as Promise<Record<string, unknown>>;
+  };
+  /** The scopes reported since the last call. */
+  const took = () => accessChanges.splice(0);
+  const member = () => ({ userId: m.id });
+  took();
+
+  const added = (await server.instance.api.addMember({ body: { userId: m.id, role: "editor", organizationId: org.id } }))!;
+  assert.deepEqual(took(), [member()], "added");
+  await post(ownerCookie, "/organization/update-member-role", { memberId: added.id, role: "viewer", organizationId: org.id });
+  assert.deepEqual(took(), [member()], "a role changed");
+  await post(memberCookie, "/organization/leave", { organizationId: org.id });
+  assert.deepEqual(took(), [member()], "left");
+  const again = (await server.instance.api.addMember({ body: { userId: m.id, role: "editor", organizationId: org.id } }))!;
+  took();
+  await post(ownerCookie, "/organization/remove-member", { memberIdOrEmail: again.id, organizationId: org.id });
+  assert.deepEqual(took(), [member()], "removed");
+
+  const key = await server.instance.api.createApiKey({ body: { name: "script", userId: m.id } });
+  took();
+  await post(memberCookie, "/api-key/delete", { keyId: key.id });
+  assert.deepEqual(took(), [member()], "a token deleted");
+  await post(memberCookie, "/sign-out", {});
+  assert.deepEqual(took(), [member()], "signed out (the session deleted)");
+
+  // A ban (the user updated, their sessions deleted), and the user deleted: as the admin plugin does them
+  const internal = (await server.instance.$context).internalAdapter;
+  await ctx.test.login({ userId: m.id });
+  took();
+  await internal.updateUser(m.id, { banned: true });
+  await internal.deleteUserSessions(m.id);
+  assert.deepEqual(took(), [member(), member()], "banned: the user, then their session");
+  await internal.deleteUser(m.id);
+  assert.ok(took().some((s) => "userId" in s && s.userId === m.id), "the user deleted");
+
+  // An org deleted (it holds no repos: they must go first): everyone's connections are checked
+  await post(ownerCookie, "/organization/delete", { organizationId: org.id });
+  assert.deepEqual(took(), [{ all: true }], "an org deleted");
 });
 
 test("a user always keeps a way to sign in: the last passkey or linked account can't be removed", async () => {

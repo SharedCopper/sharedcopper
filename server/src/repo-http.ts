@@ -40,7 +40,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { RepoDeleted, RepoList, RepoSummary } from "../../app/src/account-types.ts";
 import { pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
-import { atLeast, type Access, type CachePurger, type Level, type Viewer } from "./access.ts";
+import { atLeast, type Access, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import type { AccountsDb, Repo, RepoRef, RepoVisibility } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
@@ -63,6 +63,8 @@ export interface RepoHttp {
   /** Move repo @a repo's documents to the trash (their deletion, as DELETE /api/projects/<id> does), and the repo
    *  with them: what went, and the trash folders. */
   trashRepo(repo: Repo): Promise<RepoDeleted>;
+  /** Who may read or edit some repos changed: their open documents' connections are checked again (main.ts). */
+  accessChanged(scope: AccessScope): Promise<void>;
 }
 
 /** The caching headers of repo @a repo's data (@a immutable: its URL pins the bytes): `public` / `immutable`
@@ -312,7 +314,21 @@ async function gitRequest(d: RepoHttp, req: IncomingMessage, res: ServerResponse
   }
   const project = gitProject(d, repo);
   if ("error" in project) return text(res, 404, `${project.error}\n`);
-  return d.git!.handle(req, res, project.id, rest, url.searchParams);
+  // A push is imported on the pusher's authority as it is then (removed from the org meanwhile, a token revoked)
+  const authorize = async () => {
+    let now: Viewer | null;
+    try {
+      now = await d.viewer(req);
+    } catch (e) {
+      // (A token revoked meanwhile: no one)
+      if ((e as { status?: number }).status !== 401) throw e;
+      now = null;
+    }
+    const r = await d.accounts.repo(repo.id);
+    const may = r && !r.trash && now?.userId === viewer?.userId ? await d.access.level(now, r) : null;
+    return atLeast(may, "write") ? null : "You can no longer push to this repo: your access changed while the push uploaded.";
+  };
+  return d.git!.handle(req, res, project.id, rest, url.searchParams, push ? authorize : undefined);
 }
 
 /** /api/repos/<org>/<repo>[/access] (a renamed repo's old name finds it: its url says the new one). */
@@ -363,6 +379,8 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner of this repo's organization can change its settings" });
     const was = repo;
     repo = await updateRepo(d, repo, await readJson(req), viewer);
+    // Who may read or edit it may have changed (its visibility, its org's members): open pages find out now
+    if (was.visibility !== repo.visibility || was.orgId !== repo.orgId) await d.accessChanged({ repoId: repo.id });
     // Who may read it signed out, or where its data is, may have changed: drop it from the edge
     if (was.visibility !== repo.visibility || was.slug !== repo.slug || was.orgId !== repo.orgId) {
       const failed = await purgeRepo(d, repo);

@@ -15,6 +15,8 @@
 //    the server sends what changed since, and which of the groups sent before the drop it already
 //    has; the rest are resent in order. Nothing is sent until that resume is applied.
 //  - a deleted document (`deleted`, or a close with CLOSE_DELETED) ends the session: no reconnect
+//  - so does access taken away while connected (`revoked`, or a close with CLOSE_NO_ACCESS); access cut to
+//    watching (`access`, or the welcome's readOnly) leaves it connected, watch-only (readOnly)
 //  - history (B1): every sequenced group is a version (onVersion); named versions arrive as `names`;
 //    a restore is a version's state applied here in one commit and sent as this client's own group
 //  - a group the server applies for this client (accepted MCAD changes: adopt) goes on its undo stack as
@@ -57,7 +59,15 @@ type Welcome = Extract<ServerMessage, { t: "welcome" }>;
 /** The server closes a deleted document's sockets with this code (server/src/session.ts CLOSE_DELETED). */
 export const CLOSE_DELETED = 4410;
 
-/** connect() fails with this when the document was deleted: its message is what the page shows. */
+/** The server closes a connection that may no longer read its document with this code (server/src/session.ts
+ *  CLOSE_NO_ACCESS). */
+export const CLOSE_NO_ACCESS = 4403;
+
+/** What the page says when its access was taken away and the server gave no reason. */
+const NO_ACCESS_TEXT = "You no longer have access to this document.";
+
+/** connect() fails with this when the document was deleted (or this page may no longer read it): its message is
+ *  what the page shows. */
 export class DocumentDeletedError extends Error {}
 
 /** Heartbeat period, and how long a ping may go unanswered before the socket counts as dead. */
@@ -185,6 +195,12 @@ export class CollabSession {
    * reconnects.
    */
   deleted: { what: DeletedDoc | null } | null = null;
+  /** Set when this page may no longer read the document (removed from its organization, signed out, the repo
+   *  made private): why, for the page. The session is over: it never reconnects. */
+  revoked: string | null = null;
+  /** This page may only watch (the repo's viewer, or signed out on a public repo): the server refuses its edits.
+   *  It changes while connected (a role changed). */
+  readOnly = false;
   /** The server build this page started with. */
   private revision: string | null = null;
   peers = new Map<string, RemotePeer>();
@@ -311,8 +327,14 @@ export class CollabSession {
     ws.onclose = (e) => {
       if (this.ws !== ws) return;
       if (e.code === CLOSE_DELETED) this.gone(null);
+      else if (e.code === CLOSE_NO_ACCESS) this.revoke(null);
       else this.dropped(`closed (${e.code}${e.reason ? ` ${e.reason}` : ""})`);
     };
+  }
+
+  /** The session is over (the document deleted, or access taken away): it never reconnects. */
+  get ended() {
+    return this.deleted !== null || this.revoked !== null;
   }
 
   /** The document was deleted: let go of the socket, stop reconnecting, fail a connect in progress. */
@@ -321,18 +343,36 @@ export class CollabSession {
       this.deleted.what ??= what;
       return;
     }
+    if (this.revoked !== null) return;
     this.deleted = { what };
+    this.stop("deleted", `${what ? `${what.kind} ${what.id}` : this.doc} was deleted on the server`);
+  }
+
+  /** This page may no longer read the document (@a reason, or null when only the close code said so): as gone(). */
+  private revoke(reason: string | null) {
+    if (this.ended) return;
+    this.revoked = reason ?? NO_ACCESS_TEXT;
+    this.readOnly = true;
+    this.stop("no access", `access to ${this.doc} was taken away: ${this.revoked}`);
+  }
+
+  private stop(error: string, note: string) {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.release();
     this.connected = false;
-    this.lastError = "deleted";
-    this.note(`${what ? `${what.kind} ${what.id}` : this.doc} was deleted on the server`);
+    this.lastError = error;
+    this.note(note);
     if (this.welcomeReject) {
-      this.welcomeReject(new DocumentDeletedError(this.deletedText()));
+      this.welcomeReject(new DocumentDeletedError(this.endedText()));
       this.welcomeResolve = this.welcomeReject = null;
     }
     this.changed();
+  }
+
+  /** Why the session ended, for the page: the deletion, or the access taken away. */
+  endedText() {
+    return this.revoked ?? this.deletedText();
   }
 
   /** "This board was deleted. …" (or the project that took it), for the page. */
@@ -351,7 +391,7 @@ export class CollabSession {
 
   /** The socket is gone (or given up on): show it and schedule a reconnect, backing off. */
   private dropped(why: string) {
-    if (this.deleted) return;
+    if (this.ended) return;
     this.release();
     this.connected = false;
     this.lastError = why;
@@ -361,12 +401,12 @@ export class CollabSession {
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
-      if (!this.ws && !this.offline && !this.deleted) this.open();
+      if (!this.ws && !this.offline && !this.ended) this.open();
     }, ms);
   }
 
   private reconnectNow() {
-    if (this.ws || !this.url || this.offline || this.deleted || this.reloadReason === "reset") return;
+    if (this.ws || !this.url || this.offline || this.ended || this.reloadReason === "reset") return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.retries = 0;
@@ -410,14 +450,14 @@ export class CollabSession {
   /**
    * When this page can't continue (reloadReason), reload it: after a server update once the edits
    * made here are on the server, after a reset at once. The view comes back from the view-state store.
-   * When its document was deleted, say so (through @a deleted, the page's notice) and stay (a reload
-   * would only fail).
+   * When its document was deleted, or its access taken away, say so (through @a deleted, the page's notice) and
+   * stay (a reload would only fail).
    */
   reloadWhenNeeded(status: (text: string) => void, deleted: (text: string) => void = status) {
     let reloading = false;
     this.onChange(async () => {
-      if (this.deleted) {
-        deleted(this.deletedText());
+      if (this.ended) {
+        deleted(this.endedText());
         return;
       }
       if (!this.reloadReason || reloading) return;
@@ -770,6 +810,7 @@ export class CollabSession {
   private receive(msg: ServerMessage) {
     switch (msg.t) {
       case "welcome":
+        this.readOnly = !!msg.readOnly;
         if (this.welcomed) {
           // A reconnect: catch up in turn with everything else that touches the core
           void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));
@@ -831,6 +872,14 @@ export class CollabSession {
         return;
       case "deleted":
         this.gone(msg.what);
+        return;
+      case "access":
+        this.readOnly = msg.readOnly;
+        this.note(msg.readOnly ? "access changed: view only" : "access changed: editing allowed");
+        this.changed();
+        return;
+      case "revoked":
+        this.revoke(msg.reason);
         return;
       case "names":
         this.names = msg.names;

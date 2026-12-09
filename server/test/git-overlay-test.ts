@@ -248,12 +248,14 @@ const bridge = new FileGitBridge({
   pruneEveryMs: 0,
   pruneExpire: "now",
 });
+/** Set: the pusher's access is gone by the time a push is imported (repo-http.ts asks again then), with this reason. */
+let refusePush: string | null = null;
 // (As the server mounts it: /<org>/<repo>.git, the repo's project; repo-http.ts)
 const server = createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   const m = /^\/alice\/([^/]+)\.git\/(.*)$/.exec(u.pathname);
   if (!m) return void res.writeHead(404).end();
-  void bridge.handle(req, res, m[1], m[2], u.searchParams);
+  void bridge.handle(req, res, m[1], m[2], u.searchParams, async () => refusePush);
 });
 await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
 const url = `http://127.0.0.1:${port}/alice/p1.git`;
@@ -408,6 +410,17 @@ try {
   const tip7 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
   check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === 0);
+
+  // ---- 7b. the pusher's access gone while the push uploaded: refused at the import, master unchanged
+  write(c1, "docs/late.md", "late\n");
+  await gitOk(c1, ["add", "-A"]);
+  await gitOk(c1, ["commit", "-q", "-m", "Too late"]);
+  const before7b = commits.last()!.sha;
+  refusePush = "You can no longer push to this repo: your access changed while the push uploaded.";
+  r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
+  refusePush = null;
+  check("a push whose pusher lost access meanwhile: refused with the reason, master unchanged", r.code !== 0 && /can no longer push to this repo/.test(r.err) && commits.last()!.sha === before7b, r.err);
+  await gitOk(c1, ["reset", "-q", "--hard", "HEAD^"]);
 
   // ---- 8. the section edited by hand: put back, the prose kept
   const readme8 = read(c1, "README.md")!;

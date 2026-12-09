@@ -16,6 +16,8 @@
 //    it gets the current state of what changed since and which of its unacknowledged groups were
 //    already sequenced, instead of the whole board; a group's gid is sequenced at most once
 //  - a deleted document tells its clients (`deleted`) and closes their sockets with CLOSE_DELETED
+//  - a client whose access changes while connected (doc-host.ts recheck) is told: `access` when it may now only
+//    watch (or edit again), `revoked` and its socket closed with CLOSE_NO_ACCESS when it may no longer read
 //  - history (B1): the journal, checkpoints and version names live behind DocStorage (journal.ts)
 //    and are read on demand; the session keeps only a window of recent groups in memory. Any seq is
 //    rebuilt from the nearest checkpoint at or below it. A restore is the target seq's state applied
@@ -65,6 +67,10 @@ export type { JournalEntry } from "./journal.ts";
  *  copy is in app/src/collab/session.ts (the protocol module is shared as types only). */
 export const CLOSE_DELETED = 4410;
 
+/** The WebSocket close code for a connection that may no longer read its document (removed from the org, signed
+ *  out, the repo made private): the client stops reconnecting. The client's copy is in app/src/collab/session.ts. */
+export const CLOSE_NO_ACCESS = 4403;
+
 /** Groups kept in memory for the concurrency rule, resent-gid checks and resumes; older ones are
  *  read from the journal when needed. */
 const RECENT_GROUPS = 2048;
@@ -76,6 +82,10 @@ interface Client {
   ws: WebSocket;
   peer: Peer;
   presence: PresenceState;
+  /** It may only watch: its ops are rejected (doc-host.ts), and a job it started commits nothing. */
+  readOnly: boolean;
+  /** Whether it may still edit, asked fresh (its session, its role) when a job it started is about to commit. */
+  mayWrite: () => Promise<boolean>;
 }
 
 /** A group in the recent window: who changed which items. */
@@ -537,14 +547,14 @@ export class DocSession {
    * history the welcome brings it up to date instead of carrying the whole board. A connection of
    * the same clientId still open (a socket that died without closing) is replaced.
    */
-  join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null; readOnly?: boolean }): Client {
+  join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null; readOnly?: boolean; mayWrite?: () => Promise<boolean> }): Client {
     if (this.closed) throw new Error(`${this.id} is closed`);
     for (const old of this.clients) {
       if (old.peer.clientId !== peer.clientId) continue;
       this.clients.delete(old);
       old.ws.close(4000, "replaced by a new connection");
     }
-    const c: Client = { ws, peer, presence: {} };
+    const c: Client = { ws, peer, presence: {}, readOnly: !!opts.readOnly, mayWrite: opts.mayWrite ?? (async () => true) };
     const presence: Record<string, PresenceState> = {};
     for (const o of this.clients) presence[o.peer.clientId] = o.presence;
     const resume = opts.resume && this.resumable(opts.resume) ? this.catchUp(opts.resume) : undefined;
@@ -602,6 +612,36 @@ export class DocSession {
   leave(c: Client) {
     if (!this.clients.delete(c)) return;
     this.broadcast({ t: "peer", event: "leave", peer: c.peer });
+  }
+
+  /** Is @a c connected here (joined, and not left)? */
+  has(c: Client) {
+    return this.clients.has(c);
+  }
+
+  /**
+   * @a c's access changed while connected: it may now only watch (@a readOnly), or edit again. It is told
+   * (`access`), and an autoroute it started stops (its routes would come back as its own ops, now refused).
+   */
+  setReadOnly(c: Client, readOnly: boolean) {
+    if (!this.clients.has(c) || c.readOnly === readOnly) return;
+    c.readOnly = readOnly;
+    this.send(c, { t: "access", readOnly });
+    if (readOnly && this.autorouteRun?.by === c.peer.clientId) this.autorouteRun.abort.abort();
+  }
+
+  /**
+   * @a c may no longer read this document: it is told why (`revoked`, @a reason for the page to show), leaves,
+   * and its socket is closed with CLOSE_NO_ACCESS so the page stops reconnecting.
+   */
+  revoke(c: Client, reason: string) {
+    c.readOnly = true;
+    if (!this.clients.has(c)) return;
+    if (this.autorouteRun?.by === c.peer.clientId) this.autorouteRun.abort.abort();
+    this.send(c, { t: "revoked", reason });
+    this.leave(c);
+    // (A close reason is at most 123 bytes; the page shows the message's)
+    c.ws.close(CLOSE_NO_ACCESS, "no access");
   }
 
   handle(c: Client, msg: ClientMessage) {
@@ -841,6 +881,13 @@ export class DocSession {
       try {
         const r = await this.jobs.fill({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
         if (this.closed) return; // deleted meanwhile
+        // The fill commits on its requester's authority: asked again now, as it may have changed during the run
+        const may = !c.readOnly && (await c.mayWrite());
+        if (this.closed) return;
+        if (!may) {
+          this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq, error: "the zone fill was not applied: whoever ran it can no longer change this board" });
+          return;
+        }
         if (this.seq !== seq) continue; // someone edited the board meanwhile: fill the newer one
         const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
         const applied = ops.length ? this.applyServerGroup(`fill-${jid}`, ops, FILL_AUTHOR) : { ok: true as const, seq };
