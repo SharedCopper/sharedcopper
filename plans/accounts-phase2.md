@@ -109,9 +109,14 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        The LAN instance on sentinel still runs the old image (pinned in ops): moving it to this version is a
        clean-slate cutover (the database starts over) that needs the XB2 project backed up first (its git remote, or
        a download): an ops change for Cameron to approve, step by step, not done here.
-8. [ ] **Launch on Jackson** (next) (ops: every change staged and approved one by one): stack + pin, Caddy site,
+7b. [ ] **Re-check open connections on access changes** (current; ISSUES.md "open WebSockets keep their access"): role change,
+       removal, visibility flip, repo transfer or trash drop or downgrade affected connections at once.
+8. [ ] **Launch on Jackson** (ops: every change staged and approved one by one): stack + pin, Caddy site,
        Cloudflare DNS (proxied) + origin TLS, `/data` backups (restic → beelzebub), OAuth apps (Cameron),
        secrets, `ALLOWED_HOSTS`/`PUBLIC_URL`, autoroute capped (`AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS≈3`).
+       - Decided (user, 2026-12-09): **the image is built on sentinel and pushed to ghcr** with sentinel's own
+         write-scoped token; Jackson pulls with its own read token (CI stays off). **The open-WebSocket access gap
+         (ISSUES.md) is fixed before launch**: step 7b.
 9. [ ] (Phase 4, later) Cloudflare: Worker on the same hostname, route by route.
 
 ## Visibility and caching (design, user-ordered 2026-12-08)
