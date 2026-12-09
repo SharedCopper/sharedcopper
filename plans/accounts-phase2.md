@@ -159,6 +159,11 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        **Pushed 2026-12-09** (user: "yes, you may push"): ops `7ca9a9c4` + `39dac275` on master. **Not deployed**:
        all 11 ops workflows (Cloudflare and Server Deploys included) are `disabled_manually`, so neither ran.
        Package made public (org setting "Package creation: Public" first); anonymous pull 200.
+       **Deployed 2026-12-09 3:50 PM PST (23:50Z)**: ops Cloudflare run 48433970033 and Server Deploys 48433974761
+       (workflows enabled by another thread), both success; verify.sh: running `c3ddea4`, `/health` ok through Cloudflare.
+       Finding: the zone's Browser Cache TTL (default 4 h) rewrote the shell's `no-cache` to `max-age=14400` for
+       browsers (edge: REVALIDATED, fine). Fix staged: ops `66feb35b` (`cache_defaults.browser_ttl: 0`, Respect
+       Existing Headers; dry run: 1 update), branch `sharedcopper-browser-ttl`, awaiting a yes.
        d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
           loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
           `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
