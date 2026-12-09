@@ -294,6 +294,11 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   the image tests (git-image, deploy, exchange scratch): `docker build` failed twice on snapshot.ubuntu.com
   (`E: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261115T000000Z/dists/noble-updates/main/binary-amd64/Packages
   502 Bad Gateway`), an outage on their side; the scripts sign in now (`container_signin`) and wait for a rerun.
+- Next: master moved again after the first merge (16 commits: B3d-3 renders on `sharedcopper/renders`, the
+  MCAD panel and review endpoints, KiCad patches 0101/0102, the core with OCCT). Merging it conflicts in
+  `server/src/git.ts`, `server/src/mcad/api.ts` (the new review endpoints need the same access gate),
+  `server/test/git-test.ts`, `git-overlay-test.ts` and `plans/repo-model.md`; it needs a new core
+  (`core-image.sh`) and the suites again. Then the image tests.
 
 ## Things not to do
 
