@@ -130,8 +130,8 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        Launch checklist (each ops/infra item staged in the ops repo, shown, and applied only on the user's yes):
        a. **Source offer (blocker)**: the public instance ships KiCad's GPLv3 code to every browser (the core) and
           runs AGPL server code; `/source` points at `cinderblock/SharedCopper`, which is private, so public users
-          can't get the Corresponding Source. **Decided** (user, 2026-12-09): **make the repo public, after the
-          history sweep** for business content (the sweep runs in another agent).
+          can't get the Corresponding Source. **Decided** (user, 2026-12-09): **publish the source in a new public
+          repo, `sharedcopper/sharedcopper`** (user, 2026-12-09, after the history check).
        b. **First-user bootstrap is a race on a public host**: whoever signs up first becomes admin. **Decided**
           (user, 2026-12-09: "One-time setup code"); **done in `0956b97`**: while there are no users the server
           logs a setup code (kept in `<data>/setup-code`) and its link `<PUBLIC_URL>/setup/<code>`; the first

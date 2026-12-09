@@ -151,7 +151,7 @@ own; V5 another board id has the defaults; V6 with `localStorage` throwing the p
 | `app-test.sh` | 10/10 boards |
 
 The M2 collaboration test's final board hash is `dd5bd7735b4d43b4`, no longer M5's `643ddc747e0702e8`: one
-footprint ends 3.7 mm × 1.9 mm elsewhere. That comes from the UI overhaul on master (`91804a4`): its panels
+footprint ends 3.7 mm × 1.9 mm elsewhere. That comes from the UI overhaul on master (`2d468dc`): its panels
 changed the canvas size, so the test's pixel drags move the footprint by another distance. With this branch's
 capture change turned off the hash is the same `dd5bd7735b4d43b4`, and `kicad-cli` re-saves the board
 identically.

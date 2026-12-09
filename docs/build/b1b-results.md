@@ -127,7 +127,7 @@ operations on it (the engine works for schematics except areas; the page needs a
 
 Ordered by the user 2026-11-26 (step 1 of 3); B1b's open question 1. Plan: B1 in
 [parity.md](../../plans/parity.md). Everything below ran on `sentinel` (24 threads, Docker), rbuild checkout
-`~/build/KiCadWeb-bcbc3f44`, with the wasm core of master `1c1da6d` (B1c changes no KiCad or core code), on
+`~/build/KiCadWeb-bcbc3f44`, with the wasm core of master `1fb08af` (B1c changes no KiCad or core code), on
 2026-11-27 (Pacific).
 
 ### What was built
@@ -152,7 +152,7 @@ Ordered by the user 2026-11-26 (step 1 of 3); B1b's open question 1. Plan: B1 in
 ### Measurements
 
 vme-wren (70.6 MB board, 1508 footprints) after 300 edits from two peers (`history-ops.ts`), ms. Before is
-master `1c1da6d`'s server code, after is B1c's; run back to back on the same host, alternating, two rounds each
+master `1fb08af`'s server code, after is B1c's; run back to back on the same host, alternating, two rounds each
 (`build/paired.sh` there; load average 5–6 from other jobs). Cold: no version kept from an earlier plan.
 
 | vme-wren, 300 groups | Before (2 runs) | After (2 runs) |

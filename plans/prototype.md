@@ -94,7 +94,7 @@ Web app: TypeScript + Vite, Bun (`bun.lock`), core in a module Worker, COOP/COEP
 1. [x] Core-side viewer (`core-harness/src/viewer.{h,cpp}`, Embind `viewer*`): KiCad's
        PCB_VIEW + PCB_PAINTER + `CAIRO_BUFFER_GAL` (CAIRO_GAL_BASE minus wxWindow, our code, no
        KiCad patch needed for the GAL). KiCad patch 0021 splits the layer order/deps/visibility
-       sync out of `pcb_draw_panel_gal.cpp`. Node smoke test renders PNGs (`ec7168f`).
+       sync out of `pcb_draw_panel_gal.cpp`. Node smoke test renders PNGs (`a0c6df3`).
 2. [x] Web app scaffold `app/` (Vite 8, TypeScript 7, Bun): `protocol.ts` (envelope shaped like
        the IPC API's: id + type name + payload), `core.worker.ts` (core + OffscreenCanvas, one
        frame per animation tick), `view.ts` (pointer/wheel → camera ops, last frame moved by a
@@ -126,13 +126,13 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
        (type stripping), Bun manages packages. Recorded in the design doc.
 2. [x] Core: `CAPTURE_COMMIT` (before-states at Stage, after-states after Push, changed property
        names + a completeness check via `KICAD_DIFF`); `CollabApply` through a plain BOARD_COMMIT
-       (`SKIP_UNDO|SKIP_TEARDROPS`, no frame) following the API handlers (`41ebf8c`)
+       (`SKIP_UNDO|SKIP_TEARDROPS`, no frame) following the API handlers (`5e632d3`)
 3. [x] Fidelity check: protobuf kept as the payload after patch 0022 (52,081/52,136 corpus items
        round-trip identically; rest in ISSUES.md)
 4. [x] Core edit API: drag session, delete, set props, state-of, item info/list, selection
        flags; viewer follows commits through the session's tool manager
 5. [x] Server (`server/`): sessions, seq, validation, journal (+`--resume`, save at any seq),
-       broadcast, presence, canonical saves (patch 0023), DRC job on a worker thread (`d7135d6`)
+       broadcast, presence, canonical saves (patch 0023), DRC job on a worker thread (`4b69d91`)
 6. [x] Client: CollabSession (optimistic, rebase, reject rollback, per-user undo/redo), tool,
        overlay, panel
 7. [x] Two-client Playwright scenario on sentinel (`scripts/collab-test.sh`): all steps and six
@@ -143,8 +143,8 @@ doc moved on). Design: `docs/design/collab-protocol.md`; results: `docs/build/m2
        `plans/collab-reconnect.md`)
 
 ### D2: local copy on noook  — dropped 2026-11-23 (user: "i don't think we need this"; server stopped, script removed)
-User: "get this deployed to sentinel and locally" (UI overhaul `91804a4` + WebGPU default `ac4e963`).
-noook has no Docker, so `scripts/local/run.mjs` (`0e65429`) unpacks the published image's `/app` into
+User: "get this deployed to sentinel and locally" (UI overhaul `2d468dc` + WebGPU default `28cb2ca`).
+noook has no Docker, so `scripts/local/run.mjs` (`1b800ef`) unpacks the published image's `/app` into
 `%LOCALAPPDATA%\SharedCopper` and runs the server on local Node: `http://localhost:9083/`, boards in
 `%LOCALAPPDATA%\SharedCopper\data`, logs `server.log`/`server.err.log` there. Started hidden at
 2026-11-23 3:54 PM PST (23:54Z) on `965066c`; doesn't survive logoff/reboot (no start-at-login task,
@@ -154,15 +154,15 @@ of file`), so the script uses Windows' `System32\tar.exe`. Sentinel moved to `96
 
 ### D1: LAN deployment on sentinel  — live 2026-11-22
 Live at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's choice).
-`/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `3eac5a4`. The ops push
+`/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `2cb9b9c`. The ops push
 `6d2e7ff4` itself didn't deploy (an unrelated uberfall host-key upload failed, which skips every
 `deploy-server-bundle`); the next ops push `29df0d1d` deployed sentinel. Updates: ops Renovate
 (daily 12:00Z run plus a chain after each branch check) should move `stacks/sharedcopper/pin.json`
 to the app's `:latest`. **It didn't on 2026-11-22:** the 11:50Z run listed SharedCopper (and
 practice-field-scheduler) under "Other Branches" on [ops#11](https://github.com/cinderblock/ops/issues/11)
 but left `renovate/ghcr.io-apps` at `08bd2dc2` (already merged into master, gate-manager bump), so
-`:latest` = `ed79355` (`sha256:d3273618…`) never deployed. Bumped by hand in ops `c8daf219`
-(user approved); `/healthz` reported revision `ed79355` at 2026-11-22 ~11:00 AM PST (19:00Z).
+`:latest` = `8638a4d` (`sha256:d3273618…`) never deployed. Bumped by hand in ops `c8daf219`
+(user approved); `/healthz` reported revision `8638a4d` at 2026-11-22 ~11:00 AM PST (19:00Z).
 The stall itself is being investigated in the ops thread
 [Renovate stalled on renovate/ghcr.io-apps](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a0b2fb73-14b0-4323-8322-ceadeccd7e07).
 Target: `https://sharedcopper.tomsawyerlabs.com`, LAN only, for footprint placement/review on
@@ -172,7 +172,7 @@ the user's ESP-XB2 boards (KiCad 10.0 files, `(version 20260206)`; see
        `/healthz`, persistent boards), "download as KiCad 10.0" via master's downgrade path,
        Dockerfile + GitHub Actions → `ghcr.io/cinderblock/sharedcopper` (public repo, free CI).
 2. [x] Ops side **staged, not pushed** (2026-11-21): ops commit `0930701a` on branch
-       `sharedcopper-lan` (stack pinned to `sha256:d42d22a8…` / `3eac5a4`, Caddy site, UniFi
+       `sharedcopper-lan` (stack pinned to `sha256:d42d22a8…` / `2cb9b9c`, Caddy site, UniFi
        name; LAN perimeter only, no auth). Awaiting the user's yes to push to ops `master`
        (which deploys sentinel and syncs UniFi DNS). Worktree:
        `C:/Users/camer/.t3/worktrees/ops/sharedcopper-lan` (branch `sharedcopper-lan`, off
@@ -193,16 +193,16 @@ This repo's CI publishes `ghcr.io/cinderblock/sharedcopper`; ops pins the digest
 
 1. [x] Core: KiCad's "Export for Older KiCad Version" (`ExportBoardToOlderVersion`) behind
        Embind `exportOlder` (dry-run report + export); KiCad patch 0024 (V10 writer rect corners)
-       (`d685e0c`)
+       (`718deff`)
 2. [x] Server production mode: env config, board store (upload, list, download native / 10.0),
-       journal + snapshots, resume, `/healthz`, precompressed static, Host + Origin guard (`b08c3fa`)
-3. [x] App: board list page, `/b/<id>`, name asked once, Download (KiCad 10.0 default) (`b08c3fa`)
+       journal + snapshots, resume, `/healthz`, precompressed static, Host + Origin guard (`e1b6375`)
+3. [x] App: board list page, `/b/<id>`, name asked once, Download (KiCad 10.0 default) (`e1b6375`)
 4. [x] `Dockerfile` (toolchain → deps → kicad-libs → core → fonts → web → runtime on
        node:24.22.3-trixie-slim, user `node`, HEALTHCHECK). Cold build on sentinel 577 s
        (deps 260 s, KiCad libs 165 s, harness 42 s, precompress 79 s); image 139 MB compressed
 5. [x] E2E on sentinel (`scripts/deploy-test.sh`): all steps pass (results: `docs/deploy.md`)
 6. [x] CI workflow `.github/workflows/build.yml`
-7. [x] Pushed `3eac5a4`; CI run
+7. [x] Pushed `2cb9b9c`; CI run
        [44989038843](https://github.com/cinderblock/SharedCopper/actions/runs/44989038843) green on
        the first try, cold: 36 min (2026-11-21 9:21–9:57 PM PST (05:21–05:57Z)); KiCad libs stage
        29.5 min on the 4-vCPU runner. **Image `ghcr.io/cinderblock/sharedcopper@sha256:d42d22a892ba8cc4cdfa20fa42cac6ae5a704adf46e51b702af46129d3c83416`,
@@ -266,7 +266,7 @@ Decisions (this milestone):
        Chromium and on a simulated device loss.
 10. [x] M0 suite unchanged (same identity/DRC table as before M3), native harness builds with
         patch 0025, service image builds with naga + emdawnwebgpu, `scripts/deploy-test.sh` passes
-        on it. Pushed `5d90c06` 2026-11-21 11:58 PM PST (07:58Z); CI run
+        on it. Pushed `4900f4b` 2026-11-21 11:58 PM PST (07:58Z); CI run
         [45000587324](https://github.com/cinderblock/SharedCopper/actions/runs/45000587324) green in
         19 min (11:57 PM–12:16 AM PST (07:57–08:16Z)), image
         `ghcr.io/cinderblock/sharedcopper@sha256:060b17a2927e76d770bd7014bc5ba4e2f6ec4e8b934018d39f046f0c378386a1`.
@@ -279,7 +279,7 @@ Decisions (this milestone):
         314); zoomed pan 16 ms (Cairo 33). ESP-XB2 head: every view 16–30 ms (Cairo 41–98 ms).
         Open is ~0.5 s slower on vme-wren (4.0–4.4 s vs 3.5–3.7 s), faster on ESP-XB2. No GPU
         errors, losses or fallbacks. **Recommendation: keep WebGPU the default** (it has been since
-        `ac4e963`, 2026-11-23): on a low-end integrated GPU it is 26× faster than Cairo panning the
+        `28cb2ca`, 2026-11-23): on a low-end integrated GPU it is 26× faster than Cairo panning the
         whole big board, 5× on zoom to fit, 2.5–3× on the first zoom steps, display-bound on every
         pan; only deep zoom steps are on par (32× step 47 ms vs Cairo's 26). Browsers without
         WebGPU fall back to Cairo (tested). Test hook: `WEBGPU_ADAPTER=hardware` (`app/test/webgpu-flags.mjs`).
@@ -356,10 +356,10 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - [x] core-level test `scripts/router/smoke.sh` (routes, via, shove, cancel, drag; 3 copies converge)
    - [x] two-browser test `scripts/layout-test.sh` (R1–R7 green, KiCad 10.0.8 round trip clean)
    - [x] regression (2026-11-22 12:15 AM PST (08:15Z)): M0 corpus as before (after fixing the native
-         harness, broken since M1: `3214856`), collab smoke, M2 two-browser test (same final hash
+         harness, broken since M1: `6493c65`), collab smoke, M2 two-browser test (same final hash
          `643ddc747e0702e8`), M1 app test 10/10 boards
    - [x] docs (`docs/build/m4-results.md`, collab protocol, README, deploy, build README)
-   - [x] pushed `ee29050` (rebased onto M3; my KiCad patch renumbered 0025 → 0028), CI run
+   - [x] pushed `62962bc` (rebased onto M3; my KiCad patch renumbered 0025 → 0028), CI run
          [45002226596](https://github.com/cinderblock/SharedCopper/actions/runs/45002226596)
 2. [x] Zones: draw outline (45°/free), properties, corner edit, refill local + server job
    - [x] core `zones.{h,cpp}`: `POLYGON_GEOM_MANAGER` drawing, `ZONE_SETTINGS`, outline edit, `ZONE_FILLER`
@@ -408,7 +408,7 @@ Findings (M4):
 - DRC after routing on a board with stale fills shows new clearance/shorting markers against the old
   zone fills: the router lets tracks cross other nets' pours (the refill clears them). Increment 2.
 - The native harness had been broken since M1 (viewer's `CAIRO_COMPOSITOR` hidden in libkigal.so,
-  every native run exit 127; M0 had no native side): fixed by building it in (`3214856`).
+  every native run exit 127; M0 had no native side): fixed by building it in (`6493c65`).
 - Splitting increments in one worktree: keep each increment's edits as exact-substitution scripts
   (scratchpad `e_*.py` + `sub.py`, all-or-nothing, `--reverse`), so the tested state of one increment
   can be committed while the next one's edits are parked and re-applied afterwards.
@@ -471,13 +471,13 @@ Steps:
    - Branch `worktree-agent-a8fa372e97f928bb1`, pushed for the user to merge (not master).
 5. [ ] The user's specifics of what feels clunky (asked 2026-11-22). Fold in when the user answers.
 9. [x] Items 7 and 8 plus the layer hover preview (`plans/layer-hover-preview.md`) merged as master
-       `fe5b06d` after a combined sentinel run (build, app, zoom, exchange, layout, collab tests green);
+       `e1d0221` after a combined sentinel run (build, app, zoom, exchange, layout, collab tests green);
        deployed by ops `ef0b3241` (hand pin bump, user: "push and deploy to sentinel when you're done").
-       `/healthz` reported `fe5b06d` at 2026-11-23 12:54 AM PST (08:54Z); XB2 board still at seq 261.
+       `/healthz` reported `e1d0221` at 2026-11-23 12:54 AM PST (08:54Z); XB2 board still at seq 261.
 7. [x] Zoom stutter (user, 2026-11-22 ~10 PM PST): "when I zoom in and out quickly, i get some graphical
        stutters where it jumps large and small for a few frames". User confirmed selection "is working
        better". Fixed 2026-11-22 11:13 PM PST (07:13Z), suites green by 2026-11-23 ~1 AM PST, on branch `worktree-agent-a6ae18f0d0620c305`
-       (`670fcf0` test, `a9f45a5` fix), sentinel checkout `~/build/KiCadWeb-623d4898` (seeded with
+       (`b2e0315` test, `687fb16` fix), sentinel checkout `~/build/KiCadWeb-623d4898` (seeded with
        `build/` and `.cache/` from the M5 checkout; TS-only change, the core is M5's build).
        - Cause, confirmed by the new test: the worker presented into the transferred canvas (Cairo
          `putImageData`, WebGPU present) on its own schedule, the UI dropped the pending CSS transform
@@ -508,7 +508,7 @@ Steps:
          `transferToImageBitmap` 0.05 ms.
        - Regression: all suites green, see Findings (M5) "zoom-stutter regression run".
        - Left: merge and deploy (the user's); real-GPU frame times (M3 item 11).
-6. [x] Deployed by ops Renovate: `/healthz` reported `1cc3e85` at 2026-11-22 9:34 PM PST (05:34Z);
+6. [x] Deployed by ops Renovate: `/healthz` reported `2f5e1df` at 2026-11-22 9:34 PM PST (05:34Z);
        ESP-XB2 thread told.
 8. [x] Change Footprints on the live ESP-XB2 head board (user, 2026-11-22): 31 passives to 0201 (C1 to
        0402) per `ESP-XB2/hardware/pcb/head/esp-xb2-head.bom.csv` at `1b632c9` (checked: agrees with the
@@ -523,14 +523,14 @@ Steps:
              same code; `core-harness exchange` (native/wasm); request API `edit.v1.ExchangeFootprints`,
              `edit.v1.FootprintInfo`
        - [x] Node CLI `scripts/exchange/exchange-footprints.ts` (the app's CollabSession and core Worker
-             hosted in Node by `node-core.ts`), checks, prints the new seq (`b12deb0`; core `7252b8a`)
+             hosted in Node by `node-core.ts`), checks, prints the new seq (`f5c41ef`; core `0a28e1a`)
        - [x] tests (2026-11-23 ~12:20 AM PST (08:20Z)): `scripts/exchange-test.sh` green on the head test
              copy and on a copy of the live board (X1 CLI = one op group of 31 modifies, Alice/Bob/server
              byte-identical; X2 a change from a page undone in one step; X3 Update Footprint = no
              change; KiCad 10.0.8 re-save of the download). Regressions: layout test R1–B5 green (F2 now
              on the shared code) + KiCad 10.0.8 round trip, M2 collab test green (same hash
              `643ddc747e0702e8`)
-       - [x] rehearsal on scratch copies of the live board (seq 260) in the **deployed image** `1cc3e85`
+       - [x] rehearsal on scratch copies of the live board (seq 260) in the **deployed image** `2f5e1df`
              (`scripts/exchange/scratch-check.sh`): the server accepts the group as is, **no deploy
              needed**; native harness == wasm (31/31 footprints apart from random UUIDs of unmatched
              library items; board text differs only in those UUIDs and the known rect-corner order of
@@ -647,7 +647,7 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
    - [x] KiCad patch 0034 (`align_distribute_ops.{h,cpp}`: filters, `AlignItems()`, `DistributeItems()`)
    - [x] core `placement.{h,cpp}` (`EditAlign`, `EditDistribute`, `PlacementBoxes`), ForAction "align" /
          "distribute" (distribute stops when locked items were filtered, as pcbnew)
-   - [x] capture fix (`20a9dbc`): a staged but unchanged item (the align target) is not an op
+   - [x] capture fix (`655dd43`): a staged but unchanged item (the align target) is not an op
    - [x] app: `PopupMenu` submenus, context menu Align/Distribute, toolbar Arrange menu, `placement.ts`
    - [x] `scripts/placement/smoke.sh` (XB2 head + vme-wren: native == wasm on 82 steps each; every action's
          boxes equal pcbnew's rules recomputed from the boxes before), `scripts/placement-test.sh` (P1–P3
@@ -697,8 +697,8 @@ KiCad wasm ~6 min, native harness ~8 min). KiCad clone in the worktree's `upstre
    - Decisions: the key is the user's name and the board id (no accounts: "per user" = per name in a
      browser profile); the renderer is also still the browser-wide default for boards without a saved
      view; the left-drag preference stays per browser (pcbnew: an app setting, not .kicad_prl).
-4. [x] Tests, deploy to sentinel, tell the user. Merged as `cf04d86`; Renovate deployed it (ops
-       `19346895`, Server Deploys green) 2026-11-23 9:24 PM PST (05:24Z); `/healthz` shows `cf04d86`.
+4. [x] Tests, deploy to sentinel, tell the user. Merged as `663d4dc`; Renovate deployed it (ops
+       `19346895`, Server Deploys green) 2026-11-23 9:24 PM PST (05:24Z); `/healthz` shows `663d4dc`.
    - [x] M6 tests above; regression of every existing suite on the final branch (results in
          `docs/build/m6-results.md`); docs (`m6-results.md`, deploy usage, build README, README, protocol)
    - [x] branch `worktree-agent-a23efab3b0d8b1165` pushed for the user to merge (not master)
@@ -738,7 +738,7 @@ Findings (M6):
   (first view state test: `Cannot read properties of undefined (reading 'id')`).
 - Regression: the M2 collab test's final hash is now `dd5bd7735b4d43b4` (M5: `643ddc747e0702e8`); the boards
   differ in one footprint's `(translate 87.67 49.55)` vs `(translate 91.37 51.45)`. Same hash with the capture
-  change disabled, and the start screenshots show the UI overhaul's (`91804a4`) new layout: a different canvas
+  change disabled, and the start screenshots show the UI overhaul's (`2d468dc`) new layout: a different canvas
   size makes the test's pixel drags move the footprint by another distance. Not an M6 change.
 - The Display panel pushed the layer list down to two visible rows at 900 px; it now starts collapsed.
 
@@ -1054,30 +1054,30 @@ Errors hit and what fixed them (in order):
 
 - [x] Repo initialised, research + report committed
 - [x] M0 step 1 (build recipe)
-- [x] M0 step 2: pinned images (`3a98dc6`, `077b0a2`)
-- [x] M0 step 3: wasm deps (`9c5d847`)
-- [x] M0 step 4a: configure (`427b845`); 4b: all libraries compile (patches 0008–0014)
-- [x] M0 step 4c/5: `pcbnew_core` + registrars, harness linked with 0 undefined (`dfc5289`)
-- [x] Native oracle (`kicad-cli`, pristine commit) and native harness (`35a8802`)
+- [x] M0 step 2: pinned images (`552feb4`, `d987b63`)
+- [x] M0 step 3: wasm deps (`13854b4`)
+- [x] M0 step 4a: configure (`6a507ab`); 4b: all libraries compile (patches 0008–0014)
+- [x] M0 step 4c/5: `pcbnew_core` + registrars, harness linked with 0 undefined (`f61d948`)
+- [x] Native oracle (`kicad-cli`, pristine commit) and native harness (`ba47dae`)
 - [x] Corpus comparison and timings (`docs/build/m0-results.md`)
 - [x] Fill determinism fix (0020), fonts, browser Worker test, size breakdown (this round)
 - [ ] DRC marker-location ties (native vs wasm), oracle-with-0020 confirmation
-- [x] M1 core viewer + patch 0021 (`ec7168f`)
-- [x] M1 web app, browser test, kicad-cli comparison, interaction, timings (`9b51041`)
+- [x] M1 core viewer + patch 0021 (`a0c6df3`)
+- [x] M1 web app, browser test, kicad-cli comparison, interaction, timings (`6c7fe82`)
 - [x] M1 results doc, WebGPU design + shader spike (this round)
 - [x] M1 WebGPU device (design work items 1–5) → done in M3 (patches 0025–0027, GPU canvas,
       renderer switch, `docs/build/m3-results.md`)
-- [x] M2 core collaboration layer + patch 0022 (`41ebf8c`), patch 0023 (`95bd117`), server +
-      client + two-browser test (`d7135d6`), save-at-seq + docs (this round). e2e green 4/4 runs,
+- [x] M2 core collaboration layer + patch 0022 (`5e632d3`), patch 0023 (`af42170`), server +
+      client + two-browser test (`4b69d91`), save-at-seq + docs (this round). e2e green 4/4 runs,
       kicad-cli re-save identical, peer latency median 6–8 ms / max ~100 ms
-- [x] M4 increment 1 routing (`ee29050`), 2 zones (`4a481be`), 3 footprints from libraries
-      (`2a080bd`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
+- [x] M4 increment 1 routing (`62962bc`), 2 zones (`774b9ef`), 3 footprints from libraries
+      (`96c2335`), 4 basics (this round); layout test 30 steps green, KiCad 10.0.8 round trip clean
 - [x] M5 selection on KiCad's PCB_SELECTION_TOOL (patches 0029–0030, core, app, tests, docs);
       branch pushed, merge and deploy pending
 - [x] M5 item 8 Change Footprints: patch 0031, core op, request API, Node CLI, tests, rehearsal in the
-      deployed image (`7252b8a`, `b12deb0`); applied live, ESP-XB2 head board seq 260 -> 261
-- [x] M6 Align/Distribute (patch 0034, `f98e543`), Move Exactly / Position Relative To / Create Array /
-      polar (patch 0035, `b31d331`), per-user view state (`30c3d01`); branch pushed, merge and deploy pending
+      deployed image (`0a28e1a`, `f5c41ef`); applied live, ESP-XB2 head board seq 260 -> 261
+- [x] M6 Align/Distribute (patch 0034, `3c0efcf`), Move Exactly / Position Relative To / Create Array /
+      polar (patch 0035, `415038d`), per-user view state (`2754ab8`); branch pushed, merge and deploy pending
 
 ## Open questions for the user
 
@@ -1112,7 +1112,7 @@ Errors hit and what fixed them (in order):
 - Don't bundle KiCad's libraries into the wasm or the app: the server serves them per library.
 - Don't read WebGPU frames back after the task that drew them: the canvas texture is replaced.
 - Don't drop the Cairo fallback: Safari's and Firefox's WebGPU are untested (M3 item 12). (WebGPU is the
-  default since `ac4e963`, user's call; hardware GPU measured 2026-11-24, M3 item 11.)
+  default since `28cb2ca`, user's call; hardware GPU measured 2026-11-24, M3 item 11.)
 - Don't subclass a KiCad tool that other KiCad code looks up with `GetTool<T>()` (it keys on the exact
   type): register KiCad's class and patch in public entry points (M5).
 - Don't put selection heuristics in TypeScript: ask the core's `PCB_SELECTION_TOOL` (selection.h).

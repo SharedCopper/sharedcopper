@@ -30,9 +30,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 ## Image build fails when ftp.gnu.org is unreachable
 
-- **What:** CI "Build image" run 45523352347 (`7429044`, 2026-11-24 5:52 PM PST (01:52Z)) failed in
+- **What:** CI "Build image" run 45523352347 (`c587b4b`, 2026-11-24 5:52 PM PST (01:52Z)) failed in
   the `fonts` stage: `curl: (28) Failed to connect to ftp.gnu.org port 443 after 132774 ms`, four
-  tries, then `error: freefont-ttf-20120503.zip: sha256 mismatch ()`. The next run (`f1e1104`) passed.
+  tries, then `error: freefont-ttf-20120503.zip: sha256 mismatch ()`. The next run (`cd9d0ca`) passed.
 - **Repro:** `scripts/fonts.sh` while ftp.gnu.org is down or slow.
 - **Why it matters:** every deploy depends on one host that isn't ours being up.
 
@@ -126,10 +126,10 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   sch-symbols G6 on WebGPU twice in a row, then green. core-size's increment 2 gate (2026-11-29):
   `project-sync-test.sh` U4 once (green on rerun) and sch-symbols G6; alternating runs of the same core
   with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without. M11 d2's runs (2026-11-29):
-  G6 failed 5 of 6 WebGPU runs and 1 of 3 Cairo runs, d1's core (`16ee601`) 1 of 5 WebGPU runs; only
+  G6 failed 5 of 6 WebGPU runs and 1 of 3 Cairo runs, d1's core (`d4e8545`) 1 of 5 WebGPU runs; only
   `"changed"` fails (the `lib_id` read from C104's text), while its pins already have the new symbol's
   alternate functions and the alternate is set, so the change landed; `board-setup-test.sh` B10 on Cairo once
-  (Apply still disabled after a typed clearance), green on the rerun. **G6 fixed** (M11 d3, 2026-11-29, `ed1e8af`):
+  (Apply still disabled after a typed clearance), green on the rerun. **G6 fixed** (M11 d3, 2026-11-29, `a5b97f1`):
   a test race, not the app's or the core's. The Change Symbols panel kept G5's report until its next run
   finished, so G6's wait for a report returned at once and read C104 before Alice's change reached her copy
   (pin 2 keeps its UUID through the change, so the pin loop still found the new symbol's functions). The panel
@@ -180,7 +180,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   the board's native download and the project and history JSON still work. The same image
   (`ghcr.io/cinderblock/sharedcopper` with that revision) on a copy of the same files, uploaded
   fresh, answers 200 on all of them, also with the project created by the image that was live when
-  it was uploaded (`44b964b`). So it looks like one earlier call trapped in the server's core and
+  it was uploaded (`5746bd9`). So it looks like one earlier call trapped in the server's core and
   left it unusable for later ones; what trapped is unknown (the server log would show it).
 - **Repro:** not yet outside production. The probes above, on the live server.
 - **Why it matters:** every project page's schematic and every project download is broken until
@@ -262,7 +262,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `apt-get update --snapshot` but `apt-get install` without it, so the install takes the live archive's
   lists (`apt-cache policy` shows only `archive.ubuntu.com`). The image's `fonts`, `freerouting` and
   `runtime` stages were fixed (APT::Snapshot for every apt call, a bootstrap CA bundle: the commit after
-  `5d59cf3`); these were left because changing the `toolchain` stage rebuilds the cached dependency
+  `d797ef9`); these were left because changing the `toolchain` stage rebuilds the cached dependency
   build (`deps`, `kicad-libs`), and the two images must stay identical to it.
 - **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
 - **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails

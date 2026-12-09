@@ -20,7 +20,7 @@ Scope (from the brief):
 ## Environment
 
 - Worktree `C:\Users\camer\.t3\worktrees\KiCadWeb\autoroute-seam-b8ea8955f1fb61b5`, branch
-  `autoroute-seam` (from master 1b9991d).
+  `autoroute-seam` (from master 9e99773).
 - Builds and tests on sentinel via `rbuild`. Scratch outside rbuild trees:
   `sentinel:~/build/autoroute-scratch/` (test board copy, Freerouting jar, outputs).
 - Oracle kicad-cli at the pin (4cf93977): `sentinel:~/build/KiCadWeb-563fe3c3/build/native/oracle-install`
@@ -130,8 +130,8 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] UI (toolbar button + menu, Inspector row; tested through Playwright)
 - [x] Docker image (built, image-check + deploy-test pass)
 - [x] Tests, docs
-- [x] Pushed to master 4ca7a56 (Cameron OK'd, 2026-11-27); CI run 46106450394 success 2026-11-27 9:12 PM PST (05:12Z), image ghcr.io/cinderblock/sharedcopper:4ca7a56…
-- [x] Deploy: Renovate moved the ops pin (ops afb7986, 2026-11-28 2:12 PM PST); prod at ededbdf,
+- [x] Pushed to master 17770c4 (Cameron OK'd, 2026-11-27); CI run 46106450394 success 2026-11-27 9:12 PM PST (05:12Z), image ghcr.io/cinderblock/sharedcopper:17770c4…
+- [x] Deploy: Renovate moved the ops pin (ops afb7986, 2026-11-28 2:12 PM PST); prod at 7e95adb,
   `/healthz` names Freerouting 2.6.0; esp-xb2-head through `POST /api/autoroute` (2 passes) 492
   added, 76 unconnected, as image-check
 - [ ] Route esp-xb2-prog once it is placed

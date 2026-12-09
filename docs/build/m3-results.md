@@ -103,7 +103,7 @@ Intel Core i7-10710U (6 cores), its integrated **Intel UHD Graphics** (Comet Lak
 driver 31.0.101.2145, 60 Hz display. Headless Chromium **159.0.8154.6** (Playwright 1.65.1, new
 headless mode), WebGPU on D3D12. The run checks the adapter and fails if it is SwiftShader:
 `{"vendor":"intel","architecture":"gen-9","device":"0x9bca","description":"Intel(R) UHD Graphics","isFallbackAdapter":false}`.
-App, core and fonts from the published image for `b0d054f` (the renderer has not changed since).
+App, core and fonts from the published image for `bbb9333` (the renderer has not changed since).
 
 **Load:** machine idle otherwise (compute budget 0 of 4 slots in use, CPU 9–18% before the run);
 12–42% during it (mean 18–21%), the test's own browser included.

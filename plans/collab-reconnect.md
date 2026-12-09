@@ -55,8 +55,8 @@ until it was refreshed by hand. Make a refresh never necessary.
       offline 103 ms; silent drop found in 28.7 s, healed 29.5 s; restart back in 3.5 s;
       deploy reload 5.3 s.
 - [x] docs: collab-protocol.md "Connection loss and resume"
-- [x] rebased onto M9, both suites green on sentinel; on origin as `a530b5f`, `7872e7b`, `839402f`
-- [x] image built from `a2d71a7` (CI run 45530620971, success)
-- [x] deployed: Renovate rolled out `612e07c` (includes all of the above); `/healthz` confirmed
+- [x] rebased onto M9, both suites green on sentinel; on origin as `685129c`, `cd0ccb2`, `839402f`
+- [x] image built from `f3e090e` (CI run 45530620971, success)
+- [x] deployed: Renovate rolled out `cc73e32` (includes all of the above); `/healthz` confirmed
       2026-11-24 8:37 PM PST (04:37Z). Tabs opened before it ran the old code and needed one last
       refresh; from then on, never.

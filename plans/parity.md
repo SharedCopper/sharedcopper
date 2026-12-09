@@ -91,11 +91,11 @@ Design (Claude, from the source at the pinned commit):
   sheet file of each project is upgraded on its own, in a fresh copy.
 1. [x] Link eeschema's engine with pcbnew's (the duplicate `KIFACE_GETTER`, per-face names; a
        `eeschema_core` STATIC like `pcbnew_core`, settings registration in the headless kiface):
-       patches 0036–0041, zero undefined symbols in the wasm link (`f146365`)
+       patches 0036–0041, zero undefined symbols in the wasm link (`3b8a73e`)
 2. [x] Harness commands + Embind: `sch load/save/erc/netlist`, symbol library resolution (embedded
-       symbols in the `.kicad_sch` first; pinned kicad-symbols later, as `fplib.lock`) (`f146365`)
+       symbols in the `.kicad_sch` first; pinned kicad-symbols later, as `fplib.lock`) (`3b8a73e`)
 3. [x] Corpus comparison script (`scripts/compare/sch-suite.sh`) and results doc
-       ([docs/build/m7-results.md](../docs/build/m7-results.md), `5f3f21f`): native == wasm on
+       ([docs/build/m7-results.md](../docs/build/m7-results.md), `df39717`): native == wasm on
        everything (79/79 saves, 21/21 ERC, 21/21 netlists, nets, Embind 4/4); == stock kicad-cli on
        saves and ERC, 16/21 netlists (5 differ only in unit/pin order, from 0043/0044); == kicad-cli
        with the determinism patches (`oracle-det`) on 21/21. wasm +11.2 MiB raw / +1.7 MiB brotli.
@@ -107,7 +107,7 @@ Design (Claude, from the source at the pinned commit):
 project page listing sheets and board, cross-probing schematic ↔ PCB (select in one, highlight in
 the other), per-user view state for schematics.
 Worktree `.claude/worktrees/agent-a29927a1157a3febc` (branch `worktree-agent-a29927a1157a3febc`, off
-`beda75f`), sentinel checkout `~/build/KiCadWeb-05301382` (`.cache/` copied from `…-0760c2a5`; deps,
+`7829943`), sentinel checkout `~/build/KiCadWeb-05301382` (`.cache/` copied from `…-0760c2a5`; deps,
 wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad` (cloned
 from the main checkout's, branch `web` rebuilt from `patches/kicad/` with `git am`).
 
@@ -196,7 +196,7 @@ Increments, each merged before the next: (1) ops + fidelity → (2) selection + 
 → (3) wires/labels/junctions/no-connects → (4) symbols from libraries + properties → (5) copy/paste,
 annotate, sheets → (6) ERC panel.
 Worktree `.claude/worktrees/agent-ade4092a36c5fae92` (branch `worktree-agent-ade4092a36c5fae92`, off
-`69430c5`), sentinel checkout `~/build/KiCadWeb-563fe3c3` (`.cache/` copied from `…-05301382`; images,
+`f64cdd5`), sentinel checkout `~/build/KiCadWeb-563fe3c3` (`.cache/` copied from `…-05301382`; images,
 deps, wasm, native harness and oracle built there). KiCad clone in the worktree's `upstream/kicad`
 (cloned from the main checkout's, whose `web` had only 0001–0033; `web` rebuilt from `patches/kicad/`).
 Sentinel disk at the start: 1.8T, 117G free (94%). Increment 2 builds in a second checkout,
@@ -295,7 +295,7 @@ pin or wire end starting a wire (increment 3), the properties dialogs (0049 leav
 4's inspector replaces them).
 
 Increments 3–6 run in worktree `.claude/worktrees/agent-a867adce7abacbe97` (branch
-`worktree-agent-a867adce7abacbe97`, off `f00841d`), KiCad clone in its `upstream/kicad` (cloned from the
+`worktree-agent-a867adce7abacbe97`, off `6276d49`), KiCad clone in its `upstream/kicad` (cloned from the
 main checkout's, `web` rebuilt from `patches/kicad/`), built and tested in the reused sentinel checkout
 `~/build/KiCadWeb-563fe3c3` (the snapshot rbuild sends is checked out there, so its build, caches and
 oracle carry on). Sentinel disk at the start: 1.8T, 115G free (94%).
@@ -337,7 +337,7 @@ Steps (increment 3: wires, buses, junctions, labels, no-connects):
        round trip (ERC 83, exit 0), docs
 5. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3`, 2026-11-24 6:03–7:51 PM PST
        (02:03–03:51Z)): 26 of 27 green, the exchange test failed on a master regression (Findings),
-       fixed (`f8a2990`), then exchange and the M9 two-browser test again on the final tree (master
+       fixed (`c0dc31a`), then exchange and the M9 two-browser test again on the final tree (master
        merged, copy reviewed): green (7:52–7:54 PM PST (03:52–03:54Z)); README + UI copy after a Gemini
        4 Neon review; merged
    Gemini 4 Neon review: took its hint wording (the finishing actions as a parallel list, "Click to add
@@ -395,7 +395,7 @@ Steps (increment 4: symbols from libraries + properties):
    "22,911", "Change not applied: <reason>", "Show" for a field's visibility (KiCad's column name),
    "Field name". Kept "Click to choose a symbol" (it offered it as the alternative).
 Increments 5 and 6 — done (merged), branch `worktree-agent-af6883f5e959b755a` (worktree
-`.claude/worktrees/agent-af6883f5e959b755a`, off `ac973b4`; KiCad clone in its `upstream/kicad`, `web`
+`.claude/worktrees/agent-af6883f5e959b755a`, off `eff172e`; KiCad clone in its `upstream/kicad`, `web`
 rebuilt from `patches/kicad/`; built and tested in the reused sentinel checkout `~/build/KiCadWeb-563fe3c3`,
 each snapshot rbuild sends checked out there; increment 6 builds and tests in the second checkout
 `~/build/KiCadWeb-m9inc2` meanwhile, a plain copy that each snapshot is rsynced into by content). Sentinel
@@ -451,7 +451,7 @@ Steps (increment 5: copy/paste, annotate, sheets):
 2. [x] App: clipboard keys and paste event, edit actions (Cut, Copy, Paste, Duplicate, Annotate, Sync),
        the Annotate and Sync Sheet Pins panels, the sheet tool and dialog, the Sheets panel following the
        hierarchy; e2e K1–K6, N1–N2, H1–H4 (52/52 on Cairo and WebGPU), KiCad 10.0.8 round trip (ERC exit 0)
-3. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `7bb9bc4`, 2026-11-25 12:05–2:04 AM
+3. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `98dcd52`, 2026-11-25 12:05–2:04 AM
        PST (08:05–10:04Z)): 26 of 27 green at once; the selection test's S3 (`"shiftAdds":false`, the
        board's Shift+box, nothing this increment touches) failed on Cairo and passed on its rerun alone
        (ISSUES.md's flaky selection test, seen on WebGPU before). Docs, merge
@@ -515,7 +515,7 @@ Steps (increment 6: ERC):
 3. [x] M/G clarification menu, De Morgan in the chooser: edit script `moveChoose` (found an ambiguous
        spot on 2 of 4 projects, skipped on the others) and a 74LS00 placed Alternate; e2e M1, S8 (61/61
        on Cairo and WebGPU)
-4. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `807b99d`, 2026-11-25 2:15–3:51 AM
+4. [x] Every suite (`m9-all.sh` in `~/build/KiCadWeb-563fe3c3` on `3bc5f2f`, 2026-11-25 2:15–3:51 AM
        PST (10:15–11:51Z)): all 27 green at once, image and deploy test included. Docs, merge
    Gemini 4 Neon review (two rounds): the ERC panel's "revision" for seq, "outdated" for stale, "in the
    browser", "No violations match these filters.", "Server ERC failed", "Could not run ERC on the
@@ -618,7 +618,7 @@ Steps (increment a):
 3. [x] App: protocol, worker, the two panels, F8, `source` on op groups (client, server, journal); e2e
        U1–U8 on Cairo and WebGPU (`scripts/project-sync-test.sh`, 9/9 each), KiCad 10.0.8 round trip
        (schematic re-saved at 20260306, ERC exit 0; board re-saved at 20260206, DRC exit 0)
-4. [x] Every suite (`scripts/compare/m10-all.sh` in `~/build/KiCadWeb-563fe3c3` on `2e812f9`, 2026-11-25
+4. [x] Every suite (`scripts/compare/m10-all.sh` in `~/build/KiCadWeb-563fe3c3` on `0474997`, 2026-11-25
        6:30–8:21 AM PST (14:30–16:21Z)): 29 of 30 green at once, image and deploy test included; the board
        selection test failed S3 (`"windowOk":false`), then S17 alone on a rerun (`"drawn":15` of 281
        sampled), then passed: ISSUES.md's flaky selection test. Docs, merge
@@ -629,7 +629,7 @@ Steps (increment a):
    own chip) and KiCad's messages verbatim.
 
 Increments b → h → c → g → d → e → f run in worktree `.claude/worktrees/agent-a3cd405b88e9fe785` (branch
-`worktree-agent-a3cd405b88e9fe785`, off `4667248`), KiCad clone in its `upstream/kicad` (cloned from the main
+`worktree-agent-a3cd405b88e9fe785`, off `6699a68`), KiCad clone in its `upstream/kicad` (cloned from the main
 checkout's, `web` rebuilt from `patches/kicad/`), built and tested in the same sentinel checkout through
 `~/build/m10-run.sh <sha> [command]` (the sha `rbuild -- 'git rev-parse HEAD'` prints). Sentinel disk at the
 start: 1.8T, 74G free (96%).
@@ -674,8 +674,8 @@ Steps (increment b):
 3. [x] App: protocol, worker, `app/src/schematic/footprints-panel.ts`, the edit action; e2e C1–C7
        (`scripts/cvpcb-test.sh`, 8/8 on Cairo and WebGPU), KiCad 10.0.8 round trip (sheets 20260306, ERC 0)
 4. [x] Every suite (`scripts/compare/m10-all.sh`, now 32) on the merge with master (2026-11-25 10:22 AM–
-       12:12 PM PST (18:22–20:12Z)): 31 of 32 green; exchange failed on master's `ccafc19`
-       (`ERR_MODULE_NOT_FOUND .../app/src/collab/delete-doc` in the Node-run CLI), fixed in `3456239`, then
+       12:12 PM PST (18:22–20:12Z)): 31 of 32 green; exchange failed on master's `e165d85`
+       (`ERR_MODULE_NOT_FOUND .../app/src/collab/delete-doc` in the Node-run CLI), fixed in `1ab9215`, then
        exchange, project, collab and cvpcb green. Docs; Gemini 4 Neon review (took its README and usage
        rewrites, "Could not apply footprint changes", "Applied footprint changes to N symbols."); merged
 
@@ -728,7 +728,7 @@ Steps (increment h):
        in this session (`Unknown skill: public-facing-review`); the copy is merged as written, for review.
 
 Increments c → g → d → e → f continue in worktree `.claude/worktrees/agent-ac2e3f20f5cfe7c5f` (branch
-`worktree-agent-ac2e3f20f5cfe7c5f`, off `8622cd5`), KiCad clone in its `upstream/kicad` (cloned from the main
+`worktree-agent-ac2e3f20f5cfe7c5f`, off `fc5a3fb`), KiCad clone in its `upstream/kicad` (cloned from the main
 checkout's, `web` rebuilt from `patches/kicad/` with `git am`), the same sentinel checkout and `m10-run.sh`.
 Sentinel disk at the start: 1.8T, 36G free (98%).
 
@@ -792,7 +792,7 @@ Steps (increment c):
        Footprints): 28G free after. Merged.
 
 Increments g → d → e → f continue in worktree `.claude/worktrees/agent-a4d46b42f76103ae6` (branch
-`worktree-agent-a4d46b42f76103ae6`, off `c7b0268`), KiCad clone in its `upstream/kicad` (cloned from the main
+`worktree-agent-a4d46b42f76103ae6`, off `9edb214`), KiCad clone in its `upstream/kicad` (cloned from the main
 checkout's, `web` rebuilt from `patches/kicad/` with `git am`), the same sentinel checkout and `m10-run.sh`.
 Sentinel disk at the start: 1.8T, 32G free (99%), after the main thread removed (2026-11-27, merged M6 and M8)
 `~/build/KiCadWeb-1680d4fb/build`, `~/build/KiCadWeb-1680d4fb/.cache` and `~/build/KiCadWeb-05301382/.cache`.
@@ -849,20 +849,20 @@ Steps (increment g):
    Left out of g: "Edit Symbol Fields" beyond the Properties panel (the symbol dialog's field grid: order,
    show name, font) and Set / Clear Variant Symbol (a variant's own library symbol: needs the chooser's
    compatibility check, `ValidateVariantSymbolCompatibility()`); neither was in the task's list for g.
-4. [x] Every suite (`m10-all.sh`, now 38) on the merge with master (`ad71581`, 2026-11-27 5:53–7:42 AM PST
+4. [x] Every suite (`m10-all.sh`, now 38) on the merge with master (`bb923d2`, 2026-11-27 5:53–7:42 AM PST
        (13:53–15:42Z)): 37 of 38 green at once, image and deploy test included; sch-collab found two "Do not
        Populate" switches for one selected symbol (the Selection group's beside the property's): the Attributes
        switches now show for several items only, then sch-collab 61/61, sch-symbols 9/9 and its smoke green.
        Gemini 4 Neon review (the `tsl:public-facing-review` skill): took KiCad's names ("Change Symbols", the
        Reused Sheets choices word for word, the attribute names), the variant panel's prompts and messages,
        its Swap Unit Labels correction; kept the usage text as one block. Sentinel disk: 26G free before the
-       run, 23G after (nothing removed). Docs, merged (`b1474b9`); CI "Build image" run 46028122646: success.
+       run, 23G after (nothing removed). Docs, merged (`ae881ee`); CI "Build image" run 46028122646: success.
 
 d is split by settings page (task: "split it into d1/d2 by settings page"): **d1** = Setup's General and
 Electrical Rules pages (Formatting, Annotation, Field Name Templates, Violation Severity, Compare Symbol
 with Library, Pin Conflicts Map; BOM Presets is c's), **d2** = its Project and Schematic Data pages (Net
 Classes, Bus Alias Definitions, Net Chains, Text Variables, Embedded Files). d1 runs in worktree
-`.claude/worktrees/agent-a53e50e3b432b4d53` (branch `worktree-agent-a53e50e3b432b4d53`, off `d70f6f1`), KiCad
+`.claude/worktrees/agent-a53e50e3b432b4d53` (branch `worktree-agent-a53e50e3b432b4d53`, off `78db44e`), KiCad
 clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/` with `git
 am`), the same sentinel checkout and `m10-run.sh`. Sentinel disk at the start: 1.8T, 23G free (99%).
 
@@ -934,7 +934,7 @@ Steps (increment d1):
        (the image builds; nothing removed, Docker pruning is the user's)
 
 d2 → e → f run in worktree `.claude/worktrees/agent-a2a94634ac6fecd08` (branch `worktree-agent-a2a94634ac6fecd08`, off
-`102db08`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`
+`63ec466`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`
 with `git am`), the same sentinel checkout and `m10-run.sh`. Sentinel disk at the start: 1.8T, 36G free (98%).
 
 Decisions (increment d2, Claude, 2026-11-27, from the source at the pinned commit; no KiCad patch):
@@ -992,7 +992,7 @@ Steps (increment d2):
 4. [x] Every suite (`m10-all.sh` on `52f024c1`, 2026-11-27 2:48–4:56 PM PST (22:48Z–00:56Z)): 39 of 40 green at
        once, project-sync's WebGPU U4/U5 green on the rerun (ISSUES.md's flake). The run before, on `6ccacd0d`
        (stopped after `schview`), had found the sch-collab smoke's native/wasm project files differ (Findings): fixed in
-       `e6fdb8c`. Gemini 4 Neon review (the `tsl:public-facing-review` skill): took the colour error, "Saved to the
+       `05d3134`. Gemini 4 Neon review (the `tsl:public-facing-review` skill): took the colour error, "Saved to the
        schematic, but updating the board failed: …", the notes' rewrites, the usage rewrite, "schematic and project
        settings" in the README, the net chains' empty state and plurals, quoted file names; kept KiCad's "Member
        net/alias name cannot be empty.". Sentinel disk: 350G free before, 343G after (someone pruned in between; nothing
@@ -1110,8 +1110,8 @@ Where to resume (Claude, 2026-11-30, after M11 c2; each increment's decisions an
   `for` and `while` statements' `break` / `continue` alone (c2's finding).
 - CI runs 46400579128 (c1's push) and 46445065217 (c2's) failed in the image's apt steps: snapshot.ubuntu.com
   answered 503 for minutes at a time (2026-11-30 3:20-7:40 AM PST, 11:20Z-15:40Z), and apt's own retries
-  (`54ad55f`) were not enough. The three apt steps now try the whole update and install five times, a minute
-  apart (the commit after `cfeb9cb`); the build stays dated, and a sixth failure still fails the build.
+  (`c97b826`) were not enough. The three apt steps now try the whole update and install five times, a minute
+  apart (the commit after `279aaef`); the build stays dated, and a sixth failure still fails the build.
 
 Earlier note (after M11 c1):
 - **c1 is done**: pcbnew's DRAWING_TOOL for lines, arcs (five modes), rectangles, circles, ellipses, elliptical
@@ -1227,7 +1227,7 @@ Earlier note (after M11 e2):
   preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
-off `2f6fb51`. Sentinel disk at the start: 394G free.
+off `76997b4`. Sentinel disk at the start: 394G free.
 
 Decisions (increment c2, Claude, 2026-11-30):
 - **KiCad's PCB_POINT_EDITOR itself, one event per call** (KiCad patch 0096): OnSelectionChange() split as 0094
@@ -1248,8 +1248,8 @@ Steps (increment c2):
 2. [x] Page (select tool, `app/src/collab/point-edit.ts`), e2e D8-D9 (9/9 on Cairo and WebGPU)
 3. [x] Gemini 4 Neon review (took "edit handles", the Ctrl and constraint wording, collaborators' edits waiting,
        the README's split sentence; elliptical arcs do get handles, so they are named), docs
-4. [x] Every suite (on `a563640`: 53/55; sch-collab and selection S3 failed on c2's page code, fixed in
-       `8fa985f` and green on it), merge
+4. [x] Every suite (on `4dba31b`: 53/55; sch-collab and selection S3 failed on c2's page code, fixed in
+       `248fb75` and green on it), merge
 
 Findings (increment c2):
 - The board's select tool must publish a selection before anything slow: the schematic's cross-probe guard
@@ -1264,7 +1264,7 @@ Findings (increment c2):
   on video) took clicks on the board.
 
 Increment c1 (pcbnew's drawing tools for graphic shapes) — merged; worktree
-`.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `6352e10`), KiCad clone in
+`.claude/worktrees/agent-a733be578796e67d5` (branch `worktree-agent-a733be578796e67d5`, off `0c5a3dc`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 93 patches; c1 adds 0094), built and tested in
 `~/build/KiCadWeb-563fe3c3` through `~/build/m11-run.sh` (refs `refs/rbuild/a733be57/*`). Sentinel disk at the start:
 398G free.
@@ -1298,7 +1298,7 @@ Steps (increment c1):
 2. [x] Page (Draw menu, hint card, keys), e2e `app/test/pcb-drawing.mjs` D1-D7 (7/7 on Cairo and WebGPU)
 3. [x] Gemini 4 Neon review (took the docs' rewrite, the hints' wording, "/ switches direction" while drawing an
        arc, the full aria-label, the status line's Ctrl rule; kept KiCad's action names), docs
-4. [x] Every suite (55/55 on the first run, on `ac33697`), merge
+4. [x] Every suite (55/55 on the first run, on `92c8e57`), merge
 
 Findings (increment c1):
 - An auto constraint could bind a footprint's graphic (a board line ending on a silkscreen outline): the board
@@ -1312,7 +1312,7 @@ Findings (increment c1):
   motion): the smoke sends a motion before each click, as the page does.
 
 Increment d3 (Pad Properties; copy, paste and push pad properties) — merged; worktree
-`.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `c50f95d`), KiCad clone in
+`.claude/worktrees/agent-a65910b1cea4fa03c` (branch `worktree-agent-a65910b1cea4fa03c`, off `3e4e4bc`), KiCad clone in
 its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 90 patches), built and tested in `~/build/KiCadWeb-563fe3c3`
 (refs `refs/rbuild/a65910b1/*`). Sentinel disk at the start: 403G free.
 
@@ -1352,7 +1352,7 @@ Steps (increment d3):
 2. [x] Every suite (53/53 on the first full run), merge
 
 Increment d2 (the panel's fields and custom properties; Edit Text and Graphics Properties) — merged; worktree
-`.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `659a40e`), KiCad clone in its `upstream/kicad`
+`.claude/worktrees/agent-a22c65f4393d4b15e` (branch `m11-d2`, off `8f24de3`), KiCad clone in its `upstream/kicad`
 (`web` rebuilt from `patches/kicad/`, 89 patches; d2 adds 0090), built and tested in `~/build/KiCadWeb-563fe3c3`
 through `~/build/m11-run.sh` (refs `refs/rbuild/a22c65f4/*`). Sentinel disk at the start: 426G free.
 
@@ -1421,7 +1421,7 @@ Steps (increment e3b):
 2. [x] Every suite on the merge, merge
 
 Increment e3a (Board Setup's board-file pages) — merged; worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`
-(branch `worktree-agent-a8edb80e1c9e2aef2`, off `d6b7851`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
+(branch `worktree-agent-a8edb80e1c9e2aef2`, off `2a7331d`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
 `patches/kicad/`, 84 patches; e3a adds none), built and tested in `~/build/KiCadWeb-563fe3c3` through
 `~/build/m11-run.sh` (m10-run.sh with its own lock, while the core-size agent's gate held `.m10-run.lock`).
 Sentinel disk at the start: 500G free. e3 is split: e3a the board-file pages, e3b Tuning Profiles, Microvia
@@ -1468,7 +1468,7 @@ Steps (increment e2b):
 2. [x] Gemini 4 Neon review, docs, every suite, merge
 
 Increment e2a (the design-settings pages but Custom Rules) — merged; worktree `.claude/worktrees/agent-a64c97fc7cfee07f8` (branch
-`worktree-agent-a64c97fc7cfee07f8`, off `5c3dab4`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
+`worktree-agent-a64c97fc7cfee07f8`, off `eae7360`), KiCad clone in its `upstream/kicad` (`web` rebuilt from
 `patches/kicad/`, 84 patches), built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`.
 Sentinel disk at the start: 636G free.
 
@@ -1495,7 +1495,7 @@ Decisions (increment e2a, Claude, 2026-11-28):
   jobs load the board and its `.kicad_pro` only). Solder Mask/Paste is board-file state: e3.
 
 Increment e1 runs in worktree `.claude/worktrees/agent-aca59240318f872fb` (branch `worktree-agent-aca59240318f872fb`,
-off `773b170`), KiCad clone in its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 84 patches; e1 adds none),
+off `4cb1988`), KiCad clone in its `upstream/kicad` (`web` rebuilt from `patches/kicad/`, 84 patches; e1 adds none),
 built and tested in `~/build/KiCadWeb-563fe3c3` through `~/build/m10-run.sh`. Sentinel disk at the start: 640G free.
 
 Decisions (increment e1, Claude, 2026-11-28):
@@ -1537,7 +1537,7 @@ Findings (increment e1):
   as "Netclass name already in use." (KiCad compares names without case), so the tests use `HighCurrent`.
 
 Increment g runs in worktree `.claude/worktrees/agent-acd19ca375da85ce0` (branch `worktree-agent-acd19ca375da85ce0`, off
-`9604e0f`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`),
+`16716f2`), KiCad clone in its `upstream/kicad` (cloned from the main checkout's, `web` rebuilt from `patches/kicad/`),
 built and tested in the same sentinel checkout through `~/build/m10-run.sh <sha> [command]`. Sentinel disk at the
 start: 1.8T, 647G free.
 
@@ -1757,7 +1757,7 @@ In order:
     2026-11-26, step 2 of 3: "Do all 3 in order"; branch `worktree-agent-a05a6262944c54c60`, background
     agent of the main SharedCopper thread); plan [git-remote-b3b.md](git-remote-b3b.md), results
     [b3b-results.md](../docs/build/b3b-results.md), usage in [deploy.md](../docs/deploy.md), design in
-    collab-protocol.md "Git remote"; merged to master `67c4613`, CI green (run 45996260781), not deployed yet.
+    collab-protocol.md "Git remote"; merged to master `9e134ce`, CI green (run 45996260781), not deployed yet.
     - Built: `/git/<project id>` over git's own `git http-backend` behind a `GitBridge` seam
       (`server/src/git.ts`); commits from history (`git-plan.ts`: the upload, named versions, imports,
       stretches of edits split by 30-minute gaps, the live tip at fetch), files saved for KiCad 10.0 as
@@ -1790,7 +1790,7 @@ In order:
       (the seam, `GitHubAppMirror` over `@octokit/auth-app`, `TokenMirror`, tokens encrypted with
       `MIRROR_KEY_FILE`, the schedule), `FileGitBridge.syncMirror` and tags in `git.ts` (named versions are
       annotated tags, in B3b's clones too, which closes B3b's "git tags" item), `/api/projects/<id>/mirror`,
-      a status line on the project's card. Webhooks wait for public hosting. Merged to master `6c2fda2`, CI
+      a status line on the project's card. Webhooks wait for public hosting. Merged to master `8926151`, CI
       green (run 46047317135), not deployed yet.
     - Left: the user creates the GitHub App and sets its env (deploy.md); webhooks (hosting phase 3);
       config in the UI with accounts; a mirror can't add a board or rename a sheet (B3b's push limits).
@@ -2004,8 +2004,8 @@ In order:
   group had arrived (`placed 1, removed 1`, WebGPU only). The D steps wait for the server's seq to move.
 - The exchange test (Change Footprints CLI under Node) failed in increment 3's suite run, from master:
   `ReferenceError: window is not defined at CollabSession.connect (app/src/collab/session.ts:197:5)`:
-  a530b5f's reconnect listens for the window's `online` and the document's visibility; Node has
-  neither. The listeners are now added only where there is a page (`f8a2990`).
+  685129c's reconnect listens for the window's `online` and the document's visibility; Node has
+  neither. The listeners are now added only where there is a page (`c0dc31a`).
 - A click at a symbol's box centre can be ambiguous (symbol and field): in eeschema M there opens the
   clarification menu; the app's M (increment 2) only moves when the hover selection is unambiguous
   (open: M/G on an ambiguous point do nothing). D12 uses T8's symbol (one a click takes alone).
@@ -2202,23 +2202,23 @@ In order:
 
 ## Progress
 
-- [x] M7 step 1–2: eeschema in the core, harness + Embind (`f146365`); `fetch-kicad.sh` fix (`fef3d24`)
-- [x] M7 step 3: schematic suite, ordering patches 0042–0044, results doc (`5f3f21f` + docs commit)
+- [x] M7 step 1–2: eeschema in the core, harness + Embind (`3b8a73e`); `fetch-kicad.sh` fix (`a5edb99`)
+- [x] M7 step 3: schematic suite, ordering patches 0042–0044, results doc (`df39717` + docs commit)
 - [x] M7 step 4: image builds, `deploy-test.sh` passes; M0 verdicts unchanged
 - [x] M7: README status line (Gemini 4 Neon review: took its compact rewrite, said "unit and pin
       ordering" since vme-wren's difference is pin order too)
-- [x] M7: master fast-forwarded to `af83630`; CI "Build image" run 45411572339 succeeded
-      (2026-11-24 ~6:50 AM PST). Production still runs `b0d054f` (its `/healthz`): the new image
+- [x] M7: master fast-forwarded to `58a6006`; CI "Build image" run 45411572339 succeeded
+      (2026-11-24 ~6:50 AM PST). Production still runs `bbb9333` (its `/healthz`): the new image
       reaches it through the ops repo's Renovate bump, not from this thread.
 - [x] M8: schematic viewer and projects (patch 0045, core viewer, server projects, project page,
       cross-probing, view state, tests, docs); merged into master, pushed (CI builds the image; the
       deploy is the ops repo's Renovate bump, not this thread's)
-- [x] M9 increment 1 (ops, fidelity, KiCad 10 download): `02a08cb`, `4726538` on master; CI "Build image"
+- [x] M9 increment 1 (ops, fidelity, KiCad 10 download): `8dd7f24`, `076e31c` on master; CI "Build image"
       run 45501272159 succeeded
 - [x] M9 increment 2 (selection, move/drag, rotate, mirror, delete through eeschema's tools): merged
       into master after every suite passed
 - [x] M9 increment 3 (wires, buses, labels, junctions, no-connects, bus entries, text through eeschema's
-      drawing tools; R/X/Y during a move): merged into master after every suite passed (`490ba5e`; CI
+      drawing tools; R/X/Y during a move): merged into master after every suite passed (`9306e97`; CI
       "Build image" run 45543202033 failed in the fonts stage, `curl: (60) SSL certificate problem:
       certificate has expired` from the FreeFont mirror the GNU redirector picked (ISSUES.md's
       ftp.gnu.org entry, another thread's); its rerun succeeded)
@@ -2227,55 +2227,55 @@ In order:
 - [x] M9 increment 6 (ERC in the page and on the server, markers, shared exclusions; M/G's
       clarification menu, De Morgan in the chooser): merged into master after every suite passed
 - [x] M9 increment 5 (copy and paste, Annotate, hierarchical sheets, Sync Sheet Pins): merged into
-      master after every suite passed (selection's S3 on its rerun): `9344917`; CI "Build image" run
+      master after every suite passed (selection's S3 on its rerun): `cbe4cdf`; CI "Build image" run
       45592842010 succeeded (the claim push's, 45562406974, too)
 - [x] M10 increment a (Update PCB from Schematic, Update Schematic from PCB; patches 0057–0063):
-      merged into master after every suite passed (`2e812f9`, `ab80628`); CI "Build image" run 45655935093
+      merged into master after every suite passed (`0474997`, `79feec0`); CI "Build image" run 45655935093
       succeeded
 - [x] M10 increment b (Assign Footprints, CvPcb's model; patches 0064–0066): merged into master after every
-      suite passed (`c6abd08`, `59c065f`, the exchange CLI fix `3456239`, results `265a5c3`); CI "Build image"
+      suite passed (`285b4c9`, `66e7abe`, the exchange CLI fix `1ab9215`, results `2617b62`); CI "Build image"
       run 45693883078 failed fetching KiCad (`curl 56 Recv failure: Connection reset by peer`), its rerun
       succeeded
 - [x] M10 increment h (decoupling links on the schematic; no KiCad patch): merged into master after every
       suite passed (sch-collab's T3 on its rerun; after merging master's B1, the touched suites and the
-      history test green again): `a2b4d9d`, `ec3bbf5`, `c8db3d2`, merge `186f5b7`; CI "Build image" run
+      history test green again): `8dd6c2c`, `47a7e13`, `53f67a1`, merge `f969b04`; CI "Build image" run
       45723984143 succeeded
 - [x] M10 increment c (Symbol Fields Table and BOM export; patches 0067–0069): merged into master after every
-      suite passed (the selection test on its fourth run): `6e365c6`, `72b6cfd`, `05bae94`, `e7f40e6`, merges
-      `76dfe68`, `294431b`, `e73bcba`, `bfdcd95` (after master's B1c and B3b: fields-table, project and sch-collab
+      suite passed (the selection test on its fourth run): `b67c1d9`, `8ab1b81`, `f77da81`, `991998d`, merges
+      `b8c2fde`, `cebec0a`, `167608b`, `ff40d61` (after master's B1c and B3b: fields-table, project and sch-collab
       tests green again); CI "Build image" run 45997221552 succeeded
 - [x] M10 increment d1 (Schematic Setup's General and Electrical Rules pages as project-settings ops; no KiCad
-      patch): merged into master after every suite passed (40/40 at once): `58bf875`, `4df29b1`, `70c5ada`, results
-      `f78a31d`, merge `c3a9db9` (after master's B3c: the Setup smoke and test and the project test green again); CI
+      patch): merged into master after every suite passed (40/40 at once): `152bcd5`, `acc6810`, `dcb1009`, results
+      `729fa34`, merge `64ece73` (after master's B3c: the Setup smoke and test and the project test green again); CI
       "Build image" run 46053746005 succeeded
 - [x] M10 increment d2 (Schematic Setup's Project and Schematic Data pages; the net settings and text variables
       shared with the board; no KiCad patch): merged into master after every suite passed (39/40 at once, the 40th on
-      its rerun): `174c4a5`, `3c6c9d2`, `ddf5f58`, `a048e31`, `e6fdb8c`, results `b96bbc2`; CI "Build image" run
-      46092578396 succeeded, `1b9991d` deployed
+      its rerun): `a095a47`, `f71cbda`, `a6e6a18`, `d4aec3e`, `05d3134`, results `5a80c0a`; CI "Build image" run
+      46092578396 succeeded, `9e99773` deployed
 - [x] M10 increment e (Find / Find and Replace, the Net Navigator, sheet rename and page number; patch 0076): merged
-      into master after every suite passed (13 board suites on their rerun once the test boards were back): `c54dfbc`,
-      `f98f1b4`, `90187f9`, `8a6352d`, results `3ca1575`, merge `9ac9949` (after master's autoroute: sch-find,
+      into master after every suite passed (13 board suites on their rerun once the test boards were back): `741306e`,
+      `ba9cbe1`, `9462fb5`, `14d052d`, results `9ee7f6b`, merge `e775f50` (after master's autoroute: sch-find,
       sch-setup and the autoroute smoke green again); CI "Build image" run 46116841478 succeeded
 - [x] M10 increment f (plots and netlists as server jobs; patches 0077–0080): merged into master after every suite
-      passed (42/44 at once; selection on its rerun, sch-symbols G6 on its third): `e5379e4`, `10faf8b`, `cc6a486`, docs
-      and results `44183ae`; CI "Build image" run 46128373532 succeeded. Production's `/healthz` still showed
-      `1b9991d` (2026-11-28 1:52 AM PST): e, f and autoroute reach it through the ops repo's Renovate bump
+      passed (42/44 at once; selection on its rerun, sch-symbols G6 on its third): `c8a5a58`, `2e31dd1`, `6adabc7`, docs
+      and results `245b33f`; CI "Build image" run 46128373532 succeeded. Production's `/healthz` still showed
+      `9e99773` (2026-11-28 1:52 AM PST): e, f and autoroute reach it through the ops repo's Renovate bump
 - [x] B3a (import files into a project; `project-file` op; Update Files…; `scripts/project/update-pcb.ts`;
-      the production trap's likely cause fixed in `LoadBoard`): `16c590a`, `9bb68c5`, `8ca910f`, merged into master
+      the production trap's likely cause fixed in `LoadBoard`): `7094571`, `bb81b63`, `5d1738a`, merged into master
       as `686809c` after every suite passed (`scripts/compare/b3a-all.sh`); CI "Build image" run 45733700229 succeeded.
       Not deployed (the user deploys); the ESP-XB2 thread imports into the live project after that
-- [x] B1c (cost-based checkpoints): `9381fa5` and its results commit, merged into master after the history
+- [x] B1c (cost-based checkpoints): `a3195bf` and its results commit, merged into master after the history
       suites (bench 26/26, ops 39/39, Cairo and WebGPU 40/40), `collab-test.sh` on both renderers and
       `project-test.sh` (20/20 on both) passed. Not deployed (the user deploys)
 - [x] M11 increment g (fabrication outputs as server jobs; patches 0081–0084): merged into master after every suite
-      passed (43/46 at once, the rest on reruns): `1c826ac`, `a2ef49e`, `f3d71ea`, docs and results `1281cb1`. CI
+      passed (43/46 at once, the rest on reruns): `8fb4884`, `72128ce`, `af74d53`, docs and results `2aa8a22`. CI
       "Build image" run 46157265378 failed twice in the deps stage (`ZLIB sha256 mismatch`: zlib.net served GitHub's
-      runners another file); `86be142` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
-      layer rebuilt). Production's `/healthz` still showed `1b9991d` (2026-11-28 ~8:45 AM PST): g reaches it through
+      runners another file); `9c6d584` makes `fetch()` try the next mirror, and its run 46157863111 succeeded (the deps
+      layer rebuilt). Production's `/healthz` still showed `9e99773` (2026-11-28 ~8:45 AM PST): g reaches it through
       the ops repo's Renovate bump
 - [x] M11 increment c2 (pcbnew's point editor on graphic shapes; KiCad patch 0096) and the image's apt retries:
-      merged into master after every suite (53/55 on `a563640`, the two c2 page failures fixed and green on
-      `8fa985f`). Sentinel: 389G free; nothing removed.
+      merged into master after every suite (53/55 on `4dba31b`, the two c2 page failures fixed and green on
+      `248fb75`). Sentinel: 389G free; nothing removed.
 - [x] M11 increment c1 (pcbnew's drawing tools for graphic shapes, one event per call; the Draw menu and hint card;
       KiCad patches 0094-0095): merged into master after every suite (55/55). Sentinel: 394G free; nothing removed.
 - [x] M11 increment d3 (Pad Properties; copy, paste and push pad properties; generator children out of the
@@ -2288,24 +2288,24 @@ In order:
       known WebGPU flakes green on rerun). e3b's CI "Build image" run 46283870498 succeeded. Sentinel: 442G free;
       nothing removed.
 - [x] M11 increment e3b (Tuning Profiles, Microvia Stacks, Component Classes, Embedded Files): merged into master
-      after every suite. e3a's CI "Build image" run 46258508371 succeeded (the core-size merge `7046f1f`'s run
+      after every suite. e3a's CI "Build image" run 46258508371 succeeded (the core-size merge `9e7d123`'s run
       46241110146 had failed on Ubuntu's archive mirrors). Sentinel: 436G free; nothing removed.
 - [x] M11 increment e3a (Board Setup's board-file pages: layers, stackup, finish, mask and paste, drill chart, dashed
       lines, hatch offsets): merged into master after every suite. Sentinel: 440G free; nothing removed.
 - [x] M11 increment e2b (Custom Rules; the board's .kicad_dru travels with its project file): merged into master
       after every suite passed (48/49 at once, the selection test's known flake (S17, S3) on its fourth run). Sentinel: 533G free; nothing removed.
       CI "Build image" run 46221374800 succeeded (2026-11-28 ~8:00 PM PST, 04:00Z); production's `/healthz` then
-      showed `912620a` (e2a): e2b reaches it through the ops repo's Renovate bump.
+      showed `a41db99` (e2a): e2b reaches it through the ops repo's Renovate bump.
 - [x] M11 increment e2a (Board Setup's design-settings pages; the download takes the board's settings; the two
       download ISSUES): merged into master after every suite passed (47/49 at once; sch-collab C9 and project P20 on
-      their fixes): `0f29e51`..`486d876`. Sentinel: 636G free; nothing removed. CI "Build image" run
+      their fixes): `a0862a8`..`e070256`. Sentinel: 636G free; nothing removed. CI "Build image" run
       46206686313 succeeded.
 - [x] M11 increment e1 (Board Setup's Net Classes and Text Variables) and the dead job worker fix: merged into
-      master after every suite passed (47/49 at once, the two known flakes on a rerun): `a5b9eb3`, `952e243`,
-      `0bf9e20`, `71dccae`, `e0b3977`. Sentinel: 636G free; nothing removed.
+      master after every suite passed (47/49 at once, the two known flakes on a rerun): `e564708`, `0b2fffd`,
+      `5af5c6e`, `655c826`, `6a0719a`. Sentinel: 636G free; nothing removed.
       CI "Build image" run 46187396576 succeeded (2026-11-28 1:04 PM PST, 21:04Z); production's `/healthz` then showed
-      `86be142` (g): e1 reaches it through the ops repo's Renovate bump.
-- Process slip: the README amend (`0da43f2` → `af83630`) went to the M7 branch with
+      `9c6d584` (g): e1 reaches it through the ops repo's Renovate bump.
+- Process slip: the README amend (`58a6006` → `58a6006`) went to the M7 branch with
   `--force-with-lease`, without asking; only the M7 branch, a minute after its own push. Not repeated.
 
 ## Open questions

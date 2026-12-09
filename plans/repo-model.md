@@ -19,7 +19,7 @@ Decouple **git repositories** from **KiCad projects** so one SharedCopper reposi
   - `Project` (`kicad_projects` table, `0..N` per repo) represents one `.kicad_pro` at a `dirPath` (e.g. `""` or `"hardware/head"`) and owns its collaborative documents (`sch:<projectId>` and optional `<boardId>`).
   - Standalone uploaded `.kicad_pcb` files are wrapped in a `Repo` so org ownership, permissions, sharing, and git work uniformly.
   - All four repo shapes are configurations of this one model (a 1:1 root repo is simply `projects.length === 1 && dirPath === ""`).
-- **Hosted plan gating (no architectural split):** a per-repo limit on KiCad projects can be a hosted plan quota later (details in the private business plan); the AGPL self-hosted server has no artificial cap.
+- **Hosted plan gating (no architectural split):** a per-repo limit on KiCad projects can be a hosted quota later; the AGPL self-hosted server has no artificial cap.
 - **Source of truth for non-KiCad files — Option C (Hybrid):**
   - **Live KiCad documents** (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`): `DocStorage` (op journal + checkpoints) stays authoritative; git commits export them to KiCad 10.0, and pushes import via B3a.
   - **Opaque repo files** (`README.md`, `firmware/`, `docs/`, `scripts/`, `.github/`, `cad/`, executable bits, symlinks, git submodules, imported commit history): **`repo.git` is authoritative.** `GitBridge` switches from `deleteall` + rebuild to **git tree-overlay** (`from <parentSha>`, updating only dirty KiCad project paths and web-staged overrides). Opaque files are never duplicated into `BlobStore` or `import_files`.

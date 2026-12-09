@@ -58,5 +58,5 @@ width at once: no reload. The route toolbar's width and via lists follow.
       `.cache/testboards/esp-xb2-import` from `…-9a0753f6` (collab smoke and import test need them).
 - [x] also green: app typecheck + unit tests, collab smoke, import test, history test (bench ops cairo;
       its legacy code copied from `…-563fe3c3`: the codeload fetch 404s)
-- [x] commit 55ac615 on master, CI Build image green (run 46074970007), #1 closed by the commit.
+- [x] commit e689590 on master, CI Build image green (run 46074970007), #1 closed by the commit.
       Deploy is the ops repo's Renovate bump, not done here.

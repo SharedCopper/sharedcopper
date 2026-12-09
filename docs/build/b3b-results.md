@@ -30,7 +30,7 @@ of B3a's merged tree: B3b changes no core code), Windows runs on noook (Git for 
   `master` back if it ever moves without the hook taking the push (found on the first sentinel run: a hook
   without its executable bit is skipped by git, which then takes the push).
 - **Found on the way**: KiCad's load errors reach JavaScript as a bare `WebAssembly.Exception`, so B3a's 422
-  said "[object WebAssembly.Exception]"; it now says "(it isn't a file KiCad can load)" (`fed689c`; the
+  said "[object WebAssembly.Exception]"; it now says "(it isn't a file KiCad can load)" (`e635976`; the
   missing message is in ISSUES.md).
 - **Image**: `git` in the runtime stage, `server/git-hooks/` copied.
 
@@ -72,7 +72,7 @@ renderer), `history-test.sh` (B1 and B1b), the image (`docker build`, git 2.47 f
 runtime stage), `deploy-test.sh` on it, and `scripts/git-image-test.sh`: the container (non-root `node`
 user) clones a project, takes a push through its hook ("Image | Update files (git push dfcb62f84b54):
 edited 1 symbol") and a new clone's tip is the pushed commit. The git, collab, image, deploy and
-git-image steps ran again on the commit with the reviewed messages (`4139afd`).
+git-image steps ran again on the commit with the reviewed messages (`0d981ab`).
 
 The push and fetch messages were reviewed by Gemini 4 Neon; every suggestion was taken.
 

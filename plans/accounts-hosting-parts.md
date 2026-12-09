@@ -113,8 +113,8 @@ migration.
        Plus unloading idle documents. — done 2026-11-27 (ordered by the user 2026-11-26, step 3 of 3: "Do all 3
        in order"; branch `worktree-agent-a42a742bf3352beac`, background agent of the main SharedCopper thread);
        plan [hosting-phase1.md](hosting-phase1.md), design [seams.md](../docs/design/seams.md), results
-       [hosting-phase1-results.md](../docs/build/hosting-phase1-results.md); merged to master `713e924`, CI green (run
-       46008992510). Deployed 2026-11-27 as `b1474b9` (with M10 g; ops
+       [hosting-phase1-results.md](../docs/build/hosting-phase1-results.md); merged to master `544bd6c`, CI green (run
+       46008992510). Deployed 2026-11-27 as `ae881ee` (with M10 g; ops
        `bb2495c0`), without a volume backup (user: "Backups are independent"); mirror clones of both projects
        taken just before matched the git remote after the migration, commit for commit.
        - Built: `BlobStore` (`FsBlobStore`; a board's upload and every version of a project's files,

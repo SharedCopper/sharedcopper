@@ -183,11 +183,11 @@ downloads with `force=1`, blocked offers only Close, no native dialog); the long
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` (49 suites) on `b0e4c7c`, 2026-11-28 1:35-4:10 PM PST (21:35Z-00:10Z): 47 of 49 green
-at once, the image and its deploy test included. Two failed on e2a's own changes, fixed in `486d876`:
+`scripts/compare/m10-all.sh` (49 suites) on `4c7e710`, 2026-11-28 1:35-4:10 PM PST (21:35Z-00:10Z): 47 of 49 green
+at once, the image and its deploy test included. Two failed on e2a's own changes, fixed in `e070256`:
 sch-collab's C9 (the download's `.kicad_pro` replaced the schematic's `board` section with the board's never-saved
 upload, dropping the defaults KiCad's save had added: the merge now overlays the board's values key by key) and the
-project page's P20 (a board alone's menu now has Download Project File). On `486d876`, 4:10-4:29 PM PST
+project page's P20 (a board alone's menu now has Download Project File). On `e070256`, 4:10-4:29 PM PST
 (00:10Z-00:29Z), sch-collab-smoke, sch-collab, project, board-setup-smoke, board-setup, sch-setup, cvpcb and
 fields-table all passed.
 
@@ -215,7 +215,7 @@ an error with its line; the applied rule on the other page; the server's DRC rep
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` (49 suites) on `3cc159d`, 2026-11-28 4:40-7:23 PM PST (00:40Z-03:23Z): 48 of 49 green at once, the image and its deploy test included. The board selection test failed S17 (a selected track's drawn pixels), on a rerun S3 (the box selections), then S17, and passed 36/36 on the next run (ISSUES.md's flake: S3 and S17 before e2).
+`scripts/compare/m10-all.sh` (49 suites) on `5baf72e`, 2026-11-28 4:40-7:23 PM PST (00:40Z-03:23Z): 48 of 49 green at once, the image and its deploy test included. The board selection test failed S17 (a selected track's drawn pixels), on a rerun S3 (the box selections), then S17, and passed 36/36 on the next run (ISSUES.md's flake: S3 and S17 before e2).
 
 ## Increment e3a: Board Setup's board-file pages
 
@@ -258,7 +258,7 @@ ask before deleting In1 and In2's items (Cancel sends nothing), delete them in o
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` on `ea8a2ca` (e3a with master's core-size increment), 2026-11-29 12:53-3:30 AM PST
+`scripts/compare/m10-all.sh` on `ce3e979` (e3a with master's core-size increment), 2026-11-29 12:53-3:30 AM PST
 (08:53Z-11:30Z): every suite but `image` and `deploy` at once except the board selection test's S3 flake (box
 selections, as before), green on its rerun; the image and its deploy test after, under the shared lock.
 
@@ -293,7 +293,7 @@ page, downloaded byte for byte, in the downloaded board, and gone after Remove a
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` on `c25e5f5`, 2026-11-29 3:59-6:37 AM PST (11:59Z-14:37Z): all green but the
+`scripts/compare/m10-all.sh` on `fa9430f`, 2026-11-29 3:59-6:37 AM PST (11:59Z-14:37Z): all green but the
 project-sync test's U4/U5 on WebGPU (ISSUES.md, new; 9/9 on both renderers on its rerun) and the board selection
 test's S3 flake (green on its third run); the image and its deploy test after.
 
@@ -329,7 +329,7 @@ out of the core) merged.
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` (now with `item-properties-smoke` and `item-properties`) on `16ee601`, 2026-11-29
+`scripts/compare/m10-all.sh` (now with `item-properties-smoke` and `item-properties`) on `d4e8545`, 2026-11-29
 8:37-11:07 AM PST (16:37Z-19:07Z): all green but two known flakes, green on their reruns: project-sync's U4/U5 on
 WebGPU (ISSUES.md) and sch-symbols' G6 on WebGPU; the image and its deploy test after.
 
@@ -374,10 +374,10 @@ group, in Bob's save.
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` on `84979e7`, 2026-11-29 12:30-3:43 PM PST (20:30Z-23:43Z), the image (with the dated
+`scripts/compare/m10-all.sh` on `f8b770c`, 2026-11-29 12:30-3:43 PM PST (20:30Z-23:43Z), the image (with the dated
 apt snapshots: no `Ign:` or `Err:` lines) and its deploy test included: all green but three. The project test's P20
 expected the ⋯ menu without the new entry (fixed); board-setup B10 on Cairo once (green on the rerun) and
-sch-symbols G6 (ISSUES.md). On the final `287a446`: item-properties smoke and e2e, board-setup, sch-collab and
+sch-symbols G6 (ISSUES.md). On the final `ab49aa5`: item-properties smoke and e2e, board-setup, sch-collab and
 project green; sch-symbols G6 failed on WebGPU in 5 of 6 runs this session and passed on the sixth (Cairo green),
 d1's core 1 of 5: only its `lib_id` check fails, with the new symbol's pins and the alternate in place (ISSUES.md;
 d2 changes nothing in eeschema).
@@ -430,9 +430,9 @@ two filters off (one group, Bob's pads alike), and the dialog at phone width.
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` on `134ca3a`, 2026-11-29 6:56-9:35 PM PST (2026-11-30 02:56Z-05:35Z), the image
+`scripts/compare/m10-all.sh` on `885e472`, 2026-11-29 6:56-9:35 PM PST (2026-11-30 02:56Z-05:35Z), the image
 and its deploy test included: all 53 steps green on the first run, sch-symbols G6 among them. (An earlier run on
-`a66eadc` was stopped after the item-properties smoke showed kicad-cli's re-save of a front/inner/back padstack
+`5ff86de` was stopped after the item-properties smoke showed kicad-cli's re-save of a front/inner/back padstack
 differing: patch 0093 and the smoke's round padstack.)
 
 ## Increment c1: pcbnew's drawing tools for graphic shapes
@@ -489,7 +489,7 @@ creation helper and the constraint builder are now linked.
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` (now 55 steps, with `pcb-drawing-smoke` and `pcb-drawing`) on `ac33697`,
+`scripts/compare/m10-all.sh` (now 55 steps, with `pcb-drawing-smoke` and `pcb-drawing`) on `92c8e57`,
 2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
 all 55 steps green on the first run.
 
@@ -530,11 +530,11 @@ the mouse is one group in Bob's core (D8), and Esc during a drag puts the handle
 
 ### Every existing suite
 
-`scripts/compare/m10-all.sh` (55 steps) on `a563640`, 2026-11-30 3:10-5:52 AM PST (11:10Z-13:52Z): 53 green.
+`scripts/compare/m10-all.sh` (55 steps) on `4dba31b`, 2026-11-30 3:10-5:52 AM PST (11:10Z-13:52Z): 53 green.
 sch-collab failed T3-T9 on both renderers: the board's select tool awaited the point editor before its selection
 callbacks, so the schematic's cross-probe guard (`toBoardDepth`) had ended when they came and the board's
 selection was probed back into the schematic. selection failed S3 (the Shift box on its larger board) five runs
-in a row: every selection change asked the core and drew a frame. `8fa985f` publishes the selection first, asks
+in a row: every selection change asked the core and drew a frame. `248fb75` publishes the selection first, asks
 the core only for a selection with graphic shapes and draws only when handles show or go; on it pcb-drawing,
 sch-collab and selection (twice) are green, and the deploy test passes. The image step could not be checked:
 snapshot.ubuntu.com answered 503 to the image's apt steps, with and without the new retries.

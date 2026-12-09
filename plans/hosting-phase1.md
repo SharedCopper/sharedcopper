@@ -44,7 +44,7 @@ Split the server along the hosting seams with no behaviour change, plus closing 
 
 ## Steps
 
-1. [x] Mark phase 1 in progress in accounts-hosting-parts.md (8073ac2).
+1. [x] Mark phase 1 in progress in accounts-hosting-parts.md (520a012).
 2. [x] BlobStore (`blobs.ts`, `FsBlobStore`), Db (`db/schema.ts`, `db.ts`, `drizzle/`), legacy import
        (`db-legacy.ts`), trash on the Db, DocHost (`doc-host.ts`, `LocalDocHost`), stores and git on them,
        `data.ts` wiring, `DOC_IDLE_S`.
@@ -55,7 +55,7 @@ Split the server along the hosting seams with no behaviour change, plus closing 
        and WebGPU, project, history, image, deploy, git-image), and git, migrate and unload tests on Windows.
 6. [x] Docs: deploy.md, docs/design/seams.md, docs/build/hosting-phase1-results.md, collab-protocol.md,
        accounts-hosting-parts.md, README.
-7. [x] Merge to master, push, CI green: master `713e924`, CI run 46008992510 success. Not deployed (the user deploys;
+7. [x] Merge to master, push, CI green: master `544bd6c`, CI run 46008992510 success. Not deployed (the user deploys;
        back up `/data` first).
 
 ## Findings
@@ -63,7 +63,7 @@ Split the server along the hosting seams with no behaviour change, plus closing 
 - **The core leaked every loaded document's files** in Emscripten's in-memory filesystem: `freeBoard()` and
   `schFree()` left `/work/<n>` (the upload, project file, saves). JS memory (`process.memoryUsage().arrayBuffers`
   grew by the board's size per load: 0.37 MB for the ESP-XB2 board, ~70 MB for vme-wren), for every open,
-  old-version rebuild and import check, server and browsers. Fixed in `core-harness/src/embind.cpp` (91aecf7):
+  old-version rebuild and import check, server and browsers. Fixed in `core-harness/src/embind.cpp` (a05bfe2):
   both remove the directory; saves and DRC/ERC reports are removed once read. Before the fix each open-and-close
   of vme-wren left ~70 MB; after it, six cycles leave nothing.
 - Idle unload measured (sentinel, docs/build/hosting-phase1-results.md): ESP-XB2 +11.8 MB per open copy vs 1.3 MB
@@ -71,7 +71,7 @@ Split the server along the hosting seams with no behaviour change, plus closing 
 - An open board still keeps its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open; the
   core could drop it after the load (not done: KiCad may look for the file; worth a check).
 - One silent server exit in six Windows git-test runs, not reproduced in five more (ISSUES.md).
-- The migration test runs the old server code (`c354219`) itself, so the data dir is exactly what live servers have;
+- The migration test runs the old server code (`d5c196f`) itself, so the data dir is exactly what live servers have;
   `cpSync(..., {preserveTimestamps: true})` keeps file times to about a microsecond only, so the list's
   `lastChange` (a journal's mtime when the document is closed) is compared to the millisecond.
 

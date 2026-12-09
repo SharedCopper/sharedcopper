@@ -928,7 +928,7 @@ then forgets what it held.
 ## Verified (2026-11-21, on sentinel)
 
 First published image: `ghcr.io/cinderblock/sharedcopper@sha256:d42d22a892ba8cc4cdfa20fa42cac6ae5a704adf46e51b702af46129d3c83416`
-from commit `3eac5a4` (cold CI build 36 min). `scripts/deploy-test.sh` (the image, a fresh volume,
+from commit `2cb9b9c` (cold CI build 36 min). `scripts/deploy-test.sh` (the image, a fresh volume,
 two headless Chromium clients) passes on that image, on the
 ESP-XB2 head board (KiCad 10.0, 65 footprints):
 

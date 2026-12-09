@@ -39,9 +39,9 @@ the schematic. Asked 2026-11-24 ("C2 for U1 or U2 on the shared VCC bus").
 - [x] Suggest dialog (Arrange > Decoupling Links from Schematic…)
 - [x] e2e `scripts/decoupling-test.sh` (`app/test/decoupling.mjs`) green on sentinel, D1–D7
       (2026-11-24); layout and view-state suites still green
-- [x] Copy reviewed by Gemini 4 Neon; docs (README, docs/deploy.md, docs/build/README.md); commit (`b0d054f`)
+- [x] Copy reviewed by Gemini 4 Neon; docs (README, docs/deploy.md, docs/build/README.md); commit (`bbb9333`)
 - [x] Deployed: ops `a5a07457` (hand pin bump, user: "deploy now please"), Server Deploys green;
-      `/healthz` reported `b0d054f` on 2026-11-24 1:29 AM PST (09:29Z)
+      `/healthz` reported `bbb9333` on 2026-11-24 1:29 AM PST (09:29Z)
 
 - [x] Schematic overlay (M10 h, `plans/parity.md`): the links drawn on the schematic too
       (`core-harness/src/sch_decoupling.{h,cpp}`), a second backend of the seam by reference

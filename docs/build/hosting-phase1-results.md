@@ -6,7 +6,7 @@ noook (Windows 11, Node 26.13); design: [seams.md](../design/seams.md), plan:
 
 ## Migration of a data dir (server/test/migrate-test.ts)
 
-The server code before phase 1 (`c354219`) wrote a data dir using every feature: a copy of the live ESP-XB2 head
+The server code before phase 1 (`d5c196f`) wrote a data dir using every feature: a copy of the live ESP-XB2 head
 (its files downloaded read-only from the live server), edited live by two people up to the live project's seqs
 (board 416 with the import, schematic 73), a board alone, named versions (named, renamed, unnamed, seq 0), an import
 (a library replaced, one removed, the `.kicad_pro`), the git remote (clone, a push), a project and a board deleted,

@@ -36,8 +36,7 @@ thread (an agent's brief, not typed by the user). Branch `t3/git-tree-overlay-re
 
 ## Plan / steps
 
-1. [x] repo-model.md onto this branch (from `9c10c22`), plus the Renders and README section; tier detail
-   moved to `plans/private/business.md`.
+1. [x] repo-model.md onto this branch (from `9c10c22`), plus the Renders and README section.
 2. [x] Tree overlay in `FileGitBridge.sync` / `fastImport`; opaque split in `importCommit` and
    `ProjectGitSource.importPushNow`.
 3. [x] Renders (`ProjectGitSource.render`: core jobs), `git-readme.ts`, `generatedOps`.

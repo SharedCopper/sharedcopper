@@ -25,12 +25,12 @@ nets of the dragged part are highlighted. Asked 2026-11-24.
 - [x] Test hook and layout test step B1r
 - [x] wasm build + `scripts/layout-test.sh` green on sentinel (2026-11-24, all steps incl. B1r;
       KiCad 10.0.8 round trip OK)
-- [x] Commit (`9dea5e6`), pushed with `0d51cf0`
+- [x] Commit (`f137300`), pushed with `fd8a0ae`
 - [x] Hide Net in Ratsnest (user said yes 2026-11-24): context menu on items with a net, hidden nets
       listed in the Display panel, kept by name in the per-user view state; core `hiddenNets` in
-      ViewerConfigure (codes looked up again after commits). viewstate + layout tests green (`5c7fd76`).
-- [x] Deploy: hand pin bumps in ops (`a168b3bb` → `0d51cf0`, `c338a545` → `82b41b8`), Server Deploys
-      green; `/healthz` reported `82b41b8` on 2026-11-24 ~1:03 AM PST (09:03Z)
+      ViewerConfigure (codes looked up again after commits). viewstate + layout tests green (`ff33b47`).
+- [x] Deploy: hand pin bumps in ops (`a168b3bb` → `fd8a0ae`, `c338a545` → `c55fcdd`), Server Deploys
+      green; `/healthz` reported `c55fcdd` on 2026-11-24 ~1:03 AM PST (09:03Z)
 
 ## Findings
 

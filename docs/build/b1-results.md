@@ -33,12 +33,12 @@ Plan: [plans/parity.md](../../plans/parity.md) (B1). Design: "History" in
 ## Measurements (`server/test/history-bench.ts`)
 
 pic_programmer (643 KB board), 6000 op groups written by the server code of the commit before B1
-(`af316d0`, fetched by `scripts/history-test.sh`): moves, value edits, track deletes and re-adds from two
+(`b0343ae`, fetched by `scripts/history-test.sh`): moves, value edits, track deletes and re-adds from two
 named peers. 36.8 MB journal. Both sides open the same data dir (copies), from the snapshot a shutdown
 writes, in one Node process with one wasm core; memory is the JS heap the open document holds (after
 GC), which is where the old code kept the whole journal.
 
-| | Before (`af316d0`) | After (B1) |
+| | Before (`b0343ae`) | After (B1) |
 |---|---|---|
 | Open | 86.6 ms | 27.4 ms (first open of the old data dir, indexing its journal: 52.7 ms) |
 | JS heap held by the open document | 38.2 MB | 0.0 MB (+0.77 MB array buffers: the offset index) |

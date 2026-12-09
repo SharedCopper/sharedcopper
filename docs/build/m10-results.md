@@ -132,9 +132,9 @@ downloaded project: the sheets re-save at 20260306 and ERC runs (exit 0).
 `scripts/compare/m10-all.sh` (now 32 suites, with `cvpcb-smoke` and `cvpcb`) on the increment merged with
 master, 2026-11-25 10:22 AM–12:12 PM PST (18:22–20:12Z): 31 of 32 green at once, the board selection test
 included, the image and its deploy test too (the image serves `fp-info.json` brotli-compressed, 15,468
-footprints). The exchange test failed: master's `ccafc19` had `collab/session.ts` import a value from
+footprints). The exchange test failed: master's `e165d85` had `collab/session.ts` import a value from
 `delete-doc.ts` without an extension, which the exchange CLI (Node runs `session.ts`) cannot resolve
-(`ERR_MODULE_NOT_FOUND`). Fixed in its own commit (`3456239`); exchange, the project page, the board
+(`ERR_MODULE_NOT_FOUND`). Fixed in its own commit (`1ab9215`); exchange, the project page, the board
 collaboration test and the Assign Footprints test then passed on the fix.
 
 ## Increment h: decoupling links on the schematic
@@ -311,7 +311,7 @@ the image serves it as 10,367,514 bytes brotli (10,339,423 after c).
 ### Every existing suite
 
 `scripts/compare/m10-all.sh` (now 38 suites, with `sch-symbols-smoke` and `sch-symbols`) on the increment merged
-with master (`ad71581`, hosting phase 1 included), 2026-11-27 5:53–7:42 AM PST (13:53–15:42Z): 37 of 38 green
+with master (`bb923d2`, hosting phase 1 included), 2026-11-27 5:53–7:42 AM PST (13:53–15:42Z): 37 of 38 green
 at once, the image and its deploy test included. sch-collab failed (`strict mode violation: locator('#sch-props
 [role=switch]').filter({ hasText: 'Do not Populate' }) resolved to 2 elements`): with one symbol selected the
 Properties panel showed the Attributes switches beside the symbol's own properties; they now show for several

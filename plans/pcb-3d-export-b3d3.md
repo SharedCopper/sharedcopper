@@ -29,7 +29,7 @@ model we should export as well?", then "yes" to this plan). Not started.
   (user 2026-12-07).
 - Large files (user 2026-12-08, Q3: "yes"): a file over the host's limit goes to SharedCopper's own store (the
   BlobStore seam, blobs.ts: files under the data directory now, R2 on the hosted service), linked from the renders
-  branch's README. A quota per project comes with accounts (`plans/private/business.md`).
+  branch's README.
 - Releases (user 2026-12-08, Q4: "one per release is ok too", and "SharedCopper only"): each release tag keeps its
   own renders and 3D model on SharedCopper (`refs/sharedcopper/releases/<tag>`, hidden, never pushed), served by
   SharedCopper and listed in the renders branch's README. Mirrors and clones don't grow with releases.

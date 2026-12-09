@@ -133,7 +133,7 @@ with WebGPU**:
 | `layout-test.sh`, `selection-test.sh`, `placement-test.sh`, `viewstate-test.sh`, `zoom-test.sh`, `gpu-test.sh`, `decoupling-test.sh`, `exchange-test.sh` | green |
 | `docker build` + `deploy-test.sh sharedcopper:m8` | image builds, deploy test passed (KiCad 10.0.8 round trip as before) |
 
-After merging master (`c74fc1f`: test tooling) and the reviewed UI copy, the final tree ran again
+After merging master (`b272b4d`: test tooling) and the reviewed UI copy, the final tree ran again
 (9:50–10:07 AM PST (17:50–18:07Z)): `project-test.sh` 13/13 on both renderers, `sch-view-test.sh` (same
 numbers), `app-test.sh` 10/10, and the image built from it (`sharedcopper:m8-final`) passed
 `deploy-test.sh`.

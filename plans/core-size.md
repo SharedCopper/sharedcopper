@@ -36,7 +36,7 @@ server suites outside it); it also takes the M11 thread's `~/build/.m10-run.lock
 
 | | raw | gzip | brotli |
 |---|---|---|---|
-| `kicad-web-core.wasm`, before (`912620a`) | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 (10.39 MiB) |
+| `kicad-web-core.wasm`, before (`a41db99`) | 54,176,940 (51.67 MiB) | 16,181,432 | 10,890,150 (10.39 MiB) |
 | `kicad-web-core.wasm`, after 1 (wx GUI) | 51,022,632 (48.66 MiB) | 15,254,979 | 10,212,519 (9.74 MiB) |
 | `kicad-web-core.wasm`, after 2 (importers out, merged with M11 e3a) | 44,951,615 (42.87 MiB) | 13,412,332 | 8,996,585 (8.58 MiB) |
 | `kicad-web-import.wasm` (only to convert in the browser) | 20,548,389 (19.60 MiB) | 6,840,440 | 4,786,933 (4.57 MiB) |
@@ -54,10 +54,10 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 
 1. [x] Baseline size report of `origin/master`
 2. [x] wx GUI: find what keeps it linked, cut it (`web/wx-headless/`)
-3. [x] wx GUI: gate, merge (`7046f1f`); CI run 46241110146 failed on an Ubuntu mirror (below)
+3. [x] wx GUI: gate, merge (`9e7d123`); CI run 46241110146 failed on an Ubuntu mirror (below)
 4. [x] Importers: out of the core, `kicad-web-import` module, harness `pcb import`, comparison suite
 5. [x] Importers: upload/convert flow (browser or server, user's choice), browser test
-6. [x] Importers: copy review, docs, gate, merge (`3968c0c`), CI (46274862618)
+6. [x] Importers: copy review, docs, gate, merge (`651d73f`), CI (46274862618)
 
 ## Findings
 
@@ -90,7 +90,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
   wxPGChoices / property classes: the property system; menus (`wxMenu`): KiCad's tools build
   `ACTION_MENU`s; `wxApp`, events, config, art provider registry, wxModules.
 - Not touched: KiCad's own GUI code (dialogs, frames) is still linked; it is KiCad code, not wx.
-- Gate on `8c56d39` (sentinel, 2026-11-29): `m10-all.sh` 49/49 (M0 verdicts as before), mirror, git,
+- Gate on `6ce4337` (sentinel, 2026-11-29): `m10-all.sh` 49/49 (M0 verdicts as before), mirror, git,
   import, autoroute, browser, git-image, history (26/26, 39/39) and hosting unload (16/16) pass;
   hosting migrate fails the same with the core from before this change (ISSUES.md).
 
@@ -123,14 +123,14 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
 - Gate on increment 2 before the M11 e3a merge (2026-11-29): `m10-all.sh` all 0 but the WebGPU flakes
   project-sync U4 (green on rerun) and sch-symbols G6 (ISSUES.md: also without the gut); deploy test
   with the server converting; extras as increment 1's.
-- Gate on the tree merged with M11 e3a (`2fe1e12`, finished 2026-11-29 6:43 AM PST): `m10-all.sh`
+- Gate on the tree merged with M11 e3a (`dd06c1c`, finished 2026-11-29 6:43 AM PST): `m10-all.sh`
   every step 0, no flakes; M0 verdicts as before; conversion 27/27, browser conversion 33/33; mirror,
   git, import, history (26/26, 39/39), autoroute, browser, git-image and hosting unload (16/16)
   pass; hosting migrate fails as before this work (ISSUES.md).
 
 ## Where to resume
 
-Done. Increment 2 is on `master` (`3968c0c`); its CI run
+Done. Increment 2 is on `master` (`651d73f`); its CI run
 [46274862618](https://github.com/cinderblock/SharedCopper/actions/runs/46274862618) built and
 smoke-tested the image with both increments. The ops repo's Renovate deploys it. The second sentinel
 checkout and the helper scripts are removed.

@@ -129,7 +129,7 @@ module instantiation ~0.3 s, `init` ~45 ms, then e.g. video load 0.39 s, save 67
 
 | `kicad-web-core.wasm` | raw | gzip -9 | brotli q11 |
 |---|---|---|---|
-| before M7 (master `b0d054f`, taken from the deployed image) | 34.62 | 11.14 | 7.57 |
+| before M7 (master `bbb9333`, taken from the deployed image) | 34.62 | 11.14 | 7.57 |
 | M7 | 45.83 | 13.72 | 9.25 |
 | delta | **+11.2 (+32%)** | +2.6 (+23%) | **+1.7 (+22%)** |
 
