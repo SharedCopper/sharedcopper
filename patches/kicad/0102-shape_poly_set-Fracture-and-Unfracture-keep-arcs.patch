@@ -1,0 +1,533 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 8 Dec 2026 15:59:32 -0800
+Subject: [PATCH] shape_poly_set: Fracture() and Unfracture() keep arcs
+
+Both cut and join rings as bare vertices, so a polygon with holes lost its
+arcs when fractured (EDA_SHAPE::SetPolyShape fractures every filled polygon
+with holes, since a board file's gr_poly holds one outline), and Unfracture()
+dropped them from any ring it was given.
+
+Every vertex they keep is one they were given.  Afterwards, each stretch of
+two or more edges that follows one of the given arcs vertex by vertex (in its
+order or against it) gets that part of the arc back: the arc itself when it
+is all of it, otherwise a piece with the same centre and direction.  Bridge
+feet stay plain vertices.  Unfracture() also joins the two pieces of a circle
+that a bridge cut, where they meet at a bridge end or across a bridge foot on
+the chord, so Unfracture( Fracture( x ) ) has x's arcs.  A piece is only
+kept as an arc if it stays one when read back from a file or an API message
+(SHAPE_LINE_CHAIN::Append keeps no arc too flat for a vertex between its ends).
+
+Polygons without arcs take the same path as before.
+
+Assisted-by: Claude Code
+---
+ libs/kimath/src/geometry/shape_poly_set.cpp | 471 +++++++++++++++++++-
+ 1 file changed, 465 insertions(+), 6 deletions(-)
+
+diff --git a/libs/kimath/src/geometry/shape_poly_set.cpp b/libs/kimath/src/geometry/shape_poly_set.cpp
+index f42f0b6f0192da119c00589379ef321a68abf699..7441b3e8e7cb1e5d10ee3cf235d22c4ae4b98361 100644
+--- a/libs/kimath/src/geometry/shape_poly_set.cpp
++++ b/libs/kimath/src/geometry/shape_poly_set.cpp
+@@ -32,6 +32,7 @@
+ #include <limits>                            // for numeric_limits
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <set>
+ #include <string> // for char_traits, operator!=
+ #include <unordered_map>
+@@ -2139,11 +2140,443 @@ static void fractureSingleSlow( SHAPE_POLY_SET::POLYGON& paths )
+ }
+ 
+ 
++namespace
++{
++
++/**
++ * The arcs of some rings, to put back on rings made again from the same vertices.
++ *
++ * Fracture() and Unfracture() cut and join rings as bare vertices.  Every vertex they keep is one
++ * they were given, so consecutive vertices that follow one of the given arcs vertex by vertex, in
++ * its order or against it, are a piece of that arc.  The vertices they add (a bridge's foot on an
++ * edge) stay plain vertices.
++ */
++class RING_ARCS
++{
++public:
++    /// Take the arcs of \a aChain, each as the run of vertices it covers there.
++    void Add( const SHAPE_LINE_CHAIN& aChain );
++
++    /**
++     * \a aRing (closed, bare vertices) with arcs: each stretch of two or more edges along one run
++     * is that part of the run's arc (the whole arc when it is the whole run).
++     *
++     * @param aJoinAt vertices where Unfracture() cut a bridge away: two pieces of one circle that
++     *                meet at one of them, or with one of them between them (a bridge's foot on the
++     *                chord), are one arc again.
++     */
++    SHAPE_LINE_CHAIN Rebuild( const SHAPE_LINE_CHAIN&   aRing,
++                              const std::set<VECTOR2I>* aJoinAt = nullptr ) const;
++
++private:
++    struct RUN
++    {
++        SHAPE_ARC             arc;
++        std::vector<VECTOR2I> pts; ///< The arc's vertices, in the arc's direction
++    };
++
++    struct PIECE
++    {
++        int       first; ///< The ring vertex it starts at
++        int       edges;
++        SHAPE_ARC arc;
++    };
++
++    void addRun( const SHAPE_ARC& aArc, std::vector<VECTOR2I>&& aPts );
++
++    static std::optional<SHAPE_ARC> join( const SHAPE_ARC& aA, const SHAPE_ARC& aB,
++                                          const VECTOR2I* aFoot );
++
++    std::vector<RUN> m_runs;
++
++    /// Where each vertex is in the runs: (run, index in its vertices)
++    std::map<VECTOR2I, std::vector<std::pair<int, int>>> m_at;
++};
++
++
++void RING_ARCS::addRun( const SHAPE_ARC& aArc, std::vector<VECTOR2I>&& aPts )
++{
++    if( aPts.size() < 2 )
++        return;
++
++    const int run = static_cast<int>( m_runs.size() );
++
++    for( int ii = 0; ii < static_cast<int>( aPts.size() ); ++ii )
++        m_at[aPts[ii]].emplace_back( run, ii );
++
++    m_runs.push_back( { aArc, std::move( aPts ) } );
++}
++
++
++void RING_ARCS::Add( const SHAPE_LINE_CHAIN& aChain )
++{
++    const std::vector<VECTOR2I>&                    pts = aChain.CPoints();
++    const std::vector<std::pair<ssize_t, ssize_t>>& shapes = aChain.CShapes();
++    const int                                       count = static_cast<int>( pts.size() );
++    const ssize_t                                   arcCount = static_cast<ssize_t>( aChain.ArcCount() );
++
++    struct STRETCH
++    {
++        int                   first;
++        int                   last;
++        std::vector<VECTOR2I> pts;
++    };
++
++    // Each arc's stretches of consecutive vertices (normally one)
++    std::vector<std::vector<STRETCH>> stretches( arcCount );
++
++    auto onArc =
++            [&]( ssize_t aArc, int aIndex )
++            {
++                if( aArc < 0 || aArc >= arcCount )
++                    return;
++
++                std::vector<STRETCH>& s = stretches[aArc];
++
++                if( s.empty() || s.back().last != aIndex - 1 )
++                    s.push_back( { aIndex, aIndex, {} } );
++
++                s.back().last = aIndex;
++                s.back().pts.push_back( pts[aIndex] );
++            };
++
++    for( int ii = 0; ii < count; ++ii )
++    {
++        onArc( shapes[ii].first, ii );
++
++        if( shapes[ii].second != shapes[ii].first )
++            onArc( shapes[ii].second, ii );
++    }
++
++    for( ssize_t arc = 0; arc < arcCount; ++arc )
++    {
++        std::vector<STRETCH>& s = stretches[arc];
++
++        // In a closed chain an arc can run on past the last vertex to the first
++        if( aChain.IsClosed() && s.size() > 1 && s.front().first == 0 && s.back().last == count - 1 )
++        {
++            s.back().pts.insert( s.back().pts.end(), s.front().pts.begin(), s.front().pts.end() );
++            s.front() = std::move( s.back() );
++            s.pop_back();
++        }
++
++        for( STRETCH& stretch : s )
++            addRun( aChain.Arc( arc ), std::move( stretch.pts ) );
++    }
++}
++
++
++std::optional<SHAPE_ARC> RING_ARCS::join( const SHAPE_ARC& aA, const SHAPE_ARC& aB, const VECTOR2I* aFoot )
++{
++    if( aA.IsClockwise() != aB.IsClockwise() )
++        return std::nullopt;
++
++    const double angleA = std::abs( aA.GetCentralAngle().AsDegrees() );
++    const double angleB = std::abs( aB.GetCentralAngle().AsDegrees() );
++
++    // The longer piece knows the circle better
++    const SHAPE_ARC& wide = angleA >= angleB ? aA : aB;
++    const VECTOR2I   center = wide.GetCenter();
++    const double     radius = wide.GetRadius();
++    const double     tolerance = SHAPE_ARC::DefaultAccuracyForPCB();
++
++    std::vector<VECTOR2I> onCircle = { aA.GetP0(), aA.GetArcMid(), aA.GetP1(),
++                                       aB.GetP0(), aB.GetArcMid(), aB.GetP1() };
++
++    if( aFoot )
++        onCircle.push_back( *aFoot );
++
++    for( const VECTOR2I& pt : onCircle )
++    {
++        if( std::abs( VECTOR2D( pt - center ).EuclideanNorm() - radius ) > tolerance )
++            return std::nullopt;
++    }
++
++    // The two pieces and the chord between them, if any, must stay short of a full circle
++    const double gap = std::abs( ( EDA_ANGLE( aB.GetP0() - center ) - EDA_ANGLE( aA.GetP1() - center ) )
++                                         .Normalize180()
++                                         .AsDegrees() );
++    const double sweep = angleA + angleB + gap;
++
++    if( sweep >= 359.0 )
++        return std::nullopt;
++
++    SHAPE_ARC joined;
++    joined.ConstructFromStartEndCenter( aA.GetP0(), aB.GetP1(), center, aA.IsClockwise() );
++
++    if( std::abs( std::abs( joined.GetCentralAngle().AsDegrees() ) - sweep ) > 1.0 )
++        return std::nullopt;
++
++    return joined;
++}
++
++
++SHAPE_LINE_CHAIN RING_ARCS::Rebuild( const SHAPE_LINE_CHAIN&   aRing,
++                                     const std::set<VECTOR2I>* aJoinAt ) const
++{
++    std::vector<VECTOR2I> v;
++    v.reserve( aRing.PointCount() );
++
++    for( const VECTOR2I& pt : aRing.CPoints() )
++    {
++        if( v.empty() || v.back() != pt )
++            v.push_back( pt );
++    }
++
++    while( v.size() > 1 && v.front() == v.back() )
++        v.pop_back();
++
++    const int n = static_cast<int>( v.size() );
++
++    if( n < 3 || m_runs.empty() )
++        return SHAPE_LINE_CHAIN( v, true );
++
++    // The edge from each vertex to the next, when it goes from a run's vertex to its neighbour
++    struct STEP
++    {
++        int run = -1;
++        int from = 0;
++        int dir = 0;
++    };
++
++    std::vector<STEP> steps( n );
++
++    for( int ii = 0; ii < n; ++ii )
++    {
++        auto at = m_at.find( v[ii] );
++
++        if( at == m_at.end() )
++            continue;
++
++        const VECTOR2I& next = v[( ii + 1 ) % n];
++
++        for( const auto& [run, index] : at->second )
++        {
++            const std::vector<VECTOR2I>& pts = m_runs[run].pts;
++
++            if( index + 1 < static_cast<int>( pts.size() ) && pts[index + 1] == next )
++            {
++                steps[ii] = { run, index, 1 };
++                break;
++            }
++
++            if( index > 0 && pts[index - 1] == next )
++            {
++                steps[ii] = { run, index, -1 };
++                break;
++            }
++        }
++    }
++
++    // Edge aNext carries on along the run of edge aPrev
++    auto follows =
++            [&]( int aPrev, int aNext ) -> bool
++            {
++                const STEP& p = steps[aPrev];
++                const STEP& q = steps[aNext];
++
++                return p.run >= 0 && q.run == p.run && q.dir == p.dir && q.from == p.from + p.dir;
++            };
++
++    std::vector<PIECE> pieces;
++
++    auto addPiece =
++            [&]( int aFirst, int aEdges )
++            {
++                if( aEdges < 2 )
++                    return;
++
++                const STEP& step = steps[aFirst];
++                const RUN&  run = m_runs[step.run];
++                const int   from = step.from;
++                const int   to = from + step.dir * aEdges;
++                SHAPE_ARC   arc;
++
++                if( std::min( from, to ) == 0 && std::max( from, to ) == static_cast<int>( run.pts.size() ) - 1
++                    && run.pts.front() == run.arc.GetP0() && run.pts.back() == run.arc.GetP1() )
++                {
++                    arc = step.dir > 0 ? run.arc : run.arc.Reversed();
++                }
++                else
++                {
++                    arc.ConstructFromStartEndCenter( run.pts[from], run.pts[to], run.arc.GetCenter(),
++                                                     run.arc.IsClockwise() == ( step.dir > 0 ) );
++                }
++
++                // Only what stays an arc when it is read back (a board file, an API message): an arc
++                // too flat for a vertex of its own between its ends comes back as one segment
++                SHAPE_LINE_CHAIN probe;
++                probe.Append( arc );
++
++                if( probe.ArcCount() > 0 )
++                    pieces.push_back( { aFirst, aEdges, arc } );
++            };
++
++    // Begin at an edge along a run that doesn't carry on from the edge before it
++    int start = 0;
++
++    for( int ii = 0; ii < n; ++ii )
++    {
++        if( steps[ii].run >= 0 && !follows( ( ii + n - 1 ) % n, ii ) )
++        {
++            start = ii;
++            break;
++        }
++    }
++
++    for( int k = 0; k < n; )
++    {
++        const int first = ( start + k ) % n;
++
++        if( steps[first].run < 0 )
++        {
++            ++k;
++            continue;
++        }
++
++        int edges = 1;
++
++        while( k + edges < n && follows( ( first + edges - 1 ) % n, ( first + edges ) % n ) )
++            ++edges;
++
++        // A stretch that ends where it starts (the whole ring, or a whole circle) is two arcs
++        if( v[first] == v[( first + edges ) % n] )
++        {
++            addPiece( first, edges / 2 );
++            addPiece( ( first + edges / 2 ) % n, edges - edges / 2 );
++        }
++        else
++        {
++            addPiece( first, edges );
++        }
++
++        k += edges;
++    }
++
++    std::vector<bool> dropped( n, false );
++
++    if( aJoinAt && pieces.size() > 1 )
++    {
++        // Join each piece to the one after it (the last to the first: the ring is closed)
++        for( size_t ii = 0; ii < pieces.size() && pieces.size() > 1; )
++        {
++            const size_t    next = ( ii + 1 ) % pieces.size();
++            PIECE&          a = pieces[ii];
++            const PIECE&    b = pieces[next];
++            const int       end = ( a.first + a.edges ) % n;
++            const int       gap = ( b.first - end + n ) % n; // Edges between them
++            const VECTOR2I* foot = gap == 2 ? &v[( end + 1 ) % n] : nullptr;
++            std::optional<SHAPE_ARC> joined;
++
++            if( ( gap == 0 && aJoinAt->count( v[end] ) ) || ( foot && aJoinAt->count( *foot ) ) )
++                joined = join( a.arc, b.arc, foot );
++
++            if( !joined )
++            {
++                ++ii;
++                continue;
++            }
++
++            if( foot )
++                dropped[( end + 1 ) % n] = true;
++
++            a.arc = *joined;
++            a.edges += gap + b.edges;
++            pieces.erase( pieces.begin() + next );
++
++            if( next < ii )
++                --ii; // The first piece went into the last one, which keeps its place
++        }
++    }
++
++    // Each vertex's arcs: the one it is inside of, or the one ending and the one starting there
++    std::vector<ssize_t> inside( n, -1 );
++    std::vector<ssize_t> ending( n, -1 );
++    std::vector<ssize_t> starting( n, -1 );
++    std::vector<SHAPE_ARC> arcs;
++
++    for( const PIECE& piece : pieces )
++    {
++        const ssize_t arc = static_cast<ssize_t>( arcs.size() );
++        arcs.push_back( piece.arc );
++        starting[piece.first] = arc;
++        ending[( piece.first + piece.edges ) % n] = arc;
++
++        for( int k = 1; k < piece.edges; ++k )
++        {
++            if( !dropped[( piece.first + k ) % n] )
++                inside[( piece.first + k ) % n] = arc;
++        }
++    }
++
++    // SHAPE_LINE_CHAIN takes vertices with arcs as a Clipper path with z values
++    std::vector<CLIPPER_Z_VALUE> zValues;
++    Clipper2Lib::Path64          path;
++    path.reserve( n );
++
++    for( int ii = 0; ii < n; ++ii )
++    {
++        if( dropped[ii] )
++            continue;
++
++        std::pair<ssize_t, ssize_t> shape( -1, -1 );
++
++        if( inside[ii] >= 0 )
++            shape = { inside[ii], -1 };
++        else if( ending[ii] >= 0 && starting[ii] >= 0 )
++            shape = { ending[ii], starting[ii] };
++        else if( ending[ii] >= 0 )
++            shape = { ending[ii], -1 };
++        else if( starting[ii] >= 0 )
++            shape = { starting[ii], -1 };
++
++        int64_t z = -1;
++
++        if( shape.first >= 0 )
++        {
++            z = static_cast<int64_t>( zValues.size() );
++            zValues.emplace_back( shape );
++        }
++
++        path.emplace_back( v[ii].x, v[ii].y, z );
++    }
++
++    return SHAPE_LINE_CHAIN( path, zValues, arcs );
++}
++
++} // namespace
++
++
+ void SHAPE_POLY_SET::fractureSingle( POLYGON& paths )
+ {
++    // The fracture works on bare vertices: arcs go back on afterwards, from the vertices they had
++    std::optional<RING_ARCS> arcs;
++
++    if( paths.size() > 1 )
++    {
++        for( const SHAPE_LINE_CHAIN& path : paths )
++        {
++            if( path.ArcCount() > 0 )
++            {
++                arcs.emplace();
++                break;
++            }
++        }
++
++        if( arcs )
++        {
++            for( const SHAPE_LINE_CHAIN& path : paths )
++                arcs->Add( path );
++        }
++    }
++
+     if( ENABLECACHEFRIENDLYFRACTURE )
+-        return fractureSingleCacheFriendly( paths );
+-    fractureSingleSlow( paths );
++        fractureSingleCacheFriendly( paths );
++    else
++        fractureSingleSlow( paths );
++
++    if( arcs && paths.size() == 1 )
++        paths[0] = arcs->Rebuild( paths[0] );
+ }
+ 
+ 
+@@ -2164,17 +2597,43 @@ void SHAPE_POLY_SET::unfractureSingle( SHAPE_POLY_SET::POLYGON& aPoly )
+     SHAPE_LINE_CHAIN lc = aPoly[0];
+     lc.Simplify();
+ 
+-    // Rings are rebuilt from bare vertices, so arcs never survive unfracturing
+-    lc = SHAPE_LINE_CHAIN( lc.CPoints(), true );
++    // Rings are cut from bare vertices: arcs go back on afterwards, from the vertices they had, and
++    // the pieces of an arc that a bridge cut are joined again where the bridge was
++    std::optional<RING_ARCS>     arcs;
++    std::set<VECTOR2I> bridgeEnds;
++
++    if( lc.ArcCount() > 0 )
++    {
++        arcs.emplace();
++        arcs->Add( lc );
++
++        // A bridge's ends are the vertices the fractured ring passes twice
++        std::set<VECTOR2I> seen;
++
++        for( const VECTOR2I& pt : lc.CPoints() )
++        {
++            if( !seen.insert( pt ).second )
++                bridgeEnds.insert( pt );
++        }
++    }
++
++    SHAPE_LINE_CHAIN bare( lc.CPoints(), true );
+ 
+     std::vector<SHAPE_LINE_CHAIN> rings;
+ 
+-    if( !splitAtBridges( lc, rings ) || rings.empty() )
++    if( !splitAtBridges( bare, rings ) || rings.empty() )
+     {
+-        aPoly[0] = std::move( lc );
++        // No bridges: the ring is the polygon as it was
++        aPoly[0] = arcs ? std::move( lc ) : std::move( bare );
+         return;
+     }
+ 
++    if( arcs )
++    {
++        for( SHAPE_LINE_CHAIN& ring : rings )
++            ring = arcs->Rebuild( ring, &bridgeEnds );
++    }
++
+     auto outline = std::max_element( rings.begin(), rings.end(),
+                                      []( const SHAPE_LINE_CHAIN& aA, const SHAPE_LINE_CHAIN& aB )
+                                      {

@@ -8,20 +8,43 @@
 //   The peer answers per change; accepted changes become part of `acked`, rejected ones stay out (so they are
 //   offered again with the next proposal, until the board changes them back).
 // - Peer -> SharedCopper: a proposal is read into core changes (model.ts McadChange) and checked on the board now
-//   (a dry run: which changes apply). Someone with the board open accepts or rejects each change; the accepted
-//   ones go in as one server group (session.applyMcad), journaled and broadcast like an import, and the peer gets
-//   the answer. What the board made of an accepted change (a zone's arcs as corners, say) is not put in `acked`:
-//   the next proposal to the peer sends the board's version, which the peer takes as the object's new state.
+//   (a dry run: which changes apply), with each change's numbers, items and box for the review (lines.ts).
+//   Someone with the board open accepts or rejects each change; the accepted ones go in as one server group
+//   (session.applyMcad), journaled and broadcast like an import, and the peer gets the answer. What the board
+//   made of an accepted change (a zone's arcs as corners, say) is not put in `acked`: the next proposal to the
+//   peer sends the board's version, which the peer takes as the object's new state.
+// - The review panel (docs/design/mcad-panel.md) sees a peer's waiting proposals merged: for something more than
+//   one of them changes, the newest wins and the older change is answered "superseded". A change applies only
+//   if the dry run on the board now says so and the board hasn't changed its items since the proposal came
+//   ("skipped" until answered no). Its preview is a History plan of the checked changes (session.planOps).
+// - Links: a peer that calls the API itself (the SolidWorks add-in) gets a link code when it is linked, shown
+//   once; its calls carry it (authorize). A file peer's files go through the board's pages instead.
+// - Every page of the board hears of proposals arriving and being answered, and of changes to the peers
+//   (`notify`: session.mcadNotice).
 
-import { randomUUID } from "node:crypto";
-import type { ApplyOp, CapturedOp, OpSource } from "../../../app/src/collab/protocol.ts";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type {
+  ApplyOp,
+  CapturedOp,
+  HistoryPlan,
+  McadChangeLine,
+  McadNotice,
+  McadPeerInfo,
+  McadPeerStatus,
+  McadReview,
+  McadReviewChange,
+  OpSource,
+  PlanConflict,
+} from "../../../app/src/collab/protocol.ts";
 import type { BlobStore } from "../blobs.ts";
 import type { McadMessageRow, McadPeerRow, MetaDb } from "../db.ts";
 import { withDoc, type DocHost } from "../doc-host.ts";
+import type { DocSession } from "../session.ts";
 import type { McadApplyResult } from "./board-side.ts";
 import { diffObjects, objectsOf, type McadObject, type ObjectChange } from "./diff.ts";
-import { formatOf, type Answer, type ExternalId, type ReadProposal, type WriteContext } from "./format.ts";
-import type { McadChange, McadExportOptions, McadModel } from "./model.ts";
+import { formatOf, type Answer, type ExternalId, type ReadChange, type ReadProposal, type WriteContext } from "./format.ts";
+import { changeLine, pendingText } from "./lines.ts";
+import type { McadChange, McadChangeResult, McadExportOptions, McadModel } from "./model.ts";
 import type { BoardSnapshot } from "../router/router.ts";
 
 /** The core work the exchange needs, on some core (Jobs.mcad on the server, a core in process in tests). */
@@ -32,12 +55,14 @@ export interface McadBoardSide {
 
 /** What a stored message holds, for lists and the review panel. */
 export interface MessageSummary {
-  /** Proposals: one line per change. */
-  changes?: { id: string; what: string; ok?: boolean; error?: string; accepted?: boolean }[];
+  /** Proposals: one line per change (lines.ts). */
+  changes?: McadChangeLine[];
   /** Changes the format read but SharedCopper can't apply (answered "rejected"). */
   refused?: { id: string; what: string; why: string }[];
   /** The proposal's own id in the format (IDX: the message's identifier). */
   proposal?: string;
+  /** The person's note on a proposal from the peer. */
+  comment?: string;
   objects?: number;
 }
 
@@ -54,34 +79,90 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 /** Plans that lose the race with a live edit are made again this many times. */
 const APPLY_TRIES = 5;
+/** Why a change is skipped (docs/design/mcad-panel.md: "Skipped: changed on the board since"). */
+const STALE = "changed on the board since";
+const TOGETHER = "sent together with a change that doesn't apply";
+const SUPERSEDED = "superseded by a newer change";
+/** Reviews kept per peer (one per state of its proposals and the board). */
+const REVIEWS_KEPT = 4;
 
 type Objects = Map<string, McadObject>;
+
+/** A waiting proposal, read. */
+interface Pending {
+  row: McadMessageRow;
+  read: ReadProposal;
+  lines: Map<string, McadChangeLine>;
+}
+
+/** A change of a waiting proposal, as the review and the answer see it. */
+interface Entry {
+  /** "<n>:<change id>" */
+  key: string;
+  /** "<n>:<group>" */
+  group: string;
+  p: Pending;
+  rc: ReadChange;
+  line: McadChangeLine;
+}
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest();
 
 export class McadExchange {
   private readonly db: MetaDb;
   private readonly blobs: BlobStore;
   private readonly docs: DocHost;
   private readonly side: McadBoardSide;
+  private readonly notify: (board: string, n: McadNotice) => void;
+  /** Recent reviews, by peer: the review of the same proposals at the same board seq is the same. */
+  private readonly reviews = new Map<string, { key: string; review: McadReview }[]>();
+  /** The last status of each board's peers, at a board seq. */
+  private readonly statuses = new Map<string, { seq: number; status: McadPeerStatus[] }>();
 
-  constructor(db: MetaDb, blobs: BlobStore, docs: DocHost, side: McadBoardSide) {
+  constructor(db: MetaDb, blobs: BlobStore, docs: DocHost, side: McadBoardSide, notify: (board: string, n: McadNotice) => void = () => {}) {
     this.db = db;
     this.blobs = blobs;
     this.docs = docs;
     this.side = side;
+    this.notify = notify;
   }
 
   // ---- Peers
 
-  addPeer(board: string, name: string, format: string, by: string | null): McadPeerRow {
+  /**
+   * Link a peer. @a link "api": it calls the API itself and gets a link code (`token`, returned only here) that
+   * its calls must carry; "file": its files go through the board's pages. Default: "api" for IDX 4.5 (our
+   * SolidWorks add-in), "file" otherwise.
+   */
+  addPeer(board: string, name: string, format: string, by: string | null, link?: "api" | "file"): McadPeerInfo & { token?: string } {
     formatOf(format); // throws for an unknown one
     if (!this.db.board(board)) throw new McadError(404, "no such board");
-    const row: McadPeerRow = { id: randomUUID(), board, name, format, createdAt: Date.now(), createdBy: by, lastSeen: null, syncedSeq: null };
+    const kind = link ?? (format === "idx-4.5" ? "api" : "file");
+    const token = kind === "api" ? randomBytes(24).toString("base64url") : undefined;
+    const row: McadPeerRow = {
+      id: randomUUID(),
+      board,
+      name,
+      format,
+      createdAt: Date.now(),
+      createdBy: by,
+      lastSeen: null,
+      syncedSeq: null,
+      tokenHash: token ? sha256(token).toString("hex") : null,
+    };
     this.db.addMcadPeer(row);
-    return row;
+    this.statuses.delete(board);
+    this.notify(board, { event: "peers", peer: row.id, name });
+    return { ...this.info(row), ...(token ? { token } : {}) };
   }
 
-  peers(board: string) {
-    return this.db.mcadPeers(board);
+  /** The board's peers, as pages see them (never their link codes). */
+  peers(board: string): McadPeerInfo[] {
+    return this.db.mcadPeers(board).map((p) => this.info(p));
+  }
+
+  peerInfo(board: string, id: string): McadPeerInfo {
+    return this.info(this.peer(board, id));
   }
 
   peer(board: string, id: string): McadPeerRow {
@@ -90,9 +171,40 @@ export class McadExchange {
     return p;
   }
 
+  /** Whether peer @a id of @a board exists and has a link code (an "api" peer: its own calls carry the code,
+   *  which stands in for an account; main.ts). */
+  hasLinkCode(board: string, id: string): boolean {
+    const p = this.db.mcadPeer(id);
+    return !!p && p.board === board && !!p.tokenHash;
+  }
+
+  /**
+   * A call of the peer's own (baseline, pull, answer, proposals): a peer with a link code must send it
+   * (@a token, from Authorization: Bearer). A file peer's calls come from the board's pages.
+   */
+  authorize(board: string, id: string, token: string | null) {
+    const p = this.peer(board, id);
+    if (!p.tokenHash) return p;
+    if (!token) throw new McadError(401, "this MCAD tool must send its link code (Authorization: Bearer <code>)");
+    const want = Buffer.from(p.tokenHash, "hex");
+    const got = sha256(token);
+    if (want.length !== got.length || !timingSafeEqual(want, got)) throw new McadError(403, "wrong link code for this MCAD tool");
+    return p;
+  }
+
+  rename(board: string, id: string, name: string) {
+    const p = this.peer(board, id);
+    this.db.setMcadPeer(p.id, { name });
+    this.notify(board, { event: "peers", peer: p.id, name });
+    return this.peerInfo(board, id);
+  }
+
   removePeer(board: string, id: string) {
-    this.peer(board, id);
+    const p = this.peer(board, id);
     this.db.removeMcadPeer(id);
+    this.reviews.delete(p.id);
+    this.statuses.delete(board);
+    this.notify(board, { event: "peers", peer: p.id, name: p.name });
   }
 
   messages(board: string, peer: string): McadMessageRow[] {
@@ -106,6 +218,40 @@ export class McadExchange {
     const data = await this.blobs.get(row.blob);
     if (!data) throw new Error(`message ${n} of MCAD peer ${p.id}: blob ${row.blob} is missing`);
     return { row, text: dec.decode(data), mime: formatOf(p.format).mime };
+  }
+
+  /**
+   * Each peer against the board now: no baseline yet, or what changed on the board since its model (the
+   * footprints' pads and holes, which move with them, are not listed apart).
+   */
+  async status(board: string): Promise<McadPeerStatus[]> {
+    const peers = this.db.mcadPeers(board);
+    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    if (seq === null) throw new McadError(404, "no such board");
+    const cached = this.statuses.get(board);
+    if (cached?.seq === seq && cached.status.length === peers.length && cached.status.every((s, i) => s.peer === peers[i].id)) return cached.status;
+    let now: Objects | null = null;
+    const out: McadPeerStatus[] = [];
+    for (const p of peers) {
+      const acked = await this.acked(p);
+      if (!acked) {
+        out.push({ peer: p.id, pending: null });
+        continue;
+      }
+      if (p.syncedSeq === seq) {
+        out.push({ peer: p.id, pending: [] });
+        continue;
+      }
+      now ??= objectsOf((await this.exportNow(board)).model);
+      const changes = diffObjects(acked, now);
+      const moved = new Set(changes.filter((c) => c.now.kind === "component").map((c) => c.now.key));
+      const own = (c: ObjectChange) =>
+        (c.now.kind === "hole" && !!c.now.value.owner && moved.has(c.now.value.owner)) ||
+        (c.now.kind === "copper" && c.now.value.class === "PAD" && moved.has(c.now.value.owner));
+      out.push({ peer: p.id, pending: changes.filter((c) => !own(c)).map(pendingText) });
+    }
+    this.statuses.set(board, { seq, status: out });
+    return out;
   }
 
   // ---- SharedCopper -> peer
@@ -122,6 +268,7 @@ export class McadExchange {
     await this.setAcked(p, objects);
     this.db.setMcadIds(p.id, ctx.ids);
     this.db.setMcadPeer(p.id, { syncedSeq: seq });
+    this.peersChanged(p);
     return { n, seq, text, mime: f.mime };
   }
 
@@ -137,6 +284,7 @@ export class McadExchange {
     const ids = this.db.mcadIds(p.id);
     const changes = diffObjects(acked, now).map((c) => (c.change === "added" && ids.has(objectKey(c.now)) ? { ...c, change: "modified" as const } : c));
     for (const m of this.db.mcadMessages(p.id)) if (m.direction === "out" && m.kind === "proposal" && m.status === "pending") this.db.setMcadMessageStatus(p.id, m.n, "answered");
+    this.peersChanged(p);
     if (!changes.length) return null;
     const ctx = this.context(p, name, by, model);
     const { id, text } = f.writeProposal(changes, ctx);
@@ -154,10 +302,7 @@ export class McadExchange {
     const p = this.touch(board, peer);
     const f = formatOf(p.format);
     const answer = f.readAnswer(text);
-    const proposal = this.db
-      .mcadMessages(p.id)
-      .filter((m) => m.direction === "out" && m.kind === "proposal")
-      .find((m) => (m.summary as MessageSummary).proposal === answer.proposal);
+    const proposal = this.ourProposal(p, answer.proposal);
     if (!proposal) throw new McadError(404, `no proposal "${answer.proposal}" was sent to this peer`);
     if (proposal.status !== "pending") throw new McadError(409, `proposal ${proposal.n} was already answered or replaced by a newer one`);
     const offer = JSON.parse(dec.decode((await this.blobs.get(this.key(p, `${proposal.n}.offer.json`)))!)) as { changes: ObjectChange[]; ids: Record<string, ExternalId | null> };
@@ -180,6 +325,7 @@ export class McadExchange {
     const n = await this.store(p, { direction: "in", kind: "response", status: "done", seq: proposal.seq, by: p.name, answers: proposal.n, summary }, f.ext, text);
     this.db.setMcadMessageStatus(p.id, proposal.n, "answered");
     if (taken === offered.length) this.db.setMcadPeer(p.id, { syncedSeq: proposal.seq });
+    this.peersChanged(p);
     return { n, accepted: taken, rejected: offered.length - taken };
   }
 
@@ -196,107 +342,304 @@ export class McadExchange {
     const results = new Map(dry.results.map((r) => [r.id, r]));
     const summary: MessageSummary = {
       proposal: read.id,
-      changes: read.changes.map((c) => ({ id: c.change.id, what: c.what, ok: results.get(c.change.id)?.ok ?? false, error: results.get(c.change.id)?.error })),
+      changes: read.changes.map((c) => ({ ...changeLine(c, model), ok: results.get(c.change.id)?.ok ?? false, error: results.get(c.change.id)?.error })),
       refused: read.refused,
+      ...(read.comment ? { comment: read.comment } : {}),
     };
     const n = await this.store(p, { direction: "in", kind: "proposal", status: "pending", seq: snapshot!.seq, by: p.name, answers: null, summary }, f.ext, text);
     await this.blobs.put(this.key(p, `${n}.read.json`), enc.encode(JSON.stringify(read)));
+    this.notify(board, { event: "proposal", peer: p.id, name: p.name, proposals: [n] });
     return { n, summary };
   }
 
+  /** A file the board's page uploads for a file peer: the peer's answer to one of our proposals, or its own. */
+  async receive(board: string, peer: string, text: string) {
+    const p = this.peer(board, peer);
+    let answers: McadMessageRow | undefined;
+    try {
+      answers = this.ourProposal(p, formatOf(p.format).readAnswer(text).proposal);
+    } catch {
+      answers = undefined; // not an answer this format can read: a proposal, then
+    }
+    if (answers) return { kind: "answer" as const, ...(await this.peerAnswer(board, peer, text)) };
+    return { kind: "proposal" as const, ...(await this.propose(board, peer, text)) };
+  }
+
   /**
-   * Answer a peer's proposal @a n: the changes in @a accept go into the board as one group by @a by (those that
-   * still apply), the rest are rejected. The answer is stored for the peer to fetch.
+   * Answer a peer's proposal @a n: the changes in @a accept (change ids) go into the board as one group by @a by
+   * (those that still apply), the rest are rejected. The answer is stored for the peer to fetch.
    */
   async answer(board: string, peer: string, n: number, accept: string[], by: string) {
     const p = this.peer(board, peer);
-    const f = formatOf(p.format);
     const row = this.db.mcadMessage(p.id, n);
     if (!row || row.direction !== "in" || row.kind !== "proposal") throw new McadError(404, "no such proposal from this peer");
     if (row.status !== "pending") throw new McadError(409, "that proposal was already answered");
-    const read = JSON.parse(dec.decode((await this.blobs.get(this.key(p, `${n}.read.json`)))!)) as ReadProposal;
-    const wanted = new Set(accept);
-    for (const id of wanted) if (!read.changes.some((c) => c.change.id === id)) throw new McadError(400, `the proposal has no change "${id}"`);
-    // A transaction is accepted whole or not at all (IDX: EDMDTransaction is atomic)
-    for (const c of read.changes)
-      if (wanted.has(c.change.id)) {
-        const partners = read.changes.filter((o) => o.group === c.group);
-        if (partners.some((o) => !wanted.has(o.change.id))) throw new McadError(400, `change "${c.change.id}" comes with ${partners.length - 1} other change(s) the peer sent together: accept all of them or none`);
-      }
-    const chosen = read.changes.filter((c) => wanted.has(c.change.id));
+    const pending = await this.read(p, row);
+    for (const id of accept) if (!pending.read.changes.some((c) => c.change.id === id)) throw new McadError(400, `the proposal has no change "${id}"`);
+    const r = await this.settle(board, p, [pending], new Set(accept.map((id) => `${n}:${id}`)), by);
+    const out = r.answered[0];
+    return { n: out.n, seq: r.seq, accepted: r.accepted.map((k) => k.slice(k.indexOf(":") + 1)), text: out.text, mime: r.mime };
+  }
 
-    let applied: { seq: number; results: McadApplyResult["results"] } | null = null;
+  // ---- The review panel: a peer's waiting proposals, merged
+
+  /** The peer's waiting proposals, merged, each change checked against the board now. */
+  async review(board: string, peer: string): Promise<McadReview> {
+    const p = this.peer(board, peer);
+    const pending = await this.pending(p);
+    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    if (seq === null) throw new McadError(404, "no such board");
+    const key = `${pending.map((x) => x.row.n).join(",")}@${seq}`;
+    const kept = this.reviews.get(p.id) ?? [];
+    const hit = kept.find((r) => r.key === key);
+    if (hit) return { ...hit.review, peer: this.info(p) };
+    const { live, superseded } = merge(pending);
+    const checked = live.length ? await this.check(board, live) : { seq, results: new Map<string, { ok: boolean; why?: string }>() };
+    const review: McadReview = {
+      peer: this.info(p),
+      seq: checked.seq,
+      proposals: pending.map((x) => ({ n: x.row.n, at: x.row.at, by: x.row.by, ...((x.row.summary as MessageSummary).comment ? { comment: (x.row.summary as MessageSummary).comment } : {}) })),
+      changes: live.map((e): McadReviewChange => {
+        const r = checked.results.get(e.key) ?? { ok: false, why: "not checked" };
+        return { ...e.line, key: e.key, n: e.p.row.n, group: e.group, ok: r.ok, ...(r.why ? { why: r.why } : {}) };
+      }),
+      refused: pending.flatMap((x) => x.read.refused.map((r) => ({ key: `${x.row.n}:${r.id}`, n: x.row.n, id: r.id, what: r.what, why: r.why }))),
+      superseded: superseded.map((e) => ({ key: e.key, n: e.p.row.n, id: e.rc.change.id, what: e.rc.what })),
+    };
+    if (checked.seq === seq) this.reviews.set(p.id, [{ key, review }, ...kept].slice(0, REVIEWS_KEPT));
+    return review;
+  }
+
+  /**
+   * What accepting @a accept (review keys) of the peer's waiting proposals @a proposals would do: a History plan
+   * (ops, diff, counts, the result board, the checked changes that don't apply as conflicts).
+   */
+  async plan(board: string, peer: string, accept: string[], proposals: number[]): Promise<HistoryPlan> {
+    const p = this.peer(board, peer);
+    const pending = await this.pendingAre(p, proposals);
+    const { chosen } = this.choose(pending, new Set(accept));
+    const source = this.source(p, pending);
+    for (let i = 0; i < APPLY_TRIES; i++) {
+      const plan = await withDoc(this.docs, board, async (doc) => {
+        const planned = await this.planOn(doc, chosen);
+        const conflicts: PlanConflict[] = [];
+        for (const r of planned.results) {
+          const e = chosen.find((x) => x.key === r.id);
+          if (r.ok || !e?.line.kiids?.length) continue;
+          conflicts.push({ kiid: e.line.kiids[0], type: "", label: e.line.what, reason: "changed", by: null, taken: false });
+        }
+        return doc.planOps(planned.snap.seq, planned.ops, source, conflicts);
+      });
+      if (plan) return plan;
+    }
+    throw new McadError(409, "the board kept changing; try again");
+  }
+
+  /**
+   * Answer the peer's waiting proposals @a proposals (all of them: 409 if that is not the list now, so nobody
+   * answers a proposal they haven't seen): @a accept (review keys) go into the board as one group by @a by,
+   * named @a gid when the page asks (it takes the group onto its undo stack); everything else is answered no.
+   */
+  async answerReview(board: string, peer: string, accept: string[], proposals: number[], by: string, gid?: string) {
+    const p = this.peer(board, peer);
+    const pending = await this.pendingAre(p, proposals);
+    const r = await this.settle(board, p, pending, new Set(accept), by, gid);
+    return { seq: r.seq, accepted: r.accepted.length, rejected: r.total - r.accepted.length, proposals: pending.map((x) => x.row.n) };
+  }
+
+  // ---- Internals
+
+  private info(p: McadPeerRow): McadPeerInfo {
+    const waiting = this.db.mcadMessages(p.id).filter((m) => m.direction === "in" && m.kind === "proposal" && m.status === "pending").length;
+    return {
+      id: p.id,
+      board: p.board,
+      name: p.name,
+      format: p.format,
+      link: p.tokenHash ? "api" : "file",
+      createdAt: p.createdAt,
+      createdBy: p.createdBy,
+      lastSeen: p.lastSeen,
+      syncedSeq: p.syncedSeq,
+      waiting,
+    };
+  }
+
+  private peersChanged(p: McadPeerRow) {
+    this.statuses.delete(p.board);
+    this.notify(p.board, { event: "peers", peer: p.id, name: p.name });
+  }
+
+  /** Our proposal a peer's answer names. */
+  private ourProposal(p: McadPeerRow, id: string) {
+    return this.db
+      .mcadMessages(p.id)
+      .filter((m) => m.direction === "out" && m.kind === "proposal")
+      .find((m) => (m.summary as MessageSummary).proposal === id);
+  }
+
+  private async read(p: McadPeerRow, row: McadMessageRow): Promise<Pending> {
+    const read = JSON.parse(dec.decode((await this.blobs.get(this.key(p, `${row.n}.read.json`)))!)) as ReadProposal;
+    const lines = new Map(((row.summary as MessageSummary).changes ?? []).map((l) => [l.id, l]));
+    return { row, read, lines };
+  }
+
+  /** The peer's waiting proposals, oldest first. */
+  private async pending(p: McadPeerRow) {
+    const rows = this.db.mcadMessages(p.id).filter((m) => m.direction === "in" && m.kind === "proposal" && m.status === "pending");
+    return Promise.all(rows.map((r) => this.read(p, r)));
+  }
+
+  /** The waiting proposals, which must be exactly @a ns. */
+  private async pendingAre(p: McadPeerRow, ns: number[]) {
+    const pending = await this.pending(p);
+    const want = [...new Set(ns)].sort((a, b) => a - b);
+    if (!pending.length) throw new McadError(409, "nothing is waiting from this MCAD tool: it was answered meanwhile");
+    if (want.join(",") !== pending.map((x) => x.row.n).join(",")) throw new McadError(409, "the MCAD tool's proposal changed meanwhile: review it again");
+    return pending;
+  }
+
+  /** The changes @a accept names, checked: whole transactions, nothing superseded or unknown. */
+  private choose(pending: Pending[], accept: Set<string>) {
+    const { live, superseded } = merge(pending);
+    const known = new Set([...live, ...superseded].map((e) => e.key));
+    for (const k of accept) {
+      if (!known.has(k)) throw new McadError(400, `the proposal has no change "${k}"`);
+      if (superseded.some((e) => e.key === k)) throw new McadError(400, `change "${k}" is superseded by a newer one`);
+    }
+    for (const e of live)
+      if (accept.has(e.key)) {
+        const partners = live.filter((o) => o.group === e.group);
+        if (partners.some((o) => !accept.has(o.key)))
+          throw new McadError(400, `change "${e.key}" comes with ${partners.length - 1} other change(s) the peer sent together: accept all of them or none`);
+      }
+    return { live, superseded, chosen: live.filter((e) => accept.has(e.key)) };
+  }
+
+  private source(p: McadPeerRow, pending: Pending[]): OpSource {
+    const ns = pending.map((x) => x.row.n);
+    return { doc: `mcad:${p.id}`, seq: ns[ns.length - 1], what: `MCAD changes (${p.name})`, ...(ns.length > 1 ? { seqs: ns } : {}) };
+  }
+
+  /**
+   * The ops that put @a chosen into the board now, on @a doc's snapshot: a change whose items the board changed
+   * since its proposal is skipped, and a transaction with a change that doesn't apply goes out whole. Every
+   * chosen change has a result (by key).
+   */
+  private async planOn(doc: DocSession, chosen: Entry[]) {
+    const snap = doc.boardSnapshot();
+    const changed = new Map<number, Set<string>>();
+    for (const e of chosen) if (!changed.has(e.p.row.seq)) changed.set(e.p.row.seq, doc.changesSince(e.p.row.seq).kiids);
+    const failed: McadChangeResult[] = [];
+    let todo = chosen;
+    const out = (groups: Set<string>) => {
+      for (const e of todo) if (groups.has(e.group) && !failed.some((f) => f.id === e.key)) failed.push({ id: e.key, ok: false, error: TOGETHER });
+      todo = todo.filter((e) => !groups.has(e.group));
+    };
+    const stale = chosen.filter((e) => e.line.kiids?.some((k) => changed.get(e.p.row.seq)!.has(k)));
+    for (const e of stale) failed.push({ id: e.key, ok: false, error: STALE });
+    out(new Set(stale.map((e) => e.group)));
+    const run = () => (todo.length ? this.side.apply(snap, todo.map((e) => ({ ...e.rc.change, id: e.key }) as McadChange)) : Promise.resolve({ seq: snap.seq, ops: [], results: [] } as McadApplyResult));
+    let plan = await run();
+    for (;;) {
+      const bad = todo.filter((e) => !plan.results.find((r) => r.id === e.key)?.ok);
+      if (!bad.length) break;
+      for (const e of bad) failed.push(plan.results.find((r) => r.id === e.key) ?? { id: e.key, ok: false, error: "not applied" });
+      out(new Set(bad.map((e) => e.group)));
+      plan = await run();
+    }
+    return { snap, ops: plan.ops.map(applyOpOf), results: [...plan.results, ...failed] };
+  }
+
+  /** Which of @a live apply to the board now (planOn's rules, all at once), and why not. */
+  private async check(board: string, live: Entry[]) {
+    const r = await withDoc(this.docs, board, async (doc) => {
+      const planned = await this.planOn(doc, live);
+      return { seq: planned.snap.seq, results: new Map(planned.results.map((x) => [x.id, { ok: x.ok, ...(x.ok ? {} : { why: x.error ?? "doesn't apply" }) }])) };
+    });
+    if (!r) throw new McadError(404, "no such board");
+    return r;
+  }
+
+  /**
+   * Answer @a pending (the proposals of peer @a p): the changes @a accept names (review keys) go into the board as
+   * one group by @a by (those that still apply), the rest are answered no (superseded ones saying so), each
+   * proposal's answer stored for the peer.
+   */
+  private async settle(board: string, p: McadPeerRow, pending: Pending[], accept: Set<string>, by: string, gid?: string) {
+    const f = formatOf(p.format);
+    const { live, superseded, chosen } = this.choose(pending, accept);
+    const source = this.source(p, pending);
+
+    let applied: { seq: number; results: McadChangeResult[] } | null = null;
     if (chosen.length) {
-      const source: OpSource = { doc: `mcad:${p.id}`, seq: n, what: `MCAD changes (${p.name})` };
       for (let i = 0; !applied && i < APPLY_TRIES; i++) {
         const r = await withDoc(this.docs, board, async (doc) => {
-          const snap = doc.boardSnapshot();
-          // A transaction with a change that does not apply goes out whole before anything is applied
-          let todo = chosen;
-          let plan = await this.side.apply(snap, todo.map((c) => c.change));
-          for (;;) {
-            const failed = new Set(todo.filter((c) => !plan.results.find((x) => x.id === c.change.id)?.ok).map((c) => c.group));
-            if (!failed.size || todo.every((c) => failed.has(c.group))) break;
-            const failedResults = plan.results.filter((x) => failed.has(todo.find((c) => c.change.id === x.id)!.group));
-            todo = todo.filter((c) => !failed.has(c.group));
-            plan = await this.side.apply(snap, todo.map((c) => c.change));
-            plan = { ...plan, results: [...plan.results, ...failedResults.map((x) => (x.ok ? { ...x, ok: false, error: "sent together with a change that does not apply" } : x))] };
-          }
-          if (todo.length && todo.every((c) => !plan.results.find((x) => x.id === c.change.id)?.ok)) plan = { ...plan, ops: [] };
-          const ops = plan.ops.map(applyOpOf);
-          if (!ops.length) return { seq: snap.seq, results: plan.results };
-          const done = doc.applyMcad(snap.seq, ops, by, source);
+          const planned = await this.planOn(doc, chosen);
+          if (!planned.ops.length) return { seq: planned.snap.seq, results: planned.results };
+          const done = doc.applyMcad(planned.snap.seq, planned.ops, by, source, gid);
           if (!done.ok) {
             if ("moved" in done && done.moved) return null; // a live edit came first: plan again
             throw new McadError(409, done.error);
           }
-          return { seq: done.seq, results: plan.results };
+          return { seq: done.seq, results: planned.results };
         });
         if (r === null && i === APPLY_TRIES - 1) throw new McadError(409, "the board kept changing; try again");
         applied = r;
       }
     }
-
     const results = new Map((applied?.results ?? []).map((r) => [r.id, r]));
-    const answer: Answer = { proposal: read.id, accepted: new Map(), comments: new Map() };
-    for (const c of read.changes) {
-      const r = results.get(c.change.id);
-      const ok = wanted.has(c.change.id) && r?.ok === true;
-      answer.accepted.set(c.change.id, ok);
-      if (wanted.has(c.change.id) && !ok) answer.comments!.set(c.change.id, r?.error ?? "not applied");
-    }
-    // A transaction is answered whole
-    for (const c of read.changes)
-      if (!answer.accepted.get(c.change.id))
-        for (const o of read.changes) if (o.group === c.group && answer.accepted.get(o.change.id)) answer.accepted.set(o.change.id, false);
-    for (const r of read.refused) {
-      answer.accepted.set(r.id, false);
-      answer.comments!.set(r.id, r.why);
-    }
+    const ok = (e: Entry) => accept.has(e.key) && results.get(e.key)?.ok === true;
+    const gone = new Set(superseded.map((e) => e.key));
 
     // New objects: the peer's identifiers now name the board's new items
     const ids = new Map<string, ExternalId | null>();
     const known = this.db.mcadIds(p.id);
-    for (const c of read.changes) {
-      const r = results.get(c.change.id);
-      if (!answer.accepted.get(c.change.id) || !r?.kiids?.length) continue;
+    for (const e of live) {
+      const r = results.get(e.key);
+      if (!ok(e) || !r?.kiids?.length) continue;
       // A new item is the board's (its KIID), whatever the peer called it
-      const made = (c.change.op === "copper" || c.change.op === "keepout") && !c.change.kiid;
-      const object = made ? newObjectKey(c.change, r.kiids[0]) : c.object;
-      if (object) ids.set(object, { external: c.external, sequence: c.sequence ?? (known.get(object)?.sequence ?? 0) + 1 });
+      const made = (e.rc.change.op === "copper" || e.rc.change.op === "keepout") && !e.rc.change.kiid;
+      const object = made ? newObjectKey(e.rc.change, r.kiids[0]) : e.rc.object;
+      if (object) ids.set(object, { external: e.rc.external, sequence: e.rc.sequence ?? (known.get(object)?.sequence ?? 0) + 1 });
     }
     this.db.setMcadIds(p.id, ids);
 
     const name = this.db.board(board)?.name ?? board;
-    const text = f.writeAnswer(answer, read, this.context(p, name, by));
-    const summary = { ...(row.summary as MessageSummary) };
-    summary.changes = summary.changes?.map((c) => ({ ...c, accepted: answer.accepted.get(c.id) === true }));
-    const out = await this.store(p, { direction: "out", kind: "response", status: "done", seq: applied?.seq ?? row.seq, by, answers: n, summary }, f.ext, text);
-    this.db.setMcadMessageStatus(p.id, n, "answered");
-    return { n: out, seq: applied?.seq ?? null, accepted: [...answer.accepted].filter(([, v]) => v).map(([k]) => k), text, mime: f.mime };
+    const answered: { n: number; answers: number; text: string }[] = [];
+    let total = 0;
+    for (const x of pending) {
+      const n = x.row.n;
+      const answer: Answer = { proposal: x.read.id, accepted: new Map(), comments: new Map() };
+      for (const c of x.read.changes) {
+        const key = `${n}:${c.change.id}`;
+        const e = live.find((l) => l.key === key);
+        const yes = !!e && ok(e);
+        answer.accepted.set(c.change.id, yes);
+        if (gone.has(key)) answer.comments!.set(c.change.id, SUPERSEDED);
+        else if (accept.has(key) && !yes) answer.comments!.set(c.change.id, results.get(key)?.error ?? "not applied");
+      }
+      // A transaction is answered whole
+      for (const c of x.read.changes)
+        if (!answer.accepted.get(c.change.id))
+          for (const o of x.read.changes) if (o.group === c.group && answer.accepted.get(o.change.id)) answer.accepted.set(o.change.id, false);
+      for (const r of x.read.refused) {
+        answer.accepted.set(r.id, false);
+        answer.comments!.set(r.id, r.why);
+      }
+      total += answer.accepted.size;
+      const text = f.writeAnswer(answer, x.read, this.context(p, name, by));
+      const summary = { ...(x.row.summary as MessageSummary) };
+      summary.changes = summary.changes?.map((c) => ({ ...c, accepted: answer.accepted.get(c.id) === true }));
+      const out = await this.store(p, { direction: "out", kind: "response", status: "done", seq: applied?.seq ?? x.row.seq, by, answers: n, summary }, f.ext, text);
+      this.db.setMcadMessageStatus(p.id, n, "answered");
+      answered.push({ n: out, answers: n, text });
+    }
+    const accepted = live.filter(ok).map((e) => e.key);
+    this.reviews.delete(p.id);
+    this.notify(board, { event: "answered", peer: p.id, name: p.name, by, accepted: accepted.length, rejected: total - accepted.length, proposals: pending.map((x) => x.row.n) });
+    return { seq: applied?.seq ?? null, accepted, total, answered, mime: f.mime };
   }
-
-  // ---- Internals
 
   private touch(board: string, peer: string) {
     const p = this.peer(board, peer);
@@ -337,6 +680,25 @@ export class McadExchange {
   private async setAcked(p: McadPeerRow, objects: Objects) {
     await this.blobs.put(this.key(p, "acked.json"), enc.encode(JSON.stringify(Object.fromEntries(objects))));
   }
+}
+
+/**
+ * A peer's waiting proposals as one: every change keyed "<n>:<id>"; for something more than one proposal
+ * changes, the newest proposal's change wins and the older ones are superseded (with their whole transaction:
+ * the peer sends a transaction to be taken whole).
+ */
+function merge(pending: Pending[]) {
+  const all: Entry[] = pending.flatMap((p) =>
+    p.read.changes.map((rc) => {
+      const line = p.lines.get(rc.change.id) ?? { id: rc.change.id, what: rc.what };
+      return { key: `${p.row.n}:${rc.change.id}`, group: `${p.row.n}:${rc.group}`, p, rc, line };
+    }),
+  );
+  const what = (e: Entry) => e.line.object ?? e.rc.object ?? `peer:${e.rc.external}`;
+  const newest = new Map<string, number>();
+  for (const e of all) newest.set(what(e), Math.max(newest.get(what(e)) ?? 0, e.p.row.n));
+  const old = new Set(all.filter((e) => newest.get(what(e))! > e.p.row.n).map((e) => e.group));
+  return { live: all.filter((e) => !old.has(e.group)), superseded: all.filter((e) => old.has(e.group)) };
 }
 
 /** The key objectsOf gives an object. */

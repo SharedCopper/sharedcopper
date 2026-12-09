@@ -241,7 +241,8 @@ export interface NetChange {
 export interface HistoryPlan {
   /** For the result board: GET .../history/plans/<id>/board (kept a few minutes). */
   id: string;
-  mode: PlanRequest["mode"];
+  /** "mcad": an MCAD tool's proposed changes (POST .../mcad/<peer>/review/plan), planned the same way. */
+  mode: PlanRequest["mode"] | "mcad";
   doc: string;
   /** The document's seq the plan was computed at (apply only there). */
   seq: number;
@@ -260,6 +261,110 @@ export interface HistoryPlan {
   /** Server time, ms, and where it went (rebuild, states, copy, apply, diff, save). */
   ms: number;
   phases?: Record<string, number>;
+}
+
+// ---- MCAD sync (plans/mcad-sync.md; server/src/mcad/; the board page's MCAD panel, docs/design/mcad-panel.md)
+
+/** An MCAD tool linked to a board (GET /api/boards/<id>/mcad). */
+export interface McadPeerInfo {
+  id: string;
+  board: string;
+  /** "SolidWorks — Sam" */
+  name: string;
+  /** The exchange format: "idx-4.5", "idx-3.0". */
+  format: string;
+  /** "api": the tool calls the API itself with its link code (the SolidWorks add-in); "file": people carry its
+   *  files to and from the board's page. */
+  link: "api" | "file";
+  createdAt: number;
+  createdBy: string | null;
+  /** When the tool last called (ms since the epoch), or null. */
+  lastSeen: number | null;
+  /** The board seq of the model the tool holds, or null before its baseline. */
+  syncedSeq: number | null;
+  /** Its proposals waiting for an answer. */
+  waiting: number;
+}
+
+/** What an MCAD change does, in numbers (the review list's second line). Lengths in nm, angles in degrees. */
+export interface McadDelta {
+  dx?: number;
+  dy?: number;
+  drot?: number;
+  /** A footprint flipped to this side. */
+  flipped?: "top" | "bottom";
+  /** The board outline: edges that differ. */
+  edges?: number;
+  /** Copper: its net (null: none) and layer. */
+  net?: string | null;
+  layer?: string;
+}
+
+/** One change of a proposal, as stored with the message and listed for review. */
+export interface McadChangeLine {
+  /** The proposer's change id. */
+  id: string;
+  /** "Move and rotate U3" */
+  what: string;
+  /** Whether it applied to the board when it arrived (the dry run), and why not. */
+  ok?: boolean;
+  error?: string;
+  /** Answered: accepted or not. */
+  accepted?: boolean;
+  /** On the canvas: a new item, a removed one, or an edit (the diff colours). */
+  change?: "added" | "removed" | "changed";
+  delta?: McadDelta;
+  /** The board items it changes (none for a new one) and the box around it before and after, nm. */
+  kiids?: string[];
+  bbox?: Box | null;
+  /** Changes the tool sent together (a transaction): accepted or rejected together. */
+  group?: string;
+  /** What it changes, across proposals: a newer proposal's change of the same thing supersedes it. */
+  object?: string;
+}
+
+/** A change in the review of a peer's waiting proposals: whether it applies to the board now. */
+export interface McadReviewChange extends McadChangeLine {
+  /** "<proposal n>:<change id>": what the review's answer names. */
+  key: string;
+  n: number;
+  /** "<proposal n>:<group>" */
+  group: string;
+  ok: boolean;
+  /** Why it doesn't apply now ("changed on the board since"). */
+  why?: string;
+}
+
+/** A peer's waiting proposals, merged (GET /api/boards/<id>/mcad/<peer>/review). */
+export interface McadReview {
+  peer: McadPeerInfo;
+  /** The board seq it was checked at. */
+  seq: number;
+  proposals: { n: number; at: number; by: string | null; comment?: string }[];
+  changes: McadReviewChange[];
+  /** What SharedCopper can't take (holes, pads, tracks, the stackup, new or deleted components): answered no. */
+  refused: { key: string; n: number; id: string; what: string; why: string }[];
+  /** Older changes of something a newer proposal changes again: answered "superseded". */
+  superseded: { key: string; n: number; id: string; what: string }[];
+}
+
+/** Each linked tool's state against the board now (GET /api/boards/<id>/mcad/status). */
+export interface McadPeerStatus {
+  peer: string;
+  /** null: it has no baseline yet. Otherwise what changed on the board since its model, one line each. */
+  pending: string[] | null;
+}
+
+/** An MCAD event, to every page of the board (the panel and the badge update). */
+export interface McadNotice {
+  event: "proposal" | "answered" | "peers";
+  peer: string;
+  name: string;
+  /** answered: who, how many changes went in and how many were answered no, and which proposals. */
+  by?: string;
+  accepted?: number;
+  rejected?: number;
+  proposals?: number[];
 }
 
 /** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>). */
@@ -447,6 +552,8 @@ export type ServerMessage =
    * the server), as its core read them when it opened.
    */
   | { t: "files"; import: number; files: string[]; by: string }
+  /** An MCAD tool's proposal arrived or was answered, or the board's linked tools changed. */
+  | ({ t: "mcad" } & McadNotice)
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   /**
    * The document was deleted (now, or before this hello): `what` is the board, or the project that

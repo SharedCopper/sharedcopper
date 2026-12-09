@@ -24,7 +24,7 @@ export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
 unset PKG_CONFIG_PATH
 
 ALL=(zlib libpng zstd protobuf boost freetype harfbuzz pixman cairo glm curl_headers libgit2_headers
-     nng_headers sqlite webstubs wx occt)
+     nng_headers sqlite webstubs wx rapidjson occt)
 
 # --- helpers -------------------------------------------------------------------------------
 
@@ -247,6 +247,12 @@ build_glm() {
   copy_headers "$SRCS/glm/glm" glm
 }
 
+build_rapidjson() {
+  unpack RAPIDJSON "$SRCS/rapidjson"
+  rm -rf "$SYSROOT/include/rapidjson"
+  copy_headers "$SRCS/rapidjson/include/rapidjson" rapidjson
+}
+
 build_curl_headers() {
   unpack CURL "$SRCS/curl"
   rm -rf "$SYSROOT/include/curl"
@@ -291,14 +297,16 @@ build_occt() {
   # try blocks; wasm has no signals to convert, and wasm setjmp in a legacy-EH try makes LLVM emit a br_table with
   # an invalid depth (ShapeUpgrade_ShapeDivide::Perform: wasm-opt "popping from empty stack" at link). KiCad's
   # loaders include OCCT's headers without it too, so Standard_ErrorHandler is the same class on both sides.
+  # STL, VRML, glTF, PLY and RWMesh: KiCad's 3D model exports (kicad-web-core-mcad) write and read them; glTF
+  # needs RapidJSON (OCCT leaves TKDEGLTF out without it).
   em_cmake occt "$s" \
     -DCMAKE_CXX_FLAGS="$EMFLAGS -UOCC_CONVERT_SIGNALS" \
     "${off[@]}" \
-    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP TKDEIGES TKXCAF TKMesh TKBO TKPrim TKTObj" \
+    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP TKDEIGES TKXCAF TKMesh TKBO TKPrim TKTObj TKDESTL TKDEVRML TKDEGLTF TKDEPLY TKRWMesh" \
     -DBUILD_LIBRARY_TYPE=Static \
     -DBUILD_DOC_Overview=OFF -DBUILD_SAMPLES_QT=OFF -DBUILD_Inspector=OFF -DBUILD_GTEST=OFF \
     -DUSE_TK=OFF -DUSE_FREETYPE=OFF -DUSE_FREEIMAGE=OFF -DUSE_OPENGL=OFF -DUSE_GLES2=OFF \
-    -DUSE_RAPIDJSON=OFF -DUSE_DRACO=OFF -DUSE_TBB=OFF -DUSE_VTK=OFF -DUSE_XLIB=OFF \
+    -DUSE_RAPIDJSON=ON -D3RDPARTY_RAPIDJSON_INCLUDE_DIR="$SYSROOT/include" -DUSE_DRACO=OFF -DUSE_TBB=OFF -DUSE_VTK=OFF -DUSE_XLIB=OFF \
     -DUSE_FFMPEG=OFF -DUSE_OPENVR=OFF -DUSE_EIGEN=OFF \
     -DINSTALL_DIR="$SYSROOT" -DINSTALL_DIR_INCLUDE=include/opencascade -DINSTALL_DIR_LIB=lib \
     -DINSTALL_DIR_RESOURCE=share/opencascade/resources -DINSTALL_DIR_DATA=share/opencascade/data \

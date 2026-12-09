@@ -15,6 +15,7 @@ import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
+import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
@@ -553,6 +554,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   fabOutputs = api.fabOutputs;
   textGraphics = api.textGraphics;
   boardSetup = api.boardSetup;
+  mcad = api.mcad;
   let info = projectInfo;
   if (!info) {
     // A board's page: a board alone deletes on its own; a project's board only with its project
@@ -590,8 +592,8 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Text and Graphics Properties… and
-// Fabrication Outputs… (a live board), Update Files… (a project), Delete board… or Delete project…
+// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Text and Graphics Properties…,
+// Fabrication Outputs… and Link MCAD tool… (a live board), Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
@@ -599,6 +601,7 @@ let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
+let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
 
@@ -625,6 +628,7 @@ function openDocMenu() {
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
       ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
+      ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
       ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
       ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
@@ -634,6 +638,7 @@ function openDocMenu() {
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "mcad") mcad?.openLink();
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();

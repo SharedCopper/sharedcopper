@@ -439,6 +439,18 @@ added, changed, or removed, on any net the board already has. Tracks, vias, pads
 read-only. Accepted MCAD changes go into the board as one change by whoever accepted them, which the
 history lists as "MCAD changes (<peer>)".
 
+On the board page, the **MCAD** section of the right dock (under History; the board menu's **Link MCAD
+tool…** opens it) lists the linked tools and their waiting proposals, merged per tool into one card: each
+change with its numbers (`+2.40, −1.10 mm · +90°`), checked unless it changed on the board since; Preview
+shows the checked changes with History's diff; **Apply** puts them in for everyone (one Ctrl+Z) and answers
+the rest no, then runs DRC. A toolbar badge shows while a proposal waits, on every page of the board
+([docs/design/mcad-panel.md](design/mcad-panel.md)).
+
+Linking the SolidWorks add-in gives a **link code**, shown once on the page: the add-in sends it on each of
+its calls as `Authorization: Bearer <code>` (no code: 401, a wrong one: 403); the server keeps only its
+SHA-256. An IDX 3.0 file tool (CircuitWorks) has no code and no program of its own: people download its
+files and upload its replies on the board page.
+
 Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks add-in and other IDX
 4.x tools, and `idx-3.0` for older ones such as CircuitWorks. The board side is
 `core-harness/src/mcad.h`, the format seam is `server/src/mcad/format.ts`, and the IDX backend is
@@ -447,14 +459,24 @@ Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks a
 
 ```text
 GET    /mcad                              the board's peers
-POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", by?}: link a peer
+POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", link?: "api" | "file", by?}:
+                                          link a peer -> the peer, and an "api" peer's link code (`token`)
+GET    /mcad/status                       each peer against the board now (what it doesn't have yet)
+PATCH  /mcad/<peer>                       {name}: rename
 DELETE /mcad/<peer>
 GET    /mcad/<peer>/messages[/<n>]        every message both ways, or one as the format wrote it
+GET    /mcad/<peer>/review                its waiting proposals, merged, checked against the board now
+POST   /mcad/<peer>/review/plan           {accept: [keys], proposals: [n]}: a History plan of accepting them
+POST   /mcad/<peer>/review/answer         {accept, proposals, by, gid?}: apply them as one change, answer the
+                                          rest no (409: the proposals changed meanwhile)
+POST   /mcad/<peer>/upload                a file peer's file from the page (its proposal or answer)
+POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
+
+The peer's own calls (an "api" peer sends Authorization: Bearer <link code>):
 POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
 POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
 POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
 POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
-POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them as one change, answer the peer
 ```
 
 ### Importing files into a project (B3a)
@@ -562,20 +584,30 @@ git push                                          # your commits, imported as ed
   other file (a README, `docs/`, `firmware/`, `.github/`, ...) can be pushed too: the repository keeps it
   as pushed (mode, links and all), SharedCopper's own commits carry it forward untouched, and it never
   enters the project's files or downloads (B3d).
-- **Renders and README**: `.sharedcopper/renders/` holds SharedCopper's drawings of the board's front
-  (`pcb-front.svg`), its back (`pcb-back.svg`, mirrored) and the root sheet (`schematic.svg`), with
-  `index.json` saying which state they show. They are drawn again only when the board or schematic
-  changes, so they never churn. `README.md`:
+- **Renders and README**: SharedCopper's drawings of the board's front (`pcb-front.svg`), its back
+  (`pcb-back.svg`, mirrored), its 3D views (`pcb-iso-front.png`, `pcb-iso-back.png`), the root sheet
+  (`schematic.svg`), and the board's 3D model (`pcb.step` for mechanical CAD, `pcb.stl` with copper,
+  silkscreen and mask for viewing) are on branch `sharedcopper/renders` of the project's mirror, with
+  `index.json` (which state they show) and a `README.md` (the board's size and layers, missing 3D models,
+  errors). The branch is one commit with no parent, replaced whenever the drawings change, so no clone
+  carries their history; it's made at each mirror sync (a fetch from SharedCopper draws nothing, and
+  SharedCopper's own repository hides the branch). Files over GitHub's 100 MB limit are left out, with
+  why. The ESP-XB2 head board makes 1.7 MB of STEP and 2.8 MB of STL in about 2 s (the job worker's core
+  with OCCT, `kicad-web-core-mcad`). `README.md` on master:
   - none in the repository: SharedCopper writes one, the project's title and its section;
   - with `<!-- sharedcopper:start -->` and `<!-- sharedcopper:end -->` lines: only the text between them is
-    SharedCopper's (the renders, the copper layers, board size and thickness, the footprint count, and,
-    with `PUBLIC_URL` set, a link to the project's page), rewritten when it changes; the rest is yours;
-  - without them: yours alone, never touched (the renders are still kept current, to embed as you like).
-    Add an empty pair of the markers to have the section filled in again.
+    SharedCopper's (the drawings and the 3D model's "View STL" and "Download STEP" links, by the branch's
+    name, a link to the branch for the details, and, with `PUBLIC_URL` set, a link to the project's page);
+    the rest is yours;
+  - without them: yours alone, never touched. Add an empty pair of the markers to have the section filled
+    in again.
 
-  They ride in SharedCopper's next commit for live edits (and in its own commit, "Update renders and
-  README", at a mirror sync), never in a commit of their own on a plain fetch, so your next push doesn't
-  need a pull first.
+  The section is the same text for every edit (it changes only when the project gets a PCB), so on the
+  host it always shows the newest drawings. When a push or a mirror's commit changes it, SharedCopper puts
+  it back in its next commit for live edits, or in a commit of its own ("Update README") at a mirror sync;
+  never on a plain fetch, so your next push doesn't need a pull first. SharedCopper's commits also remove
+  `.sharedcopper/renders/`, where the drawings were kept on master before (B3d-2). The server prunes
+  replaced drawings (`git gc --prune=1.day.ago`, at most daily per project).
 - **The commits** come from the history: the upload, then one commit per named version, one per import
   ("Update files (<source>)"), one per stretch of edits (a new one after 30 minutes without an edit), and
   one for the live state when you fetch. A commit's author is whoever made most of its versions (the
@@ -645,8 +677,8 @@ syncs at once; then each one syncs when its last sync is `GIT_MIRROR_EVERY_H` (2
 - it is ahead (someone committed on the mirror, on top of SharedCopper's commits): its new commits are
   taken as a `git push` to SharedCopper is (above): the KiCad project's files imported, labelled `Update
   files (mirror <host/owner/name> <sha>)`, by the commit's author, other files kept as they are, and
-  SharedCopper's `master` becomes that commit. Live edits since, and the renders and README section for
-  the new state, follow in SharedCopper's commits on top, pushed in the same sync;
+  SharedCopper's `master` becomes that commit. Live edits since, and the README section if the commits
+  changed it, follow in SharedCopper's commits on top, pushed in the same sync;
 - they have **diverged** (commits on both sides) and the mirror's new commits change only files outside
   the KiCad project (docs, firmware, the README): SharedCopper merges them with its own
   (`Merge <branch> of <host/owner/name>`) and pushes the merge, a fast-forward for the mirror. Where both
@@ -659,7 +691,12 @@ syncs at once; then each one syncs when its last sync is `GIT_MIRROR_EVERY_H` (2
   the project list shows the reason. Fix it on the mirror (one more commit is enough).
 
 Then every tag is pushed; a tag the mirror already has on another commit is refused and left as it is
-(`status.tags.refused`). The project list shows each mirror's last sync on the project's card.
+(`status.tags.refused`). When the mirror's branch ends at SharedCopper's `master` (not diverged or
+stuck), the renders branch `sharedcopper/renders` is drawn for that state if it isn't already and pushed,
+forced: SharedCopper's only forced push, of a branch only SharedCopper writes. A mirror without it yet
+gets it in a second push, after `master`, so a new GitHub repository makes `master` its default branch.
+A render that may work later (the 3D model library out of reach) syncs once more 10 minutes later. The
+project list shows each mirror's last sync on the project's card.
 
 - **Who**: setting or removing a mirror needs admin on the repo (an owner of its org). A mirror through the
   GitHub App also needs the owner's own GitHub account to be able to push to that repository through the

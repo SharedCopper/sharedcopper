@@ -93,7 +93,9 @@
 // compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
 // (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
-// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers, IDX baselines, proposals both ways and their answers.
+// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers (an add-in's calls carry its link code), IDX baselines,
+// proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
+// History plan, answered as one group).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?, org); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
@@ -151,7 +153,7 @@ import { bad, cacheHeaders, isolation, json, readJson, sendFile } from "./http.t
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
-import { mcadApi } from "./mcad/api.ts";
+import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { McadExchange } from "./mcad/exchange.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
@@ -347,7 +349,8 @@ if (gitBridge && db && projects) {
 }
 
 // MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
-const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad) : null;
+// pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
+const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -768,6 +771,10 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   if (fileDocs.has(id) && req.method === "DELETE" && parts[3] !== "history")
     return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
   // Its repo's access: deleting needs admin, MCAD's changes write, changing the board write (boardApi), the rest read
+  // An MCAD tool's own call (baseline, pull, answer, proposals) on an "api" peer: its link code is its credential,
+  // checked by the exchange (authorize); it has no account, and its Bearer code is not an API key
+  if (parts[3] === "mcad" && mcad && mcadPeerCall(req.method, parts.slice(4)) && mcad.hasLinkCode(id, parts[4]))
+    return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null);
   const deleting = req.method === "DELETE" && parts[3] !== "history" && parts[3] !== "mcad";
   const mutating = req.method !== "GET" && req.method !== "HEAD";
   const need: Level = deleting ? "admin" : parts[3] === "mcad" && mutating ? "write" : "read";

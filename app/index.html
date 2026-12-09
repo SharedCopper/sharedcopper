@@ -91,6 +91,12 @@
           <span id="drc-badge" class="drc-badge" hidden></span>
         </button>
 
+        <button id="mcad" type="button" class="drc-btn" hidden aria-label="MCAD">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z"/><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6"/></svg>
+          <span>MCAD</span>
+          <span id="mcad-badge" class="drc-badge"></span>
+        </button>
+
         <button id="autoroute" type="button" class="collab-only drc-btn" hidden aria-haspopup="menu" aria-expanded="false" aria-label="Autoroute on the server">
           <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3" cy="3.5" r="1.4"/><circle cx="13" cy="12.5" r="1.4"/><path d="M4.4 3.5H9l2.5 2.5v5"/><path d="M3 4.9v3.6l4 4h4.6" stroke-dasharray="1.6 1.4"/></svg>
           <span id="autoroute-label">Autoroute</span>
@@ -471,6 +477,13 @@
             <h2 id="history-title">History</h2>
           </div>
           <div id="history-body" class="history-body" role="region" aria-labelledby="history-title"></div>
+        </div>
+
+        <div id="mcad-panel" class="dock-section mcad-panel" hidden>
+          <div class="dock-head">
+            <h2 id="mcad-title">MCAD</h2>
+          </div>
+          <div id="mcad-body" class="mcad-body" role="region" aria-labelledby="mcad-title"></div>
         </div>
       </aside>
     </main>

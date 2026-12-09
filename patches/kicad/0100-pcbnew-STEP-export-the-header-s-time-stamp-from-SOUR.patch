@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 7 Dec 2026 08:42:33 -0800
+Subject: [PATCH] pcbnew: STEP export: the header's time stamp from
+ SOURCE_DATE_EPOCH
+
+The STEP header's time stamp is the time of writing, so exporting the
+same board twice makes two different files. When SOURCE_DATE_EPOCH is
+set (https://reproducible-builds.org/specs/source-date-epoch/), use it
+instead, in UTC, so the same board makes the same bytes: what a build
+that keeps the model in version control, or compares two exports, needs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/exporters/step/step_pcb_model.cpp | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/pcbnew/exporters/step/step_pcb_model.cpp b/pcbnew/exporters/step/step_pcb_model.cpp
+index 1c65ab58a9adc849480f9405b335462ccbbfecaa..ac03f0568aafb445fd152ed23951f1abb15065f8 100644
+--- a/pcbnew/exporters/step/step_pcb_model.cpp
++++ b/pcbnew/exporters/step/step_pcb_model.cpp
+@@ -28,6 +28,7 @@
+ #include <utility>
+ #include <wx/file.h>
+ #include <wx/filename.h>
++#include <wx/datetime.h>
+ #include <wx/filefn.h>
+ #include <wx/sstream.h>
+ #include <wx/stdpaths.h>
+@@ -3354,6 +3355,19 @@ bool STEP_PCB_MODEL::WriteSTEP( const wxString& aFileName, bool aOptimize, bool
+     hdr.SetOriginatingSystem( new TCollection_HAsciiString( "KiCad to STEP converter" ) );
+     hdr.SetDescriptionValue( 1, new TCollection_HAsciiString( "KiCad electronic assembly" ) );
+ 
++    // The time stamp is the time of writing, so the same board makes a different file each time. Take it from
++    // SOURCE_DATE_EPOCH when that is set (https://reproducible-builds.org/specs/source-date-epoch/), for output
++    // that is the same bytes for the same board.
++    wxString epochText;
++    long long epoch = 0;
++
++    if( wxGetEnv( wxS( "SOURCE_DATE_EPOCH" ), &epochText ) && epochText.ToLongLong( &epoch ) && epoch >= 0 )
++    {
++        wxString stamp = wxDateTime( static_cast<time_t>( epoch ) ).Format( wxS( "%Y-%m-%dT%H:%M:%S" ),
++                                                                            wxDateTime::UTC );
++        hdr.SetTimeStamp( new TCollection_HAsciiString( stamp.ToAscii() ) );
++    }
++
+     bool success = true;
+ 
+     // Creates a temporary file with a ascii7 name, because writer does not know unicode filenames.

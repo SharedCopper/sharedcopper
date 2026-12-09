@@ -128,6 +128,26 @@ export interface PcbRenderResult {
   ms: { convert: number; render: number };
 }
 
+/** A board's 3D model files (kicad-cli's `pcb export step`, `stl`, `glb`, ...: the job worker's core with OCCT), with
+ *  the files its models are in. */
+export interface PcbModelJob extends BoardFiles {
+  /** The project's model files by their path in the project. */
+  projectFiles: Record<string, Uint8Array>;
+  /** KiCad's library models by their path in the library. */
+  libraryFiles: Record<string, Uint8Array>;
+  /** Output name -> the `pcb export` command that writes it and its options. */
+  exports: Record<string, { command: string; options: PcbExportOptions }>;
+}
+
+export interface PcbModelResult {
+  /** Output name -> the file, or why there is none. */
+  files: Record<string, { data?: Uint8Array; error?: string }>;
+  /** Output name -> what KiCad's exporter reported (a model it couldn't add is a warning). */
+  report: Record<string, { severity: string; text: string }[]>;
+  /** Output name -> how long its export took. */
+  ms: Record<string, number>;
+}
+
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */
 export interface FillResult {
   seq: number;
@@ -214,7 +234,8 @@ export class JobRunner {
 
   private ensure(): Worker {
     if (this.worker) return this.worker;
-    const w = new Worker(this.workerUrl, { workerData: this.coreOptions });
+    // The core with OCCT (kicad-web-core-mcad): the browsers' core plus the 3D model exports
+    const w = new Worker(this.workerUrl, { workerData: { ...this.coreOptions, build: "kicad-web-core-mcad" } satisfies CoreOptions });
     w.on("message", (r: Reply) => {
       const p = this.pending.get(r.id);
       // A replaced worker may still answer the jobs it had queued (on its broken core): their new worker answers
@@ -282,6 +303,11 @@ export class JobRunner {
   /** 3D views of a board (kicad-cli's `pcb render`): its models turned into scenes, then KiCad's raytracer. */
   pcbRender(job: PcbRenderJob): Promise<PcbRenderResult> {
     return this.run<PcbRenderResult>("pcbRender", job);
+  }
+
+  /** A board's 3D model files (STEP, STL, ...: KiCad's STEP exporter), with the files its models are in. */
+  pcbModel(job: PcbModelJob): Promise<PcbModelResult> {
+    return this.run<PcbModelResult>("pcbModel", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */

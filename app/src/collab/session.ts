@@ -17,6 +17,8 @@
 //  - a deleted document (`deleted`, or a close with CLOSE_DELETED) ends the session: no reconnect
 //  - history (B1): every sequenced group is a version (onVersion); named versions arrive as `names`;
 //    a restore is a version's state applied here in one commit and sent as this client's own group
+//  - a group the server applies for this client (accepted MCAD changes: adopt) goes on its undo stack as
+//    if it were its own: one undo takes it back
 //
 // Every core interaction goes through one queue, so server messages, local edits and undo never
 // interleave inside the core.
@@ -38,6 +40,7 @@ import type {
   AutorouteResult,
   DrcResult,
   ErcResult,
+  McadNotice,
   Peer,
   PresenceState,
   ServerMessage,
@@ -213,6 +216,9 @@ export class CollabSession {
   /** The document's named versions, newest first, as the server last sent them (B1). */
   names: VersionName[] = [];
   private readonly versionListeners = new Set<(v: VersionInfo) => void>();
+  private readonly mcadListeners = new Set<(n: McadNotice) => void>();
+  /** Server groups this client asked for (their gids), to take onto its undo stack when they arrive. */
+  private readonly adopted = new Set<string>();
   private readonly projectFileListeners = new Set<Listener>();
 
   private ws: WebSocket | null = null;
@@ -434,6 +440,21 @@ export class CollabSession {
   onVersion(l: (v: VersionInfo) => void) {
     this.versionListeners.add(l);
     return () => this.versionListeners.delete(l);
+  }
+
+  /** MCAD events (a proposal arrived or was answered, the linked tools changed): the MCAD panel. */
+  onMcad(l: (n: McadNotice) => void) {
+    this.mcadListeners.add(l);
+    return () => this.mcadListeners.delete(l);
+  }
+
+  /**
+   * The server is about to apply a group of ops for this client (accepted MCAD changes), named @a gid: when it
+   * arrives it goes on this client's undo stack, as its own groups do. drop() when the server won't.
+   */
+  adopt(gid: string) {
+    this.adopted.add(gid);
+    return { drop: () => this.adopted.delete(gid) };
   }
 
   /**
@@ -815,6 +836,11 @@ export class CollabSession {
         this.names = msg.names;
         this.changed();
         return;
+      case "mcad": {
+        const { t: _t, ...notice } = msg;
+        for (const l of this.mcadListeners) l(notice);
+        return;
+      }
       case "files":
         // Libraries and settings this page's core read when it opened (B3a): reload them
         this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
@@ -962,6 +988,9 @@ export class CollabSession {
   private async applyServerOps(msg: Extract<ServerMessage, { t: "ops" }>) {
     const t = performance.now();
     const own = msg.clientId === this.clientId;
+    // A group the server applied for this client: its undo takes it back, as for the client's own
+    const adopt = this.adopted.delete(msg.gid);
+    const taken: CapturedOp[] = [];
     if (own) {
       const i = this.pending.findIndex((g) => g.gid === msg.gid);
       if (i >= 0) this.pending.splice(i, 1);
@@ -973,6 +1002,11 @@ export class CollabSession {
     const rebase: CanonicalOp[] = [];
     for (const op of msg.ops) {
       const state = op.kind === "remove" ? null : (op.state ?? null);
+      // An item this client has edits on the way for: what the group changed it from is the server's state
+      if (adopt && this.pendingOn(op.kiid).length) {
+        const was = this.confirmed.get(op.kiid) ?? null;
+        taken.push({ kind: was === null ? "add" : state === null ? "remove" : "modify", kiid: op.kiid, type: "", ...(was !== null ? { before: was } : {}), ...(state !== null ? { after: state } : {}) });
+      }
       if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
       if (this.pendingOn(op.kiid).length || own) rebase.push(op);
       else if (op.kind === "remove") direct.push({ kind: "remove", kiid: op.kiid });
@@ -982,7 +1016,8 @@ export class CollabSession {
 
     // Untouched items: apply the server's result as is, in one commit
     if (direct.length) {
-      const r = await this.applyCore(direct, false);
+      const r = await this.applyCore(direct, adopt);
+      if (r.ok && adopt) taken.push(...r.ops);
       if (!r.ok) {
         this.note(`server ops did not apply (${r.error}); applying one by one`);
         for (const op of msg.ops)
@@ -996,6 +1031,10 @@ export class CollabSession {
       await this.reapplyPending(op.kiid);
     }
 
+    if (adopt && taken.length) {
+      this.undoStack.push(taken);
+      this.redoStack.length = 0;
+    }
     this.forgetSettled();
     const applyMs = performance.now() - t;
     this.latencies.push({

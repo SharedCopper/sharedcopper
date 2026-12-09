@@ -44,6 +44,12 @@ GLM_VERSION=0.9.9.8
 GLM_URL=https://github.com/g-truc/glm/releases/download/0.9.9.8/glm-0.9.9.8.zip
 GLM_SHA256=37e2a3d62ea3322e43593c34bae29f57e3e251ea89f4067506c94043769ade4c
 
+# TOFU (2026-12-07). RapidJSON, header-only, for OCCT's glTF writer (TKDEGLTF: KiCad's GLB export). Its last
+# release (1.1.0, 2016) doesn't build with current compilers; a master commit is what distributions package.
+RAPIDJSON_VERSION=297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
+RAPIDJSON_URL=https://github.com/Tencent/rapidjson/archive/297637bc0a0f00dc504dbc1a47ebdaa577f8ae19.tar.gz
+RAPIDJSON_SHA256=104f57d1512da80740a3eca7d7b2acee7f749d79dbf15328ad1869c5c962011b
+
 # TOFU (2026-12-06). Open CASCADE for the 3D model loaders (kicad-web-models, not the core): KiCad's
 # STEP/IGES reader. GitHub's tag archive; if its bytes ever change, check the new one and update the sum.
 OCCT_VERSION=8.0.2

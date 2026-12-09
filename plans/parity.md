@@ -1600,6 +1600,9 @@ the raytracer on pthreads, 3D view per user, presence in 3D.
   seam (`core-harness/src/model_scenes.h`), and kicad-packages3D pinned (`models.lock`) and fetched one model at a
   time by the server (`server/src/models.ts`). The server's git renders use it; the browser's 3D canvas is still
   this milestone's.
+- **3D model exports with B3d-3** ([pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md), 2026-12-07): the core with
+  OCCT (`kicad-web-core-mcad`, KiCad patch 0099) runs kicad-cli's `pcb export step/stpz/stl/glb/brep/xao/ply` in the
+  server's job worker, for the git renders branch (`sharedcopper/renders`). Left: the browser loading it lazily on "Export 3D" (M11g's 3D formats).
 
 ### M14: GerbView  [PCBJam: has]
 KiCad's gerbview engine in the core and `GERBVIEW_PAINTER` on the same GAL: open uploaded
@@ -1808,8 +1811,8 @@ In order:
     - [x] B3d-1 built 2026-12-06 ([issue #3](https://github.com/cinderblock/SharedCopper/issues/3),
       [git-overlay-b3d.md](git-overlay-b3d.md)), one project per repo: tree-overlay commits, other
       files through pushes and mirror syncs, mirror merges of other-files-only commits, front/back PCB
-      and schematic renders in `.sharedcopper/renders/`, SharedCopper's marker-bounded `README.md`
-      section, `[skip ci]` on every SharedCopper commit.
+      and schematic renders (in `.sharedcopper/renders/`, on branch `sharedcopper/renders` since B3d-3),
+      SharedCopper's marker-bounded `README.md` section, `[skip ci]` on every SharedCopper commit.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
   supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI

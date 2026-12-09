@@ -8,15 +8,14 @@
 // session; each named person is an account of that name.
 //
 //   1. clone: signed out, git is asked for credentials (401); signed in, the project's files, one commit (the upload), the files equal to the project download;
-//      B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots, deterministic;
-//      B3d-2: the 3D views, KiCad's raytracer with kicad-packages3D's models: PNGs) with their index (the state, the board's summary), and a README.md embedding them
+//      B3d: a README.md whose section embeds SharedCopper's renders and links the 3D model on the renders
+//      branch (drawn for a mirror: mirror-test.ts), which SharedCopper's own server hides
 //   2. pull after live edits by Alice (schematic) and Bob (PCB): a new commit, its author and co-author
 //   3. named versions: one commit per named version, then the edits after it
 //   4. an import over HTTP (B3a): its own commit, by its author, with its source
 //   5. a push of a schematic change (fast-forward): imported as one version by the pusher (source
 //      "git push <sha>"), the remote's tip is the pushed commit (status clean), both live clients of
-//      the schematic converge, a live edit after it makes a commit on top of it (the 3D views kept, not
-//      drawn again: only the schematic changed)
+//      the schematic converge, a live edit after it makes a commit on top of it
 //   6. a library-only push: no document version, the tip is the pushed commit
 //   7. deterministic SHAs: a restart (same refs, nothing new to fetch, a new clone has the same SHAs),
 //      and two servers making the same history from scratch make the same commits
@@ -26,7 +25,7 @@
 //  10. a push racing a live edit (a proxy makes the edit between the advertisement and the push):
 //      refused with "pull first", naming the version, nothing imported, master unchanged
 //  11. B3d: README prose and firmware pushed: taken, nothing imported, kept by the next live edit's
-//      commit (the README's section updated, the prose kept); refused: a second PCB, a sheet KiCad
+//      commit (the README's section and prose kept); refused: a second PCB, a sheet KiCad
 //      can't read (B3a's 422), a deleted sheet the hierarchy still uses
 //  12. a last clone in <out>/clone-final for scripts/git-test.sh to open in kicad-cli 10.0
 //
@@ -310,18 +309,8 @@ try {
   const zip = unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${id}/download`)).arrayBuffer()));
   const download = Object.fromEntries(Object.entries(zip).map(([p, d]) => [p.replace(/^esp-xb2-head\//, ""), d]));
   const firstLog = logOf(c1);
-  const generated = [
-    ".sharedcopper/renders/index.json",
-    ".sharedcopper/renders/pcb-back.svg",
-    ".sharedcopper/renders/pcb-front.svg",
-    ".sharedcopper/renders/pcb-iso-back.png",
-    ".sharedcopper/renders/pcb-iso-front.png",
-    ".sharedcopper/renders/schematic.svg",
-    "README.md",
-  ];
-  const projectPaths = Object.keys(tree).filter((p) => !generated.includes(p)).sort();
-  check("clone: the project's files as KiCad lays them out, with SharedCopper's renders and README.md", r.code === 0 && projectPaths.join() === Object.keys(live).sort().join() && generated.every((p) => p in tree), { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
-
+  const projectPaths = Object.keys(tree).filter((p) => p !== "README.md").sort();
+  check("clone: the project's files as KiCad lays them out, and README.md", r.code === 0 && projectPaths.join() === Object.keys(live).sort().join() && "README.md" in tree, { files: Object.keys(tree).sort(), ms: Math.round(cloneMs) });
   // ---- the repo's URLs on the real server (repo-http.ts; plans/accounts-phase2.md step 4), and their caching classes
   {
     const probe = async (path: string, init: RequestInit = {}) => {
@@ -346,49 +335,19 @@ try {
       { rawReadme: { ...rawReadme, body: rawReadme.body.slice(0, 80) }, info: info.status, core: core.cache, page, gone: gone.map((g) => g.status), alias },
     );
   }
-  // B3d: the renders (the core's `pcb export svg` / `sch export svg`) and the README's section
-  const svgOf = (p: string) => Buffer.from(tree[p] ?? new Uint8Array()).toString("utf8");
-  const renders = ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].map((n) => ({ n, svg: svgOf(`.sharedcopper/renders/${n}`) }));
-  results.renders = Object.fromEntries(renders.map((x) => [x.n, x.svg.length]));
+  // B3d: the README's section embeds the renders branch by name (the renders themselves are made for a mirror:
+  // mirror-test.ts), so nothing is drawn for a clone
+  const readme0 = Buffer.from(tree["README.md"]).toString("utf8");
   check(
-    "renders: the PCB's front and back and the root sheet are KiCad SVG plots, without the plot's date",
-    renders.every((x) => x.svg.length > 10_000 && /<svg[\s>]/.test(x.svg) && x.svg.includes("<title>SharedCopper render</title>") && !/SVG Image created as/.test(x.svg)),
-    results.renders,
-  );
-  // B3d-2: the 3D views (KiCad's raytracer with the footprints' models from kicad-packages3D; the head board's own
-  // models are in ../lib, outside the project's repository, so the views go without them)
-  const isos = ["pcb-iso-front.png", "pcb-iso-back.png"].map((n) => ({ n, png: Buffer.from(tree[`.sharedcopper/renders/${n}`] ?? new Uint8Array()) }));
-  results.isoRenders = Object.fromEntries(isos.map((x) => [x.n, x.png.length]));
-  check(
-    "renders: the 3D views from the front and the back are PNGs",
-    isos.every((x) => x.png.length > 50_000 && x.png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))),
-    results.isoRenders,
-  );
-  const index0 = JSON.parse(svgOf(".sharedcopper/renders/index.json")) as {
-    schematic: number;
-    board: number;
-    summary: { board: { copperLayers: number; widthMm: number; heightMm: number; thicknessMm: number; footprints: { total: number } }; models?: { total: number; missing: { model: string; reason: string }[] }; sheets: number };
-    errors?: string[];
-  };
-  const m0 = index0.summary.models;
-  check(
-    "renders: the 3D views have KiCad's library models; the index lists the project's own outside the repository",
-    !!m0 && m0.total >= 60 && m0.missing.length > 0 && m0.missing.every((m) => m.model.startsWith("${KIPRJMOD}/../") && m.reason === "not in the repository"),
-    m0,
-  );
-  results.renderIndex = index0;
-  const b0 = index0.summary.board;
-  check(
-    "renders: the index names the state and the board's summary (layers, size, footprints)",
-    index0.schematic === 0 && index0.board === 0 && !index0.errors && b0.copperLayers >= 2 && b0.widthMm > 5 && b0.heightMm > 5 && b0.thicknessMm > 0 && b0.footprints.total >= footprints.length * 0.8 && index0.summary.sheets >= 1,
-    { index0, footprints: footprints.length },
-  );
-  const readme0 = svgOf("README.md");
-  check(
-    "README.md: made for the project, embedding the renders and the summary",
-    readme0.startsWith("# ") && readme0.includes("<!-- sharedcopper:start -->") && readme0.includes("<!-- sharedcopper:end -->") && ["pcb-iso-front.png", "pcb-iso-back.png", "pcb-front.svg", "pcb-back.svg", "schematic.svg"].every((n) => readme0.includes(`<img src=".sharedcopper/renders/${n}"`)) && new RegExp(`${b0.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(readme0),
+    "README.md: made for the project, its section embedding the renders branch's pictures and linking its 3D model",
+    readme0.startsWith("# ") &&
+      readme0.includes("<!-- sharedcopper:start -->") &&
+      readme0.includes("<!-- sharedcopper:end -->") &&
+      ["pcb-iso-front.png", "pcb-iso-back.png", "pcb-front.svg", "pcb-back.svg", "schematic.svg"].every((n) => readme0.includes(`<img src="../sharedcopper/renders/${n}"`)) &&
+      readme0.includes("[View STL](../sharedcopper/renders/pcb.stl) · [Download STEP](../../raw/sharedcopper/renders/pcb.step)"),
     readme0,
   );
+  check("clone: no renders branch (SharedCopper's own server hides it)", !gitOk(out, ["ls-remote", url]).includes("sharedcopper"));
   check(
     "clone: every file equals the project download (KiCad 10.0)",
     Object.keys(download).length === projectPaths.length && Object.entries(download).every(([p, d]) => same(d, tree[p])),
@@ -483,10 +442,6 @@ try {
   const afterPush = gitOk(c1, ["diff", "--stat", `${pushed}..HEAD`]);
   results.diffAfterPush = afterPush;
   check("push: the next commit changes only what was edited since (the sheet)", /esp-xb2-head\.kicad_sch/.test(afterPush) && !/kicad_pcb|kicad_pro|lib\//.test(afterPush), afterPush);
-  // The server's log line (its stdout is read only once the event loop runs again: git ran synchronously)
-  let keptLine: string | undefined;
-  for (let i = 0; i < 100 && !keptLine; i++, await sleep(50)) keptLine = serverLog.join("").split("\n").find((line) => line.includes(`renders of {"schematic":${s5},`));
-  check("schematic only: the 3D views kept from the base commit, not drawn again", /\(kept pcb-iso-front\.png, pcb-iso-back\.png\)/.test(keptLine ?? "") && !/pcb-iso/.test(afterPush), { keptLine, afterPush });
 
   // ---- 6. a library-only push
   const libPath = join(c1, "lib/ESP-XB2.pretty/Castellated_1x1.kicad_mod");
@@ -523,7 +478,7 @@ try {
     await stopServer(s);
   }
   results.fromScratch = shas;
-  check("the same history from scratch, twice: the same commits", shas[0] === shas[1] && shas[0].split("\n").length >= 3, shas[0].split("\n"));
+  check("the same history from scratch, twice: the same commits", shas[0] === shas[1] && shas[0].split("\n").length >= 3, shas);
   server = await startServer(data);
   // the live clients reconnect to the restarted server
   for (const c of [alice, dave, bob]) c.close();
@@ -617,7 +572,7 @@ try {
   r = git(c1, ["pull", "--ff-only"]);
   const readmeAfter = readFileSync(join(c1, "README.md"), "utf8");
   check(
-    "other files: a live edit's commit keeps them; the README's prose kept, its section updated",
+    "other files: a live edit's commit keeps them; the README's prose and section kept",
     r.code === 0 && logOf(c1)[1].sha === otherPushed && new RegExp(`SharedCopper-PCB: ${b4}`).test(logOf(c1)[0].body) && existsSync(join(c1, "firmware/main.c")) && readmeAfter.includes("Carol's intro.") && readmeAfter.includes("See firmware/.") && readmeAfter.includes("<!-- sharedcopper:start -->"),
     { log: logOf(c1).slice(0, 2).map((c) => c.subject), readmeAfter },
   );

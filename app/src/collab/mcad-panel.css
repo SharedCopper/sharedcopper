@@ -1,0 +1,433 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The MCAD panel (right dock, under History; mcad-panel.ts, docs/design/mcad-panel.md). */
+
+.mcad-panel {
+  /* (the toolbar badge scrolls the dock to the section: a little room over its heading) */
+  scroll-margin-top: 6px;
+}
+
+.mcad-panel:not(.collapsed) {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 45%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* It is the board's: on a project page, shown with the board (as History) */
+body.project:not(.showing-board) #mcad-panel {
+  display: none;
+}
+
+.mcad-count {
+  margin-left: 4px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  color: var(--accent-strong);
+}
+
+#mcad .drc-badge {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  color: var(--accent-strong);
+}
+
+.mcad-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.mcad-body p {
+  margin: 0;
+}
+
+/* ---- A peer's waiting proposals */
+
+.mcad-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.mcad-card-head {
+  font-size: 12px;
+}
+
+.mcad-card-peer {
+  font-weight: 600;
+}
+
+.mcad-comment {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.mcad-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+/* checkbox | swatch | label (with the delta line); the why and a transaction's list under the label */
+.mcad-change {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 6px;
+}
+
+.mcad-change > .mcad-why,
+.mcad-change > .mcad-sublist {
+  grid-column: 3;
+}
+
+.mcad-change > .diff-swatch {
+  margin-top: 7px;
+}
+
+.mcad-check {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin-top: 3px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  display: inline-grid;
+  place-items: center;
+}
+
+.mcad-check[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.mcad-check[aria-checked="true"]::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border: solid #fff;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
+.mcad-check[aria-disabled="true"] {
+  background: var(--hover);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+.mcad-check:focus-visible,
+.mcad-item:focus-visible,
+.mcad-disclosure:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mcad-item {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text);
+  font-weight: 400;
+}
+
+.mcad-item:hover {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.mcad-what {
+  overflow-wrap: anywhere;
+}
+
+.mcad-delta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mcad-change.skipped .mcad-item {
+  color: var(--muted);
+}
+
+.mcad-why {
+  padding-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mcad-sublist {
+  margin: 0 0 2px 4px;
+}
+
+.mcad-mark {
+  display: inline-block;
+  width: 1ch;
+  font-weight: 700;
+  color: var(--swatch);
+}
+
+.mcad-disclosure {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+  font-weight: 400;
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-strong);
+}
+
+.mcad-chevron {
+  display: inline-block;
+  transition: transform 0.15s;
+}
+
+.mcad-disclosure[aria-expanded="true"] .mcad-chevron {
+  transform: rotate(90deg);
+}
+
+.mcad-refused li {
+  display: grid;
+}
+
+.mcad-actions {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.mcad-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcad-row > .mcad-apply {
+  flex: 1 1 auto;
+}
+
+.mcad-preview[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mcad-question {
+  font-weight: 600;
+}
+
+.mcad-notice {
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.mcad-body .history-report.mcad-report-clean {
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.mcad-notice > button {
+  justify-self: start;
+}
+
+/* ---- Peers */
+
+.mcad-peers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.mcad-peer {
+  display: grid;
+  gap: 3px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mcad-peer:first-child {
+  border-top: 0;
+}
+
+.mcad-peer-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mcad-peer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mcad-peer-status,
+.mcad-pending {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mcad-peer-status .mcad-disclosure {
+  padding: 0;
+}
+
+.mcad-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mcad-files button {
+  font-size: 11.5px;
+}
+
+.mcad-form,
+.mcad-log {
+  display: grid;
+  gap: 6px;
+}
+
+.mcad-link {
+  display: grid;
+  gap: 10px;
+}
+
+.mcad-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mcad-link .segmented button {
+  white-space: nowrap;
+}
+
+.mcad-link {
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.mcad-label {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.mcad-secret {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--hover);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.mcad-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mcad-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcad-log h3 {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.mcad-log-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 11.5px;
+}
+
+.mcad-log-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mcad-log-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.mcad-download {
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--accent-strong);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mcad-download:hover {
+  background: var(--hover);
+}
+
+.mcad-download:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Phone: the dock is a short sheet under the canvas that scrolls as a whole: the section keeps its height (it
+   would shrink to its heading in the dock's flex column), with a 16px gutter */
+@media (max-width: 640px) {
+  .mcad-panel:not(.collapsed) {
+    flex: 0 0 auto;
+    max-height: none;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .mcad-body {
+    overflow: visible;
+  }
+
+  .mcad-check {
+    width: 22px;
+    height: 22px;
+  }
+
+  .mcad-item {
+    min-height: 32px;
+  }
+}

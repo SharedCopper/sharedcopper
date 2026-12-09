@@ -1,4 +1,4 @@
-# B3d-3: the board's 3D model (STEP, STL, then GLB) on a ref of its own, viewable on GitHub
+# B3d-3: the board's 3D model (STEP, STL, then GLB) and the renders on a branch of their own, viewable on GitHub
 
 Parent: [pcb-iso-renders.md](pcb-iso-renders.md) (B3d-2), [repo-model.md](repo-model.md) ("Renders and README",
 LFS for large CAD files), [parity.md](parity.md) M13 (3D viewer, OCCT as a lazily loaded module) and M11g (3D
@@ -12,7 +12,7 @@ model we should export as well?", then "yes" to this plan). Not started.
   viewer, `<model-viewer>` on a project's website).
 - In git without growing anyone's clone: one snapshot commit on a ref of SharedCopper's own, replaced on each
   board change, pushed to mirrors with the rest.
-- The README section links to them ("View in 3D" to GitHub's STL viewer, "Download STEP").
+- The README section links to them ("3D model: View STL · Download STEP", the STL in GitHub's viewer).
 - Deterministic (same board → same bytes → same snapshot commit), no churn, CI off, no deploy without asking.
 
 ## Decisions (user, 2026-12-06)
@@ -29,10 +29,29 @@ model we should export as well?", then "yes" to this plan). Not started.
   (user 2026-12-07).
 - Large files: the user asked for a better plan than "leave it out over 100 MB" (2026-12-07). See "Large files"
   below, proposed and not yet approved.
+- STEP needn't be the same bytes every time (user 2026-12-07: "byte identical is nice... not required"). The
+  inputs hash keeps snapshots from churning; a rebuild from scratch may make a different snapshot SHA.
 - Temporary private test repositories on the user's GitHub are allowed (user: "you may create temp private test
   repos").
+- **Where (replaces the model ref, user 2026-12-08: "do it", to open question 6):** every generated file (the
+  renders, the 3D model, `index.json`, and a details `README.md`) on branch `sharedcopper/renders`, one commit with
+  no parent, replaced on each change (the gh-pages pattern), pushed forced to mirrors. Hidden on SharedCopper's own
+  server (`transfer.hideRefs`), so its clones skip it. Master keeps only README.md's section, fixed text that
+  embeds and links the files by the branch's name; B3d-2's `.sharedcopper/renders/` leaves master. Replaced
+  snapshots are pruned on the server (`git gc --prune`, at most daily).
 
-## Proposed design (Claude, 2026-12-06; not yet the user's)
+## Built design (2026-12-08)
+
+- Drawn only at mirror syncs: SharedCopper's own clones never see the branch, so a fetch draws nothing. A render
+  that asks for a retry makes the mirror sync once more 10 minutes later, then daily.
+- Pushed only when the mirror's branch ends at SharedCopper's master (pushed, up to date, imported, merged), not
+  when diverged or blocked. On a mirror's first sync it goes in a second push after master, so an empty GitHub
+  repository takes master as its default branch.
+- No reflog for it (`-c core.logAllRefUpdates=false`), so replaced snapshots are unreachable at once.
+- Master's section depends only on the title, the server's URL and whether the project has a PCB.
+- `refs/sharedcopper/model` is gone (never merged or deployed).
+
+## First design (Claude, 2026-12-06; built 2026-12-07, replaced 2026-12-08 by the renders branch above)
 
 - **The ref:** `refs/sharedcopper/model` in the project's repository → a commit with no parent: `pcb.step`,
   `pcb.stl` (and later `pcb.glb`), plus `index.json` (the state, the inputs hash, the models summary, sizes).
@@ -89,6 +108,15 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
    tags could keep theirs (`refs/sharedcopper/model-tags/<tag>`, kept until the tag is deleted), so a released
    revision's model never breaks. See open question 4.
 
+## Environment
+
+- Branch `t3/pcb-3d-export` (from master `5a7a745`). KiCad patch source: branch `web-3d` in `upstream/kicad`
+  (`web-iso` + 0099, 0100, 0101); regenerate with
+  `git -C upstream/kicad format-patch -q --zero-commit --no-signature -N --full-index -o "$PWD/patches/kicad" 4cf93977..web-3d`.
+- Sentinel checkout: `~/build/KiCadWeb-b5cd05d4` (B3d-2's, rbuild). Build:
+  `rbuild -- bash -c 'bash scripts/build-deps-wasm.sh occt && env KEEP_GOING=1 bash scripts/build-kicad-wasm.sh build kicad-web-core-mcad'`.
+- Engine test: `rbuild -- bash scripts/pcb-model-test.sh` (ESP-XB2 head board; `MODEL_EXPORTS` to try options).
+
 ## Plan / steps
 
 1. [x] Check GitHub takes a push to `refs/sharedcopper/model` and shows `blob/<sha>/pcb.stl` from it, and the
@@ -96,20 +124,42 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        [tmp-sharedcopper-model-ref](https://github.com/cinderblock/tmp-sharedcopper-model-ref) (private, Actions
        off). It stays until B3d-3 lands, then gets deleted. Findings below. The forced replacement was tested
        2026-12-07 (approved: "you can test").
-2. [ ] **Current.** The engine: a KiCad patch moving `JobExportStep` into its own file
-       (`pcbnew/pcb_export_jobs_3d.cpp`, PCB_EXPORT_JOBS like 0097's render). OCCT's other toolkits are added to
-       deps.sh: STL, glTF, PLY, VRML, and the RWMesh toolkit glTF needs. New targets in core-harness/CMakeLists.txt:
-       `pcbnew_core_3d_export` (exporters/step + that file, real OCCT headers ahead of the stub) and
-       `kicad-web-core-mcad` (the core's embind plus a 3D export entry). Then `pcb export 3d` from the job worker
-       with the models written into its filesystem.
-3. [ ] ESP-XB2: sizes of STEP and STL (and GLB), time, determinism (STEP's header has a timestamp and the file
-       name: make them fixed; check OCCT's output order). Record in Findings.
-4. [ ] Server: the snapshot commit and ref (git.ts), its inputs hash and reuse, the mirror refspec, README links.
-5. [ ] Tests: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
-       mirror gets it forced and master not), git-test (real STEP/STL, same SHAs after restart and from scratch),
+2. [x] The engine (2026-12-07; sentinel: pcb-model-test M1–M5, and render, git, mirror and pcb-exports suites pass
+       on the job worker's new core):
+       - KiCad patch 0099: `JobExportStep` into PCB_EXPORT_JOBS, in `pcbnew/exporters/step/pcb_export_jobs_3d.cpp`,
+         so the web core's existing `exporters/step` filter leaves it out.
+       - Patch 0100: the STEP header's time stamp from `SOURCE_DATE_EPOCH`; the server sets it to 0.
+       - deps.sh: OCCT's STL, VRML, glTF, PLY and RWMesh toolkits, and RapidJSON for glTF.
+       - core-harness: `core_harness_3d_export` (the exporter's sources against the real OCCT headers) and
+         `kicad-web-core-mcad`, which is embind.cpp plus `pcb_exports_3d.cpp`. That file registers kicad-cli's
+         step, stpz, stl, glb, brep, xao and ply commands through `KICADWEB::AddPcbExport`.
+       - Server: the job worker loads `kicad-web-core-mcad`; there's a `pcbModel` job, and
+         `BoardRenderer.prepareModel()`, which shares the model lookup and the inputs hash with the views.
+       - Test: `server/test/pcb-model-test.ts`.
+3. [x] ESP-XB2: sizes and times recorded (Findings). STL is deterministic; STEP isn't, accepted. GLB comes with
+       M13's viewer.
+4. [x] Server (2026-12-07): `generatedOps` makes the snapshot with the renders (`modelSnapshot`: hash-object,
+       mktree, commit-tree; MODEL_REF moves with master), kept when `PreparedModel.inputs` match (the index's
+       `model`), un-hidden by a second `transfer.hideRefs` entry (`configure` fixes older repositories), pushed
+       `+<sha>:refs/sharedcopper/model` to mirrors, README links `../<sha>/pcb.stl` and `../../raw/<sha>/pcb.step`.
+       Files over 100 MB are left out with a README note (the large-file store waits on open question 3).
+       Per-project option settings are not built (defaults: STEP plain, STL with copper, silkscreen and mask).
+5. [x] Tests (2026-12-07): overlay 47/47 (Windows and sentinel), git-test 51/51 (from scratch: the tips differ, as
+       expected), mirror-test 36/36, KiCad ERC/DRC on the clone, pcb-model-test M1–M5: overlay (fake source: ref made, replaced, kept on schematic-only, advertised, push to it refused,
+       mirror gets it forced and master not), git-test (real STEP/STL, the same snapshot after a restart; from scratch, the same STL),
        mirror-test, pcb-render-test-like check of the export (bytes the same twice and in a new core).
-6. [ ] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
-7. [ ] Copy review (Gemini 4 Neon) of the README lines; sentinel suites; commit; ask before merging.
+6. [x] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
+7. [x] The renders branch (Decisions, "Where"): git-readme.ts, git.ts, git-source.ts, git-mirror.ts retry,
+       overlay, git and mirror tests, docs; links checked on the temp repo. Gemini 4 Neon reviewed the copy
+       (2026-12-08). Taken: "rendered" for "drew"; the STEP and STL lines say what each holds; the back plot is
+       "viewed from the back"; "2D plot" for the flat views; the master section says the images live on the branch
+       and doesn't imply errors; the branch README links back to SharedCopper; "whenever the schematic or PCB
+       changes" for "they". Kept: "schematic version N" (every SharedCopper commit and trailer says "version"),
+       the error wording (from git-source.ts), and no sheet count on master (its section is fixed text).
+8. [x] Merged to master (user approved, 2026-12-08): `cfbbe0d`, then the merge `d621cdd`. Master's board module
+       moved the schematic bindings to embind_sch.cpp, so kicad-web-core-mcad now lists it too (without it the
+       worker's schLoad was missing). git-test, mirror-test and overlay pass on sentinel after the merge.
+9. [x] The temp repo `cinderblock/tmp-sharedcopper-model-ref` deleted (by the user, 2026-12-08).
 
 ## Findings / gotchas
 
@@ -139,10 +189,73 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
   KICAD_WEB_CORE filter), and its OCCT is a version-header stub (web/cmake/FindOCC.cmake). The exporter's OCCT
   packages: XCAFDoc, TDF, STEPCAFControl, IGESCAFControl, VrmlAPI, StlAPI, RWGltf, RWPly, BRepMesh, and more.
   deps.sh builds only the STEP, IGES, XCAF, Mesh, BO, Prim and TObj toolkits on top of the defaults.
+- OCCT leaves TKDEGLTF out without RapidJSON (`-- Info: TKDEGLTF and TKXSDRAWGLTF toolkits excluded due to RapidJSON
+  usage is disabled`), and KiCad's exporter links `RWGltf_CafWriter` from it, so the core with OCCT needs it even
+  before GLB is used: `Could not find KICADWEB_OCCT_TKDEGLTF`. RapidJSON (header-only) is in deps.sh now, pinned to
+  master `297637bc` (its last release, 1.1.0 from 2016, doesn't build with current compilers).
+- Link (2026-12-07): `libTKernel.a(OSD_MemInfo.cxx.o): undefined symbol: mallinfo` (the cores use mimalloc;
+  Emscripten's mallinfo comes with dlmalloc only: `web/stubs/mallinfo_stub.c`, zeros), and
+  `libcommon.a(vrml_layer.cpp.o): undefined symbol: gluTessNormal` / `gluErrorString` (KiCad's VRML exporter
+  tessellates with GLU: two more entries in `web/stubs/GLU_stub.c`, which abort; the VRML command isn't offered).
+- **ESP-XB2 head board, sentinel (2026-12-07), first run in a core** (54 of 65 models found; 11 are not in the
+  library or the repository, as in B3d-2):
+  - `pcb.step` (bodies and components): 1.73 MB, 0.8 s.
+  - `pcb-detail.step` (+ tracks, pads, zones, silkscreen, mask): 6.31 MB, 1.3 s.
+  - `pcb-plain.stl`: 5.02 MB, 0.5 s (ASCII; 0.79 MB binary).
+  - `pcb.stl` (+ the detail): 17.69 MB, 1.6 s (ASCII; 2.78 MB, 1.1 s binary).
+  - KiCad writes ASCII STL (OCCT's `StlAPI_Writer` default), caught by git-test (`solid ` header): patch 0101
+    writes binary.
+  - Whole job with the library fetch: 4.8 s cold, 3.6 s warm.
+- **STL is the same bytes every time** (again in the same core, and in a new core). **STEP isn't**, three ways:
+  - The header's time stamp: fixed by patch 0100 (`FILE_NAME('esp-xb2-head.step','1970-01-01T00:00:00',…`).
+  - OCCT keeps counters across writes in one process. `STEPConstruct_Assembly::MakeRelationship` has
+    `static int id` for the NEXT_ASSEMBLY_USAGE_OCCURRENCE ids (`'2','R5'` then `'143','R5'`), and the shared
+    actor's `STEPConstruct_ContextTool::myLevel` numbers the products (`PRODUCT('esp-xb2-head 1'…` then
+    `'esp-xb2-head 3'`).
+  - In a fresh core, everything up to the colour styles is the same (line 32580 of 44k). The
+    MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION's styled items differ in order and content: the
+    first item is `STYLED_ITEM('color',(#31518),#10772)` with a surface and a curve style in one run, and
+    `#1121` with only a surface style in the other. Not traced yet; it looks like the order KiCad or OCCT adds
+    styled shapes, likely from thread timing or addresses.
+  - It doesn't cause churn: the snapshot is made only when its inputs hash changes, as with the 3D views.
+    It means two servers, or a rebuild from scratch, can make different STEP bytes and a different
+    snapshot SHA. Accepted (Decisions).
+- README links on GitHub (2026-12-07, temp repo, repo home page): `../<sha>/pcb.stl` becomes
+  `/blob/<sha>/pcb.stl`, `../../raw/<sha>/pcb.stl` becomes `/raw/<sha>/pcb.stl` (200, then raw.githubusercontent.com).
+  Web URLs don't take the ref's name: `/blob/refs/sharedcopper/model/pcb.stl` is a 404 (the API's `?ref=` takes
+  it). So the README links the snapshot by SHA.
+- Because the README links the snapshot by SHA and STEP isn't the same bytes in another core, two rebuilds of a
+  repository from scratch differ in their tip commit (README.md and the render index); the commits before it, the
+  tip's other files, and the STL are the same. git-test checks that. A rebuild never matched the original history
+  anyway (renders only on the last commit of a sync).
+- GitLab (`/-/blob/master/README.md` → `/-/blob/<sha>/…`, `/-/raw/<sha>/…`) and Forgejo (`src/branch/…`) links are
+  not verified.
 - STL has no colour, so GitHub's viewer draws one grey. Silkscreen and mask add little there; copper shows as
   relief. The colours belong to GLB.
 
 ## Open questions
+
+6. **Answered (user 2026-12-08: "do it"): the renders branch, Decisions "Where".** Repository growth (user 2026-12-07: "i just don't want to end up with a system that makes huge bloat in a repo
+   over time"). Measured on ESP-XB2: the model ref adds nothing to clones, but B3d-2's renders on master do: each
+   commit that changes the board adds two new 3D-view PNGs (174 KB and 180 KB) to every clone's history forever,
+   and each schematic change a new `schematic.svg` (1.9 MB of text; git stores it as a delta). And SharedCopper's own
+   `repo.git` keeps replaced model snapshots until `git gc` prunes them, which `gc --auto` rarely does (8.3 MB
+   after git-test, 2.9 MB rebuilt). Recommend: (a) every generated file (the renders and the model) on the snapshot
+   ref, master keeping only README.md, which embeds the images from it by SHA (tested on GitHub: `<img
+   src="../<sha>/pcb-iso-front.png">` loads from `raw/<sha>/`); (b) prune replaced snapshots on the server (a
+   `git gc --prune` when snapshots were replaced, at most daily). Cost: an old commit's README loses its images
+   once GitHub garbage-collects that snapshot (release tags keep theirs with question 4); renders already on
+   master stay (no history rewrite).
+   User 2026-12-07 on (a): "can it use a named ref? so that new versions can automatically get shown on latest
+   readme?" and, on master changing per edit, "this seems excessive". A custom ref can't be named in GitHub's web
+   URLs (404, above), but a branch can (tested 2026-12-07 on the temp repo: `<img src="../sharedcopper/renders/
+   pcb-iso-front.png">` loads from `raw/sharedcopper/renders/`, `../sharedcopper/renders/pcb.stl` opens the viewer,
+   `../../raw/sharedcopper/renders/pcb.stl` downloads). Revised recommendation: branch `sharedcopper/renders`, one
+   commit with no parent replaced on each change (the gh-pages pattern), holding every generated file plus a
+   README.md with the details (board facts, missing models, errors); master's section is then fixed text (images
+   and links by the branch's name) and changes only when its template does. Cost: every clone carries the current
+   snapshot (about 4 MB packed for ESP-XB2), never its history; the branch shows in the host's branch list, and
+   GitHub may offer "Compare & pull request" for it.
 
 3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
 4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
@@ -150,8 +263,9 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 
 ## Things not to do
 
-- Don't put the model on master, a branch or a tag; don't keep old snapshots reachable.
-- Don't force any ref but `refs/sharedcopper/model`.
+- Don't add binary files to master's history on every edit (question 6).
+- Don't put generated files on master; don't keep replaced snapshots reachable (no reflog, no mirror copy).
+- Don't force any ref but `sharedcopper/renders`.
 - Don't link OCCT into the browsers' core; browsers load the core+OCCT build only on export.
 - Don't use Git LFS for the snapshots on mirrors.
 - Don't enable Actions or deploy.

@@ -8,14 +8,17 @@
 //
 //   node server/test/git-overlay-test.ts --out <dir> [--port 18700]
 //
-// Covers: a clone's README.md and renders; no churn without changes; live edits as overlay commits
-// that keep other files; opaque-only pushes (also while the project is edited live), mixed pushes, the
-// README's section kept to SharedCopper while the user's prose stays; a README without markers left
-// alone; the renders redrawn only when the PCB or schematic changes (or one is edited by hand), the 3D
-// views kept from the base commit when the board hasn't changed; a
-// mirror's opaque-only commits imported as a fast-forward and, when both sides moved, merged (a README
-// conflict settled in SharedCopper's section); a mirror whose project files diverged still goes to a
-// dated branch.
+// Covers: a clone's README.md (its section linking the renders branch) and nothing drawn for a fetch; no
+// churn without changes; live edits as overlay commits that keep other files (and remove B3d-2's renders
+// from master); opaque-only pushes (also while the project is edited live), mixed pushes, the README's
+// section kept to SharedCopper while the user's prose stays; a README without markers left alone; the
+// renders branch (plans/pcb-3d-export-b3d3.md) made at a mirror sync: one commit with no parent, hidden on
+// SharedCopper, refused to pushes, without a reflog, pushed to the mirror after master and forced there,
+// redrawn only when the state changes, the 3D views and model kept when the board hasn't, a failed render and
+// a retry said in its README.md, replaced commits pruned, hidden in an older repository too; a mirror's
+// opaque-only commits imported as a fast-forward and, when both sides moved, merged (a README conflict
+// settled in SharedCopper's section); a mirror whose project files diverged still goes to a dated branch,
+// without the renders.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -26,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { FileGitBridge, type GitRef, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
-import { MARK_END, MARK_START } from "../src/git-readme.ts";
+import { MARK_END, MARK_START, RENDERS_REF } from "../src/git-readme.ts";
 
 const { values: opt } = parseArgs({ options: { out: { type: "string" }, port: { type: "string", default: "18700" } } });
 if (!opt.out) throw new Error("--out is required");
@@ -44,6 +47,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 };
 
 const ISO = ["pcb-iso-front.png", "pcb-iso-back.png"];
+const MODEL = ["pcb.step", "pcb.stl"];
 
 // ---- the fake project: a schematic and a PCB whose files say their version
 const T0 = Date.UTC(2026, 10, 1, 12);
@@ -52,8 +56,10 @@ class FakeSource implements GitProjectSource {
   pcb = new Map<number, string>([[0, "(kicad_pcb (version 0))\n"]]);
   versions: GitVersion[] = [];
   renders = 0;
-  /** 3D views drawn (not kept from the base commit). */
+  /** 3D views drawn (not kept from the renders branch). */
   isoDrawn = 0;
+  /** 3D models made (not kept from the renders branch). */
+  modelsMade = 0;
   renderError: string | null = null;
   /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
   renderRetry = false;
@@ -106,17 +112,33 @@ class FakeSource implements GitProjectSource {
     const errors = this.renderError ? [this.renderError] : [];
     if (!this.renderError) files.set("pcb-front.svg", Buffer.from(`<svg>front ${s.board}</svg>\n`));
     files.set("pcb-back.svg", Buffer.from(`<svg>back ${s.board}</svg>\n`));
-    // The 3D views as git-source.ts draws them: kept from the base commit when drawn from the same inputs (the board)
-    const iso = `board ${s.board}`;
+    // The 3D views and model as git-source.ts makes them: kept from the renders branch when made from the same
+    // inputs (the board), none while the library is out of reach
     const kept: string[] = [];
+    const modelErrors: string[] = [];
+    const inputs: Record<string, string> = {};
+    const keep = async (group: string, hash: string, names: string[]) => {
+      if (previous.index?.inputs?.[group] !== hash) return false;
+      const old = await Promise.all(names.filter((n) => previous.index!.files[n] !== undefined).map(async (n) => [n, await previous.file(n)] as const));
+      if (!old.every(([, d]) => d)) return false;
+      for (const [n, d] of old) files.set(n, d!), kept.push(n);
+      return true;
+    };
     if (this.renderRetry) errors.push("the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync");
     else {
-      const old = previous.index?.inputs?.["3d"] === iso ? await Promise.all(ISO.map(async (n) => [n, await previous.file(n)] as const)) : [];
-      if (old.length && old.every(([, d]) => d)) for (const [n, d] of old) files.set(n, d!), kept.push(n);
-      else {
+      inputs["3d"] = `board ${s.board}`;
+      if (!(await keep("3d", inputs["3d"], ISO))) {
         this.isoDrawn++;
         files.set("pcb-iso-front.png", Buffer.from(`PNG iso front ${s.board}\n`));
         files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
+      }
+      inputs.model = `model of board ${s.board}`;
+      if (await keep("model", inputs.model, MODEL)) modelErrors.push(...(previous.index!.modelErrors ?? []));
+      else {
+        this.modelsMade++;
+        files.set("pcb.stl", Buffer.from(`STL board ${s.board}\n`));
+        if (!this.renderError) files.set("pcb.step", Buffer.from(`STEP board ${s.board}\n`));
+        else modelErrors.push("Couldn't export the STEP file: no board outline");
       }
     }
     files.set("schematic.svg", Buffer.from(`<svg>schematic ${s.schematic}</svg>\n`));
@@ -125,7 +147,9 @@ class FakeSource implements GitProjectSource {
       files,
       summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, models, sheets: 1 },
       errors,
-      ...(this.renderRetry ? { retry: true } : { inputs: { "3d": iso } }),
+      modelErrors,
+      ...(this.renderRetry ? { retry: true } : {}),
+      inputs,
       kept,
     };
   }
@@ -209,7 +233,8 @@ const bridge = new FileGitBridge({
   projectUrl: async (p) => `https://sc.example/alice/${p}`,
   onRefs: async (_p, refs) => void published.push(refs),
   log: (m) => serverLog.push(m),
-  renderRetryMs: 0,
+  pruneEveryMs: 0,
+  pruneExpire: "now",
 });
 // (As the server mounts it: /<org>/<repo>.git, the repo's project; repo-http.ts)
 const server = createServer((req, res) => {
@@ -243,68 +268,50 @@ try {
     hostProc!.on("exit", (code) => fail(new Error(`the host exited ${code}`)));
   });
 
-  // ---- 1. clone: the project, the renders, a README.md made for it
+  // ---- 1. clone: the project and a README.md made for it, whose section embeds the renders branch; nothing drawn
   const c1 = join(out, "c1");
   await gitOk(out, ["clone", "-q", url, c1]);
   const files = (await gitOk(c1, ["ls-files"])).trim().split("\n").sort();
-  check(
-    "clone: the project's files, the renders with their index, and README.md",
-    files.join() ===
-      [
-        ".sharedcopper/renders/index.json",
-        ".sharedcopper/renders/pcb-back.svg",
-        ".sharedcopper/renders/pcb-front.svg",
-        ".sharedcopper/renders/pcb-iso-back.png",
-        ".sharedcopper/renders/pcb-iso-front.png",
-        ".sharedcopper/renders/schematic.svg",
-        "README.md",
-        "fake.kicad_pcb",
-        "fake.kicad_pro",
-        "fake.kicad_sch",
-      ].join(),
-    files,
-  );
+  check("clone: the project's files and README.md, no renders", files.join() === ["README.md", "fake.kicad_pcb", "fake.kicad_pro", "fake.kicad_sch"].join(), files);
   const readme1 = read(c1, "README.md")!;
+  const on = (name: string) => `../sharedcopper/renders/${name}`;
   check(
-    "clone: README.md has a title, SharedCopper's section with the renders, the summary, and the link",
+    "clone: README.md has a title and SharedCopper's section: the renders and the 3D model by the branch's name, the details, the link",
     readme1.startsWith("# Fake Board\n\n" + MARK_START) &&
       readme1.trimEnd().endsWith(MARK_END) &&
-      readme1.includes('<img src=".sharedcopper/renders/pcb-front.svg"') &&
-      readme1.includes('<img src=".sharedcopper/renders/pcb-back.svg"') &&
-      readme1.includes('<img src=".sharedcopper/renders/schematic.svg"') &&
-      readme1.includes(
-        `| <img src=".sharedcopper/renders/pcb-iso-front.png" alt="Front 3D view of the PCB"> | <img src=".sharedcopper/renders/pcb-iso-back.png" alt="Back 3D view of the PCB"> |\n| <img src=".sharedcopper/renders/pcb-front.svg"`,
-      ) &&
-      readme1.includes("The 3D views are missing 1 of 3 models (listed with reasons in [`.sharedcopper/renders/index.json`](.sharedcopper/renders/index.json)).") &&
-      readme1.includes("2 copper layers · 50 × 30.5 mm · 1.6 mm thick · 1 footprint (0 front, 1 back)") &&
+      readme1.includes(`| <img src="${on("pcb-iso-front.png")}" alt="Front 3D view of the PCB"> | <img src="${on("pcb-iso-back.png")}" alt="Back 3D view of the PCB"> |\n| <img src="${on("pcb-front.svg")}" alt="Front 2D plot of the PCB"> | <img src="${on("pcb-back.svg")}"`) &&
+      readme1.includes(`3D model: [View STL](${on("pcb.stl")}) · [Download STEP](../../raw/sharedcopper/renders/pcb.step)`) &&
+      readme1.includes(`<img src="${on("schematic.svg")}" alt="Schematic">`) &&
+      readme1.includes("[sharedcopper/renders](../../tree/sharedcopper/renders)") &&
       readme1.includes("https://sc.example/alice/p1"),
     readme1,
   );
+  check("clone: one commit (the upload), nothing drawn (the renders are for mirrors)", (await subjects(c1)).length === 1 && source.renders === 0, { log: await subjects(c1), renders: source.renders });
+  check("clone: SharedCopper's refs hidden", !(await gitOk(c1, ["ls-remote", url])).includes("sharedcopper"));
   const master1 = await head(c1);
   const refs1 = published.at(-1);
-  check("clone: the bridge published the repository's refs", refs1?.length === 1 && refs1[0].refName === "refs/heads/master" && refs1[0].sha === master1 && refs1[0].kind === "branch", published);
+  check("clone: the bridge published the repository's refs (not the hidden renders branch)", refs1?.length === 1 && refs1[0].refName === "refs/heads/master" && refs1[0].sha === master1 && refs1[0].kind === "branch", published);
   const raw1 = await bridge.file("p1", "refs/heads/master", "README.md");
-  const byId = await bridge.file("p1", master1, ".sharedcopper/renders/index.json");
+  const byId = await bridge.file("p1", master1, "fake.kicad_pro");
   check(
-    "file(): a file at a ref or a commit as git has it; none for a directory, a missing path or a missing ref",
+    "file(): a file at a ref or a commit as git has it; none for a missing path or a missing ref",
     raw1?.bytes.toString() === readme1 &&
-      byId?.bytes.toString() === read(c1, ".sharedcopper/renders/index.json") &&
-      (await bridge.file("p1", "refs/heads/master", ".sharedcopper")) === null &&
+      byId?.bytes.toString() === read(c1, "fake.kicad_pro") &&
       (await bridge.file("p1", "refs/heads/master", "nope.txt")) === null &&
       (await bridge.file("p1", "refs/heads/nope", "README.md")) === null,
     { raw1: raw1?.sha, byId: byId?.sha },
   );
-  check("clone: one commit (the upload, renders included), rendered once", (await subjects(c1)).length === 1 && source.renders === 1, { log: await subjects(c1), renders: source.renders });
-  const index1 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
-  check("clone: the index names the state and each render's blob", index1.schematic === 0 && index1.board === 0 && index1.version === 2 && Object.keys(index1.files).length === 5 && index1.summary.models?.missing.length === 1, index1);
 
-  // ---- 2. no churn: a fetch with nothing new makes nothing, draws nothing
+  // ---- 2. no churn: a fetch with nothing new makes nothing
   const tip1 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
-  check("no changes: a pull brings nothing and draws nothing", (await head(c1)) === tip1 && source.renders === 1, { renders: source.renders });
+  check("no changes: a pull brings nothing and draws nothing", (await head(c1)) === tip1 && source.renders === 0, { renders: source.renders });
 
-  // ---- 3. opaque-only push: README prose, docs, firmware, an executable script, a symlink
+  // ---- 3. opaque-only push: README prose, docs, firmware, an executable script, a symlink, and B3d-2's renders on
+  // master (as a repository from before the renders branch has them)
   write(c1, "README.md", `# Fake Board\n\nMy own intro.\n\n${readme1.slice(readme1.indexOf(MARK_START))}\n## Notes\n\nKeep this.\n`);
+  write(c1, ".sharedcopper/renders/pcb-front.svg", "<svg>B3d-2</svg>\n");
+  write(c1, ".sharedcopper/renders/index.json", "{}\n");
   write(c1, "docs/notes.md", "notes\n");
   write(c1, "firmware/main.c", "int main(void) { return 0; }\n");
   write(c1, "scripts/build.sh", "#!/bin/sh\necho hi\n");
@@ -326,7 +333,7 @@ try {
   const pushed = await head(c1);
   check("opaque push: taken, nothing imported, the remote's tip is the pushed commit", r.code === 0 && /changes only files outside|nothing to import/.test(r.err) && (await head(c1, "origin/master")) === pushed && source.live().schematic === 0, r.err);
   r = await git(c1, ["pull", "-q"]);
-  check("opaque push: a pull after it brings nothing (the README's section is intact)", r.code === 0 && (await head(c1)) === pushed && source.renders === 1, { renders: source.renders });
+  check("opaque push: a pull after it brings nothing (the README's section is intact)", r.code === 0 && (await head(c1)) === pushed && source.renders === 0, { renders: source.renders });
 
   // ---- 4. live edits: an overlay commit that keeps everything else
   source.edit("schematic", "Alice");
@@ -341,12 +348,16 @@ try {
   );
   check("live edits: the files are the new versions", read(c1, "fake.kicad_sch")!.includes('(by "Alice")') && read(c1, "fake.kicad_pcb")!.includes('(by "Bob")'));
   check(
-    "live edits: drawn again; the README's section updated, the user's prose kept",
-    source.renders === 2 && readme4.startsWith("# Fake Board\n\nMy own intro.\n\n" + MARK_START) && readme4.endsWith(`${MARK_END}\n\n## Notes\n\nKeep this.\n`) && readme4.includes("2 footprints (1 front, 1 back)") && read(c1, ".sharedcopper/renders/pcb-front.svg") === "<svg>front 1</svg>\n",
+    "live edits: nothing drawn; README.md as it was (the section doesn't change with an edit), the user's prose kept",
+    source.renders === 0 && readme4.startsWith("# Fake Board\n\nMy own intro.\n\n" + MARK_START) && readme4.endsWith(`${MARK_END}\n\n## Notes\n\nKeep this.\n`),
     { renders: source.renders, readme4 },
   );
-  const editCommitFiles = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n").sort();
-  check("live edits: the commit changes only the project, the renders and README.md", editCommitFiles.every((f) => /^(fake\.kicad_(sch|pcb)|\.sharedcopper\/renders\/|README\.md$)/.test(f)), editCommitFiles);
+  const editCommitFiles = (await gitOk(c1, ["show", "--name-status", "--format=", "HEAD"])).trim().split("\n").sort();
+  check(
+    "live edits: the commit changes the project and removes B3d-2's renders from master, nothing else",
+    editCommitFiles.join() === ["D\t.sharedcopper/renders/index.json", "D\t.sharedcopper/renders/pcb-front.svg", "M\tfake.kicad_pcb", "M\tfake.kicad_sch"].join() && !existsSync(join(c1, ".sharedcopper")),
+    editCommitFiles,
+  );
 
   // ---- 5. an opaque-only push while the project is being edited live: a fast-forward
   const before5 = await head(c1);
@@ -369,8 +380,7 @@ try {
   await gitOk(c1, ["reset", "-q", "--hard", "HEAD^"]);
   await gitOk(c1, ["pull", "-q"]);
 
-  // ---- 7. a mixed push: the sheet imported, the docs kept; its renders come with SharedCopper's next commit
-  const rendersBefore = source.renders;
+  // ---- 7. a mixed push: the sheet imported, the docs kept
   write(c1, "fake.kicad_sch", '(kicad_sch (version 50) (by "Carol"))\n');
   write(c1, "docs/more.md", "more\n");
   await gitOk(c1, ["add", "-A"]);
@@ -379,32 +389,25 @@ try {
   const pushed7 = await head(c1);
   check("mixed push: taken; the sheet imported, the docs kept", r.code === 0 && /imported/.test(r.err) && /kept as they are: docs\/more\.md/.test(r.err) && source.sch.get(source.live().schematic)!.includes("Carol"), r.err);
   await gitOk(c1, ["pull", "-q"]);
-  check("mixed push: a pull after it brings nothing (the pusher can push again at once)", (await head(c1)) === pushed7 && source.renders === rendersBefore, { renders: source.renders });
-  const pushedSheet = source.live().schematic;
+  check("mixed push: a pull after it brings nothing (the pusher can push again at once)", (await head(c1)) === pushed7, await subjects(c1, "-2"));
   source.edit("board", "Bob");
   await gitOk(c1, ["pull", "-q"]);
-  check(
-    "mixed push: SharedCopper's next commit has the renders of the pushed sheet",
-    (await gitOk(c1, ["rev-parse", "HEAD^"])).trim() === pushed7 && source.renders === rendersBefore + 1 && read(c1, ".sharedcopper/renders/schematic.svg") === `<svg>schematic ${pushedSheet}</svg>\n`,
-    { log: (await subjects(c1)).slice(0, 3), renders: source.renders },
-  );
+  check("mixed push: SharedCopper's next commit on top of it", (await gitOk(c1, ["rev-parse", "HEAD^"])).trim() === pushed7, (await subjects(c1)).slice(0, 3));
   const tip7 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
-  check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === rendersBefore + 1);
+  check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === 0);
 
-  // ---- 8. the section edited by hand, a render deleted by hand: put back, the prose kept
+  // ---- 8. the section edited by hand: put back, the prose kept
   const readme8 = read(c1, "README.md")!;
-  write(c1, "README.md", readme8.replace("2 copper layers", "TWO copper layers").replace("Keep this.", "Keep this, too."));
-  await gitOk(c1, ["rm", "-q", ".sharedcopper/renders/pcb-back.svg"]);
+  write(c1, "README.md", readme8.replace("[View STL]", "[SEE STL]").replace("Keep this.", "Keep this, too."));
   await gitOk(c1, ["commit", "-q", "-am", "Hand edits"]);
   r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
-  const renders8 = source.renders;
   source.edit("schematic", "Alice");
   await gitOk(c1, ["pull", "-q"]);
   const readme8b = read(c1, "README.md")!;
   check(
-    "hand edits: the section and the render put back by SharedCopper's next commit, the prose edit kept",
-    r.code === 0 && readme8b.includes("2 copper layers") && !readme8b.includes("TWO") && readme8b.includes("Keep this, too.") && read(c1, ".sharedcopper/renders/pcb-back.svg") !== null && source.renders === renders8 + 1,
+    "hand edits: the section put back by SharedCopper's next commit, the prose edit kept",
+    r.code === 0 && readme8b.includes("[View STL]") && !readme8b.includes("SEE") && readme8b.includes("Keep this, too."),
     { err: r.err, readme8b },
   );
 
@@ -415,7 +418,7 @@ try {
   source.edit("board", "Bob");
   await gitOk(c1, ["pull", "-q"]);
   const changed9 = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n");
-  check("no markers: the README is left alone; the renders still follow the PCB", read(c1, "README.md") === "# Mine\n\nNo section here.\n" && !changed9.includes("README.md") && changed9.includes(".sharedcopper/renders/pcb-front.svg"), changed9);
+  check("no markers: the README is left alone", read(c1, "README.md") === "# Mine\n\nNo section here.\n" && changed9.join() === "fake.kicad_pcb", changed9);
   // back to a section (an empty pair of markers is enough)
   write(c1, "README.md", `# Mine\n\n${MARK_START}${MARK_END}\n\nAfter.\n`);
   await gitOk(c1, ["commit", "-q", "-am", "Section back"]);
@@ -425,72 +428,124 @@ try {
   const readme9 = read(c1, "README.md")!;
   check("an empty pair of markers: the section filled in between (SharedCopper's next commit)", readme9.startsWith(`# Mine\n\n${MARK_START}\n`) && readme9.endsWith(`${MARK_END}\n\nAfter.\n`) && readme9.includes("pcb-front.svg"), readme9);
 
-  // ---- 10. a render that fails: the README says so
-  source.renderError = "the PCB's front: no outline";
-  source.edit("board", "Bob");
-  await gitOk(c1, ["pull", "-q"]);
-  const readme10 = read(c1, "README.md")!;
-  check("a failed render: left out, the README says why", !readme10.includes("pcb-front.svg") && readme10.includes("> Couldn't render the PCB's front: no outline") && read(c1, ".sharedcopper/renders/pcb-front.svg") === null, readme10);
-  source.renderError = null;
-  source.edit("board", "Bob");
-  await gitOk(c1, ["pull", "-q"]);
-
-  // ---- 10b. the 3D views' library out of reach: no 3D views, and drawn again on the next sync though nothing changed
-  source.renderRetry = true;
-  source.edit("board", "Bob");
-  await gitOk(c1, ["pull", "-q"]);
-  const index10 = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
-  const readme10b = read(c1, "README.md")!;
-  check(
-    "library out of reach: no 3D views, the README says why, the index asks for a retry",
-    index10.retry === true &&
-      read(c1, ".sharedcopper/renders/pcb-iso-front.png") === null &&
-      readme10b.includes("> Couldn't render the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync") &&
-      !readme10b.includes("pcb-iso-front.png") &&
-      !readme10b.includes("are missing"),
-    { index10, readme10b },
-  );
-  source.renderRetry = false;
-  const renders10 = source.renders;
-  await gitOk(c1, ["pull", "-q"]);
-  const index10c = JSON.parse(read(c1, ".sharedcopper/renders/index.json")!);
-  check(
-    "library back: the next sync draws the 3D views, no state change needed",
-    source.renders === renders10 + 1 && index10c.retry === undefined && read(c1, ".sharedcopper/renders/pcb-iso-front.png") !== null,
-    { renders: source.renders, index10c },
-  );
-  const tip10 = await head(c1);
-  await gitOk(c1, ["pull", "-q"]);
-  check("and then nothing: no churn", (await head(c1)) === tip10 && source.renders === renders10 + 1, { renders: source.renders });
-
-  // ---- 10c. a schematic-only change keeps the 3D views (seconds each to draw); one changed by hand is drawn again
-  const drawn10 = source.isoDrawn;
-  source.edit("schematic", "Alice");
-  await gitOk(c1, ["pull", "-q"]);
-  const changed10c = (await gitOk(c1, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n");
-  check(
-    "schematic only: the 3D views kept from the base commit, not drawn again",
-    source.isoDrawn === drawn10 && changed10c.includes(".sharedcopper/renders/schematic.svg") && !changed10c.some((f) => f.includes("pcb-iso")) && JSON.parse(read(c1, ".sharedcopper/renders/index.json")!).inputs?.["3d"] !== undefined,
-    { isoDrawn: source.isoDrawn, changed10c },
-  );
-  write(c1, ".sharedcopper/renders/pcb-iso-front.png", "not a PNG\n");
-  await gitOk(c1, ["commit", "-q", "-am", "Hand-edited 3D view"]);
-  await gitOk(c1, ["push", "-q", "origin", "HEAD:master"]);
-  source.edit("schematic", "Alice");
-  await gitOk(c1, ["pull", "-q"]);
-  check(
-    "a 3D view changed by hand: drawn again on the next commit",
-    source.isoDrawn === drawn10 + 1 && read(c1, ".sharedcopper/renders/pcb-iso-front.png")!.startsWith("PNG iso front"),
-    { isoDrawn: source.isoDrawn },
-  );
-
-  // ---- 11. the mirror: pushed with everything
+  // ---- 10. the mirror's first sync: master, then the renders branch in a second push (an empty repository's host
+  // makes the first branch pushed its default); the renders drawn once
+  const repoDir = join(out, "p1/git/repo.git");
+  const receivePacks = () => readFileSync(join(out, "host.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { rest?: string; method?: string }).filter((e) => e.rest === "git-receive-pack" && e.method === "POST").length;
+  const ours = async () => (await git(repoDir, ["rev-parse", "--verify", "--quiet", RENDERS_REF])).out.trim() || null;
+  const theirs = async () => /^([0-9a-f]{40})\trefs\/heads\/sharedcopper\/renders$/m.exec(await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl]))?.[1] ?? null;
+  const show = async (rev: string, path: string) => (await git(repoDir, ["show", `${rev}:${path}`])).out;
+  const branchFiles = async (rev: string) => (await gitOk(repoDir, ["ls-tree", "--name-only", rev])).trim().split("\n");
+  const parentsOf = async (rev: string) => (await gitOk(repoDir, ["log", "-1", "--format=%P", rev])).trim();
+  const pushes10 = receivePacks();
   let st = await bridge.syncMirror("p1", remote);
   const m1 = join(out, "m1");
   await gitOk(out, [...adminArgs, "clone", "-q", mirrorUrl, m1]);
   check("mirror: pushed master, README and docs included", st.result === "pushed" && (await head(m1)) === (await head(c1, "origin/master")) && read(m1, "docs/notes.md") === "notes, v2\n" && read(m1, "README.md")!.includes(MARK_START), st);
+  const r10 = await ours();
+  check(
+    "renders: drawn once, at the mirror sync; on the mirror after master, in a second push",
+    !!r10 && source.renders === 1 && (await theirs()) === r10 && receivePacks() - pushes10 === 2 && st.retry === false,
+    { r10, renders: source.renders, pushes: receivePacks() - pushes10, st },
+  );
+  const live10 = source.live();
+  const index10 = JSON.parse(await show(r10!, "index.json"));
+  check(
+    "renders: one commit with no parent of the renders, the 3D model, index.json and README.md, for the tip's state",
+    (await branchFiles(r10!)).join() === ["README.md", "index.json", "pcb-back.svg", "pcb-front.svg", "pcb-iso-back.png", "pcb-iso-front.png", "pcb.step", "pcb.stl", "schematic.svg"].join() &&
+      (await parentsOf(r10!)) === "" &&
+      index10.schematic === live10.schematic &&
+      index10.board === live10.board &&
+      index10.files["pcb.stl"] === `STL board ${live10.board}\n`.length,
+    { files: await branchFiles(r10!), index10 },
+  );
+  const message10 = await gitOk(repoDir, ["log", "-1", "--format=%s%n%b", r10!]);
+  check("renders: its commit says what it shows and skips CI", message10.startsWith(`Renders of schematic version ${live10.schematic} and PCB version ${live10.board}\n`) && message10.includes("[skip ci]"), message10);
+  const details10 = await show(r10!, "README.md");
+  check(
+    "renders: its README.md has the board's facts, the files and their sizes, and the missing model",
+    details10.startsWith("# Fake Board: renders\n") &&
+      details10.includes(`2 copper layers · 50 × 30.5 mm · 1.6 mm thick · ${live10.board! + 1} footprints (${live10.board} front, 1 back)`) &&
+      details10.includes(`- [pcb.step](pcb.step): STEP 3D model of the board and parts, for mechanical CAD (${`STEP board ${live10.board}\n`.length} bytes)`) &&
+      details10.includes("[Open in SharedCopper](https://sc.example/alice/p1)") &&
+      details10.includes("1 of 3 3D models is missing from the 3D views and the STEP and STL files:\n\n- J1: `${KIPRJMOD}/../lib/3d/J1.step` (not in the repository)") &&
+      !details10.includes("## Errors"),
+    details10,
+  );
+  check("renders: hidden on SharedCopper (not advertised), no reflog", !(await gitOk(c1, ["ls-remote", url])).includes("renders") && !existsSync(join(repoDir, "logs/refs/heads/sharedcopper/renders")));
+  const r10p = await git(c1, ["push", "origin", "HEAD:refs/heads/sharedcopper/renders"]);
+  check("renders: a push to the branch on SharedCopper is refused", r10p.code !== 0 && /only accepts pushes to master|hidden ref/.test(r10p.err) && (await ours()) === r10, r10p.err);
+
+  // ---- 10b. nothing new: nothing drawn, the branch kept
+  st = await bridge.syncMirror("p1", remote);
+  check("renders: a sync with nothing new is up to date, draws nothing, keeps the branch", st.result === "up-to-date" && source.renders === 1 && (await ours()) === r10 && (await theirs()) === r10, st);
+
+  // ---- 10c. a schematic-only change keeps the 3D views and model (seconds each to make); a new commit replaces the
+  // branch, forced on the mirror, and the replaced one is pruned
+  const drawn10 = source.isoDrawn;
+  const made10 = source.modelsMade;
+  source.edit("schematic", "Alice");
+  st = await bridge.syncMirror("p1", remote);
+  const r10c = (await ours())!;
+  check(
+    "schematic only: a new commit with no parent replaces the branch; the 3D views and model kept, the schematic new",
+    r10c !== r10 && (await parentsOf(r10c)) === "" && source.isoDrawn === drawn10 && source.modelsMade === made10 && (await show(r10c, "pcb.stl")) === `STL board ${live10.board}\n` && (await show(r10c, "schematic.svg")) === `<svg>schematic ${source.live().schematic}</svg>\n`,
+    { isoDrawn: source.isoDrawn, made: source.modelsMade },
+  );
+  check("schematic only: the mirror's branch forced to it; the replaced commit pruned on SharedCopper", (await theirs()) === r10c && (await git(repoDir, ["cat-file", "-e", r10!])).code !== 0 && serverLog.some((l) => l.includes("gc --prune=now")), { theirs: await theirs(), r10c });
+
+  // ---- 10d. a PCB edit: the 3D views and model made again
+  source.edit("board", "Bob");
+  st = await bridge.syncMirror("p1", remote);
+  const r10d = (await ours())!;
+  check(
+    "a PCB edit: the 3D views and model made again, the branch replaced on both sides",
+    source.isoDrawn === drawn10 + 1 && source.modelsMade === made10 + 1 && r10d !== r10c && (await theirs()) === r10d && (await show(r10d, "pcb.stl")) === `STL board ${source.live().board}\n`,
+    { isoDrawn: source.isoDrawn, made: source.modelsMade },
+  );
+
+  // ---- 10e. a render and an export that fail: left out, the branch's README.md says why
+  source.renderError = "the PCB's front: no outline";
+  source.edit("board", "Bob");
+  await bridge.syncMirror("p1", remote);
+  const r10e = (await ours())!;
+  const details10e = await show(r10e, "README.md");
+  check(
+    "a failed render and model export: left out, the branch's README.md says why",
+    !(await branchFiles(r10e)).includes("pcb-front.svg") && !(await branchFiles(r10e)).includes("pcb.step") && details10e.includes("## Errors\n\n- Couldn't render the PCB's front: no outline\n- Couldn't export the STEP file: no board outline\n"),
+    details10e,
+  );
+  source.renderError = null;
+  source.edit("board", "Bob");
+  await bridge.syncMirror("p1", remote);
+
+  // ---- 10f. the 3D views' library out of reach: none, and drawn again on the next sync though nothing changed
+  source.renderRetry = true;
+  source.edit("board", "Bob");
+  st = await bridge.syncMirror("p1", remote);
+  const r10f = (await ours())!;
+  const index10f = JSON.parse(await show(r10f, "index.json"));
+  check(
+    "library out of reach: no 3D views or model, the branch's README.md says why, the sync asks for a retry",
+    st.retry === true &&
+      index10f.retry === true &&
+      !(await branchFiles(r10f)).some((f) => f.startsWith("pcb-iso") || f.startsWith("pcb.st")) &&
+      (await show(r10f, "README.md")).includes("- Couldn't render the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync"),
+    { st, index10f },
+  );
+  source.renderRetry = false;
+  const renders10 = source.renders;
+  st = await bridge.syncMirror("p1", remote);
+  check(
+    "library back: the next sync draws them, no state change needed",
+    st.retry === false && source.renders === renders10 + 1 && (await branchFiles((await ours())!)).includes("pcb-iso-front.png") && (await theirs()) === (await ours()),
+    { st, renders: source.renders },
+  );
+  st = await bridge.syncMirror("p1", remote);
+  check("and then nothing: no churn", st.result === "up-to-date" && source.renders === renders10 + 1, { st, renders: source.renders });
 
   // ---- 12. a README edit on the mirror while SharedCopper has live edits: a fast-forward, then ours on top
+  await gitOk(m1, [...adminArgs, "pull", "-q"]);
   write(m1, "README.md", read(m1, "README.md")!.replace("After.", "After, edited on GitHub."));
   await gitOk(m1, ["commit", "-q", "-am", "README on GitHub"], "Erin");
   await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
@@ -524,27 +579,11 @@ try {
     st.result === "merged" && (await head(m1)) === st.ours && mergeParents.join() === [ours13, erin2].join() && read(m1, "docs/from-github.md") === "hello\n" && read(m1, "fake.kicad_pcb")!.includes(`(version ${source.live().board})`),
     { st, parents, mergeParents, ours13, erin2 },
   );
+  check("merged: the renders branch drawn for the merge's state and pushed", JSON.parse(await show((await ours())!, "index.json")).board === source.live().board && (await theirs()) === (await ours()));
 
-  // ---- 14. diverged, both sides changed the README's section: the conflict settled in SharedCopper's section
-  const r14 = read(m1, "README.md")!;
-  write(m1, "README.md", r14.replace(/\d+ footprints \(/, "MANY footprints (").replace("After, edited on GitHub.", "After, edited twice."));
-  await gitOk(m1, ["commit", "-q", "-am", "README section on GitHub"], "Erin");
-  await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
-  source.edit("board", "Bob"); // changes the footprint count in our section
+  // ---- 14a. a sheet changed on the mirror: imported, no commit on top (README.md's section is as it was), the
+  // renders branch drawn for it
   await gitOk(c1, ["pull", "-q"]);
-  st = await bridge.syncMirror("p1", remote);
-  await gitOk(m1, [...adminArgs, "pull", "-q"]);
-  const r14b = read(m1, "README.md")!;
-  check(
-    "README conflict: merged; the section is SharedCopper's again, the mirror's prose kept",
-    st.result === "merged" && serverLog.some((l) => l.includes("conflicts settled: README.md")) && (await head(m1)) === st.ours && !r14b.includes("MANY") && !r14b.includes("<<<<<<<") && r14b.includes("After, edited twice.") && r14b.includes(`${source.live().board! + 1} footprints (${source.live().board} front, 1 back)`),
-    { st, r14b },
-  );
-
-  // ---- 15a. a sheet changed on the mirror: imported, then SharedCopper's renders for it on top, pushed
-  await gitOk(c1, ["pull", "-q"]);
-  st = await bridge.syncMirror("p1", remote);
-  await gitOk(m1, [...adminArgs, "pull", "-q"]);
   write(m1, "fake.kicad_sch", '(kicad_sch (version 60) (by "Erin"))\n');
   await gitOk(m1, ["commit", "-q", "-am", "Sheet on GitHub"], "Erin");
   await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
@@ -552,25 +591,80 @@ try {
   st = await bridge.syncMirror("p1", remote);
   await gitOk(m1, [...adminArgs, "pull", "-q"]);
   check(
-    "a sheet on the mirror: imported; SharedCopper's renders commit on top of it, pushed",
-    st.result === "imported" && (await gitOk(m1, ["rev-parse", "HEAD^"])).trim() === erinSheet && (await subjects(m1))[0] === "Update renders and README" && commits.last()!.kind === "render" && read(m1, ".sharedcopper/renders/schematic.svg") === `<svg>schematic ${source.live().schematic}</svg>\n`,
+    "a sheet on the mirror: imported, nothing on top; the renders branch shows it",
+    st.result === "imported" && (await head(m1)) === erinSheet && (await show((await ours())!, "schematic.svg")) === `<svg>schematic ${source.live().schematic}</svg>\n` && (await theirs()) === (await ours()),
     { st, log: (await subjects(m1)).slice(0, 3) },
   );
   st = await bridge.syncMirror("p1", remote);
-  check("and the next mirror sync: up to date, nothing drawn", st.result === "up-to-date", st);
+  check("and the next mirror sync: up to date", st.result === "up-to-date", st);
 
-  // ---- 15. diverged with a project file on the mirror: a dated branch, as before
+  // ---- 14b. a push that edits the section: SharedCopper's README commit on top, at the next mirror sync
+  write(m1, "README.md", read(m1, "README.md")!.replace("[View STL]", "[SEE STL]"));
+  await gitOk(m1, ["commit", "-q", "-am", "Section on GitHub"], "Erin");
+  await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
+  const erinSection = await head(m1);
+  st = await bridge.syncMirror("p1", remote);
+  await gitOk(m1, [...adminArgs, "pull", "-q"]);
+  check(
+    "the section edited on the mirror: imported, then SharedCopper's README commit puts it back",
+    st.result === "imported" && (await gitOk(m1, ["rev-parse", "HEAD^"])).trim() === erinSection && (await subjects(m1))[0] === "Update README" && commits.last()!.kind === "render" && !read(m1, "README.md")!.includes("SEE"),
+    { st, log: (await subjects(m1)).slice(0, 3) },
+  );
+
+  // ---- 14c. diverged, both sides changed the README's section (SharedCopper's because its address changed): the
+  // conflict settled in SharedCopper's section
+  await gitOk(c1, ["pull", "-q"]);
+  write(m1, "README.md", read(m1, "README.md")!.replace("[Open in SharedCopper]", "[SEE it in SharedCopper]").replace("After, edited on GitHub.", "After, edited twice."));
+  await gitOk(m1, ["commit", "-q", "-am", "README section on GitHub"], "Erin");
+  await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
+  source.edit("board", "Bob");
+  await gitOk(c1, ["pull", "-q"]); // SharedCopper commits the edit first: the two sides diverge
+  const bridge3 = new FileGitBridge({ source, commits, maxBytes: 50 << 20, projectUrl: async (p) => `https://sc2.example/alice/${p}`, log: (m) => serverLog.push(m) });
+  try {
+    st = await bridge3.syncMirror("p1", remote);
+  } finally {
+    await bridge3.close();
+  }
+  await gitOk(m1, [...adminArgs, "pull", "-q"]);
+  const r14 = read(m1, "README.md")!;
+  check(
+    "README conflict: merged; the section is SharedCopper's again, the mirror's prose kept",
+    st.result === "merged" && serverLog.some((l) => l.includes("conflicts settled: README.md")) && (await head(m1)) === st.ours && !r14.includes("SEE") && !r14.includes("<<<<<<<") && r14.includes("After, edited twice.") && r14.includes("https://sc2.example/alice/p1"),
+    { st, r14 },
+  );
+
+  // ---- 15. diverged with a project file on the mirror: a dated branch, as before, and no renders
+  await gitOk(c1, ["pull", "-q"]);
   write(m1, "fake.kicad_sch", '(kicad_sch (version 77) (by "Erin"))\n');
   await gitOk(m1, ["commit", "-q", "-am", "Sheet on GitHub"], "Erin");
   await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
   const erin3 = await head(m1);
+  const renders15 = source.renders;
+  const theirs15 = await theirs();
   source.edit("schematic", "Alice");
   await gitOk(c1, ["pull", "-q"]);
   st = await bridge.syncMirror("p1", remote);
-  check("diverged with a project file on the mirror: SharedCopper's master on a dated branch, the mirror's left alone", st.result === "diverged" && !!st.branch?.startsWith("sharedcopper/") && (await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl, "refs/heads/master"])).startsWith(erin3), st);
+  check(
+    "diverged with a project file on the mirror: SharedCopper's master on a dated branch, the mirror's left alone, no renders",
+    st.result === "diverged" && !!st.branch?.startsWith("sharedcopper/") && (await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl, "refs/heads/master"])).startsWith(erin3) && source.renders === renders15 && (await theirs()) === theirs15,
+    st,
+  );
+
+  // ---- 15b. a repository from before the renders branch (its transfer.hideRefs hid only refs/sharedcopper): set as
+  // REPO_CONFIG says
+  await gitOk(repoDir, ["config", "--unset-all", "transfer.hideRefs"]);
+  await gitOk(repoDir, ["config", "transfer.hideRefs", "refs/sharedcopper"]);
+  const bridge2 = new FileGitBridge({ source, commits, maxBytes: 50 << 20, log: (m) => serverLog.push(m) });
+  try {
+    await bridge2.syncMirror("p1", remote);
+  } finally {
+    await bridge2.close();
+  }
+  const hide = (await gitOk(repoDir, ["config", "--get-all", "transfer.hideRefs"])).trim().split("\n");
+  check("an older repository: the renders branch hidden on the next sync", hide.join() === `refs/sharedcopper,${RENDERS_REF}`, hide);
 
   // ---- 16. the history is linear where SharedCopper made it, and git fsck is happy
-  const fsck = await git(join(out, "p1/git/repo.git"), ["fsck", "--strict", "--no-progress"]);
+  const fsck = await git(repoDir, ["fsck", "--strict", "--no-progress"]);
   check("git fsck --strict on SharedCopper's repository", fsck.code === 0, fsck.err);
 } catch (e) {
   failed = true;

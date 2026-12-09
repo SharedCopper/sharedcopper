@@ -73,10 +73,10 @@ export function authorOf(v: VersionInfo) {
   return v.clientId ? `Unnamed user (${v.clientId.slice(0, 8)})` : "Unnamed user";
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The undo shortcut as this platform writes it (the page takes Ctrl or Cmd). */
-const UNDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘Z" : "Ctrl+Z";
+export const UNDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘Z" : "Ctrl+Z";
 
 /** Rows of the list: consecutive versions by one author within GROUP_MS (named versions and history
  *  operations stand alone). Newest first, as the versions are. */
@@ -119,12 +119,81 @@ export interface HistoryDeps {
 /** What a restore picked from the canvas restores: an area, or items. */
 export type RestoreScope = { area: Box } | { kiids: string[] };
 
-/** A plan on screen: the request, the server's answer, and the board loaded beside the live one. */
+/**
+ * A plan another panel shows with History's preview (the MCAD panel's proposals): its title for the bar and
+ * the action that applies it ("Apply 3 for everyone").
+ */
+export interface ExternalPlan {
+  title: string;
+  apply: { label: string; run(): void };
+}
+
+/** A plan on screen: the request (null: another panel's plan), the server's answer, and the board loaded beside the live one. */
 interface PlanView {
-  req: PlanRequest;
+  req: PlanRequest | null;
   plan: HistoryPlan | null;
   /** The plan's result board (or, comparing, the version's board) in the core, 0 while loading. */
   board: number;
+  external?: ExternalPlan;
+}
+
+export type ReportState = (OpDrcReport & { title: string }) | { title: string; running: true };
+
+/**
+ * Once an operation's group is sequenced: DRC (the server's job, everyone gets the result), then what it found
+ * where the operation made changes. null: DRC didn't start (not connected); `error`: it failed or took too long.
+ */
+export async function opDrc(s: CollabSession, plan: HistoryPlan): Promise<OpDrcReport | { error: string } | null> {
+  await s.settled(20_000);
+  const seq = s.serverSeq;
+  const prior = s.drc;
+  if (!s.runDrc()) return null;
+  const drc = await new Promise<NonNullable<CollabSession["drc"]> | null>((resolve) => {
+    const timer = setTimeout(() => (off(), resolve(null)), 180_000);
+    const off = s.onChange(() => {
+      const d = s.drc;
+      if (d && d !== prior && d.seq >= seq) {
+        clearTimeout(timer);
+        off();
+        resolve(d);
+      } else if (s.job?.status === "error") {
+        clearTimeout(timer);
+        off();
+        resolve(null);
+      }
+    });
+  });
+  if (!drc) return { error: s.job?.error ?? "" };
+  return opDrcReport(drc, plan);
+}
+
+/** The card saying what an operation left (DRC after it), with its Dismiss button. */
+export function reportCard(r: ReportState, dismiss: () => void) {
+  const sec = el("section", { className: "history-report" });
+  sec.setAttribute("aria-label", "DRC after the change");
+  sec.setAttribute("aria-live", "polite");
+  sec.append(el("h3", {}, r.title));
+  if ("running" in r) {
+    sec.append(el("p", { className: "empty-note" }, "Running DRC…"));
+    return sec;
+  }
+  sec.append(el("p", { className: "history-report-summary" }, reportSummary(r)));
+  const ul = el("ul", { className: "history-report-list" });
+  for (const m of [...r.dangling, ...r.unconnected, ...r.other].slice(0, 12))
+    ul.append(el("li", { className: m.severity === "error" ? "sev-error" : "sev-warning" }, m.description));
+  if (ul.childElementCount) sec.append(ul);
+  // Net changes are not DRC violations: the nets KiCad's commit set, listed apart
+  if (r.netChanges.length) {
+    sec.append(el("h4", {}, plural(r.netChanges.length, "net change")));
+    const nets = el("ul", { className: "history-netchanges" });
+    for (const n of r.netChanges.slice(0, 6)) nets.append(el("li", {}, netChangeText(n)));
+    sec.append(nets);
+  }
+  const b = el("button", { type: "button" }, "Dismiss");
+  b.dataset.focus = "dismiss-report";
+  b.addEventListener("click", dismiss);
+  sec.append(b);
+  return sec;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {}, ...children: (Node | string)[]) => {
@@ -143,7 +212,7 @@ export class HistoryPanel {
   /** Choosing: the version an area or a selection goes back to, or the versions to replay. */
   choosing: { kind: "pick"; scope: RestoreScope } | { kind: "replay"; seqs: Set<number> } | null = null;
   /** What DRC found after the last operation of this page's, until dismissed. */
-  report: (OpDrcReport & { title: string }) | { title: string; running: true } | null = null;
+  report: ReportState | null = null;
   versions: VersionInfo[] = [];
   /** The last diff drawn: shapes, the Worker's time to draw it and the server's to plan it, ms (tests). */
   lastDiff: { shapes: number; ms: number; planMs: number } | null = null;
@@ -333,7 +402,7 @@ export class HistoryPanel {
       // Choosing versions to replay: the row is a toggle (the upload is not a change to replay)
       b.setAttribute("aria-pressed", String(replaying.has(head.seq)));
       b.disabled = head.seq === 0;
-    } else if (this.previewing === head.seq || this.planView?.req.seq === head.seq || this.planView?.req.seqs?.includes(head.seq))
+    } else if (this.previewing === head.seq || this.planView?.req?.seq === head.seq || this.planView?.req?.seqs?.includes(head.seq))
       b.setAttribute("aria-current", "true");
     const swatch = el("span", { className: "swatch" });
     swatch.style.background = head.seq === 0 && !head.author ? "var(--muted)" : this.deps.colorFor(author);
@@ -414,8 +483,9 @@ export class HistoryPanel {
       }
       return box;
     }
-    if (this.planView) return this.changesSection(this.planView);
-    if (this.report) return this.reportSection(this.report);
+    // (another panel's plan: that panel lists its changes)
+    if (this.planView && !this.planView.external) return this.changesSection(this.planView);
+    if (this.report) return reportCard(this.report, () => this.dismissReport());
     return null;
   }
 
@@ -482,31 +552,6 @@ export class HistoryPanel {
       }
       sec.append(ul);
     }
-    return sec;
-  }
-
-  private reportSection(r: NonNullable<HistoryPanel["report"]>) {
-    const sec = el("section", { className: "history-report" });
-    sec.setAttribute("aria-label", "DRC after the change");
-    sec.setAttribute("aria-live", "polite");
-    sec.append(el("h3", {}, r.title));
-    if ("running" in r) {
-      sec.append(el("p", { className: "empty-note" }, "Running DRC…"));
-      return sec;
-    }
-    sec.append(el("p", { className: "history-report-summary" }, reportSummary(r)));
-    const ul = el("ul", { className: "history-report-list" });
-    const add = (m: DrcMarker) => ul.append(el("li", { className: m.severity === "error" ? "sev-error" : "sev-warning" }, m.description));
-    for (const m of [...r.dangling, ...r.unconnected, ...r.other].slice(0, 12)) add(m);
-    if (ul.childElementCount) sec.append(ul);
-    // Net changes are not DRC violations: the nets KiCad's commit set, listed apart
-    if (r.netChanges.length) {
-      sec.append(el("h4", {}, plural(r.netChanges.length, "net change")));
-      const nets = el("ul", { className: "history-netchanges" });
-      for (const n of r.netChanges.slice(0, 6)) nets.append(el("li", {}, netChangeText(n)));
-      sec.append(nets);
-    }
-    sec.append(this.button("Dismiss", () => this.dismissReport(), "", "dismiss-report"));
     return sec;
   }
 
@@ -720,9 +765,10 @@ export class HistoryPanel {
   private renderPlanBar(pv: PlanView) {
     this.bar.hidden = false;
     const p = pv.plan;
+    if (pv.external) return this.renderExternalBar(pv.external, p);
     const text = el("div", { className: "history-bar-text" });
     text.setAttribute("aria-live", "polite");
-    text.append(el("strong", {}, p ? this.planTitle(pv.req) : "Calculating changes…"));
+    text.append(el("strong", {}, p && pv.req ? this.planTitle(pv.req) : "Calculating changes…"));
     const actions = el("div", { className: "history-bar-actions" });
     if (p) {
       const counts = el("span", { className: "history-bar-counts" });
@@ -752,6 +798,68 @@ export class HistoryPanel {
     }
     this.bar.replaceChildren(text, actions);
     this.bar.querySelector<HTMLButtonElement>(".primary-btn:not(:disabled)")?.focus();
+  }
+
+  /** Another panel's plan: its title, the counts, and its own apply ("Apply 3 for everyone"). */
+  private renderExternalBar(ext: ExternalPlan, p: HistoryPlan | null) {
+    const text = el("div", { className: "history-bar-text" });
+    text.setAttribute("aria-live", "polite");
+    text.append(el("strong", {}, p ? ext.title : "Calculating changes…"));
+    if (p) {
+      const counts = el("span", { className: "history-bar-counts" });
+      for (const k of ["added", "removed", "changed"] as const)
+        if (p.counts[k]) counts.append(el("span", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), `${p.counts[k]} ${k}`));
+      if (p.conflicts.length) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), `${p.conflicts.length} skipped`));
+      if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
+      if (counts.childElementCount) {
+        const dot = el("span", { className: "history-bar-sep" }, "·");
+        dot.setAttribute("aria-hidden", "true");
+        text.append(counts, dot);
+      }
+      text.append(el("span", { className: "history-bar-note" }, "Only you see this."));
+    }
+    const actions = el("div", { className: "history-bar-actions" });
+    actions.append(
+      this.barButton("Zoom to changes", () => void this.zoomToChanges(), "", !p?.bbox),
+      this.barButton(ext.apply.label, () => ext.apply.run(), "primary-btn", !p?.ops.length),
+      this.barButton("Back to live", () => void this.backToLive()),
+    );
+    this.bar.replaceChildren(text, actions);
+    this.bar.querySelector<HTMLButtonElement>(".primary-btn:not(:disabled)")?.focus();
+  }
+
+  /**
+   * Show another panel's @a plan (the MCAD panel's proposal) as History shows its own: the board it makes on the
+   * canvas, read-only, drawn with the diff colours, under History's bar with @a ext's title and apply.
+   */
+  async showExternal(plan: HistoryPlan, ext: ExternalPlan) {
+    const token = ++this.token;
+    this.choosing = null;
+    this.barMode = "view";
+    if (this.previewing !== null) {
+      this.previewing = null;
+      await this.leaveBoards();
+    }
+    if (token !== this.token) return;
+    // A plan on screen already: the new one replaces it once loaded (no flash of the live board between)
+    if (this.planView && !this.planView.external) await this.leavePlan();
+    this.planView = this.planView ? { ...this.planView, external: ext } : { req: null, plan: null, board: 0, external: ext };
+    if (this.report) this.dismissReport();
+    this.setReadOnly(true);
+    this.renderBar();
+    this.render();
+    try {
+      await this.showPlan(plan, token);
+    } catch (e) {
+      if (token !== this.token) return;
+      this.deps.status(`Couldn't show the changes: ${e instanceof Error ? e.message : e}`);
+      await this.backToLive();
+    }
+  }
+
+  /** Another panel's plan is on screen. */
+  get showingExternal() {
+    return !!this.planView?.external;
   }
 
   /** Fit the canvas to what the plan changes. */
@@ -827,7 +935,8 @@ export class HistoryPanel {
     const old = this.versionBoard;
     this.versionBoard = board;
     if (old && old !== board) await this.closeBoard(old);
-    this.planView = { req: plan.mode === "replay" ? { ...this.planView!.req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : this.planView!.req, plan, board };
+    const req = this.planView!.req;
+    this.planView = { ...this.planView!, req: req && plan.mode === "replay" ? { ...req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : req, plan, board };
     this.renderBar();
     this.render();
   }
@@ -835,7 +944,7 @@ export class HistoryPanel {
   /** Replay: take a conflicting item anyway, or skip it again; the plan is worked out again. */
   private async setTaken(kiid: string, take: boolean) {
     const pv = this.planView;
-    if (!pv?.plan || this.busy) return;
+    if (!pv?.plan || !pv.req || this.busy) return;
     const taken = new Set(pv.req.take ?? []);
     if (take) taken.add(kiid);
     else taken.delete(kiid);
@@ -869,7 +978,8 @@ export class HistoryPanel {
   async applyPlan() {
     const pv = this.planView;
     let plan = pv?.plan;
-    if (!pv || !plan || plan.mode === "compare" || !plan.source || this.busy) return;
+    const req = pv?.req;
+    if (!pv || !req || !plan || plan.mode === "compare" || plan.mode === "mcad" || !plan.source || this.busy) return;
     const seen = HistoryPanel.signature(plan);
     const what = plan.mode === "restore" ? "restore" : plan.mode === "revert" ? "revert" : "replay";
     this.busy = true;
@@ -880,7 +990,7 @@ export class HistoryPanel {
         await this.deps.session.settled(15_000);
         if (attempt > 0) {
           // The board moved on: the same change still, or the user looks again
-          plan = await this.fetchPlan(pv.req);
+          plan = await this.fetchPlan(req);
           if (HistoryPanel.signature(plan) !== seen) {
             this.busy = false;
             await this.showPlan(plan, this.token);
@@ -916,42 +1026,19 @@ export class HistoryPanel {
    * what it found where the operation made changes, in the panel and ringed on the canvas.
    */
   private async drcAfter(plan: HistoryPlan, title: string) {
-    const s = this.deps.session;
-    await s.settled(20_000);
-    const seq = s.serverSeq;
-    this.report = { title: `DRC — ${title}`, running: true };
+    const t = `DRC — ${title}`;
+    this.report = { title: t, running: true };
     this.deps.focusMarkers([]);
     this.render();
-    const prior = s.drc;
-    if (!s.runDrc()) {
+    const r = await opDrc(this.deps.session, plan);
+    if (!this.report || !("running" in this.report) || this.report.title !== t) return;
+    if (!r || "error" in r) {
       this.report = null;
       this.render();
+      if (r) this.deps.status(`DRC after the change failed${r.error ? `: ${r.error}` : ""}.`);
       return;
     }
-    const drc = await new Promise<NonNullable<CollabSession["drc"]> | null>((resolve) => {
-      const timer = setTimeout(() => (off(), resolve(null)), 180_000);
-      const off = s.onChange(() => {
-        const d = s.drc;
-        if (d && d !== prior && d.seq >= seq) {
-          clearTimeout(timer);
-          off();
-          resolve(d);
-        } else if (s.job?.status === "error") {
-          clearTimeout(timer);
-          off();
-          resolve(null);
-        }
-      });
-    });
-    if (!this.report || !("running" in this.report) || this.report.title !== `DRC — ${title}`) return;
-    if (!drc) {
-      this.report = null;
-      this.render();
-      this.deps.status(`DRC after the change failed${s.job?.error ? `: ${s.job.error}` : ""}.`);
-      return;
-    }
-    const r = opDrcReport(drc, plan);
-    this.report = { ...r, title: `DRC — ${title}` };
+    this.report = { ...r, title: t };
     this.deps.focusMarkers([...r.dangling, ...r.unconnected, ...r.other]);
     this.render();
   }

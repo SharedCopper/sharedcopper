@@ -41,6 +41,7 @@ import type {
   DrcResult,
   ErcResult,
   HistoryPlan,
+  McadNotice,
   NetChange,
   OpSource,
   Peer,
@@ -1019,11 +1020,68 @@ export class DocSession {
   /**
    * Apply an MCAD tool's accepted changes (ops computed against this board at @a at) as one server group
    * by @a author, e.g. source {doc: "mcad:<peer>", seq: <message>, what: "MCAD changes (SolidWorks)"}.
-   * Refused, nothing changed, when the board moved on since @a at (the exchange plans again).
+   * Refused, nothing changed, when the board moved on since @a at (the exchange plans again). @a gid: the
+   * group's id when the page that accepted named one (it takes the group onto its own undo stack:
+   * CollabSession.adopt); it must not be one the document has sequenced.
    */
-  applyMcad(at: number, ops: ApplyOp[], author: string, source: OpSource) {
+  applyMcad(at: number, ops: ApplyOp[], author: string, source: OpSource, gid?: string) {
     if (this.seq !== at) return { ok: false as const, error: `the board changed meanwhile (seq ${at} -> ${this.seq})`, moved: true };
-    return this.applyServerGroup(`mcad-${source.doc}-${source.seq}`, ops, author, source);
+    if (gid !== undefined && (!/^[\w-]{8,64}$/.test(gid) || this.recent.some((g) => g.gid === gid)))
+      return { ok: false as const, error: `group id ${JSON.stringify(gid)} is malformed or already used` };
+    return this.applyServerGroup(gid ?? `mcad-${source.doc}-${source.seq}-${randomUUID()}`, ops, author, source);
+  }
+
+  /** An MCAD event, to every page of the board (their MCAD panels update). */
+  mcadNotice(n: McadNotice) {
+    if (!this.closed) this.broadcast({ t: "mcad", ...n });
+  }
+
+  /**
+   * What applying @a ops (computed against this board at @a at, e.g. an MCAD tool's changes) as one group
+   * would do, as History's plans say it (planHistory): the diff, net changes, the result board for the
+   * page's preview (GET .../history/plans/<id>/board). @a conflicts: what the caller left out, drawn as
+   * such. Null when the board moved on since @a at (plan again).
+   */
+  planOps(at: number, ops: ApplyOp[], source: OpSource, conflicts: PlanConflict[]): HistoryPlan | null {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    if (this.seq !== at) return null;
+    const t0 = performance.now();
+    const m = this.model;
+    const scratch = this.nowHandle(`${this.name}-plan`);
+    try {
+      const r = JSON.parse(m.apply(scratch, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+      if (!r.ok) throw new Error(`${source.what}: ${r.error}`);
+      const planned = new Set(ops.map((o) => o.kiid));
+      const diff: DiffItem[] = ops.map((o) => diffItem(o.kiid, m.info(this.h, o.kiid), m.info(scratch, o.kiid)));
+      const netChanges = this.sideChanges(scratch, r.ops ?? [], planned, diff);
+      const plan = this.finishPlan({ mode: "mcad", source, ops, diff, conflicts, netChanges, t0 });
+      this.plans.set(plan.id, { data: m.save(scratch), at: Date.now() });
+      plan.ms = +(performance.now() - t0).toFixed(1);
+      this.forgetPlans();
+      return plan;
+    } finally {
+      m.free(scratch);
+    }
+  }
+
+  /**
+   * Items a plan's commit on @a scratch changed that are not among its ops (@a planned): KiCad's commit
+   * gave them another net (from the pads they end up on). Each goes into @a diff (side: true); their net
+   * changes are returned.
+   */
+  private sideChanges(scratch: number, captured: CapturedOp[], planned: Set<string>, diff: DiffItem[]): NetChange[] {
+    const m = this.model;
+    const out: NetChange[] = [];
+    for (const c of captured) {
+      if (c.kind === "remove" || planned.has(c.kiid)) continue;
+      const got = m.info(scratch, c.kiid);
+      if (got?.net === undefined) continue;
+      if (m.fingerprint(scratch, c.kiid) === m.fingerprint(this.h, c.kiid)) continue;
+      const now = m.info(this.h, c.kiid);
+      diff.push({ ...diffItem(c.kiid, now, got), side: true });
+      if (now?.net !== undefined && now.net !== got.net) out.push({ kiid: c.kiid, label: got.label, expected: now.net, got: got.net });
+    }
+    return out;
   }
 
   /** The document now in a new handle of the core (the caller frees it with model.free). */
@@ -1440,20 +1498,13 @@ export class DocSession {
       const diff: DiffItem[] = ops.map((o) => diffItem(o.kiid, m.info(this.h, o.kiid), m.info(scratch, o.kiid)));
       const netChanges: NetChange[] = [];
       for (const c of r.ops ?? []) {
-        if (c.kind === "remove") continue;
+        if (c.kind === "remove" || !planned.has(c.kiid)) continue;
         const got = m.info(scratch, c.kiid);
         if (got?.net === undefined) continue;
-        if (planned.has(c.kiid)) {
-          const asked = wants.get(c.kiid)?.info?.net;
-          if (asked !== undefined && asked !== got.net) netChanges.push({ kiid: c.kiid, label: got.label, expected: asked, got: got.net, from: from.get(c.kiid) });
-          continue;
-        }
-        // Not one of the ops: KiCad's commit changed it (its net, from the pads it ends up on)
-        if (fp(scratch, c.kiid) === fp(this.h, c.kiid)) continue;
-        const now = m.info(this.h, c.kiid);
-        diff.push({ ...diffItem(c.kiid, now, got), side: true });
-        if (now?.net !== undefined && now.net !== got.net) netChanges.push({ kiid: c.kiid, label: got.label, expected: now.net, got: got.net });
+        const asked = wants.get(c.kiid)?.info?.net;
+        if (asked !== undefined && asked !== got.net) netChanges.push({ kiid: c.kiid, label: got.label, expected: asked, got: got.net, from: from.get(c.kiid) });
       }
+      netChanges.push(...this.sideChanges(scratch, r.ops ?? [], planned, diff));
       lap("diff");
       const plan = this.finishPlan({ mode, target, seqs, source, ops, diff, conflicts, netChanges, phases, t0 });
       this.plans.set(plan.id, { data: m.save(scratch), at: Date.now() });

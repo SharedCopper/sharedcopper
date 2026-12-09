@@ -1319,7 +1319,7 @@ function writeProposal(target: IdxTarget, changes: ObjectChange[], ctx: WriteCon
   }
   const at = iso(ctx.at);
   const text = document(w, ctx, {
-    description: `${ctx.board.name} (SharedCopper change)`,
+    description: ctx.comment ?? `${ctx.board.name} (SharedCopper change)`,
     created: iso(ctx.created),
     modified: at,
     selfContained: true,
@@ -1764,6 +1764,12 @@ function readProposalIdx(text: string, ids: Map<string, string>, model: McadMode
     used.add(id);
     return id;
   };
+
+  // The person's note: the header's Description (unless SharedCopper wrote it), else the transactions' own
+  const note = txt(d.header, "Description")?.trim();
+  const notes = [...new Set(d.transactions().map((t) => t.description?.trim()).filter((t): t is string => !!t))];
+  const comment = note && !/\(SharedCopper [a-z]+\)$/.test(note) ? note : notes.join("; ");
+  if (comment) proposal.comment = comment;
 
   d.transactions().forEach((tr, ti) => {
     const group = String(ti);

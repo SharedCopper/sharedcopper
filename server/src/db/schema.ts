@@ -305,6 +305,10 @@ export const mcadPeers = sqliteTable(
     lastSeen: real("last_seen"),
     /** The board seq of the model the peer holds (its last accepted baseline or change), null before any. */
     syncedSeq: integer("synced_seq"),
+    /** A peer that calls the API itself (the SolidWorks add-in): the SHA-256 (hex) of its link code, which it
+     *  sends on every call (Authorization: Bearer). Null: a file peer, whose files people carry to and from the
+     *  board's page. */
+    tokenHash: text("token_hash"),
   },
   (t) => [index("mcad_peers_board").on(t.board)],
 );

@@ -1,0 +1,344 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 7 Dec 2026 08:37:36 -0800
+Subject: [PATCH] pcbnew: the 3D model export job with the other board exports
+
+JobExportStep(), unchanged, moves from the jobs handler to
+PCB_EXPORT_JOBS (as the plot, fabrication and render jobs did), in a
+file of its own beside the exporters it runs
+(exporters/step/pcb_export_jobs_3d.cpp). A headless caller with a board
+of its own then runs kicad-cli's `pcb export step`, `stl`, `glb` and the
+other 3D formats, and a build without OpenCASCADE leaves the 3D exports
+out together.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt                        |   1 +
+ pcbnew/exporters/step/pcb_export_jobs_3d.cpp | 155 +++++++++++++++++++
+ pcbnew/pcb_export_jobs.h                     |   6 +-
+ pcbnew/pcbnew_jobs_handler.cpp               | 114 +-------------
+ 4 files changed, 161 insertions(+), 115 deletions(-)
+ create mode 100644 pcbnew/exporters/step/pcb_export_jobs_3d.cpp
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 5bdd56a652122dd7f0b5882cbd6aba096d68893c..c604ecf19de975aa58431375abf57b79eee5c289 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -300,6 +300,7 @@ set( PCBNEW_EXPORTERS
+     exporters/step/exporter_step.cpp
+     exporters/step/glb_utils.cpp
+     exporters/step/kicad3d_info.cpp
++    exporters/step/pcb_export_jobs_3d.cpp
+     exporters/step/step_pcb_model.cpp
+     exporters/step/KI_XCAFDoc_AssemblyGraph.cxx
+     exporters/u3d/bit_stream_writer.cpp
+diff --git a/pcbnew/exporters/step/pcb_export_jobs_3d.cpp b/pcbnew/exporters/step/pcb_export_jobs_3d.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4b4a29a0f88f00ad229df80582c875013a0797c
+--- /dev/null
++++ b/pcbnew/exporters/step/pcb_export_jobs_3d.cpp
+@@ -0,0 +1,155 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// PCB_EXPORT_JOBS::JobExportStep: kicad-cli's `pcb export step` / `stl` / `glb` and the other 3D model formats.
++// In a file of its own, with the exporters it runs, so a build without OpenCASCADE leaves the 3D exports out
++// together.
++
++#include <pcb_export_jobs.h>
++
++#include <base_units.h>
++#include <board.h>
++#include <cli/exit_codes.h>
++#include <export_vrml.h>
++#include <exporters/step/exporter_step.h>
++#include <jobs/job_export_pcb_3d.h>
++#include <paths.h>
++#include <reporter.h>
++#include <wildcards_and_files_ext.h>
++
++#include <wx/filename.h>
++#include <wx/translation.h>
++
++
++int PCB_EXPORT_JOBS::JobExportStep( JOB* aJob )
++{
++    JOB_EXPORT_PCB_3D* aStepJob = dynamic_cast<JOB_EXPORT_PCB_3D*>( aJob );
++
++    if( aStepJob == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( aStepJob->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( !aStepJob->m_variant.IsEmpty() )
++        brd->SetCurrentVariant( aStepJob->m_variant );
++
++    if( aStepJob->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetName( fn.GetName() );
++
++        switch( aStepJob->m_format )
++        {
++        case JOB_EXPORT_PCB_3D::FORMAT::VRML: fn.SetExt( FILEEXT::VrmlFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::STEP: fn.SetExt( FILEEXT::StepFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::BREP: fn.SetExt( FILEEXT::BrepFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::XAO: fn.SetExt( FILEEXT::XaoFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::GLB: fn.SetExt( FILEEXT::GltfBinaryFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::PLY: fn.SetExt( FILEEXT::PlyFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::STL: fn.SetExt( FILEEXT::StlFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::U3D: fn.SetExt( FILEEXT::U3DFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::PDF: fn.SetExt( FILEEXT::PdfFileExtension ); break;
++        default:
++            m_reporter->Report( _( "Unknown export format" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN; // shouldnt have gotten here
++        }
++
++        aStepJob->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( aJob, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    if( aStepJob->m_format == JOB_EXPORT_PCB_3D::FORMAT::VRML )
++    {
++        double scale = 0.0;
++        switch( aStepJob->m_vrmlUnits )
++        {
++        case JOB_EXPORT_PCB_3D::VRML_UNITS::MM: scale = 1.0; break;
++        case JOB_EXPORT_PCB_3D::VRML_UNITS::METERS: scale = 0.001; break;
++        case JOB_EXPORT_PCB_3D::VRML_UNITS::TENTHS: scale = 10.0 / 25.4; break;
++        case JOB_EXPORT_PCB_3D::VRML_UNITS::INCH: scale = 1.0 / 25.4; break;
++        }
++
++        EXPORTER_VRML vrmlExporter( brd );
++        wxString      messages;
++
++        double originX = pcbIUScale.IUTomm( aStepJob->m_3dparams.m_Origin.x );
++        double originY = pcbIUScale.IUTomm( aStepJob->m_3dparams.m_Origin.y );
++
++        if( !aStepJob->m_hasUserOrigin )
++        {
++            BOX2I bbox = brd->ComputeBoundingBox( true, true );
++            originX = pcbIUScale.IUTomm( bbox.GetCenter().x );
++            originY = pcbIUScale.IUTomm( bbox.GetCenter().y );
++        }
++
++        bool success = vrmlExporter.ExportVRML_File(
++                brd->GetProject(), &messages, outPath, scale, aStepJob->m_3dparams.m_IncludeUnspecified,
++                aStepJob->m_3dparams.m_IncludeDNP, !aStepJob->m_vrmlModelDir.IsEmpty(), aStepJob->m_vrmlRelativePaths,
++                aStepJob->m_vrmlModelDir, originX, originY );
++
++        if( success )
++        {
++            m_reporter->Report( wxString::Format( _( "Successfully exported VRML to %s" ), outPath ),
++                                RPT_SEVERITY_INFO );
++        }
++        else
++        {
++            m_reporter->Report( _( "Error exporting VRML" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++        }
++    }
++    else
++    {
++        EXPORTER_STEP_PARAMS params = aStepJob->m_3dparams;
++
++        switch( aStepJob->m_format )
++        {
++        case JOB_EXPORT_PCB_3D::FORMAT::STEP: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STEP; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::STEPZ: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STEPZ; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::BREP: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::BREP; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::XAO: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::XAO; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::GLB: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::GLB; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::PLY: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::PLY; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::STL: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STL; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::U3D: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::U3D; break;
++        case JOB_EXPORT_PCB_3D::FORMAT::PDF: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::PDF; break;
++        default:
++            m_reporter->Report( _( "Unknown export format" ), RPT_SEVERITY_ERROR );
++            return CLI::EXIT_CODES::ERR_UNKNOWN; // shouldnt have gotten here
++        }
++
++        EXPORTER_STEP stepExporter( brd, params, m_reporter );
++        stepExporter.m_outputFile = aStepJob->GetFullOutputPath( brd->GetProject() );
++
++        if( !stepExporter.Export() )
++            return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    return CLI::EXIT_CODES::OK;
++}
+diff --git a/pcbnew/pcb_export_jobs.h b/pcbnew/pcb_export_jobs.h
+index 7d656f43ee567089c6eb86097e017e2f9554c042..0b16f725c68a321cb8477352ddddfb1512085de7 100644
+--- a/pcbnew/pcb_export_jobs.h
++++ b/pcbnew/pcb_export_jobs.h
+@@ -36,8 +36,9 @@ class TOOL_MANAGER;
+ 
+ /**
+  * The board export jobs of kicad-cli's `pcb export` (the BOM, plots, Gerbers, drill and position files, IPC-2581,
+- * ODB++, IPC-D-356, GenCAD, HyperLynx, statistics and stackup reports) and `pcb render`
+- * (the 3D raytracer's image), as PCBNEW_JOBS_HANDLER runs them,
++ * ODB++, IPC-D-356, GenCAD, HyperLynx, statistics and stackup reports), `pcb render`
++ * (the 3D raytracer's image) and the 3D model exports (STEP, STL, GLB and the others), as PCBNEW_JOBS_HANDLER
++ * runs them,
+  * for any caller that can name the board a job's file is (the jobs handler loads it; a headless caller
+  * gives one it has) and the tool manager the zone filler runs in for it.
+  */
+@@ -66,6 +67,7 @@ public:
+     int JobExportStackup( JOB* aJob );
+     int JobExportHyperlynx( JOB* aJob );
+     int JobExportRender( JOB* aJob );
++    int JobExportStep( JOB* aJob ); // (exporters/step/pcb_export_jobs_3d.cpp)
+ 
+     LSEQ convertLayerArg( wxString& aLayerString, BOARD* aBoard ) const;
+     wxString resolveJobOutputPath( JOB* aJob, BOARD* aBoard, const wxString* aDrawingSheet = nullptr );
+diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
+index 4bf6a25cdb6664c79b658a22c9e66692c5be340d..eff68afbb1690c994e52caf944c195b1102feb24 100644
+--- a/pcbnew/pcbnew_jobs_handler.cpp
++++ b/pcbnew/pcbnew_jobs_handler.cpp
+@@ -733,119 +733,7 @@ int PCBNEW_JOBS_HANDLER::JobExportBom( JOB* aJob )
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportStep( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_3D* aStepJob = dynamic_cast<JOB_EXPORT_PCB_3D*>( aJob );
+-
+-    if( aStepJob == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( aStepJob->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( !aStepJob->m_variant.IsEmpty() )
+-        brd->SetCurrentVariant( aStepJob->m_variant );
+-
+-    if( aStepJob->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetName( fn.GetName() );
+-
+-        switch( aStepJob->m_format )
+-        {
+-        case JOB_EXPORT_PCB_3D::FORMAT::VRML: fn.SetExt( FILEEXT::VrmlFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::STEP: fn.SetExt( FILEEXT::StepFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::BREP: fn.SetExt( FILEEXT::BrepFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::XAO: fn.SetExt( FILEEXT::XaoFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::GLB: fn.SetExt( FILEEXT::GltfBinaryFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::PLY: fn.SetExt( FILEEXT::PlyFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::STL: fn.SetExt( FILEEXT::StlFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::U3D: fn.SetExt( FILEEXT::U3DFileExtension ); break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::PDF: fn.SetExt( FILEEXT::PdfFileExtension ); break;
+-        default:
+-            m_reporter->Report( _( "Unknown export format" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN; // shouldnt have gotten here
+-        }
+-
+-        aStepJob->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( aJob, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    if( aStepJob->m_format == JOB_EXPORT_PCB_3D::FORMAT::VRML )
+-    {
+-        double scale = 0.0;
+-        switch( aStepJob->m_vrmlUnits )
+-        {
+-        case JOB_EXPORT_PCB_3D::VRML_UNITS::MM: scale = 1.0; break;
+-        case JOB_EXPORT_PCB_3D::VRML_UNITS::METERS: scale = 0.001; break;
+-        case JOB_EXPORT_PCB_3D::VRML_UNITS::TENTHS: scale = 10.0 / 25.4; break;
+-        case JOB_EXPORT_PCB_3D::VRML_UNITS::INCH: scale = 1.0 / 25.4; break;
+-        }
+-
+-        EXPORTER_VRML vrmlExporter( brd );
+-        wxString      messages;
+-
+-        double originX = pcbIUScale.IUTomm( aStepJob->m_3dparams.m_Origin.x );
+-        double originY = pcbIUScale.IUTomm( aStepJob->m_3dparams.m_Origin.y );
+-
+-        if( !aStepJob->m_hasUserOrigin )
+-        {
+-            BOX2I bbox = brd->ComputeBoundingBox( true, true );
+-            originX = pcbIUScale.IUTomm( bbox.GetCenter().x );
+-            originY = pcbIUScale.IUTomm( bbox.GetCenter().y );
+-        }
+-
+-        bool success = vrmlExporter.ExportVRML_File(
+-                brd->GetProject(), &messages, outPath, scale, aStepJob->m_3dparams.m_IncludeUnspecified,
+-                aStepJob->m_3dparams.m_IncludeDNP, !aStepJob->m_vrmlModelDir.IsEmpty(), aStepJob->m_vrmlRelativePaths,
+-                aStepJob->m_vrmlModelDir, originX, originY );
+-
+-        if( success )
+-        {
+-            m_reporter->Report( wxString::Format( _( "Successfully exported VRML to %s" ), outPath ),
+-                                RPT_SEVERITY_INFO );
+-        }
+-        else
+-        {
+-            m_reporter->Report( _( "Error exporting VRML" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-        }
+-    }
+-    else
+-    {
+-        EXPORTER_STEP_PARAMS params = aStepJob->m_3dparams;
+-
+-        switch( aStepJob->m_format )
+-        {
+-        case JOB_EXPORT_PCB_3D::FORMAT::STEP: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STEP; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::STEPZ: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STEPZ; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::BREP: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::BREP; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::XAO: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::XAO; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::GLB: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::GLB; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::PLY: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::PLY; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::STL: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::STL; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::U3D: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::U3D; break;
+-        case JOB_EXPORT_PCB_3D::FORMAT::PDF: params.m_Format = EXPORTER_STEP_PARAMS::FORMAT::PDF; break;
+-        default:
+-            m_reporter->Report( _( "Unknown export format" ), RPT_SEVERITY_ERROR );
+-            return CLI::EXIT_CODES::ERR_UNKNOWN; // shouldnt have gotten here
+-        }
+-
+-        EXPORTER_STEP stepExporter( brd, params, m_reporter );
+-        stepExporter.m_outputFile = aStepJob->GetFullOutputPath( brd->GetProject() );
+-
+-        if( !stepExporter.Export() )
+-            return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    return CLI::EXIT_CODES::OK;
++    return exportJobs().JobExportStep( aJob );
+ }
+ 
+ 

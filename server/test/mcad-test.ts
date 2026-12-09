@@ -11,7 +11,12 @@
 //     "accept all" puts the two that apply into the board as one group by the person who answered, sourced
 //     mcad:<peer>; the bad one is answered rejected with the reason; the answer reads back the same
 //  4. the next pull sends the board's own version of what was accepted (the peer takes it as the object's state)
-//  5. a restart: the peer, its messages, and its identifiers are still there
+//  5. the review panel's side (docs/design/mcad-panel.md): link codes (an add-in's calls need its code, a file peer's
+//     don't); two waiting proposals merged, the older change of a footprint both move superseded; each change's
+//     numbers, items and box; the ME's note; a change of a footprint the board moved since skipped; the preview (a
+//     History plan of the checked change); answers naming the wrong proposals or a superseded change refused; the
+//     answer: one group, both proposals answered (superseded, skipped), every page told
+//  6. a restart: the peer, its messages, and its identifiers are still there
 //
 //   node server/test/mcad-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --out <dir>
 // --board: a board with unlocked footprints and at least one net (scripts/mcad-test.sh uses a KiCad demo).
@@ -21,13 +26,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
-import type { ApplyOp, CapturedOp } from "../../app/src/collab/protocol.ts";
+import type { ApplyOp, CapturedOp, McadNotice } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "../src/core.ts";
 import { openData } from "../src/data.ts";
 import { withDoc } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
 import { diffModels } from "../src/mcad/diff.ts";
-import { McadExchange } from "../src/mcad/exchange.ts";
+import { McadError, McadExchange } from "../src/mcad/exchange.ts";
 import { formatOf } from "../src/mcad/format.ts";
 import "../src/mcad/idx.ts";
 import type { McadModel, ShapeCopper } from "../src/mcad/model.ts";
@@ -55,10 +60,12 @@ const dataDir = join(out, "data");
 const FORMAT = "idx-4.5";
 const f = formatOf(FORMAT);
 const MM = 1e6;
+/** What every page of the board heard (session.mcadNotice). */
+const notices: McadNotice[] = [];
 
 async function openStores() {
   const d = await openData({ dataDir, core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 2, idleMs: 0, log: (m) => serverLog.push(m) });
-  const exchange = new McadExchange(d.db!, d.blobs!, d.host, jobs.mcad);
+  const exchange = new McadExchange(d.db!, d.blobs!, d.host, jobs.mcad, (_board, n) => notices.push(n));
   const close = () => {
     d.host.close();
     d.db!.close();
@@ -88,7 +95,7 @@ try {
 
   // ---- 2. an ECAD edit, pulled and accepted
   const movable = first.model.components.filter((c) => !c.locked);
-  if (movable.length < 2) throw new Error("the board needs two unlocked footprints");
+  if (movable.length < 4) throw new Error("the board needs four unlocked footprints");
   const [ecadMoved, mcadMoved] = movable;
   const moved = await withDoc(s.host, board, async (doc) => {
     const snap = doc.boardSnapshot();
@@ -164,7 +171,107 @@ try {
   const objects4 = new Set(read4?.changes.map((x) => x.object) ?? []);
   check("pull: sends the moved footprint and the new area back", objects4.has(`component:${mcadMoved.kiid}`) && newArea.length === 1 && objects4.has(`copper:${newArea[0].kiid}@F.Cu`), { changes: read4?.changes.map((x) => [x.object, x.what]), refused: read4?.refused });
 
-  // ---- 5. a restart
+  // ---- 5. the review panel's side
+  const status = async (fn: () => unknown) => {
+    try {
+      await fn();
+      return 200;
+    } catch (e) {
+      return e instanceof McadError ? e.status : String(e);
+    }
+  };
+  check("link: an add-in peer got a link code", typeof peer.token === "string" && peer.token.length >= 32 && peer.link === "api");
+  check(
+    "link code: the add-in's calls need it (none 401, wrong 403, right ok)",
+    (await status(() => s.exchange.authorize(board, peer.id, null))) === 401 &&
+      (await status(() => s.exchange.authorize(board, peer.id, "nope"))) === 403 &&
+      (await status(() => s.exchange.authorize(board, peer.id, peer.token!))) === 200,
+  );
+  const filePeer = s.exchange.addPeer(board, "CircuitWorks", "idx-3.0", "Alice");
+  check("link: a file peer has no code; the page's calls go through", !filePeer.token && filePeer.link === "file" && (await status(() => s.exchange.authorize(board, filePeer.id, null))) === 200);
+  const listed = JSON.stringify(s.exchange.peers(board));
+  check("peers: no link codes listed", !listed.includes(peer.token!) && !listed.includes("tokenHash"));
+  s.exchange.removePeer(board, filePeer.id);
+
+  const [, , pA, pB] = movable;
+  const m5 = (await exportNow()).model;
+  const write = (edit: (m: McadModel) => void, comment?: string) => {
+    const e: McadModel = structuredClone(m5);
+    edit(e);
+    const ctx = { board: { id: board, name: meta.name }, by: "Sam", at: Date.now(), created: meta.createdAt, ids: new Map(s.db!.mcadIds(peer.id)), ...(comment ? { comment } : {}) };
+    return f.writeProposal(diffModels(m5, e), ctx).text;
+  };
+  const moveIn = (m: McadModel, kiid: string, dx: number) => {
+    m.components.find((x) => x.kiid === kiid)!.x += dx;
+  };
+  notices.length = 0;
+  const p1 = await s.exchange.propose(
+    board,
+    peer.id,
+    write((m) => {
+      moveIn(m, pA.kiid, 1 * MM);
+      moveIn(m, pB.kiid, 1 * MM);
+    }, "Shifted parts to clear the boss"),
+  );
+  await new Promise((r) => setTimeout(r, 5)); // another ModifiedDateTime: another proposal id
+  const p2 = await s.exchange.propose(board, peer.id, write((m) => moveIn(m, pA.kiid, 2 * MM)));
+  check("notices: each proposal told the board's pages", notices.filter((n) => n.event === "proposal").length === 2, notices);
+  const r1 = await s.exchange.review(board, peer.id);
+  const a2 = r1.changes.find((c) => c.n === p2.n && c.kiids?.includes(pA.kiid));
+  const b1 = r1.changes.find((c) => c.n === p1.n && c.kiids?.includes(pB.kiid));
+  check(
+    "review: two proposals merged; the older move of the part both move is superseded",
+    r1.proposals.length === 2 && r1.changes.length === 2 && !!a2 && !!b1 && r1.superseded.length === 1 && r1.superseded[0].n === p1.n && r1.peer.waiting === 2,
+    { changes: r1.changes.map((c) => [c.key, c.what]), superseded: r1.superseded },
+  );
+  check("review: the change's numbers, items and box", a2?.delta?.dx === 2 * MM && !a2.delta.dy && a2.change === "changed" && !!a2.bbox && a2.bbox[2] > 0 && b1?.delta?.dx === 1 * MM, { a2, b1 });
+  check("review: the ME's note", r1.proposals.find((x) => x.n === p1.n)?.comment === "Shifted parts to clear the boss" && !r1.proposals.find((x) => x.n === p2.n)?.comment, r1.proposals);
+  check("review: both apply now", r1.changes.every((c) => c.ok), r1.changes.map((c) => [c.key, c.ok, c.why]));
+
+  // The board moves B meanwhile: its change is skipped
+  await withDoc(s.host, board, async (doc) => {
+    const snap = doc.boardSnapshot();
+    const plan = await jobs.mcad.apply(snap, [{ id: "m", op: "place", kiid: pB.kiid, y: pB.y + 1 * MM }]);
+    return doc.applyMcad(snap.seq, plan.ops.map(applyOpOf), "Bob", { doc: "test", seq: 0, what: "Move" });
+  });
+  const r2 = await s.exchange.review(board, peer.id);
+  const b1now = r2.changes.find((c) => c.key === b1?.key);
+  check("review: a change of a part the board moved since is skipped", b1now?.ok === false && b1now.why === "changed on the board since" && r2.changes.find((c) => c.key === a2?.key)?.ok === true, r2.changes);
+
+  const ns = [p1.n, p2.n];
+  const plan = await s.exchange.plan(board, peer.id, [a2!.key], ns);
+  const seq5 = (await exportNow()).seq;
+  check(
+    "preview: a History plan of the checked change",
+    plan.mode === "mcad" && plan.seq === seq5 && plan.ops.length > 0 && plan.diff.some((d) => d.kiid === pA.kiid && d.change === "changed") && plan.source?.what === "MCAD changes (SolidWorks)",
+    { mode: plan.mode, ops: plan.ops.length, diff: plan.diff.map((d) => [d.change, d.label]), source: plan.source },
+  );
+  const planBoard = await withDoc(s.host, board, (doc) => doc.planBoard(plan.id));
+  check("preview: its result board is kept for the page", !!planBoard?.length);
+  check("answer: naming other proposals than those waiting is refused (409)", (await status(() => s.exchange.answerReview(board, peer.id, [a2!.key], [p2.n], "Alice"))) === 409);
+  check("answer: a superseded change can't be accepted (400)", (await status(() => s.exchange.answerReview(board, peer.id, [r1.superseded[0].key], ns, "Alice"))) === 400);
+
+  notices.length = 0;
+  const done = await s.exchange.answerReview(board, peer.id, [a2!.key, b1!.key], ns, "Alice", randomUUID());
+  check("answer: the change that applies goes in as one group", done.seq === seq5 + 1 && done.accepted === 1 && done.rejected === 2, done);
+  const entry = await withDoc(s.host, board, (doc) => doc.history(undefined, 1).versions[0]);
+  check("answer: Alice's group, named MCAD changes (SolidWorks)", entry?.author === "Alice" && /^MCAD changes \(SolidWorks\)/.test(entry.summary), entry);
+  const after5 = (await exportNow()).model;
+  check("answer: the part is where the newest proposal put it", after5.components.find((x) => x.kiid === pA.kiid)!.x === m5.components.find((x) => x.kiid === pA.kiid)!.x + 2 * MM);
+  const msgs = s.exchange.messages(board, peer.id);
+  const answers = msgs.filter((m) => m.direction === "out" && m.kind === "response" && ns.includes(m.answers ?? -1));
+  check("answer: both proposals answered", answers.length === 2 && msgs.filter((m) => ns.includes(m.n)).every((m) => m.status === "answered") && s.exchange.peerInfo(board, peer.id).waiting === 0);
+  const back1 = f.readAnswer((await s.exchange.messageText(board, peer.id, answers.find((m) => m.answers === p1.n)!.n)).text);
+  check(
+    "answer: the older proposal's changes answered no, saying why (superseded, skipped)",
+    [...back1.accepted.values()].every((v) => !v) &&
+      back1.comments?.get(`component:${pA.kiid}`) === "superseded by a newer change" &&
+      back1.comments?.get(`component:${pB.kiid}`) === "changed on the board since",
+    { accepted: Object.fromEntries(back1.accepted), comments: Object.fromEntries(back1.comments ?? []) },
+  );
+  check("notices: the answer told the board's pages who and how many", notices.some((n) => n.event === "answered" && n.by === "Alice" && n.accepted === 1 && n.rejected === 2), notices);
+
+  // ---- 6. a restart
   const messages = s.exchange.messages(board, peer.id).length;
   s.close();
   s = await openStores();
