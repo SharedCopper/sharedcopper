@@ -328,7 +328,7 @@ export interface McadReviewChange extends McadChangeLine {
   /** "<proposal n>:<group>" */
   group: string;
   ok: boolean;
-  /** Why it doesn't apply now ("the board changed it since"). */
+  /** Why it doesn't apply now ("changed on the board since"). */
   why?: string;
 }
 

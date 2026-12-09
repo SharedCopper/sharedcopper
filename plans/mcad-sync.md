@@ -81,9 +81,10 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        migration `20261208235227_mcad_peer_tokens`). Page: `app/src/collab/mcad-panel.ts`, toolbar badge, board
        menu "Link MCAD tool…"; Apply is one group of the page's (it names the gid, `CollabSession.adopt` puts it on
        its undo stack). Tests on sentinel: `server/test/mcad-test.ts` 38 pass; `scripts/mcad/panel-test.sh` 22
-       steps pass (link code, IDX proposals over HTTP, merged card on two pages, stale skip, Preview, Apply 1 ·
+       steps (now 24) pass (link code, IDX proposals over HTTP, merged card on two pages, stale skip, Preview, Apply 1 ·
        reject 1, the other page's notice, Ctrl+Z, Reject all, sync log, Unlink, phone width).
-       Left: the UI review of the screenshots (`build/mcad/panel/`), then polish.
+       Neon's review of the build: all 12 fixes and the copy applied (toolbar no longer collides at
+       1280px; the test checks it).
 4. [ ] SolidWorks add-in on Quasar: project skeleton, connect, pull a baseline into a new assembly, push
        placement and outline changes, then copper and keepouts, then in-place updates that keep mates.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.

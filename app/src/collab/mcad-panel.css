@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The MCAD panel (right dock, under History; mcad-panel.ts, docs/design/mcad-panel.md). */
 
+.mcad-panel {
+  /* (the toolbar badge scrolls the dock to the section: a little room over its heading) */
+  scroll-margin-top: 6px;
+}
+
 .mcad-panel:not(.collapsed) {
   flex: 0 1 auto;
   min-height: 0;
@@ -120,7 +125,8 @@ body.project:not(.showing-board) #mcad-panel {
 }
 
 .mcad-check[aria-disabled="true"] {
-  opacity: 0.5;
+  background: var(--hover);
+  border-color: var(--border);
   cursor: not-allowed;
 }
 
@@ -167,6 +173,7 @@ body.project:not(.showing-board) #mcad-panel {
 }
 
 .mcad-why {
+  padding-left: 4px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -224,12 +231,24 @@ body.project:not(.showing-board) #mcad-panel {
   flex: 1 1 auto;
 }
 
+.mcad-preview[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .mcad-question {
   font-weight: 600;
 }
 
 .mcad-notice {
   background: var(--panel);
+  border-color: var(--border);
+}
+
+.mcad-body .history-report.mcad-report-clean {
+  background: var(--panel);
+  border-color: var(--border);
 }
 
 .mcad-notice > button {
@@ -290,10 +309,24 @@ body.project:not(.showing-board) #mcad-panel {
 }
 
 .mcad-form,
-.mcad-link,
 .mcad-log {
   display: grid;
   gap: 6px;
+}
+
+.mcad-link {
+  display: grid;
+  gap: 10px;
+}
+
+.mcad-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mcad-link .segmented button {
+  white-space: nowrap;
 }
 
 .mcad-link {
@@ -321,6 +354,13 @@ body.project:not(.showing-board) #mcad-panel {
   color: var(--muted);
 }
 
+.mcad-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .mcad-log h3 {
   margin: 0;
   font-size: 12.5px;
@@ -336,13 +376,36 @@ body.project:not(.showing-board) #mcad-panel {
 }
 
 .mcad-log-list li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.mcad-log > button {
-  justify-self: start;
+.mcad-log-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.mcad-download {
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--accent-strong);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mcad-download:hover {
+  background: var(--hover);
+}
+
+.mcad-download:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* Phone: the dock is a short sheet under the canvas that scrolls as a whole: the section keeps its height (it

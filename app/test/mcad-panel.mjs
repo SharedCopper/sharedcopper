@@ -7,7 +7,7 @@
 //   - the peer (this script, as the add-in would) takes its baseline and posts two proposals over HTTP in IDX, the
 //     second moving a part the first moved too (superseded); both pages show the toolbar badge, the heading count
 //     and one merged card with the ME's comment and each change's numbers
-//   - Bob moves a part the proposal moves: both cards skip it ("the board changed it since")
+//   - Bob moves a part the proposal moves: both cards skip it ("changed on the board since")
 //   - Preview shows History's bar and diff; Back to live returns
 //   - Alice unchecks one change: "Apply 1 · reject 1"; Apply puts one group in History, "MCAD changes (...)", the
 //     part where SolidWorks put it; Bob's card becomes the notice; one Ctrl+Z on Alice's page undoes it
@@ -123,6 +123,21 @@ async function converged(label) {
 }
 const footprint = (c, kiid) => ev(c, (k) => window.kicadweb.collab.list("FOOTPRINT").then((l) => l.find((f) => f.kiid === k)), kiid);
 const mm = 1_000_000;
+/** Toolbar controls on screen that overlap another (none should). */
+const toolbarOverlaps = (c) =>
+  ev(c, () => {
+    const shown = [...document.querySelectorAll(".toolbar button, .toolbar a.brand, .toolbar .presence-pill, .toolbar select, .toolbar label.button")]
+      .map((e) => ({ id: e.id || e.getAttribute("aria-label") || e.textContent.trim().slice(0, 12), r: e.getBoundingClientRect() }))
+      .filter((x) => x.r.width > 0 && x.r.height > 0);
+    const out = [];
+    for (let i = 0; i < shown.length; i++)
+      for (let j = i + 1; j < shown.length; j++) {
+        const a = shown[i].r;
+        const b = shown[j].r;
+        if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`${shown[i].id} / ${shown[j].id}`);
+      }
+    return out;
+  });
 
 /** The card's rows on a page: what each says, checked, disabled, its numbers and why. */
 const cardRows = (c) =>
@@ -161,14 +176,14 @@ try {
   const peer = link.split("/").pop();
   step({
     name: "link: the inline form (SolidWorks add-in by default) gives the add-in's link and its code",
-    ok: formatChecked === "SolidWorks add-in" && link === `${base}/api/boards/${id}/mcad/${peer}` && /^[\w-]{32,}$/.test(code),
+    ok: formatChecked === "SolidWorks" && link === `${base}/api/boards/${id}/mcad/${peer}` && /^[\w-]{32,}$/.test(code),
     note: `${formatChecked}; ${link}`,
   });
   await shot(A, "link-code", "#mcad-panel");
   await A.page.click('[data-focus="link-done"]');
   await waitIn(B, () => !document.getElementById("mcad-panel").hidden && document.querySelector("#mcad-body .mcad-peer-name")?.textContent === "SolidWorks — Sam");
   const peerStatus = await ev(B, () => document.querySelector("#mcad-body .mcad-peer-status")?.textContent);
-  step({ name: "link: Bob's page shows the section and the tool, waiting for its baseline", ok: peerStatus === "Waiting for baseline download", note: peerStatus });
+  step({ name: "link: Bob's page shows the section and the tool, waiting for its first sync", ok: peerStatus === "Waiting for first sync", note: peerStatus });
 
   // ---- 2. the peer: its code, its baseline, its proposals
   const call = (path, { token = code, method = "POST", body } = {}) =>
@@ -243,7 +258,17 @@ try {
   step({ ...(await converged("bob moves")), name: "Bob moves a part the proposal moves" });
   for (const c of [A, B]) await waitIn(c, (ref) => [...document.querySelectorAll("#mcad-body .mcad-change")].some((li) => new RegExp(`\\b${ref}\\b`).test(li.textContent) && li.querySelector(".mcad-check").getAttribute("aria-disabled") === "true"), pC.ref);
   const skipped = rowOf(await cardRows(B), pC.ref);
-  step({ name: "a stale change is skipped (unchecked, disabled, why)", ok: !!skipped && !skipped.checked && skipped.disabled && skipped.why === "Skipped: the board changed it since", note: skipped?.why });
+  const described = await ev(B, () => {
+    const box = document.querySelector('#mcad-body .mcad-check[aria-disabled="true"]');
+    return document.getElementById(box?.getAttribute("aria-describedby") ?? "")?.textContent ?? null;
+  });
+  step({
+    name: "a stale change is skipped (unchecked, disabled, why, the checkbox described by it)",
+    ok: !!skipped && !skipped.checked && skipped.disabled && skipped.why === "Skipped: changed on the board since" && described === skipped.why,
+    note: skipped?.why,
+  });
+  const overlapsCard = await toolbarOverlaps(A);
+  step({ name: "desktop toolbar with the MCAD badge: no controls overlap", ok: !overlapsCard.length, note: overlapsCard.join(", ") });
   await shot(A, "desktop-card", "#mcad-panel");
   await shot(A, "desktop");
 
@@ -267,9 +292,17 @@ try {
     note: `${bar}; ${JSON.stringify(plan.counts)}`,
   });
   await shot(A, "preview");
+  const exitBtn = A.page.locator("#mcad-body .mcad-card .mcad-preview");
+  const exitState = { text: await exitBtn.textContent(), pressed: await exitBtn.getAttribute("aria-pressed") };
+  const overlapsPreview = await toolbarOverlaps(A);
+  step({ name: "previewing: the toolbar's controls don't overlap; the card's button says Exit preview", ok: !overlapsPreview.length && exitState.text === "Exit preview" && exitState.pressed === "true", note: `${overlapsPreview.join(", ")} ${JSON.stringify(exitState)}` });
+  await exitBtn.click();
+  await waitIn(A, () => !window.kicadweb.collab.history.active && document.querySelector(".history-bar").hidden);
+  await A.page.locator("#mcad-body .mcad-card button", { hasText: /^Preview$/ }).click();
+  await waitIn(A, () => window.kicadweb.collab.history.showingExternal && !document.querySelector(".history-bar").hidden);
   await A.page.locator(".history-bar button", { hasText: "Back to live" }).click();
   await waitIn(A, () => !window.kicadweb.collab.history.active && document.querySelector(".history-bar").hidden);
-  step({ name: "Back to live returns", ok: true });
+  step({ name: "Exit preview and the bar's Back to live both return to the live board", ok: true });
 
   // ---- 7. one unchecked: "Apply 1 · reject 1", one group, Bob's notice, Ctrl+Z
   const historyBefore = await serverSeq();
@@ -302,7 +335,7 @@ try {
     return !r || !("running" in r);
   }, undefined, 200000);
   const report = await ev(A, () => window.kicadweb.collab.mcad.report?.title ?? null);
-  step({ name: "after Apply: DRC and History's card", ok: report === "DRC — MCAD changes (SolidWorks — Sam)", note: report });
+  step({ name: "after Apply: DRC and History's card", ok: report === "DRC: SolidWorks — Sam", note: report });
   await shot(A, "applied", "#mcad-panel");
   await ev(A, () => window.kicadweb.collab.mcad.dismissReport());
   await A.page.locator("#board-stage, .stage").first().focus().catch(() => {});
@@ -317,24 +350,38 @@ try {
   for (const c of [A, B]) await waitIn(c, () => document.querySelector("#mcad-body .mcad-card-head")?.textContent?.startsWith("Proposal"));
   const P = await openClient("Carol", { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   await waitIn(P, () => !!document.querySelector("#mcad-body .mcad-card"));
-  // (the dock is a short scrolling sheet under the canvas on a phone: the card scrolled into it)
-  await P.page.locator("#mcad-body .mcad-card").scrollIntoViewIfNeeded();
+  // (the dock is a short scrolling sheet under the canvas on a phone: the toolbar badge scrolls the section to its top)
+  await P.page.locator("#mcad").click();
+  await sleep(300);
   const phone = await ev(P, () => {
     const s = document.getElementById("mcad-panel").getBoundingClientRect();
     const card = document.querySelector("#mcad-body .mcad-card").getBoundingClientRect();
     const dock = document.getElementById("right-dock").getBoundingClientRect();
-    return { width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, gutter: Math.round(card.left - s.left), right: Math.round(s.right - card.right), badge: !document.getElementById("mcad").hidden, cardShown: card.height > 100 && card.top < dock.bottom && card.bottom > dock.top };
+    const head = document.querySelector("#mcad-panel .dock-head").getBoundingClientRect();
+    return {
+      width: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+      gutter: Math.round(card.left - s.left),
+      right: Math.round(s.right - card.right),
+      badge: !document.getElementById("mcad").hidden,
+      cardShown: card.height > 100 && card.top < dock.bottom && card.bottom > dock.top,
+      headShown: head.top >= dock.top - 1 && head.bottom <= dock.bottom,
+    };
   });
   await shot(P, "phone");
   await shot(P, "phone-panel", "#right-dock");
-  step({ name: "phone width: the card in the dock, no sideways scroll, a 16px gutter, the badge", ok: phone.scroll <= phone.width && phone.gutter >= 16 && phone.right >= 16 && phone.badge && phone.cardShown, note: JSON.stringify(phone) });
+  step({
+    name: "phone width: the badge scrolls the dock to the section (heading and card shown), no sideways scroll, a 16px gutter",
+    ok: phone.scroll <= phone.width && phone.gutter >= 16 && phone.right >= 16 && phone.badge && phone.cardShown && phone.headShown,
+    note: JSON.stringify(phone),
+  });
   await P.context.close();
 
   await A.page.locator("#mcad-body .mcad-card button", { hasText: /^Reject all$/ }).click();
   const question = await ev(A, () => document.querySelector("#mcad-body .mcad-question")?.textContent);
   await shot(A, "reject-confirm", "#mcad-panel");
-  step({ name: "Reject all asks inline", ok: question === "Reject all 1 change from SolidWorks — Sam?", note: question });
-  await A.page.locator("#mcad-body .mcad-card .danger-btn", { hasText: "Reject all" }).click();
+  step({ name: "Reject all asks inline (one change: \"Reject this change\")", ok: question === "Reject this change from SolidWorks — Sam?", note: question });
+  await A.page.locator("#mcad-body .mcad-card .danger-btn", { hasText: /^Reject$/ }).click();
   await waitIn(A, () => document.getElementById("status").textContent === "Rejected 1 MCAD change from SolidWorks — Sam.");
   for (const c of [A, B]) await waitIn(c, () => document.getElementById("mcad").hidden && !document.querySelector("#mcad-body .mcad-card:not(.mcad-notice)"));
   const msgs = await (await fetch(`${link}/messages`)).json();

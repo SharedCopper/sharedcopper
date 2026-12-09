@@ -203,7 +203,7 @@ export class McadPanel {
     this.deps.section.hidden = false;
     this.deps.reveal();
     await this.load();
-    this.deps.root.querySelector<HTMLElement>(".mcad-card")?.scrollIntoView({ block: "nearest" });
+    this.deps.section.scrollIntoView({ block: "start" });
     this.deps.root.querySelector<HTMLElement>(".mcad-card [role=checkbox]:not([aria-disabled=true]), .mcad-card button")?.focus();
   }
 
@@ -329,6 +329,12 @@ export class McadPanel {
     return { accept, reject, proposals: r.proposals.map((p) => p.n) };
   }
 
+  /** What rejecting everything rejects: the changes that apply (a skipped one isn't the user's to reject); all of
+   *  them when none applies. */
+  private rejectable(r: McadReview) {
+    return r.changes.filter((c) => c.ok).length || r.changes.length;
+  }
+
   private toggle(peer: string, u: Unit) {
     if (!u.ok || this.busy) return;
     let set = this.unchecked.get(peer);
@@ -365,7 +371,13 @@ export class McadPanel {
     s.hidden = !this.peers.length && !this.opened && !this.linking;
     this.renderCounts();
     const children: Node[] = [];
-    if (this.report) children.push(reportCard(this.report, () => this.dismissReport()));
+    if (this.report) {
+      const card = reportCard(this.report, () => this.dismissReport());
+      // Nothing found: a plain card, not an alert's colours
+      const r = this.report;
+      if (!("running" in r) && !r.dangling.length && !r.unconnected.length && !r.other.length) card.classList.add("mcad-report-clean");
+      children.push(card);
+    }
     for (const p of this.peers) {
       const notice = this.notices.get(p.id);
       const review = this.reviews.get(p.id);
@@ -484,13 +496,20 @@ export class McadPanel {
     const { accept, reject } = this.choice(r);
     const actions = el("div", { className: "mcad-actions" });
     if (this.confirm?.kind === "reject" && this.confirm.peer === p.id) {
-      const q = el("p", { className: "mcad-question" }, `Reject all ${plural(r.changes.length, "change")} from ${p.name}?`);
+      const n = this.rejectable(r);
+      const q = el("p", { className: "mcad-question" }, n === 1 ? `Reject this change from ${p.name}?` : `Reject all ${plural(n, "change")} from ${p.name}?`);
       q.setAttribute("role", "alert");
-      const yes = this.button("Reject all", () => void this.answer(p.id, true), "danger-btn", `reject-yes-${p.id}`, busy);
+      const yes = this.button(n === 1 ? "Reject" : "Reject all", () => void this.answer(p.id, true), "danger-btn", `reject-yes-${p.id}`, busy);
       actions.append(q, el("div", { className: "mcad-row" }, yes, this.button("Keep", () => this.setConfirm(null), "", `reject-no-${p.id}`, busy)));
     } else {
       const previewing = this.previewing?.peer === p.id && this.deps.history.showingExternal;
-      const preview = this.button(previewing ? "Previewing" : "Preview", () => void this.preview(p.id), "full-btn", `preview-${p.id}`, busy || !accept.length);
+      const preview = this.button(
+        previewing ? "Exit preview" : "Preview",
+        () => void (previewing ? this.exitPreview() : this.preview(p.id)),
+        "full-btn mcad-preview",
+        `preview-${p.id}`,
+        busy || (!previewing && !accept.length),
+      );
       preview.setAttribute("aria-pressed", String(previewing));
       const n = accept.length;
       const apply = this.button(reject ? `Apply ${n} · reject ${reject}` : `Apply ${n}`, () => void this.answer(p.id, false), "primary-btn", `apply-${p.id}`, busy || !n);
@@ -526,7 +545,9 @@ export class McadPanel {
     li.append(box, swatch, label);
     if (!u.ok) {
       li.classList.add("skipped");
-      li.append(el("p", { className: "mcad-why" }, `Skipped: ${u.why ?? "it doesn't apply now"}`));
+      const why = el("p", { className: "mcad-why", id: `mcad-why-${u.group.replace(/[^\w-]/g, "_")}` }, `Skipped: ${u.why ?? "it doesn't apply now"}`);
+      box.setAttribute("aria-describedby", why.id);
+      li.append(why);
     }
     if (!one) {
       const sub = el("ul", { className: "history-sublist mcad-sublist" });
@@ -600,7 +621,7 @@ export class McadPanel {
     const status = el("p", { className: "mcad-peer-status" });
     const pending = this.statuses.get(p.id);
     if (!this.statuses.has(p.id)) status.append("Checking…");
-    else if (pending === null || p.syncedSeq === null) status.append("Waiting for baseline download");
+    else if (pending === null || p.syncedSeq === null) status.append(p.link === "api" ? "Waiting for first sync" : "Waiting for baseline download");
     else if (!pending?.length) status.append("In sync");
     else {
       const open = this.pendingOpen.has(p.id);
@@ -609,7 +630,7 @@ export class McadPanel {
         else this.pendingOpen.add(p.id);
         this.render();
       }, "mcad-disclosure", `pending-${p.id}`);
-      t.append(el("span", { className: "mcad-chevron" }, "▸"));
+      t.prepend(el("span", { className: "mcad-chevron" }, "▸"));
       t.setAttribute("aria-expanded", String(open));
       status.append(t);
     }
@@ -622,7 +643,7 @@ export class McadPanel {
         el(
           "p",
           { className: "mcad-pending" },
-          `Not in ${tool} yet: ${listText(shown)}. ${p.link === "api" ? `${tool} pulls on its next sync.` : "Download the changes (.idx) to carry them over."}`,
+          `Not in ${tool} yet: ${listText(shown)}. ${p.link === "api" ? `${tool} pulls on its next sync.` : "Download changes (.idx) to update it."}`,
         ),
       );
     }
@@ -761,24 +782,30 @@ export class McadPanel {
     const rows = this.logs.get(p.id);
     const sec = el("section", { className: "mcad-log" });
     sec.setAttribute("aria-label", `Sync log of ${p.name}`);
-    sec.append(el("h3", {}, "Sync log and IDX files"));
+    sec.append(
+      el(
+        "div",
+        { className: "mcad-log-head" },
+        el("h3", {}, "Sync log and IDX files"),
+        this.button("Close", () => {
+          this.logs.delete(p.id);
+          this.render();
+          this.deps.root.querySelector<HTMLElement>(`[data-focus="menu-${CSS.escape(p.id)}"]`)?.focus();
+        }, "", `log-close-${p.id}`),
+      ),
+    );
     if (!rows) sec.append(el("p", { className: "empty-note" }, "Loading…"));
     else if (!rows.length) sec.append(el("p", { className: "empty-note" }, "Nothing sent or received yet."));
     else {
       const ul = el("ul", { className: "mcad-log-list" });
       for (const m of rows) {
-        const a = el("a", { href: `${this.api}/${encodeURIComponent(p.id)}/messages/${m.n}`, download: `${fileStem(p.name)}-${m.n}.idx` }, "Download");
+        const a = el("a", { href: `${this.api}/${encodeURIComponent(p.id)}/messages/${m.n}`, download: `${fileStem(p.name)}-${m.n}.idx`, className: "mcad-download" }, "Download");
         a.setAttribute("aria-label", `Download message ${m.n}`);
-        ul.append(el("li", {}, el("span", {}, `${m.n} · ${messageText(m)}`), this.timeButton(m.at, m.at, `log-time-${p.id}-${m.n}`), a));
+        const text = el("span", { className: "mcad-log-text" }, el("span", {}, `${m.n} · ${messageText(m)}`), this.timeButton(m.at, m.at, `log-time-${p.id}-${m.n}`));
+        ul.append(el("li", {}, text, a));
       }
       sec.append(ul);
     }
-    sec.append(
-      this.button("Close", () => {
-        this.logs.delete(p.id);
-        this.render();
-      }, "", `log-close-${p.id}`),
-    );
     return sec;
   }
 
@@ -838,16 +865,16 @@ export class McadPanel {
         const link = `${location.origin}${this.api}/${encodeURIComponent(peer.id)}`;
         sec.append(
           el("p", {}, "Paste this link and code into the SolidWorks add-in."),
-          el("p", { className: "mcad-secret mono" }, link),
-          el("p", { className: "mcad-secret mono" }, token),
-          el("p", { className: "mcad-note" }, "The code is shown only now."),
+          el("div", { className: "mcad-field" }, el("span", { className: "mcad-label" }, "Link"), el("p", { className: "mcad-secret mono" }, link)),
+          el("div", { className: "mcad-field" }, el("span", { className: "mcad-label" }, "Code"), el("p", { className: "mcad-secret mono" }, token)),
+          el("p", { className: "mcad-note" }, "Save this code now — it won't be shown again."),
           el(
             "div",
             { className: "mcad-row" },
             this.button("Copy link", () => void this.copy(link, "Link copied."), "", "copy-link"),
             this.button("Copy code", () => void this.copy(token, "Code copied."), "", "copy-code"),
-            this.button("Done", () => this.closeLink(), "primary-btn", "link-done"),
           ),
+          this.button("Done", () => this.closeLink(), "primary-btn full-btn", "link-done"),
         );
       } else {
         sec.append(
@@ -868,15 +895,13 @@ export class McadPanel {
     });
     const nameLabel = el("label", { htmlFor: "mcad-link-name", className: "mcad-label" }, "Name");
     const formatLabel = el("span", { className: "mcad-label", id: "mcad-link-format" }, "Format");
-    const seg = new Segmented<"api" | "file">("Format", [["api", "SolidWorks add-in"], ["file", "IDX 3.0 file"]], l.format, (v) => (l.format = v));
+    const seg = new Segmented<"api" | "file">("Format", [["api", "SolidWorks"], ["file", "IDX 3.0 file"]], l.format, (v) => (l.format = v));
     seg.el.setAttribute("aria-labelledby", "mcad-link-format");
     seg.el.removeAttribute("aria-label");
     for (const b of seg.el.querySelectorAll<HTMLElement>("button")) b.dataset.focus = `format-${b.dataset.value}`;
     sec.append(
-      nameLabel,
-      field,
-      formatLabel,
-      seg.el,
+      el("div", { className: "mcad-field" }, nameLabel, field),
+      el("div", { className: "mcad-field" }, formatLabel, seg.el),
       el(
         "div",
         { className: "mcad-row" },
@@ -926,6 +951,13 @@ export class McadPanel {
   }
 
   // ---- Preview, apply, reject
+
+  /** Leave the preview (the live board again). */
+  async exitPreview() {
+    this.previewing = null;
+    if (this.deps.history.showingExternal) await this.deps.history.backToLive();
+    this.render();
+  }
 
   /** History's preview of the checked changes (never automatic: it makes the board read-only). */
   async preview(peer: string) {
@@ -986,7 +1018,7 @@ export class McadPanel {
       this.deps.status(
         res.accepted
           ? `Applied ${plural(res.accepted, "MCAD change")} for everyone. Press ${UNDO_KEY} to undo.`
-          : `Rejected ${plural(r.changes.length, "MCAD change")} from ${name}.`,
+          : `Rejected ${plural(this.rejectable(r), "MCAD change")} from ${name}.`,
       );
       this.busy = null;
       await this.load();
@@ -1009,7 +1041,7 @@ export class McadPanel {
 
   /** Once the group is sequenced: DRC, and what it left where the changes went (History's card). */
   private async drcAfter(plan: HistoryPlan, name: string) {
-    const t = `DRC — MCAD changes (${name})`;
+    const t = `DRC: ${name}`;
     this.report = { title: t, running: true };
     this.deps.focusMarkers([]);
     this.render();

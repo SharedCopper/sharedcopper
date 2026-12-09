@@ -424,7 +424,8 @@ body.project:not(.showing-board) #history-panel {
   color: var(--accent-strong);
 }
 
-.history-bar-note {
+.history-bar-note,
+.history-bar-sep {
   color: var(--muted);
 }
 

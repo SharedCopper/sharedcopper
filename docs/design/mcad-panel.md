@@ -5,7 +5,8 @@ are linked to the board, what each one proposes, and accepting or rejecting it. 
 `server/src/mcad/` (API: [deploy.md](../deploy.md#mcad-sync-solidworks-and-other-idx-tools)).
 
 Status: design reviewed by Gemini 4 Neon (2026-12-08; every suggestion taken); built 2026-12-08
-(`app/src/collab/mcad-panel.ts`; test `scripts/mcad/panel-test.sh`, 22 steps pass on sentinel); UI review pending.
+(`app/src/collab/mcad-panel.ts`; test `scripts/mcad/panel-test.sh`, 24 steps pass on sentinel); Neon reviewed
+the build, fixes applied.
 Where it differs: an IDX 3.0 file tool has no link code (the page carries its files); a superseded change takes the
 rest of its transaction with it; the DRC card after Apply shows in this section (History's card).
 
@@ -61,7 +62,7 @@ rest of its transaction with it; the DRC card after Apply shows in this section 
 - Swatches use the diff colours (`.diff-added`, `.diff-changed`, `.diff-removed`); the second line is the numeric
   change in `.mono`: `+2.40, −1.10 mm · +90°`, `Flipped to bottom`, `Outline: 3 edges changed`, `Net: GND`.
 - Checked by default when the change applies. A change that doesn't apply now is unchecked, disabled, and says
-  why ("Skipped: the board changed it since"); skipped is not rejected in the copy.
+  why ("Skipped: changed on the board since"); skipped is not rejected in the copy.
 - Changes the peer sent as one transaction sit under one checkbox (they are accepted or rejected together).
 - Refused changes (what MCAD can't change: holes, pads, tracks, the stackup, new or deleted components) are
   collapsed under "N refused automatically", each with its reason; they are answered "no".

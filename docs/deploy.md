@@ -429,7 +429,7 @@ history lists as "MCAD changes (<peer>)".
 
 On the board page, the **MCAD** section of the right dock (under History; the board menu's **Link MCAD
 tool…** opens it) lists the linked tools and their waiting proposals, merged per tool into one card: each
-change with its numbers (`+2.40, −1.10 mm · +90°`), checked unless the board changed it since; Preview
+change with its numbers (`+2.40, −1.10 mm · +90°`), checked unless it changed on the board since; Preview
 shows the checked changes with History's diff; **Apply** puts them in for everyone (one Ctrl+Z) and answers
 the rest no, then runs DRC. A toolbar badge shows while a proposal waits, on every page of the board
 ([docs/design/mcad-panel.md](design/mcad-panel.md)).

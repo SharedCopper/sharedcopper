@@ -811,7 +811,11 @@ export class HistoryPanel {
         if (p.counts[k]) counts.append(el("span", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), `${p.counts[k]} ${k}`));
       if (p.conflicts.length) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), `${p.conflicts.length} skipped`));
       if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
-      if (counts.childElementCount) text.append(counts);
+      if (counts.childElementCount) {
+        const dot = el("span", { className: "history-bar-sep" }, "·");
+        dot.setAttribute("aria-hidden", "true");
+        text.append(counts, dot);
+      }
       text.append(el("span", { className: "history-bar-note" }, "Only you see this."));
     }
     const actions = el("div", { className: "history-bar-actions" });

@@ -235,7 +235,7 @@ try {
   });
   const r2 = await s.exchange.review(board, peer.id);
   const b1now = r2.changes.find((c) => c.key === b1?.key);
-  check("review: a change of a part the board moved since is skipped", b1now?.ok === false && b1now.why === "the board changed it since" && r2.changes.find((c) => c.key === a2?.key)?.ok === true, r2.changes);
+  check("review: a change of a part the board moved since is skipped", b1now?.ok === false && b1now.why === "changed on the board since" && r2.changes.find((c) => c.key === a2?.key)?.ok === true, r2.changes);
 
   const ns = [p1.n, p2.n];
   const plan = await s.exchange.plan(board, peer.id, [a2!.key], ns);
@@ -265,7 +265,7 @@ try {
     "answer: the older proposal's changes answered no, saying why (superseded, skipped)",
     [...back1.accepted.values()].every((v) => !v) &&
       back1.comments?.get(`component:${pA.kiid}`) === "superseded by a newer change" &&
-      back1.comments?.get(`component:${pB.kiid}`) === "the board changed it since",
+      back1.comments?.get(`component:${pB.kiid}`) === "changed on the board since",
     { accepted: Object.fromEntries(back1.accepted), comments: Object.fromEntries(back1.comments ?? []) },
   );
   check("notices: the answer told the board's pages who and how many", notices.some((n) => n.event === "answered" && n.by === "Alice" && n.accepted === 1 && n.rejected === 2), notices);

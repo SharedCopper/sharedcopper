@@ -79,8 +79,8 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 /** Plans that lose the race with a live edit are made again this many times. */
 const APPLY_TRIES = 5;
-/** Why a change is skipped (docs/design/mcad-panel.md: "Skipped: the board changed it since"). */
-const STALE = "the board changed it since";
+/** Why a change is skipped (docs/design/mcad-panel.md: "Skipped: changed on the board since"). */
+const STALE = "changed on the board since";
 const TOGETHER = "sent together with a change that doesn't apply";
 const SUPERSEDED = "superseded by a newer change";
 /** Reviews kept per peer (one per state of its proposals and the board). */
