@@ -214,14 +214,11 @@ json regionsOf( const SHAPE_POLY_SET& aPolys )
 }
 
 
-/// A fractured set (zone fills, shapes with holes) back to outlines with holes. A set with arcs was never
-/// fractured (Fracture() flattens arcs) and Unfracture() would flatten them: it is taken as it is.
+/// A fractured set (zone fills, shapes with holes) back to outlines with holes, arcs kept (KiCad patch 0102).
 json regionsOfFractured( const SHAPE_POLY_SET& aPolys )
 {
     SHAPE_POLY_SET copy = aPolys.CloneDropTriangulation();
-
-    if( copy.ArcCount() == 0 )
-        copy.Unfracture();
+    copy.Unfracture();
     return regionsOf( copy );
 }
 

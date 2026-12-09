@@ -110,10 +110,13 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
 - Core: `GetBoardPolygonOutlines(…, aAllowUseArcsInPolygons=true)` keeps arcs; walk chains as the STEP exporter
   does (`step_pcb_model.cpp`, `NextShape`/`IsArcStart`). Zone outlines hold corners only (`ClearArcs()`).
   `ZONE::SetOutline` takes a raw pointer and leaks the old one: assign `*zone->Outline()` instead.
-- KiCad fractures a `PCB_SHAPE` polygon that has holes (`EDA_SHAPE::SetPolyShape` calls `Fracture()`), which
-  flattens its arcs: an MCAD copper area with holes comes back with its arcs as corners (a zone keeps them
-  better: corners only anyway). Don't `Unfracture()` a set with arcs: it was never fractured, and Unfracture's
-  `Simplify()` flattens them (smoke: "a region without holes keeps its arc").
+- KiCad fractures a `PCB_SHAPE` polygon that has holes (`EDA_SHAPE::SetPolyShape` calls `Fracture()`: a board
+  file's `gr_poly` holds one outline). Upstream `Fracture()` and `Unfracture()` work on bare vertices and drop
+  arcs; KiCad patch 0102 puts them back (each stretch along a given arc's vertices gets that arc or a piece of it;
+  `Unfracture()` joins the pieces a bridge cut), so `regionsOfFractured()` unfractures every set. Smoke: "region
+  with a hole keeps its arcs", "ring cut by its bridge comes back as two half circles", both also through save and
+  load. A piece too flat to stay an arc when read back (`SHAPE_LINE_CHAIN::Append`) stays corners, or the copies
+  would diverge.
 - Bottom-side footprints: KiCad mirrors a footprint's items about its local X axis and adds 180 degrees for a
   left-right flip (`FOOTPRINT::Flip`), so the IDX matrix is `R(theta) * diag(1,-1)` with KiCad's angle as is.
 - A moved footprint's pads (copper) and holes change too: an ECAD move offers them all; MCAD may not edit them.

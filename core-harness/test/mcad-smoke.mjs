@@ -150,9 +150,38 @@ check("new region has a kiid", !!regionKiid, r.results);
 m = exportA({ copper: "editable" });
 const exported = m.copper.find((c) => c.kiid === regionKiid);
 check("region exported as editable copper on F.Cu", exported && exported.editable && exported.layer === "F.Cu" && (net ? exported.net === net : true), exported);
-// KiCad fractures a copper polygon with holes (EDA_SHAPE::SetPolyShape), which flattens its arcs: the hole
-// stays, the arcs come back as corners
+// KiCad fractures a copper polygon with holes (EDA_SHAPE::SetPolyShape); Fracture() and Unfracture() keep arcs
+// (KiCad patch 0102): the outer keeps its arc, the hole stays a circle (every vertex an arc's end and mid)
+const arcsKept = (reg) =>
+  reg?.length === 1 && reg[0].holes.length === 1 && reg[0].outer.some((v) => v.length === 4) && reg[0].holes[0].every((v) => v.length === 4);
 check("region keeps its hole", exported && exported.region.length === 1 && exported.region[0].holes.length === 1, exported?.region);
+check("region with a hole keeps its arcs", arcsKept(exported?.region), exported?.region);
+/** The board saved and loaded again: a copper item's export there. */
+function reloaded(kiid) {
+  const h = core.loadBoard(core.collabSave(A), existsSync(pro) ? readFileSync(pro) : null);
+  try {
+    return J(core.mcadExport(h, JSON.stringify({ copper: "editable" }))).copper.find((c) => c.kiid === kiid);
+  } finally {
+    core.freeBoard(h);
+  }
+}
+const regionReloaded = reloaded(regionKiid);
+check("region with a hole keeps its arcs through save and load", arcsKept(regionReloaded?.region), regionReloaded?.region);
+{
+  // A circle with a hole off its centre, both drawn from the top: the hole's leftmost vertex is inside one of its
+  // arcs and the bridge to it lands on a chord of the outer circle, so fracturing cuts both arcs in two; exporting
+  // joins them again: two half circles each
+  const hx = cx + 300_000, hy = cy + 700_000;
+  const ring = { outer: [[cx, cy - 4 * mm, cx, cy + 4 * mm]], holes: [[[hx, hy - mm, hx, hy + mm]]] };
+  const r2 = apply("ring added", [{ id: "c1r", op: "copper", layer: "F.Cu", ...(net ? { net } : {}), outline: ring }]);
+  const ringKiid = r2.results?.[0]?.kiids?.[0];
+  const halves = (reg) => reg?.length === 1 && reg[0].holes.length === 1 && [reg[0].outer, reg[0].holes[0]].every((p) => p.length === 2 && p.every((v) => v.length === 4));
+  const ringOut = exportA({ copper: "editable" }).copper.find((c) => c.kiid === ringKiid);
+  check("ring cut by its bridge comes back as two half circles", halves(ringOut?.region), ringOut?.region);
+  const ringReloaded = reloaded(ringKiid);
+  check("…and through save and load", halves(ringReloaded?.region), ringReloaded?.region);
+  if (ringKiid) apply("ring removed", [{ id: "c1s", op: "remove", kiid: ringKiid }]);
+}
 r = apply("copper region without holes added", [{ id: "c1b", op: "copper", layer: "F.Cu", ...(net ? { net } : {}), outline: { outer: region.outer, holes: [] } }]);
 const solidKiid = r.results?.[0]?.kiids?.[0];
 const solid = exportA({ copper: "editable" }).copper.find((c) => c.kiid === solidKiid);

@@ -35,6 +35,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   control or compared.
 - **0101** STL export writes ASCII (OCCT's default): a board with its copper, silkscreen and mask is 17.7 MB where
   binary STL is about 3.5 MB, which every viewer and slicer reads too.
+- **0102** `SHAPE_POLY_SET::Fracture()` and `Unfracture()` drop arcs: every filled graphic polygon with holes is
+  fractured (a `gr_poly` holds one outline), so one drawn or imported with arcs saves with corners instead.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
