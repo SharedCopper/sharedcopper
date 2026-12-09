@@ -144,6 +144,14 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
           print the digest). The ghcr package is public (anonymous pull, as sentinel's stack does), so Jackson
           needs no pull token; sentinel needs a push token (GitHub Packages takes classic PATs only:
           `write:packages`; check whether a package linked to a private repo also needs `repo`).
+       **Staged 2026-12-09** in the ops worktree `C:\Users\camer\git\Personal Projects\ops-sharedcopper-app`
+       (branch `sharedcopper-app`, not pushed): `0146b2c4` (Cloudflare: proxied CNAME → jackson, the cache rule
+       with the new `edge_ttl: bypass_by_default` mode, zone SSL strict / TLS 1.2 / always HTTPS; dry-run sync:
+       2 create, 1 update, 0 delete) and `d29bc2c0` (the stack, the Caddy site, Caddy on `sharedcopper-web`,
+       `verify_stacks` in jackson's deploy.sh, README secrets). Blocking the push: `pin.json` (needs the first
+       image), the GitHub App ID and client IDs (TBD literals), and the four `JACKSON_SHAREDCOPPER_*` secrets.
+       The zone ID is a literal (`313fe432…`); `MIRROR_KEY_FILE` comes from a generated `MIRROR_KEY_HEX`.
+       The health endpoint is now `/health` (`c3ddea4`); sentinel's old image still answers `/healthz`.
        d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
           loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
           `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
@@ -158,7 +166,8 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        g. ops: backups of the `sharedcopper_data` volume (Jackson has none today; restic → beelzebub as uberfall).
        h. Cameron: GitHub App for Jackson (sign-in + mirrors; callback `https://app.sharedcopper.com/api/auth/callback/github`),
           Google OAuth client (`…/callback/google`), the Cloudflare token.
-       i. Deploy, `/healthz` revision check, admin bootstrap, first invites.
+       i. Deploy, `/health` revision check (the stack's verify.sh does it through Cloudflare), admin bootstrap,
+          first invites.
 9. [ ] (Phase 4, later) Cloudflare: Worker on the same hostname, route by route.
 
 ## Visibility and caching (design, user-ordered 2026-12-08)
