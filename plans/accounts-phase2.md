@@ -168,7 +168,9 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        f. ops: Cloudflare `app.sharedcopper.com` proxied → Jackson, SSL Full (strict), the cache rule from
           deploy.md, a purge token (account token, Zone › Cache Purge on sharedcopper.com).
        g. ops: backups of the `sharedcopper_data` volume (Jackson has none today; restic → beelzebub as uberfall).
-       h. Cameron: GitHub App for Jackson (sign-in + mirrors; callback `https://app.sharedcopper.com/api/auth/callback/github`),
+       h. **GitHub App done 2026-12-09**: `SharedCopper` (App ID 6141653, client `Iv23ligaC3aXCUOOHHx1`, any account);
+          client secret and key in ops secrets. **Google sign-in deferred** (user, 2026-12-09: "we can add google
+          later"): launch with passkeys + GitHub. Was: Cameron: GitHub App for Jackson (sign-in + mirrors; callback `https://app.sharedcopper.com/api/auth/callback/github`),
           Google OAuth client (`…/callback/google`), the Cloudflare token.
        i. Deploy, `/health` revision check (the stack's verify.sh does it through Cloudflare), admin bootstrap,
           first invites.
