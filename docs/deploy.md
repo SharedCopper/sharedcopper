@@ -58,7 +58,10 @@ precompressed; a browser fetches a library only when a footprint from it is prev
 
 ## Using it
 
-- `/`: the project and board list. Upload a KiCad project (drop its folder or its `.zip`, or
+- `/login`: sign in (a passkey, GitHub, Google or an OIDC provider; there are no passwords) or, with an
+  invite (`/join/<code>`), make an account. `/settings`: your passkeys, linked sign-ins, tokens and, for
+  server admins, invite links. `/<org>`: an organization's repos, members and settings.
+- `/`: your repos (signed out: the public ones), and the upload. Upload a KiCad project (drop its folder or its `.zip`, or
   "Choose folder…"), or a `.kicad_pcb` alone (with its `.kicad_pro`, for the design rules). The
   server loads the schematic (and the board) in the core first and refuses files KiCad can't read.
   A project keeps what KiCad opens: the `.kicad_pro`, every `.kicad_sch` of the hierarchy, the
@@ -213,14 +216,14 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   footprint, pin, net) and highlights its net. Cross-probing as in KiCad: a symbol
   picked on the schematic selects its footprint on the board (centred and zoomed), a footprint
   selected on the board shows its symbol (its sheet, centred), and a net highlighted on either side
-  is highlighted on the other. Which view, sheet and zoom you left come back next time (this
-  browser, your name, this project).
+  is highlighted on the other. Which view, sheet and zoom you left come back next time (your account
+  and this project; signed out, this browser).
 - **Download a project** (the list page): a zip of the project's files, with the board and every sheet
   file as the live documents save them, for KiCad 10.0 (KiCad's own export of each) or in the
   nightly's format.
 - A board uploaded alone is its repo's page, `/<org>/<repo>` (`/?doc=<id>` opens any board by its id): the
-  live board. Everyone with the link edits the same copy; the page asks for a name
-  once. Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
+  live board. Everyone who can write to the repo edits the same copy, under their account's name (others
+  who can read it watch). Selection is KiCad's own selection tool (pcbnew's defaults, each browser its own): a click
   takes what pcbnew would take (a pad, a footprint's text, or the footprint; empty space clears),
   Shift+click adds, Ctrl+Shift+click removes, Ctrl+click toggles (Cmd for Ctrl on a Mac); where
   items overlap so that KiCad can't tell, or on a long press (½ s), or Alt+click (not on Windows,
@@ -293,9 +296,9 @@ precompressed; a browser fetches a library only when a footprint from it is prev
   zone's right-click **Hide Net in Ratsnest** (listed there; a click shows one again), object
   opacities), the active layer, the selection
   filter, the renderer, collapsed panels (click a panel's title), the grid, the polar display and
-  where you were looking come back when you open the board again. They are kept in this browser
-  for your name and this board (a re-uploaded board starts fresh), never sent to the others; with
-  storage blocked the page works and forgets.
+  where you were looking come back when you open the board again. They are kept on the server for your
+  account and this board (a re-uploaded board starts fresh), never shown to the others; signed out, in this
+  browser (with storage blocked the page works and forgets).
 - **Download**: KiCad 10.0 format by default, through KiCad's own "Export for Older KiCad
   Version" (the editor first shows anything the export would approximate or drop and asks), or
   the native format of the KiCad nightly the core is built from (`(version 20261031)`, which KiCad
@@ -810,15 +813,24 @@ project out first: its git remote, or a download) and start with an empty `/data
 Every project and board belongs to a repo, and every repo to an organization: an upload names the org it goes into
 with an `org` field (its slug; `-F org=<slug>` with curl; without one, the uploader's personal org). Uploading
 needs a sign-in and editor or owner in that org (an org they aren't in: 404, as one that doesn't exist). Each
-user's personal org is named after them at sign-up. Until sign-in is set up, an admin makes a user, and so their
-org, beside the running server, and adds people to orgs:
+user's personal org is named after them at sign-up.
+
+**The first account**: on a server with no users, the first sign-up needs no invite and becomes the server's
+admin. After that (`SIGNUP=invite`), new accounts need an invite link an admin makes (`/settings`, or below).
+Beside the running server, on the same data dir, an admin can also make users (and so their orgs), invites and
+memberships:
 
 ```bash
-docker exec sharedcopper node server/src/admin.ts user add --email you@example.com --name "Your Name" --login you
+docker exec sharedcopper node server/src/admin.ts user add --email you@example.com --name "Your Name" --login you --admin
 # {"user":"...","org":"you"}
+docker exec sharedcopper node server/src/admin.ts invite create --uses 1 --days 7
+# https://app.example.com/join/<code>   (the code alone without PUBLIC_URL)
 docker exec sharedcopper node server/src/admin.ts member add --org you --email them@example.com --role editor
 # {"org":"you","user":"...","role":"editor"}
 ```
+
+Organization owners invite people who already have an account to their org by handle (the org's page); they
+accept on their home page.
 
 ### Access and visibility
 
@@ -859,6 +871,22 @@ or its org's settings), the server purges those tags (`CACHE_PURGE`); a purge th
 change stands: `502 saved, but the edge cache wasn't purged`). On Cloudflare, purge by tag works on every
 plan (since 2025-04-01; Free: 5 purge requests a minute, 100 tags each), and caching `s-maxage` responses
 needs a cache rule making those paths eligible.
+
+The classes (`cacheHeaders`), from the browser through the edge to the server:
+
+| Class | `Cache-Control` | What |
+|---|---|---|
+| immutable | `public, max-age=31536000, immutable` | The app's hashed files (`/assets/`), files by their hash |
+| shared | `public, no-cache` | The core, libraries and fonts: the same for everyone, revalidated by ETag |
+| shell | `no-cache` | The pages' HTML |
+| public | `public, max-age=0, s-maxage=60, stale-while-revalidate=300` + `Cache-Tag` | A public repo's data |
+| private | `private, no-store` | Everything per user or private: sessions, `/api/auth/*`, private repos, view state, git |
+
+**The Cloudflare cache rule** (Caching › Cache Rules) for the server's hostname: when *Hostname equals
+`<host>`*, **Eligible for cache**, Edge TTL **Use cache-control header if present, bypass cache if not**,
+Browser TTL **Respect origin TTL**. Cloudflare then caches only what the server marks `public` (and never
+`private`/`no-store` answers, whatever the path), and `CACHE_PURGE=cloudflare` purges by tag. Without the rule,
+Cloudflare caches only static file extensions by its defaults, and public repo data isn't cached at the edge.
 
 ### Backups
 

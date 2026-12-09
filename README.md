@@ -10,8 +10,15 @@ and `.kicad_pro` files stay 100% compatible, with no desktop install.
 
 ## Status
 
+Accounts ([plan](plans/accounts-phase2.md), [running it](docs/deploy.md#organizations-and-uploads)): sign in with a
+passkey, GitHub, Google, or any OIDC provider the server is set up with; there are no passwords. Sign-up is
+invite-only by default (the first account on a new server is its admin). Every repo belongs to an organization
+(each user has a personal one), at `/<org>/<repo>`; an org's members are owners, editors, or viewers. A repo is
+public (readable signed out) only when the server, its org, and the repo all allow it. Git and scripts use API
+tokens (`/settings`).
+
 Prototype: two browsers can edit one real board live through the server (M2), deployable as one
-container ([running it](docs/deploy.md)): upload a board, share its link, edit it together, download
+container ([running it](docs/deploy.md)): upload a board into a repo, edit it together with your organization, download
 it as a KiCad 10.0 file, and delete it from the board list or the editor's ⋯ menu (recoverable from the server's trash). Boards from Altium, Eagle, PADS, Allegro, and other tools
 convert with KiCad's importers, in your browser or on the server. Boards draw with KiCad's own GPU canvas on WebGPU by default (M3,
 [results](docs/build/m3-results.md)), which falls back to KiCad's software canvas (Cairo) where the
@@ -92,7 +99,7 @@ Libraries and settings replace the project's copies (every older copy is kept), 
 rules and net classes apply to the board as a recorded, restorable edit. A Node CLI
 (`scripts/project/update-pcb.ts`) joins as a collaborator to run Update PCB from Schematic, Update
 Footprints, and DRC. Git (B3b, [results](docs/build/b3b-results.md)): `git clone https://<host>/<org>/<repo>.git`
-checks out the project in KiCad 10.0 format, `git pull` fetches live edits as commits (one per named version,
+(an API token as the password) checks out the project in KiCad 10.0 format, `git pull` fetches live edits as commits (one per named version,
 import, and stretch of edits, plus the live state at fetch time), and `git push` imports your commits as live
 edits. Pushes must build on the latest live state; otherwise, SharedCopper refuses them and asks you to pull first.
 Named versions become git tags. A project can also sync both ways with a GitHub repository (through SharedCopper's
@@ -123,10 +130,12 @@ See:
 
 ```bash
 docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
-  -e ALLOWED_HOSTS=sharedcopper.example.com ghcr.io/cinderblock/sharedcopper:latest
+  -e ALLOWED_HOSTS=sharedcopper.example.com -e PUBLIC_URL=https://sharedcopper.example.com \
+  -e PUBLIC_REPOS=deny ghcr.io/cinderblock/sharedcopper:latest
 ```
 
-Behind a TLS reverse proxy that passes WebSockets. Settings, storage, backups and health check:
+Behind a TLS reverse proxy that passes WebSockets. The first account to sign up (with a passkey; GitHub, Google
+and OIDC need their settings) is the server's admin. Settings, sign-in providers, storage, backups and health check:
 [docs/deploy.md](docs/deploy.md) (a data volume from before accounts and repos is refused: keep it as a backup
 and start a new one, [Storage](docs/deploy.md#data-dirs-from-before-the-repo-model)). Building from source: [docs/build/README.md](docs/build/README.md).
 

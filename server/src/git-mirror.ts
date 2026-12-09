@@ -12,8 +12,8 @@
 //    @octokit/auth-app). GitHub Enterprise Server works too (GITHUB_API_URL, GITHUB_URL).
 //  - TokenMirror: any git host over HTTPS with a token (GitLab, Gitea, Forgejo/Codeberg, or GitHub
 //    with a fine-grained token), the token kept encrypted (MirrorSecrets, the server's MIRROR_KEY_FILE).
-// MirrorService keeps each project's mirror (db.ts git_mirrors: per-project config through the API
-// until accounts exist), runs the syncs (one at a time per project), the daily schedule (each mirror
+// MirrorService keeps each repo's mirror (db.ts git_mirrors, set through the API by the repo's admins; a GitHub App
+// mirror also needs their GitHub sign-in to reach that repository), runs the syncs (one at a time per project), the daily schedule (each mirror
 // when its last attempt is GIT_MIRROR_EVERY_H old), the sync shortly after a version is named, and one more
 // sync a while after one whose renders asked for a retry (a library out of reach), and records each outcome
 // for the project list.

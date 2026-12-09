@@ -583,9 +583,14 @@ source, ms, phases}`; an area is for boards); `GET /api/boards/<id>/history/plan
 
 `doc` is a board's id or `sch:<project id>`; `welcome.kind` says which (`board` carries the
 document's save either way: the `.kicad_pcb`, or the schematic's sheet files as JSON).
-Client → server: `hello {doc, clientId, name, color, resume?}`, `ops {gid, baseSeq, ops, sentAt}`,
+The upgrade carries the session cookie (accounts): it decides who the connection is and what it may do in the
+document's repo. Signed out (a public repo) or as the repo's viewer it only watches: `welcome.readOnly`, its
+`ops` are rejected and its `job`s refused. A repo the connection can't read is closed as if it didn't exist.
+Client → server: `hello {doc, clientId, name, color, resume?}` (`name`: the account's, signed in; "Guest" signed out;
+the hello's only on a server without a data dir, the `--doc` documents), `ops {gid, baseSeq, ops, sentAt}`,
 `presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
-Server → client: `welcome {seq, gid, revision, board | resume, pro, peers, presence, lastDrc | lastErc}`
+Server → client: `welcome {seq, gid, revision, board | resume, pro, you, readOnly?, peers, presence, lastDrc | lastErc}`
+(peers carry `userId` when signed in)
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
 applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `files {import, files, by}` (B3a), `reject {gid, error}`, `presence`, `peer {join|leave}`,
 `job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410).
@@ -602,6 +607,6 @@ the same module as it does for the M0 tests.
 
 Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
 them in the page yet but an import); groups and generators as ops; net creation and renames; long offline editing (edits made while
-disconnected are kept and resent, but there is no offline mode beyond that); authentication and access control (the git remote included:
-per-user tokens come with accounts); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
+disconnected are kept and resent, but there is no offline mode beyond that); re-checking an open connection's
+access when it changes (a removed member keeps watching or editing until they reconnect); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
 for a board uploaded alone; zone refill as a server job.

@@ -39,7 +39,7 @@ export const repos = sqliteTable(
     /** The repo's parsed sharedcopper.yaml, if it has one. */
     manifest: text({ mode: "json" }).$type<unknown>(),
     createdAt: real("created_at").notNull(),
-    /** The user who made it (null: made before accounts were required). */
+    /** The user who made it (null: that account was deleted). */
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     /** The trash folder holding it (null: not deleted). */
     trash: text(),

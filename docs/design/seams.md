@@ -53,6 +53,8 @@ for a schema change, and the server applies them at start-up. The same SQL runs 
 | `user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`, `passkey`, `apikey` | Accounts: better-auth's (generated, `server/src/db/auth-schema.ts`) |
 | `repos` | Repos (`/<org>/<repo>`): org, slug, visibility, default branch, mirror merge policy, `trash` (global rows: `AccountsDb`) |
 | `repo_slug_redirects`, `repo_refs` | A repo's old names (renames, transfers) and its refs as git last had them (`AccountsDb`) |
+| `signup_invites` | Sign-up invites (`SIGNUP=invite`): the code's SHA-256, uses left, expiry (`AccountsDb`) |
+| `view_states` | Each user's view of a board or project (layers, panels, viewport), their own (`AccountsDb`) |
 | `boards` | A board's metadata (`BoardMeta`), its repo; `trash`: the trash folder holding it, if deleted |
 | `kicad_projects` | A KiCad project's metadata (`ProjectMeta` but its files): its repo and directory in it; `trash` |
 | `project_files` | A project's files now: path, kind, bytes, SHA-256 (its blob), in the list's order |
@@ -60,6 +62,7 @@ for a schema change, and the server applies them at start-up. The same SQL runs 
 | `version_names` | Named versions, per document (a board's id, or `sch:<project>`) |
 | `git_commits`, `git_push_pending` | The git remote's commit mapping (SHA ↔ document seqs) per repo and branch, a push imported before receive-pack moved the branch |
 | `git_mirrors` | A repo's mirror (B3c) |
+| `mcad_peers`, `mcad_ids`, `mcad_messages` | MCAD sync (IDX): linked tools, the id mapping, the exchanged messages |
 | `trash` | Each deletion: its folder, when, what, which directories |
 
 `MetaDb` is the repository: every statement is one of its methods, synchronous like node:sqlite and a Durable
