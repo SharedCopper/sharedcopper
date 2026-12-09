@@ -104,8 +104,12 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        with the organization, passkey and api-key plugins, loaded only there), the home page's account menu,
        invitations, repo list and org chips (`boards.ts`). Tests: routes-test 22/22, accounts-test 15/15,
        `app/test/accounts.mjs` 13/13 (`scripts/accounts-test.sh`, CDP virtual authenticator).
-7. [ ] **Tests, docs, merge** (current): every suite on sentinel (`rbuild`), docs (deploy.md env, seams.md, README).
-8. [ ] **Launch on Jackson** (ops: every change staged and approved one by one): stack + pin, Caddy site,
+7. [x] **Tests, docs, merge** (2026-12-09): docs (`d76f425`: README, deploy.md, collab-protocol.md, seams.md),
+       master's B3d-3 merged (`1b6c7a4`), every suite on sentinel, merged to master as a fast-forward: **`4e1fb77`**.
+       The LAN instance on sentinel still runs the old image (pinned in ops): moving it to this version is a
+       clean-slate cutover (the database starts over) that needs the XB2 project backed up first (its git remote, or
+       a download): an ops change for Cameron to approve, step by step, not done here.
+8. [ ] **Launch on Jackson** (next) (ops: every change staged and approved one by one): stack + pin, Caddy site,
        Cloudflare DNS (proxied) + origin TLS, `/data` backups (restic → beelzebub), OAuth apps (Cameron),
        secrets, `ALLOWED_HOSTS`/`PUBLIC_URL`, autoroute capped (`AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS≈3`).
 9. [ ] (Phase 4, later) Cloudflare: Worker on the same hostname, route by route.
@@ -358,6 +362,17 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   account pages 13/13, convert 33/33. The Gemini copy review applied (see step 6's decisions). Image tests
   (snapshot.ubuntu.com back): `docker build` ok, git-image ok (push imported, the tip of a new clone), deploy
   passed (upload, two editors, restart, SIGKILL + journal, KiCad 10.0 check) after the two findings above.
+- 2026-12-09: step 7 done. Third master merge (`1b6c7a4`, B3d-3's large renders and releases: the bridge keeps both
+  sides' options, the render files' route is behind the project's read access and caches per the repo's visibility,
+  the content types shared from http.ts). Docs `d76f425`. Local: accounts + repos + routes 42/42, git overlay 55/55,
+  typechecks clean. Sentinel (one run, the core unchanged): accounts 13/13, git 39/39, mirror ok, import ok, hosting
+  unload ok, mcad-panel ok, pcb-model ok, history 39/39, project 20/20 cairo + 20/20 WebGPU, board-setup 23/23,
+  cvpcb 8/8, fields-table 10/10, item-properties 15/15, pcb-drawing 9/9, pcb-exports 7/7, project-sync 9/9,
+  sch-collab 61/61, sch-decoupling 9/9, sch-exports 6/6, sch-find 9/9, sch-setup 17/17, sch-symbols 9/9, convert
+  33/33, exchange ok, viewstate ok, collab ok, gpu ok; image `sharedcopper:accounts-step7` built from this tree:
+  git-image ok (push imported, the tip of a new clone), deploy passed. Not run: `scripts/mcad/test.sh` (no native
+  build on sentinel). Merged to master: `4e1fb77` (fast-forward; Actions are off, nothing built or deployed).
+  ISSUES.md: open WebSockets keep their access after it changes (logged, not fixed).
 
 ## Things not to do
 

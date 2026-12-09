@@ -127,7 +127,8 @@ migration.
          43–112 ms (ESP-XB2) and 1.4–1.5 s (vme-wren). D1 is asynchronous: the repository's synchronous methods (node:sqlite,
          a Durable Object's SQLite) become awaited Drizzle statements there (phase 3). An open board still keeps
          its uploaded file in the in-memory filesystem (67 MB for vme-wren) while open.
-2. [ ] **In progress (2026-12-08, [accounts-phase2.md](accounts-phase2.md), branch `accounts`).**
+2. [x] **Done 2026-12-09, merged to master as `4e1fb77`** ([accounts-phase2.md](accounts-phase2.md), branch `accounts`).
+       Not deployed: the LAN instance still runs the old image (a clean-slate cutover; see that plan's step 7).
        Accounts + orgs + repo/multi-project model ([repo-model.md](repo-model.md)): better-auth,
        Drizzle (SQLite locally), peers carry user ids, server-side view state replaces
        `BrowserViewStateStore`, repo permissions. Clean-slate DB cutover (back up the active XB2
