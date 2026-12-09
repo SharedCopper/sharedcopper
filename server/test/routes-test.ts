@@ -18,6 +18,9 @@
 //    git signed out; 404, never 403, for a repo someone can't read, before any redirect), /access, PATCH
 //    (visibility needs the server and the org to allow public repos; a change purges the repo's cache tags,
 //    and a failed purge is a 502 that says the change stands); a public repo's data the same for everyone
+//  - step 6: GET /api/repos (the viewer's orgs' repos, or the public ones), PATCH slug / org (a rename and a
+//    transfer: the old names redirect, both purge), DELETE (owners: to the trash; an empty repo for good),
+//    the repo's settings page
 //  - the CachePurger seam: Cloudflare's purge by tag against a fake API (chunks of 100, Bearer token, 429
 //    retried after Retry-After, a refusal thrown), CACHE_PURGE / PUBLIC_REPOS config
 //
@@ -35,6 +38,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import type { RepoDeleted, RepoList } from "../../app/src/account-types.ts";
 import { pageUrls, projectPaths, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
 import { Access, CloudflareCachePurger, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Viewer } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
@@ -97,6 +101,8 @@ const SHELL = "<!doctype html><title>SharedCopper</title>";
 const appDir = join(dir, "app");
 mkdirSync(join(appDir, "assets"), { recursive: true });
 writeFileSync(join(appDir, "index.html"), SHELL);
+const ACCOUNT_SHELL = "<!doctype html><title>SharedCopper account</title>";
+writeFileSync(join(appDir, "account.html"), ACCOUNT_SHELL);
 writeFileSync(join(appDir, "assets", "main-abc123.js"), "export {};");
 writeFileSync(join(appDir, "boards.html"), SHELL);
 
@@ -133,7 +139,20 @@ const deps: RepoHttp = {
     const m = /^token-(.+)$/.exec(password);
     return (m && (await viewerOf(m[1]))) || "invalid";
   },
-  shell: (req, res, cache) => sendFile(req, res, appDir, "index.html", cache),
+  shell: (req, res, cache, page = "index.html") => sendFile(req, res, appDir, page, cache),
+  // (As main.ts, without the files: the documents' trash rows, then the repo's)
+  async trashRepo(repo) {
+    const content = meta.repoContent(repo.id);
+    const deleted = [
+      ...content.projects.map((p) => ({ kind: "project" as const, id: p.id, name: p.name, title: p.title })),
+      ...content.boards.map((b) => ({ kind: "board" as const, id: b.id, name: b.name, title: b.title })),
+    ];
+    const folder = `test-${repo.id}`;
+    for (const d of deleted) meta.setTrash(d.kind, d.id, folder);
+    if (deleted.length) await accounts.trashRepo(repo.id, folder);
+    else await accounts.deleteRepo(repo.id);
+    return { deleted, trash: deleted.length ? [folder] : [] };
+  },
 };
 
 let base = "";
@@ -255,7 +274,7 @@ test("pages: a project, its board alone, a board uploaded alone, each the app's 
   }
   const r = await get("/alice/open-hw", {}, null);
   assert.deepEqual([r.status, r.headers.get("cache-control")], [200, "no-cache"], "a public repo's page: the shell, revalidated");
-  for (const path of ["/alice/multi", "/alice/multi/-/board/hardware/sub", "/alice/nope", "/nobody/esp-head", "/alice/esp-head/-/settings"]) {
+  for (const path of ["/alice/multi", "/alice/multi/-/board/hardware/sub", "/alice/nope", "/nobody/esp-head", "/alice/esp-head/-/history"]) {
     const r = await get(path);
     assert.equal(r.status, 404, path);
     assert.equal(r.headers.get("cache-control"), PRIVATE, path);
@@ -547,6 +566,102 @@ test("PATCH /api/repos/<org>/<repo>: owners only; visibility needs the server an
   assert.match(((await r.json()) as { error: string }).error, /^saved, but the edge cache wasn't purged.*Cloudflare refused/);
   assert.equal((await accounts.repo(ids.multi))?.visibility, "private");
   assert.equal((await get("/alice/multi/main", {}, null)).status, 404);
+});
+
+test("GET /api/repos: signed in, the repos of the viewer's orgs; signed out, the public ones (private either way)", async () => {
+  const list = async (as: string | null) => {
+    const r = await get("/api/repos", {}, as);
+    assert.equal(r.status, 200, String(as));
+    assert.equal(r.headers.get("cache-control"), PRIVATE, String(as));
+    return (await r.json()) as RepoList;
+  };
+  const alice = await list("u-alice");
+  assert.equal(alice.scope, "mine");
+  const slugs = alice.repos.map((r) => `${r.org}/${r.slug}`);
+  for (const s of ["alice/esp-head", "alice/multi", "alice/lonely-board", "alice/new-name", "alice/open-hw"]) assert.ok(slugs.includes(s), s);
+  assert.ok(!slugs.includes("bob/secret"));
+  const pub = alice.repos.find((r) => r.slug === "open-hw")!;
+  assert.equal(pub.public, true);
+  assert.equal(pub.url, "/alice/open-hw");
+  assert.equal(alice.repos.find((r) => r.slug === "esp-head")!.public, false);
+  // A member of Alice's org sees them too; Bob, his own
+  assert.ok((await list("u-vic")).repos.some((r) => r.slug === "esp-head"));
+  assert.deepEqual((await list("u-bob")).repos.map((r) => `${r.org}/${r.slug}`), ["bob/secret"]);
+  // Signed out: the public ones only
+  const out = await list(null);
+  assert.equal(out.scope, "public");
+  assert.ok(out.repos.length > 0 && out.repos.every((r) => r.public), "only public repos");
+  assert.ok(out.repos.some((r) => r.slug === "open-hw"));
+});
+
+test("PATCH slug and org: a rename and a transfer (into an org the owner can make repos in); old names redirect; both purge", async () => {
+  const movable = await accounts.createRepo({ orgId: ids.aliceOrg, name: "movable" });
+  addProject("p-movable", movable.id, { name: "movable" });
+  const patch = (body: unknown, as: string | null = "u-alice", path = "/api/repos/alice/movable") =>
+    get(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, as);
+  assert.equal((await patch({ slug: "moved" }, "u-ed")).status, 403, "an editor can't rename");
+  assert.equal((await patch({ slug: "Bad Slug" })).status, 400);
+  assert.equal((await patch({ slug: "settings" })).status, 400, "reserved");
+  assert.equal((await patch({ slug: "esp-head" })).status, 409, "taken");
+  assert.equal(purges.length, 0);
+
+  let r = await patch({ slug: "moved" });
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as RepoInfo).url, "/alice/moved");
+  assert.deepEqual(purges.pop(), [`repo-${movable.id}`, `org-${ids.aliceOrg}`]);
+  r = await get("/alice/movable/-/board", {}, "u-alice");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("location"), "/alice/moved/-/board");
+
+  // Into Bob's org: Alice must be able to make repos there (an editor), and it keeps redirecting
+  const bob = (await accounts.orgBySlug("bob"))!;
+  r = await patch({ org: "bob" }, "u-alice", "/api/repos/alice/moved");
+  assert.equal(r.status, 403);
+  assert.equal((await patch({ org: "nobody-here" }, "u-alice", "/api/repos/alice/moved")).status, 403, "an org that doesn't exist: the same");
+  await accounts.setMember(bob.id, "u-alice", "editor");
+  r = await patch({ org: "bob" }, "u-alice", "/api/repos/alice/moved");
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as RepoInfo).url, "/bob/moved");
+  assert.deepEqual(purges.pop(), [`repo-${movable.id}`, `org-${bob.id}`]);
+  r = await get("/alice/moved", {}, "u-bob");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("location"), "/bob/moved");
+  assert.equal((await get("/bob/moved", {}, "u-bob")).status, 200, "Bob's org's repo now");
+  assert.equal((await get("/bob/moved", {}, "u-vic")).status, 404, "and no longer Alice's org's");
+});
+
+test("DELETE /api/repos/<org>/<repo>: owners only; its documents and the repo go to the trash; an empty repo goes for good", async () => {
+  const doomed = await accounts.createRepo({ orgId: ids.aliceOrg, name: "doomed" });
+  addProject("p-doomed", doomed.id, { name: "doomed", board: "b-doomed" });
+  const del = (path: string, as: string | null = "u-alice") => get(path, { method: "DELETE" }, as);
+  assert.equal((await del("/api/repos/alice/doomed", "u-ed")).status, 403);
+  assert.equal((await del("/api/repos/alice/doomed", null)).status, 404);
+  let r = await del("/api/repos/alice/doomed");
+  assert.equal(r.status, 200);
+  const gone = (await r.json()) as RepoDeleted;
+  assert.deepEqual(gone.deleted.map((d) => `${d.kind} ${d.id}`), ["project p-doomed"]);
+  assert.equal(gone.trash.length, 1);
+  assert.deepEqual(purges.pop(), [`repo-${doomed.id}`, `org-${ids.aliceOrg}`]);
+  assert.equal((await accounts.repo(doomed.id))?.trash, gone.trash[0]);
+  assert.equal((await get("/api/repos/alice/doomed")).status, 404);
+  assert.equal((await get("/alice/doomed")).status, 404);
+  assert.equal(await accounts.freeRepoSlug(ids.aliceOrg, "doomed"), "doomed-2", "its name stays taken while it's in the trash");
+
+  const empty = await accounts.createRepo({ orgId: ids.aliceOrg, name: "empty" });
+  r = await del("/api/repos/alice/empty");
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { deleted: [], trash: [] });
+  assert.equal(await accounts.repo(empty.id), null);
+  purges.length = 0;
+});
+
+test("/<org>/<repo>/-/settings: the account pages' shell, private; a 404 for who can't read the repo", async () => {
+  const r = await get("/alice/esp-head/-/settings");
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), ACCOUNT_SHELL);
+  assert.equal(r.headers.get("cache-control"), PRIVATE);
+  assert.equal((await get("/alice/esp-head/-/settings", {}, null)).status, 404);
+  assert.equal((await get("/alice/esp-head/-/settings/more")).status, 404);
 });
 
 test("a server that denies public repos: no repo is public, whatever its settings; levels() agrees with level()", async () => {

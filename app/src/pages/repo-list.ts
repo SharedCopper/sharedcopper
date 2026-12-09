@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A list of repos (the home page, an org's page): each one's /<org>/<repo>, whether it's public, its name and
+// description.
+
+import type { RepoSummary } from "../account-types";
+import { h } from "./ui";
+
+/** @a repos as a list (@a empty: what to say when there are none, if anything; @a showOrg: their org too). */
+export function repoList(repos: RepoSummary[], empty: string | Node | null, showOrg = true) {
+  const ul = h("ul", { className: "repo-list", "aria-label": "Repositories" });
+  for (const r of repos)
+    ul.append(
+      h(
+        "li",
+        { className: "repo", "data-repo": `${r.org}/${r.slug}` },
+        h("a", { className: "repo-name", href: r.url, text: showOrg ? `${r.org}/${r.slug}` : r.slug }),
+        h("span", { className: `badge ${r.public ? "public" : "private"}`, text: r.public ? "Public" : "Private" }),
+        r.name !== r.slug ? h("span", { className: "muted", text: r.name }) : null,
+        r.description ? h("p", { className: "muted small repo-description", text: r.description }) : null,
+      ),
+    );
+  if (!repos.length && empty) ul.append(h("li", { className: "muted" }, empty));
+  return ul;
+}

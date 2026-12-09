@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The board and project list page (/): upload a board or a whole KiCad project (a folder, or its
-// zip), or another tool's board (converted to KiCad in this browser or on the server), open one (its repo's page, /<org>/<repo>: app/src/repo-urls.ts), see a project's sheet hierarchy, download a board or a project,
-// delete one (confirmed inline in its row; a project's board goes with its project).
+// The home page (/): the account menu, invitations to join orgs, the repos (signed in: the user's orgs'; signed
+// out: the public ones), and the board and project lists. Upload a board or a whole KiCad project (a folder, or
+// its zip), or another tool's board (converted to KiCad in this browser or on the server), into a new repo of one
+// of the user's orgs (chips); open one (its repo's page, /<org>/<repo>: app/src/repo-urls.ts), see a project's
+// sheet hierarchy, download a board or a project, delete one (confirmed inline in its row; a project's board goes
+// with its project). /new is the upload alone (a new repository; ?org=<slug> picks the org).
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";
+import type { InvitationForMe, OrgSummary, RepoList } from "./account-types";
+import { accountMenu, loadMe, loginUrl } from "./pages/menu";
+import { repoList } from "./pages/repo-list";
+import { h, roleArticle, segmented, time } from "./pages/ui";
 
 interface BoardRow {
   id: string;
@@ -64,49 +71,122 @@ interface MirrorInfo {
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const NAME_KEY = "sharedcopper.name";
-/** The organization uploads go into (its slug); blank: the signed-in user's own (plans/accounts-phase2.md step 5). */
-const ORG_KEY = "sharedcopper.org";
 
-const nameInput = $<HTMLInputElement>("name");
-try {
-  nameInput.value = localStorage.getItem(NAME_KEY) ?? "";
-} catch {
-  // storage blocked: the editor will ask
-}
-nameInput.addEventListener("input", () => {
+// ---- the account (plans/accounts-phase2.md step 6): the menu, invitations, the repo list, where uploads go
+
+/** /new: the upload alone (a new repository), into ?org=<slug> if given. */
+const newRepoPage = location.pathname === "/new";
+/** The organization uploads go into (its slug), remembered in this browser. */
+const INTO_KEY = "sharedcopper.org";
+let into = "";
+
+function readInto() {
   try {
-    if (nameInput.value.trim()) localStorage.setItem(NAME_KEY, nameInput.value.trim());
-    else localStorage.removeItem(NAME_KEY);
+    return localStorage.getItem(INTO_KEY) ?? "";
   } catch {
-    // ignore
+    return "";
   }
-});
-
-const orgInput = $<HTMLInputElement>("org");
-try {
-  orgInput.value = localStorage.getItem(ORG_KEY) ?? "";
-} catch {
-  // storage blocked: type it each time
 }
-orgInput.addEventListener("input", () => {
-  try {
-    if (orgInput.value.trim()) localStorage.setItem(ORG_KEY, orgInput.value.trim());
-    else localStorage.removeItem(ORG_KEY);
-  } catch {
-    // ignore
-  }
-});
 
-/** Local time first, UTC on hover. */
+/** The orgs the user can make repos in, as chips: ?org=, else the last one used, else their own. */
+function intoChips(orgs: OrgSummary[]) {
+  const can = orgs.filter((o) => o.role === "owner" || o.role === "editor");
+  const asked = new URLSearchParams(location.search).get("org") ?? readInto();
+  into = can.find((o) => o.slug === asked)?.slug ?? can.find((o) => o.personal)?.slug ?? can[0]?.slug ?? "";
+  const chips = segmented(
+    "Organization",
+    can.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug })),
+    into,
+    (v) => {
+      into = v;
+      try {
+        localStorage.setItem(INTO_KEY, v);
+      } catch {
+        // ignore: it's chosen again next time
+      }
+    },
+  );
+  for (const b of chips.el.querySelectorAll<HTMLButtonElement>("button")) b.dataset.org = b.dataset.value;
+  $("into").replaceWith(Object.assign(chips.el, { id: "into" }));
+  $("into").setAttribute("aria-labelledby", "into-label");
+  return can.length > 0;
+}
+
+/** Invitations to join an org: accept or decline here. */
+function invitations(list: InvitationForMe[]) {
+  const box = $("invitations");
+  box.hidden = !list.length;
+  box.replaceChildren(
+    ...list.map((i) => {
+      const status = Object.assign(document.createElement("span"), { className: "row-error" });
+      status.setAttribute("role", "alert");
+      const answer = (accept: boolean) => async () => {
+        const r = await fetch(`/api/auth/organization/${accept ? "accept" : "reject"}-invitation`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ invitationId: i.id }),
+        });
+        if (!r.ok) return void (status.textContent = `That didn't work (${r.status} ${r.statusText}).`);
+        if (accept) location.href = `/${encodeURIComponent(i.org.slug)}`;
+        else row.remove();
+      };
+      const row = Object.assign(document.createElement("p"), { className: "notice invitation" });
+      row.append(
+        `${i.inviter} invited you to join ${i.org.name} as ${roleArticle(i.role)}. `,
+        Object.assign(document.createElement("button"), { type: "button", textContent: "Accept", onclick: answer(true) }),
+        Object.assign(document.createElement("button"), { type: "button", className: "quiet-btn", textContent: "Decline", onclick: answer(false) }),
+        status,
+      );
+      return row;
+    }),
+  );
+}
+
+async function account() {
+  const me = await loadMe();
+  $("account-slot").replaceWith(accountMenu(me));
+  const signedIn = !!me?.user;
+  $("sign-in-card").hidden = signedIn;
+  if (me?.user) {
+    $("upload-card").hidden = false;
+    if (!intoChips(me.orgs)) {
+      $("upload-card").hidden = true;
+      $("sign-in-card").hidden = false;
+      $("sign-in-card").querySelector("p")!.textContent = "You're not an editor or owner of any organization, so you can't add repositories yet.";
+    }
+    invitations(me.invitations);
+  }
+  if (newRepoPage) {
+    document.title = "New repository · SharedCopper";
+    $("upload-title").textContent = "New repository";
+    for (const id of ["repos-card", "projects-card", "boards-card", "list-status"]) $(id).hidden = true;
+    if (!signedIn) location.replace(loginUrl());
+    return;
+  }
+  const list = await (await fetch("/api/repos")).json() as RepoList;
+  const mine = list.scope === "mine";
+  // (Signed out with nothing public to show, the list is just a way in)
+  const nothingPublic = !mine && !list.repos.length;
+  $("repos-title").textContent = mine ? "Your repositories" : nothingPublic ? "Repositories" : "Public repositories";
+  const empty = mine
+    ? $("upload-card").hidden
+      ? "No repositories yet."
+      : "No repositories yet. Upload a project or board below."
+    : h("span", {}, h("a", { href: loginUrl(), text: "Sign in" }), " to see your repositories.");
+  $("repos").replaceChildren(repoList(list.repos, empty));
+}
+
+void account().catch((e) => ($("repos").textContent = `Couldn't load your account: ${(e as Error).message}`));
+
+/** Local time, short (the board table's cells show it with UTC a tap away: timeCell). */
 function when(ms: number | null | undefined) {
-  if (!ms) return { text: "—", title: "" };
+  if (!ms) return { text: "—" };
   const d = new Date(ms);
   const today = new Date().toDateString() === d.toDateString();
   const text = today
     ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" })
     : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-  return { text, title: d.toISOString().replace(/\.\d+Z$/, "Z") };
+  return { text };
 }
 
 function format(b: { fileVersion?: number | null; generatorVersion?: string | null }) {
@@ -115,18 +195,26 @@ function format(b: { fileVersion?: number | null; generatorVersion?: string | nu
   return `${release} (${b.fileVersion})`;
 }
 
-function cell(text: string, title = "") {
+function cell(text: string) {
   const td = document.createElement("td");
   td.textContent = text;
-  if (title) td.title = title;
   return td;
 }
 
-function link(text: string, href: string, title: string, download = false) {
+/** A time cell: local, a tap shows UTC (pages/ui.ts time); @a fallback when there's none. */
+function timeCell(ms: number | null | undefined, fallback: string, suffix = "") {
+  const td = document.createElement("td");
+  if (ms) td.append(time(ms), suffix);
+  else td.textContent = fallback;
+  return td;
+}
+
+/** A link whose text is short ("Open", "KiCad 10"): @a label says what it does. */
+function link(text: string, href: string, label: string, download = false) {
   const a = document.createElement("a");
   a.textContent = text;
   a.href = href;
-  a.title = title;
+  a.setAttribute("aria-label", label);
   if (download) a.setAttribute("download", "");
   return a;
 }
@@ -336,8 +424,6 @@ async function refresh() {
       const nameTd = document.createElement("td");
       nameTd.append(link(b.title || b.name, b.url, `Open ${b.name}.kicad_pcb`));
       if (b.title) nameTd.append(Object.assign(document.createElement("div"), { className: "muted small", textContent: `${b.name}.kicad_pcb` }));
-      const added = when(b.createdAt);
-      const changed = when(b.lastChange);
       const actionsTd = Object.assign(document.createElement("td"), { className: "actions-cell" });
       const actions = Object.assign(document.createElement("span"), { className: "actions" });
       actionsTd.append(actions);
@@ -351,8 +437,8 @@ async function refresh() {
       tr.dataset.board = b.id;
       tr.append(
         nameTd,
-        cell(`${added.text}${b.uploadedBy ? ` · ${b.uploadedBy}` : ""}`, added.title),
-        cell(b.seq === null && !b.lastChange ? "no edits" : changed.text, changed.title),
+        timeCell(b.createdAt, "—", b.uploadedBy ? ` · ${b.uploadedBy}` : ""),
+        b.seq === null && !b.lastChange ? cell("no edits") : timeCell(b.lastChange, "—"),
         cell(format(b)),
         peers(b.clients),
         actionsTd,
@@ -395,7 +481,7 @@ function choose(list: Chosen[]) {
   chosen = list;
   const k = kindOfChoice(list);
   submit.disabled = k.kind === "none";
-  submit.textContent = k.kind === "convert" ? "Convert and Open" : "Upload and Open";
+  submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
   $("convert").hidden = k.kind !== "convert";
   $("convert-result").hidden = true;
   uploadStatus.textContent = "";
@@ -569,8 +655,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   if (k.kind === "none") return;
   const form = new FormData();
   form.append("title", $<HTMLInputElement>("title").value);
-  form.append("by", nameInput.value.trim());
-  form.append("org", orgInput.value.trim());
+  form.append("org", into);
   submit.disabled = true;
   if (k.kind === "convert") {
     try {
@@ -604,5 +689,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   }
 });
 
-void refresh().catch((e) => ($("boards").innerHTML = `<tr><td colspan="6">Could not load the list: ${String(e)}</td></tr>`));
-setInterval(() => void refresh().catch(() => {}), 10_000);
+if (!newRepoPage) {
+  void refresh().catch((e) => ($("boards").innerHTML = `<tr><td colspan="6">Could not load the list: ${String(e)}</td></tr>`));
+  setInterval(() => void refresh().catch(() => {}), 10_000);
+}

@@ -70,7 +70,8 @@
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link),
-// /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>);
+// /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>), GET /api/sign-in-methods,
+// GET /api/me, GET /api/orgs/<org>, POST /api/orgs/<org>/invitations {handle, role} (owners);
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
 // with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
 // refusal a 422 {error, report, messages};
@@ -106,14 +107,17 @@
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
-// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET|PATCH /api/repos/<org>/<repo>, GET /api/repos/<org>/<repo>/access;
-// a renamed repo's old name redirects.
+// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos (the viewer's, or the public ones),
+// GET|PATCH|DELETE /api/repos/<org>/<repo> (PATCH renames or transfers too; DELETE: to the trash),
+// GET /api/repos/<org>/<repo>/access; a renamed repo's old name redirects.
 // Git (B3b, git.ts): /<org>/<repo>.git is the repo's project as a git repository over smart HTTP (clone, fetch,
 // pull; push of a fast-forward of the live tip, imported as with POST .../files); named versions are tags.
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
 // or {kind: "token", url, token, username?}, branch?, by?); POST /api/projects/<id>/mirror/sync (sync now,
 // answers the outcome). Synced daily and after each named version; see docs/deploy.md "Mirrors".
-// Pages: / (board and project list), a repo's pages (above), /?doc=<id> (a board by id: the --doc documents),
+// Pages: / (the repo, project and board lists, and the upload), /new (the upload alone: a new repo), a repo's
+// pages (above, with /<org>/<repo>/-/settings), /login, /settings, /<org> (the account pages: accounts-http.ts
+// gives them /api/sign-in-methods, /api/me and /api/orgs/<org>), /?doc=<id> (a board by id: the --doc documents),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
@@ -151,6 +155,7 @@ import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./
 import { accountsRoute } from "./accounts-http.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
+import { slugProblem } from "./slugs.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
@@ -442,7 +447,17 @@ const repoHttp: RepoHttp | null =
         // (A token or the session: scripts read repos with a token, as they read the rest of the API)
         viewer: viewerOf,
         tokenViewer: (req) => auth!.tokenViewer(req),
-        shell: (req, res, cache) => !!appDir && sendFile(req, res, appDir, "index.html", cache),
+        shell: (req, res, cache, page = "index.html") => !!appDir && sendFile(req, res, appDir, page, cache),
+        trashRepo: async (repo) => {
+          // Each document as DELETE /api/projects|boards/<id> deletes it (open pages are told), then the repo
+          const content = db!.repoContent(repo.id);
+          const entries = [...content.projects.map((p) => projects!.remove(p.id)), ...content.boards.map((b) => store!.remove(b.id))];
+          // (An empty repo holds nothing to keep: it goes for good)
+          if (entries.length) await accounts!.trashRepo(repo.id, entries[0].folder);
+          else await accounts!.deleteRepo(repo.id);
+          console.log(`repo ${repo.id} (${repo.slug}) deleted${entries.length ? `: trash/${entries.map((e) => e.folder).join(", trash/")}` : " (empty)"}`);
+          return { deleted: entries.flatMap((e) => e.deleted), trash: entries.map((e) => e.folder) };
+        },
       }
     : null;
 
@@ -1356,7 +1371,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return auth.handler(req, res);
   }
   // Invites (/join/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && (await accountsRoute({ auth, accounts, publicUrl: cfg.publicUrl }, req, res, parts))) return;
+  if (auth && accounts && access && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
@@ -1393,6 +1408,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (parts[0] === "view" && parts.length === 1 && sendFile(req, res, appDir, "index.html", "shell")) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
+    if (accounts) {
+      // The account pages (app/src/pages/): sign in, settings, an org's page (/<org>: the page asks
+      // /api/orgs/<org>, so the shell says nothing of whether it exists), and a new repo (the home page's upload)
+      if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendFile(req, res, appDir, "account.html", "shell")) return;
+      if (parts.length === 1 && parts[0] === "new" && sendFile(req, res, appDir, "boards.html", "shell")) return;
+    }
   }
   res.writeHead(404, isolation);
   res.end();

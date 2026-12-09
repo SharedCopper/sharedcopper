@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The account pages (plans/accounts-phase2.md step 6; app/src/pages/, app/src/boards.ts): the server with a data
+// dir, PUBLIC_URL (passkeys need it), public repos allowed; headless Chromium contexts, a passkey on CDP's virtual
+// authenticator (WebAuthn.addVirtualAuthenticator: ctap2, resident keys, user verification):
+//   A1  signed out: the home page lists public repos, says Sign in, has no upload
+//   A2  /login: a passkey and no other providers (none configured); invite-only without an invite; no password
+//       fields; ?error=invite_required and a dead /join link explain themselves
+//   A3  a server admin makes an invite link in Settings (shown once)
+//   A4  passkey sign-up from that link (/join → /login → "Create account with a passkey"): signed in, a handle
+//   A5  sign out from the account menu (keyboard), passkey sign-in again
+//   A6  Settings: the last passkey can't be removed; add one, remove one (confirmed inline); an API token made
+//       (shown once, works as Bearer), revoked (confirmed inline; then refused)
+//   A7  an org page: its owner invites the new user by handle as viewer; they accept on their home page; the owner
+//       makes them an editor (chips); the org's settings
+//   A8  /new?org=test: the upload alone, into the chosen org (chips), lands on the new repo's page
+//   A9  repo settings: public (then listed signed out), renamed (the old URL redirects), deleted (confirmed inline)
+//   A10 times: local, a tap shows UTC; the pages have no title= tooltips, native selects, radios, checkboxes or
+//       password fields
+//
+//   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
+import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const board = opt("board");
+const port = Number(opt("port", "8781"));
+await mkdir(out, { recursive: true });
+const dataDir = join(out, "data");
+await mkdir(dataDir, { recursive: true });
+
+// (localhost, not 127.0.0.1: a WebAuthn relying party is a domain)
+const base = `http://localhost:${port}`;
+const server = spawn(
+  process.execPath,
+  withTestAccount([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir, "--public-repos", "allow"]),
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PUBLIC_URL: base, CACHE_PURGE: "none" } },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const t = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(t);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+
+const result = { steps: [], screenshots: [] };
+const browser = await chromium.launch({ headless: true });
+result.browser = `chromium ${browser.version()}`;
+let failed = 0;
+const step = (s) => {
+  const ok = s.ok !== false;
+  if (!ok) failed++;
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1500)}`);
+};
+const logs = [];
+const shot = async (page, name) => {
+  const file = join(out, `${name}.png`);
+  await page.screenshot({ path: file, fullPage: true });
+  result.screenshots.push(file);
+};
+
+/** A browser context (@a cookie: signed in with that Cookie header) and a page, with a virtual authenticator. */
+async function open(cookie = null, authenticator = false) {
+  const options = { viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 };
+  const ctx = await browser.newContext(
+    cookie
+      ? {
+          ...options,
+          storageState: {
+            cookies: cookie.split(/;\s*/).map((c) => {
+              const eq = c.indexOf("=");
+              return { name: c.slice(0, eq), value: c.slice(eq + 1), domain: "localhost", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" };
+            }),
+            origins: [],
+          },
+        }
+      : options,
+  );
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && logs.push(`console: ${m.text()}`));
+  if (authenticator) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    return { ctx, page, cdp, authenticatorId };
+  }
+  return { ctx, page };
+}
+
+/** The page's controls that the UI rules exclude: title= tooltips, native selects, radios, checkboxes, passwords. */
+const forbidden = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("[title], select, input[type=radio], input[type=checkbox], input[type=password]")].map((e) => e.outerHTML.slice(0, 120)),
+  );
+const meOf = (page) => page.evaluate(async () => (await fetch("/api/me")).json());
+const apiAs = (cookie, path, init = {}) => fetch(`${base}${path}`, { ...init, headers: { cookie, ...(init.headers ?? {}) } });
+const testCookie = signedIn({}).storageState.cookies.filter((c) => c.domain === "localhost").map((c) => `${c.name}=${c.value}`).join("; ");
+
+try {
+  // A public repo of Test's, so the signed-out pages have something to list
+  {
+    const form = new FormData();
+    const { readFile } = await import("node:fs/promises");
+    form.set("pcb", new Blob([await readFile(board)]), "public-demo.kicad_pcb");
+    form.set("org", TEST_ORG);
+    form.set("title", "Public demo");
+    const up = await fetch(`${base}/api/boards`, { method: "POST", body: form });
+    const { url } = await up.json();
+    const r = await fetch(`${base}/api/repos${url}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visibility: "public" }) });
+    step({ name: "setup: a public repo", ok: up.status === 201 && r.status === 200, upload: up.status, patch: r.status, url });
+  }
+
+  // ---- A1 signed out: the home page
+  {
+    const { ctx, page } = await open();
+    await page.goto(`${base}/`);
+    await page.waitForSelector(".repo-list");
+    const s = await page.evaluate(() => ({
+      title: document.getElementById("repos-title").textContent,
+      repos: [...document.querySelectorAll(".repo-name")].map((a) => a.textContent),
+      signIn: document.querySelector(".sign-in-link")?.textContent ?? null,
+      upload: !document.getElementById("upload-card").hidden,
+      signInCard: !document.getElementById("sign-in-card").hidden,
+    }));
+    step({ name: "A1 signed out home: public repos, Sign in, no upload", ok: s.title === "Public repositories" && s.repos.length === 1 && s.signIn === "Sign in" && !s.upload && s.signInCard, ...s });
+    await shot(page, "home-signed-out");
+    await ctx.close();
+  }
+
+  // ---- A2 the sign-in page
+  {
+    const { ctx, page } = await open();
+    await page.goto(`${base}/login`);
+    await page.waitForSelector("#passkey-sign-in");
+    const s = await page.evaluate(() => ({
+      providers: [...document.querySelectorAll(".provider")].map((b) => b.textContent),
+      newHere: [...document.querySelectorAll(".card h2")].map((h) => h.textContent),
+      text: document.querySelector("main").innerText,
+    }));
+    const bad = await forbidden(page);
+    step({
+      name: "A2 /login: passkey only, invite-only, no password fields",
+      ok: s.providers.join("|") === "Sign in with a passkey" && s.newHere.includes("New here?") && /invite-only/.test(s.text) && !bad.length,
+      ...s,
+      bad,
+    });
+    await shot(page, "login");
+    await page.goto(`${base}/login?error=invite_required`);
+    const notice = await page.textContent(".notice.error");
+    await page.goto(`${base}/join/not-a-real-code`);
+    await page.waitForSelector(".notice.error");
+    const dead = { url: new URL(page.url()).pathname + new URL(page.url()).search, notice: await page.textContent(".notice.error") };
+    step({ name: "A2 ?error=invite_required and a dead /join link explain themselves", ok: /need an invite/.test(notice) && dead.url === "/login?error=invite_invalid" && /doesn't work anymore/.test(dead.notice), notice, dead });
+    await shot(page, "login-invite-invalid");
+    await ctx.close();
+  }
+
+  // ---- A3 a server admin makes an invite link
+  const root = testAccount(dataDir, { login: "root", name: "Root Admin", admin: true });
+  let inviteUrl = "";
+  {
+    const { ctx, page } = await open(root.cookie);
+    await page.goto(`${base}/settings`);
+    await page.fill("#invite-note", "Pat");
+    await page.click("#make-invite");
+    await page.waitForSelector("#new-invite input.secret");
+    inviteUrl = await page.inputValue("#new-invite input.secret");
+    const rows = await page.locator("#invites .row").count();
+    step({ name: "A3 an admin's invite link, shown once", ok: inviteUrl.startsWith(`${base}/join/`) && rows === 1, inviteUrl: inviteUrl.replace(/\/join\/.*/, "/join/…"), rows });
+    await shot(page, "settings-admin-invite");
+    await ctx.close();
+  }
+
+  // ---- A4 passkey sign-up from the invite
+  const pat = await open(null, true);
+  let patHandle = "";
+  {
+    const { page } = pat;
+    await page.goto(inviteUrl);
+    await page.waitForSelector("#passkey-sign-up");
+    const at = new URL(page.url()).pathname;
+    await page.fill("#signup-name", "Pat Keys");
+    await shot(page, "login-invited");
+    await Promise.all([page.waitForURL(`${base}/`, { timeout: 30000 }), page.click("#passkey-sign-up")]);
+    await page.waitForSelector("#account-button");
+    const me = await meOf(page);
+    patHandle = me.user?.handle ?? "";
+    step({ name: "A4 passkey sign-up from an invite", ok: at === "/login" && me.user?.name === "Pat Keys" && patHandle === "pat-keys", at, user: me.user });
+    await shot(page, "home-new-user");
+  }
+
+  // ---- A5 sign out from the menu (keyboard), passkey sign-in
+  {
+    const { page } = pat;
+    await page.focus("#account-button");
+    await page.keyboard.press("Enter");
+    const firstFocused = await page.evaluate(() => document.activeElement?.textContent);
+    await page.keyboard.press("End");
+    const last = await page.evaluate(() => document.activeElement?.textContent);
+    await shot(page, "account-menu");
+    await Promise.all([page.waitForURL(`${base}/`), page.keyboard.press("Enter")]);
+    await page.waitForSelector(".sign-in-link");
+    const signedOut = (await meOf(page)).user === null;
+    await page.goto(`${base}/login`);
+    await Promise.all([page.waitForURL(`${base}/`, { timeout: 30000 }), page.click("#passkey-sign-in")]);
+    const back = (await meOf(page)).user?.name;
+    step({ name: "A5 sign out from the menu, passkey sign-in", ok: firstFocused?.endsWith("(personal)") && last === "Sign out" && signedOut && back === "Pat Keys", firstFocused, last, signedOut, back });
+  }
+
+  // ---- A6 settings: passkeys and API tokens
+  {
+    const { page } = pat;
+    await page.goto(`${base}/settings`);
+    await page.waitForSelector("#passkeys .row");
+    const lastDisabled = await page.locator('#passkeys .row button:has-text("Remove")').first().isDisabled();
+    // A second device: the first authenticator already holds this account's credential (WebAuthn excludes it)
+    await pat.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: pat.authenticatorId });
+    await pat.cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await page.click("#add-passkey");
+    await page.waitForFunction(() => document.querySelectorAll("#passkeys .row").length === 2);
+    await page.click('#passkeys .row button:has-text("Remove")');
+    await page.click('button:has-text("Remove passkey")');
+    await page.waitForFunction(() => document.querySelectorAll("#passkeys .row").length === 1);
+    step({ name: "A6 the last passkey stays; add one, remove one (inline confirm)", ok: lastDisabled, lastDisabled });
+
+    await page.fill("#token-name", "laptop git");
+    await page.click("#make-token");
+    await page.waitForSelector("#new-token input.secret");
+    const token = await page.inputValue("#new-token input.secret");
+    const works = (await fetch(`${base}/api/repos`, { headers: { authorization: `Bearer ${token}` } })).status;
+    await shot(page, "settings-token");
+    await page.click('#tokens button:has-text("Revoke")');
+    await page.click('button:has-text("Revoke token")');
+    await page.waitForSelector('#tokens li:has-text("No tokens yet.")');
+    const after = (await fetch(`${base}/api/repos`, { headers: { authorization: `Bearer ${token}` } })).status;
+    step({ name: "A6 an API token: shown once, works, revoked", ok: token.startsWith("scp_") && works === 200 && after === 401, works, after });
+    await shot(page, "settings");
+  }
+
+  // ---- A7 an org: invite by handle, accept, change the role
+  {
+    const owner = await open(testCookie);
+    await owner.page.goto(`${base}/${TEST_ORG}`);
+    await owner.page.waitForSelector("#members");
+    await owner.page.fill("#invite-handle", patHandle);
+    await owner.page.click('[role=radiogroup][aria-label="Role"] button:has-text("Viewer")');
+    await owner.page.click("#invite");
+    await owner.page.waitForSelector(`#invitations .row:has-text("Pat Keys")`);
+    await shot(owner.page, "org-owner");
+
+    const { page } = pat;
+    await page.goto(`${base}/`);
+    await page.waitForSelector(".invitation");
+    const invitation = await page.textContent(".invitation");
+    await shot(page, "home-invitation");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}`), page.click('.invitation button:has-text("Accept")')]);
+    await page.waitForSelector("#members");
+    const asViewer = await page.textContent(`#members [data-member="${patHandle}"]`);
+
+    await owner.page.reload();
+    await owner.page.click(`#members [data-member="${patHandle}"] button[role=radio]:has-text("Editor")`);
+    await owner.page.waitForSelector(".form-status:has-text('now an editor')");
+    const role = (await (await apiAs(testCookie, `/api/orgs/${TEST_ORG}`)).json()).members.find((m) => m.handle === patHandle)?.role;
+    step({ name: "A7 invite by handle, accept at home, role changed", ok: /invited you to join/.test(invitation) && /Viewer/.test(asViewer) && role === "editor", invitation, asViewer, role });
+    await shot(owner.page, "org-members");
+    await owner.ctx.close();
+  }
+
+  // ---- A8 /new: into the chosen org
+  let repoPath = "";
+  {
+    const { page } = pat;
+    await page.goto(`${base}/new?org=${TEST_ORG}`);
+    await page.waitForSelector(`#into [data-org="${TEST_ORG}"][aria-checked="true"]`);
+    const s = await page.evaluate(() => ({
+      title: document.getElementById("upload-title").textContent,
+      chips: [...document.querySelectorAll("#into button")].map((b) => b.textContent),
+      lists: !document.getElementById("repos-card").hidden || !document.getElementById("boards-card").hidden,
+    }));
+    await shot(page, "new-repo");
+    await page.setInputFiles("#files", [board]);
+    await page.fill("#title", "Pat's board");
+    await Promise.all([page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 }), page.click("#submit")]);
+    repoPath = new URL(page.url()).pathname;
+    step({ name: "A8 /new?org=: the upload alone, into the chosen org", ok: s.title === "New repository" && s.chips.includes(`${patHandle} (you)`) && s.chips.includes(TEST_ORG) && !s.lists, ...s, repoPath });
+  }
+
+  // ---- A9 repo settings: public, renamed, deleted (Test, the org's owner)
+  {
+    const { ctx, page } = await open(testCookie);
+    await page.goto(`${base}${repoPath}/-/settings`);
+    await page.waitForSelector('[aria-label="Visibility"]');
+    await page.click('[aria-label="Visibility"] button:has-text("Public")');
+    await page.waitForSelector(".form-status:has-text('Public: anyone')");
+    const listed = (await (await fetch(`${base}/api/repos`, { headers: { cookie: "" } })).json()).repos.map((r) => r.url);
+    await shot(page, "repo-settings");
+    await page.fill("#repo-slug", "renamed-board");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}/renamed-board/-/settings`), page.click("#rename")]);
+    const old = await fetch(`${base}${repoPath}`, { redirect: "manual" });
+    await page.waitForSelector("#delete-repo");
+    await page.click("#delete-repo");
+    await shot(page, "repo-delete-confirm");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}`), page.click('button:has-text("Delete renamed-board")')]);
+    const gone = (await fetch(`${base}/api/repos/${TEST_ORG}/renamed-board`)).status;
+    const bad = await forbidden(page);
+    step({
+      name: "A9 repo settings: public (listed signed out), renamed (old URL redirects), deleted",
+      ok: listed.includes(repoPath) && old.status === 301 && old.headers.get("location") === `/${TEST_ORG}/renamed-board` && gone === 404 && !bad.length,
+      listed,
+      old: [old.status, old.headers.get("location")],
+      gone,
+      bad,
+    });
+    await ctx.close();
+  }
+
+  // ---- A10 times and the UI rules on each page
+  {
+    const { page } = pat;
+    await page.goto(`${base}/${TEST_ORG}`);
+    const t = page.locator("button.time").first();
+    const local = await t.textContent();
+    await t.click();
+    const utc = await t.textContent();
+    const bad = {};
+    for (const path of ["/", "/login", "/settings", `/${TEST_ORG}`, "/new"]) {
+      await page.goto(`${base}${path}`);
+      await page.waitForLoadState("networkidle");
+      const found = await forbidden(page);
+      if (found.length) bad[path] = found;
+    }
+    step({ name: "A10 times: local, a tap shows UTC; no title=, selects, radios, checkboxes or passwords", ok: !/Z$/.test(local) && /^\d{4}-\d\d-\d\d \d\d:\d\dZ$/.test(utc) && !Object.keys(bad).length, local, utc, bad });
+    // A phone
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/settings`);
+    await shot(page, "settings-phone");
+    await page.goto(`${base}/${TEST_ORG}`);
+    await shot(page, "org-phone");
+  }
+  await pat.ctx.close();
+} catch (e) {
+  step({ name: "test run", ok: false, error: String(e?.stack ?? e) });
+} finally {
+  result.logs = logs;
+  result.server = serverLog.join("").split("\n").filter((l) => /error|warn/i.test(l)).slice(-40);
+  await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+  await browser.close();
+  server.kill();
+}
+const passed = result.steps.filter((s) => s.ok).length;
+console.error(`${passed}/${result.steps.length} passed`);
+process.exit(failed ? 1 : 0);

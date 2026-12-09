@@ -195,8 +195,7 @@ try {
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
-    await page.fill("#name", "Alice");
-    await page.fill("#org", TEST_ORG);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#files", zipPath);
     await page.fill("#title", "Complex hierarchy demo");
     const dropText = await page.textContent("#drop-text");
@@ -222,7 +221,7 @@ try {
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
-    await page.fill("#org", TEST_ORG);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#folder", folderPath);
     const dropText = await page.textContent("#drop-text");
     await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
@@ -240,9 +239,7 @@ try {
   {
     const { page } = await newPage();
     await page.goto(`${base}/`);
-    // The editor goes by the name given on the list page (else it asks)
-    await page.fill("#name", "Bob");
-    await page.fill("#org", TEST_ORG);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#files", [join(demos, "video", "video.kicad_pcb"), join(demos, "video", "video.kicad_pro")]);
     await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
     const at = await repoAt(page);

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// /login: sign in, or create an account. No passwords, ever: a passkey, GitHub, Google, or the server's OIDC
+// providers (GET /api/sign-in-methods says which). A new account needs an invite (SIGNUP=invite, the default):
+// /join/<code> keeps it in a cookie and comes here; a provider's callback without one comes back with
+// ?error=invite_required, a dead invite link with ?error=invite_invalid. ?next=<path> is where to go after.
+
+import type { Me, SignInMethods } from "../account-types";
+import { authClient } from "./auth-client";
+import { api, card, field, h, statusLine, unwrap } from "./ui";
+
+/** Where to go after signing in: a path on this site, else home. */
+function nextPath(): string {
+  const next = new URLSearchParams(location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+}
+
+const ERRORS: Record<string, string> = {
+  invite_required: "You need an invite to create an account here. Open the invite link you were sent, then sign up. Already have an account? Sign in with the passkey or account you used before.",
+  invite_invalid: "That invite link doesn't work anymore: it was used up or it expired. Ask whoever sent it for a new one.",
+};
+
+export async function loginPage(main: HTMLElement, me: Me) {
+  const next = nextPath();
+  if (me.user) {
+    location.replace(next);
+    return;
+  }
+  document.title = "Sign in · SharedCopper";
+  const m = await api<SignInMethods>("/api/sign-in-methods");
+  const code = new URLSearchParams(location.search).get("error");
+  const status = statusLine();
+  main.append(h("h1", { text: "Sign in to SharedCopper" }));
+  if (code) main.append(h("p", { className: "notice error", role: "alert", text: ERRORS[code] ?? `Sign-in didn't finish (${code.replace(/_/g, " ")}). Try again.` }));
+
+  const none = !m.passkey && !m.github && !m.google && !m.oidc.length;
+  if (none) {
+    main.append(card("Sign-in isn't set up", h("p", { text: "This server can't sign anyone in yet: its PUBLIC_URL isn't set (docs/deploy.md)." })));
+    return;
+  }
+
+  /** A provider's sign-in: better-auth sends the browser there and back (to next; a refusal to this page). */
+  const provider = (id: string, label: string) =>
+    h("button", {
+      type: "button",
+      className: "provider",
+      "data-provider": id,
+      text: `Continue with ${label}`,
+      onclick: async () => {
+        status.set(`Going to ${label}…`);
+        try {
+          unwrap(await authClient.signIn.social({ provider: id, callbackURL: next, errorCallbackURL: "/login", newUserCallbackURL: next }));
+        } catch (e) {
+          status.set(`${label} sign-in didn't start: ${(e as Error).message}`, true);
+        }
+      },
+    });
+
+  const passkeyIn = h("button", {
+    type: "button",
+    className: "provider",
+    id: "passkey-sign-in",
+    text: "Sign in with a passkey",
+    onclick: async () => {
+      status.set("Waiting for your passkey…");
+      try {
+        unwrap(await authClient.signIn.passkey());
+        location.href = next;
+      } catch (e) {
+        status.set(`That didn't sign you in: ${(e as Error).message}`, true);
+      }
+    },
+  });
+
+  const providers = h(
+    "div",
+    { className: "providers" },
+    m.passkey ? passkeyIn : null,
+    m.github ? provider("github", "GitHub") : null,
+    m.google ? provider("google", "Google") : null,
+    ...m.oidc.map((p) => provider(p.id, p.name)),
+  );
+  const signInCard = card("Sign in", providers, status.el);
+
+  // A new account
+  const canSignUp = m.signup === "open" || m.invited || m.firstAccount;
+  if (!canSignUp) {
+    main.append(signInCard, card("New here?", h("p", { text: "This server is invite-only. Open your invite link to create an account." })));
+    return;
+  }
+  const name = field("Your name", { id: "signup-name", maxlength: "100", autocomplete: "name" });
+  const made = statusLine();
+  const create = h("button", { type: "submit", id: "passkey-sign-up", text: "Create account with a passkey" });
+  const form = h(
+    "form",
+    {
+      className: "signup",
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        const who = name.input.value.trim();
+        if (!who) return made.set("Type your name first: it's how others see you.", true);
+        create.disabled = true;
+        made.set("Waiting for your passkey…");
+        try {
+          unwrap(await authClient.passkey.addPasskey({ name: `Passkey added ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z`, context: who, createSession: true }));
+          location.href = next;
+        } catch (e) {
+          made.set(`Your account wasn't created: ${(e as Error).message}`, true);
+          create.disabled = false;
+        }
+      },
+    },
+    name.el,
+    create,
+  );
+  // (Named, not "above" or "below": the cards' order depends on why the visitor came)
+  const names = [...(m.github ? ["GitHub"] : []), ...(m.google ? ["Google"] : []), ...m.oidc.map((p) => p.name)];
+  const either = names.length <= 2 ? names.join(" or ") : `${names.slice(0, -1).join(", ")}, or ${names[names.length - 1]}`;
+  const how = m.passkey
+    ? names.length
+      ? `Create an account with a passkey here, or continue with ${either}.`
+      : "Create an account with a passkey here."
+    : `Continue with ${either}: your account is created the first time.`;
+  const intro = m.firstAccount ? `You're the first person here, so your account will be the server admin. ${how}` : m.invited ? `Your invite is ready. ${how}` : how;
+  const createCard = card("Create an account", h("p", { text: intro }), m.passkey ? form : null, made.el);
+  // Someone with an invite (or the first person) came to make an account: that comes first
+  if (m.invited || m.firstAccount) main.append(createCard, signInCard);
+  else main.append(signInCard, createCard);
+}

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The account pages (plans/accounts-phase2.md step 6; app/test/accounts.mjs): the server with a data dir, PUBLIC_URL
+# and public repos, headless Chromium contexts in the Playwright image, a passkey on CDP's virtual authenticator.
+# Sign-in and passkey sign-up from an invite, the account menu, Settings (passkeys, API tokens, invite links), an
+# org's page (invitations by handle, roles), /new into an org, repo settings (visibility, rename, delete). Nothing
+# opens on any screen.
+#
+#   scripts/accounts-test.sh [board.kicad_pcb]   (default: the ESP-XB2 head test copy)
+# Output: build/accounts/ (results.json, screenshots)
+set -euo pipefail
+. "$(dirname "$0")/lib/common.sh"
+
+board=${1:-$ROOT/.cache/testboards/esp-xb2-head/esp-xb2-head.kicad_pcb}
+[ -f "$board" ] || die "missing $board"
+OUT=$BUILD/accounts
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+log "building the app and the server's dependencies"
+(cd "$ROOT/app" && bun install --frozen-lockfile >/dev/null && bun run build >&2)
+(cd "$ROOT/server" && bun install --frozen-lockfile >/dev/null)
+FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
+
+log "account pages test"
+in_image playwright node "$ROOT/app/test/accounts.mjs" --server "$ROOT/server/src/main.ts" \
+  --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
+  --board "$board" --out "$OUT"

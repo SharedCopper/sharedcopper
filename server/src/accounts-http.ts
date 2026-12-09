@@ -3,20 +3,37 @@
 // The server's own account routes, beside better-auth's /api/auth/* (auth.ts):
 //
 //   GET /join/<code>      an invite's link: keeps the code in an HttpOnly cookie that only a sign-up reads
-//                         (auth.ts INVITE_COOKIE), then goes to /. 404 for a code that's used up, expired or unknown
+//                         (auth.ts INVITE_COOKIE), then goes to the sign-in page (/login), where the sign-up is.
+//                         404 for a code that's used up, expired or unknown; a browser goes to
+//                         /login?error=invite_invalid instead, which says so
 //   /api/invites          server admins only: GET (the invites, without codes), POST {uses?, days?, note?}
 //                         -> 201 {invite, code, url}, DELETE /api/invites/<id>
+//   GET /api/sign-in-methods                what the sign-in page offers (SignInMethods)
+//   GET /api/me                             who is signed in, their orgs and open invitations (Me)
+//   GET /api/orgs/<slug>                    an org's page (OrgPage): the repos the viewer can read; for members,
+//                                           its members; for owners, its open invitations. 404 for an org the
+//                                           viewer isn't in and can read nothing of (as a private repo)
+//   POST /api/orgs/<slug>/invitations       owners: {handle, role} invites that user (better-auth's invitation,
+//                                           to their account's email; they accept it from their home page)
+//
+// The pages change the rest through better-auth itself (/api/auth/organization/*: roles, removals, settings,
+// accepting; /api/auth/passkey/*, /api/auth/api-key/*, linked accounts).
 //
 // Every response here is class `private` (http.ts): about the session or a secret.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { fromNodeHeaders } from "better-auth/node";
+import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
+import type { Access } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
-import { INVITE_COOKIE, type Auth } from "./auth.ts";
+import { INVITE_COOKIE, type Auth, type OrgRole } from "./auth.ts";
 import { cacheHeaders, isolation, json, readJson } from "./http.ts";
+import { repoSummaries } from "./repo-http.ts";
 
 export interface AccountsHttp {
   auth: Auth;
   accounts: AccountsDb;
+  access: Access;
   /** PUBLIC_URL: invite links, and whether the cookie is Secure. */
   publicUrl: string | null;
 }
@@ -31,20 +48,144 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
     await invites(d, req, res, parts);
     return true;
   }
+  const reading = req.method === "GET" || req.method === "HEAD";
+  if (parts[0] === "api" && parts[1] === "sign-in-methods" && parts.length === 2) {
+    if (!reading) json(res, 405, { error: "method not allowed" });
+    else await signInMethods(d, req, res);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "me" && parts.length === 2) {
+    if (!reading) json(res, 405, { error: "method not allowed" });
+    else await me(d, req, res);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && (parts.length === 3 || (parts.length === 4 && parts[3] === "invitations"))) {
+    await org(d, req, res, parts[2], parts[3] ?? null);
+    return true;
+  }
   return false;
+}
+
+/** The value of cookie @a name in @a req, or null. */
+function cookie(req: IncomingMessage, name: string): string | null {
+  for (const c of (req.headers.cookie ?? "").split(";")) {
+    const eq = c.indexOf("=");
+    if (eq > 0 && c.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(c.slice(eq + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
+  const s = d.auth.settings;
+  const on = !!s.publicUrl;
+  const code = cookie(req, INVITE_COOKIE);
+  const body: SignInMethods = {
+    passkey: on,
+    github: on && !!s.github,
+    google: on && !!s.google,
+    oidc: on ? s.oidc.map((p) => ({ id: p.id, name: p.name })) : [],
+    signup: s.signup,
+    invited: !!code && (await d.accounts.validInvite(code)) !== null,
+    firstAccount: (await d.accounts.userCount()) === 0,
+  };
+  json(res, 200, body);
+}
+
+async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
+  const s = await d.auth.session(req);
+  if (!s) return json(res, 200, { user: null, orgs: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
+  const orgs = await d.accounts.userOrgs(s.user.id);
+  const body: Me = {
+    user: {
+      id: s.user.id,
+      name: s.user.name,
+      handle: orgs.find((o) => o.personalOf === s.user.id)?.slug ?? null,
+      admin: (s.user as { role?: string | null }).role === "admin",
+    },
+    orgs: orgs.map((o) => ({
+      id: o.id,
+      slug: o.slug,
+      name: o.name,
+      personal: o.personalOf === s.user.id,
+      role: o.role,
+      allowPublicRepos: o.allowPublicRepos,
+      defaultVisibility: o.defaultVisibility,
+    })),
+    invitations: await d.accounts.userInvitations(s.user.id),
+    publicRepos: d.access.publicRepos,
+  };
+  json(res, 200, body);
+}
+
+const ROLES: readonly OrgRole[] = ["owner", "editor", "viewer"];
+
+async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, what: string | null) {
+  const o = await d.accounts.orgWithSettings(slug);
+  const viewer = await d.auth.viewer(req);
+  const role = o && viewer ? await d.accounts.role(viewer.userId, o.id) : null;
+  if (what === "invitations") {
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!viewer) return json(res, 401, { error: "sign in first" });
+    if (!o || !role) return json(res, 404, { error: `no organization ${slug}` });
+    if (role !== "owner") return json(res, 403, { error: "only an owner of this organization can invite people" });
+    const b = await readJson(req);
+    const handle = typeof b.handle === "string" ? b.handle.trim().replace(/^@/, "").toLowerCase() : "";
+    const as = b.role as OrgRole;
+    if (!handle) return json(res, 400, { error: "handle is required: the person's SharedCopper handle (their own page's name)" });
+    if (!ROLES.includes(as)) return json(res, 400, { error: 'role must be "owner", "editor" or "viewer"' });
+    const who = await d.accounts.userByHandle(handle);
+    if (!who) return json(res, 404, { error: `nobody has the handle ${handle} here: they need an account first (a server admin's invite link)` });
+    try {
+      const made = await d.auth.instance.api.createInvitation({ headers: fromNodeHeaders(req.headers), body: { email: who.email, role: as, organizationId: o.id } });
+      return json(res, 201, { id: made.id, name: who.name, handle, role: as, expiresAt: new Date(made.expiresAt).getTime() });
+    } catch (e) {
+      const err = e as { statusCode?: number; body?: { message?: string }; message?: string };
+      if (err.statusCode && err.statusCode < 500) return json(res, err.statusCode, { error: err.body?.message ?? err.message ?? "refused" });
+      throw e;
+    }
+  }
+  if (what !== null) return json(res, 404, { error: "unknown endpoint" });
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  if (!o) return json(res, 404, { error: `no organization ${slug}` });
+  const all = await d.accounts.reposIn([o.id]);
+  const levels = await d.access.levels(viewer, all);
+  const readable = all.filter((r) => levels.get(r.id) !== null);
+  // An org the viewer has no part in and can read nothing of: as a private repo, it isn't there for them
+  if (!role && !viewer?.admin && !readable.length) return json(res, 404, { error: `no organization ${slug}` });
+  const body: OrgPage = {
+    org: { id: o.id, slug: o.slug, name: o.name, personal: o.personalOf !== null, allowPublicRepos: o.allowPublicRepos, defaultVisibility: o.defaultVisibility },
+    role,
+    repos: await repoSummaries(d.access, d.accounts, readable),
+    members: role || viewer?.admin ? await d.accounts.orgMembers(o.id) : null,
+    invitations: role === "owner" ? await d.accounts.orgInvitations(o.id) : null,
+    publicRepos: d.access.publicRepos,
+  };
+  json(res, 200, body);
 }
 
 async function join(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, code: string) {
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
   const invite = await d.accounts.validInvite(code);
-  if (!invite) return json(res, 404, { error: "this invite isn't valid: it was used up, it expired, or it never existed" });
+  if (!invite) {
+    if (/\btext\/html\b/.test(req.headers.accept ?? "")) {
+      res.writeHead(302, { ...isolation, ...cacheHeaders("private"), Location: "/login?error=invite_invalid" });
+      return res.end();
+    }
+    return json(res, 404, { error: "this invite isn't valid: it was used up, it expired, or it never existed" });
+  }
   const maxAge = Math.max(1, Math.min(7 * 86_400, Math.floor((invite.expiresAt - Date.now()) / 1000)));
   const secure = d.publicUrl?.startsWith("https:") ? "; Secure" : "";
   res.writeHead(302, {
     ...isolation,
     ...cacheHeaders("private"),
     "Set-Cookie": `${INVITE_COOKIE}=${encodeURIComponent(code)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`,
-    Location: "/",
+    Location: "/login",
   });
   res.end();
 }

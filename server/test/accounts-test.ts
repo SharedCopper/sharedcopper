@@ -13,6 +13,8 @@
 //  - passkey-first sign-up from an invite with a software authenticator (WebAuthn "none" attestation, ES256),
 //    then a passkey sign-in; without an invite, nothing is made; orphaned passkey accounts are swept
 //  - personal orgs (login, email, name; numbered; never reserved), sessions over HTTP, org slugs, API keys
+//  - the pages' endpoints (step 6): /api/sign-in-methods, /api/me, /api/orgs/<org> (what each viewer sees),
+//    org invitations by handle (owners only), accepted through better-auth
 //
 // Sessions for users made on the server come from better-auth's testUtils in a test-only instance on the same
 // database (its docs: keep it out of the production config), as the server has no test route.
@@ -30,15 +32,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { OAuth2Server } from "oauth2-mock-server";
+import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
+import { Access } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { accountsRoute } from "../src/accounts-http.ts";
-import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, oidcProviders, PASSKEY_EMAIL_DOMAIN, signupPolicy, type AuthSettings } from "../src/auth.ts";
+import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIGN_IN_METHOD, oidcProviders, PASSKEY_EMAIL_DOMAIN, signupPolicy, type AuthSettings } from "../src/auth.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-accounts-"));
 const meta = new MetaDb(join(dir, DB_FILE));
 const accounts = new AccountsDb(meta);
+const access = new Access(accounts, { publicRepos: true });
 
 // The mock OIDC issuer: each sign-in's claims come from `nextProfile`
 const issuer = new OAuth2Server();
@@ -56,7 +61,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, publicUrl: settings.publicUrl }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl }, req, res, parts)) return;
     res.writeHead(404).end();
   })();
 });
@@ -258,7 +263,7 @@ test("sign-up needs an invite: refused without, allowed once with, refused when 
   // No invite
   const noInvite = new Jar();
   const refused = await oidcSignIn(noInvite, { sub: "nobody", email: "nobody@corp.example", email_verified: true, name: "No Body" });
-  assert.equal(refused, `/?error=${INVITE_REQUIRED}`);
+  assert.equal(refused, `/login?error=${INVITE_REQUIRED}`);
   assert.equal(await userByEmail("nobody@corp.example"), null);
   assert.equal(await sessionOf(noInvite), null);
 
@@ -267,7 +272,7 @@ test("sign-up needs an invite: refused without, allowed once with, refused when 
   const jar = new Jar();
   const join = await jar.fetch(`/join/${code}`);
   assert.equal(join.status, 302);
-  assert.equal(join.headers.get("location"), "/");
+  assert.equal(join.headers.get("location"), "/login");
   assert.match(join.headers.get("cache-control") ?? "", /private, no-store/);
   const cookie = join.headers.getSetCookie().find((c) => c.startsWith(`${INVITE_COOKIE}=`))!;
   assert.match(cookie, /HttpOnly/);
@@ -280,9 +285,12 @@ test("sign-up needs an invite: refused without, allowed once with, refused when 
 
   // Used up: the link says so, and a browser still holding the code can't sign up with it
   assert.equal((await new Jar().fetch(`/join/${code}`)).status, 404);
+  // (A browser is sent to the sign-in page, which says the link isn't valid)
+  const browser = await new Jar().fetch(`/join/${code}`, { headers: { accept: "text/html,application/xhtml+xml" } });
+  assert.deepEqual([browser.status, browser.headers.get("location")], [302, "/login?error=invite_invalid"]);
   const stale = new Jar();
   stale.cookies.set(INVITE_COOKIE, code);
-  assert.equal(await oidcSignIn(stale, { sub: "late", email: "late@corp.example", email_verified: true, name: "Late" }), `/?error=${INVITE_REQUIRED}`);
+  assert.equal(await oidcSignIn(stale, { sub: "late", email: "late@corp.example", email_verified: true, name: "Late" }), `/login?error=${INVITE_REQUIRED}`);
   assert.equal(await userByEmail("late@corp.example"), null);
 
   // Expired
@@ -291,7 +299,7 @@ test("sign-up needs an invite: refused without, allowed once with, refused when 
   assert.equal((await new Jar().fetch(`/join/${exp.code}`)).status, 404);
   const old = new Jar();
   old.cookies.set(INVITE_COOKIE, exp.code);
-  assert.equal(await oidcSignIn(old, { sub: "old", email: "old@corp.example", email_verified: true, name: "Old" }), `/?error=${INVITE_REQUIRED}`);
+  assert.equal(await oidcSignIn(old, { sub: "old", email: "old@corp.example", email_verified: true, name: "Old" }), `/login?error=${INVITE_REQUIRED}`);
 });
 
 test("invites API: admins only; codes shown once", async () => {
@@ -433,4 +441,98 @@ test("API keys (git tokens) are prefixed and verify", async () => {
   assert.equal(v.key?.referenceId, u.id);
   const bad = await server.instance.api.verifyApiKey({ body: { key: "scp_nope" } });
   assert.equal(bad.valid, false);
+});
+
+test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations by handle, accepted through better-auth", async () => {
+  const getJson = async <T>(path: string, cookie = "") => {
+    const r = await fetch(`${base}${path}`, { headers: { cookie } });
+    assert.equal(r.headers.get("cache-control"), "private, no-store", path);
+    return { status: r.status, body: (await r.json()) as T };
+  };
+  // Sign-in methods: what's configured; whether this browser holds a usable invite
+  let m = (await getJson<SignInMethods>("/api/sign-in-methods")).body;
+  assert.deepEqual(m, { passkey: true, github: false, google: false, oidc: [{ id: "mock", name: "Mock IdP" }], signup: "invite", invited: false, firstAccount: false });
+  const { code } = await accounts.createInvite({ createdBy: null, uses: 1, days: 1 });
+  const jar = new Jar();
+  await jar.fetch(`/join/${code}`);
+  m = (await getJson<SignInMethods>("/api/sign-in-methods", jar.header())).body;
+  assert.equal(m.invited, true);
+
+  // /api/me: nobody, then an owner with their personal org first
+  assert.deepEqual((await getJson<Me>("/api/me")).body, { user: null, orgs: [], invitations: [], publicRepos: true });
+  const owner = await signUp("owner@example.com", "Olive Owner", "olive");
+  const ownerCookie = (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!;
+  const team = await server.instance.api.createOrganization({ headers: new Headers({ cookie: ownerCookie }), body: { name: "HW Team", slug: "hw-team" } });
+  let me = (await getJson<Me>("/api/me", ownerCookie)).body;
+  assert.deepEqual(me.user, { id: owner.id, name: "Olive Owner", handle: "olive", admin: false });
+  assert.deepEqual(me.orgs.map((o) => [o.slug, o.personal, o.role]), [["olive", true, "owner"], ["hw-team", false, "owner"]]);
+
+  // Invitations by handle: owners only, to someone with an account
+  const member = await signUp("mel@example.com", "Mel Member", "mel");
+  const memberCookie = (await ctx.test.login({ userId: member.id })).headers.get("cookie")!;
+  const invite = (body: unknown, cookie = ownerCookie, slug = "hw-team") =>
+    fetch(`${base}/api/orgs/${slug}/invitations`, { method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+  assert.equal((await invite({ handle: "nobody", role: "editor" })).status, 404);
+  assert.equal((await invite({ handle: "mel", role: "admin" })).status, 400);
+  assert.equal((await invite({ handle: "mel", role: "editor" }, memberCookie)).status, 404, "a non-member: no such org");
+  assert.equal((await invite({ handle: "mel", role: "editor" }, "")).status, 401);
+  const made = await invite({ handle: "@Mel", role: "editor" });
+  assert.equal(made.status, 201);
+  const inv = (await made.json()) as { id: string; handle: string; role: string };
+  assert.deepEqual([inv.handle, inv.role], ["mel", "editor"]);
+  let page = (await getJson<OrgPage>("/api/orgs/hw-team", ownerCookie)).body;
+  assert.deepEqual(page.invitations?.map((i) => [i.handle, i.name, i.role]), [["mel", "Mel Member", "editor"]]);
+
+  // Mel sees it at home and accepts it (better-auth's own endpoint)
+  me = (await getJson<Me>("/api/me", memberCookie)).body;
+  assert.deepEqual(me.invitations.map((i) => [i.id, i.org.slug, i.role, i.inviter]), [[inv.id, "hw-team", "editor", "Olive Owner"]]);
+  const ok = await fetch(`${base}/api/auth/organization/accept-invitation`, {
+    method: "POST",
+    headers: { cookie: memberCookie, "content-type": "application/json", origin: base },
+    body: JSON.stringify({ invitationId: inv.id }),
+  });
+  assert.equal(ok.status, 200, await ok.clone().text());
+  assert.equal(await accounts.role(member.id, team!.id), "editor");
+  assert.equal((await invite({ handle: "olive", role: "viewer" }, memberCookie)).status, 403, "an editor can't invite");
+
+  // The org's page: members see its members; only owners its invitations; the signed out nothing, until a repo is public
+  page = (await getJson<OrgPage>("/api/orgs/hw-team", ownerCookie)).body;
+  assert.equal(page.role, "owner");
+  assert.deepEqual(page.members?.map((x) => [x.name, x.handle, x.role]), [["Mel Member", "mel", "editor"], ["Olive Owner", "olive", "owner"]]);
+  assert.deepEqual(page.invitations, []);
+  page = (await getJson<OrgPage>("/api/orgs/hw-team", memberCookie)).body;
+  assert.equal(page.role, "editor");
+  assert.equal(page.members?.length, 2);
+  assert.equal(page.invitations, null);
+  assert.equal((await getJson<OrgPage>("/api/orgs/hw-team")).status, 404);
+  assert.equal((await getJson<OrgPage>("/api/orgs/no-such-org", ownerCookie)).status, 404);
+  await accounts.createRepo({ orgId: team!.id, name: "secret board" });
+  await accounts.createRepo({ orgId: team!.id, name: "open board", visibility: "public" });
+  const out = await getJson<OrgPage>("/api/orgs/hw-team");
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.repos.map((r) => [r.url, r.public]), [["/hw-team/open-board", true]]);
+  assert.equal(out.body.members, null);
+  assert.equal(out.body.role, null);
+  page = (await getJson<OrgPage>("/api/orgs/hw-team", memberCookie)).body;
+  assert.deepEqual(page.repos.map((r) => r.slug).sort(), ["open-board", "secret-board"]);
+});
+
+test("a user always keeps a way to sign in: the last passkey or linked account can't be removed", async () => {
+  const u = await signUp("ways@example.com", "Two Ways", "twoways");
+  const cookie = (await ctx.test.login({ userId: u.id })).headers.get("cookie")!;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}/api/auth${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+  const account = await ctx.internalAdapter.linkAccount({ userId: u.id, providerId: "mock", accountId: "ways-sub" });
+  // Only a linked account: it stays
+  let r = await post("/unlink-account", { accountId: account.id });
+  assert.equal(r.status, 400);
+  assert.equal(((await r.json()) as { code: string }).code, LAST_SIGN_IN_METHOD);
+  // With a passkey too, the account may go; then the passkey is the last way in
+  meta.drizzle.insert(t.passkey).values({ id: "pk-ways", name: "Laptop", publicKey: "x", userId: u.id, credentialID: "cred-ways", counter: 0, deviceType: "singleDevice", backedUp: false, createdAt: new Date() }).run();
+  r = await post("/unlink-account", { accountId: account.id });
+  assert.equal(r.status, 200, await r.clone().text());
+  r = await post("/passkey/delete-passkey", { id: "pk-ways" });
+  assert.equal(r.status, 400);
+  assert.equal(((await r.json()) as { code: string }).code, LAST_SIGN_IN_METHOD);
+  assert.deepEqual(await accounts.signInMethods(u.id), { passkeys: ["pk-ways"], accounts: [] });
 });

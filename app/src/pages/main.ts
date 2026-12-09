@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The account pages (account.html; plans/accounts-phase2.md step 6), one shell for several paths the server
+// serves it at (server/src/main.ts, repo-http.ts):
+//
+//   /login                        sign in, or make an account (login.ts)
+//   /settings                     the signed-in user's account (settings.ts)
+//   /<org>                        an organization, or a user's page (org.ts)
+//   /<org>/<repo>/-/settings      a repo's settings (repo-settings.ts)
+
+import { accountMenu, loadMe } from "./menu";
+import { h } from "./ui";
+
+const main = document.getElementById("page")!;
+const segs = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+
+async function route() {
+  const me = await loadMe();
+  document.getElementById("account-slot")!.replaceWith(accountMenu(me));
+  if (!me) {
+    main.append(h("h1", { text: "No accounts here" }), h("p", { text: "This server has no data directory, so it has no accounts or organizations." }));
+    return;
+  }
+  if (segs.length === 1 && segs[0] === "login") return (await import("./login")).loginPage(main, me);
+  if (segs.length === 1 && segs[0] === "settings") return (await import("./settings")).settingsPage(main, me);
+  if (segs.length === 1) return (await import("./org")).orgPage(main, me, segs[0]);
+  if (segs.length === 4 && segs[2] === "-" && segs[3] === "settings") return (await import("./repo-settings")).repoSettingsPage(main, me, segs[0], segs[1]);
+  main.append(h("h1", { text: "Not found" }));
+}
+
+route()
+  .catch((e) => main.append(h("p", { className: "notice error", role: "alert", text: `This page didn't load: ${(e as Error).message}` })))
+  .finally(() => main.setAttribute("aria-busy", "false"));

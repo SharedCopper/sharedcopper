@@ -5,23 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SharedCopper</title>
     <link rel="stylesheet" href="/src/boards.css" />
+    <link rel="stylesheet" href="/src/pages/pages.css" />
   </head>
   <body>
     <header class="top">
-      <strong class="brand">SharedCopper</strong>
+      <a class="brand" href="/">SharedCopper</a>
       <span class="tagline">Edit KiCad boards together, live</span>
-      <label class="you">Your name <input id="name" type="text" maxlength="40" autocomplete="nickname" spellcheck="false" /></label>
-      <label class="you">Organization <input id="org" type="text" maxlength="39" autocomplete="off" spellcheck="false" /></label>
+      <span id="account-slot"></span>
     </header>
     <main class="page">
-      <section class="card">
-        <h1>Add a project or board</h1>
+      <div id="invitations" class="invitations" hidden></div>
+      <section class="card" id="repos-card">
+        <h1 id="repos-title">Repositories</h1>
+        <div id="repos"><p class="muted">Loading…</p></div>
+      </section>
+      <section class="card" id="upload-card" hidden>
+        <h1 id="upload-title">Add a project or board</h1>
         <form id="upload" class="upload">
+          <div class="into">
+            <span id="into-label">Organization</span>
+            <div id="into" class="segmented" role="radiogroup" aria-labelledby="into-label"></div>
+          </div>
           <div class="drop" id="drop">
             <span id="drop-text">Drop a KiCad project (folder or <code>.zip</code>), a <code>.kicad_pcb</code> (with optional <code>.kicad_pro</code>), or a board from Altium, Eagle, PADS, or another tool</span>
             <span class="pick-buttons">
-              <button id="pick-files" type="button">Choose Files…</button>
-              <button id="pick-folder" type="button">Choose Folder…</button>
+              <button id="pick-files" type="button">Choose files…</button>
+              <button id="pick-folder" type="button">Choose folder…</button>
             </span>
             <input id="files" type="file" accept=".kicad_pcb,.kicad_pro,.kicad_sch,.zip" multiple hidden />
             <input id="folder" type="file" webkitdirectory multiple hidden />
@@ -35,23 +44,27 @@
             <p id="convert-hint" class="muted small"></p>
           </div>
           <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
-          <button id="submit" type="submit" disabled>Upload and Open</button>
+          <button id="submit" type="submit" disabled>Upload and open</button>
           <span id="upload-status" class="muted" role="status"></span>
         </form>
         <div id="convert-result" class="convert-result" hidden></div>
         <p class="muted small">
-          KiCad 10.0 and newer files; another tool's board is converted to KiCad. Uploading a project opens all
-          its schematic sheets alongside its board, with cross-probing between them. Everyone with the link edits the same live
-          board; download a board in KiCad 10.0 or nightly format, or the full project as a <code>.zip</code>,
+          Each upload makes a new repository in the organization you choose. KiCad 10.0 and newer files; another tool's board is converted to KiCad. Uploading a project opens all
+          its schematic sheets alongside its board, with cross-probing between them. Editors and owners in the organization can edit the
+          same live board; download a board in KiCad 10.0 or nightly format, or the full project as a <code>.zip</code>,
           at any time.
         </p>
       </section>
+      <section class="card" id="sign-in-card" hidden>
+        <h1>Add a project or board</h1>
+        <p><a href="/login" id="sign-in-to-upload">Sign in</a> to upload a KiCad project or board.</p>
+      </section>
       <p id="list-status" class="list-status" role="status"></p>
-      <section class="card">
+      <section class="card" id="projects-card">
         <h1>Projects</h1>
         <div id="projects" class="projects"><p class="muted">Loading…</p></div>
       </section>
-      <section class="card">
+      <section class="card" id="boards-card">
         <h1>Boards</h1>
         <table class="boards">
           <thead>

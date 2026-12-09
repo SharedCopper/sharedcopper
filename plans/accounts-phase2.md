@@ -94,9 +94,17 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        (`GitHubApp.checkUserCanPush`). Tests: `test-org.ts` (`withTestAccount`, `testSession`, `signedIn`:
        admin.ts + `server/test/session.ts`, testUtils in its own process), `access-test.ts` (the matrix on a
        real server, fake Cloudflare), routes-test 18/18; every server and app suite signs in.
-6. [ ] **Pages**: sign in, account menu, org and repo lists, new repo / upload into an org, members and
-       invites, tokens, repo settings (visibility, mirror).
-7. [ ] **Tests, docs, merge**: every suite on sentinel (`rbuild`), docs (deploy.md env, seams.md, README).
+6. [x] **Pages**: sign in, account menu, org and repo lists, new repo /
+       upload into an org, members and invites, tokens, repo settings (visibility, mirror).
+       Server: `accounts-http.ts` `GET /api/sign-in-methods`, `GET /api/me`, `GET /api/orgs/<org>`,
+       `POST /api/orgs/<org>/invitations {handle, role}`; `repo-http.ts` `GET /api/repos`, PATCH `slug` / `org`
+       (rename, transfer; both purge), `DELETE /api/repos/<org>/<repo>` (to the trash), `/-/settings` page;
+       main.ts serves `account.html` at `/login`, `/settings`, `/<org>` and `boards.html` at `/new`. Shared
+       answer types: `app/src/account-types.ts`. App: `account.html` + `app/src/pages/` (better-auth's client
+       with the organization, passkey and api-key plugins, loaded only there), the home page's account menu,
+       invitations, repo list and org chips (`boards.ts`). Tests: routes-test 22/22, accounts-test 15/15,
+       `app/test/accounts.mjs` 13/13 (`scripts/accounts-test.sh`, CDP virtual authenticator).
+7. [ ] **Tests, docs, merge** (current): every suite on sentinel (`rbuild`), docs (deploy.md env, seams.md, README).
 8. [ ] **Launch on Jackson** (ops: every change staged and approved one by one): stack + pin, Caddy site,
        Cloudflare DNS (proxied) + origin TLS, `/data` backups (restic → beelzebub), OAuth apps (Cameron),
        secrets, `ALLOWED_HOSTS`/`PUBLIC_URL`, autoroute capped (`AUTOROUTE_SLOTS=1`, `AUTOROUTE_THREADS≈3`).
@@ -149,7 +157,7 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   the GitHub login never reached the personal org ("first" instead of "firstadmin"). `login` is `input: true` (a hint
   read once at sign-up).
 - An `APIError` thrown from `user.create.before` during an OAuth callback comes back as the raw JSON 403; the gate
-  throws `ctx.redirect("/?error=invite_required")` there instead (a 403 with that code for passkey sign-ups).
+  throws `ctx.redirect("/login?error=invite_required")` there instead (a 403 with that code for passkey sign-ups).
 - genericOAuth runs discovery at start-up; a failure logs `Discovery fetch failed` + `Provider skipped` and is
   retried on the next sign-in with that provider (not silent; the server stays up if an IdP is down).
 - Drizzle 1.0 has no `relations` export; the `auth` CLI still writes 0.x relations. `auth-schema-post.mjs`
@@ -253,6 +261,43 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   s-maxage allows); repo transfers (`moveRepo`, no API yet) don't purge; mirror-test no longer exercises the
   sync-time "App not installed" error (the PUT refuses first).
 
+### Decisions in step 6 the plan didn't cover
+
+- Org invitations are better-auth's own (by the invitee's account email, found from their handle: their personal
+  org's slug); the invitee accepts or declines on their home page. Only people with an account can be invited:
+  bringing someone new needs a server admin's sign-up invite link (Settings). No email is sent.
+- `/join/<code>` now lands on `/login` (the sign-up is there); a dead code sends a browser to
+  `/login?error=invite_invalid` (other clients still get the 404). A provider callback without an invite goes to
+  `/login?error=invite_required` (was `/`).
+- `/<org>` 404s (as a private repo) for an org the viewer isn't in and can read nothing of; members see its
+  members; only owners see its open invitations. The shell itself is the same for every org (class `shell`).
+- `GET /api/repos`: signed in, the repos of the viewer's orgs (admins too: not every repo on the server); signed
+  out, the newest 100 public ones. Class `private` (per viewer).
+- Repo rename and transfer are PATCH `slug` / `org` (transfer: the viewer must be an editor or owner of the
+  target); both purge the repo's tag (closing step 5's "transfers don't purge").
+- Repo delete: each project and board goes to the trash as their own DELETE does, then the repo row is marked with
+  the first folder (its name stays taken, so a restore gets it back); an empty repo is removed for good.
+- The home page's Name and Organization fields are gone: the account names the author, and the upload goes into
+  the org picked in "Into" chips (remembered in this browser); `/new[?org=]` is the upload alone.
+- The board table's `title=` tooltips became an aria-label (links) and tap-for-UTC times (pages/ui.ts `time`).
+- Unlinking: better-auth refuses to unlink an account's last linked provider even when it has passkeys, and lets
+  the last passkey go. So `accountLinking.allowUnlinkingAll` is on and a `hooks.before` on `/unlink-account` and
+  `/passkey/delete-passkey` refuses (400, code `last_sign_in_method`) only when nothing else would be left: any
+  passkey or linked account counts (accounts-test "always keeps a way to sign in").
+- The home page's chips say "Organization" (was "Into"); the account menu's first item is "<handle> (personal)".
+- A transfer's prompt names the destination; to an org where the viewer is only an editor, it says they lose the
+  settings page and lands on the repo instead. Every eligible org is a chip (no cut at 5).
+- A repo set public whose org (or the server) no longer allows it shows "Public" (disabled, with why and a link
+  to the org's settings) rather than pretending it's private; turning an org's public repos off also sets its
+  default visibility to private.
+- `confirmInline` focuses Cancel (Enter after the first press mustn't confirm), Escape closes it; its prompt can
+  be a function, asked on each press.
+- Copy: the Gemini public-facing review (2026-12-08, relayed by the coordinator) applied: sentence-case buttons
+  ("Choose files…", "Upload and open", "Convert and open"), articles before roles, "repositories" not "repos",
+  "anymore", one-time values (tokens, invite links) shown above their form, the sign-in page's invite-only
+  "New here?" card, the create-account card first when invited, passkey names unique.
+- No "new organization" page yet (better-auth's create endpoint works; not asked for).
+
 ## Open questions (recommendation first)
 
 1. ~~Hostname~~ **Decided: `app.sharedcopper.com`** (user, 2026-12-08); the apex stays free for a landing page.
@@ -294,11 +339,17 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   the image tests (git-image, deploy, exchange scratch): `docker build` failed twice on snapshot.ubuntu.com
   (`E: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261115T000000Z/dists/noble-updates/main/binary-amd64/Packages
   502 Bad Gateway`), an outage on their side; the scripts sign in now (`container_signin`) and wait for a rerun.
-- Next: master moved again after the first merge (16 commits: B3d-3 renders on `sharedcopper/renders`, the
-  MCAD panel and review endpoints, KiCad patches 0101/0102, the core with OCCT). Merging it conflicts in
-  `server/src/git.ts`, `server/src/mcad/api.ts` (the new review endpoints need the same access gate),
-  `server/test/git-test.ts`, `git-overlay-test.ts` and `plans/repo-model.md`; it needs a new core
-  (`core-image.sh`) and the suites again. Then the image tests.
+- 2026-12-08: second master merge (`7da34a8`: B3d-3 renders, the MCAD panel and review endpoints gated like the
+  rest, patches 0101/0102, the core with OCCT; mcad_peer_tokens migration regenerated on our chain). Sentinel,
+  new core (`core-image.sh`, 28 min): git 39/39, mirror ok, import ok, hosting unload ok, mcad-panel ok, pcb-model
+  ok, history ok, project 20/20 cairo + 20/20 WebGPU (after the P20 fix: master's MCAD panel added "Link MCAD
+  tool…" to the editor menu without updating the test; it fails on master too), board-setup 23/23, cvpcb 8/8,
+  fields-table 10/10, item-properties 15/15, pcb-drawing 9/9, pcb-exports 7/7, project-sync 9/9, sch-collab 61/61,
+  sch-decoupling 9/9, sch-exports 6/6, sch-find 9/9, sch-setup 17/17, sch-symbols 9/9, convert 33/33, exchange ok,
+  viewstate ok, collab ok, gpu ok. Not run: `scripts/mcad/test.sh` (`missing .../build/native/core/extra/core-harness/core-harness`:
+  sentinel's checkout has no native build).
+- 2026-12-08: step 6 done. Local: accounts 15/15 + routes 22/22, app and server typecheck clean. Sentinel:
+  account pages 13/13, convert 33/33. The Gemini copy review applied (see step 6's decisions).
 
 ## Things not to do
 

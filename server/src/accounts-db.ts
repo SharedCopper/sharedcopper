@@ -10,7 +10,8 @@
 // server asks of them itself.
 
 import { generateId } from "better-auth";
-import { and, asc, count, eq, gt, inArray, isNull, like, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, like, lt, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
@@ -82,6 +83,25 @@ const repoColumns = {
   trash: t.repos.trash,
 };
 
+const orgColumns = {
+  id: t.organization.id,
+  slug: t.organization.slug,
+  name: t.organization.name,
+  personalOf: t.organization.personalOf,
+  allowPublicRepos: t.organization.allowPublicRepos,
+  defaultVisibility: t.organization.defaultVisibility,
+};
+
+/** An org row with its settings (rows made before the columns had defaults: public repos allowed, new ones private). */
+const orgRow = (r: { id: string; slug: string; name: string; personalOf: string | null; allowPublicRepos: boolean | null; defaultVisibility: string | null }): Org & OrgSettings => ({
+  id: r.id,
+  slug: r.slug,
+  name: r.name,
+  personalOf: r.personalOf,
+  allowPublicRepos: r.allowPublicRepos ?? true,
+  defaultVisibility: r.defaultVisibility === "public" ? "public" : "private",
+});
+
 /** The branch a new repo starts on: master, as SharedCopper's git remote serves (git.ts GIT_BRANCH). */
 export const DEFAULT_BRANCH = "master";
 
@@ -119,6 +139,13 @@ export class AccountsDb {
       .where(eq(t.organization.personalOf, userId))
       .get();
     return r ?? null;
+  }
+
+  /** How @a userId can sign in: their passkeys, and their linked accounts (GitHub, Google, OIDC) by id. */
+  async signInMethods(userId: string): Promise<{ passkeys: string[]; accounts: string[] }> {
+    const passkeys = await this.db.drizzle.select({ id: t.passkey.id }).from(t.passkey).where(eq(t.passkey.userId, userId)).all();
+    const accounts = await this.db.drizzle.select({ id: t.account.id }).from(t.account).where(eq(t.account.userId, userId)).all();
+    return { passkeys: passkeys.map((p) => p.id), accounts: accounts.map((a) => a.id) };
   }
 
   /** @a userId's role in org @a orgId, or null when they aren't a member. */
@@ -418,9 +445,115 @@ export class AccountsDb {
     return r;
   }
 
-  /** Remove repo @a id for good (an upload KiCad refused: nothing else refers to it yet). */
+  /** Remove repo @a id for good (an upload KiCad refused, or an empty repo deleted: nothing refers to it). */
   async deleteRepo(id: string): Promise<void> {
     await this.db.drizzle.delete(t.repos).where(eq(t.repos.id, id)).run();
+  }
+
+  /** Put repo @a id in trash folder @a folder (its documents' deletion: trash.ts), or take it out (null). Its
+   *  name stays taken meanwhile (freeRepoSlug), so a restore gets it back. */
+  async trashRepo(id: string, folder: string | null): Promise<void> {
+    await this.db.drizzle.update(t.repos).set({ trash: folder }).where(eq(t.repos.id, id)).run();
+  }
+
+  /** The repos of orgs @a orgIds not in the trash, newest first. */
+  async reposIn(orgIds: readonly string[]): Promise<Repo[]> {
+    if (!orgIds.length) return [];
+    return this.db.drizzle
+      .select(repoColumns)
+      .from(t.repos)
+      .where(and(inArray(t.repos.orgId, [...new Set(orgIds)]), isNull(t.repos.trash)))
+      .orderBy(desc(t.repos.createdAt))
+      .all();
+  }
+
+  /** Up to @a limit public repos (visibility public, in an org that allows public repos) not in the trash,
+   *  newest first. (Whether the server allows them is the caller's: access.ts.) */
+  async publicRepos(limit: number): Promise<Repo[]> {
+    return this.db.drizzle
+      .select(repoColumns)
+      .from(t.repos)
+      .innerJoin(t.organization, eq(t.organization.id, t.repos.orgId))
+      .where(and(eq(t.repos.visibility, "public"), isNull(t.repos.trash), sql`coalesce(${t.organization.allowPublicRepos}, 1) = 1`))
+      .orderBy(desc(t.repos.createdAt))
+      .limit(limit)
+      .all();
+  }
+
+  // ---- Orgs for the pages (accounts-http.ts)
+
+  /** The orgs @a userId is a member of, with their role and settings: their personal org first, then by slug. */
+  async userOrgs(userId: string): Promise<(Org & OrgSettings & { role: OrgRole })[]> {
+    const rows = await this.db.drizzle
+      .select({ ...orgColumns, role: t.member.role })
+      .from(t.member)
+      .innerJoin(t.organization, eq(t.organization.id, t.member.organizationId))
+      .where(eq(t.member.userId, userId))
+      .orderBy(asc(t.organization.slug))
+      .all();
+    const orgs = rows.map((r) => ({ ...orgRow(r), role: r.role as OrgRole }));
+    return [...orgs.filter((o) => o.personalOf === userId), ...orgs.filter((o) => o.personalOf !== userId)];
+  }
+
+  /** Org @a slug with its settings, or null. */
+  async orgWithSettings(slug: string): Promise<(Org & OrgSettings) | null> {
+    const r = await this.db.drizzle.select(orgColumns).from(t.organization).where(eq(t.organization.slug, slug)).get();
+    return r ? orgRow(r) : null;
+  }
+
+  /** Org @a orgId's members, by name: each one's handle is their personal org's slug (null: none yet). */
+  async orgMembers(orgId: string): Promise<{ memberId: string; userId: string; name: string; handle: string | null; role: OrgRole; since: number }[]> {
+    const personal = alias(t.organization, "personal");
+    const rows = await this.db.drizzle
+      .select({ memberId: t.member.id, userId: t.user.id, name: t.user.name, handle: personal.slug, role: t.member.role, since: t.member.createdAt })
+      .from(t.member)
+      .innerJoin(t.user, eq(t.user.id, t.member.userId))
+      .leftJoin(personal, eq(personal.personalOf, t.user.id))
+      .where(eq(t.member.organizationId, orgId))
+      .orderBy(asc(t.user.name))
+      .all();
+    return rows.map((r) => ({ ...r, role: r.role as OrgRole, since: r.since.getTime() }));
+  }
+
+  /** The user whose handle (their personal org's slug) is @a handle, or null. */
+  async userByHandle(handle: string): Promise<{ id: string; name: string; email: string } | null> {
+    const r = await this.db.drizzle
+      .select({ id: t.user.id, name: t.user.name, email: t.user.email })
+      .from(t.organization)
+      .innerJoin(t.user, eq(t.user.id, t.organization.personalOf))
+      .where(eq(t.organization.slug, handle))
+      .get();
+    return r ?? null;
+  }
+
+  /** Org @a orgId's invitations still open (better-auth's, by email), with who each one is for. */
+  async orgInvitations(orgId: string): Promise<{ id: string; userId: string | null; name: string | null; handle: string | null; role: OrgRole; expiresAt: number }[]> {
+    const personal = alias(t.organization, "personal");
+    const rows = await this.db.drizzle
+      .select({ id: t.invitation.id, userId: t.user.id, name: t.user.name, handle: personal.slug, role: t.invitation.role, expiresAt: t.invitation.expiresAt })
+      .from(t.invitation)
+      .leftJoin(t.user, eq(t.user.email, t.invitation.email))
+      .leftJoin(personal, eq(personal.personalOf, t.user.id))
+      .where(and(eq(t.invitation.organizationId, orgId), eq(t.invitation.status, "pending"), gt(t.invitation.expiresAt, new Date())))
+      .orderBy(asc(t.invitation.createdAt))
+      .all();
+    return rows.map((r) => ({ ...r, role: (r.role ?? "viewer") as OrgRole, expiresAt: r.expiresAt.getTime() }));
+  }
+
+  /** The invitations open for user @a userId (by their email), with the org and who sent each. */
+  async userInvitations(userId: string): Promise<{ id: string; org: { slug: string; name: string }; role: OrgRole; inviter: string; expiresAt: number }[]> {
+    const me = await this.db.drizzle.select({ email: t.user.email }).from(t.user).where(eq(t.user.id, userId)).get();
+    if (!me) return [];
+    const inviter = alias(t.user, "inviter");
+    const rows = await this.db.drizzle
+      .select({ id: t.invitation.id, slug: t.organization.slug, orgName: t.organization.name, role: t.invitation.role, inviter: inviter.name, expiresAt: t.invitation.expiresAt })
+      .from(t.invitation)
+      .innerJoin(t.organization, eq(t.organization.id, t.invitation.organizationId))
+      .innerJoin(inviter, eq(inviter.id, t.invitation.inviterId))
+      .where(and(eq(t.invitation.email, me.email), eq(t.invitation.status, "pending"), gt(t.invitation.expiresAt, new Date())))
+      .orderBy(asc(t.invitation.createdAt))
+      .all();
+    return rows.map((r) => ({ id: r.id, org: { slug: r.slug, name: r.orgName }, role: (r.role ?? "viewer") as OrgRole, inviter: r.inviter, expiresAt: r.expiresAt.getTime() }));
   }
 
   // ---- View state (app/src/viewstate.ts): each user's own view of a board or project

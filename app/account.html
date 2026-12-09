@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SharedCopper</title>
+    <link rel="stylesheet" href="/src/boards.css" />
+    <link rel="stylesheet" href="/src/pages/pages.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/">SharedCopper</a>
+      <span id="account-slot"></span>
+    </header>
+    <main id="page" class="page narrow" aria-busy="true"></main>
+    <footer class="foot muted small">
+      SharedCopper runs KiCad's C++ engines, compiled to WebAssembly. Not affiliated with or endorsed by
+      the KiCad project. <a href="/source">Source (AGPL-3.0)</a>
+    </footer>
+    <script type="module" src="/src/pages/main.ts"></script>
+  </body>
+</html>

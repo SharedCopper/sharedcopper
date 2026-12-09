@@ -4,6 +4,7 @@
 //
 //   /<org>/<repo>[/<project path>]          a page: the app's shell (app/src/repo-urls.ts says which document)
 //   /<org>/<repo>/-/board[/<project path>]  a project's board alone (a page)
+//   /<org>/<repo>/-/settings                the repo's settings (a page: the account pages)
 //   /<org>/<repo>/-/raw/<ref>/<path>        a file's bytes as git has them (the newest commit SharedCopper made
 //                                           or took: reading never commits live edits)
 //   /<org>/<repo>/-/blob/<ref>/<path>       the file viewer: on the default branch, a project's directory → its
@@ -13,7 +14,11 @@
 //                                           otherwise 404 (no file browser yet: B3d, accounts-phase2.md step 6)
 //   /<org>/<repo>.git/...                   git smart HTTP: the repo's KiCad project (git.ts)
 //   GET /api/repos/<org>/<repo>             the repo and its documents' URLs (RepoInfo): the same for everyone
-//   PATCH /api/repos/<org>/<repo>           {name?, description?, visibility?}: its org's owners (level admin)
+//   GET /api/repos                          signed in, the viewer's orgs' repos; signed out, the public ones
+//   PATCH /api/repos/<org>/<repo>           {name?, description?, visibility?, slug?, org?}: its org's owners
+//                                           (level admin); a new slug renames it, an org transfers it (the
+//                                           viewer must be able to make repos there); the old name redirects
+//   DELETE /api/repos/<org>/<repo>          its org's owners: its documents and the repo go to the trash
 //   GET /api/repos/<org>/<repo>/access      what the viewer may do there ({level, read, write, admin}): per user
 //
 // Canonical URLs: a renamed or transferred repo's old name (repo_slug_redirects) answers 301 (GET, HEAD) or
@@ -33,13 +38,14 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
+import type { RepoDeleted, RepoList, RepoSummary } from "../../app/src/account-types.ts";
 import { pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
 import { atLeast, type Access, type CachePurger, type Level, type Viewer } from "./access.ts";
 import type { AccountsDb, Repo, RepoRef, RepoVisibility } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
 import { bad, cacheHeaders, isolation, json, readJson, repoCacheHeaders } from "./http.ts";
-import { slugProblem } from "./slugs.ts";
+import { SlugError, slugProblem } from "./slugs.ts";
 
 export interface RepoHttp {
   accounts: AccountsDb;
@@ -51,14 +57,42 @@ export interface RepoHttp {
   viewer(req: IncomingMessage): Promise<Viewer | null>;
   /** A git client's token (auth.ts Auth.tokenViewer). */
   tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid">;
-  /** Serve the app's page (index.html) with these caching headers; false: this server has no app. */
-  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private"): boolean;
+  /** Serve one of the app's pages (index.html: the editor; account.html: the account pages) with these caching
+   *  headers; false: this server has no app. */
+  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private", page?: "index.html" | "account.html"): boolean;
+  /** Move repo @a repo's documents to the trash (their deletion, as DELETE /api/projects/<id> does), and the repo
+   *  with them: what went, and the trash folders. */
+  trashRepo(repo: Repo): Promise<RepoDeleted>;
 }
 
 /** The caching headers of repo @a repo's data (@a immutable: its URL pins the bytes): `public` / `immutable`
  *  when it can be read signed out, else `private`. */
 export async function repoHeaders(access: Access, repo: Repo, immutable = false) {
   return repoCacheHeaders({ repoId: repo.id, orgId: repo.orgId, readableSignedOut: await access.isPublic(repo), immutable });
+}
+
+/** @a repos as the lists show them (the home page, an org's page), in the same order. */
+export async function repoSummaries(access: Access, accounts: AccountsDb, repos: readonly Repo[]): Promise<RepoSummary[]> {
+  const names = await accounts.repoNames(repos.map((r) => r.id));
+  const allows = new Map<string, boolean>();
+  const out: RepoSummary[] = [];
+  for (const r of repos) {
+    const n = names.get(r.id);
+    if (!n) continue;
+    if (!allows.has(r.orgId)) allows.set(r.orgId, (await accounts.orgSettings(r.orgId))?.allowPublicRepos ?? false);
+    out.push({
+      id: r.id,
+      org: n.org,
+      slug: n.repo,
+      name: r.name,
+      description: r.description,
+      visibility: r.visibility,
+      public: access.publicRepos && r.visibility === "public" && allows.get(r.orgId)!,
+      url: repoBase(n.org, n.repo),
+      createdAt: r.createdAt,
+    });
+  }
+  return out;
 }
 
 /** The edge cache's tags on repo @a repo's data (http.ts repoCacheHeaders). */
@@ -210,6 +244,12 @@ async function page(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo
 async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, base: string, segs: string[], url: URL) {
   const [what, ...more] = segs;
   if (what === "board") return await page(d, req, res, repo, base, more.join("/"), true, url);
+  if (what === "settings" && !more.length) {
+    // The repo's settings page (the account pages; what it may change: /access)
+    if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+    if (!d.shell(req, res, "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
+    return;
+  }
   if (what !== "tree" && what !== "blob" && what !== "raw") return text(res, 404, "not a repo page\n");
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const r = splitRef(await d.accounts.refs(repo.id), repo.defaultBranch, more);
@@ -276,7 +316,33 @@ async function gitRequest(d: RepoHttp, req: IncomingMessage, res: ServerResponse
 }
 
 /** /api/repos/<org>/<repo>[/access] (a renamed repo's old name finds it: its url says the new one). */
+/** Drop repo @a repo's data from the edge (who may read it, or where, changed): null, or the 502 to answer when the
+ *  purge failed (the change stands). */
+async function purgeRepo(d: RepoHttp, repo: Repo): Promise<string | null> {
+  try {
+    await d.purger.purge(repoTags(repo));
+    return null;
+  } catch (e) {
+    return `saved, but the edge cache wasn't purged: it may serve the repo's old answers for a while (a minute; a pinned file, longer). ${(e as Error).message}`;
+  }
+}
+
+/** GET /api/repos: signed in, the repos of the viewer's orgs; signed out, the public ones (none when the server
+ *  allows none). Per viewer: class private. */
+async function repoList(d: RepoHttp, req: IncomingMessage, res: ServerResponse) {
+  if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+  const viewer = await d.viewer(req);
+  let body: RepoList;
+  if (viewer) body = { scope: "mine", repos: await repoSummaries(d.access, d.accounts, await d.accounts.reposIn([...(await d.accounts.memberships(viewer.userId)).keys()])) };
+  else body = { scope: "public", repos: d.access.publicRepos ? await repoSummaries(d.access, d.accounts, await d.accounts.publicRepos(PUBLIC_LIST_LIMIT)) : [] };
+  json(res, 200, body);
+}
+
+/** The most repos the signed-out home page lists (newest first). */
+const PUBLIC_LIST_LIMIT = 100;
+
 async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, parts: string[]) {
+  if (parts.length === 2) return repoList(d, req, res);
   if (parts.length !== 4 && !(parts.length === 5 && parts[4] === "access")) return json(res, 404, { error: "unknown endpoint" });
   const found = await d.accounts.repoByPath(parts[2], parts[3]);
   const viewer = await d.viewer(req);
@@ -287,17 +353,21 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin") }, cacheHeaders("private"));
   }
   let { repo } = found;
+  if (req.method === "DELETE") {
+    if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner of this repo's organization can delete it" });
+    const gone = await d.trashRepo(repo);
+    const failed = await purgeRepo(d, repo);
+    return failed ? json(res, 502, { error: failed }) : json(res, 200, gone);
+  }
   if (req.method === "PATCH") {
     if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner of this repo's organization can change its settings" });
     const was = repo;
-    repo = await updateRepo(d, repo, await readJson(req));
-    // Who may read it signed out may have changed: drop its data from the edge (a failure says so; the change stands)
-    if (was.visibility !== repo.visibility)
-      try {
-        await d.purger.purge(repoTags(repo));
-      } catch (e) {
-        return json(res, 502, { error: `saved, but the edge cache wasn't purged: it may serve the repo's old answers for a while (a minute; a pinned file, longer). ${(e as Error).message}` });
-      }
+    repo = await updateRepo(d, repo, await readJson(req), viewer);
+    // Who may read it signed out, or where its data is, may have changed: drop it from the edge
+    if (was.visibility !== repo.visibility || was.slug !== repo.slug || was.orgId !== repo.orgId) {
+      const failed = await purgeRepo(d, repo);
+      if (failed) return json(res, 502, { error: failed });
+    }
   } else if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const name = (await d.accounts.repoNames([repo.id])).get(repo.id);
   if (!name) throw new Error(`repo ${repo.id} has no organization`);
@@ -320,10 +390,29 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
   json(res, 200, info, req.method === "PATCH" ? cacheHeaders("private") : await repoHeaders(d.access, repo));
 }
 
-/** A PATCH's changes to @a repo: name, description, visibility (public needs the server and the org to allow it). */
-async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>): Promise<Repo> {
+/** A PATCH's changes to @a repo: name, description, visibility (public needs the server and the org to allow it),
+ *  slug (a rename) and org (a transfer, into an org @a viewer can make repos in). Its old /<org>/<repo> redirects. */
+async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>, viewer: Viewer | null): Promise<Repo> {
   const to: { name?: string; description?: string | null; visibility?: RepoVisibility } = {};
-  for (const k of Object.keys(body)) if (!["name", "description", "visibility"].includes(k)) throw bad(400, `unknown setting ${JSON.stringify(k)} (name, description, visibility)`);
+  for (const k of Object.keys(body))
+    if (!["name", "description", "visibility", "slug", "org"].includes(k)) throw bad(400, `unknown setting ${JSON.stringify(k)} (name, description, visibility, slug, org)`);
+  const move: { slug?: string; orgId?: string } = {};
+  if (body.slug !== undefined) {
+    if (typeof body.slug !== "string") throw bad(400, "slug must be a string");
+    const p = slugProblem(body.slug);
+    if (p) throw bad(400, `slug: ${p}`);
+    move.slug = body.slug;
+  }
+  let orgAllowsPublic = (await d.accounts.orgSettings(repo.orgId))?.allowPublicRepos ?? false;
+  if (body.org !== undefined) {
+    if (typeof body.org !== "string") throw bad(400, "org must be an organization's slug");
+    const target = await d.accounts.orgBySlug(body.org);
+    // (An org the viewer can't make repos in, whether it exists or not: the same answer)
+    if (!target || !(await d.access.canCreateIn(viewer, target.id)))
+      throw bad(403, `you can't move repos into ${body.org}: you need to be an editor or owner there`);
+    move.orgId = target.id;
+    orgAllowsPublic = (await d.accounts.orgSettings(target.id))?.allowPublicRepos ?? false;
+  }
   if (body.name !== undefined) {
     if (typeof body.name !== "string" || !body.name.trim()) throw bad(400, "name must be a non-empty string");
     to.name = body.name;
@@ -336,9 +425,17 @@ async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>
     if (body.visibility !== "public" && body.visibility !== "private") throw bad(400, 'visibility must be "public" or "private"');
     if (body.visibility === "public") {
       if (!d.access.publicRepos) throw bad(400, "this server doesn't allow public repos (PUBLIC_REPOS=deny)");
-      if (!(await d.accounts.orgSettings(repo.orgId))?.allowPublicRepos) throw bad(400, "this repo's organization doesn't allow public repos (an owner can change that in its settings)");
+      if (!orgAllowsPublic) throw bad(400, "this repo's organization doesn't allow public repos (an owner can change that in its settings)");
     }
     to.visibility = body.visibility;
+  }
+  if (move.slug !== undefined || move.orgId !== undefined) {
+    try {
+      await d.accounts.moveRepo(repo.id, move);
+    } catch (e) {
+      if (e instanceof SlugError) throw bad(409, e.message);
+      throw e;
+    }
   }
   return d.accounts.updateRepo(repo.id, to);
 }

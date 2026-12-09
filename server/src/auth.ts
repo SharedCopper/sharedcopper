@@ -19,6 +19,7 @@
 import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { APIError, betterAuth, generateId, type BetterAuthOptions } from "better-auth";
+import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { admin, genericOAuth, organization } from "better-auth/plugins";
@@ -57,8 +58,12 @@ export const PASSWORD_PATHS = [
   "/admin/set-user-password",
 ];
 
-/** The error a sign-up without a usable invite gets (a callback's redirect: /?error=<it>; a request's 403 code). */
+/** The error a sign-up without a usable invite gets (a callback's redirect: /login?error=<it>, which the sign-in
+ *  page explains; a request's 403 code). */
 export const INVITE_REQUIRED = "invite_required";
+
+/** The error removing a user's last passkey or linked account gets: they'd have no way to sign in. */
+export const LAST_SIGN_IN_METHOD = "last_sign_in_method";
 
 /** The cookie /join/<code> sets: the invite a sign-up from this browser uses. */
 export const INVITE_COOKIE = "sc_invite";
@@ -191,7 +196,8 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
       // verified and the account's own email is verified too (better-auth's default since 1.6, which
       // stops a pre-registered unverified account from capturing the real owner's sign-in). No provider is
       // trusted past that check.
-      accountLinking: { enabled: true },
+      // A user's last linked account may go when they have a passkey: the hook below keeps one way in, whatever kind
+      accountLinking: { enabled: true, allowUnlinkingAll: true },
       // Providers' access and refresh tokens are encrypted at rest with the secret (a GitHub token is read back to
       // check a mirror's repository: Auth.githubToken)
       encryptOAuthTokens: true,
@@ -205,6 +211,19 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
         login: { type: "string", required: false, input: true },
       },
     },
+    hooks: {
+      // Removing a passkey or unlinking an account never leaves a user without a way to sign in (better-auth
+      // checks only linked accounts, not passkeys)
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/unlink-account" && ctx.path !== "/passkey/delete-passkey") return;
+        const s = await getSessionFromCtx(ctx);
+        if (!s) return;
+        const has = await need().signInMethods(s.user.id);
+        const id = (ctx.body as { accountId?: string; id?: string } | undefined)?.[ctx.path === "/unlink-account" ? "accountId" : "id"];
+        const left = [...has.passkeys, ...has.accounts].filter((x) => x !== id);
+        if (!left.length) throw new APIError("BAD_REQUEST", { code: LAST_SIGN_IN_METHOD, message: "That's your only way to sign in: add a passkey or link another account first" });
+      }),
+    },
     databaseHooks: {
       user: {
         create: {
@@ -217,7 +236,7 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
             if (!code || !(await d.consumeInvite(code))) {
               // A provider's callback is a page load: back to the sign-in page, which says why; a passkey
               // sign-up is a request from the page: a 403 it shows
-              if (ctx.path.startsWith("/callback/")) throw ctx.redirect(`/?error=${INVITE_REQUIRED}`);
+              if (ctx.path.startsWith("/callback/")) throw ctx.redirect(`/login?error=${INVITE_REQUIRED}`);
               throw new APIError("FORBIDDEN", { code: INVITE_REQUIRED, message: "SharedCopper is invite-only here: open your invite link, then sign up" });
             }
             ctx.setCookie(INVITE_COOKIE, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: s.publicUrl?.startsWith("https:") ?? false });
@@ -377,11 +396,6 @@ export class Auth {
     return { userId: s.user.id, name: s.user.name, admin: (s.user as { role?: string | null }).role === "admin", via: "session" };
   }
 
-  /**
-   * A token's owner: an API key (scp_..., as GitHub's tokens) as git sends it (HTTP basic auth, the key as the
-   * password; the user name is anything) or a script does (Authorization: Bearer <key>). Null when @a req has no
-   * Authorization; "invalid" for one that isn't a key (unknown, expired, disabled, over its rate limit).
-   */
   /** @a userId's GitHub access token from their GitHub sign-in (refreshed if it has expired), or null when they
    *  have none (no GitHub account linked, or GitHub sign-in isn't set up). */
   async githubToken(userId: string): Promise<string | null> {
@@ -393,6 +407,11 @@ export class Auth {
     return r.accessToken ?? null;
   }
 
+  /**
+   * A token's owner: an API key (scp_..., as GitHub's tokens) as git sends it (HTTP basic auth, the key as the
+   * password; the user name is anything) or a script does (Authorization: Bearer <key>). Null when @a req has no
+   * Authorization; "invalid" for one that isn't a key (unknown, expired, disabled, over its rate limit).
+   */
   async tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid"> {
     const h = req.headers.authorization;
     if (!h) return null;

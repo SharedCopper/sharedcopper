@@ -14,7 +14,8 @@ export default defineConfig({
   worker: { format: "es" },
   build: {
     target: "es2022",
-    // index.html: the board page (editor / viewer); boards.html: the board list the server shows at /
-    rollupOptions: { input: { index: "index.html", boards: "boards.html" } },
+    // index.html: the board page (editor / viewer); boards.html: the home page the server shows at / (and /new);
+    // account.html: the account pages (sign in, settings, an org's page, a repo's settings: src/pages/)
+    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html" } },
   },
 });

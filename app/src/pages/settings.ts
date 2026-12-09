@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// /settings: the signed-in user's account. Their name; passkeys (add, remove); the sign-in methods linked to it
+// (GitHub, Google, the server's OIDC providers: link, unlink); API tokens for git and scripts (made, shown once,
+// revoked); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
+// the last passkey or linked method can't be removed.
+
+import type { Me, SignInMethods } from "../account-types";
+import { authClient } from "./auth-client";
+import { loginUrl } from "./menu";
+import { api, card, confirmInline, copyButton, field, h, segmented, statusLine, time, unwrap } from "./ui";
+
+interface Passkey {
+  id: string;
+  name?: string | null;
+  createdAt: string | Date;
+}
+interface Linked {
+  id: string;
+  providerId: string;
+  accountId: string;
+  createdAt: string | Date;
+}
+interface Token {
+  id: string;
+  name: string | null;
+  start: string | null;
+  createdAt: string | Date;
+  expiresAt: string | Date | null;
+  lastRequest: string | Date | null;
+}
+interface Invite {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  usesLeft: number;
+  note: string | null;
+}
+
+const ms = (d: string | Date | number) => new Date(d).getTime();
+
+export async function settingsPage(main: HTMLElement, me: Me) {
+  if (!me.user) {
+    location.replace(loginUrl());
+    return;
+  }
+  document.title = "Settings · SharedCopper";
+  const user = me.user;
+  const methods = await api<SignInMethods>("/api/sign-in-methods");
+  main.append(h("h1", { text: "Settings" }));
+
+  // ---- Profile
+  const name = field("Name", { id: "profile-name", value: user.name, maxlength: "100", autocomplete: "name" });
+  const profileStatus = statusLine();
+  main.append(
+    card(
+      "Profile",
+      h(
+        "form",
+        {
+          className: "inline-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const v = name.input.value.trim();
+            if (!v) return profileStatus.set("Your name can't be empty.", true);
+            try {
+              unwrap(await authClient.updateUser({ name: v }));
+              profileStatus.set("Saved. Pages you open from now on show it.");
+            } catch (err) {
+              profileStatus.set(`Not saved: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        name.el,
+        h("button", { type: "submit", text: "Save" }),
+      ),
+      user.handle ? h("p", { className: "muted small" }, "Your handle: ", h("a", { href: `/${user.handle}`, text: user.handle }), ". Others invite you to their organizations with it.") : null,
+      profileStatus.el,
+    ),
+  );
+
+  // ---- Sign-in: passkeys and linked providers, rendered together (the last one can't go)
+  const signIn = h("div");
+  const signInStatus = statusLine();
+  main.append(card("Signing in", h("p", { className: "muted", text: "Passkeys and linked accounts you can sign in with. You always need at least one way in." }), signIn, signInStatus.el));
+  const providerName = (id: string) => (id === "github" ? "GitHub" : id === "google" ? "Google" : (methods.oidc.find((p) => p.id === id)?.name ?? id));
+
+  async function renderSignIn() {
+    const [passkeys, linked] = await Promise.all([
+      authClient.passkey.listUserPasskeys().then((r) => unwrap(r) as unknown as Passkey[]),
+      authClient.listAccounts().then((r) => unwrap(r) as unknown as Linked[]),
+    ]);
+    const providers = linked;
+    const total = passkeys.length + providers.length;
+    const last = total <= 1;
+    const keep = "Your only way to sign in: add another first.";
+
+    const keys = h("ul", { className: "rows", id: "passkeys", "aria-label": "Passkeys" });
+    for (const p of passkeys) {
+      const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", disabled: last, "aria-label": `Remove passkey ${p.name || "Passkey"}` });
+      if (!last)
+        confirmInline(remove, {
+          prompt: `Remove "${p.name || "Passkey"}"? You won't be able to sign in with it anymore.`,
+          confirm: "Remove passkey",
+          run: async () => {
+            unwrap(await authClient.passkey.deletePasskey({ id: p.id }));
+            await renderSignIn();
+          },
+        });
+      keys.append(h("li", { className: "row" }, h("span", { className: "row-main", text: p.name || "Passkey" }), h("span", { className: "muted small" }, "Added ", time(ms(p.createdAt))), remove, last ? h("span", { className: "muted small", text: keep }) : null));
+    }
+    if (!passkeys.length) keys.append(h("li", { className: "row muted", text: "No passkeys yet." }));
+    const add = h("button", {
+      type: "button",
+      id: "add-passkey",
+      text: "Add a passkey",
+      onclick: async () => {
+        signInStatus.set("Waiting for your passkey…");
+        try {
+          unwrap(await authClient.passkey.addPasskey({ name: `Passkey added ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z` }));
+          signInStatus.set("Passkey added.");
+          await renderSignIn();
+        } catch (e) {
+          signInStatus.set(`No passkey was added: ${(e as Error).message}`, true);
+        }
+      },
+    });
+
+    const available = [...(methods.github ? ["github"] : []), ...(methods.google ? ["google"] : []), ...methods.oidc.map((p) => p.id)];
+    const accounts = h("ul", { className: "rows", id: "linked", "aria-label": "Linked accounts" });
+    for (const id of available) {
+      const a = providers.find((x) => x.providerId === id);
+      if (a) {
+        // (better-auth keeps an account's last linked account whatever passkeys it has)
+        const held = last ? keep : null;
+        const unlink = h("button", { type: "button", className: "link-btn danger", text: "Unlink", disabled: !!held, "aria-label": `Unlink ${providerName(id)}` });
+        if (!held)
+          confirmInline(unlink, {
+            prompt: `Unlink ${providerName(id)}? You won't be able to sign in with it anymore.`,
+            confirm: `Unlink ${providerName(id)}`,
+            run: async () => {
+              unwrap(await authClient.unlinkAccount({ accountId: a.id }));
+              await renderSignIn();
+            },
+          });
+        accounts.append(h("li", { className: "row" }, h("span", { className: "row-main", text: providerName(id) }), h("span", { className: "muted small" }, "Linked ", time(ms(a.createdAt))), unlink, held ? h("span", { className: "muted small", text: held }) : null));
+      } else {
+        const link = h("button", {
+          type: "button",
+          className: "quiet-btn",
+          text: `Link ${providerName(id)}`,
+          onclick: async () => {
+            try {
+              unwrap(await authClient.linkSocial({ provider: id, callbackURL: "/settings", errorCallbackURL: "/settings" }));
+            } catch (e) {
+              signInStatus.set(`${providerName(id)} didn't start: ${(e as Error).message}`, true);
+            }
+          },
+        });
+        accounts.append(h("li", { className: "row" }, h("span", { className: "row-main", text: providerName(id) }), h("span", { className: "muted small", text: "Not linked" }), link));
+      }
+    }
+    // (Passkeys off: PUBLIC_URL isn't set; then nobody has one either)
+    signIn.replaceChildren();
+    if (methods.passkey || passkeys.length) signIn.append(h("h3", { text: "Passkeys" }), keys);
+    if (methods.passkey) signIn.append(add);
+    if (available.length) signIn.append(h("h3", { text: "Linked accounts" }), accounts);
+  }
+  const linkError = new URLSearchParams(location.search).get("error");
+  if (linkError) signInStatus.set(`Linking didn't finish (${linkError.replace(/_/g, " ")}).`, true);
+  await renderSignIn();
+
+  // ---- API tokens
+  const tokens = h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
+  const shown = h("div", { id: "new-token", role: "status" });
+  const tokenStatus = statusLine();
+  const tokenName = field("Name", { id: "token-name", maxlength: "60", placeholder: "laptop git" });
+  const days = segmented<"30" | "90" | "365" | "never">(
+    "Expires",
+    [
+      { value: "30", label: "30 days" },
+      { value: "90", label: "90 days" },
+      { value: "365", label: "1 year" },
+      { value: "never", label: "Never" },
+    ],
+    "90",
+    () => {},
+  );
+  async function renderTokens() {
+    const r = unwrap(await authClient.apiKey.list()) as unknown as { apiKeys: Token[] };
+    tokens.replaceChildren();
+    for (const k of r.apiKeys) {
+      const revoke = h("button", { type: "button", className: "link-btn danger", text: "Revoke", "aria-label": `Revoke ${k.name ?? "token"}` });
+      confirmInline(revoke, {
+        prompt: `Revoke ${k.name ?? "this token"}? Anything using it stops working.`,
+        confirm: "Revoke token",
+        run: async () => {
+          unwrap(await authClient.apiKey.delete({ keyId: k.id }));
+          await renderTokens();
+        },
+      });
+      tokens.append(
+        h(
+          "li",
+          { className: "row" },
+          h("span", { className: "row-main", text: k.name ?? "Token" }),
+          h("code", { className: "muted small", text: `${k.start ?? "scp_"}…` }),
+          h("span", { className: "muted small" }, k.expiresAt ? "Expires " : "Never expires", k.expiresAt ? time(ms(k.expiresAt)) : null),
+          h("span", { className: "muted small" }, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
+          revoke,
+        ),
+      );
+    }
+    if (!r.apiKeys.length) tokens.append(h("li", { className: "row muted", text: "No tokens yet." }));
+  }
+  main.append(
+    card(
+      "API tokens",
+      h("p", { className: "muted", text: "For Git over HTTPS (use the token as the password) and scripts (Authorization: Bearer). Tokens have the same access as your account." }),
+      tokens,
+      shown,
+      h(
+        "form",
+        {
+          className: "inline-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const n = tokenName.input.value.trim();
+            if (!n) return tokenStatus.set("Name it after where it's used, so you know what to revoke later.", true);
+            tokenStatus.set("");
+            try {
+              const made = unwrap(
+                await authClient.apiKey.create({ name: n, expiresIn: days.value === "never" ? null : Number(days.value) * 86_400 }),
+              ) as unknown as { key: string };
+              const box = h("input", { type: "text", readonly: true, className: "secret", value: made.key, "aria-label": "Your new token", spellcheck: "false" });
+              shown.replaceChildren(
+                h("p", { className: "notice", text: "Your new token. Copy it now: it won't be shown again." }),
+                h("div", { className: "inline-form" }, box, copyButton(made.key)),
+              );
+              box.select();
+              tokenName.input.value = "";
+              await renderTokens();
+            } catch (err) {
+              tokenStatus.set(`Couldn't create a token: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        tokenName.el,
+        h("div", { className: "field" }, h("span", { text: "Expires" }), days.el),
+        h("button", { type: "submit", id: "make-token", text: "Create token" }),
+      ),
+      tokenStatus.el,
+    ),
+  );
+  await renderTokens();
+
+  // ---- Server admins: sign-up invites
+  if (user.admin) await invitesCard(main);
+}
+
+/** A server admin's sign-up invite links (/api/invites): made (the link shown once), listed, deleted. */
+async function invitesCard(main: HTMLElement) {
+  const list = h("ul", { className: "rows", id: "invites", "aria-label": "Invite links" });
+  const shown = h("div", { id: "new-invite", role: "status" });
+  const status = statusLine();
+  const note = field("Note", { id: "invite-note", maxlength: "200", placeholder: "who it's for" });
+  const uses = segmented<"1" | "5" | "25">("Sign-ups", [{ value: "1", label: "1" }, { value: "5", label: "5" }, { value: "25", label: "25" }], "1", () => {});
+  const days = segmented<"1" | "7" | "14" | "30">("Valid for", [{ value: "1", label: "1 day" }, { value: "7", label: "7 days" }, { value: "14", label: "14 days" }, { value: "30", label: "30 days" }], "14", () => {});
+  async function render() {
+    const invites = await api<Invite[]>("/api/invites");
+    list.replaceChildren();
+    for (const i of invites) {
+      const del = h("button", { type: "button", className: "link-btn danger", text: "Delete", "aria-label": `Delete invite ${i.note ?? ""}`.trim() });
+      confirmInline(del, {
+        prompt: "Delete this invite? Its link stops working.",
+        confirm: "Delete invite",
+        run: async () => {
+          await api(`/api/invites/${encodeURIComponent(i.id)}`, { method: "DELETE" });
+          await render();
+        },
+      });
+      list.append(
+        h(
+          "li",
+          { className: "row" },
+          h("span", { className: "row-main", text: i.note || "Invite" }),
+          h("span", { className: "muted small", text: `${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left` }),
+          h("span", { className: "muted small" }, "Expires ", time(i.expiresAt)),
+          del,
+        ),
+      );
+    }
+    if (!invites.length) list.append(h("li", { className: "row muted", text: "No invites open." }));
+  }
+  main.append(
+    card(
+      "Invite people",
+      h("p", { className: "muted", text: "Sign-up is invite-only. Send someone a link; it makes their account when they open it and sign up." }),
+      list,
+      shown,
+      h(
+        "form",
+        {
+          className: "inline-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            status.set("");
+            try {
+              const made = await api<{ code: string; url: string | null }>("/api/invites", {
+                body: { uses: Number(uses.value), days: Number(days.value), note: note.input.value.trim() || null },
+              });
+              const url = made.url ?? `${location.origin}/join/${made.code}`;
+              const box = h("input", { type: "text", readonly: true, className: "secret", value: url, "aria-label": "The invite link", spellcheck: "false" });
+              shown.replaceChildren(h("p", { className: "notice", text: "The invite link. Copy it now: it won't be shown again." }), h("div", { className: "inline-form" }, box, copyButton(url)));
+              box.select();
+              note.input.value = "";
+              await render();
+            } catch (err) {
+              status.set(`Couldn't create an invite link: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        note.el,
+        h("div", { className: "field" }, h("span", { text: "Sign-ups" }), uses.el),
+        h("div", { className: "field" }, h("span", { text: "Valid for" }), days.el),
+        h("button", { type: "submit", id: "make-invite", text: "Create invite link" }),
+      ),
+      status.el,
+    ),
+  );
+  await render();
+}

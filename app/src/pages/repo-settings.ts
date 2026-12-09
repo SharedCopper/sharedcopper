@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// /<org>/<repo>/-/settings: a repo's settings, for its org's owners (GET /api/repos/<org>/<repo>/access says who
+// may change them; everyone else sees why not). Its name and description; its visibility, within what the
+// server and its org allow; its URL name (a rename) and its org (a transfer): the old URLs redirect; its git
+// mirror (the repo's one KiCad project's: /api/projects/<id>/mirror); and deleting it to the server's trash.
+
+import type { Me, OrgPage } from "../account-types";
+import type { RepoInfo } from "../repo-urls";
+import { api, card, confirmInline, field, h, segmented, statusLine, time } from "./ui";
+
+interface Access {
+  signedIn: boolean;
+  admin: boolean;
+}
+
+interface MirrorInfo {
+  label: string;
+  webUrl: string;
+  branch: string;
+  lastOk: number | null;
+  status: { at: number; result: string; message: string } | null;
+}
+
+export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, slug: string) {
+  const path = `/api/repos/${encodeURIComponent(org)}/${encodeURIComponent(slug)}`;
+  let repo: RepoInfo;
+  try {
+    repo = await api<RepoInfo>(path);
+  } catch (e) {
+    if ((e as { status?: number }).status !== 404) throw e;
+    main.append(h("h1", { text: "Not found" }), h("p", { text: `There's no repository ${org}/${slug}, or you can't see it.` }));
+    return;
+  }
+  // (A renamed repo found by its old name: its settings are at the new one)
+  if (repo.org !== org || repo.slug !== slug) {
+    location.replace(`${repo.url}/-/settings`);
+    return;
+  }
+  document.title = `Settings · ${repo.org}/${repo.slug} · SharedCopper`;
+  const access = await api<Access>(`${path}/access`);
+  main.append(
+    h("header", { className: "page-head" }, h("h1", {}, h("a", { href: repo.url, text: `${repo.org}/${repo.slug}` })), h("span", { className: "muted", text: "Settings" })),
+  );
+  if (!access.admin) {
+    main.append(card("Settings", h("p", { text: access.signedIn ? `Only owners of ${repo.org} can change this repository's settings.` : "Sign in as an owner of its organization to change this repository's settings." })));
+    return;
+  }
+  const orgPage = await api<OrgPage>(`/api/orgs/${encodeURIComponent(repo.org)}`);
+  const patch = (body: Record<string, unknown>) => api<RepoInfo>(path, { method: "PATCH", body });
+
+  // ---- General: name and description
+  const name = field("Display name", { id: "repo-name", value: repo.name, maxlength: "200" });
+  const description = field("Description", { id: "repo-description", value: repo.description ?? "", maxlength: "2000" });
+  const general = statusLine();
+  main.append(
+    card(
+      "General",
+      h(
+        "form",
+        {
+          className: "stack-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            try {
+              repo = await patch({ name: name.input.value.trim() || repo.slug, description: description.input.value.trim() || null });
+              general.set("Saved.");
+            } catch (err) {
+              general.set(`Not saved: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        name.el,
+        description.el,
+        h("button", { type: "submit", text: "Save" }),
+      ),
+      general.el,
+    ),
+  );
+
+  // ---- Visibility: public needs the server and the org to allow it
+  const why = !orgPage.publicRepos
+    ? "This server doesn't allow public repositories."
+    : !orgPage.org.allowPublicRepos
+      ? `${orgPage.org.name} doesn't allow public repositories.`
+      : undefined;
+  const whyNote = !why
+    ? null
+    : orgPage.publicRepos
+      ? h("p", { className: "muted small" }, `${why} Its owners can change that in `, h("a", { href: `/${encodeURIComponent(repo.org)}#settings`, text: "its settings" }), ".")
+      : h("p", { className: "muted small", text: why });
+  const seen = statusLine();
+  const vis = segmented<"private" | "public">(
+    "Visibility",
+    [
+      { value: "private", label: "Private" },
+      { value: "public", label: "Public", disabled: why },
+    ],
+    repo.visibility,
+    async (v) => {
+      seen.set("");
+      try {
+        repo = await patch({ visibility: v });
+        seen.set(v === "public" ? "Public: anyone can read it, signed in or not." : `Private: only ${repo.org}'s members can read it.`);
+      } catch (err) {
+        vis.set(repo.visibility);
+        seen.set(`Not changed: ${(err as Error).message}`, true);
+      }
+    },
+  );
+  main.append(
+    card(
+      "Visibility",
+      vis.el,
+      whyNote,
+      repo.visibility === "public" && why ? h("p", { className: "muted small", text: "It's set to public, but only members can read it until public repositories are allowed again." }) : null,
+      seen.el,
+    ),
+  );
+
+  // ---- Rename and transfer: the old URLs (pages and git) keep redirecting
+  const slugField = field("URL name", { id: "repo-slug", value: repo.slug, maxlength: "39" });
+  const renamed = statusLine();
+  const targets = me.orgs.filter((o) => o.slug !== repo.org && (o.role === "owner" || o.role === "editor"));
+  let target = targets[0]?.slug ?? "";
+  const moved = statusLine();
+  const transfer = h("button", { type: "button", className: "danger-btn", id: "transfer", text: "Transfer", disabled: !targets.length });
+  // (It names the destination chosen beside the button, so it's built on each press)
+  const transferPrompt = () => {
+    const to = targets.find((o) => o.slug === target);
+    const editorThere = to?.role !== "owner";
+    return (
+      `Transfer ${repo.org}/${repo.slug} to ${target}? Members of ${target} will get access instead of ${repo.org}'s. Old links and Git remotes redirect to the new place.` +
+      (editorThere ? ` You're an editor of ${target}, not an owner, so you won't be able to change these settings afterward.` : "")
+    );
+  };
+  if (targets.length)
+    confirmInline(transfer, {
+      prompt: transferPrompt,
+      confirm: "Transfer",
+      run: async () => {
+        const ownerThere = targets.find((o) => o.slug === target)?.role === "owner";
+        repo = await patch({ org: target });
+        location.href = ownerThere ? `${repo.url}/-/settings` : repo.url;
+      },
+    });
+  main.append(
+    card(
+      "Repository URL and organization",
+      h(
+        "form",
+        {
+          className: "inline-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const to = slugField.input.value.trim();
+            if (to === repo.slug) return;
+            try {
+              repo = await patch({ slug: to });
+              location.href = `${repo.url}/-/settings`;
+            } catch (err) {
+              renamed.set(`Not renamed: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        slugField.el,
+        h("button", { type: "submit", id: "rename", text: "Rename" }),
+      ),
+      h("p", { className: "muted small", text: "Lowercase letters, digits, and hyphens. Old links and Git remotes keep working." }),
+      renamed.el,
+      h("h3", { text: "Transfer" }),
+      targets.length
+        ? h(
+            "div",
+            { className: "inline-form" },
+            segmented(
+              "To",
+              targets.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug })),
+              target,
+              (v) => (target = v),
+            ).el,
+            transfer,
+          )
+        : h("p", { className: "muted", text: "You need to be an editor or owner of another organization to transfer this repository." }),
+      moved.el,
+    ),
+  );
+
+  // ---- Mirror: the repo's one project's (B3c)
+  if (repo.projects.length === 1) await mirrorCard(main, repo.projects[0].id);
+
+  // ---- Delete
+  const del = h("button", { type: "button", className: "danger-btn", id: "delete-repo", text: "Delete this repository" });
+  confirmInline(del, {
+    prompt: `Delete ${repo.org}/${repo.slug}? Its projects and boards go to the server's trash (an admin can restore them), and it's gone for everyone.`,
+    confirm: `Delete ${repo.slug}`,
+    run: async () => {
+      await api(path, { method: "DELETE" });
+      location.href = `/${encodeURIComponent(repo.org)}`;
+    },
+  });
+  main.append(h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), del));
+}
+
+/** The project's git mirror on GitHub (the server's GitHub App) or another host (a token): set, synced, removed. */
+async function mirrorCard(main: HTMLElement, project: string) {
+  const path = `/api/projects/${encodeURIComponent(project)}/mirror`;
+  const body = h("div");
+  const status = statusLine();
+  main.append(card("Mirror", h("p", { className: "muted", text: "Keep a copy on GitHub or another Git host in sync: SharedCopper pushes its commits there and pulls in commits pushed there." }), body, status.el));
+
+  async function render() {
+    let m: MirrorInfo | null = null;
+    try {
+      m = await api<MirrorInfo>(path);
+    } catch (e) {
+      if ((e as { status?: number }).status !== 404) throw e;
+    }
+    if (m) {
+      const s = m.status;
+      const sync = h("button", {
+        type: "button",
+        className: "quiet-btn",
+        text: "Sync now",
+        onclick: async () => {
+          status.set("Syncing…");
+          try {
+            const r = await api<{ result: string; message: string }>(`${path}/sync`, { method: "POST" });
+            status.set(`${r.result}: ${r.message}`, r.result === "error");
+            await render();
+          } catch (e) {
+            status.set(`Didn't sync: ${(e as Error).message}`, true);
+          }
+        },
+      });
+      const remove = h("button", { type: "button", className: "link-btn danger", text: "Stop mirroring" });
+      confirmInline(remove, {
+        prompt: "Stop mirroring? Nothing is deleted on the other side.",
+        confirm: "Stop mirroring",
+        run: async () => {
+          await api(path, { method: "DELETE" });
+          await render();
+        },
+      });
+      body.replaceChildren(
+        h("p", {}, "Mirrored to ", h("a", { href: m.webUrl, target: "_blank", rel: "noopener", text: m.label }), ` (branch ${m.branch}).`),
+        h("p", { className: "muted small" }, s ? `${s.result}: ${s.message} · ` : "Not synced yet", s ? time(s.at) : null),
+        h("div", { className: "inline-form" }, sync, remove),
+      );
+      return;
+    }
+    let kind: "github-app" | "token" = "github-app";
+    const repoField = field("GitHub repository", { id: "mirror-repo", placeholder: "owner/name" });
+    const urlField = field("Git URL", { id: "mirror-url", placeholder: "https://git.example.com/owner/name.git" });
+    // (A text field: an access token pasted once, not a password, and the pages have no password fields)
+    const tokenField = field("Token", { id: "mirror-token", className: "secret" });
+    const userField = field("Username (if required)", { id: "mirror-user" });
+    const branch = field("Branch", { id: "mirror-branch", value: "master" });
+    const app = h(
+      "div",
+      {},
+      repoField.el,
+      h("p", { className: "muted small" }, "Requires push access to that repository and a linked GitHub account in ", h("a", { href: "/settings", text: "Settings" }), "."),
+    );
+    const tok = h("div", { hidden: true }, urlField.el, tokenField.el, userField.el, h("p", { className: "muted small", text: "The token is kept encrypted on the server and only used to push and fetch." }));
+    const kinds = segmented<"github-app" | "token">(
+      "Mirror with",
+      [
+        { value: "github-app", label: "GitHub" },
+        { value: "token", label: "Another host (a token)" },
+      ],
+      kind,
+      (v) => {
+        kind = v;
+        app.hidden = v !== "github-app";
+        tok.hidden = v !== "token";
+      },
+    );
+    body.replaceChildren(
+      h(
+        "form",
+        {
+          className: "stack-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const config =
+              kind === "github-app"
+                ? { kind, repo: repoField.input.value.trim(), branch: branch.input.value.trim() || undefined }
+                : { kind, url: urlField.input.value.trim(), token: tokenField.input.value, username: userField.input.value.trim() || undefined, branch: branch.input.value.trim() || undefined };
+            try {
+              await api(path, { method: "PUT", body: config });
+              status.set("Mirror saved. Starting the first sync…");
+              await render();
+            } catch (err) {
+              status.set(`Not set: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        kinds.el,
+        app,
+        tok,
+        branch.el,
+        h("button", { type: "submit", id: "set-mirror", text: "Set up mirror" }),
+      ),
+    );
+  }
+  await render();
+}
