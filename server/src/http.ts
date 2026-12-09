@@ -59,7 +59,8 @@ export function repoCacheHeaders(r: { repoId: string; orgId: string; readableSig
   return cacheHeaders(r.immutable ? "immutable" : "public", [`repo-${r.repoId}`, `org-${r.orgId}`]);
 }
 
-const types: Record<string, string> = {
+/** Content types by file extension (static files, render files). */
+export const types: Record<string, string> = {
   ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
   ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",

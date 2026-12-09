@@ -100,6 +100,12 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   most daily). The mirror's fetch leaves it out (`^refs/heads/sharedcopper/renders`), so its copy doesn't keep
   the replaced commit. Before B3d-3 the renders were in `.sharedcopper/renders/` on master (each board
   change added about 350 KB of PNGs to every clone's history); SharedCopper's next commit removes them.
+- **Large files and releases (2026-12-08, user):** a file over the host's limit (100 MB) goes to the server's
+  BlobStore (`projects/<id>/renders/<sha256>`), listed in `index.json` (`large`) and linked from the branch's
+  README.md. Each release tag keeps its renders on SharedCopper only (`refs/sharedcopper/releases/<tag>`, hidden,
+  never pushed), listed on the branch; mirrors and clones don't grow with releases. Served by
+  `/api/projects/<id>/renders/<file>` and `/api/projects/<id>/releases/<tag>/<file>`. Store files no renders
+  commit lists are dropped with the git prune.
 - **Renders:** `pcb-front.svg`, `pcb-back.svg` (mirrored) and `schematic.svg` (the root sheet), drawn by
   the server's core as jobs (`pcb export svg` with the board area only, `pcb export stats`, `sch export svg
   --pages 1`) from the state's own KiCad 10.0 files. KiCad's SVG title carries the plot's date; it is

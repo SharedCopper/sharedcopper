@@ -310,6 +310,16 @@ try {
     b2.parents === "" && new RegExp(`${bd.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(details2) && details2.includes("- [pcb.step](pcb.step): STEP 3D model of the board and parts, for mechanical CAD") && details2.includes("## Missing 3D models"),
     details2,
   );
+  const servedStep = await fetch(`${base}/api/projects/${id}/renders/pcb.step`);
+  const stepBytes = Buffer.from(await servedStep.arrayBuffer());
+  const servedSvg = await fetch(`${base}/api/projects/${id}/renders/pcb-front.svg`);
+  await servedSvg.arrayBuffer();
+  const missing = await fetch(`${base}/api/projects/${id}/renders/nope.step`);
+  check(
+    "renders: SharedCopper serves the latest too (the STEP as a download, an SVG as an image)",
+    stepBytes.equals(b2.file("pcb.step")) && /attachment/.test(servedStep.headers.get("content-disposition") ?? "") && servedSvg.headers.get("content-type") === "image/svg+xml" && missing.status === 404,
+    { step: [servedStep.status, stepBytes.length], svg: servedSvg.headers.get("content-type"), missing: missing.status },
+  );
   const db = Buffer.concat([join(data, "sharedcopper.db"), join(data, "sharedcopper.db-wal")].filter(existsSync).map((p) => readFileSync(p)));
   check("token mirror: the token isn't in the database in clear", db.length > 0 && !db.includes(TOKEN));
   check("token mirror: git authenticated as the token's user", hostLog().some((e) => e.git === "gl/acme/board" && e.user === "sc-bot") && !hostLog().some((e) => e.git === "gl/acme/board" && e.user === "refused" && e.auth === "basic"));

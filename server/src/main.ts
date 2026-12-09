@@ -115,6 +115,9 @@
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
 // or {kind: "token", url, token, username?}, branch?, by?); POST /api/projects/<id>/mirror/sync (sync now,
 // answers the outcome). Synced daily and after each named version; see docs/deploy.md "Mirrors".
+// Renders (git-readme.ts, made at mirror syncs): GET /api/projects/<id>/renders/<file> (the latest, as on the
+// mirror's sharedcopper/renders branch, or kept here when too large for git) and
+// GET /api/projects/<id>/releases/<tag>/<file> (a release tag's, kept here only).
 // Pages: / (the repo, project and board lists, and the upload), /new (the upload alone: a new repo), a repo's
 // pages (above, with /<org>/<repo>/-/settings), /login, /settings, /<org> (the account pages: accounts-http.ts
 // gives them /api/sign-in-methods, /api/me and /api/orgs/<org>), /?doc=<id> (a board by id: the --doc documents),
@@ -153,7 +156,7 @@ import { AccountsDb, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
-import { bad, cacheHeaders, isolation, json, readJson, sendFile } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readJson, sendFile, types } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import type { DocGate } from "./doc-host.ts";
@@ -323,6 +326,10 @@ if (projects && db) {
     source: new ProjectGitSource({ projects, host, jobs, core, renderer }),
     commits: new DbGitCommitStore(db),
     maxBytes: cfg.maxUploadBytes,
+    // Render files too large for git (B3d-3) go to the blob store
+    blobs,
+    // README.md links to the renders served from here (/api/projects/<id>/renders/...)
+    publicUrl,
     // README.md links to the project's page
     projectUrl: publicUrl
       ? async (id) => {
@@ -1229,6 +1236,25 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       return res.end(data);
     }
     return json(res, 404, { error: "unknown endpoint" });
+  }
+
+  if ((what === "renders" && parts.length === 5) || (what === "releases" && parts.length >= 6)) {
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+    const name = parts[parts.length - 1];
+    const data = gitBridge ? await gitBridge.renderFile(id, what === "releases" ? parts.slice(4, -1).join("/") : null, name) : null;
+    if (!data) return json(res, 404, { error: what === "renders" ? "no such render" : "no such release render" });
+    const ext = name.slice(name.lastIndexOf("."));
+    res.writeHead(200, {
+      ...isolation,
+      // (an SVG plot as an image, not a page: no script runs from it)
+      "Content-Type": types[ext] ?? "application/octet-stream",
+      ...(ext === ".svg" ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
+      ...(types[ext] ? {} : { "Content-Disposition": `attachment; filename="${name.replace(/[^\w.-]/g, "_")}"` }),
+      "Content-Length": String(data.length),
+      // (By name: the latest changes; caching per the repo's visibility, as the rest of its data)
+      ...(await dataHeaders(repo)),
+    });
+    return res.end(req.method === "HEAD" ? undefined : data);
   }
 
   if (what === "files") {
