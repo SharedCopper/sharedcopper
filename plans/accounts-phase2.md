@@ -156,6 +156,9 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        `sha256:94ae7376…`, pinned in the stack commit (`b4d55dd3`). **The ghcr package is private** (new org
        packages start private; anonymous pull 401s): Cameron makes it public in the package settings, the step
        after the GitHub App.
+       **Pushed 2026-12-09** (user: "yes, you may push"): ops `7ca9a9c4` + `39dac275` on master. **Not deployed**:
+       all 11 ops workflows (Cloudflare and Server Deploys included) are `disabled_manually`, so neither ran.
+       Package made public (org setting "Package creation: Public" first); anonymous pull 200.
        d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
           loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
           `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
