@@ -36,6 +36,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `scripts/fonts.sh` while ftp.gnu.org is down or slow.
 - **Why it matters:** every deploy depends on one host that isn't ours being up.
 
+## Image build fails when snapshot.ubuntu.com is unavailable
+
+- **What:** `apt-get update --snapshot` fails with `503 Service Unavailable` from snapshot.ubuntu.com.
+  Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI run 48269841871 (`8798107`, the
+  "Build the dependencies and KiCad's libraries" step); a direct probe returned HTTP 500 for over
+  an hour afterwards.
+- **Repro:** build the image (`docker build .`) while snapshot.ubuntu.com is down.
+- **Why it matters:** like ftp.gnu.org above, every image build and deploy depends on a host that
+  isn't ours being up.
+
 ## DRC marker position differs between wasm and native on two boards
 
 - **What:** violation *counts* match, but on `api_kitchen_sink` (1 marker) and `tinytapeout-demo`
