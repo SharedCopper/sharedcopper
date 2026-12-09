@@ -35,6 +35,8 @@ export interface WriteContext {
    *  stackup (IDX: copper and keepout heights) and no reference designators of unchanged footprints (a hole's
    *  owner). Without it the writer leaves those out. */
   model?: McadModel;
+  /** A person's note on a proposal (IDX: the header's Description), when the writer is a person's tool. */
+  comment?: string;
 }
 
 /** A peer's change proposal, read: each change as the core applies it, with the peer's id for it. */
@@ -49,6 +51,8 @@ export interface ReadProposal {
    *  proposal's own change list). JSON-serializable: the exchange stores the ReadProposal and hands it back to
    *  writeAnswer. */
   echo?: unknown;
+  /** The person's note on the proposal, if the message carries one ("Shifted U3 to clear the boss"). */
+  comment?: string;
 }
 
 export interface ReadChange {

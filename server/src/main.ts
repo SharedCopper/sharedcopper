@@ -68,7 +68,9 @@
 // compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
 // (that plan's result board, kept a few minutes). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
-// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers, IDX baselines, proposals both ways and their answers.
+// /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers (an add-in's calls carry its link code), IDX baselines,
+// proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
+// History plan, answered as one group).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
@@ -254,7 +256,8 @@ if (gitBridge && db && projects) {
 }
 
 // MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
-const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad) : null;
+// pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
+const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
