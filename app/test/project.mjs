@@ -851,7 +851,7 @@ try {
     await b.ctx.close();
     step({
       name: "P20 editor menu (Board Setup…, Edit Text and Graphics Properties… and Fabrication Outputs… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === "Board Setup…,Edit Text and Graphics Properties…,Fabrication Outputs…,Update Files…,Delete project…" && projectMenuClosed && boardMenu.join() === "Board Setup…,Edit Text and Graphics Properties…,Fabrication Outputs…,Download Project File,Delete board…" &&
+      ok: projectMenu.join() === "Board Setup…,Edit Text and Graphics Properties…,Fabrication Outputs…,Link MCAD tool…,Update Files…,Delete project…" && projectMenuClosed && boardMenu.join() === "Board Setup…,Edit Text and Graphics Properties…,Fabrication Outputs…,Link MCAD tool…,Download Project File,Delete board…" &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
