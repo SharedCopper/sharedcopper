@@ -156,7 +156,10 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        and doesn't imply errors; the branch README links back to SharedCopper; "whenever the schematic or PCB
        changes" for "they". Kept: "schematic version N" (every SharedCopper commit and trailer says "version"),
        the error wording (from git-source.ts), and no sheet count on master (its section is fixed text).
-8. [ ] **Current.** Committed and pushed to `t3/pcb-3d-export`; ask before merging.
+8. [x] Merged to master (user approved, 2026-12-08): `cfbbe0d`, then the merge `d621cdd`. Master's board module
+       moved the schematic bindings to embind_sch.cpp, so kicad-web-core-mcad now lists it too (without it the
+       worker's schLoad was missing). git-test, mirror-test and overlay pass on sentinel after the merge.
+9. [ ] **Current.** Delete the temp repo `cinderblock/tmp-sharedcopper-model-ref` (ask first).
 
 ## Findings / gotchas
 
