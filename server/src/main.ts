@@ -42,8 +42,9 @@
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     sign in with Google (an OAuth client; needs PUBLIC_URL); both or neither
 //   OIDC_PROVIDERS                             sign in with OIDC providers: <id>[,<id>...], each with OIDC_<ID>_NAME,
 //                                              _DISCOVERY_URL, _CLIENT_ID, _CLIENT_SECRET (all required; needs PUBLIC_URL)
-//   SIGNUP (invite)                            invite: a new account needs an invite (/join/<code>; the first account
-//                                              is the admin and needs none); open: anyone may sign up
+//   SIGNUP (invite)                            invite: a new account needs an invite (/join/<code>); open: anyone may
+//                                              sign up. Either way the first account is the admin and needs the
+//                                              one-time setup code the log prints while there are no users (/setup/<code>)
 //   PUBLIC_REPOS / --public-repos              required with a data dir: allow (a repo may be public: readable signed
 //                                              out, cached at the edge, when its org allows it too) or deny (access.ts)
 //   CACHE_PURGE                                required with PUBLIC_REPOS=allow: cloudflare (CLOUDFLARE_ZONE_ID and
@@ -69,7 +70,8 @@
 //
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
-// accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link),
+// accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
+// (the first account's setup link),
 // /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>), GET /api/sign-in-methods,
 // GET /api/me, GET /api/orgs/<org>, POST /api/orgs/<org>/invitations {handle, role} (owners);
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
@@ -154,7 +156,7 @@ import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
-import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
+import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile, types } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
@@ -275,6 +277,8 @@ const { host, db, blobs, boards: store, projects } = await openData({
 // Accounts (auth.ts), with a data dir: sign-in, sessions, organizations, git tokens, at /api/auth/*;
 // organizations and repos (accounts-db.ts)
 let auth: Auth | null = null;
+/** The first account's setup code (auth.ts SetupCode), with a data dir. */
+let setup: SetupCode | null = null;
 let accounts: AccountsDb | null = null;
 // Who may do what with a repo (access.ts), and the edge cache's purger
 let access: Access | null = null;
@@ -300,7 +304,17 @@ if (db) {
   const edge = cachePurgerFromEnv(env, publicRepos);
   purger = edge;
   console.log(`access: public repos ${publicRepos ? `allowed (PUBLIC_REPOS); edge cache purge: ${edge.name} (CACHE_PURGE)` : "denied (PUBLIC_REPOS): every repo needs a sign-in"}`);
+  // No users yet: the first account (the server's admin) needs the one-time setup code, printed here until it's used
+  setup = new SetupCode(resolve(cfg.dataDir!));
+  if ((await accounts.userCount()) === 0) {
+    const code = setup.ensure();
+    console.log(
+      `accounts: no users yet; the first account needs the setup code ${code}: ${cfg.publicUrl ?? "http://<this server>"}/setup/${code} ` +
+        `(then sign up; it is used once. Or make the admin with admin.ts user add --admin)`,
+    );
+  } else setup.remove();
   auth = new Auth(accounts, settings, {
+    setup,
     // An org's settings changed (allowPublicRepos among them): who may read its repos signed out may have too
     orgChanged: async (orgId) => {
       await edge.purge([`org-${orgId}`]);
@@ -1420,8 +1434,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (!auth) return json(res, 400, { error: "this server has no data dir; accounts are off" });
     return auth.handler(req, res);
   }
-  // Invites (/join/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl }, req, res, parts))) return;
+  // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
+  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);

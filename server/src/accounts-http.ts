@@ -6,6 +6,9 @@
 //                         (auth.ts INVITE_COOKIE), then goes to the sign-in page (/login), where the sign-up is.
 //                         404 for a code that's used up, expired or unknown; a browser goes to
 //                         /login?error=invite_invalid instead, which says so
+//   GET /setup/<code>     the first account's setup link (auth.ts SetupCode, printed in the server's log while it has
+//                         no users): as /join, the code kept in an HttpOnly cookie (SETUP_COOKIE) for the first
+//                         sign-up; a wrong code, or a server with users, is /login?error=setup_invalid (a 404)
 //   /api/invites          server admins only: GET (the invites, without codes), POST {uses?, days?, note?}
 //                         -> 201 {invite, code, url}, DELETE /api/invites/<id>
 //   GET /api/sign-in-methods                what the sign-in page offers (SignInMethods)
@@ -26,7 +29,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
 import type { Access } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
-import { INVITE_COOKIE, type Auth, type OrgRole } from "./auth.ts";
+import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
 import { cacheHeaders, isolation, json, readJson } from "./http.ts";
 import { repoSummaries } from "./repo-http.ts";
 
@@ -36,12 +39,18 @@ export interface AccountsHttp {
   access: Access;
   /** PUBLIC_URL: invite links, and whether the cookie is Secure. */
   publicUrl: string | null;
+  /** The first account's setup code (auth.ts). */
+  setup: SetupCode;
 }
 
 /** Answer @a req if it is one of these routes (@a parts: its path's segments); whether it was. */
 export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<boolean> {
   if (parts[0] === "join" && parts.length === 2) {
     await join(d, req, res, parts[1]);
+    return true;
+  }
+  if (parts[0] === "setup" && parts.length === 2) {
+    await setupLink(d, req, res, parts[1]);
     return true;
   }
   if (parts[0] === "api" && parts[1] === "invites" && parts.length <= 3) {
@@ -85,6 +94,7 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
   const s = d.auth.settings;
   const on = !!s.publicUrl;
   const code = cookie(req, INVITE_COOKIE);
+  const firstAccount = (await d.accounts.userCount()) === 0;
   const body: SignInMethods = {
     passkey: on,
     github: on && !!s.github,
@@ -92,7 +102,8 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
     oidc: on ? s.oidc.map((p) => ({ id: p.id, name: p.name })) : [],
     signup: s.signup,
     invited: !!code && (await d.accounts.validInvite(code)) !== null,
-    firstAccount: (await d.accounts.userCount()) === 0,
+    firstAccount,
+    setup: firstAccount && d.setup.matches(cookie(req, SETUP_COOKIE)),
   };
   json(res, 200, body);
 }
@@ -185,6 +196,26 @@ async function join(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, 
     ...isolation,
     ...cacheHeaders("private"),
     "Set-Cookie": `${INVITE_COOKIE}=${encodeURIComponent(code)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`,
+    Location: "/login",
+  });
+  res.end();
+}
+
+/** The first account's setup link: as join(), for the setup code. */
+async function setupLink(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, code: string) {
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  if ((await d.accounts.userCount()) !== 0 || !d.setup.matches(code)) {
+    if (/\btext\/html\b/.test(req.headers.accept ?? "")) {
+      res.writeHead(302, { ...isolation, ...cacheHeaders("private"), Location: "/login?error=setup_invalid" });
+      return res.end();
+    }
+    return json(res, 404, { error: "this setup link isn't valid: the server's first account exists already, or the code is wrong" });
+  }
+  const secure = d.publicUrl?.startsWith("https:") ? "; Secure" : "";
+  res.writeHead(302, {
+    ...isolation,
+    ...cacheHeaders("private"),
+    "Set-Cookie": `${SETUP_COOKIE}=${encodeURIComponent(code)}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${secure}`,
     Location: "/login",
   });
   res.end();

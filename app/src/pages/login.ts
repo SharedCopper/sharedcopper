@@ -3,7 +3,9 @@
 // /login: sign in, or create an account. No passwords, ever: a passkey, GitHub, Google, or the server's OIDC
 // providers (GET /api/sign-in-methods says which). A new account needs an invite (SIGNUP=invite, the default):
 // /join/<code> keeps it in a cookie and comes here; a provider's callback without one comes back with
-// ?error=invite_required, a dead invite link with ?error=invite_invalid. ?next=<path> is where to go after.
+// ?error=invite_required, a dead invite link with ?error=invite_invalid. The first account on a server (its admin)
+// needs the setup code the server prints in its log instead: /setup/<code> keeps it the same way (?error=
+// setup_required without it, ?error=setup_invalid for a wrong or used one). ?next=<path> is where to go after.
 
 import type { Me, SignInMethods } from "../account-types";
 import { authClient } from "./auth-client";
@@ -18,6 +20,8 @@ function nextPath(): string {
 const ERRORS: Record<string, string> = {
   invite_required: "You need an invite to create an account here. Open the invite link you were sent, then sign up. Already have an account? Sign in with the passkey or account you used before.",
   invite_invalid: "That invite link doesn't work anymore: it was used up or it expired. Ask whoever sent it for a new one.",
+  setup_required: "The first account here needs the server's setup code. Open the setup link from the server's log, then create your account.",
+  setup_invalid: "That setup link doesn't work: the code is wrong, or this server's first account already exists. Check the server's log for the current link.",
 };
 
 export async function loginPage(main: HTMLElement, me: Me) {
@@ -83,9 +87,12 @@ export async function loginPage(main: HTMLElement, me: Me) {
   const signInCard = card("Sign in", providers, status.el);
 
   // A new account
-  const canSignUp = m.signup === "open" || m.invited || m.firstAccount;
+  const canSignUp = m.firstAccount ? m.setup : m.signup === "open" || m.invited;
   if (!canSignUp) {
-    main.append(signInCard, card("New here?", h("p", { text: "This server is invite-only. Open your invite link to create an account." })));
+    const why = m.firstAccount
+      ? card("New server?", h("p", { text: "This server has no accounts yet. The first one is its admin and needs the setup code: open the setup link the server printed in its log, then create your account here." }))
+      : card("New here?", h("p", { text: "This server is invite-only. Open your invite link to create an account." }));
+    main.append(signInCard, why);
     return;
   }
   const name = field("Your name", { id: "signup-name", maxlength: "100", autocomplete: "name" });

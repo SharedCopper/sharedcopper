@@ -4,7 +4,8 @@
 // fresh database, without the core, through the same Node handlers main.ts mounts:
 //
 //  - no passwords: better-auth's email and password endpoints answer 404
-//  - the first account (here an OIDC sign-up, no invite) is the server's admin; later ones need an invite
+//  - the first account (here an OIDC sign-up, no invite) needs the server's one-time setup code (/setup/<code>) and
+//    is its admin, the code gone after; later ones need an invite
 //  - OIDC sign-in end to end against a mock issuer (oauth2-mock-server: discovery, PKCE, nonce, ID token)
 //  - the invite gate: no invite cookie → refused; /join/<code> → allowed once, the use consumed; used up or
 //    expired → refused, and /join says so; /api/invites is for admins only
@@ -39,7 +40,7 @@ import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts"
 import { Access, type AccessScope } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { accountsRoute } from "../src/accounts-http.ts";
-import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIGN_IN_METHOD, oidcProviders, PASSKEY_EMAIL_DOMAIN, signupPolicy, type AuthSettings } from "../src/auth.ts";
+import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIGN_IN_METHOD, oidcProviders, PASSKEY_EMAIL_DOMAIN, SETUP_REQUIRED, SetupCode, signupPolicy, type AuthSettings } from "../src/auth.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 
@@ -61,12 +62,14 @@ let server: Auth;
 /** What the server was told about access changes (AuthHooks.accessChanged). */
 const accessChanges: AccessScope[] = [];
 let settings: AuthSettings;
+/** The first account's setup code, as main.ts makes it on a server with no users. */
+const setup = new SetupCode(dir);
 let ctx: Awaited<ReturnType<typeof betterAuth>["$context"]> & { test: { login(o: { userId: string }): Promise<{ headers: Headers }> } };
 const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl, setup }, req, res, parts)) return;
     res.writeHead(404).end();
   })();
 });
@@ -85,7 +88,8 @@ before(async () => {
     oidc: [{ id: "mock", name: "Mock IdP", discoveryUrl: `${issuer.issuer.url}/.well-known/openid-configuration`, clientId: "sharedcopper", clientSecret: "s3cret" }],
     signup: "invite",
   };
-  server = new Auth(accounts, settings, { accessChanged: async (scope) => void accessChanges.push(scope) });
+  setup.ensure();
+  server = new Auth(accounts, settings, { accessChanged: async (scope) => void accessChanges.push(scope), setup });
   const options = authOptions(accounts, settings);
   ctx = (await betterAuth({ ...options, plugins: [...options.plugins, testUtils()] }).$context) as unknown as typeof ctx;
 });
@@ -253,15 +257,43 @@ test("no passwords: email and password sign-up and sign-in are 404", async () =>
 });
 
 let adminJar: Jar;
-test("the first account needs no invite and is the server's admin (OIDC end to end)", async () => {
+test("the first account needs the setup code, no invite, and is the server's admin (OIDC end to end)", async () => {
   assert.equal(await accounts.userCount(), 0);
+  const code = setup.current()!;
+  assert.match(code, /^[A-Za-z0-9_-]{24}$/);
+  assert.equal(setup.ensure(), code, "kept: a restart doesn't change it");
+  const first = { sub: "first", email: "first@corp.example", email_verified: true, name: "First Admin", preferred_username: "firstadmin" };
+
+  // Without the code (a stranger who found the server first): refused, nothing made
+  const stranger = new Jar();
+  let to = await oidcSignIn(stranger, { ...first, sub: "stranger", email: "stranger@corp.example" });
+  assert.equal(to, `/login?error=${SETUP_REQUIRED}`);
+  assert.equal(await accounts.userCount(), 0);
+  // A wrong code: the page says so, no cookie
+  const wrong = await stranger.fetch("/setup/not-the-code", { headers: { accept: "text/html" } });
+  assert.equal(wrong.headers.get("location"), "/login?error=setup_invalid");
+  assert.equal((await stranger.fetch("/setup/not-the-code")).status, 404);
+  assert.equal(((await (await stranger.fetch("/api/sign-in-methods")).json()) as SignInMethods).setup, false);
+  to = await oidcSignIn(stranger, { ...first, sub: "stranger", email: "stranger@corp.example" });
+  assert.equal(to, `/login?error=${SETUP_REQUIRED}`);
+
+  // The setup link from the server's log: kept in a cookie for the sign-up, then the admin
   adminJar = new Jar();
-  const to = await oidcSignIn(adminJar, { sub: "first", email: "first@corp.example", email_verified: true, name: "First Admin", preferred_username: "firstadmin" });
+  const link = await adminJar.fetch(`/setup/${code}`);
+  assert.equal(link.status, 302);
+  assert.equal(link.headers.get("location"), "/login");
+  const m = (await (await adminJar.fetch("/api/sign-in-methods")).json()) as SignInMethods;
+  assert.deepEqual([m.firstAccount, m.setup], [true, true]);
+  to = await oidcSignIn(adminJar, first);
   assert.equal(new URL(to, base).pathname, "/done");
   const s = await sessionOf(adminJar);
   assert.equal(s?.user.email, "first@corp.example");
   assert.equal(s?.user.role, "admin");
   assert.equal((await accounts.personalOrg(s!.user.id))?.slug, "firstadmin");
+  // Used once: gone, the cookie cleared, the link dead
+  assert.equal(setup.current(), null);
+  assert.equal(adminJar.cookies.has("sc_setup"), false);
+  assert.equal((await adminJar.fetch(`/setup/${code}`)).status, 404);
 });
 
 test("sign-up needs an invite: refused without, allowed once with, refused when used up or expired", async () => {
@@ -456,7 +488,7 @@ test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations
   };
   // Sign-in methods: what's configured; whether this browser holds a usable invite
   let m = (await getJson<SignInMethods>("/api/sign-in-methods")).body;
-  assert.deepEqual(m, { passkey: true, github: false, google: false, oidc: [{ id: "mock", name: "Mock IdP" }], signup: "invite", invited: false, firstAccount: false });
+  assert.deepEqual(m, { passkey: true, github: false, google: false, oidc: [{ id: "mock", name: "Mock IdP" }], signup: "invite", invited: false, firstAccount: false, setup: false });
   const { code } = await accounts.createInvite({ createdBy: null, uses: 1, days: 1 });
   const jar = new Jar();
   await jar.fetch(`/join/${code}`);

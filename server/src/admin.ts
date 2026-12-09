@@ -5,6 +5,7 @@
 //   node server/src/admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]
 //       A user (as sign-up makes one: their personal org from the login, email or name), or the one with
 //       that email already; --admin makes them a server admin (invites). Prints {"user": <id>, "org": <slug>}.
+//       Needs no setup code (the first account's, through the pages: auth.ts SetupCode), and makes it unneeded.
 //
 //   node server/src/admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer
 //       Make the user with that email a member of the org with that role (or change their role there). Prints
@@ -22,7 +23,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AccountsDb } from "./accounts-db.ts";
-import { authOptions, authSecret, roles, type OrgRole } from "./auth.ts";
+import { authOptions, authSecret, roles, SetupCode, type OrgRole } from "./auth.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
 
 const { values, positionals } = parseArgs({
@@ -73,6 +74,8 @@ try {
     if (values.admin && (user as { role?: string | null }).role !== "admin") user = await ctx.internalAdapter.updateUser(user.id, { role: "admin" });
     const org = await accounts.personalOrg(user.id);
     if (!org) throw new Error(`user ${user.id} (${values.email}) has no personal org`);
+    // The server has a user now: its first account's setup code is no longer needed
+    new SetupCode(resolve(dataDir)).remove();
     console.log(JSON.stringify({ user: user.id, org: org.slug, admin: (user as { role?: string | null }).role === "admin" }));
   } else if (command === "member add") {
     if (!values.org || !values.email || !values.role) throw new Error(`--org, --email and --role are required

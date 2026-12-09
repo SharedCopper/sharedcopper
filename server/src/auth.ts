@@ -10,7 +10,9 @@
 // Sign-up (SIGNUP): `invite` (the default) lets a new account be made through an HTTP endpoint (an OAuth/OIDC
 // callback, a passkey sign-up) only from a browser holding an invite's cookie (GET /join/<code>, main.ts), and
 // uses one of the invite's sign-ups; `open` lets anyone. The first account on a server with none needs no
-// invite and is its admin. Accounts made on the server itself (admin.ts, tests) aren't gated.
+// invite but the server's one-time setup code (SetupCode: printed in its log at start, opened as /setup/<code>,
+// kept in a cookie as an invite is), and is its admin. Accounts made on the server itself (admin.ts, tests) aren't
+// gated.
 //
 // The sessions, accounts and organizations are rows in the same database as everything else, so a move of
 // the data (to D1, phase 4) keeps everyone signed in. better-auth's queries are asynchronous; the rest of
@@ -25,8 +27,8 @@ import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { admin, genericOAuth, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, ownerAc } from "better-auth/plugins/organization/access";
-import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import * as schema from "./db/schema.ts";
@@ -67,6 +69,52 @@ export const LAST_SIGN_IN_METHOD = "last_sign_in_method";
 
 /** The cookie /join/<code> sets: the invite a sign-up from this browser uses. */
 export const INVITE_COOKIE = "sc_invite";
+
+/** The error the first sign-up without the server's setup code gets (as INVITE_REQUIRED). */
+export const SETUP_REQUIRED = "setup_required";
+
+/** The cookie /setup/<code> sets: the setup code the first sign-up from this browser uses. */
+export const SETUP_COOKIE = "sc_setup";
+
+/**
+ * The one-time code a server with no users needs for its first account (a stranger who finds a fresh server first
+ * doesn't become its admin): made at start while there are no users, kept in the data dir (`setup-code`) so a
+ * restart doesn't change it, deleted once the first account exists. admin.ts `user add` needs none.
+ */
+export class SetupCode {
+  readonly file: string;
+
+  constructor(dataDir: string) {
+    this.file = join(dataDir, "setup-code");
+  }
+
+  /** The code, made now if there is none. */
+  ensure(): string {
+    if (!existsSync(this.file)) writeFileSync(this.file, randomBytes(18).toString("base64url") + "\n", { mode: 0o600, flag: "wx" });
+    const code = this.current();
+    if (!code) throw new Error(`${this.file} is empty: delete it and restart the server`);
+    return code;
+  }
+
+  /** The code, or null when there is none (used, or never needed). */
+  current(): string | null {
+    if (!existsSync(this.file)) return null;
+    return readFileSync(this.file, "utf8").trim() || null;
+  }
+
+  /** Is @a code the setup code (compared in constant time)? */
+  matches(code: string | null | undefined): boolean {
+    const want = this.current();
+    if (!want || !code) return false;
+    const h = (x: string) => createHash("sha256").update(x).digest();
+    return timingSafeEqual(h(code), h(want));
+  }
+
+  /** Used (or no longer needed: the server has users). */
+  remove() {
+    rmSync(this.file, { force: true });
+  }
+}
 
 /** The email domain of accounts made with a passkey alone: reserved (RFC 2606), never deliverable, so such an
  *  account can't be confused with, or linked to, anyone's real address. */
@@ -157,6 +205,9 @@ export interface AuthHooks {
   /** Who may read or edit some repos changed (a role, a membership, a session, a ban, a token): their open
    *  documents' connections are checked again (main.ts accessChanged). */
   accessChanged?: (scope: AccessScope) => Promise<void>;
+  /** The first account's setup code (main.ts): a first sign-up through an endpoint without it is refused, and
+   *  without this hook every such sign-up is. */
+  setup?: SetupCode;
 }
 
 /** An org's visibility settings from a create or update: refused when malformed. */
@@ -245,23 +296,35 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
     databaseHooks: {
       user: {
         create: {
-          // Sign-up's gate (SIGNUP); the first account is the server's admin
+          // Sign-up's gate: the first account needs the setup code (and is the server's admin), later ones an
+          // invite (SIGNUP=invite). Accounts made on the server itself (no endpoint: admin.ts, tests) aren't gated.
           before: async (user, ctx) => {
             const d = need();
-            if ((await d.userCount()) === 0) return { data: { ...user, role: "admin" } };
-            if (!ctx || s.signup === "open") return;
-            const code = ctx.getCookie(INVITE_COOKIE);
-            if (!code || !(await d.consumeInvite(code))) {
-              // A provider's callback is a page load: back to the sign-in page, which says why; a passkey
-              // sign-up is a request from the page: a 403 it shows
-              if (ctx.path.startsWith("/callback/")) throw ctx.redirect(`/login?error=${INVITE_REQUIRED}`);
-              throw new APIError("FORBIDDEN", { code: INVITE_REQUIRED, message: "SharedCopper is invite-only here: open your invite link, then sign up" });
+            const first = (await d.userCount()) === 0;
+            const admin = { data: { ...user, role: "admin" } };
+            if (!ctx) return first ? admin : undefined;
+            // A provider's callback is a page load: back to the sign-in page, which says why; a passkey sign-up
+            // is a request from the page: a 403 it shows
+            const refuse = (code: string, message: string): never => {
+              if (ctx.path.startsWith("/callback/")) throw ctx.redirect(`/login?error=${code}`);
+              throw new APIError("FORBIDDEN", { code, message });
+            };
+            const clear = (name: string) => ctx.setCookie(name, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: s.publicUrl?.startsWith("https:") ?? false });
+            if (first) {
+              if (!hooks.setup?.matches(ctx.getCookie(SETUP_COOKIE)))
+                refuse(SETUP_REQUIRED, "The first account here needs the server's setup code: open the setup link from the server's log, then sign up");
+              clear(SETUP_COOKIE);
+              return admin;
             }
-            ctx.setCookie(INVITE_COOKIE, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: s.publicUrl?.startsWith("https:") ?? false });
+            if (s.signup === "open") return;
+            const code = ctx.getCookie(INVITE_COOKIE);
+            if (!code || !(await d.consumeInvite(code))) refuse(INVITE_REQUIRED, "SharedCopper is invite-only here: open your invite link, then sign up");
+            clear(INVITE_COOKIE);
           },
-          // Every user owns a personal org: /<its slug> is their handle
+          // Every user owns a personal org: /<its slug> is their handle. The first one used the setup code up.
           after: async (user) => {
             await personalOrg(need(), user as { id: string; name: string; email: string; login?: string | null });
+            if ((await need().userCount()) === 1) hooks.setup?.remove();
           },
         },
         // A server admin (role), a ban, or the account gone: its open connections are checked again

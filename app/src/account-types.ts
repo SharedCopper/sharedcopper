@@ -19,8 +19,11 @@ export interface SignInMethods {
   signup: "invite" | "open";
   /** This browser holds an invite (it opened /join/<code>) that can still be used. */
   invited: boolean;
-  /** No account exists yet: the first one needs no invite and is the server's admin. */
+  /** No account exists yet: the first one needs no invite but the server's setup code, and is its admin. */
   firstAccount: boolean;
+  /** This browser holds the server's setup code (it opened /setup/<code> from the server's log): it may make the
+   *  first account. */
+  setup: boolean;
 }
 
 /** An org as the signed-in user sees it in their list. */

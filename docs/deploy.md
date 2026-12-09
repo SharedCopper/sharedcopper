@@ -35,7 +35,7 @@ Environment (all optional; the image sets the paths):
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | (none) | Sign in with GitHub: an OAuth app whose callback URL is `<PUBLIC_URL>/api/auth/callback/github`. Both or neither; needs `PUBLIC_URL`. For GitHub mirrors ([Mirrors](#mirrors-github-or-another-git-host-b3c)) use the GitHub App's own client ID and secret (its settings page, "Client secrets"; callback URL the same), so a sign-in shows which repositories the user can reach through the App |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (none) | Sign in with Google: an OAuth client whose redirect URI is `<PUBLIC_URL>/api/auth/callback/google`. Both or neither; needs `PUBLIC_URL` |
 | `OIDC_PROVIDERS` | (none) | Sign in with OIDC providers (Authentik, Keycloak, Entra ID, Okta...): `<id>[,<id>...]`, lowercase letters, digits and hyphens. For each, `OIDC_<ID>_NAME` (the button's label), `OIDC_<ID>_DISCOVERY_URL` (its `/.well-known/openid-configuration`), `OIDC_<ID>_CLIENT_ID` and `OIDC_<ID>_CLIENT_SECRET`, all required (`<ID>`: the id in capitals, hyphens as underscores). Register the redirect URI `<PUBLIC_URL>/api/auth/callback/<id>`. Scopes `openid email profile`, PKCE. Needs `PUBLIC_URL` |
-| `SIGNUP` | `invite` | `invite`: a new account needs an invite: a server admin makes one (`node server/src/admin.ts --data /data invite create`, or `POST /api/invites`) and the person opens its link, `<PUBLIC_URL>/join/<code>`, before signing up. The first account on a server with none needs no invite and is its admin. `open`: anyone may sign up. Anything else stops the server at startup. There are no passwords: accounts sign in with a passkey, GitHub, Google or an OIDC provider |
+| `SIGNUP` | `invite` | `invite`: a new account needs an invite: a server admin makes one (`node server/src/admin.ts --data /data invite create`, or `POST /api/invites`) and the person opens its link, `<PUBLIC_URL>/join/<code>`, before signing up. The first account on a server with none needs no invite but the one-time setup code from the server's log (below), and is its admin. `open`: anyone may sign up (the first account still needs the setup code). Anything else stops the server at startup. There are no passwords: accounts sign in with a passkey, GitHub, Google or an OIDC provider |
 | `PUBLIC_REPOS` | required with `DATA_DIR` | `allow` or `deny`: whether this server has public repos at all, readable by anyone signed out ([Access](#access-and-visibility)). Required (a server with a data dir stops at startup without it) |
 | `CACHE_PURGE` | required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID, the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by Cache-Tag. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for the tests |
@@ -815,10 +815,18 @@ with an `org` field (its slug; `-F org=<slug>` with curl; without one, the uploa
 needs a sign-in and editor or owner in that org (an org they aren't in: 404, as one that doesn't exist). Each
 user's personal org is named after them at sign-up.
 
-**The first account**: on a server with no users, the first sign-up needs no invite and becomes the server's
-admin. After that (`SIGNUP=invite`), new accounts need an invite link an admin makes (`/settings`, or below).
-Beside the running server, on the same data dir, an admin can also make users (and so their orgs), invites and
-memberships:
+**The first account**: while a server has no users, it prints a one-time setup code at start (kept in
+`<data>/setup-code`, so a restart prints the same one):
+
+```
+accounts: no users yet; the first account needs the setup code <code>: https://app.example.com/setup/<code> (...)
+```
+
+Open that link (`docker logs sharedcopper`), then sign up on the page it leads to: that account is the server's
+admin, and the code is deleted. A sign-up without it is refused, so whoever finds a new server first can't make
+themselves its admin. `admin.ts user add --admin` (below) needs no code, and makes it unneeded. After that
+(`SIGNUP=invite`), new accounts need an invite link an admin makes (`/settings`, or below). Beside the running
+server, on the same data dir, an admin can also make users (and so their orgs), invites and memberships:
 
 ```bash
 docker exec sharedcopper node server/src/admin.ts user add --email you@example.com --name "Your Name" --login you --admin

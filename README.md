@@ -12,7 +12,7 @@ and `.kicad_pro` files stay 100% compatible, with no desktop install.
 
 Accounts ([plan](plans/accounts-phase2.md), [running it](docs/deploy.md#organizations-and-uploads)): sign in with a
 passkey, GitHub, Google, or any OIDC provider the server is set up with; there are no passwords. Sign-up is
-invite-only by default (the first account on a new server is its admin). Every repo belongs to an organization
+invite-only by default (the first account on a new server is its admin, made with the setup code the server logs). Every repo belongs to an organization
 (each user has a personal one), at `/<org>/<repo>`; an org's members are owners, editors, or viewers. A repo is
 public (readable signed out) only when the server, its org, and the repo all allow it. Git and scripts use API
 tokens (`/settings`).
@@ -134,8 +134,9 @@ docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
   -e PUBLIC_REPOS=deny ghcr.io/cinderblock/sharedcopper:latest
 ```
 
-Behind a TLS reverse proxy that passes WebSockets. The first account to sign up (with a passkey; GitHub, Google
-and OIDC need their settings) is the server's admin. Settings, sign-in providers, storage, backups and health check:
+Behind a TLS reverse proxy that passes WebSockets. The first account (with a passkey; GitHub, Google and OIDC need
+their settings) is the server's admin: open the setup link the server prints in its log while it has no users,
+then sign up. Settings, sign-in providers, storage, backups and health check:
 [docs/deploy.md](docs/deploy.md) (a data volume from before accounts and repos is refused: keep it as a backup
 and start a new one, [Storage](docs/deploy.md#data-dirs-from-before-the-repo-model)). Building from source: [docs/build/README.md](docs/build/README.md).
 
