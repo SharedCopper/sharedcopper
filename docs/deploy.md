@@ -579,8 +579,12 @@ git push                                          # your commits, imported as ed
   `index.json` (which state they show) and a `README.md` (the board's size and layers, missing 3D models,
   errors). The branch is one commit with no parent, replaced whenever the drawings change, so no clone
   carries their history; it's made at each mirror sync (a fetch from SharedCopper draws nothing, and
-  SharedCopper's own repository hides the branch). Files over GitHub's 100 MB limit are left out, with
-  why. The ESP-XB2 head board makes 1.7 MB of STEP and 2.8 MB of STL in about 2 s (the job worker's core
+  SharedCopper's own repository hides the branch). A file over GitHub's 100 MB limit goes to the server's
+  store instead (`<data>/projects/<id>/renders/<sha256>`; R2 on the hosted service), and the branch's
+  `README.md` links it at `<PUBLIC_URL>/api/projects/<id>/renders/<file>`. Each release tag keeps its own
+  renders and 3D model on the server (`refs/sharedcopper/releases/<tag>`, never pushed), listed in the
+  branch's `README.md` and served at `/api/projects/<id>/releases/<tag>/<file>`; a tag named for an older
+  version has them drawn for that version. The ESP-XB2 head board makes 1.7 MB of STEP and 2.8 MB of STL in about 2 s (the job worker's core
   with OCCT, `kicad-web-core-mcad`). `README.md` on master:
   - none in the repository: SharedCopper writes one, the project's title and its section;
   - with `<!-- sharedcopper:start -->` and `<!-- sharedcopper:end -->` lines: only the text between them is

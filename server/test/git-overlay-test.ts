@@ -27,6 +27,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { FsBlobStore } from "../src/blobs.ts";
 import { FileGitBridge, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
 import { MARK_END, MARK_START, RENDERS_REF } from "../src/git-readme.ts";
@@ -48,6 +49,9 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 
 const ISO = ["pcb-iso-front.png", "pcb-iso-back.png"];
 const MODEL = ["pcb.step", "pcb.stl"];
+/** The bridge's file limit here, and a file over it. */
+const LIMIT = 4096;
+const BIG = 5000;
 
 // ---- the fake project: a schematic and a PCB whose files say their version
 const T0 = Date.UTC(2026, 10, 1, 12);
@@ -63,6 +67,10 @@ class FakeSource implements GitProjectSource {
   renderError: string | null = null;
   /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
   renderRetry = false;
+  /** An STL over the bridge's file limit (BIG bytes). */
+  bigStl = false;
+  /** Named versions (tags). */
+  named: GitName[] = [];
   private clock = T0;
 
   live(): GitState {
@@ -97,7 +105,7 @@ class FakeSource implements GitProjectSource {
     return timeline(from, pick("schematic", from.schematic, to.schematic), pick("board", from.board, to.board), []);
   }
   async names(): Promise<GitName[]> {
-    return [];
+    return this.named;
   }
   async tree(_id: string, s: GitState) {
     const t = new Map<string, Uint8Array>();
@@ -136,7 +144,7 @@ class FakeSource implements GitProjectSource {
       if (await keep("model", inputs.model, MODEL)) modelErrors.push(...(previous.index!.modelErrors ?? []));
       else {
         this.modelsMade++;
-        files.set("pcb.stl", Buffer.from(`STL board ${s.board}\n`));
+        files.set("pcb.stl", Buffer.from(`STL board ${s.board}\n`.padEnd(this.bigStl ? BIG : 0, ".")));
         if (!this.renderError) files.set("pcb.step", Buffer.from(`STEP board ${s.board}\n`));
         else modelErrors.push("Couldn't export the STEP file: no board outline");
       }
@@ -224,7 +232,8 @@ const write = (cwd: string, path: string, text: string) => {
 const source = new FakeSource();
 const commits = new MemCommits();
 const serverLog: string[] = [];
-const bridge = new FileGitBridge({ source, commits, maxBytes: 50 << 20, publicUrl: "https://sc.example/", log: (m) => serverLog.push(m), pruneEveryMs: 0, pruneExpire: "now" });
+const blobs = new FsBlobStore(join(out, "blobs"));
+const bridge = new FileGitBridge({ source, commits, maxBytes: 50 << 20, publicUrl: "https://sc.example/", blobs, maxFileBytes: LIMIT, log: (m) => serverLog.push(m), pruneEveryMs: 0, pruneExpire: "now" });
 const server = createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   const m = /^\/git\/([^/]+)\/(.*)$/.exec(u.pathname);
@@ -518,6 +527,76 @@ try {
   );
   st = await bridge.syncMirror("p1", remote);
   check("and then nothing: no churn", st.result === "up-to-date" && source.renders === renders10 + 1, { st, renders: source.renders });
+
+  // ---- 10g. a 3D model over the file limit: in SharedCopper's store, linked from the branch's README.md
+  source.bigStl = true;
+  source.edit("board", "Bob");
+  st = await bridge.syncMirror("p1", remote);
+  const r10g = (await ours())!;
+  const index10g = JSON.parse(await show(r10g, "index.json"));
+  const details10g = await show(r10g, "README.md");
+  const stored = async () => (await blobs.list("projects/p1/renders/")).length;
+  check(
+    "a 3D model over the limit: not on the branch but in the store, listed, linked, and served",
+    (await theirs()) === r10g &&
+      !(await branchFiles(r10g)).includes("pcb.stl") &&
+      index10g.large?.["pcb.stl"]?.size === BIG &&
+      (await stored()) === 1 &&
+      (await bridge.renderFile("p1", null, "pcb.stl"))?.length === BIG &&
+      details10g.includes(`- [pcb.stl](https://sc.example/api/projects/p1/renders/pcb.stl): STL 3D mesh of the board and parts, with the copper, silkscreen, and solder mask (5 KB), too large for git, on SharedCopper`),
+    { index10g, details10g },
+  );
+  const made10g = source.modelsMade;
+  source.edit("schematic", "Alice");
+  await bridge.syncMirror("p1", remote);
+  const index10g2 = JSON.parse(await show((await ours())!, "index.json"));
+  check(
+    "a schematic edit keeps it (read back from the store)",
+    source.modelsMade === made10g && index10g2.large?.["pcb.stl"]?.sha256 === index10g.large["pcb.stl"].sha256 && (await stored()) === 1,
+    { made: source.modelsMade, index10g2 },
+  );
+  source.bigStl = false;
+  source.edit("board", "Bob");
+  await bridge.syncMirror("p1", remote);
+  check(
+    "back under the limit: on the branch again, the store's copy dropped",
+    (await branchFiles((await ours())!)).includes("pcb.stl") && (await stored()) === 0 && serverLog.some((l) => l.includes("1 large file(s) dropped")),
+    { stored: await stored() },
+  );
+
+  // ---- 10h. releases: each tag's renders kept on SharedCopper (never pushed), listed on the branch, served
+  const rev = source.live();
+  source.named.push({ doc: "board", seq: rev.board!, name: "Rev A", by: "Bob", at: T0 + 3600_000 });
+  source.named.push({ doc: "board", seq: 1, name: "Proto", by: "Bob", at: T0 + 3600_000 });
+  const renders10h = source.renders;
+  st = await bridge.syncMirror("p1", remote);
+  const r10h = (await ours())!;
+  const details10h = await show(r10h, "README.md");
+  const index10h = JSON.parse(await show(r10h, "index.json"));
+  const step = async (tag: string) => Buffer.from((await bridge.renderFile("p1", tag, "pcb.step")) ?? []).toString();
+  const hostRefs = await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl]);
+  const protoBoard = /version (\d+)/.exec(await show("refs/tags/Proto^{commit}", "fake.kicad_pcb"))?.[1];
+  check(
+    "releases: kept for each tag (the current renders for Rev-A, drawn for Proto's older PCB), listed and served",
+    (await theirs()) === r10h &&
+      source.renders === renders10h + 1 &&
+      (await step("Rev-A")) === `STEP board ${rev.board}\n` &&
+      (await step("Proto")) === `STEP board ${protoBoard}\n` &&
+      Object.keys(index10h.releases ?? {}).join() === "Proto,Rev-A" &&
+      details10h.includes("## Releases\n\nSharedCopper keeps each release's renders and 3D model:\n\n- Proto: [pcb-back.svg](https://sc.example/api/projects/p1/releases/Proto/pcb-back.svg) · ") &&
+      details10h.includes("[pcb.step](https://sc.example/api/projects/p1/releases/Rev-A/pcb.step)") &&
+      !hostRefs.includes("releases"),
+    { renders: source.renders - renders10h, index10h, details10h, hostRefs },
+  );
+  source.edit("board", "Bob");
+  st = await bridge.syncMirror("p1", remote);
+  check(
+    "a later PCB edit: the releases keep theirs, the branch shows the new one",
+    (await step("Rev-A")) === `STEP board ${rev.board}\n` && Buffer.from((await bridge.renderFile("p1", null, "pcb.step")) ?? []).toString() === `STEP board ${source.live().board}\n` && (await bridge.renderFile("p1", "Rev-B", "pcb.step")) === null,
+    st,
+  );
+  st = await bridge.syncMirror("p1", remote);
+  check("and then nothing: no churn", st.result === "up-to-date", st);
 
   // ---- 12. a README edit on the mirror while SharedCopper has live edits: a fast-forward, then ours on top
   await gitOk(m1, [...adminArgs, "pull", "-q"]);

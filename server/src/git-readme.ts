@@ -20,6 +20,9 @@
  *  clones skip it), pushed to mirrors, where the hosts show its files by its name. */
 export const RENDERS_BRANCH = "sharedcopper/renders";
 export const RENDERS_REF = `refs/heads/${RENDERS_BRANCH}`;
+/** A release tag's renders: `<RELEASES_PREFIX><tag>`, a commit like RENDERS_BRANCH's, kept on SharedCopper's own
+ *  server (hidden with the rest of refs/sharedcopper) and never pushed (plans/pcb-3d-export-b3d3.md, Q4). */
+export const RELEASES_PREFIX = "refs/sharedcopper/releases/";
 /** On RENDERS_BRANCH: what the files show, and the details for people. */
 export const RENDER_INDEX = "index.json";
 export const README = "README.md";
@@ -47,8 +50,11 @@ export const MODEL_FILES = {
   /** For viewing (hosts draw it in 3D): with the copper, silkscreen and solder mask. */
   stl: "pcb.stl",
 } as const;
-/** The largest file the branch takes: GitHub refuses a push with a file over 100 MB. */
+/** The largest file the branch takes: GitHub refuses a push with a file over 100 MB. A larger one goes to
+ *  SharedCopper's store (RenderIndex.large). */
 export const MAX_FILE_BYTES = 100 * 1000 * 1000;
+/** Where a render file too large for git is kept in the server's BlobStore (blobs.ts), by its SHA-256. */
+export const largeKey = (project: string, sha256: string) => `projects/${project}/renders/${sha256}`;
 
 /** A path SharedCopper generates on master (B3d-2's renders); README.md is shared with the user. */
 export const isGenerated = (path: string) => path === ".sharedcopper" || path.startsWith(".sharedcopper/");
@@ -94,6 +100,11 @@ export interface RenderIndex {
   /** What a group of files was made from, as a hash (git-source.ts: "3d", the 3D views; "model", the 3D model): a
    *  later state whose group hashes the same keeps those files instead of making them again. */
   inputs?: Record<string, string>;
+  /** Files too large for git (over MAX_FILE_BYTES), kept in SharedCopper's store instead: name -> their SHA-256 and
+   *  size. */
+  large?: Record<string, { sha256: string; size: number }>;
+  /** The release tags whose renders SharedCopper keeps (RELEASES_PREFIX) -> their files' names. */
+  releases?: Record<string, string[]>;
 }
 
 /** "the STEP file", "the STL file" */
@@ -121,6 +132,9 @@ export interface ReadmeInfo {
   url: string | null;
   /** The project has a PCB: its pictures and 3D model are shown. */
   board: boolean;
+  /** Where SharedCopper serves the project's renders: `<api>/renders/<file>`, `<api>/releases/<tag>/<file>` (null:
+   *  the server has no PUBLIC_URL). */
+  api?: string | null;
 }
 
 /** "50", "50.5", "1.6": at most two decimals, no trailing zeros. */
@@ -201,7 +215,21 @@ export function detailsReadme(info: ReadmeInfo, index: RenderIndex): string {
   const names = Object.keys(index.files).sort((x, y) => (order.indexOf(x) + 1 || order.length + 1) - (order.indexOf(y) + 1 || order.length + 1) || x.localeCompare(y));
   lines.push("## Files", "");
   for (const name of names) lines.push(`- [${name}](${name}): ${FILE_TEXT[name]?.(index.summary.sheets) ?? "a render"} (${size(index.files[name])})`);
+  for (const [name, l] of Object.entries(index.large ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    const what = `${FILE_TEXT[name]?.(index.summary.sheets) ?? "a render"} (${size(l.size)}), too large for git`;
+    lines.push(info.api ? `- [${name}](${info.api}/renders/${encodeURIComponent(name)}): ${what}, on SharedCopper` : `- ${name}: ${what}; SharedCopper keeps it`);
+  }
   lines.push(`- [${RENDER_INDEX}](${RENDER_INDEX}): the versions, files, and errors, as JSON`, "");
+  const releases = Object.entries(index.releases ?? {}).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true }));
+  if (releases.length) {
+    lines.push("## Releases", "", "SharedCopper keeps each release's renders and 3D model:", "");
+    for (const [tag, files] of releases) {
+      const at = (name: string) => `${info.api}/releases/${tag.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(name)}`;
+      const shown = files.filter((f) => f !== RENDER_INDEX && f !== README);
+      lines.push(info.api && shown.length ? `- ${tag}: ${shown.map((f) => `[${f}](${at(f)})`).join(" · ")}` : `- ${tag}`);
+    }
+    lines.push("");
+  }
   const models = index.summary.models;
   if (models?.missing.length) {
     lines.push("## Missing 3D models", "", `${models.missing.length} of ${plural(models.total, "3D model")} ${models.missing.length === 1 ? "is" : "are"} missing from the 3D views and the STEP and STL files:`, "");

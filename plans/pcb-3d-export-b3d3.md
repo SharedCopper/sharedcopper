@@ -27,8 +27,12 @@ model we should export as well?", then "yes" to this plan). Not started.
 - Model contents: an option to include copper, silkscreen, and solder mask (user: "add option to include the
   prettier. I think it's valuable"). Default on for STL and GLB, off for STEP, each settable per project
   (user 2026-12-07).
-- Large files: the user asked for a better plan than "leave it out over 100 MB" (2026-12-07). See "Large files"
-  below, proposed and not yet approved.
+- Large files (user 2026-12-08, Q3: "yes"): a file over the host's limit goes to SharedCopper's own store (the
+  BlobStore seam, blobs.ts: files under the data directory now, R2 on the hosted service), linked from the renders
+  branch's README. A quota per project comes with accounts (`plans/private/business.md`).
+- Releases (user 2026-12-08, Q4: "one per release is ok too", and "SharedCopper only"): each release tag keeps its
+  own renders and 3D model on SharedCopper (`refs/sharedcopper/releases/<tag>`, hidden, never pushed), served by
+  SharedCopper and listed in the renders branch's README. Mirrors and clones don't grow with releases.
 - STEP needn't be the same bytes every time (user 2026-12-07: "byte identical is nice... not required"). The
   inputs hash keeps snapshots from churning; a rebuild from scratch may make a different snapshot SHA.
 - Temporary private test repositories on the user's GitHub are allowed (user: "you may create temp private test
@@ -108,6 +112,23 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
    tags could keep theirs (`refs/sharedcopper/model-tags/<tag>`, kept until the tag is deleted), so a released
    revision's model never breaks. See open question 4.
 
+## Large files and releases (design, 2026-12-08)
+
+- **Store:** GitBridge gets the server's BlobStore. A render file over MAX_FILE_BYTES goes to
+  `projects/<id>/renders/<sha256>` instead of the branch. `index.json` lists it under `large` (name: sha256 and
+  size). The details README links it at `<PUBLIC_URL>/api/projects/<id>/renders/<name>`, or says it's kept on
+  SharedCopper when the server has no public URL.
+- **Releases:** after the renders at a mirror sync, each tag without `refs/sharedcopper/releases/<tag>` gets one:
+  the current renders commit when it shows the tag's state, else a renders commit drawn for the tag's commit
+  (no parent, its own index and README). A render that asks for a retry waits for the next sync. `index.json`
+  and the details README list the releases (`releases`); a new one rewrites only those two files.
+- **Serving:** `GET /api/projects/<id>/renders/<name>` (the latest) and `/api/projects/<id>/releases/<tag>/<name>`,
+  each from the commit's tree or, for a large file, the store.
+- **Clean-up:** after the renders branch is replaced, store files that neither it nor a release lists are deleted.
+- **Not now:** a coarser STL when the viewing STL is over the limit (section 2 above). KiCad's STL tessellation is
+  fixed (`step_pcb_model.cpp`: linear deflection 0.14, angular 30°); an option needs a KiCad patch. Until then a
+  huge STL goes to the store, and master's "View STL" link finds nothing on the branch.
+
 ## Environment
 
 - Branch `t3/pcb-3d-export` (from master `5a7a745`). KiCad patch source: branch `web-3d` in `upstream/kicad`
@@ -160,6 +181,9 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        moved the schematic bindings to embind_sch.cpp, so kicad-web-core-mcad now lists it too (without it the
        worker's schLoad was missing). git-test, mirror-test and overlay pass on sentinel after the merge.
 9. [x] The temp repo `cinderblock/tmp-sharedcopper-model-ref` deleted (by the user, 2026-12-08).
+10. [x] Large files and releases (Decisions; "Large files and releases" below): overlay 53/53 (10g store, 10h
+    releases), git-test 43/43 and mirror-test 45/45 (the routes) on sentinel.
+11. [ ] Later, not asked yet: a coarser viewing STL (a KiCad patch for the tessellation; "Not now" below).
 
 ## Findings / gotchas
 
@@ -257,9 +281,8 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
    snapshot (about 4 MB packed for ESP-XB2), never its history; the branch shows in the host's branch list, and
    GitHub may offer "Compare & pull request" for it.
 
-3. Approve the large-files plan above (sections 1–5), with SharedCopper's own disk as the large-file store.
-4. Keep the model of each release tag (`refs/sharedcopper/model-tags/<tag>`), so released revisions' links
-   never break? Recommend yes: bounded by the number of releases.
+3. **Answered (user 2026-12-08: "yes")**: the large-file store (Decisions).
+4. **Answered (user 2026-12-08: "one per release is ok too"; "SharedCopper only")**: release renders (Decisions).
 
 ## Things not to do
 

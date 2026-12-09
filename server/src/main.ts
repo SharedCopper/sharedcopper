@@ -85,6 +85,9 @@
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
 // or {kind: "token", url, token, username?}, branch?, by?); POST /api/projects/<id>/mirror/sync (sync now,
 // answers the outcome). Synced daily and after each named version; see docs/deploy.md "Mirrors".
+// Renders (git-readme.ts, made at mirror syncs): GET /api/projects/<id>/renders/<file> (the latest, as on the
+// mirror's sharedcopper/renders branch, or kept here when too large for git) and
+// GET /api/projects/<id>/releases/<tag>/<file> (a release tag's, kept here only).
 // Pages: / (board and project list), /b/<id> (the editor), /p/<id> (a project: schematic and board),
 // /view (local viewer).
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
@@ -239,7 +242,7 @@ if (projects && db) {
     renderer = new BoardRenderer(jobs, library, new SceneCache(join(models3d, "scenes", modelsBuildId(coreOptions.coreDir))));
     console.log(`git renders: 3D views with ${library.name}`);
   } else console.log("git renders: no 3D views (no kicad-web-models in CORE_DIR)");
-  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core, renderer }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl });
+  gitBridge = new FileGitBridge({ source: new ProjectGitSource({ projects, host, jobs, core, renderer }), commits: new DbGitCommitStore(db), maxBytes: cfg.maxUploadBytes, publicUrl: cfg.publicUrl, blobs });
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
@@ -1011,6 +1014,24 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       return res.end(data);
     }
     return json(res, 404, { error: "unknown endpoint" });
+  }
+
+  if ((what === "renders" && parts.length === 5) || (what === "releases" && parts.length >= 6)) {
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+    const name = parts[parts.length - 1];
+    const data = gitBridge ? await gitBridge.renderFile(id, what === "releases" ? parts.slice(4, -1).join("/") : null, name) : null;
+    if (!data) return json(res, 404, { error: what === "renders" ? "no such render" : "no such release render" });
+    const ext = name.slice(name.lastIndexOf("."));
+    res.writeHead(200, {
+      ...isolation,
+      // (an SVG plot as an image, not a page: no script runs from it)
+      "Content-Type": types[ext] ?? "application/octet-stream",
+      ...(ext === ".svg" ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
+      ...(types[ext] ? {} : { "Content-Disposition": `attachment; filename="${name.replace(/[^\w.-]/g, "_")}"` }),
+      "Content-Length": String(data.length),
+      "Cache-Control": "no-cache",
+    });
+    return res.end(req.method === "HEAD" ? undefined : data);
   }
 
   if (what === "files") {
