@@ -242,6 +242,7 @@ add_library( core_harness_common STATIC
     src/harness.cpp
     src/headless_faces.cpp
     src/item_properties.cpp
+    src/mcad.cpp
     src/pad_properties.cpp
     src/pcb_drawing.cpp
     src/pcb_exports.cpp

@@ -1007,6 +1007,25 @@ export class DocSession {
     return this.applyServerGroup(`import-${source.doc}-${source.seq}`, ops, author, source);
   }
 
+  // ---- MCAD (plans/mcad-sync.md: mcad/exchange.ts)
+
+  /** The board as a job sees it now (MCAD exports and change plans run on it). */
+  boardSnapshot() {
+    if (this.model.kind !== "board") throw new Error(`${this.id} is not a board`);
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    return this.snapshot();
+  }
+
+  /**
+   * Apply an MCAD tool's accepted changes (ops computed against this board at @a at) as one server group
+   * by @a author, e.g. source {doc: "mcad:<peer>", seq: <message>, what: "MCAD changes (SolidWorks)"}.
+   * Refused, nothing changed, when the board moved on since @a at (the exchange plans again).
+   */
+  applyMcad(at: number, ops: ApplyOp[], author: string, source: OpSource) {
+    if (this.seq !== at) return { ok: false as const, error: `the board changed meanwhile (seq ${at} -> ${this.seq})`, moved: true };
+    return this.applyServerGroup(`mcad-${source.doc}-${source.seq}`, ops, author, source);
+  }
+
   /** The document now in a new handle of the core (the caller frees it with model.free). */
   copyNow(name = `${this.name}-copy`) {
     if (this.closed) throw new Error(`${this.id} is closed`);

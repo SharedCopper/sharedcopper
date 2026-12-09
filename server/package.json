@@ -20,6 +20,7 @@
     "@octokit/request": "10.0.16",
     "better-auth": "1.7.30",
     "drizzle-orm": "1.0.0-rc.6",
+    "fast-xml-parser": "5.12.1",
     "fflate": "0.8.3",
     "ws": "8.18.3"
   },

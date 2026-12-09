@@ -42,6 +42,11 @@ export interface KiCadCore {
   /** A router's session applied in one capturing commit: {ok, ops, added, removed, kept, skipped,
    *  unconnected, report, ms} JSON. */
   autorouteImportSes(board: number, ses: string, optsJson: string): string;
+  /** The board's mechanical and copper geometry for an MCAD tool (core-harness/src/mcad.h; server/src/mcad/model.ts
+   *  McadModel) as JSON {ok, ...}. */
+  mcadExport(board: number, optsJson: string): string;
+  /** An MCAD tool's changes in one capturing commit: {ok, ops, results, ms} JSON. */
+  mcadApply(board: number, changesJson: string): string;
   /** KiCad's "Export for Older KiCad Version": {report (ExportReport JSON), data (file or null)}. */
   exportOlder(board: number, optsJson: string): { report: string; data: Uint8Array | null };
   /** Load a schematic hierarchy from its files (relative path -> bytes); throws KiCad's error. */

@@ -49,6 +49,8 @@ type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 
 /** A project's mirror as stored (git-mirror.ts reads it). */
 export type MirrorRow = Row<typeof t.gitMirrors>;
+export type McadPeerRow = Row<typeof t.mcadPeers>;
+export type McadMessageRow = Row<typeof t.mcadMessages>;
 
 /** A row's nullable column as an optional field (absent when null), as the JSON files had it. */
 const opt = <K extends string, V>(k: K, v: V | null): { [P in K]?: V } => (v === null ? {} : ({ [k]: v } as { [P in K]?: V }));
@@ -472,6 +474,70 @@ export class MetaDb {
 
   setMirrorSync(repo: string, fields: Partial<Pick<MirrorRow, "lastAttempt" | "lastOk" | "status">>) {
     this.d.update(t.gitMirrors).set(fields).where(eq(t.gitMirrors.repoId, repo)).run();
+  }
+
+  // ---- MCAD peers (plans/mcad-sync.md)
+
+  addMcadPeer(row: McadPeerRow) {
+    this.d.insert(t.mcadPeers).values(row).run();
+  }
+
+  mcadPeer(id: string): McadPeerRow | undefined {
+    return this.d.select().from(t.mcadPeers).where(eq(t.mcadPeers.id, id)).get();
+  }
+
+  mcadPeers(board: string): McadPeerRow[] {
+    return this.d.select().from(t.mcadPeers).where(eq(t.mcadPeers.board, board)).orderBy(asc(t.mcadPeers.createdAt)).all();
+  }
+
+  setMcadPeer(id: string, fields: Partial<Pick<McadPeerRow, "name" | "lastSeen" | "syncedSeq">>) {
+    this.d.update(t.mcadPeers).set(fields).where(eq(t.mcadPeers.id, id)).run();
+  }
+
+  removeMcadPeer(id: string) {
+    return this.d.delete(t.mcadPeers).where(eq(t.mcadPeers.id, id)).run().changes > 0;
+  }
+
+  /** A peer's identifiers, by object key. */
+  mcadIds(peer: string): Map<string, { external: string; sequence: number }> {
+    const rows = this.d.select().from(t.mcadIds).where(eq(t.mcadIds.peer, peer)).all();
+    return new Map(rows.map(r => [r.object, { external: r.external, sequence: r.sequence }]));
+  }
+
+  /** Set (or, with null, forget) objects' identifiers in one transaction. */
+  setMcadIds(peer: string, ids: Map<string, { external: string; sequence: number } | null>) {
+    this.transaction(() => {
+      for (const [object, v] of ids) {
+        if (!v) {
+          this.d.delete(t.mcadIds).where(and(eq(t.mcadIds.peer, peer), eq(t.mcadIds.object, object))).run();
+          continue;
+        }
+        const row = { peer, object, ...v };
+        this.d.insert(t.mcadIds).values(row).onConflictDoUpdate({ target: [t.mcadIds.peer, t.mcadIds.object], set: v }).run();
+      }
+    });
+  }
+
+  mcadMessages(peer: string): McadMessageRow[] {
+    return this.d.select().from(t.mcadMessages).where(eq(t.mcadMessages.peer, peer)).orderBy(asc(t.mcadMessages.n)).all();
+  }
+
+  mcadMessage(peer: string, n: number): McadMessageRow | undefined {
+    return this.d.select().from(t.mcadMessages).where(and(eq(t.mcadMessages.peer, peer), eq(t.mcadMessages.n, n))).get();
+  }
+
+  /** Append a message; its number is the next one. */
+  addMcadMessage(row: Omit<McadMessageRow, "n">): number {
+    return this.transaction(() => {
+      const last = this.d.select({ n: sql<number>`max(${t.mcadMessages.n})` }).from(t.mcadMessages).where(eq(t.mcadMessages.peer, row.peer)).get();
+      const n = Number(last?.n ?? 0) + 1; // node:sqlite gives max() as a BigInt
+      this.d.insert(t.mcadMessages).values({ ...row, n }).run();
+      return n;
+    });
+  }
+
+  setMcadMessageStatus(peer: string, n: number, status: McadMessageRow["status"]) {
+    this.d.update(t.mcadMessages).set({ status }).where(and(eq(t.mcadMessages.peer, peer), eq(t.mcadMessages.n, n))).run();
   }
 
   // ---- The trash
