@@ -131,13 +131,16 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        a. **Source offer (blocker)**: the public instance ships KiCad's GPLv3 code to every browser (the core) and
           runs AGPL server code; `/source` points at `cinderblock/SharedCopper`, which is private, so public users
           can't get the Corresponding Source. **Decided** (user, 2026-12-09): **publish the source in a new public
-          repo, `sharedcopper/sharedcopper`** (user, 2026-12-09, after the history check).
+          repo, `sharedcopper/sharedcopper`** (user, 2026-12-09, after the history check). **Done 2026-12-09**:
+          master only pushed (`8798107`), old commits not served there; issues #1–#3 recreated; the old
+          `cinderblock/SharedCopper` archived (private); local `origin` is the new repo, the old one `archive`.
        b. **First-user bootstrap is a race on a public host**: whoever signs up first becomes admin. **Decided**
           (user, 2026-12-09: "One-time setup code"); **done in `0956b97`**: while there are no users the server
           logs a setup code (kept in `<data>/setup-code`) and its link `<PUBLIC_URL>/setup/<code>`; the first
           sign-up (any method) needs it, as an invite's cookie; used once, then deleted; `admin.ts user add --admin`
           needs none. At launch: open the link from `docker logs`, then sign up.
-       c. Image: `scripts/publish-image.sh` (build on sentinel, push `ghcr.io/cinderblock/sharedcopper:<commit>`,
+       c. ~~Image from sentinel~~ **Superseded**: the repo is public, so CI builds `ghcr.io/sharedcopper/sharedcopper`
+          free on every push to master (first run 48269841871). Was: `scripts/publish-image.sh` (build on sentinel, push `ghcr.io/cinderblock/sharedcopper:<commit>`,
           print the digest). The ghcr package is public (anonymous pull, as sentinel's stack does), so Jackson
           needs no pull token; sentinel needs a push token (GitHub Packages takes classic PATs only:
           `write:packages`; check whether a package linked to a private repo also needs `repo`).
