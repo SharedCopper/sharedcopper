@@ -92,40 +92,46 @@ Rules:
 Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/src/git.ts`
 (`FileGitBridge`), `server/src/git-readme.ts`, `server/src/git-source.ts` (`render`).
 
-- **Renders:** `.sharedcopper/renders/` holds `pcb-front.svg`, `pcb-back.svg` (mirrored) and
-  `schematic.svg` (the root sheet), drawn by the server's core as jobs (`pcb export svg` with the board
-  area only, `pcb export stats`, `sch export svg --pages 1`) from the commit's own KiCad 10.0 files.
-  KiCad's SVG title carries the plot's date; it is replaced, so the same state draws the same bytes.
-  `index.json` records which state they show (schematic and board seqs, a render version) and each
-  file's git blob id, plus the board summary (copper layers, outline size, thickness, footprints front
-  and back) and why a render is missing. A render is drawn again only when the state's seqs differ,
-  a render was changed or removed by hand, or the render version is bumped: no churn.
+- **Where (B3d-3, [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md), 2026-12-08):** every generated file is on
+  branch `sharedcopper/renders`: one commit with no parent, replaced when they change (the gh-pages
+  pattern), so no clone carries their history. It is made at a mirror sync and pushed there forced (the only
+  forced push; after `master` on a mirror's first sync); SharedCopper's own repository hides it
+  (`transfer.hideRefs`), writes no reflog for it, and prunes replaced commits (`git gc --prune=1.day.ago`, at
+  most daily). The mirror's fetch leaves it out (`^refs/heads/sharedcopper/renders`), so its copy doesn't keep
+  the replaced commit. Before B3d-3 the renders were in `.sharedcopper/renders/` on master (each board
+  change added about 350 KB of PNGs to every clone's history); SharedCopper's next commit removes them.
+- **Renders:** `pcb-front.svg`, `pcb-back.svg` (mirrored) and `schematic.svg` (the root sheet), drawn by
+  the server's core as jobs (`pcb export svg` with the board area only, `pcb export stats`, `sch export svg
+  --pages 1`) from the state's own KiCad 10.0 files. KiCad's SVG title carries the plot's date; it is
+  replaced, so the same state draws the same bytes. `index.json` records which state they show (schematic
+  and board seqs, a render version), each file's size, the board summary (copper layers, outline size,
+  thickness, footprints front and back), and why a render or model file is missing. The branch is drawn
+  again only when the state's seqs differ or the render version is bumped: no churn.
 - **3D views (B3d-2, [pcb-iso-renders.md](pcb-iso-renders.md)):** `pcb-iso-front.png` and `pcb-iso-back.png`,
   KiCad's `pcb render` (the raytracer) from above each side with the footprints' 3D models: KiCad's library
   models from kicad-packages3D at `models.lock`'s commit, fetched as boards name them and kept under
-  `DATA_DIR/models3d`; the project's own from the commit's tree. `index.json`'s summary lists the models the views
-  go without (not in the library or the repository) and the README says how many. If the library can't be
-  reached, the views are left out and `index.json` says `retry`: the next sync draws them again. `index.json`'s
-  `inputs["3d"]` hashes what the views are drawn from (the board, its project file, the project's model files it
-  names, the library's commit, the views); a redraw whose hash is the base commit's (a schematic-only change)
-  keeps the base commit's PNGs instead of drawing them again.
-- **3D model (B3d-3, [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md)):** `pcb.step` (the board and its parts'
-  bodies) and `pcb.stl` (with copper, silkscreen and mask), KiCad's STEP exporter in the job worker's core with
-  OCCT, on `refs/sharedcopper/model`: a commit with no parent (the files and `index.json`), replaced when the
-  board's model inputs change, never on a branch or tag, so clones don't carry it. It is advertised (fetch it by
-  name) and pushed to mirrors forced (the only forced ref). The render index's `model` names the snapshot; the
-  README links `../<sha>/pcb.stl` (hosts draw STL in 3D) and `../../raw/<sha>/pcb.step`. No LFS.
+  `DATA_DIR/models3d`; the project's own from the state's tree. `index.json`'s summary lists the models the
+  views go without (not in the library or the repository). If the library can't be reached, the views are
+  left out and `index.json` says `retry`: the mirror syncs once more 10 minutes later. `index.json`'s
+  `inputs["3d"]` hashes what the views are drawn from (the board, its project file, the project's model files
+  it names, the library's commit, the views); a redraw whose hash is the branch's (a schematic-only change)
+  keeps its PNGs instead of drawing them again.
+- **3D model (B3d-3):** `pcb.step` (the board and its parts' bodies) and `pcb.stl` (with copper, silkscreen
+  and mask), KiCad's STEP and STL exporters in the job worker's core with OCCT, kept the same way
+  (`inputs.model`). Files over 100 MB (GitHub's limit) are left out, with why. No LFS.
 - **README.md convention:** no README → SharedCopper writes one (title + its section). A README with
   both markers (`<!-- sharedcopper:start -->` … `<!-- sharedcopper:end -->`, in order) → only the text
   between them is SharedCopper's, rewritten when it changes; everything else is the user's. A README
-  without the markers is the user's alone, never touched (renders still kept current, to embed by
-  hand); an empty pair of markers opts back in. The section embeds the renders, the summary, and a
-  link to the project (`PUBLIC_URL`/p/<id>, when the server has `PUBLIC_URL`).
-- **When:** the renders and README ride in the tip commit SharedCopper makes for live edits. A push
-  or mirror commit that changes the PCB or schematic gets its renders in SharedCopper's next commit;
-  on a mirror sync (where the README is read), a commit of their own ("Update renders and README", by
-  SharedCopper) is made at once and pushed. Not on a fetch from `/git/<id>`: the pusher's next push
-  would otherwise need a pull first.
+  without the markers is the user's alone, never touched; an empty pair of markers opts back in. The
+  section embeds the renders and links the model by the branch's name (`../sharedcopper/renders/<file>`,
+  `../../raw/sharedcopper/renders/pcb.step`: GitHub's web URLs take a branch's name, not another ref's), links
+  the branch's page (`../../tree/sharedcopper/renders`, its README.md: facts, missing models, errors) and the
+  project (`PUBLIC_URL`/p/<id>, when the server has `PUBLIC_URL`). It depends only on whether the project has a
+  PCB, so it doesn't change with edits and always shows the newest renders.
+- **When:** the README section rides in the tip commit SharedCopper makes for live edits. A push or mirror
+  commit that changes it gets it put back in SharedCopper's next commit; on a mirror sync, a commit of its
+  own ("Update README", by SharedCopper) is made at once and pushed. Not on a fetch from `/git/<id>`: the
+  pusher's next push would otherwise need a pull first.
 - **Scope today:** one KiCad project per repository (the current B3b shape); every path
   `projects.ts isProjectPath` doesn't claim (not a KiCad file kind, an editor leftover, or under
   `.sharedcopper/`) passes through. Multi-project discovery, `tree.json`/`refs.json`, and the

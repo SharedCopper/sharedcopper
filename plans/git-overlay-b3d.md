@@ -1,5 +1,8 @@
 # B3d-1: other files through git, renders, and the README section
 
+> Since B3d-3 (2026-12-08) the renders are on branch `sharedcopper/renders`, not master: see
+> [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) and [repo-model.md](repo-model.md) "Renders and README".
+
 Parent: [repo-model.md](repo-model.md) (B3d, "Renders and README"), [parity.md](parity.md) B3d. Issue:
 [#3](https://github.com/cinderblock/SharedCopper/issues/3). Asked 2026-12-06 by the main SharedCopper
 thread (an agent's brief, not typed by the user). Branch `t3/git-tree-overlay-renders-readme`.

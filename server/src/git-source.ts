@@ -10,7 +10,7 @@ import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
-import { copperLayersOf, MODEL_FILES, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
+import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner } from "./jobs.ts";
@@ -37,7 +37,9 @@ const ISO_VIEWS: RenderViews = {
 };
 /** The 3D views' entry in the render index's inputs. */
 const ISO_INPUTS = "3d";
-/** The board's 3D model files (git-readme.ts MODEL_REF, plans/pcb-3d-export-b3d3.md), as kicad-cli's `pcb export`
+/** The 3D model files' entry in the render index's inputs. */
+const MODEL_INPUTS = "model";
+/** The board's 3D model files (git-readme.ts RENDERS_BRANCH, plans/pcb-3d-export-b3d3.md), as kicad-cli's `pcb export`
  *  commands: STEP with the parts' bodies, for mechanical CAD; STL with the copper, silkscreen and solder mask too, for
  *  hosts' 3D viewers. A VRML model is read as its STEP sibling (subst-models). */
 const MODEL_EXPORTS: ModelExports = {
@@ -99,12 +101,13 @@ export class ProjectGitSource implements GitProjectSource {
    * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
    * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
    * The 3D views (seconds each) are kept from @a previous when drawn from the same inputs; the rest is quick.
-   * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP exporter), kept the same way.
+   * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way.
    */
   async render(id: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
     const meta = this.projects.meta(id);
     const files = new Map<string, Uint8Array>();
     const errors: string[] = [];
+    const modelErrors: string[] = [];
     const reason = (r: { error?: string; report: { severity: string; text: string }[] }) =>
       r.error ?? (r.report.filter((l) => l.severity === "error").map((l) => l.text.trim()).join(" ") || "no file");
     const svg = (data: string) => utf8.encode(stableSvg(Buffer.from(data, "base64").toString("utf8")));
@@ -113,7 +116,6 @@ export class ProjectGitSource implements GitProjectSource {
     let retry = false;
     const inputs: Record<string, string> = {};
     const kept: string[] = [];
-    let model: GitRenders["model"] = null;
     const pcb = tree.get(`${meta.name}.kicad_pcb`);
     if (state.board !== null && pcb) {
       const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
@@ -161,13 +163,21 @@ export class ProjectGitSource implements GitProjectSource {
         }
         if (!retry) inputs[ISO_INPUTS] = prepared.inputs;
 
-        // The 3D model files (on the model ref: git.ts), kept when made from the same inputs
+        // The 3D model files, kept the same way (with why one is missing)
         const preparedModel = found.model(MODEL_EXPORTS);
-        if (previous.model?.inputs === preparedModel.inputs) model = "kept";
-        else {
+        const oldFiles = old && old.version === RENDER_VERSION && old.inputs?.[MODEL_INPUTS] === preparedModel.inputs ? Object.keys(MODEL_EXPORTS).filter((name) => old.files[name] !== undefined) : null;
+        const oldModel = oldFiles ? await Promise.all(oldFiles.map(async (name) => [name, await previous.file(name)] as const)) : [];
+        if (oldFiles && oldModel.every(([, data]) => data)) {
+          for (const [name, data] of oldModel) files.set(name, data!);
+          modelErrors.push(...(old!.modelErrors ?? []));
+          kept.push(...oldFiles);
+          inputs[MODEL_INPUTS] = preparedModel.inputs;
+        } else {
           const r = await preparedModel.make();
+          for (const [name, data] of r.files) files.set(name, data);
           // A library out of reach is said once, by the views
-          model = { files: r.files, ...(r.retry ? {} : { inputs: preparedModel.inputs }), models: r.models, failed: r.retry && retry ? new Map() : r.failed };
+          if (!(r.retry && retry)) for (const [name, why] of r.failed) modelErrors.push(`Couldn't export ${modelFileName(name)}: ${why}`);
+          if (!r.retry) inputs[MODEL_INPUTS] = preparedModel.inputs;
           retry ||= r.retry;
         }
       }
@@ -179,7 +189,7 @@ export class ProjectGitSource implements GitProjectSource {
     const page = sch.ok ? sch.files?.[0] : undefined;
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
-    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, ...(retry ? { retry } : {}), inputs, kept, model };
+    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, modelErrors, ...(retry ? { retry } : {}), inputs, kept };
   }
 
   /** Run @a f with the project's documents open. */

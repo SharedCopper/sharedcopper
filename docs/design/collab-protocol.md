@@ -417,10 +417,11 @@ The documents stay the truth: commits are made from their history, and a push is
   (README, `docs/`, `firmware/`, `.github/`, ...) lives only in `repo.git`. A commit is an overlay of its
   parent (`fast-import` `from <parent>`, then `M` for the state's project files, `D` for project paths it
   no longer has), so those files ride along untouched; they never enter `BlobStore` or `import_files`.
-  The tip commit also carries `.sharedcopper/renders/` (front and back PCB, root sheet, drawn by the core
-  as jobs, `index.json` naming the state they show, redrawn only when it changes) and SharedCopper's
-  section of `README.md` (between `<!-- sharedcopper:start -->` and `<!-- sharedcopper:end -->`; a README
-  without them is never touched; `git-readme.ts`).
+  The tip commit also carries SharedCopper's section of `README.md` (between `<!-- sharedcopper:start -->`
+  and `<!-- sharedcopper:end -->`; a README without them is never touched; `git-readme.ts`), which embeds the
+  renders (front and back PCB, 3D views, root sheet, and the board's STEP and STL, drawn by the core as jobs)
+  from branch `sharedcopper/renders`: one commit with no parent, replaced when they change, made at a mirror
+  sync and pushed there, hidden on SharedCopper's own server.
 - **The mapping** (`GitCommitStore`; the metadata database since hosting phase 1, `commits.jsonl` before): each commit's SHA and state, appended once, the
   truth about the branch. Before every fetch's ref advertisement the server makes the commits from the
   mapping's newest up to the live state (`git fast-import` to a hidden ref, then the mapping, then

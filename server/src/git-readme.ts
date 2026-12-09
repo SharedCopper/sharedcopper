@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The files SharedCopper itself writes into a project's git repository (B3d, plans/repo-model.md
-// "Renders and README"): pictures of the PCB and the schematic in .sharedcopper/renders/, with an
-// index of what they show, and a section of the root README.md that embeds them.
+// "Renders and README"): pictures of the PCB and the schematic and the board's 3D model, on a branch of their own
+// (RENDERS_BRANCH: one commit with no parent, replaced when they change, so no clone carries their history), with
+// an index of what they show and a README.md of details; and a section of master's README.md that embeds and links
+// them by the branch's name, so it shows the newest without changing (plans/pcb-3d-export-b3d3.md).
 //
 // README.md convention:
 //  - no README.md: SharedCopper writes one (a title and its section);
@@ -14,18 +16,21 @@
 // Everything here is a pure function of its inputs, so the same state makes the same bytes (the same
 // commits).
 
-import { createHash } from "node:crypto";
-
-/** Where the renders live, and the index that says what they show. */
-export const RENDER_DIR = ".sharedcopper/renders";
-export const RENDER_INDEX = `${RENDER_DIR}/index.json`;
+/** The branch with the renders, the 3D model, their index and README.md. Hidden on SharedCopper's own server (its
+ *  clones skip it), pushed to mirrors, where the hosts show its files by its name. */
+export const RENDERS_BRANCH = "sharedcopper/renders";
+export const RENDERS_REF = `refs/heads/${RENDERS_BRANCH}`;
+/** On RENDERS_BRANCH: what the files show, and the details for people. */
+export const RENDER_INDEX = "index.json";
 export const README = "README.md";
+/** Where B3d-2 kept the renders on master: SharedCopper's next commit removes them. */
+export const OLD_RENDER_DIR = ".sharedcopper/renders";
 /** Bump to redraw every project's renders on its next sync (new views or options). */
-export const RENDER_VERSION = 2;
+export const RENDER_VERSION = 3;
 export const MARK_START = "<!-- sharedcopper:start -->";
 export const MARK_END = "<!-- sharedcopper:end -->";
 
-/** The renders' file names in RENDER_DIR. */
+/** The renders' file names on RENDERS_BRANCH. */
 export const RENDER_FILES = {
   front: "pcb-front.svg",
   back: "pcb-back.svg",
@@ -35,34 +40,17 @@ export const RENDER_FILES = {
   schematic: "schematic.svg",
 } as const;
 
-/**
- * The board's 3D model files (plans/pcb-3d-export-b3d3.md) are outside master: on this ref, a commit with no parent
- * (the files and MODEL_INDEX), replaced when the board changes. Clones and fetches of branches and tags don't take
- * it; hosts show its files by commit (GitHub draws an STL in 3D), and README.md links them there.
- */
-export const MODEL_REF = "refs/sharedcopper/model";
-export const MODEL_INDEX = "index.json";
-/** The model's file names on MODEL_REF. */
+/** The board's 3D model files on RENDERS_BRANCH (plans/pcb-3d-export-b3d3.md). */
 export const MODEL_FILES = {
   /** For mechanical CAD (enclosures): the board and its parts' bodies. */
   step: "pcb.step",
   /** For viewing (hosts draw it in 3D): with the copper, silkscreen and solder mask. */
   stl: "pcb.stl",
 } as const;
-/** The largest model file the ref takes: GitHub refuses a push with a file over 100 MB. */
-export const MODEL_MAX_BYTES = 100 * 1000 * 1000;
+/** The largest file the branch takes: GitHub refuses a push with a file over 100 MB. */
+export const MAX_FILE_BYTES = 100 * 1000 * 1000;
 
-/** The model snapshot the renders' README links (RenderIndex.model). */
-export interface ModelSnapshot {
-  /** Its commit, on MODEL_REF. */
-  commit: string;
-  /** What it was made from (models.ts PreparedModel.inputs): a later state with the same inputs keeps it. */
-  inputs?: string;
-  /** File name -> size in bytes. */
-  files: Record<string, number>;
-}
-
-/** A path SharedCopper generates (the renders and their index); README.md is shared with the user. */
+/** A path SharedCopper generates on master (B3d-2's renders); README.md is shared with the user. */
 export const isGenerated = (path: string) => path === ".sharedcopper" || path.startsWith(".sharedcopper/");
 
 export interface BoardSummary {
@@ -88,37 +76,28 @@ export interface RenderSummary {
   sheets: number;
 }
 
-/** .sharedcopper/renders/index.json: which state the renders show, and each one's git blob id (so a
- *  render changed or removed by hand is drawn again). */
+/** RENDERS_BRANCH's index.json: which state its files show. */
 export interface RenderIndex {
   version: number;
   schematic: number;
   board: number | null;
   summary: RenderSummary;
-  /** File name in RENDER_DIR -> git blob id. */
-  files: Record<string, string>;
-  /** Why a render is missing (the README says so). */
+  /** File name -> size in bytes. */
+  files: Record<string, number>;
+  /** Why a render is missing ("Couldn't render <this>"). */
   errors?: string[];
+  /** Why a 3D model file is missing, as README.md says it ("Couldn't export the STEP file: ..."). */
+  modelErrors?: string[];
   /** A render is missing for a reason that may pass (a library that couldn't be reached): draw them again on the
    *  next sync, though the state is the same. */
   retry?: boolean;
-  /** What a group of renders was drawn from, as a hash (git-source.ts: "3d", the 3D views): a later state whose
-   *  group hashes the same keeps those files instead of drawing them again. */
+  /** What a group of files was made from, as a hash (git-source.ts: "3d", the 3D views; "model", the 3D model): a
+   *  later state whose group hashes the same keeps those files instead of making them again. */
   inputs?: Record<string, string>;
-  /** The board's 3D model on MODEL_REF; null: none (no board, none made on this server, or every export failed).
-   *  An index without it is from before the model: drawn again. */
-  model?: ModelSnapshot | null;
-  /** Why a 3D model file is missing, as the README says it ("Couldn't export the STEP file: ..."). */
-  modelErrors?: string[];
 }
 
 /** "the STEP file", "the STL file" */
 export const modelFileName = (name: string) => `the ${name.slice(name.lastIndexOf(".") + 1).toUpperCase()} file`;
-
-/** git's id of a blob with these bytes. */
-export function gitBlobSha(bytes: Uint8Array) {
-  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-}
 
 /** The index's JSON, or null when it is missing or not one of ours. */
 export function parseIndex(text: string | null): RenderIndex | null {
@@ -134,69 +113,104 @@ export function parseIndex(text: string | null): RenderIndex | null {
 
 export const formatIndex = (index: RenderIndex) => `${JSON.stringify(index, null, 2)}\n`;
 
-/** What the README section shows besides the renders. */
+/** What master's README section depends on (nothing that changes with an edit, so it stays the same). */
 export interface ReadmeInfo {
   /** The project's title, for a new README's heading. */
   title: string;
   /** The project's page on SharedCopper (null: the server has no PUBLIC_URL). */
   url: string | null;
-  index: RenderIndex;
+  /** The project has a PCB: its pictures and 3D model are shown. */
+  board: boolean;
 }
 
 /** "50", "50.5", "1.6": at most two decimals, no trailing zeros. */
 const mm = (v: number) => String(Math.round(v * 100) / 100);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** "1.7 MB", "0.2 MB" */
-const megabytes = (bytes: number) => `${Math.max(0.1, Math.round(bytes / 1e5) / 10)} MB`;
+/** "1.7 MB", "114 KB", "21 bytes" */
+const size = (bytes: number) => (bytes >= 1e6 ? `${Math.round(bytes / 1e5) / 10} MB` : bytes >= 1e3 ? `${Math.round(bytes / 1e3)} KB` : plural(bytes, "byte"));
 
-/** The section between the markers (markers included). */
+// Links from master's README.md to RENDERS_BRANCH, relative to blob/<branch>/README.md as GitHub and GitLab show
+// it: blob/<RENDERS_BRANCH>/<file> (they draw an STL in 3D; an image embeds from raw/), raw/ (a download), and
+// tree/ (the branch's files and README.md). A web URL takes a branch's name, not another ref's.
+const onBranch = (name: string) => `../${RENDERS_BRANCH}/${name}`;
+const rawOnBranch = (name: string) => `../../raw/${RENDERS_BRANCH}/${name}`;
+const BRANCH_PAGE = `../../tree/${RENDERS_BRANCH}`;
+
+/** The section between the markers (markers included): the same text until the project gets or loses its PCB. */
 export function managedBlock(info: ReadmeInfo): string {
-  const { index } = info;
-  const img = (name: string, alt: string) => `<img src="${RENDER_DIR}/${name}" alt="${alt}">`;
+  const img = (name: string, alt: string) => `<img src="${onBranch(name)}" alt="${alt}">`;
   const lines = [MARK_START, "<!-- Managed by SharedCopper. Edits between these markers are overwritten; remove both markers to stop updates. -->", ""];
   if (info.url) lines.push(`[Open in SharedCopper](${info.url})`, "");
+  if (info.board)
+    // Front and back side by side, labelled, the 3D views above the flat ones: a table renders the same on GitHub,
+    // GitLab and Forgejo
+    lines.push(
+      "## PCB",
+      "",
+      "| Front | Back |",
+      "| --- | --- |",
+      `| ${img(RENDER_FILES.isoFront, "Front 3D view of the PCB")} | ${img(RENDER_FILES.isoBack, "Back 3D view of the PCB")} |`,
+      `| ${img(RENDER_FILES.front, "Front 2D plot of the PCB")} | ${img(RENDER_FILES.back, "Back 2D plot of the PCB")} |`,
+      "",
+      `3D model: [View STL](${onBranch(MODEL_FILES.stl)}) · [Download STEP](${rawOnBranch(MODEL_FILES.step)})`,
+      "",
+    );
+  lines.push("## Schematic", "", img(RENDER_FILES.schematic, "Schematic"), "");
+  const branch = `[${RENDERS_BRANCH}](${BRANCH_PAGE}), a branch SharedCopper replaces on each update`;
+  lines.push(
+    info.board
+      ? `These images and 3D models are on ${branch}. Its README lists the PCB's details, any missing 3D models, and any errors.`
+      : `This image is on ${branch}. Its README lists any errors.`,
+    "",
+  );
+  lines.push(MARK_END);
+  return lines.join("\n");
+}
+
+/** What each file on RENDERS_BRANCH is, in the order its README.md lists them. */
+const FILE_TEXT: Record<string, (sheets: number) => string> = {
+  [RENDER_FILES.isoFront]: () => "3D view of the PCB front",
+  [RENDER_FILES.isoBack]: () => "3D view of the PCB back",
+  [RENDER_FILES.front]: () => "2D plot of the PCB front",
+  [RENDER_FILES.back]: () => "2D plot of the PCB back, viewed from the back",
+  [MODEL_FILES.step]: () => "STEP 3D model of the board and parts, for mechanical CAD",
+  [MODEL_FILES.stl]: () => "STL 3D mesh of the board and parts, with the copper, silkscreen, and solder mask",
+  [RENDER_FILES.schematic]: (sheets) => (sheets > 1 ? `the root schematic sheet, 1 of ${sheets}` : "the schematic"),
+};
+
+/** RENDERS_BRANCH's README.md: what its files show, the board's facts, and what's missing and why. */
+export function detailsReadme(info: ReadmeInfo, index: RenderIndex): string {
+  const of = `schematic version ${index.schematic}${index.board !== null ? ` and PCB version ${index.board}` : ""}`;
+  const lines = [
+    `# ${info.title.replace(/\s+/g, " ").trim()}: renders`,
+    "",
+    `SharedCopper made these files, shown in the project's README, from ${of}. It replaces this branch's only commit whenever the schematic or PCB changes, so commits made here are lost.`,
+    "",
+  ];
+  if (info.url) lines.push(`[Open in SharedCopper](${info.url})`, "");
   const b = index.summary.board;
-  // Front and back side by side, labelled, the 3D views above the flat ones: a table renders the same on GitHub,
-  // GitLab and Forgejo
-  const cell = (name: string, alt: string) => (index.files[name] ? img(name, alt) : "");
-  const rows = [
-    [cell(RENDER_FILES.isoFront, "Front 3D view of the PCB"), cell(RENDER_FILES.isoBack, "Back 3D view of the PCB")],
-    [cell(RENDER_FILES.front, "Front view of the PCB"), cell(RENDER_FILES.back, "Back view of the PCB")],
-  ].filter((r) => r.some(Boolean));
-  const columns = [0, 1].filter((c) => rows.some((r) => r[c]));
-  if (columns.length) {
-    const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
-    const head = ["Front", "Back"];
-    lines.push("## PCB", "", row(columns.map((c) => head[c])), row(columns.map(() => "---")), ...rows.map((r) => row(columns.map((c) => r[c]))), "");
-  }
-  // The 3D model's files on MODEL_REF, relative to blob/<branch>/README.md as GitHub and GitLab show it: blob/<commit>/
-  // (GitHub and GitLab draw an STL in 3D) and raw/<commit>/ (a download)
-  const model = index.model;
-  if (model) {
-    const links: string[] = [];
-    if (model.files[MODEL_FILES.stl] !== undefined) links.push(`[View STL](../${model.commit}/${MODEL_FILES.stl})`);
-    if (model.files[MODEL_FILES.step] !== undefined) links.push(`[Download STEP](../../raw/${model.commit}/${MODEL_FILES.step}) (${megabytes(model.files[MODEL_FILES.step])})`);
-    if (links.length) lines.push(`3D model: ${links.join(" · ")}`, "");
-  }
-  const models = index.summary.models;
-  const in3d = index.files[RENDER_FILES.isoFront] || index.files[RENDER_FILES.isoBack];
-  if (in3d && models?.missing.length)
-    lines.push(`The 3D views are missing ${models.missing.length} of ${plural(models.total, "model")} (listed with reasons in [\`${RENDER_INDEX}\`](${RENDER_INDEX})).`, "");
   if (b) {
     const facts: string[] = [];
     if (b.copperLayers !== null) facts.push(plural(b.copperLayers, "copper layer"));
     if (b.widthMm !== null && b.heightMm !== null) facts.push(`${mm(b.widthMm)} × ${mm(b.heightMm)} mm`);
     if (b.thicknessMm !== null) facts.push(`${mm(b.thicknessMm)} mm thick`);
     if (b.footprints) facts.push(`${plural(b.footprints.total, "footprint")} (${b.footprints.front} front, ${b.footprints.back} back)`);
-    if (facts.length) lines.push(facts.join(" · "), "");
+    if (facts.length) lines.push("## PCB", "", facts.join(" · "), "");
   }
-  const multi = index.summary.sheets > 1;
-  if (index.files[RENDER_FILES.schematic]) lines.push("## Schematic", "", img(RENDER_FILES.schematic, multi ? "Root schematic sheet" : "Schematic"), "");
-  if (multi) lines.push(`Root sheet shown (${index.summary.sheets} sheets total).`, "");
-  for (const e of index.errors ?? []) lines.push(`> Couldn't render ${e}`, "");
-  for (const e of index.modelErrors ?? []) lines.push(`> ${e}`, "");
-  lines.push(MARK_END);
-  return lines.join("\n");
+  const order = Object.keys(FILE_TEXT);
+  const names = Object.keys(index.files).sort((x, y) => (order.indexOf(x) + 1 || order.length + 1) - (order.indexOf(y) + 1 || order.length + 1) || x.localeCompare(y));
+  lines.push("## Files", "");
+  for (const name of names) lines.push(`- [${name}](${name}): ${FILE_TEXT[name]?.(index.summary.sheets) ?? "a render"} (${size(index.files[name])})`);
+  lines.push(`- [${RENDER_INDEX}](${RENDER_INDEX}): the versions, files, and errors, as JSON`, "");
+  const models = index.summary.models;
+  if (models?.missing.length) {
+    lines.push("## Missing 3D models", "", `${models.missing.length} of ${plural(models.total, "3D model")} ${models.missing.length === 1 ? "is" : "are"} missing from the 3D views and the STEP and STL files:`, "");
+    for (const m of models.missing) lines.push(`- ${m.reference}: \`${m.model.replace(/`/g, "'")}\` (${m.reason})`);
+    lines.push("");
+  }
+  const problems = [...(index.errors ?? []).map((e) => `Couldn't render ${e}`), ...(index.modelErrors ?? [])];
+  if (problems.length) lines.push("## Errors", "", ...problems.map((p) => `- ${p}`), "");
+  return `${lines.join("\n").trimEnd()}\n`;
 }
 
 /** Where the section is: [start, end) offsets, or null (no section, or the markers are out of order). */

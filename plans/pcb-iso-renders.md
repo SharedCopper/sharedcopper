@@ -1,5 +1,8 @@
 # B3d-2: 3D isometric PCB renders in `.sharedcopper/renders/` and the README
 
+> Since B3d-3 (2026-12-08) the renders are on branch `sharedcopper/renders`, not master: see
+> [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) and [repo-model.md](repo-model.md) "Renders and README".
+
 Parent: [git-overlay-b3d.md](git-overlay-b3d.md) (B3d-1), [repo-model.md](repo-model.md) ("Renders and README"),
 [parity.md](parity.md) M13 (3D viewer) and M11g (`pcb render` deferred to M13). Asked 2026-12-06 by the main
 SharedCopper thread (an agent's brief, not typed by the user). Branch `t3/pcb-iso-renders`.

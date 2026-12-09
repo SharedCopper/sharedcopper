@@ -7,9 +7,10 @@
 //
 //   1. the config API: bad settings refused (file://, http to another host, a token in the URL, no
 //      token, a bad repo or branch); the token never comes back and isn't in the database in clear
-//   2. a new token mirror syncs at once: the host's master is SharedCopper's, commit for commit
+//   2. a new token mirror syncs at once: the host's master is SharedCopper's, commit for commit; B3d: the
+//      renders branch (KiCad's SVG plots, 3D views, STEP and STL, their index and README.md) pushed after it
 //   3. a commit made on the mirror (a fast-forward): imported through B3b's push path as a schematic
-//      version by its author; SharedCopper's renders of it (B3d) a commit on top, pushed back
+//      version by its author; the renders branch redrawn for it, the 3D views and model kept
 //   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
 //      /git/<id>; a second version with the same name gets "-2"
 //   5. diverged (an import here, a commit there): the mirror's master untouched, SharedCopper's master
@@ -238,7 +239,62 @@ try {
   let host = refsOf(glUrl, true);
   let sc = refsOf(scUrl);
   check("token mirror: the first sync pushed master", st?.result === "pushed" && host.get("refs/heads/master") === sc.get("refs/heads/master") && !!sc.get("refs/heads/master"), { st, host: [...host], sc: [...sc] });
-  check("token mirror: and the 3D model's ref (B3d-3)", !!sc.get("refs/sharedcopper/model") && host.get("refs/sharedcopper/model") === sc.get("refs/sharedcopper/model"), { host: [...host], sc: [...sc] });
+  // B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots; B3d-2: the 3D views, KiCad's
+  // raytracer with kicad-packages3D's models: PNGs; B3d-3: the board's 3D model, STEP and STL), with their index and
+  // README.md, on the renders branch: one commit with no parent, pushed after master, hidden on SharedCopper
+  check(
+    "renders: on the mirror's sharedcopper/renders branch, not advertised by SharedCopper",
+    !!host.get("refs/heads/sharedcopper/renders") && ![...sc.keys()].some((r) => r.includes("sharedcopper")),
+    { host: [...host], sc: [...sc] },
+  );
+  const rendersAt = (dir: string) => {
+    hostGit(out, ["clone", "-q", "--single-branch", "--branch", "sharedcopper/renders", glUrl, dir]);
+    const file = (name: string) => (existsSync(join(out, dir, name)) ? readFileSync(join(out, dir, name)) : Buffer.alloc(0));
+    return { file, text: (name: string) => file(name).toString("utf8"), parents: gitOk(join(out, dir), ["log", "-1", "--format=%P"]).trim() };
+  };
+  const b2 = rendersAt("renders2");
+  const svgs = ["pcb-front.svg", "pcb-back.svg", "schematic.svg"].map((n) => ({ n, svg: b2.text(n) }));
+  results.renders = Object.fromEntries(svgs.map((x) => [x.n, x.svg.length]));
+  check(
+    "renders: the PCB's front and back and the root sheet are KiCad SVG plots, without the plot's date",
+    svgs.every((x) => x.svg.length > 10_000 && /<svg[\s>]/.test(x.svg) && x.svg.includes("<title>SharedCopper render</title>") && !/SVG Image created as/.test(x.svg)),
+    results.renders,
+  );
+  // The head board's own 3D models are in ../lib, outside the project's repository: the views go without them
+  const isos = ["pcb-iso-front.png", "pcb-iso-back.png"].map((n) => ({ n, png: b2.file(n) }));
+  results.isoRenders = Object.fromEntries(isos.map((x) => [x.n, x.png.length]));
+  check("renders: the 3D views from the front and the back are PNGs", isos.every((x) => x.png.length > 50_000 && x.png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))), results.isoRenders);
+  const step = b2.file("pcb.step").toString("latin1");
+  const stl = b2.file("pcb.stl");
+  results.model = { "pcb.step": step.length, "pcb.stl": stl.length };
+  check("renders: the 3D model, a STEP and a binary STL of the board", step.startsWith("ISO-10303-21;") && step.length > 500_000 && stl.length > 1_000_000 && !stl.subarray(0, 5).equals(Buffer.from("solid")), results.model);
+  const index2 = JSON.parse(b2.text("index.json")) as {
+    schematic: number;
+    board: number;
+    files: Record<string, number>;
+    summary: { board: { copperLayers: number; widthMm: number; heightMm: number; thicknessMm: number; footprints: { total: number } }; models?: { total: number; missing: { model: string; reason: string }[] }; sheets: number };
+    errors?: string[];
+    modelErrors?: string[];
+  };
+  results.renderIndex = index2;
+  const m2 = index2.summary.models;
+  check(
+    "renders: the 3D views have KiCad's library models; the index lists the project's own outside the repository",
+    !!m2 && m2.total >= 60 && m2.missing.length > 0 && m2.missing.every((m) => m.model.startsWith("${KIPRJMOD}/../") && m.reason === "not in the repository"),
+    m2,
+  );
+  const bd = index2.summary.board;
+  check(
+    "renders: the index names the state, the files' sizes, and the board's summary (layers, size, footprints)",
+    index2.schematic === 0 && index2.board === 0 && !index2.errors && !index2.modelErrors && index2.files["pcb.stl"] === stl.length && bd.copperLayers >= 2 && bd.widthMm > 5 && bd.heightMm > 5 && bd.thicknessMm > 0 && bd.footprints.total >= fps.length * 0.8 && index2.summary.sheets >= 1,
+    { index2, footprints: fps.length },
+  );
+  const details2 = b2.text("README.md");
+  check(
+    "renders: one commit with no parent; its README.md lists the files, the board's facts and the missing models",
+    b2.parents === "" && new RegExp(`${bd.copperLayers} copper layers · [\\d.]+ × [\\d.]+ mm`).test(details2) && details2.includes("- [pcb.step](pcb.step): STEP 3D model of the board and parts, for mechanical CAD") && details2.includes("## Missing 3D models"),
+    details2,
+  );
   const db = Buffer.concat([join(data, "sharedcopper.db"), join(data, "sharedcopper.db-wal")].filter(existsSync).map((p) => readFileSync(p)));
   check("token mirror: the token isn't in the database in clear", db.length > 0 && !db.includes(TOKEN));
   check("token mirror: git authenticated as the token's user", hostLog().some((e) => e.git === "gl/acme/board" && e.user === "sc-bot") && !hostLog().some((e) => e.git === "gl/acme/board" && e.user === "refused" && e.auth === "basic"));
@@ -267,10 +323,17 @@ try {
   check("ahead: by its author, labelled with the mirror", hist.author === "Erin" && hist.summary.startsWith(`Update files (mirror 127.0.0.1:${hostPort}/gl/acme/board ${erin1.slice(0, 12)})`), hist);
   const scTip3 = sc.get("refs/heads/master")!;
   hostGit(m1, ["pull", "-q", "--ff-only"]);
+  check("ahead: nothing on top of the mirror's commit (README.md's section doesn't change)", scTip3 === erin1 && gitOk(m1, ["rev-parse", "HEAD"]).trim() === erin1, { scTip3, log: gitOk(m1, ["log", "-3", "--format=%h %an: %s"]) });
+  // Only the schematic changed: the 3D views and model kept, not made again (the server's log line, read once the
+  // event loop runs)
+  let keptLine: string | undefined;
+  for (let i = 0; i < 100 && !keptLine; i++, await sleep(50)) keptLine = serverLog.join("").split("\n").find((line) => line.includes(`renders of {"schematic":${info3.schSeq},`));
+  check("ahead: the renders branch redrawn for it; the 3D views and model kept (only the schematic changed)", /\(kept pcb-iso-front\.png, pcb-iso-back\.png, pcb\.step, pcb\.stl\)/.test(keptLine ?? ""), keptLine);
+  const b3 = rendersAt("renders3");
   check(
-    "ahead: SharedCopper's master is its renders commit on the mirror's commit, pushed back",
-    gitOk(m1, ["rev-parse", "HEAD"]).trim() === scTip3 && gitOk(m1, ["rev-parse", "HEAD^"]).trim() === erin1 && gitOk(m1, ["log", "-1", "--format=%s|%an"]).trim() === "Update renders and README|SharedCopper" && gitOk(m1, ["diff", "--name-only", "HEAD^", "HEAD"]).includes(".sharedcopper/renders/schematic.svg"),
-    { scTip3, log: gitOk(m1, ["log", "-3", "--format=%h %an: %s"]) },
+    "ahead: the mirror's renders branch replaced: a new commit with no parent, the new sheet, the same 3D model",
+    b3.parents === "" && JSON.parse(b3.text("index.json")).schematic === info3.schSeq && b3.text("schematic.svg") !== svgs[2].svg && b3.file("pcb.stl").equals(stl) && refsOf(glUrl, true).get("refs/heads/sharedcopper/renders") !== host.get("refs/heads/sharedcopper/renders"),
+    JSON.parse(b3.text("index.json")).schematic,
   );
   const schNow = (await api<{ files: Record<string, string> }>("GET", `/api/projects/${id}/schematic`)).body.files["esp-xb2-head.kicad_sch"];
   check("ahead: the live schematic has the change", schNow.includes("FROM-MIRROR-1"));

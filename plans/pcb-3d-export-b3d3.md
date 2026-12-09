@@ -1,4 +1,4 @@
-# B3d-3: the board's 3D model (STEP, STL, then GLB) on a ref of its own, viewable on GitHub
+# B3d-3: the board's 3D model (STEP, STL, then GLB) and the renders on a branch of their own, viewable on GitHub
 
 Parent: [pcb-iso-renders.md](pcb-iso-renders.md) (B3d-2), [repo-model.md](repo-model.md) ("Renders and README",
 LFS for large CAD files), [parity.md](parity.md) M13 (3D viewer, OCCT as a lazily loaded module) and M11g (3D
@@ -33,8 +33,25 @@ model we should export as well?", then "yes" to this plan). Not started.
   inputs hash keeps snapshots from churning; a rebuild from scratch may make a different snapshot SHA.
 - Temporary private test repositories on the user's GitHub are allowed (user: "you may create temp private test
   repos").
+- **Where (replaces the model ref, user 2026-12-08: "do it", to open question 6):** every generated file (the
+  renders, the 3D model, `index.json`, and a details `README.md`) on branch `sharedcopper/renders`, one commit with
+  no parent, replaced on each change (the gh-pages pattern), pushed forced to mirrors. Hidden on SharedCopper's own
+  server (`transfer.hideRefs`), so its clones skip it. Master keeps only README.md's section, fixed text that
+  embeds and links the files by the branch's name; B3d-2's `.sharedcopper/renders/` leaves master. Replaced
+  snapshots are pruned on the server (`git gc --prune`, at most daily).
 
-## Proposed design (Claude, 2026-12-06; not yet the user's)
+## Built design (2026-12-08)
+
+- Drawn only at mirror syncs: SharedCopper's own clones never see the branch, so a fetch draws nothing. A render
+  that asks for a retry makes the mirror sync once more 10 minutes later, then daily.
+- Pushed only when the mirror's branch ends at SharedCopper's master (pushed, up to date, imported, merged), not
+  when diverged or blocked. On a mirror's first sync it goes in a second push after master, so an empty GitHub
+  repository takes master as its default branch.
+- No reflog for it (`-c core.logAllRefUpdates=false`), so replaced snapshots are unreachable at once.
+- Master's section depends only on the title, the server's URL and whether the project has a PCB.
+- `refs/sharedcopper/model` is gone (never merged or deployed).
+
+## First design (Claude, 2026-12-06; built 2026-12-07, replaced 2026-12-08 by the renders branch above)
 
 - **The ref:** `refs/sharedcopper/model` in the project's repository → a commit with no parent: `pcb.step`,
   `pcb.stl` (and later `pcb.glb`), plus `index.json` (the state, the inputs hash, the models summary, sizes).
@@ -132,9 +149,14 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
        mirror gets it forced and master not), git-test (real STEP/STL, the same snapshot after a restart; from scratch, the same STL),
        mirror-test, pcb-render-test-like check of the export (bytes the same twice and in a new core).
 6. [x] Docs: repo-model.md, deploy.md (time and disk), parity.md M11g/M13, upstream list if KiCad patches.
-7. [ ] **Current.** Copy review done (Gemini 4 Neon: "3D model: [View STL] · [Download STEP] (1.7 MB)", "Couldn't
-       export the STEP file: …", "Left out the STL file: … over GitHub's 100 MB file limit"); committed; ask before
-       merging.
+7. [x] The renders branch (Decisions, "Where"): git-readme.ts, git.ts, git-source.ts, git-mirror.ts retry,
+       overlay, git and mirror tests, docs; links checked on the temp repo. Gemini 4 Neon reviewed the copy
+       (2026-12-08). Taken: "rendered" for "drew"; the STEP and STL lines say what each holds; the back plot is
+       "viewed from the back"; "2D plot" for the flat views; the master section says the images live on the branch
+       and doesn't imply errors; the branch README links back to SharedCopper; "whenever the schematic or PCB
+       changes" for "they". Kept: "schematic version N" (every SharedCopper commit and trailer says "version"),
+       the error wording (from git-source.ts), and no sheet count on master (its section is fixed text).
+8. [ ] **Current.** Committed and pushed to `t3/pcb-3d-export`; ask before merging.
 
 ## Findings / gotchas
 
@@ -210,7 +232,7 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 
 ## Open questions
 
-6. Repository growth (user 2026-12-07: "i just don't want to end up with a system that makes huge bloat in a repo
+6. **Answered (user 2026-12-08: "do it"): the renders branch, Decisions "Where".** Repository growth (user 2026-12-07: "i just don't want to end up with a system that makes huge bloat in a repo
    over time"). Measured on ESP-XB2: the model ref adds nothing to clones, but B3d-2's renders on master do: each
    commit that changes the board adds two new 3D-view PNGs (174 KB and 180 KB) to every clone's history forever,
    and each schematic change a new `schematic.svg` (1.9 MB of text; git stores it as a delta). And SharedCopper's own
@@ -239,8 +261,8 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 ## Things not to do
 
 - Don't add binary files to master's history on every edit (question 6).
-- Don't put the model on master, a branch or a tag; don't keep old snapshots reachable.
-- Don't force any ref but `refs/sharedcopper/model`.
+- Don't put generated files on master; don't keep replaced snapshots reachable (no reflog, no mirror copy).
+- Don't force any ref but `sharedcopper/renders`.
 - Don't link OCCT into the browsers' core; browsers load the core+OCCT build only on export.
 - Don't use Git LFS for the snapshots on mirrors.
 - Don't enable Actions or deploy.

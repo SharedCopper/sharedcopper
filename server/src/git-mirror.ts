@@ -14,8 +14,9 @@
 //    with a fine-grained token), the token kept encrypted (MirrorSecrets, the server's MIRROR_KEY_FILE).
 // MirrorService keeps each project's mirror (db.ts git_mirrors: per-project config through the API
 // until accounts exist), runs the syncs (one at a time per project), the daily schedule (each mirror
-// when its last attempt is GIT_MIRROR_EVERY_H old) and the sync shortly after a version is named, and
-// records each outcome for the project list.
+// when its last attempt is GIT_MIRROR_EVERY_H old), the sync shortly after a version is named, and one more
+// sync a while after one whose renders asked for a retry (a library out of reach), and records each outcome
+// for the project list.
 
 import { createAppAuth } from "@octokit/auth-app";
 import { request } from "@octokit/request";
@@ -189,7 +190,8 @@ export class MirrorConfigError extends Error {}
 /** How the last sync went (git_mirrors.status). */
 export interface MirrorStatus {
   at: number;
-  trigger: "daily" | "named" | "api" | "new";
+  /** retry: a render asked for one (FileGitBridge's renders branch). */
+  trigger: "daily" | "named" | "api" | "new" | "retry";
   result: MirrorOutcome["result"] | "error";
   /** One line for people. */
   message: string;
@@ -257,10 +259,12 @@ export class MirrorService {
   private readonly secrets: MirrorSecrets | null;
   private readonly everyMs: number;
   private readonly soonMs: number;
+  private readonly retryMs: number;
   private readonly log: (msg: string) => void;
   private readonly fail: (msg: string) => void;
   private timer: NodeJS.Timeout | null = null;
   private readonly soonTimers = new Map<string, NodeJS.Timeout>();
+  private readonly retryTimers = new Map<string, NodeJS.Timeout>();
   private readonly running = new Map<string, Promise<MirrorStatus>>();
   private stopped = false;
 
@@ -272,6 +276,8 @@ export class MirrorService {
     secrets: MirrorSecrets | null;
     everyMs: number;
     soonMs?: number;
+    /** After a sync whose renders asked for a retry: default 10 minutes. */
+    retryMs?: number;
     log?: (msg: string) => void;
     fail?: (msg: string) => void;
   }) {
@@ -282,6 +288,7 @@ export class MirrorService {
     this.secrets = opts.secrets;
     this.everyMs = opts.everyMs;
     this.soonMs = opts.soonMs ?? 5000;
+    this.retryMs = opts.retryMs ?? 10 * 60_000;
     this.log = opts.log ?? console.log;
     this.fail = opts.fail ?? console.error;
     // A mirror the server can't sync stops it at start-up, not silently each day
@@ -301,7 +308,7 @@ export class MirrorService {
   async stop() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
-    for (const t of this.soonTimers.values()) clearTimeout(t);
+    for (const t of [...this.soonTimers.values(), ...this.retryTimers.values()]) clearTimeout(t);
     await Promise.allSettled(this.running.values());
   }
 
@@ -396,6 +403,18 @@ export class MirrorService {
     this.soonTimers.set(project, t);
   }
 
+  /** A render asked for a retry: sync the project's mirror once more in retryMs. */
+  private retry(project: string) {
+    if (this.stopped) return;
+    clearTimeout(this.retryTimers.get(project));
+    const t = setTimeout(() => {
+      this.retryTimers.delete(project);
+      if (this.db.mirror(project)) void this.sync(project, "retry").catch(() => undefined);
+    }, this.retryMs);
+    t.unref();
+    this.retryTimers.set(project, t);
+  }
+
   /** Sync the project's mirror now (one at a time per project: a second call waits for the first, then runs). */
   sync(project: string, trigger: MirrorStatus["trigger"]): Promise<MirrorStatus> {
     const prev = this.running.get(project) ?? Promise.resolve(null);
@@ -419,6 +438,8 @@ export class MirrorService {
       label = mirror.label;
       const o = await this.bridge.syncMirror(project, await mirror.remote(), new Date(started));
       status = { at: started, trigger, result: o.result, message: describe(o, label), ours: o.ours, theirs: o.theirs, branch: o.branch, lines: o.lines, tags: o.tags };
+      // Once: a retry that asks again waits for the daily sync
+      if (o.retry && trigger !== "retry") this.retry(project);
     } catch (e) {
       const message = e instanceof GitError ? e.message : `SharedCopper couldn't sync with ${label}: ${(e as Error).message}`;
       if (!(e instanceof GitError)) this.fail(`mirror ${project}: ${(e as Error).stack ?? e}`);

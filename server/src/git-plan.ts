@@ -228,26 +228,23 @@ export function uploadCommit(opts: { state: GitState; at: number; by: string | n
   };
 }
 
-/** B3d: the commit that brings the renders and README.md up to date with a state SharedCopper didn't
- *  commit itself (a push's or a mirror's), and the merge of a mirror's commits that change only files
- *  outside the KiCad project. Both by SharedCopper; the state is the one they build on. */
-export function renderCommit(state: GitState, at: number): CommitPlan {
-  return { state, kind: "edits", author: COMMITTER, at, message: message("Update renders and README", ["SharedCopper drew the PCB and the schematic for this commit's files."], trailers(state, [])) };
+/** B3d: the commit that brings README.md's section up to date after a commit SharedCopper didn't make
+ *  itself (a push's or a mirror's), and the merge of a mirror's commits that change only files outside
+ *  the KiCad project. Both by SharedCopper; the state is the one they build on. */
+export function readmeCommit(state: GitState, at: number): CommitPlan {
+  return { state, kind: "edits", author: COMMITTER, at, message: message("Update README", ["SharedCopper brought its section of README.md up to date."], trailers(state, [])) };
 }
 
-/** The 3D model snapshot (git-readme.ts MODEL_REF): a commit with no parent, by SharedCopper, at the time of the
- *  commit whose renders link it. */
-export function modelCommit(state: GitState, at: number): CommitPlan {
+/** The renders branch's commit (git-readme.ts RENDERS_BRANCH): no parent, by SharedCopper, at the time of the
+ *  master commit whose state it shows. */
+export function rendersCommit(state: GitState, at: number): CommitPlan {
+  const of = `schematic version ${state.schematic}${state.board !== null ? ` and PCB version ${state.board}` : ""}`;
   return {
     state,
     kind: "edits",
     author: COMMITTER,
     at,
-    message: message(
-      state.board !== null ? `3D model of PCB version ${state.board}` : "3D model",
-      ["SharedCopper exported the PCB's 3D model with KiCad. This commit is replaced when the PCB changes; it is on no branch."],
-      trailers(state, []),
-    ),
+    message: message(`Renders of ${of}`, ["SharedCopper used KiCad to render the PCB and the schematic and to export the PCB's STEP and STL models. This branch's only commit is replaced whenever the schematic or PCB changes."], trailers(state, [])),
   };
 }
 
