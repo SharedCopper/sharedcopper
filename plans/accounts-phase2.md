@@ -198,6 +198,12 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - history-bench's "after" opened the pre-B1 data dir through the take-in that went with the clean slate
   (`has boards/ but no sharedcopper.db`): it now puts the board's `meta.json` into a fresh database itself,
   in a test repo, and the journal upgrade is measured as before.
+- The image didn't start since step 4: the server imports `app/src/repo-urls.ts` (a value import), which the
+  Dockerfile didn't copy (`Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/app/src/repo-urls.ts' imported
+  from /app/server/src/repo-http.ts`). A new server import from `app/src/` needs its own `COPY` line.
+- In the image (production) better-auth's session cookie is `__Secure-better-auth.session_token`; Playwright's
+  storage state with `secure: false` gets `Protocol error (Storage.setCookies): Invalid cookie fields`. Loopback
+  origins accept secure cookies over HTTP, so deploy.mjs marks `__Secure-`/`__Host-` ones secure.
 
 ### Decisions in step 3 the plan didn't cover
 
@@ -349,7 +355,9 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   viewstate ok, collab ok, gpu ok. Not run: `scripts/mcad/test.sh` (`missing .../build/native/core/extra/core-harness/core-harness`:
   sentinel's checkout has no native build).
 - 2026-12-08: step 6 done. Local: accounts 15/15 + routes 22/22, app and server typecheck clean. Sentinel:
-  account pages 13/13, convert 33/33. The Gemini copy review applied (see step 6's decisions).
+  account pages 13/13, convert 33/33. The Gemini copy review applied (see step 6's decisions). Image tests
+  (snapshot.ubuntu.com back): `docker build` ok, git-image ok (push imported, the tip of a new clone), deploy
+  passed (upload, two editors, restart, SIGKILL + journal, KiCad 10.0 check) after the two findings above.
 
 ## Things not to do
 

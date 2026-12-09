@@ -36,8 +36,10 @@ if (!cookie) throw new Error("--cookie is required (the test user's session)");
 /** A request to the server as the test user. */
 const get = (path) => fetch(`${base}${path}`, { headers: { cookie } });
 const host = new URL(base).hostname;
+// (The image runs in production, where better-auth's cookies are __Secure-: Chrome takes those only when marked
+// secure, which a loopback origin allows over plain HTTP)
 const storageState = {
-  cookies: cookie.split(/;\s*/).map((c) => ({ name: c.slice(0, c.indexOf("=")), value: c.slice(c.indexOf("=") + 1), domain: host, path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" })),
+  cookies: cookie.split(/;\s*/).map((c) => ({ name: c.slice(0, c.indexOf("=")), value: c.slice(c.indexOf("=") + 1), domain: host, path: "/", expires: -1, httpOnly: true, secure: /^__(Secure|Host)-/.test(c), sameSite: "Lax" })),
   origins: [],
 };
 await mkdir(out, { recursive: true });

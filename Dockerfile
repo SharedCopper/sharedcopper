@@ -208,10 +208,13 @@ COPY server/src server/src
 COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
-# The server imports the wire protocol's types from the app; Node strips type-only imports, the
-# file is here for readers and tools. It runs the conversion code it shares with the page.
+# The server imports the wire protocol's and the account pages' types from the app; Node strips
+# type-only imports, those files are here for readers and tools. It runs the conversion code and the
+# repo URL rules it shares with the page.
 COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
+COPY app/src/account-types.ts app/src/account-types.ts
 COPY app/src/convert-formats.ts app/src/convert-formats.ts
+COPY app/src/repo-urls.ts app/src/repo-urls.ts
 # Assign Footprints' list of the official libraries (fp-info.json): KiCad's reader in this core
 RUN node server/scripts/fp-info.mjs core fplib \
  && node server/scripts/precompress.mjs core fonts web fplib/fp-info.json \
