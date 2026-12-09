@@ -16,8 +16,8 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE: ghcr.io/cinderblock/sharedcopper
-  CACHE: ghcr.io/cinderblock/sharedcopper:buildcache
+  IMAGE: ghcr.io/sharedcopper/sharedcopper
+  CACHE: ghcr.io/sharedcopper/sharedcopper:buildcache
 
 concurrency:
   group: build-${{ github.ref }}

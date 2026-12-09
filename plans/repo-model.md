@@ -1,6 +1,6 @@
 # Repository, multi-project, and URL model
 
-Parent: [accounts-hosting-parts.md](accounts-hosting-parts.md) (Phases 2–3), [parity.md](parity.md) (B3, P1, P6, M13), [Issue #2](https://github.com/cinderblock/SharedCopper/issues/2).
+Parent: [accounts-hosting-parts.md](accounts-hosting-parts.md) (Phases 2–3), [parity.md](parity.md) (B3, P1, P6, M13), [Issue #2](https://github.com/sharedcopper/sharedcopper/issues/2).
 
 ## Goal
 
@@ -87,7 +87,7 @@ Rules:
 - **Relative libraries in WASM VFS:** Mount the project directory alongside referenced repo library paths (e.g. `hardware/lib/`) under the same relative layout so `${KIPRJMOD}/../lib/...` works identically in desktop KiCad and SharedCopper without rewriting library tables.
 - **Import from GitHub:** Installing the GitHub App on an existing repo clones its real history into `repo.git`, auto-detects `0..N` `.kicad_pro` projects, extracts bucket-(2) assets into `BlobStore`, writes `tree.json`/`refs.json`, and enables two-way `B3c` sync immediately.
 
-## Renders and README (B3d-1, [issue #3](https://github.com/cinderblock/SharedCopper/issues/3), built 2026-12-06)
+## Renders and README (B3d-1, [issue #3](https://github.com/sharedcopper/sharedcopper/issues/3), built 2026-12-06)
 
 Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/src/git.ts`
 (`FileGitBridge`), `server/src/git-readme.ts`, `server/src/git-source.ts` (`render`).

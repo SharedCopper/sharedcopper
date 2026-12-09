@@ -239,7 +239,7 @@ ENV NODE_ENV=production \
 LABEL org.opencontainers.image.title="SharedCopper" \
       org.opencontainers.image.description="Browser-based, real-time collaborative PCB and schematic editor running KiCad's C++ engines in WebAssembly" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later AND GPL-3.0-or-later AND GPL-2.0-only WITH Classpath-exception-2.0" \
-      org.opencontainers.image.source="https://github.com/cinderblock/SharedCopper"
+      org.opencontainers.image.source="https://github.com/sharedcopper/sharedcopper"
 
 USER node
 VOLUME /data

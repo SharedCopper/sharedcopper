@@ -3,7 +3,7 @@
 One container is the whole service: the document server (Node), the web app, and KiCad's core
 compiled to WebAssembly. CI ([`.github/workflows/build.yml`](../.github/workflows/build.yml))
 builds the [`Dockerfile`](../Dockerfile) on every push to `master` and publishes
-`ghcr.io/cinderblock/sharedcopper:<commit>` (and `:latest`), labelled with
+`ghcr.io/sharedcopper/sharedcopper:<commit>` (and `:latest`), labelled with
 `org.opencontainers.image.revision`. Deployments pin an image by digest (for the LAN instance:
 the `cinderblock/ops` repo); this repo never deploys anything.
 
@@ -732,7 +732,7 @@ project list shows each mirror's last sync on the project's card.
 Apps → New GitHub App, or the organization's own settings for an org-owned App):
 
 - **GitHub App name**: unique on GitHub, e.g. `SharedCopper Sync (<your server>)`; **Homepage URL**: the
-  server's URL or `https://github.com/cinderblock/SharedCopper`.
+  server's URL or `https://github.com/sharedcopper/sharedcopper`.
 - **Callback URL**: none; **Request user authorization (OAuth) during installation**: off; **Webhook**:
   **Active** unchecked (no webhook yet).
 - **Repository permissions**: **Contents: Read and write**; **Metadata: Read-only** (required). Nothing

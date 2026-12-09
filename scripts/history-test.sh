@@ -19,7 +19,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
 # The server code before B1 (the journal format it writes is what live data dirs have)
-LEGACY_REV=af316d05da055a6b7f7a834ffb6d2241de4bb03b
+LEGACY_REV=b0343aefc4e336e0448807c95a8a7ec1227b0d65
 board=$BUILD/compare/runs/pic_programmer/oracle/drc/pic_programmer.kicad_pcb
 [ -f "$board" ] || die "missing $board (run scripts/compare/m0-suite.sh first)"
 steps=("$@")
@@ -42,7 +42,7 @@ for step in "${steps[@]}"; do
       if [ ! -f "$legacy/server/src/store.ts" ]; then
         log "fetching the server code of $LEGACY_REV"
         mkdir -p "$legacy"
-        curl -fsSL "https://codeload.github.com/cinderblock/SharedCopper/tar.gz/$LEGACY_REV" |
+        curl -fsSL "https://codeload.github.com/sharedcopper/sharedcopper/tar.gz/$LEGACY_REV" |
           tar -xz -C "$legacy" --strip-components=1 --wildcards '*/server/src/*'
       fi
       rm -rf "$OUT/bench"

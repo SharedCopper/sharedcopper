@@ -122,7 +122,7 @@ See:
 | `core-harness/` | The headless core program and its Embind API (board I/O, DRC, zone fill, board viewer; schematic I/O, connectivity, ERC, netlists, schematic viewer) |
 | `app/` | The web app: board viewer on KiCad's own rendering, core in a Web Worker ([results](docs/build/m1-results.md)), Cairo or WebGPU ([results](docs/build/m3-results.md)); live collaborative editing in `app/src/collab/` ([results](docs/build/m2-results.md)) |
 | `server/` | The document server: one session per open document on the same wasm core (opened on use, closed when idle), sequenced ops, presence, server-side DRC and export jobs, the board and project store on a SQLite metadata database and blobs ([protocol](docs/design/collab-protocol.md), [seams](docs/design/seams.md)) |
-| `Dockerfile`, `.github/workflows/build.yml` | The service image (`ghcr.io/cinderblock/sharedcopper`) and its CI ([running it](docs/deploy.md)) |
+| `Dockerfile`, `.github/workflows/build.yml` | The service image (`ghcr.io/sharedcopper/sharedcopper`) and its CI ([running it](docs/deploy.md)) |
 | `web/` | Platform layer for the WebAssembly core (Find modules, stubs, kiplatform, fonts) |
 | `upstream/kicad` | Local clone of KiCad master (git-ignored), where the patch series is edited |
 
@@ -131,7 +131,7 @@ See:
 ```bash
 docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
   -e ALLOWED_HOSTS=sharedcopper.example.com -e PUBLIC_URL=https://sharedcopper.example.com \
-  -e PUBLIC_REPOS=deny ghcr.io/cinderblock/sharedcopper:latest
+  -e PUBLIC_REPOS=deny ghcr.io/sharedcopper/sharedcopper:latest
 ```
 
 Behind a TLS reverse proxy that passes WebSockets. The first account (with a passkey; GitHub, Google and OIDC need
